@@ -45,7 +45,9 @@ def application(monkeypatch):
     return SimpleNamespace(**locals())
 
 
-@pytest.mark.parametrize("code", ["AUTHORITY_UNREACHABLE", "MEMBERSHIP_SIDECAR_TIMEOUT", "FORWARD_PROTOCOL"])
+@pytest.mark.parametrize("code", [
+    "AUTHORITY_UNREACHABLE", "MEMBERSHIP_SIDECAR_TIMEOUT", "FORWARD_PROTOCOL", "MEMBERSHIP_LEASE_EXPIRED",
+])
 def test_roster_outage_precedes_send_and_fresh_request_can_recover(application, code):
     a = application
     a.app._dm_roster.side_effect = TailnetError("private sidecar diagnostic", code=code)

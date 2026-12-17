@@ -16,7 +16,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsErr
 from mobe.identity import org_from_space_name
 from mobe.kernel import DaemonRequestError, canonical_user_uri, is_group_id_segment
 
-from . import verified_roster
+from . import _trace_route, verified_roster
 
 
 @dataclass(frozen=True)
@@ -49,26 +49,38 @@ class Route:
 def routes_for(app: Any, *, required_org: str | None = None):
     uid = app._bound_inbox_uid()
     if not uid or not callable(getattr(app, "_dm_roster", None)):
+        if required_org is not None:
+            _trace_route(app, "no_bound_user" if not uid else "no_roster_reader")
         return
     try:
         fs = app._require_orgfs_runtime().facade
         spaces = sorted(fs.spaces(), key=lambda item: item.space_id)
     except (DaemonRequestError, OrgFsError, OSError, RuntimeError, ValueError):
+        if required_org is not None:
+            _trace_route(app, "directory_read_failed")
         return
+    matched = False
     for space in spaces:
         org = org_from_space_name(space.name, space_id=space.space_id)
         if org is None or (required_org is not None and org != required_org):
             continue
+        matched = True
         view = verified_roster(app, fs, space.space_id, report_outage=required_org is not None)
         if view is None:
+            if required_org is not None:
+                _trace_route(app, "unverified_roster")
             continue
         members = sorted(view["members"], key=lambda row: row["deviceId"])
         local = next((row for row in members if row["deviceId"] == app.node_id and row["uid"] == uid), None)
         if local is None:
+            if required_org is not None:
+                _trace_route(app, "no_matching_local_seat")
             continue
         for row in members:
             if row["uid"] != uid and row["deviceId"] != app.node_id:
                 yield Route(org, view, local, row)
+    if required_org is not None and not matched:
+        _trace_route(app, "no_matching_org")
 
 
 def _binding(message: InboxMessage, route: Route, digest: str, *, incoming: bool) -> dict[str, str]:

@@ -970,8 +970,9 @@ devices, users and nonce. A missing or revoked route cannot yield a receipt.
   Only an authenticated organization device query supplies the requester
   account and device. Historic direct messages confer no authority.
   When the selected organization's roster cannot be fetched because the
-  authority is unreachable, the membership sidecar times out or forwarding
-  fails at the protocol layer, the daemon returns `DAEMON_UNAVAILABLE`
+  authority is unreachable, the membership sidecar times out, the local
+  device membership lease expires or forwarding fails at the protocol
+  layer, the daemon returns `DAEMON_UNAVAILABLE`
   before sending the application. A missing receipt after sending also
   returns `DAEMON_UNAVAILABLE`, so never retry automatically. Check the
   creator's list before a new submission. An unauthorized caller, a revoked

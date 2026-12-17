@@ -12,6 +12,19 @@ from mobe.core.runtime.ports import TailnetError
 from mobe.kernel import DaemonRequestError, ipc_errors, is_user_id_segment
 
 
+_ROSTER_OUTAGES = frozenset({
+    "AUTHORITY_UNREACHABLE", "MEMBERSHIP_SIDECAR_TIMEOUT", "FORWARD_PROTOCOL", "MEMBERSHIP_LEASE_EXPIRED",
+})
+_ROSTER_DENIALS = frozenset({"MEMBER_REVOKED", "MEMBER_CONFLICT", "AUTHORITY_PIN_MISMATCH", "MEMBER_UNKNOWN"})
+
+
+def _trace_route(app: Any, reason: str) -> None:
+    """Only closed categories may enter the local log, never wire values or exception text."""
+    trace = getattr(app, "_log_trace", None)
+    if trace is not None:
+        trace("warn", "group.application.route", reason=reason)
+
+
 def verified_roster(app: Any, fs: Any, space: str, *, report_outage: bool = False) -> dict[str, Any] | None:
     """Discovery omits unavailable rosters. An explicit application needs the transport failure instead."""
     read = getattr(app, "_dm_roster", None)
@@ -23,10 +36,15 @@ def verified_roster(app: Any, fs: Any, space: str, *, report_outage: bool = Fals
             return None
         view = read(network, space)
     except TailnetError as error:
-        if report_outage and error.code in {"AUTHORITY_UNREACHABLE", "MEMBERSHIP_SIDECAR_TIMEOUT", "FORWARD_PROTOCOL"}:
+        if report_outage:
+            reason = error.code if error.code in _ROSTER_OUTAGES or error.code in _ROSTER_DENIALS else "roster_error"
+            _trace_route(app, reason)
+        if report_outage and error.code in _ROSTER_OUTAGES:
             raise ipc_errors.DaemonUnavailableError("group application roster unavailable") from None
         return None
     except (OrgFsError, DaemonRequestError, RuntimeError, OSError, ValueError):
+        if report_outage:
+            _trace_route(app, "roster_read_failed")
         return None
     if not isinstance(view, dict) or view.get("spaceId") != space or view.get("tailnetId") != network:
         return None

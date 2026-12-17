@@ -23,6 +23,7 @@ from mobe.kernel import (
 )
 
 from .. import requests
+from ..delivery import _log
 from ..members import member_id_of, owner_member_id
 from . import admission, seats
 
@@ -113,21 +114,26 @@ def _apply(app, exchange, params):
     root, title, recipient = (params[k] for k in ("conversationId", "title", "recipient"))
     target = parse_agent_uri(recipient)
     if not target or params.get("confirm") is not True:
+        _log(app, "warn", "group.application.dispatch", stage="confirmation_rejected")
         raise PermissionError
     routes = [r for r in seats.routes_for(app, required_org=params["org"]) if r.org == params["org"]
               and r.local["owner"] == app.owner and r.local["deviceId"] == app.node_id
               and r.peer["deviceId"] == r.view["authorityDeviceId"]
               and target[:2] == (r.peer["owner"], r.peer["deviceId"])]
     if len(routes) != 1:
+        _log(app, "warn", "group.application.dispatch", stage="no_unique_route")
         raise PermissionError
     route, = routes
     issued = _now()
     msg = _message(root, title, params["request"], canonical_user_uri(route.local["uid"]),
                    recipient, app.node_id, issued)
+    _log(app, "info", "group.application.dispatch", stage="send_attempt")
     if not exchange.channel.send(route, root, "application", {
         "title": title, "recipient": recipient, "issued": issued, "request": msg.message_id,
     }):
+        _log(app, "warn", "group.application.dispatch", stage="unconfirmed")
         raise ipc_errors.DaemonUnavailableError("group application unconfirmed")
+    _log(app, "info", "group.application.dispatch", stage="confirmed")
     return {"ok": True, "items": []}
 
 def _review(app, exchange, params, manager):
@@ -183,6 +189,8 @@ def handle(app, params, trusted_origin):
     try:
         if (caller.via != "operator" or caller.on_behalf_of is not None
                 or member_id_of(app, caller.subject) != owner_member_id(app)):
+            if params.get("action") == "apply":
+                _log(app, "warn", "group.application.dispatch", stage="caller_rejected")
             raise PermissionError
         if params["action"] == "apply":
             return _apply(app, exchange, params)

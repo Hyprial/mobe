@@ -191,6 +191,22 @@ func (m *Manager) serveAdmissionDescription(ctx context.Context, r Request, peer
 	return result, err
 }
 
+func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
+	code := m.codes[tn.TailnetID]
+	if !tn.Closed && code == "" && m.valid(tn, time.Now()) {
+		return nil
+	}
+	if !tn.Closed && m.activeIdentityLocked(tn) && !isAuthority(tn.Authority, m.self) {
+		switch code {
+		case "", "MEMBERSHIP_LEASE_EXPIRED":
+			return fail("MEMBERSHIP_LEASE_EXPIRED")
+		case "AUTHORITY_UNREACHABLE":
+			return fail(code)
+		}
+	}
+	return fail("MEMBER_REVOKED")
+}
+
 func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
 	var params AdmissionFetchParams
 	_ = json.Unmarshal(r.Params, &params)
@@ -200,9 +216,9 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 		m.mu.Unlock()
 		return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
 	}
-	if tn.Closed || !m.valid(tn, time.Now()) || m.codes[params.TailnetID] != "" {
+	if err := m.dmRosterAccessLocked(tn); err != nil {
 		m.mu.Unlock()
-		return nil, fail("MEMBER_REVOKED")
+		return nil, err
 	}
 	pin, self := tn.Authority, m.self
 	m.mu.Unlock()
@@ -224,8 +240,11 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 	if tn == nil || tn.Authority != pin {
 		return nil, fail("AUTHORITY_PIN_MISMATCH")
 	}
-	if tn.Closed || !m.valid(tn, time.Now()) || m.codes[params.TailnetID] != "" || ctx.Err() != nil {
-		return nil, fail("MEMBER_REVOKED")
+	if err := m.dmRosterAccessLocked(tn); err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
 	if err := checkDMDevices(tn, out, self.DeviceID); err != nil {
 		return nil, err

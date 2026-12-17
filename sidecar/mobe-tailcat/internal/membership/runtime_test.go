@@ -964,3 +964,33 @@ func TestApprovedDeviceProof(t *testing.T) {
 		t.Fatal("stale receipt returned after withdrawal")
 	}
 }
+
+func TestDMRosterUnavailableLeaseDoesNotImplyRevocation(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, b)
+	initStore(t, m, a)
+	ra := row(a)
+	ra.ClientPublicByServer[b.ServerPublic] = key.NewNode().Public().String()
+	if err := m.ApplyRoster(Roster{"tn", authority(a), 1, []Member{ra, row(b)}, 300, "", false, 0}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m.leases["tn"] = time.Now().Add(-time.Second)
+	m.Expire()
+	read := request(dmRosterOp, AdmissionFetchParams{TailnetID: "tn", SpaceID: "tn"})
+	for _, want := range []string{"MEMBERSHIP_LEASE_EXPIRED", "AUTHORITY_UNREACHABLE", "MEMBER_REVOKED"} {
+		if want != "MEMBERSHIP_LEASE_EXPIRED" {
+			m.noteFailure("tn", want)
+		}
+		if data, err := m.Execute(context.Background(), read); Code(err) != want || data != nil {
+			t.Errorf("want %s, got %s, data present %v", want, Code(err), data != nil)
+		}
+	}
+	m.codes["tn"] = "MEMBERSHIP_LEASE_EXPIRED"
+	tn := m.store.Tailnets["tn"]
+	removed := tn.Members[b.DeviceID]
+	removed.State = "tombstone"
+	tn.Members[b.DeviceID] = removed
+	if data, err := m.dmRoster(context.Background(), read); Code(err) != "MEMBER_REVOKED" || data != nil {
+		t.Fatal("tombstone must remain denied")
+	}
+}
