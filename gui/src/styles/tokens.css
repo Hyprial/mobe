@@ -233,6 +233,9 @@ input:focus-visible {
   --ui-popover-title-padding: calc(var(--ui-popover-title-inset) - var(--ui-popover-padding));
   --ui-popover-min-width: calc(13 * var(--ui-space-5));
   --ui-popover-max-width: calc(var(--ui-measure-content) / 2);
+  --ui-popover-org-width: calc(15 * var(--ui-space-5));
+  --ui-popover-search-width: calc(10 * var(--ui-space-16));
+  --ui-popover-search-offset: calc(9 * var(--ui-space-3));
   --ui-popover-gutter: var(--ui-space-4);
   --ui-popover-max-height: min(var(--ui-width-dialog), 70dvh);
 

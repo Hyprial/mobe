@@ -68,7 +68,7 @@
 
 @media (width > 820px) {
   .app-popover:has(.org-switcher__list) {
-    width: min(300px, var(--ui-popover-max-width));
+    width: min(var(--ui-popover-org-width), var(--ui-popover-max-width));
   }
 }
 

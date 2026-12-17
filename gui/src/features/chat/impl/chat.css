@@ -190,7 +190,7 @@
 
 .chat-message__bubble {
   padding: 10px 18px;
-  border-radius: 22px;
+  border-radius: var(--ui-radius-lg);
   color: var(--ui-ink-1);
   line-height: var(--ui-leading-relaxed);
   white-space: pre-wrap;
