@@ -1,1 +1,32 @@
-@-
+name: Feedback dispatch
+
+# 把 Issue 事件以 repository_dispatch 转发给 Hyprial/mobe-feedback，
+# 由其按 Issue 数字 ID 幂等回填飞书反馈表（一致性核对由该仓库定时兜底）。
+# 只传 Issue 编号与事件名；Issue 内容与飞书凭据不进入本仓库。
+# DISPATCH_TOKEN：owner 签发的 fine-grained token，仅限 mobe-feedback，
+# Contents(read/write)；以 secret 形式存放在本仓库，不在日志中打印。
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened, deleted, transferred, labeled, unlabeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: github.event.issue.pull_request == null && github.repository == 'Hyprial/mobe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Forward issue event to mobe-feedback
+        env:
+          GH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+          EVENT: ${{ github.event.action }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh api repos/Hyprial/mobe-feedback/dispatches \
+            -f event_type=issue-change \
+            -f "client_payload[event]=$EVENT" \
+            -f "client_payload[number]=$NUMBER"
