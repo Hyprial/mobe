@@ -62,7 +62,6 @@ export interface GroupPanelActions {
   readonly onConfirmTitle?: () => void;
   readonly onAdd?: () => void;
   readonly onApplyAgent?: () => void;
-  readonly onReviewApplications?: () => void;
   readonly onSearchCandidates?: (query: string) => void;
   readonly onToggle: (id: string, checked: boolean) => void;
   readonly onAddSelected: () => void;

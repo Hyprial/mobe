@@ -8,8 +8,8 @@
  *   resent automatically.
  * - Removing members has no entry (owner decision #4); the controller keeps the adapter.
  * - DEV-UI-04 (2026-12-12): adds search and surviving selected summary in add-members view, explicit cancel
- *   without discarding unknown operations, factual owner/device/addedBy attribution, separate unavailable
- *   notifications for ordinary member agent application vs manager approval (without granting permissions),
+ *   without discarding unknown operations, factual owner/device/addedBy attribution, separate ordinary member
+ *   agent application and manager approval actions (without granting permissions),
  *   and unavailable notifications when group title/avatar edit ports are absent.
  */
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -323,9 +323,6 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
         label: uri => members.find(row => row.address === uri)?.displayName || uri,
         refresh: () => { void controller?.loadMembers(id); },
       } : undefined,
-    onReviewApplications: status === 'ready' && membershipRole === 'manager' && (!canCall('conversations.admission') || !capabilities.groupAdmin?.admission)
-      ? () => report('审批入群申请', { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'group-member-approval' })
-      : undefined,
     onSearchCandidates: setAddQuery,
     onToggle: (member, checked) => setSelected(current =>
       checked ? [...new Set([...current, member])] : current.filter(row => row !== member)),
