@@ -251,8 +251,8 @@ describe('ChatView and ConnectedRecents group chat read', () => {
       });
     });
     render(<ChatShell capabilities={makeCapabilities({ groupHistory: notMemberHistory })} initialConversationId={GROUP_ID} />);
-    expect(await screen.findByText('你已不在这个群里。')).toBeVisible();
-    expect(screen.getByText('你不在这个群聊里，只能查看。')).toBeVisible();
+    expect(await screen.findByText('暂时无法访问群聊。')).toBeVisible();
+    expect(screen.getByText('请检查网络连接和群成员资格后重试。')).toBeVisible();
     await waitFor(() => expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull());
   });
 

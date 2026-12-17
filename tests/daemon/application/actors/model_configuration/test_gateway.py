@@ -482,6 +482,49 @@ def test_public_logical_configuration_round_trip(setup, gateway, tmp_path, harne
     assert invoke("status", target)["binding"] == saved["binding"]
 
 
+def test_explicit_stop_releases_codex_resume_intent_and_keeps_binding_and_history(rig, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mobe.core.app.composition.cells.agents import attach_agent_cells
+    from mobe.core.runtime.ports.interface import binding_directory
+    from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
+
+    app, launcher = rig
+    target = {"name": "chooser"}
+    fs, _ = org_fs(f"user:{app.owner}")
+    monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=fs))
+    app._cell_runtime, _ = runtime(tmp_path, fs)
+    registrar = attach_agent_cells(app, app._cell_runtime)
+    app._agent_cell_registrar = registrar
+    app._agent_cells_detach = registrar.detach
+    app.handle("agent.create", {**target, "harness": "codex"})
+    app.model_provider = Provider()
+    status = app.handle("agent.model.status", target, _trusted_message_origin="ipc")
+    configured = app.handle("agent.model.configure", {
+        **target, "operationId": "select", "expectedBindingRevision": 0,
+        "expectedCellRevision": status["cell"]["revision"],
+        "configuration": {"harness": "codex", "mode": "headless", "model": "group/work"},
+    }, _trusted_message_origin="ipc")
+    start = {**target, "harness": "codex", "mode": "headless", "cwd": app.test_workspace}
+    assert app.handle("agent.start", start)["running"]
+    saved, _, process = launcher.launches[-1]
+    process.session_ref = "old-id"
+    app._harnesses.reconcile_session_refs()
+    assert app.desired_state.load().harnesses[0].session_ref == "old-id"
+    root = binding_directory(saved, app._agent_registry.home_receipt(saved.name).path)
+    other = root / "sessions/rollout-unrelated.jsonl"
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_text("history")
+    assert app.handle("down", {"target": "chooser", "agentsOnly": True, "all": False})["removed"]
+    assert not app.desired_state.load().harnesses
+    assert app.handle("agent.model.status", target, _trusted_message_origin="ipc")["binding"] == configured["binding"]
+    assert app.handle("agent.start", start)["running"]
+    fresh = launcher.launches[-1][0]
+    assert fresh.session_ref is None
+    assert fresh.model_binding == saved.model_binding
+    assert other.read_text() == "history"
+
+
 def test_agent_start_requires_and_uses_saved_jev_binding(rig):
     app, launcher = rig
     app.handle("agent.create", {"name": "chooser"})

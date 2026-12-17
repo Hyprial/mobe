@@ -1,4 +1,10 @@
-"""CodexAppServerClient and the CodexAppServerProcess driver."""
+"""CodexAppServerClient and the CodexAppServerProcess driver.
+
+A managed thread/start returns an ID and even a path before Codex writes
+a rollout. Keep that unused ID on the live client only. The shared session
+feeds both reconnect and daemon persistence. Publish before sending the
+first turn because losing the response does not prove it was never accepted.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -214,6 +220,7 @@ class CodexAppServerClient(
                     provider_environment['HOME'] = str(self._native_root)
             self.command = (*launch_command, *provider_args, "app-server", "--stdio")
             self._session = session or _CodexSession(session_ref)
+            self._unused_thread_id: str | None = None
             self._worker_channel = worker_channel
             # Shell-outs inherit the same fenced identity as the other carriers.
             identity_environment = (
@@ -262,7 +269,8 @@ class CodexAppServerClient(
 
         @property
         def session_ref(self) -> str | None:
-            return self._session.thread_id
+            """Live thread, including one that has not received its first turn."""
+            return self._session.thread_id or self._unused_thread_id
 
         @property
         def server_request_methods(self) -> tuple[str, ...]:
@@ -471,15 +479,18 @@ class CodexAppServerClient(
             result = await self.request(
                 "thread/start", params, timeout=self._thread_start_timeout_seconds
             )
-            self._session.thread_id = _thread_id(result)
+            thread_id = _thread_id(result)
+            if self._p2_runtime or self._gateway_execution is not None:
+                self._unused_thread_id = thread_id
+            else:
+                self._session.thread_id = thread_id
 
         async def _resume_thread(self) -> bool:
             """Resume the stored thread; False only when it is definitively gone.
     
             A transient resume failure still raises -- the reconnect loop retries
             it.  Only "no rollout found" combined with absence from the loaded
-            list means the thread no longer exists, in which case the caller
-            falls back to a cold start instead of failing the launch.
+            list reports a missing target. Managed launches refuse it.
             """
     
             thread_id = self._require_thread_id()
@@ -539,6 +550,9 @@ class CodexAppServerClient(
             thread_id = self._require_thread_id()
             if self._active_turn_id is not None:
                 raise ConnectionError("Codex app-server already has an active turn")
+            if self._unused_thread_id is not None:
+                self._session.thread_id = thread_id
+                self._unused_thread_id = None
             result = await self.request(
                 "turn/start",
                 {
@@ -786,7 +800,7 @@ class CodexAppServerClient(
             return process
 
         def _require_thread_id(self) -> str:
-            thread_id = self._session.thread_id
+            thread_id = self.session_ref
             if thread_id is None:
                 raise ConnectionError("Codex app-server thread is not initialized")
             return thread_id

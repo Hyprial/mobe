@@ -196,9 +196,9 @@ def _unread_item(app: Any, cid: str, personal: ViewerState) -> dict[str, Any]:
     position = personal.read_through(cid)
     unread = [entry for entry in read.entries if entry.system is None
               and entry.sender != personal.viewer and entry.order > position]
+    latest = next((entry for entry in reversed(read.entries) if entry.system is None), None)
     preview = None
-    if unread:
-        latest = unread[-1]
+    if latest is not None:
         content = interaction_content(latest, read.overlays)
         names = _names(read.root_entries or read.entries)
         preview = {"messageId": latest.entry_id, "fromDisplayName": names.get(latest.sender, latest.sender),

@@ -10,7 +10,7 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Button, EmptyState, ErrorState, ListRow, LoadingState, Notice } from '../../../../components/primitives';
+import { Button, Dialog, EmptyState, ErrorState, ListRow, LoadingState, Notice } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarKey, ResolvedAvatar } from '../../../avatar';
 import type { ContactRow, ContactsGroup } from './contacts-view-model';
@@ -33,7 +33,9 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
   readonly onOpen: ContactsController['onOpen'];
   readonly onMessage?: ContactsController['onMessage'];
 }) {
-  return (
+  const [remoteId, setRemoteId] = useState<string | null>(null);
+  const selected = rows.find((row) => row.id === remoteId && row.remote);
+  return <>
     <ul className="contacts__list">
       {rows.map((row) => {
         const avatar = avatars.get(row.avatarKey);
@@ -44,7 +46,7 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
               leading={<Avatar subject={{ kind: row.kind, name: row.name, look: avatar?.look ?? null, image: avatar?.image ?? null }} size={32} decorative />}
               title={row.name}
               subtitle={row.subtitle}
-              onClick={() => onOpen(row.panel)}
+              onClick={() => row.remote ? setRemoteId(row.id) : onOpen(row.panel)}
             />
             {target !== null && onMessage ? (
               <Button variant="secondary" size="sm" aria-label={`给 ${row.name} 发消息`} onClick={() => onMessage(row, target)}>
@@ -55,7 +57,13 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
         );
       })}
     </ul>
-  );
+    {selected?.remote && (
+      <Dialog open title={selected.name} onClose={() => setRemoteId(null)}>
+        <p>所属账号 · {selected.remote.owner}</p>
+        <p>设备 · {selected.remote.device}</p>
+      </Dialog>
+    )}
+  </>;
 }
 
 function GroupBody({ group, loading, failed, empty, onRetry, children }: {

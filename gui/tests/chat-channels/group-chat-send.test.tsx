@@ -472,8 +472,8 @@ describe('ChatView group send and reply', () => {
       },
     });
     render(<ChatShell capabilities={notMember.capabilities} />);
-    expect(await screen.findByText('你已不在这个群里。')).toBeVisible();
-    expect(screen.getByText('你不在这个群聊里，只能查看。')).toBeVisible();
+    expect(await screen.findByText('暂时无法访问群聊。')).toBeVisible();
+    expect(screen.getByText('请检查网络连接和群成员资格后重试。')).toBeVisible();
     expect(screen.queryByRole('textbox', { name: '发消息' })).not.toBeInTheDocument();
   });
 

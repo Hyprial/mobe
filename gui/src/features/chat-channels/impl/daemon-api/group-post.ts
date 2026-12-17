@@ -24,9 +24,9 @@ export const GROUP_POST_REFUSED_NOTICE = 'daemon 明确拒绝了本次发送，�
 export const GROUP_POST_KEY_FAILED_NOTICE = '无法生成发送操作键，发送未开始。';
 
 const DEFINITIVE_GROUP_POST_REFUSALS: Readonly<Record<string, string>> = {
-  CONVERSATION_NOT_MEMBER: '你已不在这个群里，本次未发送。',
+  CONVERSATION_NOT_MEMBER: '暂时无法访问群聊，本次未发送。',
   BLOCK_NOT_FOUND: '动态已下架或不可见，未发送。',
-  CONVERSATION_NOT_FOUND: '这个群已不存在，本次未发送。',
+  CONVERSATION_NOT_FOUND: '暂时无法访问群聊，本次未发送。',
   SUMMARY_REQUIRED: '缺少消息摘要，本次未发送。',
   INVALID_ARGUMENT: '发送参数无效，本次未发送。',
 };

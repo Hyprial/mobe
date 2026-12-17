@@ -298,7 +298,7 @@ export class GroupChatController {
       ...EMPTY_HISTORY_PROGRESS,
       historyStatus: 'error',
       membershipStatus: membership,
-      historyError: membership === 'not-member' ? '你已不在这个群里。' : '这个群已不存在。',
+      historyError: '暂时无法访问群聊。',
       messages: [],
       loadingMore: false,
     });

@@ -315,6 +315,20 @@ describe('contacts', () => {
     expect(shellRecord.panels).toEqual([]);
   });
 
+  it('shows remote ownership without opening local Agent controls', async () => {
+    const page = await openContacts(backend());
+    const agent = await within(group(page, 'agents')).findByRole('button', { name: /^Research/ });
+    fireEvent.click(agent);
+    expect(shellRecord.panels).toEqual([]);
+    const card = screen.getByRole('dialog', { name: 'Research' });
+    expect(card).toHaveTextContent('所属账号');
+    expect(card).toHaveTextContent('设备');
+    expect(within(card).queryByRole('button', { name: '编辑' })).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: '关闭对话框' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(shellRecord.routes).toEqual([]);
+  });
+
   it.each([true, false])('rechecks the remote Agent target before navigating (deliverable: %s)', async (deliverable) => {
     let current = true;
     const remote = { ...agentTarget(RESEARCH, ['group-acme']), displayName: 'Research' };

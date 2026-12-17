@@ -843,7 +843,11 @@ Only the root accepts membership changes. Group heads and `conversations.get`
 carry both IDs. The underlying message IDs and mention rules stay the same.
 
 `conversations.unread.list` accepts group conversation IDs, omits groups
-unavailable to the caller and defaults to all their groups. A read through
+unavailable to the caller and defaults to all their groups. Each `preview`
+describes the latest visible non-system entry, including a reply's own text,
+even when already read or sent by the caller. It is null when there is no
+such entry. Only other senders' non-system entries after the caller's read
+position contribute to `unreadCount`. A read through
 `conversations.read.mark` uses the same viewer state as `feed.blocks.read`.
 Marking a message from another conversation is refused with
 `MESSAGE_NOT_IN_CONVERSATION`. Explicit direct or mixed selections still

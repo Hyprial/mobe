@@ -298,7 +298,8 @@ describe('GroupChatController read budget and state', () => {
     expect(controller.getSnapshot().entries[GROUP_ID]).toMatchObject({
       historyStatus: 'error',
       membershipStatus: 'not-member',
-      historyError: '你已不在这个群里。',
+      historyError: '暂时无法访问群聊。',
+      messages: [],
     });
 
     mode = 'not-found';
@@ -306,7 +307,8 @@ describe('GroupChatController read budget and state', () => {
     expect(controller.getSnapshot().entries[GROUP_ID]).toMatchObject({
       historyStatus: 'error',
       membershipStatus: 'not-found',
-      historyError: '这个群已不存在。',
+      historyError: '暂时无法访问群聊。',
+      messages: [],
     });
   });
 
