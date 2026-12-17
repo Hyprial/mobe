@@ -71,10 +71,10 @@ def group_heads(app: Any, participant: str) -> tuple[tuple[GroupHead, ...], bool
         heads = []
         for group_id in log.groups():
             read = log.read_status(group_id)
-            entries = read.entries
             state = read.state
             if state.created_by is None or state.member(member_id, pending=read.pending) is None:
                 continue
+            entries = read.for_member(member_id).entries
             messages = [entry for entry in entries if entry.message_class == CLASS_INTERACTION]
             heads.append(GroupHead(
                 conversation_id=group_id,

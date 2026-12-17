@@ -73,9 +73,13 @@ def test_frozen_clock_rejoin(golden_daemon, monkeypatch):
     daemon = group_daemon(golden_daemon, monkeypatch)
     gid, cid = _topic(daemon)
     mentions = [daemon.agent_id(name) for name in ("alpha", "beta")]
+
+    def defer_delivery(app, entry, state, *, projection):
+        assert projection.projected_joins is None
+
     with monkeypatch.context() as patch:
         patch.setattr("mobe.core.app.application.messaging.inbox_surface.groups.messages.deliver_written",
-                      lambda *args: None)
+                      defer_delivery)
         for key in ("a", "b"):
             handle(daemon, "conversations.post", **send_params(cid, key, key * 24, mentions=mentions))
     _remove(daemon, gid)

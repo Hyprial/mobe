@@ -318,6 +318,7 @@ def test_connect_failure_is_a_typed_unavailable_error(socket_root: Path) -> None
         client_module.daemon_request_once("ping", socket_path=missing, timeout=0.5)
 
     assert caught.value.code == ipc_errors.DAEMON_UNAVAILABLE
+    assert caught.value.before_send is True
     assert str(missing) in str(caught.value)
     assert isinstance(caught.value.__cause__, OSError)
 
@@ -373,4 +374,47 @@ def test_oversized_response_is_refused(
         )
 
     assert caught.value.code == "IPC_RESPONSE_TOO_LARGE"
+    assert caught.value.response_missing is True
     assert socket.closed is True
+
+
+@pytest.mark.parametrize("reply", ["unavailable", "refusal", "version", "missing", "invalid"])
+def test_receipt_classification_uses_transport_evidence(socket_root: Path, reply: str) -> None:
+    def response(frame, _n):
+        if reply == "unavailable":
+            return _error(frame, "DAEMON_UNAVAILABLE", "cannot connect to the Harness daemon socket")
+        if reply == "refusal":
+            return _error(frame, "INVALID_JSON", "denied")
+        if reply == "invalid":
+            return b"{\n"
+        return json.dumps({"version": 0 if reply == "version" else 1, "id": frame["id"]}).encode() + b"\n"
+
+    daemon = _DaemonDouble(socket_root / "daemon.sock", response)
+    try:
+        with pytest.raises((ipc_errors.DaemonUnavailableError, RequestPortError)) as caught:
+            client_module.daemon_request("message.send", {}, socket_path=daemon.socket_path, timeout=2.0)
+        if reply == "unavailable":
+            assert isinstance(caught.value, ipc_errors.DaemonUnavailableError)
+            assert caught.value.before_send is False
+        else:
+            assert caught.value.response_missing is (reply != "refusal")
+        assert len(daemon.frames) == 1
+    finally:
+        daemon.close()
+
+
+def test_timeout_while_writing_is_not_a_connect_failure(monkeypatch, socket_root: Path):
+    writes = []
+
+    class TimedOutStream:
+        def sendall(self, data):
+            writes.append(json.loads(data))
+            raise TimeoutError
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(client_module, "_connect_daemon_socket", lambda *args, **kwargs: TimedOutStream())
+    with pytest.raises(ipc_errors.IpcTimeoutError):
+        client_module.daemon_request("message.send", {}, socket_path=socket_root / "write.sock")
+    assert [request["method"] for request in writes] == ["message.send"]

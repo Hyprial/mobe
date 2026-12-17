@@ -130,9 +130,12 @@ def append_message(
             ipc_errors.BLOCK_NOT_FOUND, "this group has no matching published recap",
             {"conversationId": entry.conversation_id, "blockId": feed_block_id},
         ) from None
-    written = next((item for item in read.entries if item.entry_id == entry.entry_id), entry)
+    stored = next((item for item in read.entries if item.entry_id == entry.entry_id), entry)
+    written = read.entry_for(entry.sender, stored)
+    if written is None:
+        return entry
     if not read.pending and (not read.group_id or written.mention_joins):
-        deliver_written(app, written, read.state)
+        deliver_written(app, written, read.state, projection=read)
     return written
 
 
@@ -204,8 +207,8 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
     author = member_id_of(app, sender)
     log = group_log(app)
     read, state = _existing_read(log, group_id, complete=True)
-    entries = read.entries
     require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
+    entries = read.for_member(author).entries
     operation_id = str(params.get("idempotencyKey") or uuid4())
     entry_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
@@ -287,10 +290,10 @@ def reply_in_group(
     group_id = str(row.conversation_id)
     log = group_log(app)
     read, state = _existing_read(log, group_id, complete=True)
-    entries = read.entries
     entry_id = reply_message_id(row.message_id)
     author = member_id_of(app, sender)
     require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
+    entries = read.for_member(author).entries
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None and stored.sender == author:
         return stored

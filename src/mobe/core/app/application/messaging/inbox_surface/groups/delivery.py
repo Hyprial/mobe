@@ -72,7 +72,7 @@ from mobe.core.domain.messaging.conversations.groups import (
     wake_members,
 )
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
-from mobe.core.domain.messaging.interface import RecordUnavailable
+from mobe.core.domain.messaging.interface import GroupRead, RecordUnavailable
 from mobe.kernel import parse_agent_uri
 
 from .requests import group_log
@@ -127,7 +127,8 @@ def _row(entry: GroupEntry, member_id: str, sender: str, recipient: str) -> Inbo
     )
 
 
-def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool) -> int:
+def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool,
+                  projection: GroupRead | None = None) -> int:
     """Deliver *entry* to the local agent members it wakes; the rows accepted."""
 
     now = time.time_ns() // 1_000_000
@@ -151,7 +152,10 @@ def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool)
             continue
         if member.address != str(agent.uri):
             continue
-        row = _row(entry, member_id, sender, str(agent.uri))
+        visible = entry if projection is None else projection.entry_for(member_id, entry)
+        if visible is None:
+            continue
+        row = _row(visible, member_id, sender, str(agent.uri))
         try:
             accepted = bool(transport.deliver(row))
         except Exception as error:  # noqa: BLE001 - the next start delivers it again
@@ -170,11 +174,11 @@ def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool)
     return delivered
 
 
-def deliver_written(app: Any, entry: GroupEntry, state: GroupState) -> None:
+def deliver_written(app: Any, entry: GroupEntry, state: GroupState, *, projection: GroupRead | None = None) -> None:
     """The kick after a local write of *entry*; never raises."""
 
     try:
-        deliver_entry(app, entry, state, wake=True)
+        deliver_entry(app, entry, state, wake=True, projection=projection)
     except Exception as error:  # noqa: BLE001 - the write stands; the next start delivers
         _log(app, "warn", "conversation.group_rows_failed", conversationId=entry.conversation_id,
              entryId=entry.entry_id, errorType=type(error).__name__)
@@ -203,7 +207,7 @@ def deliver_recent(app: Any) -> int:
         for entry in read.entries:
             if read.group_id and not entry.mention_joins:
                 continue
-            delivered += deliver_entry(app, entry, read.state, wake=False)
+            delivered += deliver_entry(app, entry, read.state, wake=False, projection=read)
     if incomplete:
         raise RuntimeError("group membership is still syncing")
     return delivered

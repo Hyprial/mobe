@@ -4,6 +4,7 @@
  */
 import { useCallback, useRef, useState } from 'react';
 import { useGuiCapabilities } from '../../../../app/capabilities';
+import { usePageAvailable } from '../../../../app/page-availability';
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import { Button, Chip, Dialog } from '../../../../components/primitives';
@@ -24,6 +25,7 @@ const STARTERS = [
 type Navigation = { readonly navigate?: (route: GuiRoute) => void };
 
 function AssistantEntry({ navigate }: Navigation) {
+  const groupAvailable = usePageAvailable('group-new');
   const [picking, setPicking] = useState(false);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
@@ -56,6 +58,10 @@ function AssistantEntry({ navigate }: Navigation) {
               input.current?.focus();
             }} />)}
           </div>
+          {navigate && groupAvailable && <div className="assistant-group">
+            <p className="question-hint">个人 Agent 的工具权限各不相同。需要自己建群时，可在表单中选择成员并确认。</p>
+            <Button variant="secondary" onClick={() => openPage({ page: 'group-new' })}>新建群聊</Button>
+          </div>}
         </div>
         <Composer inputRef={input} onRecapDraftChange={setRecapDraft} continueLabel={navigate ? '选择接收人' : undefined}
           model={{ draft, recapDraft, placeholder: navigate ? '写下你的问题' : '给 mobe 发消息', capability: 'ready',

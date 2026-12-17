@@ -73,6 +73,9 @@ export function useConversationDirectory({
     rows: view.rows,
     targets: snapshot?.targets ?? [],
     error: view.error,
-    retry: controller ? () => { void controller.retry(); } : undefined,
+    retry: controller ? () => {
+      if (snapshot?.status === 'ready' && snapshot.groupsUnknown) void controller.refreshDirectory();
+      else void controller.retry();
+    } : undefined,
   };
 }
