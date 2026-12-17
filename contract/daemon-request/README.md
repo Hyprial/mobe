@@ -708,7 +708,7 @@ points. The GUI trims before sending. The daemon validates the wire format,
 trims the value and rejects empty text, controls, unpaired surrogates and
 line or paragraph separators. The acknowledgement returns the committed
 name and revision. An unchanged value keeps its revision. Concurrent writes
-with an old revision return `PROFILE_REVISION_CONFLICT` with the current
+with an old revision return HTTP 409 (`PROFILE_REVISION_CONFLICT`) with the current
 profile in `data`. If the outcome is unknown, read the profile before
 considering another write. Changing this label leaves login, organization
 membership, device identity and delivery addresses unchanged.
