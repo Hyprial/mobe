@@ -1,0 +1,39 @@
+name: Feedback dispatch
+
+# 把 Issue 事件以 repository_dispatch 转发给组织下的 mobe-feedback 仓库，
+# 由其按 Issue 数字 ID 幂等回填飞书反馈表（一致性核对由该仓库定时兜底）。
+# 只传 Issue 编号与事件名；Issue 内容与飞书凭据不进入本仓库。
+# DISPATCH_TOKEN：owner 签发的 fine-grained token，仅限 mobe-feedback 仓库，
+# Contents(read/write)；以 secret 形式存放在本仓库，不在日志中打印。
+# secret 未配置时本工作流跳过并提示（notice），不产生红色运行。
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened, deleted, transferred, labeled, unlabeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: github.event.issue.pull_request == null && github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Forward issue event to mobe-feedback
+        env:
+          GH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          EVENT: ${{ github.event.action }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice title=dispatch-token-missing::DISPATCH_TOKEN is not set; issue events are not forwarded. Configure the secret to enable Feishu feedback sync."
+            echo "DISPATCH_TOKEN 未配置，跳过转发；配置 secret 后事件同步自动生效。"
+            exit 0
+          fi
+          gh api "repos/$OWNER/mobe-feedback/dispatches" \
+            -f event_type=issue-change \
+            -f "client_payload[event]=$EVENT" \
+            -f "client_payload[number]=$NUMBER"

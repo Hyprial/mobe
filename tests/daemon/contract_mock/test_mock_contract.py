@@ -230,6 +230,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "org.join",
         "org.list",
         "org.address",
+        "org.authority.configure",
         "org.request",
         "org.request_policy.set",
         "hosts",

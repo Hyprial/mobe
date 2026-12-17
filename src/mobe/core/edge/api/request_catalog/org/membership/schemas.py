@@ -30,6 +30,21 @@ USE_RESULT = {
     "required": ["ok", "current", "notices"],
     "additionalProperties": False,
 }
+AUTHORITY_POLICY = {"type": "string", "enum": ["same-account-auto", "owner-grant"]}
+DEVICE_IDS = {"type": "array", "items": {"type": "string", "minLength": 1}}
+AUTHORITY_VIEW = {
+    "type": "object",
+    "properties": {
+        "policy": AUTHORITY_POLICY,
+        "authorities": DEVICE_IDS,
+        "eligibleDevices": DEVICE_IDS,
+        "localRole": {"type": ["string", "null"]},
+        "syncState": {"type": "string", "enum": ["ready", "pending", "waiting-for-sync", "unknown"]},
+        "leaseRemainingSeconds": {"type": ["number", "null"]},
+    },
+    "required": ["policy", "authorities", "eligibleDevices", "localRole", "syncState", "leaseRemainingSeconds"],
+    "additionalProperties": False,
+}
 LIST_RESULT = {
     "type": "object",
     "properties": {
@@ -42,6 +57,7 @@ LIST_RESULT = {
                 "role": {"type": ["string", "null"]}, "devices": {"type": "integer"},
                 "state": {"type": "string"}, "kind": {"enum": ["work"]},
                 "current": {"type": "boolean"},
+                "authority": AUTHORITY_VIEW,
                 "authorityDevice": {"type": ["boolean", "null"]},
                 "parent": {"type": "string", "minLength": 1},
                 "tailnetId": {"type": "string", "minLength": 1},

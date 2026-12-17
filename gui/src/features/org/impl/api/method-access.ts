@@ -30,6 +30,7 @@ const CATALOG_METHODS: Readonly<Partial<Record<OrgGuardKey, readonly string[]>>>
   getOrgAddress: ['org.address'],
   joinByLink: ['org.join'],
   requestJoin: ['org.request'],
+  configureAuthorities: ['org.authority.configure'],
   setRequestPolicy: ['org.request_policy.set'],
   previewLeave: ['org.leave'],
   leaveOrg: ['org.leave'],

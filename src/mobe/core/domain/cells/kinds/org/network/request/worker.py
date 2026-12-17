@@ -384,6 +384,13 @@ def _process_one_item(
             return "deferred"
         return reject(bad_code)
 
+    from ..authorities.sync import nonce as replica_nonce
+
+    if verified.nonce in (
+        replica_nonce("offer", space_id, verified.device_public_key),
+        replica_nonce("owner", space_id, verified.device_public_key),
+    ):
+        return reject(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED)
     invitation = None
     if target.invitation_only:
         if not item.nonce or item.nonce != verified.nonce:
@@ -810,7 +817,9 @@ def _discover_active_spaces(app: Any) -> set[str]:
                 active.add(space.space_id)
     except Exception:  # noqa: BLE001
         return set()
-    return active
+    from ..authorities.login import waiting
+
+    return active | set(waiting(app))
 
 
 def _poll_space_for_app(
@@ -833,6 +842,12 @@ def _poll_space_for_app(
     fs = getattr(runtime, "facade", None)
     if fs is None:
         return
+    from ..authorities.login import waiting
+    from ..authorities.sync import offer_to_new_device, poll_waiting
+
+    pending = waiting(app).get(space_id)
+    if pending is not None:
+        return poll_waiting(app, pending, cancel_event)
     space = next((s for s in fs.spaces() if s.space_id == space_id), None)
     if space is None or not _is_local_authority_space(app, fs, Path(home), space):
         return
@@ -854,6 +869,8 @@ def _poll_space_for_app(
         cancel_event=cancel_event,
         logger=getattr(app, "_log", None),
     )
+    if tailnet_id == space_id and not (cancel_event and cancel_event.is_set()):
+        offer_to_new_device(app, space_id, fs)
     return not counts.get("list_failed")
 
 

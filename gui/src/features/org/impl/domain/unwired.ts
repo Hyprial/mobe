@@ -44,6 +44,7 @@ export const ORG_ACTION_SUBJECTS: Readonly<Record<OrgGatewayMethod, string>> = {
   getOrgAddress: '显示组织地址',
   joinByLink: '加入',
   requestJoin: '申请加入',
+  configureAuthorities: '管理授权设备',
   setRequestPolicy: '接受申请',
   refresh: '刷新',
   loadOrgDetail: '组织详情',
