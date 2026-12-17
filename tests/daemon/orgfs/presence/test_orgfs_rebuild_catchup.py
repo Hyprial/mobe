@@ -875,6 +875,7 @@ def test_successful_sync_logs_one_summary_line(tmp_path) -> None:
         assert_summary(rows, 0, "debug")
 
         assert owner.facade.flush_broadcasts(space.space_id)
+        _wait_for_sync_idle(reader, space.space_id)
         bus.drop_updates = True
         owner.facade.write_text(space.space_id, "missed.txt", "pulled later")
         assert owner.facade.flush_broadcasts(space.space_id)
