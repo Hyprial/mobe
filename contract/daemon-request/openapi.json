@@ -62521,6 +62521,410 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/org.authority.configure": {
+      "post": {
+        "operationId": "org.authority.configure",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "automatic": {
+                  "description": "the owner enables account authority admission",
+                  "summary": "automatic",
+                  "value": {
+                    "org": "group-12345678-1234-4234-8234-123456789abc",
+                    "policy": "same-account-auto"
+                  }
+                },
+                "last": {
+                  "description": "the last remaining authority cannot be removed",
+                  "summary": "last",
+                  "value": {
+                    "org": "group-12345678-1234-4234-8234-123456789abc",
+                    "remove": "node-a"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "org": "group-12345678-1234-4234-8234-123456789abc",
+                    "policy": "same-account-auto"
+                  },
+                  {
+                    "org": "group-12345678-1234-4234-8234-123456789abc",
+                    "remove": "node-a"
+                  }
+                ],
+                "properties": {
+                  "add": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "org": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "policy": {
+                    "enum": [
+                      "same-account-auto",
+                      "owner-grant"
+                    ],
+                    "type": "string"
+                  },
+                  "remove": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "authorities": [
+                        "node-a"
+                      ],
+                      "org": "group-12345678-1234-4234-8234-123456789abc",
+                      "policy": "same-account-auto"
+                    }
+                  ],
+                  "properties": {
+                    "authorities": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "org": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "policy": {
+                      "enum": [
+                        "same-account-auto",
+                        "owner-grant"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "org",
+                    "policy",
+                    "authorities"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "org.authority.configure result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "unknown-space"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "anyOf": [
+                            {
+                              "required": [
+                                "spaceId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "space"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "properties": {
+                            "org": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "space": {
+                              "type": "string"
+                            },
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTION_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AUTHORITY_UNREACHABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IDENTITY_CONFLICT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IDENTITY_UNBOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LAST_AUTHORITY_REFUSED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DEVICE_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MEMBERSHIP_NOT_INITIALIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_NETWORK_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.org: org.authority.configure",
+        "tags": [
+          "daemon.org"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "a root retains an authority"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "the owner enables account authority admission",
+            "kind": "success",
+            "name": "automatic",
+            "params": {
+              "org": "group-12345678-1234-4234-8234-123456789abc",
+              "policy": "same-account-auto"
+            },
+            "result": {
+              "authorities": [
+                "node-a"
+              ],
+              "org": "group-12345678-1234-4234-8234-123456789abc",
+              "policy": "same-account-auto"
+            }
+          },
+          {
+            "description": "required input is missing",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "missing required fields"
+            },
+            "kind": "invalid-params",
+            "name": "missing-fields",
+            "params": {}
+          },
+          {
+            "description": "the last remaining authority cannot be removed",
+            "error": {
+              "code": "LAST_AUTHORITY_REFUSED",
+              "message": "appoint another authority first"
+            },
+            "kind": "domain-error",
+            "name": "last",
+            "params": {
+              "org": "group-12345678-1234-4234-8234-123456789abc",
+              "remove": "node-a"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
     "/daemon/request/org.create": {
       "post": {
         "operationId": "org.create",
@@ -67574,6 +67978,18 @@
                       "ok": true,
                       "orgs": [
                         {
+                          "authority": {
+                            "authorities": [
+                              "node-a"
+                            ],
+                            "eligibleDevices": [
+                              "node-a"
+                            ],
+                            "leaseRemainingSeconds": null,
+                            "localRole": "authority",
+                            "policy": "owner-grant",
+                            "syncState": "ready"
+                          },
                           "authorityDevice": true,
                           "current": false,
                           "devices": 3,
@@ -67592,6 +68008,18 @@
                       "ok": true,
                       "orgs": [
                         {
+                          "authority": {
+                            "authorities": [
+                              "node-a"
+                            ],
+                            "eligibleDevices": [
+                              "node-a"
+                            ],
+                            "leaseRemainingSeconds": null,
+                            "localRole": "authority",
+                            "policy": "owner-grant",
+                            "syncState": "ready"
+                          },
                           "authorityDevice": true,
                           "current": true,
                           "devices": 2,
@@ -67614,6 +68042,18 @@
                           "state": "active"
                         },
                         {
+                          "authority": {
+                            "authorities": [
+                              "node-a"
+                            ],
+                            "eligibleDevices": [
+                              "node-a"
+                            ],
+                            "leaseRemainingSeconds": null,
+                            "localRole": "authority",
+                            "policy": "owner-grant",
+                            "syncState": "ready"
+                          },
                           "authorityDevice": true,
                           "current": false,
                           "devices": 2,
@@ -67657,6 +68097,62 @@
                       "items": {
                         "additionalProperties": false,
                         "properties": {
+                          "authority": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "authorities": {
+                                "items": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "eligibleDevices": {
+                                "items": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "leaseRemainingSeconds": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "localRole": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "policy": {
+                                "enum": [
+                                  "same-account-auto",
+                                  "owner-grant"
+                                ],
+                                "type": "string"
+                              },
+                              "syncState": {
+                                "enum": [
+                                  "ready",
+                                  "pending",
+                                  "waiting-for-sync",
+                                  "unknown"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "policy",
+                              "authorities",
+                              "eligibleDevices",
+                              "localRole",
+                              "syncState",
+                              "leaseRemainingSeconds"
+                            ],
+                            "type": "object"
+                          },
                           "authorityDevice": {
                             "type": [
                               "boolean",
@@ -67952,6 +68448,18 @@
               "ok": true,
               "orgs": [
                 {
+                  "authority": {
+                    "authorities": [
+                      "node-a"
+                    ],
+                    "eligibleDevices": [
+                      "node-a"
+                    ],
+                    "leaseRemainingSeconds": null,
+                    "localRole": "authority",
+                    "policy": "owner-grant",
+                    "syncState": "ready"
+                  },
                   "authorityDevice": true,
                   "current": false,
                   "devices": 3,
@@ -67976,6 +68484,18 @@
               "ok": true,
               "orgs": [
                 {
+                  "authority": {
+                    "authorities": [
+                      "node-a"
+                    ],
+                    "eligibleDevices": [
+                      "node-a"
+                    ],
+                    "leaseRemainingSeconds": null,
+                    "localRole": "authority",
+                    "policy": "owner-grant",
+                    "syncState": "ready"
+                  },
                   "authorityDevice": true,
                   "current": true,
                   "devices": 2,
@@ -67998,6 +68518,18 @@
                   "state": "active"
                 },
                 {
+                  "authority": {
+                    "authorities": [
+                      "node-a"
+                    ],
+                    "eligibleDevices": [
+                      "node-a"
+                    ],
+                    "leaseRemainingSeconds": null,
+                    "localRole": "authority",
+                    "policy": "owner-grant",
+                    "syncState": "ready"
+                  },
                   "authorityDevice": true,
                   "current": false,
                   "devices": 2,
@@ -68472,6 +69004,65 @@
                     "acceptRequests": {
                       "additionalProperties": {
                         "type": "boolean"
+                      },
+                      "type": "object"
+                    },
+                    "authorities": {
+                      "additionalProperties": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "authorities": {
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "eligibleDevices": {
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "leaseRemainingSeconds": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "localRole": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "policy": {
+                            "enum": [
+                              "same-account-auto",
+                              "owner-grant"
+                            ],
+                            "type": "string"
+                          },
+                          "syncState": {
+                            "enum": [
+                              "ready",
+                              "pending",
+                              "waiting-for-sync",
+                              "unknown"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "policy",
+                          "authorities",
+                          "eligibleDevices",
+                          "localRole",
+                          "syncState",
+                          "leaseRemainingSeconds"
+                        ],
+                        "type": "object"
                       },
                       "type": "object"
                     },
@@ -164248,6 +164839,227 @@
         {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
+          "description": "invalid organization or request policy"
+        },
+        {
+          "code": "unknown-space",
+          "dataSchema": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "spaceId"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "space"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "org": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "space": {
+                "type": "string"
+              },
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "the organization has no local directory"
+        },
+        {
+          "code": "ORG_ACTION_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "the principal cannot perform this action"
+        },
+        {
+          "code": "AUTHORITY_UNREACHABLE",
+          "dataSchema": null,
+          "description": "the organization authority is unavailable"
+        },
+        {
+          "code": "IDENTITY_CONFLICT",
+          "dataSchema": null,
+          "description": "the deployment issuer or local identity changed"
+        },
+        {
+          "code": "IDENTITY_UNBOUND",
+          "dataSchema": null,
+          "description": "sign in to the deployment that issued the address"
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the mailbox service is unavailable"
+        },
+        {
+          "code": "LAST_AUTHORITY_REFUSED",
+          "dataSchema": null,
+          "description": "the root must keep at least one authority"
+        },
+        {
+          "code": "DEVICE_NOT_FOUND",
+          "dataSchema": null,
+          "description": "the target must be an active member device"
+        },
+        {
+          "code": "MEMBERSHIP_NOT_INITIALIZED",
+          "dataSchema": null,
+          "description": "membership is not ready"
+        },
+        {
+          "code": "ORG_NETWORK_ERROR",
+          "dataSchema": null,
+          "description": "authority projection failed"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "org-authority-configure"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "org.authority.configure",
+      "owner": "daemon.org",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "add": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "policy": {
+            "enum": [
+              "same-account-auto",
+              "owner-grant"
+            ],
+            "type": "string"
+          },
+          "remove": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "authorities": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "policy": {
+            "enum": [
+              "same-account-auto",
+              "owner-grant"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "org",
+          "policy",
+          "authorities"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "a root retains an authority"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "the owner enables account authority admission",
+          "kind": "success",
+          "name": "automatic",
+          "params": {
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "policy": "same-account-auto"
+          },
+          "result": {
+            "authorities": [
+              "node-a"
+            ],
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "policy": "same-account-auto"
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "the last remaining authority cannot be removed",
+          "error": {
+            "code": "LAST_AUTHORITY_REFUSED",
+            "message": "appoint another authority first"
+          },
+          "kind": "domain-error",
+          "name": "last",
+          "params": {
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "remove": "node-a"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
           "description": "no data"
         },
         {
@@ -167327,6 +168139,62 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "authority": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authorities": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "eligibleDevices": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "leaseRemainingSeconds": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "localRole": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "policy": {
+                      "enum": [
+                        "same-account-auto",
+                        "owner-grant"
+                      ],
+                      "type": "string"
+                    },
+                    "syncState": {
+                      "enum": [
+                        "ready",
+                        "pending",
+                        "waiting-for-sync",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "policy",
+                    "authorities",
+                    "eligibleDevices",
+                    "localRole",
+                    "syncState",
+                    "leaseRemainingSeconds"
+                  ],
+                  "type": "object"
+                },
                 "authorityDevice": {
                   "type": [
                     "boolean",
@@ -167414,6 +168282,18 @@
             "ok": true,
             "orgs": [
               {
+                "authority": {
+                  "authorities": [
+                    "node-a"
+                  ],
+                  "eligibleDevices": [
+                    "node-a"
+                  ],
+                  "leaseRemainingSeconds": null,
+                  "localRole": "authority",
+                  "policy": "owner-grant",
+                  "syncState": "ready"
+                },
                 "authorityDevice": true,
                 "current": false,
                 "devices": 3,
@@ -167438,6 +168318,18 @@
             "ok": true,
             "orgs": [
               {
+                "authority": {
+                  "authorities": [
+                    "node-a"
+                  ],
+                  "eligibleDevices": [
+                    "node-a"
+                  ],
+                  "leaseRemainingSeconds": null,
+                  "localRole": "authority",
+                  "policy": "owner-grant",
+                  "syncState": "ready"
+                },
                 "authorityDevice": true,
                 "current": true,
                 "devices": 2,
@@ -167460,6 +168352,18 @@
                 "state": "active"
               },
               {
+                "authority": {
+                  "authorities": [
+                    "node-a"
+                  ],
+                  "eligibleDevices": [
+                    "node-a"
+                  ],
+                  "leaseRemainingSeconds": null,
+                  "localRole": "authority",
+                  "policy": "owner-grant",
+                  "syncState": "ready"
+                },
                 "authorityDevice": true,
                 "current": false,
                 "devices": 2,
@@ -167746,6 +168650,65 @@
           "acceptRequests": {
             "additionalProperties": {
               "type": "boolean"
+            },
+            "type": "object"
+          },
+          "authorities": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "authorities": {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "eligibleDevices": {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "leaseRemainingSeconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "localRole": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "policy": {
+                  "enum": [
+                    "same-account-auto",
+                    "owner-grant"
+                  ],
+                  "type": "string"
+                },
+                "syncState": {
+                  "enum": [
+                    "ready",
+                    "pending",
+                    "waiting-for-sync",
+                    "unknown"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "policy",
+                "authorities",
+                "eligibleDevices",
+                "localRole",
+                "syncState",
+                "leaseRemainingSeconds"
+              ],
+              "type": "object"
             },
             "type": "object"
           },

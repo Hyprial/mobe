@@ -225,7 +225,7 @@ func (e *Engine) dropHeld(slot *slotPort, conn net.Conn) {
 func (e *Engine) forwardSlotConn(mapped *mappedPeer, local net.Conn) {
 	defer e.wg.Done()
 	e.mu.Lock()
-	allowed := e.permitsAddressLocked(mapped.address)
+	allowed := e.permitsSyncAddressLocked(mapped.address)
 	e.mu.Unlock()
 	if !allowed {
 		_ = local.Close()
@@ -243,7 +243,7 @@ func (e *Engine) forwardSlotConn(mapped *mappedPeer, local net.Conn) {
 	}
 	pair := &connPair{left: local, right: remote}
 	e.mu.Lock()
-	if !e.up || e.mapped[mapped.mapping.Peer] != mapped || !e.permitsAddressLocked(mapped.address) {
+	if !e.up || e.mapped[mapped.mapping.Peer] != mapped || !e.permitsSyncAddressLocked(mapped.address) {
 		e.mu.Unlock()
 		pair.close()
 		return
@@ -282,7 +282,7 @@ func (e *Engine) bindSlotLocked(slot *slotPort, mapped *mappedPeer) []net.Conn {
 // that is what lets the daemon grow the pool without a sidecar restart.
 func (e *Engine) mapPeerSlot(peer, address string, port int, slotSpec string) (Mapping, error) {
 	e.mu.Lock()
-	if !e.permitsAddressLocked(address) {
+	if !e.permitsSyncAddressLocked(address) {
 		e.mu.Unlock()
 		return Mapping{}, ErrPeerUnknown
 	}

@@ -8645,6 +8645,47 @@
     }
    }
   ],
+  "org.authority.configure": [
+   {
+    "description": "the owner enables account authority admission",
+    "kind": "success",
+    "name": "automatic",
+    "params": {
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "policy": "same-account-auto"
+    },
+    "result": {
+     "authorities": [
+      "node-a"
+     ],
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "policy": "same-account-auto"
+    }
+   },
+   {
+    "description": "required input is missing",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "missing required fields"
+    },
+    "kind": "invalid-params",
+    "name": "missing-fields",
+    "params": {}
+   },
+   {
+    "description": "the last remaining authority cannot be removed",
+    "error": {
+     "code": "LAST_AUTHORITY_REFUSED",
+     "message": "appoint another authority first"
+    },
+    "kind": "domain-error",
+    "name": "last",
+    "params": {
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "remove": "node-a"
+    }
+   }
+  ],
   "org.create": [
    {
     "description": "a first create with a current device row",
@@ -9257,6 +9298,18 @@
      "ok": true,
      "orgs": [
       {
+       "authority": {
+        "authorities": [
+         "node-a"
+        ],
+        "eligibleDevices": [
+         "node-a"
+        ],
+        "leaseRemainingSeconds": null,
+        "localRole": "authority",
+        "policy": "owner-grant",
+        "syncState": "ready"
+       },
        "authorityDevice": true,
        "current": false,
        "devices": 3,
@@ -9281,6 +9334,18 @@
      "ok": true,
      "orgs": [
       {
+       "authority": {
+        "authorities": [
+         "node-a"
+        ],
+        "eligibleDevices": [
+         "node-a"
+        ],
+        "leaseRemainingSeconds": null,
+        "localRole": "authority",
+        "policy": "owner-grant",
+        "syncState": "ready"
+       },
        "authorityDevice": true,
        "current": true,
        "devices": 2,
@@ -9303,6 +9368,18 @@
        "state": "active"
       },
       {
+       "authority": {
+        "authorities": [
+         "node-a"
+        ],
+        "eligibleDevices": [
+         "node-a"
+        ],
+        "leaseRemainingSeconds": null,
+        "localRole": "authority",
+        "policy": "owner-grant",
+        "syncState": "ready"
+       },
        "authorityDevice": true,
        "current": false,
        "devices": 2,
@@ -57121,6 +57198,178 @@
     {
      "code": "INVALID_ARGUMENT",
      "dataSchema": null,
+     "description": "invalid organization or request policy"
+    },
+    {
+     "code": "unknown-space",
+     "dataSchema": {
+      "additionalProperties": false,
+      "anyOf": [
+       {
+        "required": [
+         "spaceId"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "space"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {
+       "org": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "space": {
+        "type": "string"
+       },
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "the organization has no local directory"
+    },
+    {
+     "code": "ORG_ACTION_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "the principal cannot perform this action"
+    },
+    {
+     "code": "AUTHORITY_UNREACHABLE",
+     "dataSchema": null,
+     "description": "the organization authority is unavailable"
+    },
+    {
+     "code": "IDENTITY_CONFLICT",
+     "dataSchema": null,
+     "description": "the deployment issuer or local identity changed"
+    },
+    {
+     "code": "IDENTITY_UNBOUND",
+     "dataSchema": null,
+     "description": "sign in to the deployment that issued the address"
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the mailbox service is unavailable"
+    },
+    {
+     "code": "LAST_AUTHORITY_REFUSED",
+     "dataSchema": null,
+     "description": "the root must keep at least one authority"
+    },
+    {
+     "code": "DEVICE_NOT_FOUND",
+     "dataSchema": null,
+     "description": "the target must be an active member device"
+    },
+    {
+     "code": "MEMBERSHIP_NOT_INITIALIZED",
+     "dataSchema": null,
+     "description": "membership is not ready"
+    },
+    {
+     "code": "ORG_NETWORK_ERROR",
+     "dataSchema": null,
+     "description": "authority projection failed"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "org.authority.configure",
+   "owner": "daemon.org",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "add": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "policy": {
+      "enum": [
+       "same-account-auto",
+       "owner-grant"
+      ],
+      "type": "string"
+     },
+     "remove": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "org"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "authorities": {
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "policy": {
+      "enum": [
+       "same-account-auto",
+       "owner-grant"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "org",
+     "policy",
+     "authorities"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
      "description": "no data"
     },
     {
@@ -59550,6 +59799,62 @@
       "items": {
        "additionalProperties": false,
        "properties": {
+        "authority": {
+         "additionalProperties": false,
+         "properties": {
+          "authorities": {
+           "items": {
+            "minLength": 1,
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "eligibleDevices": {
+           "items": {
+            "minLength": 1,
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "leaseRemainingSeconds": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "localRole": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "policy": {
+           "enum": [
+            "same-account-auto",
+            "owner-grant"
+           ],
+           "type": "string"
+          },
+          "syncState": {
+           "enum": [
+            "ready",
+            "pending",
+            "waiting-for-sync",
+            "unknown"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "policy",
+          "authorities",
+          "eligibleDevices",
+          "localRole",
+          "syncState",
+          "leaseRemainingSeconds"
+         ],
+         "type": "object"
+        },
         "authorityDevice": {
          "type": [
           "boolean",
@@ -59841,6 +60146,65 @@
      "acceptRequests": {
       "additionalProperties": {
        "type": "boolean"
+      },
+      "type": "object"
+     },
+     "authorities": {
+      "additionalProperties": {
+       "additionalProperties": false,
+       "properties": {
+        "authorities": {
+         "items": {
+          "minLength": 1,
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "eligibleDevices": {
+         "items": {
+          "minLength": 1,
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "leaseRemainingSeconds": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "localRole": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "policy": {
+         "enum": [
+          "same-account-auto",
+          "owner-grant"
+         ],
+         "type": "string"
+        },
+        "syncState": {
+         "enum": [
+          "ready",
+          "pending",
+          "waiting-for-sync",
+          "unknown"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "policy",
+        "authorities",
+        "eligibleDevices",
+        "localRole",
+        "syncState",
+        "leaseRemainingSeconds"
+       ],
+       "type": "object"
       },
       "type": "object"
      },

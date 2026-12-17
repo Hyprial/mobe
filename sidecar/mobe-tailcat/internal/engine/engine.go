@@ -729,6 +729,12 @@ func (e *Engine) inboundPeerKey(conn net.Conn) (key.NodePublic, bool) {
 	return server.PeerKey(conn.RemoteAddr())
 }
 
+func (e *Engine) admitsSync(pub key.NodePublic) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.admitsLocked(pub) || (e.membership != nil && e.membership.AllowsSync(pub.String(), ""))
+}
+
 func (e *Engine) acceptInbound(listener net.Listener, inboundTarget string) {
 	defer e.wg.Done()
 	network, address := splitTarget(inboundTarget)
@@ -740,7 +746,7 @@ func (e *Engine) acceptInbound(listener net.Listener, inboundTarget string) {
 		// The tunnel admits every key; the zenoh route accepts only the
 		// allow set (design §3.3). Unknown keys fail closed.
 		pub, ok := e.inboundPeerKey(remote)
-		if !ok || !e.admits(pub) {
+		if !ok || !e.admitsSync(pub) {
 			e.deniedCount.Add(1)
 			_ = remote.Close()
 			continue
@@ -757,7 +763,7 @@ func (e *Engine) acceptInbound(listener net.Listener, inboundTarget string) {
 		}
 		pair := &connPair{left: remote, right: local, peerKey: pub}
 		e.mu.Lock()
-		if !e.up || (e.membership != nil && !e.membership.Admits(pub.String())) {
+		if !e.up || (e.membership != nil && !e.membership.Admits(pub.String()) && !e.membership.AllowsSync(pub.String(), "")) {
 			e.mu.Unlock()
 			pair.close()
 			continue

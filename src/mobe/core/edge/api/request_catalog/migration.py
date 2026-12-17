@@ -168,6 +168,7 @@ MIGRATED_METHODS = frozenset(
         'org.acl.ls',
         'org.acl.revoke',
         'org.address',
+        'org.authority.configure',
         'org.request',
         'org.request_policy.set',
         'org.create',

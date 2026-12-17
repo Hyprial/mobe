@@ -14277,6 +14277,97 @@
         }
       ]
     },
+    "org.authority.configure": {
+      "path": "/daemon/request/org.authority.configure",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "policy": "same-account-auto"
+          },
+          {
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "remove": "node-a"
+          }
+        ],
+        "properties": {
+          "add": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "policy": {
+            "enum": [
+              "same-account-auto",
+              "owner-grant"
+            ],
+            "type": "string"
+          },
+          "remove": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "org",
+        "policy"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a root retains an authority"
+      },
+      "examples": [
+        {
+          "description": "the owner enables account authority admission",
+          "kind": "success",
+          "name": "automatic",
+          "params": {
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "policy": "same-account-auto"
+          },
+          "result": {
+            "authorities": [
+              "node-a"
+            ],
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "policy": "same-account-auto"
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "the last remaining authority cannot be removed",
+          "error": {
+            "code": "LAST_AUTHORITY_REFUSED",
+            "message": "appoint another authority first"
+          },
+          "kind": "domain-error",
+          "name": "last",
+          "params": {
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "remove": "node-a"
+          }
+        }
+      ]
+    },
     "org.create": {
       "path": "/daemon/request/org.create",
       "paramsSchema": {
@@ -15203,6 +15294,18 @@
             "ok": true,
             "orgs": [
               {
+                "authority": {
+                  "authorities": [
+                    "node-a"
+                  ],
+                  "eligibleDevices": [
+                    "node-a"
+                  ],
+                  "leaseRemainingSeconds": null,
+                  "localRole": "authority",
+                  "policy": "owner-grant",
+                  "syncState": "ready"
+                },
                 "authorityDevice": true,
                 "current": false,
                 "devices": 3,
@@ -15227,6 +15330,18 @@
             "ok": true,
             "orgs": [
               {
+                "authority": {
+                  "authorities": [
+                    "node-a"
+                  ],
+                  "eligibleDevices": [
+                    "node-a"
+                  ],
+                  "leaseRemainingSeconds": null,
+                  "localRole": "authority",
+                  "policy": "owner-grant",
+                  "syncState": "ready"
+                },
                 "authorityDevice": true,
                 "current": true,
                 "devices": 2,
@@ -15249,6 +15364,18 @@
                 "state": "active"
               },
               {
+                "authority": {
+                  "authorities": [
+                    "node-a"
+                  ],
+                  "eligibleDevices": [
+                    "node-a"
+                  ],
+                  "leaseRemainingSeconds": null,
+                  "localRole": "authority",
+                  "policy": "owner-grant",
+                  "syncState": "ready"
+                },
                 "authorityDevice": true,
                 "current": false,
                 "devices": 2,

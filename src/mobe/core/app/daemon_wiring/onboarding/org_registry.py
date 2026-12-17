@@ -28,6 +28,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
     validate_name,
 )
 from mobe.core.domain.cells.kinds.org.network.request.operations import (
+    activate_authority,
     claim_and_create_default_org,
     committed_org_deletion,
     default_create_intent,
@@ -245,6 +246,12 @@ class OrgRegistryLifecycle:
         left = left_organization_ids(self.app)
         if self.admission.principal() != principal:
             raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
+        def automatic(row):
+            replica = local.get(row.org_id)
+            if row.org_id in left or not row.creator or (replica and replica.seat == "removed"):
+                return False
+            return activate_authority(self.admission, registry, row, principal, replica)
+
         default_name = self._default_creation_name(principal.uid)
         if default is None:
             outcome = self.admission.claim_and_create_default_org(default_name)
@@ -264,29 +271,26 @@ class OrgRegistryLifecycle:
                         raise
                     self._log_join_failure(default.org_id, error)
                 else:
-                    self._request(
-                        default,
-                        principal,
-                        required=True,
-                        before_join=before_join,
-                        join_announced=before_join is not None,
-                        pending=pending,
-                    )
+                    if not automatic(default):
+                        self._request(
+                            default,
+                            principal,
+                            required=True,
+                            before_join=before_join,
+                            join_announced=before_join is not None,
+                            pending=pending,
+                        )
         elif not self._reconcile_teardown(default, local, registry):
             replica = local.get(default.org_id)
-            if (
-                (replica is not None and replica.attached)
-                or default_create_intent(
-                    self.app,
-                    org_key_for_space_id(default.org_id),
-                    default.org_id,
-                )
-            ):
-                pending = org_create_intent(
+            creating = default_create_intent(self.app, org_key_for_space_id(default.org_id), default.org_id)
+            if not creating and automatic(default):
+                local.pop(default.org_id, None)
+            elif (replica is not None and replica.attached) or creating:
+                intent = org_create_intent(
                     self.app.mobe_home,
                     org_key_for_space_id(default.org_id),
                 )
-                pending_name = None if pending is None else pending.get("initialName")
+                pending_name = None if intent is None else intent.get("initialName")
                 name = pending_name if isinstance(pending_name, str) else default_name
                 outcome = self.admission.claim_and_create_default_org(name, verified_default_org_id=default.org_id)
                 self._created_default(registry, outcome, default, fresh=outcome.winning_org is not None)
@@ -297,6 +301,8 @@ class OrgRegistryLifecycle:
             if record.is_default_for_creator or self._reconcile_teardown(record, local, registry):
                 continue
             replica = local.get(record.org_id)
+            if automatic(record):
+                continue
             if record.org_id in left or (replica is not None and replica.seat == "removed"):
                 registry.delete_self(record.org_id)
             else:

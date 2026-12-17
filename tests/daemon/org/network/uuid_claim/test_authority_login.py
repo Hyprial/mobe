@@ -1,0 +1,137 @@
+"""Account admission when the previous authority cannot serve its mailbox."""
+
+from threading import Event
+from types import SimpleNamespace
+
+from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
+from mobe.core.app.daemon_wiring.onboarding.org_registry import OrgRegistryLifecycle
+from mobe.core.domain.cells.kinds.org.network.request.address import decode_address_v2
+from mobe.core.runtime.ports import Scope
+from mobe.identity import MailboxPrincipal, OrgRegistryRecord
+from tests.support.tailnet_membership import key
+
+from .support import IsolatedOrgApp, UID, canonical_uuid4
+
+ISSUER = "https://issuer.example.invalid"
+
+
+def test_login_takes_authority_without_requesting_the_offline_device(tmp_path):
+    app = IsolatedOrgApp(tmp_path, node_id="new", user_issuer=ISSUER)
+    app.stop_event = Event()
+    app._orgfs_runtime = app._runtime
+    org_id = canonical_uuid4()
+    record = OrgRegistryRecord(org_id, "personal", UID, 100, "old-locator")
+    calls = []
+    registry = SimpleNamespace(
+        list_orgs=lambda: [record],
+        set_join_address=lambda root, address: calls.append((root, address)),
+        upsert_self=lambda root: None,
+    )
+    mailbox = SimpleNamespace(
+        lookup_mailbox_for_org=lambda root: None,
+        create_mailbox=lambda root: SimpleNamespace(mailbox_id="new-mailbox", issuer=ISSUER),
+    )
+    admission = OrgRequestAdmission(app, lambda *_: mailbox, None)
+    app._request_mailbox_ports = admission.authority_ports
+    app.org_request_admission = admission
+    admission.principal = lambda: MailboxPrincipal(ISSUER, UID, app.owner, 1)
+    admission.org_registry_claim = lambda: registry
+    admission.request = lambda address, **kw: calls.append(("unexpected", address)) or {"spaceId": org_id}
+    try:
+        OrgRegistryLifecycle(admission).discover()
+        assert calls[0][0] == org_id
+        locator = decode_address_v2(calls[0][1])
+        assert locator.org_id == org_id
+        assert locator.mailbox_id == "new-mailbox"
+        assert locator.authority_server_public == key("server-new")
+        assert not app.space_ids()
+        assert app._tailnet_service.status(app._tailnet_service.bind(
+            Scope(local_scope_id=org_id)
+        )).tailnet(org_id).role == "authority"
+    finally:
+        app.close()
+
+
+def test_authority_merges_the_original_replica_and_preserves_members(tmp_path, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.authorities import read_policy
+    from mobe.core.domain.cells.kinds.org.network.authorities.login import WaitingAuthority, waiting
+    from mobe.core.domain.cells.kinds.org.network.authorities.sync import _finish
+    from mobe.core.domain.cells.kinds.org.network.ipc import claim_and_create_default_org
+    from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2
+    from tests.daemon.org.cell_actor.replica_support import link_replicas
+    from tests.support.tailnet_membership import member
+    from .support import FakeOrgRegistryBackend
+    from .test_org_uuid_claim import _direct_service
+
+    first = IsolatedOrgApp(tmp_path, node_id="first", registry_claim=FakeOrgRegistryBackend())
+    second = IsolatedOrgApp(tmp_path, node_id="second", user_issuer=ISSUER)
+    try:
+        created = claim_and_create_default_org(first, "Original").created
+        root, acl = created["spaceId"], created["aclSpaceId"]
+        source = first._runtime.facade
+        source.write_text(root, "original.txt", "before authority went offline")
+        source.invite(root, "user:member", "rw")
+        source.invite(acl, "user:member", "ro")
+        link_replicas(first, second)
+        service = _direct_service(second)
+        port = second._tailnet_service
+        pending = WaitingAuthority(created["org"], OrgAddressV2(root, ISSUER, "box", key("server-second")), "session")
+        second.org_request_admission = SimpleNamespace(principal=lambda: "session")
+        second._org_waiting_authorities = {root: pending}
+        sidecar = second._forwarding_supervisor
+        sidecar.seed(root, members=[sidecar.local, member(first.owner, "first")])
+        monkeypatch.setattr(service, "_connect_tailnet_peers", lambda target: None)
+        _finish(second, service, pending, port.bind(Scope(local_scope_id=root)))
+        assert not waiting(second)
+        assert service._fs.read_text(root, "original.txt")[0] == "before authority went offline"
+        assert any(row.user == "user:member" for row in service._fs.members(root))
+        assert read_policy(source, acl)[0].authorities == ("first", "second")
+        assert port.status(port.bind(Scope(local_scope_id=root))).tailnet(root).authority_device_ids == ("first", "second")
+    finally:
+        second.close()
+        first.close()
+
+
+def test_holder_can_offer_only_to_the_org_owner_and_matching_server(tmp_path, monkeypatch):
+    from dataclasses import asdict
+    import pytest
+    from mobe.core.domain.cells.kinds.org.network.authorities.sync import nonce, supply
+    from mobe.core.domain.cells.kinds.org.network.ipc import claim_and_create_default_org
+    from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2
+    from mobe.core.domain.cells.kinds.org.network.request.ports import MailboxRequestItem
+    from mobe.kernel import DaemonRequestError
+    from .support import FakeOrgRegistryBackend
+
+    app = IsolatedOrgApp(tmp_path, node_id="supplier", registry_claim=FakeOrgRegistryBackend())
+    try:
+        created = claim_and_create_default_org(app, "Research").created
+        root = created["spaceId"]
+        address = OrgAddressV2(root, ISSUER, "new-mailbox", key("server-new"))
+        checked = SimpleNamespace(
+            device_public_key=address.authority_server_public, preferred_username="other",
+            nonce=nonce("owner", root, address.authority_server_public),
+        )
+        from .test_org_uuid_claim import _direct_service
+
+        app.org_request_admission = SimpleNamespace(authority_service=lambda: _direct_service(app))
+        app._request_mailbox_ports = SimpleNamespace(
+            verifier=SimpleNamespace(verify_request=lambda *args, **kwargs: checked)
+        )
+        offered = []
+        monkeypatch.setattr(app._tailnet_service, "offer_replica", lambda target, pin: offered.append(target.tailnet_id))
+        payload = {
+            "authority": {"serverPublic": address.authority_server_public, "owner": app.owner},
+            "proof": asdict(MailboxRequestItem("request", address.mailbox_id, "pending")),
+        }
+        with pytest.raises(DaemonRequestError):
+            supply(app, address, payload)
+        checked.preferred_username = app.owner
+        checked.device_public_key = key("unrelated")
+        with pytest.raises(DaemonRequestError):
+            supply(app, address, payload)
+        assert offered == []
+        checked.device_public_key = address.authority_server_public
+        assert supply(app, address, payload)["spaceId"] == root
+        assert offered == [root]
+    finally:
+        app.close()

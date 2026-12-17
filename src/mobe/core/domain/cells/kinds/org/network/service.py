@@ -96,7 +96,7 @@ from mobe.identity import (
 )
 
 from mobe.core.runtime.ports import (
-    InviteGrant, Op, Scope, TailnetError, TailnetPort,
+    InviteGrant, MembershipSnapshot, Op, Scope, TailnetError, TailnetPort,
 )
 from .tailnet import TailnetLifecycle
 from .tailnet.budget import JoinBudget
@@ -161,7 +161,7 @@ class OrgNetworkService(TailnetLifecycle):
         tailnet: TailnetPort | None = None,
         start_tailnet: Callable[[], None] | None = None,
         membership_timeout: float | None = None,
-        network_probe: Callable[[], dict] | None = None,
+        network_probe: Callable[[], MembershipSnapshot | dict] | None = None,
         network_isolated: bool = False,
         logger: _Logger | None = None,
         invite_ttl_seconds: float = DEFAULT_INVITE_TTL_SECONDS,
@@ -632,6 +632,28 @@ class OrgNetworkService(TailnetLifecycle):
         annotate_unbound_org_cells(self, view, orgs)
         annotate_deleted_orgs(self, view, org)
         return view
+
+    def configure_authorities(
+        self, org: str, *, policy: str | None = None, add: str | None = None, remove: str | None = None,
+    ) -> dict[str, Any]:
+        from .authorities import configure
+
+        result = configure(self, org, policy=policy, add=add, remove=remove)
+        self.reconcile_authorities(org)
+        return result
+
+    def reconcile_authorities(self, org: str | None = None) -> None:
+        from .authorities import project
+
+        if self._network_isolated:
+            return
+        for name in [org] if org else self._orgs():
+            try:
+                project(self, name)
+            except (OrgNetworkError, OrgFsError) as error:
+                if org is not None:
+                    raise
+                self._log("warn", "org", "org.authorities.pending", org=name, code=error.code)
 
     def require_roster_write_authority(self, org: str, space_id: str) -> None:
         """M2: refuse org-cell roster writes off the tailnet authority device."""

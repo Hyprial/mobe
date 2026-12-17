@@ -444,6 +444,9 @@ func (e *Engine) Readiness() membership.Readiness {
 	}
 	return m.Readiness()
 }
+func (e *Engine) permitsSyncAddressLocked(address string) bool {
+	return e.permitsAddressLocked(address) || e.membership.AllowsSync("", address)
+}
 func (e *Engine) permitsAddressLocked(address string) bool {
 	return e.membership == nil || e.membership.AllowsAddress(address)
 }
@@ -455,7 +458,7 @@ func (e *Engine) membershipChanged(id string, rev uint64, code string) {
 		return
 	}
 	for pair := range e.inboundPairs {
-		if !m.Admits(pair.peerKey.String()) {
+		if !m.Admits(pair.peerKey.String()) && !m.AllowsSync(pair.peerKey.String(), "") {
 			pair.close()
 			e.disconnected.Add(1)
 		}
@@ -469,7 +472,7 @@ func (e *Engine) membershipChanged(id string, rev uint64, code string) {
 		}
 	}
 	for name, mapped := range e.mapped {
-		if !m.AllowsAddress(mapped.address) {
+		if !e.permitsSyncAddressLocked(mapped.address) {
 			e.unmapLocked(name, mapped)
 		}
 	}

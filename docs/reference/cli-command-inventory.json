@@ -31,17 +31,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 286,
-    "rootInclusiveNodes": 287,
-    "leaves": 226,
+    "nodes": 287,
+    "rootInclusiveNodes": 288,
+    "leaves": 227,
     "groups": 60,
     "groupsIncludingRoot": 61,
     "executableGroups": 4,
-    "entries": 230,
+    "entries": 231,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 226,
+    "visibleEntries": 227,
     "rootParams": 0
   },
   "commands": [
@@ -9522,6 +9522,108 @@
           "hidden": false,
           "type": "str",
           "help": "Use a full UUID or group-UUID. For duplicate names, use id: followed by at least 8 UUID characters. Use name: to match a literal display name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "org authority",
+      "family": "org",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.org.commands",
+      "help": "Set the root policy or transfer authority as owner. Keep at least one authority device.",
+      "params": [
+        {
+          "opts": [
+            "org"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Root organization selector.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--policy"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "same-account-auto or owner-grant",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--add"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Active device ID to appoint.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--remove"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Device ID to demote. Combine with --add to transfer.",
           "nargs": 1,
           "metavar": null,
           "default": null,
