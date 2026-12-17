@@ -30,8 +30,6 @@ from ..support import TERMINAL_WAIT_SECONDS, _CompletionPorts, _settles, _spec
 def test_a_waiting_caller_reads_the_journal_rarely_and_wakes_on_completion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
-    # A long safety re-check separates "woken by the completion" from "found
-    # by the next re-check" by more than any runner jitter.
     monkeypatch.setattr(lifecycle_coordinator, "LIFECYCLE_WAIT_STORE_RECHECK_SECONDS", 3.0)
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router, block_effect_token="blocked:forward:0")
@@ -42,12 +40,13 @@ def test_a_waiting_caller_reads_the_journal_rarely_and_wakes_on_completion(
         completion_timeout=0.05,
         actor_host=actor_host,
     )
+    caller = threading.current_thread()
     reads = 0
     store_result = coordinator._store.result
 
     def counted(operation_id: str):  # type: ignore[no-untyped-def]
         nonlocal reads
-        if threading.current_thread().name == "waiter":
+        if threading.current_thread() is caller:
             reads += 1
         return store_result(operation_id)
 
@@ -56,37 +55,27 @@ def test_a_waiting_caller_reads_the_journal_rarely_and_wakes_on_completion(
         assert coordinator.submit(LifecycleOperation.create("blocked", _spec())) is PortAdmission.ACCEPTED
         assert _settles(lambda: len(ports.calls) >= 1)
 
-        outcome: dict[str, object] = {}
+        with pytest.raises(TimeoutError):
+            coordinator.wait("blocked", 1.0)
+        assert 1 <= reads <= 2
 
-        def wait(timeout: float = 1.0) -> None:
-            try:
-                outcome["result"] = coordinator.wait("blocked", timeout)
-            except TimeoutError as error:
-                outcome["error"] = error
+        terminal_wakes: list[bool] = []
+        condition_wait = coordinator._condition.wait
 
-        waiter = threading.Thread(target=wait, name="waiter")
-        waiter.start()
-        waiter.join(5)
-        assert isinstance(outcome.get("error"), TimeoutError)
-        # One read up front and nothing else within the 1 s wait; 50 ms
-        # polling made ~20.
-        assert reads <= 2, reads
+        def observe_wait(timeout: float | None = None) -> bool:
+            if threading.current_thread() is not caller:
+                return condition_wait(timeout)
+            ports.release.set()
+            notified = condition_wait(timeout)
+            cached = coordinator._results.get("blocked")
+            if cached is not None and cached.state is LifecycleState.COMPLETED:
+                terminal_wakes.append(notified)
+            return notified
 
-        released_at: list[float] = []
-        outcome.clear()
-        waiter = threading.Thread(
-            target=wait, args=(TERMINAL_WAIT_SECONDS,), name="waiter"
-        )
-        waiter.start()
-        time.sleep(0.1)
-        released_at.append(time.monotonic())
-        ports.release.set()
-        waiter.join(TERMINAL_WAIT_SECONDS)
-        woke = time.monotonic() - released_at[0]
-        result = outcome.get("result")
-        assert result is not None and result.state is LifecycleState.COMPLETED, outcome  # type: ignore[union-attr]
-        # Woken by the completion itself, not by the 3 s safety re-check.
-        assert woke < 1.5, woke
+        monkeypatch.setattr(coordinator._condition, "wait", observe_wait)
+        result = coordinator.wait("blocked", TERMINAL_WAIT_SECONDS)
+        assert result.state is LifecycleState.COMPLETED
+        assert terminal_wakes == [True]
     finally:
         ports.release.set()
         coordinator.drain(3.0)
