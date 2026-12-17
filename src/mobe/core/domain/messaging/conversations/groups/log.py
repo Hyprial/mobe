@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 import json
 from typing import Any, Protocol
 
@@ -51,6 +52,42 @@ class GroupRead:
     group_id: str | None = None
     state: GroupState = GroupState()
     root_entries: tuple[GroupEntry, ...] = ()
+    projected_joins: tuple[tuple[str, str], ...] | None = None
+
+    @cached_property
+    def _by_id(self) -> dict[str, GroupEntry]:
+        return {entry.entry_id: entry for entry in self.entries}
+
+    @cached_property
+    def _boundaries(self) -> dict[str, tuple[int, str]]:
+        current = dict(self.state.join_ids)
+        starts = {}
+        for reader, join_id in self.projected_joins or ():
+            event = self._by_id.get(join_id)
+            member = self.state.member(reader)
+            if event and event.system and member and current.get(reader) == join_id:
+                starts[reader] = max(event.order, (member.joined_at_ms, ""))
+        return starts
+
+    def entry_for(self, reader: str, entry: GroupEntry) -> GroupEntry | None:
+        """Limit a received entry and its quote to the reader's current admission."""
+        if self.projected_joins is None:
+            return entry
+        start = self._boundaries.get(reader)
+        if start is None or entry.order < start:
+            return None
+        if entry.reply_to:
+            parent = self._by_id.get(entry.reply_to.message_id)
+            if parent is None or parent.system or parent.order < start:
+                return replace(entry, reply_to=replace(entry.reply_to, excerpt=""))
+        return entry
+
+    def for_member(self, reader: str) -> GroupRead:
+        """Local documents retain their original history policy."""
+        if self.projected_joins is None:
+            return self
+        rows = tuple(visible for row in self.entries if (visible := self.entry_for(reader, row)) is not None)
+        return replace(self, entries=rows)
 
     @property
     def root_writer(self) -> str | None:

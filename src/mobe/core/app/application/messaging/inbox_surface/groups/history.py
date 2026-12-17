@@ -172,7 +172,7 @@ def group_history(app: Any, method: str, params: dict[str, Any],
     reader = member_id_of(app, str(caller.subject))
     if reader is None or state.member(reader, pending=read.pending) is None:
         raise _not_member(group_id)
-    rows = tuple(_Row(entry) for entry in read.entries)
+    rows = tuple(_Row(entry) for entry in read.for_member(reader).entries)
     names = _names(read.root_entries or read.entries)
     page = history_answer(
         params,
@@ -194,6 +194,8 @@ def group_history(app: Any, method: str, params: dict[str, Any],
 def _unread_item(app: Any, cid: str, personal: ViewerState) -> dict[str, Any]:
     read = read_for_member(app, cid, personal.viewer)
     position = personal.read_through(cid)
+    if read.projected_joins is not None and not any(row.order == position for row in read.entries):
+        position = (-1, "")
     unread = [entry for entry in read.entries if entry.system is None
               and entry.sender != personal.viewer and entry.order > position]
     latest = next((entry for entry in reversed(read.entries) if entry.system is None), None)
@@ -201,6 +203,8 @@ def _unread_item(app: Any, cid: str, personal: ViewerState) -> dict[str, Any]:
     if latest is not None:
         content = interaction_content(latest, read.overlays)
         names = _names(read.root_entries or read.entries)
+        if read.projected_joins is not None and (author := read.state.member(latest.sender)):
+            names[latest.sender] = author.display_name or author.member_id
         preview = {"messageId": latest.entry_id, "fromDisplayName": names.get(latest.sender, latest.sender),
                    "excerpt": content["message"][:280], "bodyOmitted": latest.body_omitted is not None}
     return {"conversationId": cid, "unreadCount": len(unread),

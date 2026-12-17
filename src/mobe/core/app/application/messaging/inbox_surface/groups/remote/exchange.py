@@ -110,7 +110,7 @@ def _snapshot(app, route, cid, lines):
         if (sender and sender.member_id in allowed and row.created_at_ms >= sender.joined_at_ms
                 and row.sender_join != allowed[sender.member_id]):
             return None
-    return read
+    return replace(read, projected_joins=tuple(allowed.items()))
 
 
 class GroupExchange:
@@ -248,7 +248,7 @@ class GroupExchange:
         known = set() if old is None else {row.entry_id for row in old[2].entries}
         for row in read.entries:
             if not row.system and row.entry_id not in known:
-                deliver_written(self.app, row, read.state)
+                deliver_written(self.app, row, read.state, projection=read)
         return True
 
     def _accept(self, route, cid, data):
