@@ -6,7 +6,7 @@
  * agent-create 不可用时没有「创建 Agent」；显示名按 owner 命中（userKey 不同也命中），identity.users.list
  * 被拒时显示 owner 段且不提示；头像只经共享加载器按 avatarKey 读取。
  */
-import { renderWithNotifications, expectUnavailableToast } from '../../../support/notify-harness';
+import { renderWithNotifications } from '../../../support/notify-harness';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ContactsScreen, createContactUsersPort, type ContactsShell } from '../../../../src/features/account';
@@ -353,9 +353,10 @@ describe('contacts', () => {
 
   it('keeps the directory open when only an organisation member address exists', async () => {
     const page = await openContacts(backend());
-    fireEvent.click(await within(group(page, 'members')).findByRole('button', { name: '给 Bob Chen 发消息' }));
+    const members = within(group(page, 'members'));
+    expect(await members.findByText('成员身份尚未核验，暂时无法私聊')).toBeTruthy();
+    expect(members.queryByRole('button', { name: '给 Bob Chen 发消息' })).toBeNull();
     expect(shellRecord.routes).toEqual([]);
-    expectUnavailableToast('成员私聊暂不可用。');
   });
 
   it('uses the verified UID in the viewed organisation even when the contact has a display name', async () => {

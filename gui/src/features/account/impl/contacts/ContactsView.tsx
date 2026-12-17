@@ -48,7 +48,8 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
               subtitle={row.subtitle}
               onClick={() => row.remote ? setRemoteId(row.id) : onOpen(row.panel)}
             />
-            {target !== null && onMessage ? (
+            {target === undefined && row.kind === 'person' && onMessage && <span>成员身份尚未核验，暂时无法私聊</span>}
+            {target && onMessage ? (
               <Button variant="secondary" size="sm" aria-label={`给 ${row.name} 发消息`} onClick={() => onMessage(row, target)}>
                 发消息
               </Button>

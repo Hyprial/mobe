@@ -292,18 +292,15 @@ describe('organisation overview page', () => {
   });
 
   it.each([undefined, 'bob', 'u.bob', 'user:u.ou_aaaaaaaaaaaaaaaa'])(
-    'keeps an unverified seat on the roster and retries the read without routing by name (%s)', async uidRef => {
+    'keeps an unverified seat on the roster and explains the unavailable chat before interaction (%s)', async uidRef => {
       const user = 'user:u.ou_aaaaaaaaaaaaaaaa';
       const port = backend({ 'orgfs.members': (_, params) => ({
         members: [{ space_id: params.spaceId, user, uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
       }) });
       await openOrg(port, { page: 'org', tab: 'members' });
-      const button = await screen.findByRole('button', { name: '给 u.ou_aaaaaaaaaaaaaaaa 发消息' });
-      const reads = () => port.calls.filter(call => call.method === 'orgfs.members').length;
-      const before = reads();
-      fireEvent.click(button);
+      expect(await screen.findByText('成员身份尚未核验，暂时无法私聊')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '给 u.ou_aaaaaaaaaaaaaaaa 发消息' })).toBeNull();
       expect(harnessRoute()?.page).toBe('org');
-      await waitFor(() => expect(reads()).toBeGreaterThan(before));
       expect(port.calls.some(call => call.method === 'message.send')).toBe(false);
     },
   );
