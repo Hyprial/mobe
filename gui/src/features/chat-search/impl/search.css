@@ -4,9 +4,6 @@
  */
 @media (min-width: 821px) {
   .app-popover:has(.chat-search) {
-    position: fixed;
-    inset: min(12dvh, var(--ui-popover-search-offset)) auto auto 50%;
-    transform: translateX(-50%);
     width: min(var(--ui-popover-search-width), 90vw);
     max-width: none;
     max-height: 76dvh;
