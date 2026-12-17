@@ -273,3 +273,58 @@
     transition: none;
   }
 }
+
+/* Give the side sheet room without stretching the standalone form. */
+.ui-shell-page.org-manage {
+  width: min(100%, calc(var(--ui-measure-content) + 2 * var(--ui-space-6)));
+  margin-inline: auto;
+  padding-top: clamp(var(--ui-space-2), 3vh, var(--ui-space-8));
+}
+
+.org-manage .ui-shell-page__title,
+.org-manage__body,
+.org-manage__split {
+  min-width: 0;
+}
+
+.org-manage__body {
+  padding-top: var(--ui-space-3);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-6);
+}
+
+.org-manage__split:not(:has(.org-manage__sheet)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.org-manage__panel {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-5);
+}
+
+.org-manage__facts {
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
+  padding: var(--ui-space-5);
+}
+
+@media (min-width: 821px) {
+  .ui-shell-page.org-manage:has(.org-manage__sheet) {
+    width: min(100%, var(--ui-measure-wide));
+  }
+}
+
+.org-manage__panel[data-org-section="roster"] {
+  reading-flow: grid-rows;
+}
+
+.org-manage__panel[data-org-section="roster"] > .org-manage__actions {
+  order: 1;
+}
+
+.org-manage__list > li {
+  min-width: 0;
+  padding: var(--ui-space-1);
+  background: var(--ui-surface-muted);
+  border-radius: var(--ui-radius-md);
+}

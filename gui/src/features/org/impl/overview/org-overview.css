@@ -96,7 +96,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--ui-space-2);
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 .org-overview__empty,
@@ -170,4 +170,76 @@
   display: grid;
   justify-items: center;
   gap: var(--ui-space-2);
+}
+
+/* Align the organisation title, tabs and content with the 720px Demo column. */
+.ui-shell-page.org-overview {
+  width: min(100%, calc(var(--ui-measure-content) + 2 * var(--ui-space-6)));
+  margin-inline: auto;
+  padding-top: clamp(var(--ui-space-2), 3vh, var(--ui-space-8));
+}
+
+.org-overview .ui-shell-page__title,
+.org-overview__body,
+.org-overview__panel {
+  min-width: 0;
+}
+
+.org-overview__body,
+.org-overview__panel {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-5);
+}
+
+.org-overview__body {
+  padding-top: var(--ui-space-3);
+  gap: var(--ui-space-6);
+}
+
+.org-stat {
+  padding: var(--ui-space-4);
+  background: var(--ui-surface-muted);
+  border: 0;
+}
+
+.org-stat__value {
+  font-size: var(--ui-text-xl);
+}
+
+.org-overview__list > li {
+  min-width: 0;
+  padding: var(--ui-space-1);
+  background: var(--ui-surface-muted);
+  border-radius: var(--ui-radius-md);
+}
+
+.org-overview__panel[data-org-section="members"] {
+  reading-flow: grid-rows;
+}
+
+.org-overview__panel[data-org-section="members"] .org-overview__actions {
+  order: 1;
+}
+
+.org-overview__empty {
+  padding: var(--ui-space-10) var(--ui-space-4);
+  text-align: center;
+}
+
+.org-overview__invite {
+  gap: var(--ui-space-5);
+}
+
+.org-overview__invite .org-overview__hint {
+  width: 100%;
+  padding: var(--ui-space-5);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-md);
+  line-height: var(--ui-leading-normal);
+}
+
+.org-invite-dialog .ui-dialog__body > * + * {
+  margin-top: var(--ui-space-4);
 }

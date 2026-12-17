@@ -153,3 +153,13 @@
     transition: none;
   }
 }
+
+.ui-shell-page:has(> .ui-shell-page__body > .user-settings) {
+  width: min(100%, calc(var(--ui-measure-content) + 2 * var(--ui-space-6)));
+  margin-inline: auto;
+  padding-top: clamp(var(--ui-space-2), 3vh, var(--ui-space-8));
+}
+
+.user-settings {
+  padding-top: var(--ui-space-4);
+}
