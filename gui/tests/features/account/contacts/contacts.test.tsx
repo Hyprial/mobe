@@ -359,6 +359,26 @@ describe('contacts', () => {
     expect(shellRecord.routes).toEqual([]);
   });
 
+  it('rechecks the current roster without leaving contacts or sending a message', async () => {
+    let verified = false;
+    const port = backend({ 'orgfs.members': (_, params) => ({
+      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+        ...(verified ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
+    }) });
+    const page = await openContacts(port);
+    const members = within(group(page, 'members'));
+    const reload = await members.findByRole('button', { name: '重新读取成员身份' });
+    const reads = () => port.calls.filter(call => call.method === 'orgfs.members').length;
+    const before = reads();
+    verified = true;
+    fireEvent.click(reload);
+    expect(await members.findByRole('button', { name: '给 Bob Chen 发消息' })).toBeTruthy();
+    expect(reads()).toBe(before + 1);
+    expect(members.queryByText('重新读取成员身份')).toBeNull();
+    expect(shellRecord.routes).toEqual([]);
+    expect(port.calls.some(call => call.method === 'message.send')).toBe(false);
+  });
+
   it('uses the verified UID in the viewed organisation even when the contact has a display name', async () => {
     const uidRef = 'u.ou_aaaaaaaaaaaaaaaa';
     const page = await openContacts(backend({ 'orgfs.members': (_, params) => ({

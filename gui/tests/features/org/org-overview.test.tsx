@@ -291,6 +291,23 @@ describe('organisation overview page', () => {
     expect(harnessRoute()).toEqual({ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' });
   });
 
+  it.each(['overview', 'members'] as const)('rechecks a member from %s only on request', async tab => {
+    let verified = false;
+    const port = backend({ 'orgfs.members': (_, params) => ({
+      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+        ...(verified ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
+    }) });
+    await openOrg(port, { page: 'org', tab });
+    const reload = await screen.findByRole('button', { name: '重新读取成员身份' });
+    expect(screen.getByText(/联系组织所有者/)).toBeTruthy();
+    verified = true;
+    fireEvent.click(reload);
+    expect(await screen.findByRole('button', { name: '给 bob 发消息' })).toBeTruthy();
+    expect(screen.queryByText('重新读取成员身份')).toBeNull();
+    expect(harnessRoute()?.page).toBe('org');
+    expect(port.calls.some(call => call.method === 'message.send')).toBe(false);
+  });
+
   it.each([undefined, 'bob', 'u.bob', 'user:u.ou_aaaaaaaaaaaaaaaa'])(
     'keeps an unverified seat on the roster and explains the unavailable chat before interaction (%s)', async uidRef => {
       const user = 'user:u.ou_aaaaaaaaaaaaaaaa';
