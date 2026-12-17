@@ -42,7 +42,7 @@ export function useGroupRoster(orgId: string | null, groupId: string, active: bo
     const reason = (seed: GroupCandidateSeed) => {
       if (seed.kind !== 'user') return undefined;
       if (blocked) return blocked;
-      if (!seed.reference || !verified.has(seed.id)) return '成员身份尚未核验，请重新读取。若仍不可用，请联系组织所有者核对入组账号。';
+      if (!seed.reference || !verified.has(seed.id)) return '成员身份尚未核验，请重新读取组织成员。若仍未核验，请联系组织所有者核对入组账号。';
     };
     const hint = !provided ? undefined : blocked ?? `可搜索「${summary?.name}」中的成员和可添加的 Agent。找不到时请确认双方选中了同一组织。`;
     return { reason, hint };

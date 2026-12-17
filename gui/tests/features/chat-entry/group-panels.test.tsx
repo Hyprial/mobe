@@ -382,7 +382,7 @@ describe('organization members on existing root groups', () => {
     render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
     fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
     expect(await screen.findByRole('switch', { name: '小鲍' })).toBeDisabled();
-    expect(screen.getByText(/尚未核验/)).toBeTruthy();
+    expect(screen.getByText(/尚未核验，请重新读取组织成员。.*联系组织所有者核对入组账号/)).toBeTruthy();
     expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
     verified = true;
     fireEvent.click(screen.getByRole('button', { name: '重新读取组织成员' }));
