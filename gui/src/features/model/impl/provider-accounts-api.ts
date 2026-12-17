@@ -85,6 +85,8 @@ export interface ImportKeyInput {
 }
 
 export interface ProviderAccountsApi {
+  readonly tools?: Pick<GeneratedClient['user']['provider']['tools'], 'inspect'>
+    & Partial<Omit<GeneratedClient['user']['provider']['tools'], 'inspect'>>;
   readonly list: (signal?: AbortSignal) => Promise<readonly ProviderEntry[]>;
   readonly catalog?: (signal?: AbortSignal) => Promise<UserProviderCatalogResult>;
   readonly importKey?: (input: ImportKeyInput) => Promise<void>;
@@ -332,6 +334,12 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
     }),
   };
 
+  const tools = provider.tools;
+  if (can('user.provider.tools.inspect', tools?.inspect)) {
+    const canInstall = can('user.provider.tools.install', tools.install)
+      && can('user.provider.tools.operation', tools.operation) && can('user.provider.tools.cancel', tools.cancel);
+    api.tools = canInstall ? tools : { inspect: tools.inspect };
+  }
   if (can('user.provider.catalog', provider.catalog)) {
     const readCatalog = provider.catalog;
     api.catalog = (signal) => call('catalog', 'user.provider.catalog', async () => {
@@ -343,7 +351,9 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
   if (canLogin) {
     api.importKey = ({ provider: name, secret, createOnly }) => call('import-key', 'user.provider.login', async () => {
       const result: unknown = await login({ provider: name, kind: 'api-key', secret, ...(createOnly ? { new: true } : {}) });
-      if (!isRecord(result) || typeof result.state !== 'string') throw invalid('import-key', 'user.provider.login', true);
+      if (!isRecord(result) || result.state !== 'ready' || result.provider !== name) {
+        throw invalid('import-key', 'user.provider.login', true);
+      }
     });
   }
   if (canStatus) {

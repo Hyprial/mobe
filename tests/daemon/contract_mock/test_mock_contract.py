@@ -17,6 +17,10 @@ PROVIDER_KEY_METHODS = (
     "user.provider.setEnabled",
     "user.provider.update",
     "user.provider.catalog",
+    "user.provider.tools.inspect",
+    "user.provider.tools.install",
+    "user.provider.tools.operation",
+    "user.provider.tools.cancel",
     "user.provider.models",
     "user.provider.list", "user.provider.login", "user.provider.logout", "user.provider.login.status", "user.provider.login.cancel", "user.provider.login.callback",
 )

@@ -48,6 +48,59 @@ def _send(*, json_output: bool = True) -> list[str]:
     return args
 
 
+@pytest.mark.parametrize(
+    ("status", "uri", "show_wait"),
+    [
+        ("offline", TARGET, True),
+        ("offline", OTHER, False),
+        ("online", TARGET, False),
+        ("unknown", TARGET, False),
+        ("timeout", TARGET, False),
+    ],
+)
+def test_operator_send_checks_only_the_receipted_agent(
+    monkeypatch: pytest.MonkeyPatch, status: str, uri: str, show_wait: bool
+) -> None:
+    calls = []
+    delivery = {"target": TARGET, "messageId": "m-1", "accepted": True, "queued": False}
+
+    def request(method: str, params: dict[str, Any], **kwargs: Any) -> Any:
+        calls.append(method)
+        if method == "message.send":
+            return {"ok": True, "actingPrincipal": "user:op", "deliveries": [delivery]}
+        assert method == "agent.get"
+        assert params == {"name": TARGET}
+        assert kwargs["restore_wait"] == 0
+        assert 0 < kwargs["timeout"] <= 1
+        if status == "timeout":
+            raise TimeoutError()
+        return {"ok": True, "agent": {"uri": uri, "status": status}}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    result = _invoke("send", "--from", "user:op", "--to", "bob", "--summary", "s", "hello")
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == f"sent    {TARGET}  m-1…\n"
+    assert calls == ["message.send", "agent.get"]
+    if show_wait:
+        assert "offline" in result.stderr and "waiting" in result.stderr
+        assert "do not resend" in result.stderr
+    else:
+        assert not result.stderr
+
+
+def test_operator_json_send_does_not_probe_or_change_the_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delivery = {"target": TARGET, "messageId": "m-1", "accepted": True, "queued": False}
+    reply = {"ok": True, "actingPrincipal": "user:op", "deliveries": [delivery]}
+    calls = _record(monkeypatch, answer=reply)
+    result = _invoke("send", "--from", "user:op", "--to", "bob", "--summary", "s", "hi", "--json")
+    assert result.exit_code == 0 and not result.stderr
+    assert json.loads(result.stdout) == {**reply, "queued": False}
+    assert [method for method, _ in calls] == ["message.send"]
+
+
 def test_queued_reason_is_a_successful_single_call_queued_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

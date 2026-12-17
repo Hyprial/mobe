@@ -42,7 +42,8 @@
  * - `AgentPanel` and `AvatarPage` wire `useNotifyUnavailable()` into their controllers.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ConfirmDialog } from '../../components/primitives';
+import { ConfirmDialog, Dialog, Select } from '../../components/primitives';
+import { DeviceTools, createProviderAccountsApi, type ProviderAccountsApi } from '../../features/model';
 import { useNotifyUnavailable } from '../../components/notifications';
 import {
   AgentEditView,
@@ -53,6 +54,7 @@ import {
   useAgentEditController,
   useAgentPanelController,
   type AgentEditControllerInput,
+  type AgentEditViewModel,
   type AgentEditShell,
   type AgentPanelShell,
   type AgentPorts,
@@ -75,6 +77,7 @@ import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type RouteContext, type ShellApi } from './types';
 
 interface AgentsModulePorts {
+  readonly agentProviders?: ProviderAccountsApi | undefined;
   readonly agents: AgentPorts;
   readonly avatar: AvatarPorts;
 }
@@ -110,6 +113,27 @@ function useSharedInput(ctx: Ctx, ref: { readonly current: ShellApi }) {
     ownerName: useOwnerName(ctx),
     ...(deviceShown ? { onOpenDevice: () => ref.current.navigate({ page: 'device', section: 'provider-keys' }) } : {}),
   } satisfies Partial<AgentEditControllerInput>;
+}
+
+function useAgentSetup(ctx: Ctx, model: AgentEditViewModel) {
+  const [open, setOpen] = useState(false);
+  const [method, setMethod] = useState<'api-key' | 'subscription'>('api-key');
+  const api = ctx.ports?.agentProviders;
+  if (!api?.tools || !ctx.authenticated) return {};
+  const engine = model.editor?.kind === 'harness' ? model.editor.harness : model.members.harness[0]?.kind;
+  if (engine !== 'pi' && engine !== 'codex' && engine !== 'claude') return {};
+  return {
+    action: { onOpenDevice: () => setOpen(true) },
+    dialog: open && <Dialog open title={`接入 AI · ${engine}`} onClose={() => setOpen(false)}
+      actions={[{ label: '返回 Agent', onClick: () => setOpen(false) }]}>
+      <div className="device-tools">
+        <Select aria-label="授权方式" value={method} options={[
+          { value: 'api-key', label: 'API Key' }, { value: 'subscription', label: '账号登录' },
+        ]} onValueChange={value => setMethod(value === 'subscription' ? value : 'api-key')} />
+        <DeviceTools key={engine} api={api} engine={engine} method={method} />
+      </div>
+    </Dialog>,
+  };
 }
 
 function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: AgentEditRoute }) {
@@ -159,9 +183,11 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
     ...(loadPreview && destroy ? { onDelete: () => setDeleting(true) } : {}),
   });
   const name = model.basics.displayName || agentId;
+  const setup = useAgentSetup(ctx, model);
   return (
     <>
-      <AgentEditView model={model} actions={{ ...actions, onTryChat: tryChat, openingTrial }} focusTitle={route.focusTitle === true} />
+      <AgentEditView model={model} actions={{ ...actions, ...setup.action, onTryChat: tryChat, openingTrial }} focusTitle={route.focusTitle === true} />
+      {setup.dialog}
       {deleting && loadPreview && destroy ? (
         <DeleteAgentDialog
           name={name}
@@ -263,13 +289,15 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
     ...(contactsShown ? { onOpenContacts: () => ref.current.navigate({ page: 'contacts' }) } : {}),
   });
   const discard = actions.onDiscard;
+  const setup = useAgentSetup(ctx, model);
   const onDiscard = discard && (() => {
     ref.current.avatarDraft.clear(NEW_AGENT_AVATAR);
     discard();
   });
   return (
     <>
-      <AgentEditView model={model} actions={{ ...actions, onDiscard }} />
+      <AgentEditView model={model} actions={{ ...actions, ...setup.action, onDiscard }} />
+      {setup.dialog}
       {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
     </>
   );
@@ -315,7 +343,9 @@ function AvatarPage({ ctx, subject }: { readonly ctx: Ctx; readonly subject: Ava
 
 export const agentsModule = defineRouteModule<AgentsModulePorts>({
   id: 'agents',
-  createPorts: (input) => ({ agents: createAgentPorts(input), avatar: createAvatarPorts(input) }),
+  createPorts: (input) => ({
+    agents: createAgentPorts(input), avatar: createAvatarPorts(input), agentProviders: createProviderAccountsApi(input),
+  }),
   pages: {
     'agent-create': (ctx) => <AgentCreatePage ctx={ctx} />,
     'agent-edit': (ctx) => <AgentEditPage key={ctx.route.agentId} ctx={ctx} route={ctx.route} />,

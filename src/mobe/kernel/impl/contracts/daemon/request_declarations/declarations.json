@@ -13837,6 +13837,223 @@
     }
    }
   ],
+  "user.provider.tools.cancel": [
+   {
+    "description": "Local operator request.",
+    "kind": "success",
+    "name": "accepted",
+    "params": {
+     "operationId": "example-flow"
+    },
+    "result": {
+     "operationId": "example-flow",
+     "phase": "canceled",
+     "reason": "",
+     "received": 0,
+     "total": 100241570
+    }
+   },
+   {
+    "description": "Unexpected parameter.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Unexpected parameter."
+    },
+    "kind": "invalid-params",
+    "name": "invalid",
+    "params": {
+     "extra": true
+    }
+   },
+   {
+    "description": "Account service unavailable.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {
+     "operationId": "example-flow"
+    }
+   },
+   {
+    "description": "Only an admitted local operator may access accounts.",
+    "error": {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "message": "Operator required."
+    },
+    "kind": "domain-error",
+    "name": "denied",
+    "params": {
+     "operationId": "example-flow"
+    }
+   }
+  ],
+  "user.provider.tools.inspect": [
+   {
+    "description": "Local operator request.",
+    "kind": "success",
+    "name": "accepted",
+    "params": {
+     "tool": "pi"
+    },
+    "result": {
+     "automatic": false,
+     "compatibility": "unknown",
+     "platform": "Linux/x86_64",
+     "service": "on-demand",
+     "state": "missing",
+     "tool": "pi",
+     "version": ""
+    }
+   },
+   {
+    "description": "Unexpected parameter.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Unexpected parameter."
+    },
+    "kind": "invalid-params",
+    "name": "invalid",
+    "params": {
+     "extra": true
+    }
+   },
+   {
+    "description": "Account service unavailable.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {
+     "tool": "pi"
+    }
+   },
+   {
+    "description": "Only an admitted local operator may access accounts.",
+    "error": {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "message": "Operator required."
+    },
+    "kind": "domain-error",
+    "name": "denied",
+    "params": {
+     "tool": "pi"
+    }
+   }
+  ],
+  "user.provider.tools.install": [
+   {
+    "description": "Local operator request.",
+    "kind": "success",
+    "name": "accepted",
+    "params": {
+     "approve": true,
+     "tool": "magpie"
+    },
+    "result": {
+     "operationId": "example-flow",
+     "phase": "downloading",
+     "reason": "",
+     "received": 0,
+     "total": 100241570
+    }
+   },
+   {
+    "description": "Unexpected parameter.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Unexpected parameter."
+    },
+    "kind": "invalid-params",
+    "name": "invalid",
+    "params": {
+     "extra": true
+    }
+   },
+   {
+    "description": "Account service unavailable.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {
+     "approve": true,
+     "tool": "magpie"
+    }
+   },
+   {
+    "description": "Only an admitted local operator may access accounts.",
+    "error": {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "message": "Operator required."
+    },
+    "kind": "domain-error",
+    "name": "denied",
+    "params": {
+     "approve": true,
+     "tool": "magpie"
+    }
+   }
+  ],
+  "user.provider.tools.operation": [
+   {
+    "description": "Local operator request.",
+    "kind": "success",
+    "name": "accepted",
+    "params": {
+     "operationId": "example-flow"
+    },
+    "result": {
+     "operationId": "example-flow",
+     "phase": "downloading",
+     "reason": "",
+     "received": 0,
+     "total": 100241570
+    }
+   },
+   {
+    "description": "Unexpected parameter.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Unexpected parameter."
+    },
+    "kind": "invalid-params",
+    "name": "invalid",
+    "params": {
+     "extra": true
+    }
+   },
+   {
+    "description": "Account service unavailable.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {
+     "operationId": "example-flow"
+    }
+   },
+   {
+    "description": "Only an admitted local operator may access accounts.",
+    "error": {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "message": "Operator required."
+    },
+    "kind": "domain-error",
+    "name": "denied",
+    "params": {
+     "operationId": "example-flow"
+    }
+   }
+  ],
   "user.provider.update": [
    {
     "description": "Local operator request.",
@@ -91275,6 +91492,520 @@
     "type": "object"
    },
    "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_AUTH_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_UPSTREAM_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "user.provider.tools.cancel",
+   "owner": "daemon.provider-accounts",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "operationId": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "operationId"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "operationId": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "type": "string"
+     },
+     "phase": {
+      "enum": [
+       "starting",
+       "downloading",
+       "verifying",
+       "publishing",
+       "installed",
+       "failed",
+       "canceled"
+      ]
+     },
+     "reason": {
+      "enum": [
+       "",
+       "integrity",
+       "destination",
+       "download"
+      ]
+     },
+     "received": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "total": {
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "operationId",
+     "phase",
+     "received",
+     "total",
+     "reason"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_AUTH_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_UPSTREAM_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "user.provider.tools.inspect",
+   "owner": "daemon.provider-accounts",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "tool": {
+      "enum": [
+       "magpie",
+       "codex",
+       "claude",
+       "pi",
+       "agy"
+      ]
+     }
+    },
+    "required": [
+     "tool"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "automatic": {
+      "type": "boolean"
+     },
+     "compatibility": {
+      "enum": [
+       "supported",
+       "unknown",
+       "unsupported"
+      ]
+     },
+     "platform": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+     },
+     "service": {
+      "enum": [
+       "unknown",
+       "stopped",
+       "running",
+       "unregistered",
+       "on-demand"
+      ]
+     },
+     "state": {
+      "enum": [
+       "missing",
+       "installed",
+       "failed"
+      ]
+     },
+     "tool": {
+      "enum": [
+       "magpie",
+       "codex",
+       "claude",
+       "pi",
+       "agy"
+      ]
+     },
+     "version": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "tool",
+     "state",
+     "service",
+     "compatibility",
+     "version",
+     "automatic",
+     "platform"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_AUTH_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_UPSTREAM_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "user.provider.tools.install",
+   "owner": "daemon.provider-accounts",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "approve": {
+      "const": true
+     },
+     "tool": {
+      "const": "magpie"
+     }
+    },
+    "required": [
+     "tool",
+     "approve"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "operationId": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "type": "string"
+     },
+     "phase": {
+      "enum": [
+       "starting",
+       "downloading",
+       "verifying",
+       "publishing",
+       "installed",
+       "failed",
+       "canceled"
+      ]
+     },
+     "reason": {
+      "enum": [
+       "",
+       "integrity",
+       "destination",
+       "download"
+      ]
+     },
+     "received": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "total": {
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "operationId",
+     "phase",
+     "received",
+     "total",
+     "reason"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_AUTH_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_UPSTREAM_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "user.provider.tools.operation",
+   "owner": "daemon.provider-accounts",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "operationId": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "operationId"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "operationId": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "type": "string"
+     },
+     "phase": {
+      "enum": [
+       "starting",
+       "downloading",
+       "verifying",
+       "publishing",
+       "installed",
+       "failed",
+       "canceled"
+      ]
+     },
+     "reason": {
+      "enum": [
+       "",
+       "integrity",
+       "destination",
+       "download"
+      ]
+     },
+     "received": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "total": {
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "operationId",
+     "phase",
+     "received",
+     "total",
+     "reason"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
   },
   {
    "audience": [

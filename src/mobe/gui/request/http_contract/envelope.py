@@ -32,7 +32,11 @@ DESCRIPTION: Final = (
     "bearer authenticates the caller to the transport; ordinary business target "
     "fields remain declared params, and daemon authorization remains authoritative. "
     "Per-method membership and business JSON Schemas come from the daemon "
-    "catalog, never from this document's hand-maintained list."
+    "catalog. The request budget is checked before dispatch. Exhaustion returns "
+    "408 with dispatch=not-dispatched. For timeouts, cancellations or disconnects "
+    "after dispatch, the envelope reports dispatched or unknown. Neither implies "
+    "rollback. Use the envelope dispatch field even for status codes shared by "
+    "transport and domain errors."
 )
 
 
@@ -104,18 +108,12 @@ _ERRORS_BY_STATUS: Final = MappingProxyType(
 STATUS_DESCRIPTIONS: Final = MappingProxyType(
     {
         200: "Success envelope with the declared result.",
-        400: (
-            "Schema/framing rejection before dispatch or daemon argument error after dispatch. "
-            "Check the envelope."
-        ),
+        400: "Invalid request before dispatch or daemon argument error after dispatch.",
         401: "Missing or invalid server bearer token. No dispatch.",
-        403: (
-            "Host/Origin/caller-selector rejection before dispatch or daemon authorization "
-            "error after dispatch. Check the envelope."
-        ),
+        403: "Host/Origin/selector denied before dispatch or daemon denial after dispatch.",
         404: "Unknown or unexposed method. No dispatch.",
         405: "Wrong HTTP method. No dispatch.",
-        408: "Timeout before dispatch or at daemon. Check envelope dispatch.",
+        408: "Timeout before dispatch or at daemon.",
         409: "Catalog or version mismatch. No dispatch.",
         411: "Missing Content-Length. No dispatch.",
         413: "Request body too large. No dispatch.",
@@ -123,13 +121,10 @@ STATUS_DESCRIPTIONS: Final = MappingProxyType(
         415: "Unsupported media type. No dispatch.",
         429: "Concurrency limit reached. No dispatch.",
         431: "Headers too large. No dispatch.",
-        500: "Internal or undeclared daemon failure. Check envelope dispatch.",
+        500: "Internal or undeclared daemon failure.",
         502: "Invalid daemon response. Dispatch may be unknown.",
-        503: (
-            "Local readiness failure prevents dispatch. Daemon failure may leave "
-            "dispatch unknown. Check envelope dispatch."
-        ),
-        504: "Daemon timeout. Check envelope dispatch, which may be unknown.",
+        503: "Local refusal before dispatch or daemon failure with uncertain dispatch.",
+        504: "Daemon timeout. Dispatch may be unknown.",
     }
 )
 
