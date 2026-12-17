@@ -152,9 +152,12 @@ func members[I any](tn *storedTailnet[I]) []Member {
 func roster[I any](tn *storedTailnet[I]) Roster {
 	return Roster{TailnetID: tn.TailnetID, Authority: tn.Authority, Revision: tn.Revision, Members: members(tn), LeaseSeconds: 300, Closed: tn.Closed, ClosedAtMs: tn.ClosedAtMs}
 }
-func (m *Manager) valid(tn *Tailnet, now time.Time) bool {
+func (m *Manager) activeIdentityLocked(tn *Tailnet) bool {
 	local, ok := tn.Members[m.self.DeviceID]
-	return !m.closed && !m.poisoned && !m.suspended[tn.TailnetID] && ok && local.State == "active" && sameIdentity(local, m.self) && (isAuthority(tn.Authority, m.self) || now.Before(m.leases[tn.TailnetID]))
+	return !m.closed && !m.poisoned && !m.suspended[tn.TailnetID] && ok && local.State == "active" && sameIdentity(local, m.self)
+}
+func (m *Manager) valid(tn *Tailnet, now time.Time) bool {
+	return m.activeIdentityLocked(tn) && (isAuthority(tn.Authority, m.self) || now.Before(m.leases[tn.TailnetID]))
 }
 func (m *Manager) admitsLocked(public string) bool {
 	for _, tn := range m.store.Tailnets {

@@ -94,6 +94,13 @@ a sibling. A revoked device, replaced seat, mismatched pin, stale revision,
 unsupported peer or unavailable proof cannot authorize a message. Reads
 use the existing `error` envelope and never return a cached result on error.
 
+On the local member, check access both before the exchange and before
+returning any data. A matching active device without a current lease reports
+`MEMBERSHIP_LEASE_EXPIRED`. An unreachable authority reports
+`AUTHORITY_UNREACHABLE`. Neither permits use of the stored roster. Closed,
+suspended, revoked or mismatched devices remain denied even if the lease
+has also expired. An explicit refusal from the authority is never retried.
+
 The stdio budget is 35 seconds with a 30-second control deadline. Frames
 retain the 1 MiB limit. An oversized proof or result fails as a whole.
 The daemon must obtain fresh evidence before sending, opening, retrying
