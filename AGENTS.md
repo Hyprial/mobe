@@ -124,6 +124,7 @@ mock 数据只有一个来源：例子只在契约 `contract/daemon-request/open
 
 ## 提交与 PR
 
+- 开发前先合入设计 PR，进 dev 时按 [设计先行](CONTRIBUTING.md#设计先行) 填写 `Design-PR` 和 `Issue`，豁免范围见同节。
 - Git flow 以 [`.github/git-flow.json`](.github/git-flow.json) 为机器可读规定；所有完成的
   修改先进入 dev，release 分支仅作回流 dev 的发布准备。CI 按完整文件差异选择套件。
 - 从目标分支新 head 建短分支；分支名用 `<type>/<slug>`（type 与提交类型同一套：`feat/fix/docs/test/refactor/ci/design/intg…`）；

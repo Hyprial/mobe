@@ -61,3 +61,9 @@ its PASS/FAIL/BLOCKED/NOT_RUN result, and exact pass/skip counts. -->
       `mobe.kernel.listen_local_ipc` / `connect_local_ipc` (W020, AST, no baseline); no file deleted
       or replaced (`unlink`/`os.replace`) while a child process may still have it open (W017, checklist);
       a spawned process is identified by a launch nonce, never by `Popen.pid` (W018, checklist).
+
+<!-- For dev, add these lines below with the actual numbers. See CONTRIBUTING.md#设计先行
+     for issue-only changes and the release preparation exemption.
+     Design-PR: #<n>
+     Issue: #<m>
+-->

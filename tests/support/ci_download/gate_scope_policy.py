@@ -515,6 +515,8 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
                 continue
             if scheduled_publication_grant_allowed(document, name, job_name, job, scope, level):
                 continue
+            if (name, job_name, scope, level) == (PR_HYGIENE_FILE, "pr-hygiene", "issues", "read"):
+                continue
             if oidc_grant_allowed(name, job_name, job, scope, level) or architecture_review_grant_allowed(
                 name, job_name, scope, level
             ) or actor_turn_audit_grant_allowed(name, job_name, scope, level):
@@ -570,8 +572,8 @@ def live_body_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     if any(SECRET_CONTEXT.search(text) for text in strings_of(document)):
         found.append(Finding(name, 0, "references a secret; the hygiene check uses only the run token"))
     job = jobs_of(document).get("pr-hygiene") or {}
-    if job.get("permissions") != {"contents": "read", "pull-requests": "read"}:
-        found.append(Finding(name, 0, f"job pr-hygiene permissions are {job.get('permissions')!r}, must read contents and pull-requests"))
+    if job.get("permissions") != {"contents": "read", "pull-requests": "read", "issues": "read"}:
+        found.append(Finding(name, 0, f"job pr-hygiene permissions are {job.get('permissions')!r}, must read contents and pull-requests plus issues"))
     readers = [step for step in job.get("steps") or [] if isinstance(step, dict) and (step.get("env") or {}).get("GH_TOKEN") == RUN_TOKEN and "gh api" in str(step.get("run") or "") and LIVE_PULL_REQUEST_API in str(step.get("run") or "") and "check_pr_hygiene.py" in str(step.get("run") or "") and "submitted-by" in str(step.get("run") or "")]
     if len(readers) != 1:
         found.append(Finding(name, 0, f"{len(readers)} steps read the live pull request with GH_TOKEN={RUN_TOKEN} and check it, not exactly one"))

@@ -34,6 +34,8 @@
 #   API (the file count must equal the pull's changed_files), so editing the
 #   body reruns only pr-hygiene, never gate. Reading pull files needs no scope
 #   beyond pull-requests: read.
+# - Design and issue references use that same live pull and complete file list.
+#   Only this job may read issues to distinguish a discussion from a PR.
 name: pr-hygiene
 
 on:
@@ -63,6 +65,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      issues: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
@@ -98,3 +101,10 @@ jobs:
           fi
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_hygiene.py architecture-section \
             --body-file "${RUNNER_TEMP}/arch-body.txt" --files-file "${RUNNER_TEMP}/arch-files.json"
+      - name: Require the discussion issue and merged design for dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_design_first.py \
+            "${RUNNER_TEMP}/arch-pr.json" "${RUNNER_TEMP}/arch-files.json"

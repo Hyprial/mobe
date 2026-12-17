@@ -188,7 +188,17 @@ def test_actor_turn_audit_exception_does_not_apply_to_other_grants(name, job, sc
 def test_every_job_token_in_the_tree_is_on_the_whitelist():
     for name, document in TREE.items():
         assert scope.job_permission_offenders(document, name) == []
-    assert TREE[HYGIENE]["jobs"]["pr-hygiene"]["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert TREE[HYGIENE]["jobs"]["pr-hygiene"]["permissions"] == {
+        "contents": "read", "pull-requests": "read", "issues": "read",
+    }
+
+
+@pytest.mark.parametrize("name,job,level", [
+    ("other.yml", "pr-hygiene", "read"), (HYGIENE, "other", "read"), (HYGIENE, "pr-hygiene", "write"),
+])
+def test_issue_lookup_permission_is_specific_to_pr_hygiene(name, job, level):
+    document = {"jobs": {job: {"permissions": {"issues": level}}}}
+    assert scope.job_permission_offenders(document, name)
 
 
 def test_a_s3_no_workflow_reads_the_body_from_the_event_and_hygiene_reads_it_live():
@@ -266,6 +276,7 @@ def test_a_longer_word_that_contains_secrets_is_not_a_secret_reference(case_id, 
         ("AS3-no-api-read", lambda job, _t: check_step(job).update(run="set -euo pipefail\nprintf '' > b\nuv run python scripts/ci/check_pr_hygiene.py submitted-by --body-file b"), "not exactly one"),
         ("AS3-pull-requests-write", lambda job, _t: job["permissions"].update({"pull-requests": "write"}), "only contents and pull-requests may be read"),
         ("AS3-no-pull-requests-scope", lambda job, _t: job["permissions"].pop("pull-requests"), "must read contents and pull-requests"),
+        ("no-issue-lookup", lambda job, _t: job["permissions"].pop("issues"), "issues"),
         ("S2-gate-reads-body-via-github-brackets", lambda _job, t: t["gate.yml"]["jobs"]["static"]["steps"][-1].update(env={"B": "${{ github['event']['pull_request']['body'] }}"}), "gate.yml:0: reads the pull request body"),
         ("S2-gate-dumps-github-context", lambda _job, t: t["gate.yml"]["jobs"]["static"]["steps"][-1].update(env={"B": "${{ toJSON(github) }}"}), "gate.yml:0: reads the pull request body"),
     ],
