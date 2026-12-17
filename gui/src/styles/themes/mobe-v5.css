@@ -38,6 +38,17 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
+  --welcome-font: system-ui, sans-serif;
+  --welcome-ground: #f4f5ef;
+  --welcome-ink: #252820;
+  --welcome-border: #dedfd6;
+  --welcome-shadow: 0 8px 30px #303c2209;
+  --welcome-illustration: #f8f5ec;
+  --welcome-copy: #53594f;
+  --welcome-primary: #263024;
+  --welcome-current: #344e38;
+  --welcome-pending: #737970;
+  --welcome-marker: #b7bcb0;
   --background: #ffffff;
   --foreground: #211f26;
   --card: #ffffff;
@@ -130,6 +141,17 @@
 .dark,
 [data-theme="dark"] {
   color-scheme: dark;
+  --welcome-font: system-ui, sans-serif;
+  --welcome-ground: var(--background);
+  --welcome-ink: var(--foreground);
+  --welcome-border: var(--border);
+  --welcome-shadow: none;
+  --welcome-illustration: #f8f5ec;
+  --welcome-copy: var(--muted-foreground);
+  --welcome-primary: var(--foreground);
+  --welcome-current: var(--foreground);
+  --welcome-pending: var(--muted-foreground);
+  --welcome-marker: var(--muted-foreground);
   --background: #111210;
   --foreground: #eeeef0;
   --card: #212220;

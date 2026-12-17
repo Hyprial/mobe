@@ -137,6 +137,17 @@ input:focus-visible {
   --ui-rail-hover: var(--sidebar-hover);
   --ui-rail-focus: var(--sidebar-ring);
 
+  --ui-welcome-font: var(--welcome-font);
+  --ui-welcome-ground: var(--welcome-ground);
+  --ui-welcome-ink: var(--welcome-ink);
+  --ui-welcome-border: var(--welcome-border);
+  --ui-shadow-welcome: var(--welcome-shadow);
+  --ui-welcome-illustration: var(--welcome-illustration);
+  --ui-welcome-copy: var(--welcome-copy);
+  --ui-welcome-primary: var(--welcome-primary);
+  --ui-welcome-current: var(--welcome-current);
+  --ui-welcome-pending: var(--welcome-pending);
+  --ui-welcome-marker: var(--welcome-marker);
   --ui-font-ui: var(--font-sans);
   --ui-font-brand: var(--font-sans);
   --ui-font-cn: var(--font-cn);
