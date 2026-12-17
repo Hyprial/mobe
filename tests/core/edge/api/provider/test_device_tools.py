@@ -117,7 +117,7 @@ def test_adapter_refuses_to_start_without_explicit_magpie_approval(monkeypatch):
     monkeypatch.setattr(tools, "download", lambda _: pytest.fail("unexpected download"))
     for tool, approve in (("magpie", False), ("magpie", 1), ("pi", True)):
         with pytest.raises(ModelProviderError, match="tool_approval_required"):
-            manager.install(tool=tool, approve=approve)
+            manager.start_tool_download(tool=tool, approve=approve)
 
 
 def test_release_pins_exactly_match_the_device_contract():

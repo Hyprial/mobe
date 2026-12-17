@@ -38,6 +38,28 @@ def test_request_layer_does_not_own_processes_downloads_or_jobs():
         assert not any(name.split(".")[0] in forbidden or ".adapters." in name for name in imports), path
 
 
+def test_install_dispatches_only_to_the_approved_device_download_port():
+    starts = []
+
+    def start_tool_download(*, tool, approve):
+        starts.append((tool, approve))
+        return dict(operationId="example", phase="starting", received=0, total=0, reason="")
+
+    app = SimpleNamespace(device_tools=SimpleNamespace(start_tool_download=start_tool_download))
+    name = "user.provider.tools.install"
+    params = {"tool": "magpie", "approve": True}
+    with pytest.raises(DaemonRequestError) as denied:
+        METHOD_REGISTRY.invoke(app, name, params, trusted_message_origin="agent")
+    assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    with pytest.raises(DaemonRequestError) as invalid:
+        call(app, "install", tool="magpie", approve=False)
+    assert invalid.value.code == ipc_errors.INVALID_ARGUMENT
+    assert not starts
+    receipt = call(app, "install", **params)
+    assert receipt["operationId"] == "example" and receipt["phase"] == "starting"
+    assert starts == [("magpie", True)]
+
+
 def test_receipt_reads_use_the_injected_manager_only_after_admission():
     reads = []
 

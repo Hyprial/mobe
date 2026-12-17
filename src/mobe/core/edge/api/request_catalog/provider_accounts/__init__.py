@@ -359,7 +359,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
             if action == "tools.inspect":
                 return manager.inspect(params["tool"])
             if action == "tools.install":
-                return manager.install(tool=params["tool"], approve=params["approve"])
+                return manager.start_tool_download(tool=params["tool"], approve=params["approve"])
             if action == "tools.operation":
                 return manager.operation(params["operationId"])
             if action == "tools.cancel":
