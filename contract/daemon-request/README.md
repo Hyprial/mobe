@@ -499,6 +499,16 @@ Personal organization receiver storage was removed (OC4 / J21) and S3a deleted
 records are stored locally under `<MOBE_HOME>/state/`, not in an OrgFS
 personal space.
 
+## Lark history coverage
+
+The adapter returned by `adapter.list`, `adapter.status`, `adapter.start` and `adapter.stop` may include
+`historyHealth` for the current worker. Missing or `unknown` means no observed result, including an
+empty scan. `checking` means a sweep is in progress. `complete` covers only the chats and time window
+actually checked in the latest sweep. `restricted` means at least one chat could not be read. Check
+membership and the app's effective read permissions. `incomplete` means the sweep did not finish
+or left work unresolved. Live readiness remains in `online` and `status`. No history identifiers,
+message contents, platform errors or credentials are part of this field.
+
 ## Per-method migration discipline
 
 Methods leave the legacy string router one name at a time, never one family at

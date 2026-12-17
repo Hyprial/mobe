@@ -17,7 +17,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 
+from mobe.core.edge.adapters.platform.lark.contracts.wire import history_health
+
+
 HealthReport = dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryProbe:
+    missed: int
+    history: str
 
 
 def report_reconcile_failure(
@@ -231,7 +240,7 @@ class LarkStreamHealthMonitor:
         name: str,
         stale_after: float,
         rest_probe: Callable[[], None],
-        reconcile_idle: Callable[[], int] = lambda: 0,
+        reconcile_idle: Callable[[], int | HistoryProbe] = lambda: 0,
         probe_timeout: float = DEFAULT_REST_PROBE_TIMEOUT_SECONDS,
         reconcile_timeout: float = DEFAULT_IDLE_RECONCILE_TIMEOUT_SECONDS,
         probe_wait: Callable[[threading.Event, float], bool] | None = None,
@@ -263,6 +272,8 @@ class LarkStreamHealthMonitor:
         self._lock = threading.Lock()
         self._telemetry_epoch = 0
         self._next_report_sequence = 0
+        self._history = "unknown"
+        self._history_round = 0
         self._connected_mono: float | None = None
         self._last_event_mono: float | None = None
         self._last_transport_mono: float | None = None
@@ -279,11 +290,13 @@ class LarkStreamHealthMonitor:
             current=self._report_is_current,
         )
 
-    def connected(self) -> bool:
+    def connected(self, *, history: str = "unknown") -> bool:
         now_mono, now_wall = self._monotonic(), self._utcnow()
         with self._lock:
             if self._rebuilding:
                 return False
+            self._history_round += 1
+            self._history = history_health(history) or "unknown"
             self._connected_mono = now_mono
             self._last_transport_mono = now_mono
             self._connected_at = now_wall
@@ -340,6 +353,8 @@ class LarkStreamHealthMonitor:
         with self._lock:
             if self._rebuilding:
                 return False
+            self._history_round += 1
+            self._history = "checking"
             self._reconciling = True
             report = self._snapshot(
                 "checking",
@@ -403,6 +418,8 @@ class LarkStreamHealthMonitor:
                         )
                         probe = False
                     else:
+                        self._history_round += 1
+                        checkpoint = self._history_round
                         report = {}
                         probe = True
         if not probe:
@@ -415,7 +432,12 @@ class LarkStreamHealthMonitor:
         if probe_failed:
             self._mark_stale("rest-probe-failed")
             return
-        reconcile_failed, missed_messages = self._bounded_call(
+        with self._lock:
+            if self._rebuilding or checkpoint != self._history_round:
+                return
+            self._history = "checking"
+            self._dispatcher.enqueue(self._snapshot("healthy", "history-idle-check"))
+        reconcile_failed, outcome = self._bounded_call(
             self._reconcile_idle, self.reconcile_timeout, "history"
         )
         if reconcile_failed:
@@ -424,6 +446,12 @@ class LarkStreamHealthMonitor:
 
         now = self._monotonic()
         with self._lock:
+            if self._rebuilding:
+                return
+            if checkpoint == self._history_round:
+                self._history = history_health(outcome.history) or "unknown"
+            elif not outcome.missed:
+                return
             self._last_probe_mono = now
             self._last_probe_at = self._utcnow()
             transport_baseline = self._last_transport_mono
@@ -434,7 +462,7 @@ class LarkStreamHealthMonitor:
                 report = self._snapshot(
                     "healthy", "business-idle-rest-healthy"
                 )
-        if missed_messages > 0:
+        if outcome.missed > 0:
             # Reconciliation has already redriven each unseen message through
             # the normal dedup/custody path. Rebuild the event subscription so
             # future messages return to the live websocket path.
@@ -446,7 +474,7 @@ class LarkStreamHealthMonitor:
 
     def _bounded_call(
         self, operation: Callable[[], object], timeout: float, label: str
-    ) -> tuple[bool, int]:
+    ) -> tuple[bool, HistoryProbe]:
         """Run one health operation under a hard deadline.
 
         Operations run sequentially and each owns at most one daemon thread. On
@@ -455,14 +483,15 @@ class LarkStreamHealthMonitor:
         """
 
         completed = threading.Event()
-        result: dict[str, object] = {"failed": False, "value": 0}
+        result: list[HistoryProbe] = []
 
         def probe() -> None:
             try:
                 value = operation()
-                result["value"] = max(0, int(value or 0))
+                result.append(
+                    value if isinstance(value, HistoryProbe) else HistoryProbe(max(0, int(value or 0)), "unknown")
+                )
             except BaseException as error:  # never retain or report credential-bearing detail
-                result["failed"] = True
                 # Only the class name goes out.  For label="history" this is
                 # the constant RuntimeError raised by _reconcile_health_result,
                 # and it never names the sweep's real cause; for label="rest"
@@ -476,15 +505,17 @@ class LarkStreamHealthMonitor:
             name=f"lark-{label}-probe-{self.name}",
             daemon=True,
         ).start()
-        if not self._probe_wait(completed, timeout):
-            return True, 0
-        return bool(result["failed"]), int(result["value"])
+        if not self._probe_wait(completed, timeout) or not result:
+            return True, HistoryProbe(0, "incomplete")
+        return False, result[0]
 
     def _mark_stale(self, reason: str) -> None:
         with self._lock:
             if self._rebuilding:
                 return
             self._rebuilding = True
+            if reason == "history-probe-failed" or self._history == "checking":
+                self._history = "incomplete"
             self._reconciling = False
             # Invalidate every non-terminal snapshot prepared before this
             # transition. The dispatcher re-checks this epoch immediately
@@ -515,6 +546,7 @@ class LarkStreamHealthMonitor:
                 "status": "health",
                 "name": self.name,
                 "streamHealth": health,
+                "historyHealth": self._history,
                 "reason": reason,
                 "connectedAt": _timestamp(self._connected_at),
                 "lastEventAt": _timestamp(self._last_event_at),

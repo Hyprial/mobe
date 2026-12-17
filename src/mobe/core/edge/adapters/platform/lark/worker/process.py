@@ -19,7 +19,7 @@ from mobe.kernel import (
     PersistentConfigStore,
 )
 
-from mobe.core.edge.adapters.platform.lark.contracts.wire import HarnessDelivery
+from mobe.core.edge.adapters.platform.lark.contracts.wire import HarnessDelivery, history_health
 from mobe.core.edge.adapters.platform.lark.contracts.errors import AdapterStartError
 
 if TYPE_CHECKING:
@@ -323,6 +323,8 @@ class LarkWorkerProcess:
             "lastProbeAt",
         }
         health = {key: message.get(key) for key in allowed}
+        if (history := history_health(message.get("historyHealth"))) is not None:
+            health["historyHealth"] = history
         with self._lock:
             previous = self._health.get("streamHealth")
             self._health = health

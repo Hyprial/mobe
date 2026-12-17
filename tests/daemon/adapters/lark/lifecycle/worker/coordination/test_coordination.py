@@ -80,7 +80,8 @@ def test_worker_main_reconnect_storm_coalesces_one_final_required_sweep(
         if call == 1:
             first_started.set()
             release_first.wait(timeout=2)
-        return ReconcileReport(1, 0, 0, 0, 0)
+            return ReconcileReport(1, 0, 0, 0, 0)
+        return ReconcileReport(2, 0, 0, 0, 0, blocked_chats=("oc_secret: missing-scope private",))
 
     seam = _worker_main_callback_seam(monkeypatch, tmp_path, controlled)
     seam.stream.callbacks["on_ready"]()
@@ -105,6 +106,10 @@ def test_worker_main_reconnect_storm_coalesces_one_final_required_sweep(
     assert any(item["streamHealth"] == "checking" for item in health[:-1])
     assert health[-1]["streamHealth"] == "healthy"
     assert health[-1]["reason"] == "connected"
+    assert all(item["historyHealth"] == "checking" for item in health[:-1])
+    assert health[-1]["historyHealth"] == "restricted"
+    assert "oc_secret" not in repr(health)
+    assert "private" not in repr(health)
 
 
 def test_coordinator_rejects_request_after_health_rebuild_is_latched() -> None:
