@@ -360,7 +360,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(within(dialog).getByRole('button', { name: '安装指南' })).toBeInTheDocument();
   });
 
-  it('connects LoginRequiredPage into real App settings sign-in and ready engine guidance', async () => {
+  it('connects LoginRequiredPage welcome transition into real App settings sign-in and ready engine guidance', async () => {
     const user = userEvent.setup();
     let authenticated = false;
     const accountActions: AccountActions = {
