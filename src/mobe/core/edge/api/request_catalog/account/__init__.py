@@ -1,4 +1,4 @@
-"""Devices, profile, daemon restart and update history: declared only (GUI rework C).
+"""Owner display names are served. Device list, restart and update history are declarations.
 
 Decision notes (C-methods §2.7, the four groups left after owner #26/#29,
 confirmed by the GUI rework line 2026-12-08):
@@ -22,7 +22,10 @@ confirmed by the GUI rework line 2026-12-08):
 
 from __future__ import annotations
 
+from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
+
 from ..daemon.declared import (
+    NO_IDENTITY_HTTP,
     AT_MS,
     COUNT,
     IDEMPOTENCY_KEY,
@@ -73,15 +76,29 @@ DEVICE_LIST_SPEC = declared_spec(
     "user.device.list", "daemon.identity", obj(), obj(devices={"type": "array", "items": DEVICE}),
     _ERRORS, mutates=False, scope="user-device",
 )
-PROFILE_GET_SPEC = declared_spec(
-    "user.profile.get", "daemon.identity", obj(), PROFILE, _ERRORS, mutates=False, scope="user-profile",
-)
-PROFILE_SET_SPEC = declared_spec(
-    "user.profile.set", "daemon.identity",
-    obj(displayName=DISPLAY_NAME, expectedRevision=REVISION),
-    obj(displayName=DISPLAY_NAME, revision=REVISION),
-    (*_ERRORS, PROFILE_CONFLICT), mutates=True, scope="user-profile",
-)
+
+_PROFILE_ERRORS = (*_ERRORS, MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, description="A bound owner login is required."))
+
+
+def _profile_spec(*, write: bool) -> MethodSpec:
+    retry = "never" if write else "safe"
+    return MethodSpec(
+        name="user.profile.set" if write else "user.profile.get", owner="daemon.identity",
+        params_schema=obj(displayName=DISPLAY_NAME, expectedRevision=REVISION) if write else obj(),
+        result_schema=obj(displayName=DISPLAY_NAME, revision=REVISION) if write else PROFILE,
+        errors=(*_PROFILE_ERRORS, PROFILE_CONFLICT) if write else _PROFILE_ERRORS,
+        mode="unary", mutates=write, retry=retry, audience=("local-operator",),
+        http_exposed=True, http_binding=NO_IDENTITY_HTTP, confirmation="none",
+        idempotency=IdempotencySpec(mode=retry, scope="user-profile"),
+    )
+
+
+def _profile(app, params, *, trusted_message_origin=None):
+    return app._ipc_user_profile(params, trusted_message_origin)
+
+
+PROFILE_GET_SPEC = _profile_spec(write=False)
+PROFILE_SET_SPEC = _profile_spec(write=True)
 RESTART_SPEC = declared_spec(
     "daemon.restart", "daemon.lifecycle",
     obj(idempotencyKey=IDEMPOTENCY_KEY),
@@ -96,6 +113,9 @@ HISTORY_SPEC = declared_spec(
 )
 
 SPECS = (DEVICE_LIST_SPEC, PROFILE_GET_SPEC, PROFILE_SET_SPEC, RESTART_SPEC, HISTORY_SPEC)
-BINDINGS = declared_bindings(*SPECS)
+BINDINGS = (
+    *declared_bindings(DEVICE_LIST_SPEC, RESTART_SPEC, HISTORY_SPEC),
+    (PROFILE_GET_SPEC, _profile), (PROFILE_SET_SPEC, _profile),
+)
 
 __all__ = ["BINDINGS", "DEVICE", "PROFILE", "SPECS"]

@@ -12915,7 +12915,7 @@
     "reason": "a new account has no display name",
     "result": {
      "displayName": null,
-     "revision": 0
+     "revision": 1
     }
    },
    {
@@ -89375,25 +89375,9 @@
      "description": "the stored state cannot be read or written now; retry the same call"
     },
     {
-     "code": "METHOD_NOT_FOUND",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "method": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "reason": {
-        "const": "DECLARED_ONLY"
-       }
-      },
-      "required": [
-       "method",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the method is declared but this daemon does not implement it yet"
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "A bound owner login is required."
     }
    ],
    "httpBinding": {
@@ -89488,6 +89472,11 @@
      "description": "the stored state cannot be read or written now; retry the same call"
     },
     {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "A bound owner login is required."
+    },
+    {
      "code": "PROFILE_REVISION_CONFLICT",
      "dataSchema": {
       "additionalProperties": false,
@@ -89516,27 +89505,6 @@
       "type": "object"
      },
      "description": "expectedRevision is not the current revision; data carries the current profile"
-    },
-    {
-     "code": "METHOD_NOT_FOUND",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "method": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "reason": {
-        "const": "DECLARED_ONLY"
-       }
-      },
-      "required": [
-       "method",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the method is declared but this daemon does not implement it yet"
     }
    ],
    "httpBinding": {

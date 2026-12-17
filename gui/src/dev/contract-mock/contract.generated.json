@@ -20880,7 +20880,7 @@
           "reason": "a new account has no display name",
           "result": {
             "displayName": null,
-            "revision": 0
+            "revision": 1
           }
         },
         {

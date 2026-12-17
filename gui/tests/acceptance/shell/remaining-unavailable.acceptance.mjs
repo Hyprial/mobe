@@ -8,8 +8,8 @@ import { CONNECTED_READY, OWNER, driverEnabled, withRoot } from '../support/home
 const methods = [
   'avatar.list', 'avatar.set', 'avatar.image.read', 'avatar.image.upload.begin',
   'avatar.image.upload.append', 'avatar.image.upload.commit',
-  'user.profile.get', 'user.profile.set', 'user.device.list', 'daemon.restart', 'autoupdate.history',
-  'agent.library.list', 'conversations.find', 'conversations.unread.list', 'conversations.read.mark',
+  'user.device.list', 'daemon.restart', 'autoupdate.history',
+  'agent.library.list', 'conversations.find',
   'conversations.title.set',
 ];
 
@@ -86,7 +86,7 @@ async function checkChat(page, { groupId, messageId, firstId, name }) {
   await chatPage(page).getByRole('textbox', { name: '发消息' }).waitFor();
   const recent = recentConversation(page, groupId);
   await recent.waitFor();
-  assert.equal(await recent.locator('.ui-list-row__badge').count(), 0);
+  await recent.locator('.ui-list-row__badge').getByText('2', { exact: true }).waitFor();
   await recent.click();
   const chat = chatPage(page);
   const row = chat.locator('li[data-message-id="' + messageId + '"]');
@@ -94,6 +94,7 @@ async function checkChat(page, { groupId, messageId, firstId, name }) {
   await row.waitFor();
   await row.scrollIntoViewIfNeeded();
   assert.match(await row.innerText(), /GUI15 到达历史末尾/);
+  await recent.locator('.ui-list-row__badge').waitFor({ state: 'detached' });
   assert.equal(await chat.getByRole('article', { name: 'Recap' }).count(), 0);
   assert.equal(await chat.getByRole('button', { name: '总结新消息' }).count(), 0);
   assert.equal(await chat.getByRole('button', { name: '＋ 标签' }).count(), 0);
@@ -108,7 +109,7 @@ async function checkChat(page, { groupId, messageId, firstId, name }) {
   assert.equal(await panel.getByRole('textbox', { name: '群聊名称' }).inputValue(), '编辑中的名称');
 }
 
-test('ACC-6 remaining 16 methods are unavailable on the real GUI surfaces', {
+test('ACC-6 remaining 12 methods are unavailable on the real GUI surfaces', {
   timeout: 240000, skip: !driverEnabled('daemon') && 'requires the daemon driver',
 }, async () => {
   await withRoot('mobe-gui-acc6-', async root => {
@@ -143,12 +144,17 @@ test('ACC-6 remaining 16 methods are unavailable on the real GUI surfaces', {
       const { catalog: sessionCatalog } = await (await session).json();
       const served = sessionCatalog.methods.filter(row => row.callable).map(row => row.name);
       assert.ok(served.includes('conversations.history'));
+      for (const name of ['user.profile.get', 'user.profile.set', 'conversations.unread.list', 'conversations.read.mark']) {
+        assert.ok(served.includes(name), name);
+      }
       assert.deepEqual(served.filter(name => methods.includes(name)), []);
       await checkAccountAndDevice(page);
+      assert.equal(requests.includes('user.profile.set'), false);
       await checkAgent(page, fixture.name);
       await checkChat(page, fixture);
       assert.deepEqual(requests.filter(name => methods.includes(name)), []);
-      for (const positive of ['onboarding.status', 'agent.list', 'agent.cell.get', 'conversations.history']) {
+      for (const positive of ['onboarding.status', 'agent.list', 'agent.cell.get', 'conversations.history',
+        'user.profile.get', 'conversations.unread.list', 'conversations.read.mark']) {
         assert.ok(requests.includes(positive), positive);
       }
       assert.deepEqual(errors, []);
