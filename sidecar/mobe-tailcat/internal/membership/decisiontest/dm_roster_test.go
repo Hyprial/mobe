@@ -188,3 +188,74 @@ func TestDMRosterRollbackAndRevocation(t *testing.T) {
 	_, err = client.Execute(t.Context(), req)
 	requireCode(t, err, "MEMBER_REVOKED")
 }
+
+func TestDMRosterAfterClientAnnouncement(t *testing.T) {
+	f, server, client := dmPair(t, true, false)
+	server.SetAdmissionDescriptionProvider(func(context.Context, membership.AdmissionRead, membership.Sender) (json.RawMessage, error) {
+		return dmProof(f, true), nil
+	})
+	announced := make(chan struct{}, 1)
+	server.SetHooks(func(id string, rev uint64, code string) {
+		if id == "root" && rev == 3 && code == "" {
+			select {
+			case announced <- struct{}{}:
+			default:
+			}
+		}
+	}, nil)
+	refreshed := make(chan struct{}, 1)
+	client.SetHooks(func(id string, rev uint64, code string) {
+		if id == "root" && rev == 3 && code == "" {
+			select {
+			case refreshed <- struct{}{}:
+			default:
+			}
+		}
+	}, nil)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		client.Run(ctx)
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
+	select {
+	case <-announced:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup did not announce the joining device's missing client key")
+	}
+	select {
+	case <-refreshed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("announced membership revision still missing on the joining device")
+	}
+	data, err := client.Execute(t.Context(), dmRequest(t, "root"))
+	var roster membership.DMRoster
+	if err != nil || membership.DecodeFields(data, &roster) != nil || roster.TailnetRevision != 3 || len(roster.Members) != 2 {
+		t.Fatalf("DM roster unavailable after announcement: %v", err)
+	}
+}
+
+func TestAnnounceReceiptAloneDoesNotAdmitDM(t *testing.T) {
+	f, server, client := dmPair(t, true, false)
+	server.SetAdmissionDescriptionProvider(func(context.Context, membership.AdmissionRead, membership.Sender) (json.RawMessage, error) {
+		return dmProof(f, true), nil
+	})
+	announce := membership.AnnounceParams{OperationID: "join-announce", TailnetID: "root", Address: f.sender.Address, ClientPublicByServer: map[string]string{}}
+	request := membership.Request{V: 8, Op: "member-announce", RequestID: "announce", Params: mustJSONBytes(t, announce)}
+	if _, err := client.Execute(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	_, err := client.Execute(t.Context(), dmRequest(t, "root"))
+	requireCode(t, err, "ROSTER_ROLLBACK")
+	fetch := membership.Request{V: 8, Op: "roster-fetch", RequestID: "fetch", Params: mustJSONBytes(t, membership.FetchParams{TailnetID: "root"})}
+	if _, err := client.Execute(t.Context(), fetch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Execute(t.Context(), dmRequest(t, "root")); err != nil {
+		t.Fatal(err)
+	}
+}
