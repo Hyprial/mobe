@@ -4901,7 +4901,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.message.group.members",
-      "help": "Add an agent to a group.",
+      "help": "Add a member or execute one approved application as the designated receptionist.",
       "params": [
         {
           "opts": [
@@ -4931,7 +4931,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Agent to add: its name, a.<id> or address.",
+          "help": "Member reference or application:<request> with the approved 32-character lowercase hex ID.",
           "nargs": 1,
           "metavar": null,
           "default": null,

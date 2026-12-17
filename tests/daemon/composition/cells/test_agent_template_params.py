@@ -155,6 +155,7 @@ def test_registrar_does_not_overwrite_document_edited_members_on_index(
 
 MANAGED_ALLOW = [
     "mcp__mobe__harness_ack",
+    "mcp__mobe__harness_admit_member",
     "mcp__mobe__harness_delegate",
     "mcp__mobe__harness_progress",
     "mcp__mobe__harness_read",

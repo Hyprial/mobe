@@ -93,6 +93,9 @@ def create_mcp_server(
 ) -> MCPServer:
     """Build the SDK high-level server (called FastMCP before SDK 2.0).
 
+    Managed workers also expose a fixed application-only action. It uses
+    the same session proxy and never takes an arbitrary member or actor.
+
     ``workflow_tools`` adds ``workflow_complete`` / ``workflow_fail`` for a
     daemon-managed worker: a headless Agent SDK worker is pre-authorized for
     this server's tools only, so without them it could not flip its own PAC
@@ -519,6 +522,26 @@ def create_mcp_server(
         return await invoke(ctx, "orgfs.join", {"spaceId": spaceId}, mutation=True)
 
     if workflow_tools:
+        @server.tool(
+            description=(
+                "Execute one manager-approved group admission for the exact fetched, "
+                "pending application addressed to this worker. Use its messageId and "
+                "root conversationId before replying. Never substitutes a recipient."
+            )
+        )
+        async def harness_admit_member(
+            messageId: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")],
+            conversationId: NonEmpty,
+            ctx: Context,
+        ) -> dict[str, Any]:
+            result = await invoke(
+                ctx,
+                "conversations.members.add",
+                {"conversationId": conversationId, "member": "application:" + messageId,
+                 "idempotencyKey": messageId},
+                mutation=True,
+            )
+            return {"entryId": result["entryId"], "conversationId": conversationId}
 
         @server.tool(
             description=(

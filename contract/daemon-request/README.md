@@ -848,3 +848,39 @@ unavailable to the caller and defaults to all their groups. A read through
 Marking a message from another conversation is refused with
 `MESSAGE_NOT_IN_CONVERSATION`. Explicit direct or mixed selections still
 return the existing declared-only refusal.
+
+### Root group request bindings
+
+These candidate bindings depend on the pending [root group proposal](https://github.com/Hyprial/mobe/pull/1150).
+
+On an existing root, a manager may pass `org/<encoded-org>/<address>` to
+`conversations.members.add`. Encode the selected organization as a URI component.
+The address is a canonical user address or a complete, device-qualified Agent URI.
+An unscoped reference retains local resolution. Remote names alone are insufficient.
+The daemon matches both current organization seats and, for an Agent, the live
+directory entry on the named peer device. The first remote admission fixes the
+organization for the lifetime of the group. Neither directory visibility nor
+membership grants management rights. Unverified identities and changed seats
+return `UNSUPPORTED_TARGET`. Reusing an add key for another target returns
+`INVALID_ARGUMENT`. Retrying the same add never undoes removal.
+
+Group requests use a separate query key and versioned encrypted payload
+over the authenticated device transport. Replies bind the request digest,
+devices, users and nonce. A missing or revoked route cannot yield a receipt.
+
+* The operator calls `conversations.admission` with `action=apply`, the
+  exact root ID, title, organization, receptionist Agent URI, a fresh
+  32-character lowercase hexadecimal request ID and explicit confirmation.
+  Only an authenticated organization device query supplies the requester
+  account and device. Historic direct messages confer no authority.
+* The creator-manager uses `list` and selects one request to `approve`
+  or `revoke`. Approval releases a private request to the named Agent.
+  An acknowledgement confirms recording of the application only. If the
+  outcome is uncertain, read the list before any further action.
+* Only that Agent's bound session may submit `application:<request>` as
+  the member argument of `conversations.members.add`. It names no arbitrary
+  beneficiary. Managed MCP workers explicitly call `harness_admit_member`
+  with that exact `messageId` and root `conversationId`. The tool binds its
+  own session and returns the committed entry and conversation IDs. The
+  original delivery must be fetched, still pending and match the sealed
+  request. Read, reply and acknowledgement never execute admission.
