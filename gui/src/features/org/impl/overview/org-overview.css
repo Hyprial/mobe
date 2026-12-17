@@ -130,7 +130,7 @@
 }
 
 .org-invite-dialog__facts dd:has(code) {
-  max-height: min(24dvh, 160px);
+  white-space: nowrap; /* Keep the full link selectable within its own scroll area. */
   overflow: auto;
   padding: var(--ui-space-2);
   background: var(--ui-surface-muted);
@@ -138,6 +138,7 @@
 }
 
 .org-invite-dialog__facts {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--ui-space-2);
   margin: var(--ui-space-3) 0 0;
