@@ -268,18 +268,12 @@ def _component(prefix: str, name: str) -> str:
 def _operation(method: HttpMethod) -> dict[str, Any]:
     if method.mutates:
         description = (
-            f"Invoke {method.name} (mutates=true, retry=never). The HTTP entry "
-            "treats this request as never retried. A timeout, cancellation or disconnect "
-            "after dispatch keeps the dispatch fact (`dispatched` or `unknown`) "
-            "and never claims a rollback. A request budget exhausted before "
-            "dispatch returns 408 with dispatch=not-dispatched."
+            "Writes are never retried. After dispatch, a lost response leaves the "
+            "outcome unknown. Check state before writing again."
         )
     else:
         description = (
-            f"Invoke {method.name} (mutates=false, retry=safe). The HTTP entry "
-            "forwards one unary read; retry is safe only when the client did not "
-            "observe a completed response. The request budget is checked before "
-            "dispatch."
+            "Unary read. A retry is safe only if the client saw no completed response."
         )
     if method.caller_mode != "none":
         caller = dict(_CALLER)
@@ -308,10 +302,7 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
             "foreign": foreign,
         }
         body_description = (
-            "Method paramsSchema from daemon.catalog. "
-            f"`{method.caller_param}` is the caller selector, not a business target: "
-            f"{selector_rule}. Other declared fields are "
-            "ordinary business params under daemon authorization."
+            f"For caller selector `{method.caller_param}`, {selector_rule}."
         )
         if method.caller_mode == "local-owner-user-selector":
             description += (
@@ -326,12 +317,7 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
             )
     else:
         caller = dict(_CALLER)
-        body_description = (
-            "Method paramsSchema from daemon.catalog. The bearer token "
-            "authenticates the server-configured caller; no caller selector is "
-            "declared. Other declared fields are ordinary business params under "
-            "daemon authorization."
-        )
+        body_description = "Business parameters only. The bearer authenticates the server-bound caller."
     if method.state != "available":
         description += (
             f" State {method.state!r}: the method refuses with 503 until the "
@@ -362,10 +348,7 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
         }
     if method.errors:
         responses["default"] = {
-            "description": (
-                "Domain errors use the shared HTTP status map. "
-                "Dispatch indicates whether the daemon saw the request."
-            ),
+            "description": "Domain error. Check envelope dispatch.",
             "x-mobe-codes": [str(error["code"]) for error in method.errors],
             "content": {
                 "application/json": {

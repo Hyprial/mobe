@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     expected = dumps(project(contract))
     if args.write:
         TARGET.parent.mkdir(parents=True, exist_ok=True)
-        TARGET.write_text(expected, encoding="utf-8")
+        TARGET.write_text(expected, encoding="utf-8", newline="\n")
         print(f"wrote {TARGET.relative_to(ROOT)}")
         return 0
     try:
