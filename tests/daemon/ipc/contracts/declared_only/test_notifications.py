@@ -93,6 +93,45 @@ def test_join_shows_the_admitted_member_and_org_name_but_targets_the_stable_key(
     assert Reader(authority).request("status") == {"unseenCount": 1}
 
 
+@pytest.mark.parametrize("owner, org_name", [("bob", "组" * 500), ("a" * 600, "Desk"), ("b" * 600, "组" * 500)],
+                         ids=["long-org", "long-member", "long-both"])
+def test_long_labels_do_not_break_a_notification_page(authority, owner, org_name):
+    from mobe.core.app.application.messaging.notifications import member_joined
+
+    space, _ = _create_bound_org(authority, "group-long")
+    fs = authority._orgfs_runtime.facade
+    fs.update_space_meta(space, {"orgName": org_name})
+    member_joined(authority, fs=fs, space_id=space, org="group-long", member="user:" + owner,
+                  added_at="2026-12-17T01:00:00Z")
+    reader = Reader(authority)
+    item, = reader.request("list")["items"]
+    assert item["target"]["org"] == "group-long"
+    assert 0 < len(item["text"]) <= 500
+    assert item["text"].startswith(owner[:3]) and org_name[:3] in item["text"]
+    path, = authority.state_dir.glob("notifications-*.sqlite3")
+    with closing(sqlite3.connect(path)) as db, db:
+        assert len(db.execute("SELECT body FROM join_text").fetchone()[0]) <= 500
+        db.execute("UPDATE join_text SET body = ?", ("长" * 501,))
+    old, = reader.request("list")["items"]
+    assert len(old["text"]) <= 500 and old["target"] == item["target"]
+
+
+@pytest.mark.parametrize("meta", [object(), None, RuntimeError("private detail")])
+def test_optional_metadata_cannot_prevent_admission_notices(authority, meta):
+    from mobe.core.app.application.messaging.notifications import member_joined
+
+    class Directory:
+        def space_meta(self, space):
+            if isinstance(meta, Exception):
+                raise meta
+            return meta
+
+    member_joined(authority, fs=Directory(), space_id="desk", org="group-desk", member="user:bob",
+                  added_at="2026-12-17T01:00:00Z")
+    item, = Reader(authority).request("list")["items"]
+    assert item["text"] == "bob 已加入组织，请查看成员名册。"
+
+
 def test_unlabelled_membership_does_not_expose_identifiers(authority):
     join(authority, "group-hidden")
     item, = Reader(authority).request("list")["items"]

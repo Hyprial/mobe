@@ -1,4 +1,9 @@
-"""Owner-home system notifications, independent of conversation read state."""
+"""Owner-home system notifications, independent of conversation read state.
+
+Directory labels are optional. Failure to resolve a label must not change an
+admission result. Bound them individually so both fit in the 500-character
+notification, and preserve a usable page for older unbounded rows.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +17,6 @@ import sqlite3
 from typing import Any
 import unicodedata
 
-from mobe.core.runtime.ports import StorageError
 from mobe.kernel import DaemonRequestError, ipc_errors, is_user_id_segment, parse_user_uri
 
 
@@ -37,8 +41,12 @@ def _inbox(app: Any) -> Iterator[sqlite3.Connection]:
 _UNKNOWN_JOIN = "有新成员加入组织，请查看成员名册。"
 
 
+def _shorten(value: str, limit: int) -> str:
+    return value if len(value) <= limit else value[:limit - 1] + "…"
+
+
 def _label(value: object) -> str:
-    if not isinstance(value, str) or any(unicodedata.category(c) in {"Cc", "Cf"} for c in value):
+    if not isinstance(value, str) or any(unicodedata.category(c) in {"Cc", "Cf", "Cs"} for c in value):
         return ""
     return value.strip()
 
@@ -46,14 +54,15 @@ def _label(value: object) -> str:
 def _join_text(fs: Any, space_id: str, org: str, member: str) -> str:
     try:
         name = _label(fs.space_meta(space_id).get("orgName"))
-    except (StorageError, OSError, ValueError, KeyError):
+    except Exception:
         name = ""
     owner = _label(parse_user_uri(member))
     if is_user_id_segment(owner):
         owner = ""
+    owner = _shorten(owner, 120)
     if not name or name == org:
         return f"{owner} 已加入组织，请查看成员名册。" if owner else _UNKNOWN_JOIN
-    return f"{owner or '新成员'} 已加入组织「{name}」。"
+    return f"{owner or '新成员'} 已加入组织「{_shorten(name, 120)}」。"
 
 
 def member_joined(app: Any, *, fs: Any, space_id: str, org: str, member: str, added_at: str) -> None:
@@ -93,7 +102,7 @@ def _page(db: sqlite3.Connection, params: Mapping[str, Any]) -> dict[str, Any]:
         "items": [
             {
                 "id": event, "seq": seq, "kind": "org-member-joined",
-                "text": body or _UNKNOWN_JOIN, "atMs": at_ms, "unseen": not seen,
+                "text": _shorten(body or _UNKNOWN_JOIN, 500), "atMs": at_ms, "unseen": not seen,
                 "target": {"kind": "org", "org": org, "tab": "members"},
             }
             for seq, event, org, at_ms, seen, body in rows[:limit]
