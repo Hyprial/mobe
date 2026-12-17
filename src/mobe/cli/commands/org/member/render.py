@@ -5,7 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import partial
 
-from mobe.cli.output import progress
+from mobe.cli.output import progress, warn
+
+
+def explain_org_readiness(*, json_output: bool) -> None:
+    warn(
+        "An organization marked partial is not ready to switch to. "
+        "Check 'mobe org list' and wait for active before using 'mobe org use'.",
+        json_output=json_output,
+    )
 
 
 def join_progress(*, json_output: bool) -> Callable[[float], None]:

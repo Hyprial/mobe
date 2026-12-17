@@ -23,7 +23,7 @@ from typing import Any
 from collections.abc import Mapping
 from pathlib import Path
 from mobe.error import codes
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, parse_agent_uri, uri_scheme
 import json
 import mimetypes
 import os
@@ -193,6 +193,39 @@ def _warn_open_requests(result: Mapping[str, Any], *, json_output: bool) -> None
     )
 
 
+def _warn_offline_agent(result: Mapping[str, Any]) -> None:
+    sender = result.get("actingPrincipal")
+    if not isinstance(sender, str) or uri_scheme(sender) != "user":
+        return
+    rows = _delivery_rows(result)
+    if len(rows) != 1:
+        return
+    row = rows[0]
+    target = _target(row)
+    if (
+        row.get("accepted") is not True
+        or row.get("queued") is not False
+        or row.get("outcomeKnown") is False
+        or parse_agent_uri(target) is None
+    ):
+        return
+    try:
+        snapshot = get_services().runtime.request(
+            "agent.get", {"name": target}, timeout=0.5, restore_wait=0.0
+        )
+    except (CliError, ipc_errors.TransientDaemonError, OSError, RuntimeError):
+        return
+    if not isinstance(snapshot, dict) or snapshot.get("ok") is not True:
+        return
+    agent = snapshot.get("agent")
+    if isinstance(agent, dict) and agent.get("uri") == target and agent.get("status") == "offline":
+        warn(
+            "mobe: the Agent is offline. Your message was accepted and may still be waiting. "
+            "Start the Agent to process pending messages. Please do not resend.",
+            json_output=False,
+        )
+
+
 def _render_send(data: Mapping[str, Any]) -> str:
     """One line per delivery: sent, held (with its reason) or failed."""
 
@@ -356,6 +389,8 @@ def send(
                 json_output=json_output,
             )
         if isinstance(result, Mapping):
+            if not json_output and binding is None and not on_behalf_of and not is_group(conversation):
+                _warn_offline_agent(result)
             _warn_open_requests(result, json_output=json_output)
             return CliResult(result, render=_render_send)
         return result
