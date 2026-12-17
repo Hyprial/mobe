@@ -137,43 +137,78 @@ class GroupExchange:
             try:
                 self.sync()
             except FAILURES as error:
-                self.app._log("warn", "conversations", "group.sync_delayed", errorType=type(error).__name__)
+                self._delayed(type(error).__name__)
             self.changed.wait(5)
             self.changed.clear()
 
+    def _delayed(self, reason):
+        self.app._log("warn", "conversations", "group.sync_delayed", errorType=reason)
+
+    def _prune_views(self):
+        for cid, view in self.current().items():
+            try:
+                if self.channel.direct._current(view[1]):
+                    continue
+            except FAILURES as error:
+                self._delayed(type(error).__name__)
+            with self.lock:
+                if self.views.get(cid) is view:
+                    del self.views[cid]
+
     def sync(self):
+        self._prune_views()
         log = self.local()
-        for cid, (_, route, _) in self.current().items():
-            if not self.channel.direct._current(route):
-                with self.lock:
-                    if cid in self.views and self.views[cid][1] == route:
-                        del self.views[cid]
         groups = []
         for cid in log.groups():
-            read = log.read_status(cid)
-            if any(row.system and row.system.seat for row in read.entries):
-                groups.append((cid, read))
+            if self.stop.is_set():
+                return
+            try:
+                read = log.read_status(cid)
+                if any(row.system and row.system.seat for row in read.entries):
+                    groups.append((cid, read))
+            except FAILURES as error:
+                self._delayed(type(error).__name__)
         if not groups:
             return
-        routes = list(seats.routes_for(self.app))
-        active = {route.pin for route in routes}
-        self.sent = {key: data for key, data in self.sent.items() if key[1] in active}
-        for route in routes:
-            if self.stop.is_set() or not seats.owns(self.app, route, self.app.owner):
+        active = set()
+        for route in seats.routes_for(self.app):
+            if self.stop.is_set():
+                return
+            try:
+                pin = route.pin
+                active.add(pin)
+                if not seats.owns(self.app, route, self.app.owner):
+                    continue
+            except FAILURES as error:
+                self._delayed(type(error).__name__)
                 continue
             for cid, read in groups:
-                key = (cid, route.pin)
-                data = _project(read, route)
-                if not data:
-                    if key in self.sent and not read.pending and self.channel.send(route, cid, "withdraw", []):
-                        del self.sent[key]
-                    continue
-                signature = hashlib.sha256("".join(data).encode()).digest()
-                previous, stamp = self.sent.get(key, (None, 0))
-                if previous == signature and time.monotonic() - stamp < 20:
-                    continue
-                if self.channel.send(route, cid, "snapshot", data):
-                    self.sent[key] = signature, time.monotonic()
+                if self.stop.is_set():
+                    return
+                try:
+                    self._sync_group(route, pin, cid, read)
+                except FAILURES as error:
+                    self._delayed(type(error).__name__)
+        self.sent = {key: data for key, data in self.sent.items() if key[1] in active}
+
+    def _sync_group(self, route, pin, cid, read):
+        key = (cid, pin)
+        data = _project(read, route)
+        if not data:
+            if key in self.sent and not read.pending:
+                if self.channel.send(route, cid, "withdraw", []):
+                    del self.sent[key]
+                else:
+                    self._delayed("WithdrawUnconfirmed")
+            return
+        signature = hashlib.sha256("".join(data).encode()).digest()
+        previous, stamp = self.sent.get(key, (None, 0))
+        if previous == signature and time.monotonic() - stamp < 20:
+            return
+        if self.channel.send(route, cid, "snapshot", data):
+            self.sent[key] = signature, time.monotonic()
+        else:
+            self._delayed("SnapshotUnconfirmed")
 
     def current(self):
         with self.lock:

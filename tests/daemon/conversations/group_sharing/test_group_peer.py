@@ -3,6 +3,8 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
+import pytest
+
 from mobe.core.app.application.messaging.direct_users import peer
 from mobe.core.app.application.messaging.inbox_surface.groups import group_read_state, requests
 from mobe.core.app.composition.conversations import OwnerHomePlacement
@@ -161,6 +163,100 @@ def test_remote_preview_respects_projection_and_read_position(golden_daemon, mon
         boot.call("conversations.members.remove", conversationId=cid, memberId="user:guest", idempotencyKey="remove")
         first.sync()
         assert items() == []
+    finally:
+        first.close()
+        second.close()
+
+
+@pytest.mark.parametrize("fault", ["read", "project", "send", "rejected"])
+def test_single_group_fault_does_not_expire_other_groups(golden_daemon, monkeypatch, fault):
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange
+
+    boot, first_id = _setup(golden_daemon, monkeypatch)
+    second_id = boot.create(["alpha"], key="other")["conversationId"]
+    first, second, route, _ = _pair(boot, monkeypatch)
+    clock = [100]
+    monkeypatch.setattr(exchange, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    delayed = []
+    monkeypatch.setattr(boot.app, "_log", lambda *args, **fields: delayed.append((args, fields)))
+    try:
+        for cid in (first_id, second_id):
+            boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey=cid)
+        first.sync()
+        failed, healthy = first.local().groups()
+        initial = first.sent[(failed, route.pin)]
+        stale = second.current()[failed]
+        originals = {cid: send(boot, cid, "original", key=cid + "-post")["messageId"] for cid in (failed, healthy)}
+        answers = {cid: send(boot, cid, "reply", "alpha", key=cid + "-reply", replyTo=mid)["messageId"]
+                   for cid, mid in originals.items()}
+        target, attr = {
+            "read": (first.local(), "read_status"),
+            "project": (exchange, "_project"),
+            "send": (first.channel, "send"),
+            "rejected": (first.channel, "send"),
+        }[fault]
+        original = getattr(target, attr)
+
+        def isolated(*args):
+            cid = args[0] if fault == "read" else args[0].entries[0].conversation_id if fault == "project" else args[1]
+            if cid != failed:
+                return original(*args)
+            if fault == "rejected":
+                return False
+            raise OSError("sensitive detail")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(target, attr, isolated)
+            for tick in (101, 125, 148):
+                clock[0] = tick
+                first.sync()
+                assert first.sent[(failed, route.pin)] == initial
+                assert second.current()[failed] == stale
+            clock[0] = 160
+            assert set(second.current()) == {healthy}
+            assert [entry.entry_id for entry in second.current()[healthy][2].entries if not entry.system] == [
+                originals[healthy], answers[healthy],
+            ]
+            warnings = [fields for args, fields in delayed if args[-1] == "group.sync_delayed"]
+            assert warnings and all(set(row) == {"errorType"} and "sensitive detail" not in str(row) for row in warnings)
+        first.sync()
+        second.sync()
+        assert set(second.current()) == {failed, healthy}
+        for cid, (_, _, read) in second.current().items():
+            question, reply = [entry for entry in read.entries if not entry.system]
+            assert (question.entry_id, reply.entry_id, reply.reply_to.message_id) == (
+                originals[cid], answers[cid], originals[cid],
+            )
+    finally:
+        first.close()
+        second.close()
+
+
+def test_invalid_route_does_not_starve_verified_device_or_keep_stale_view(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import seats
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    errors = []
+    monkeypatch.setattr(boot.app, "_log", lambda *args, **fields: errors.append(fields.get("errorType")))
+    second.app._log = boot.app._log
+    try:
+        boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="guest")
+        route, = peer.routes_for(boot.app)
+        malformed = replace(route, peer={})
+        monkeypatch.setattr(seats, "routes_for", lambda app: iter([malformed, route]))
+        first.sync()
+        assert set(first.sent) == {(cid, route.pin)}
+        assert cid in second.current()
+        assert "KeyError" in errors
+
+        def unavailable(route):
+            raise OSError("device lookup failed")
+
+        monkeypatch.setattr(second.channel.direct, "_current", unavailable)
+        second.sync()
+        assert "OSError" in errors
+        assert not second.current()
     finally:
         first.close()
         second.close()
