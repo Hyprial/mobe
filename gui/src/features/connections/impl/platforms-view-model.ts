@@ -47,6 +47,7 @@ export interface PlatformRowModel {
   readonly boundAgent: string | null;
   readonly subtitle: string;
   readonly runtime: string;
+  readonly history: { readonly label: string; readonly hint?: string };
   readonly running: boolean;
   readonly available: boolean;
   readonly error?: string;
@@ -151,6 +152,19 @@ export interface PlatformsViewModelInput {
   readonly removeError: string | null;
 }
 
+function describeHistory(row: PlatformIntegration): PlatformRowModel['history'] {
+  switch (row.processRunning && row.desired && row.configured && row.historyHealth) {
+    case 'restricted': return {
+      label: '有会话的历史消息无法读取',
+      hint: '请确认机器人是否仍在会话中，以及应用的历史消息读取权限是否已生效。下次补读后，点「刷新」查看结果。',
+    };
+    case 'checking': return { label: '正在检查' };
+    case 'complete': return { label: '本轮检查已完成', hint: '结果仅涵盖本轮检查的会话和时间范围。' };
+    case 'incomplete': return { label: '本轮补读未完成', hint: '请检查连接，稍后点「刷新」查看结果。' };
+    default: return { label: '暂无检查结果' };
+  }
+}
+
 function buildIdentitiesModel(
   row: PlatformIntegration,
   detailIdentities: PlatformsViewModelInput['detailIdentities'],
@@ -192,6 +206,7 @@ export function buildPlatformsViewModel(input: PlatformsViewModelInput): Platfor
       boundAgent: row.boundAgent,
       subtitle: row.boundAgent ? `绑给 ${row.boundAgent}` : '空闲',
       runtime: runtimeLabel(row),
+      history: describeHistory(row),
       running: row.processRunning || row.desired,
       available: authorization.state === 'authorized' && row.online,
       error: row.error,

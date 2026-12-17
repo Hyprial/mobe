@@ -43,6 +43,7 @@ from mobe.core.edge.adapters.platform.lark.runtime.health import (
     DEFAULT_RECONCILE_LOOKBACK_SECONDS,
     DEFAULT_REST_PROBE_TIMEOUT_SECONDS,
     DEFAULT_STALE_AFTER_SECONDS,
+    HistoryProbe,
     LarkStreamHealthMonitor,
     report_reconcile_failure,
     required_reconcile_lookback,
@@ -71,7 +72,7 @@ from mobe.core.edge.adapters.platform.lark.worker.daemon_link import (
 from mobe.core.edge.adapters.platform.lark.worker.sweep import (
     ReconnectSweepCoordinator,
     STALE_REBUILD_EXIT_CODE,
-    _reconcile_health_result,
+    _history_probe,
 )
 
 
@@ -477,9 +478,8 @@ def run(
         finally:
             reconcile_lock.release()
 
-    def reconcile_missed() -> int:
-        report = reconcile_once()
-        return _reconcile_health_result(report)
+    def reconcile_missed() -> HistoryProbe:
+        return _history_probe(reconcile_once())
 
     reconnect_sweeps = ReconnectSweepCoordinator(
         name=name,

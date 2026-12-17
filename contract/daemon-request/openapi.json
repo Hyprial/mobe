@@ -2429,7 +2429,7 @@
                   "value": {}
                 },
                 "one-online-adapter": {
-                  "description": "one configured adapter is online",
+                  "description": "live events are online and some chat history is inaccessible",
                   "summary": "one-online-adapter",
                   "value": {}
                 }
@@ -2461,6 +2461,7 @@
                           "agent": null,
                           "configured": true,
                           "desired": true,
+                          "historyHealth": "restricted",
                           "id": "adapter-example-1",
                           "name": "lark-example",
                           "online": true,
@@ -2495,6 +2496,15 @@
                           },
                           "error": {
                             "type": "string"
+                          },
+                          "historyHealth": {
+                            "enum": [
+                              "unknown",
+                              "checking",
+                              "complete",
+                              "restricted",
+                              "incomplete"
+                            ]
                           },
                           "id": {
                             "minLength": 1,
@@ -2619,7 +2629,7 @@
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
           {
-            "description": "one configured adapter is online",
+            "description": "live events are online and some chat history is inaccessible",
             "kind": "success",
             "name": "one-online-adapter",
             "params": {},
@@ -2629,6 +2639,7 @@
                   "agent": null,
                   "configured": true,
                   "desired": true,
+                  "historyHealth": "restricted",
                   "id": "adapter-example-1",
                   "name": "lark-example",
                   "online": true,
@@ -6160,6 +6171,7 @@
                         "agent": null,
                         "configured": true,
                         "desired": true,
+                        "historyHealth": "restricted",
                         "id": "adapter-example-1",
                         "name": "lark-example",
                         "online": true,
@@ -6189,6 +6201,15 @@
                         },
                         "error": {
                           "type": "string"
+                        },
+                        "historyHealth": {
+                          "enum": [
+                            "unknown",
+                            "checking",
+                            "complete",
+                            "restricted",
+                            "incomplete"
+                          ]
                         },
                         "id": {
                           "minLength": 1,
@@ -6377,6 +6398,7 @@
                 "agent": null,
                 "configured": true,
                 "desired": true,
+                "historyHealth": "restricted",
                 "id": "adapter-example-1",
                 "name": "lark-example",
                 "online": true,
@@ -6482,6 +6504,7 @@
                         "agent": null,
                         "configured": true,
                         "desired": true,
+                        "historyHealth": "restricted",
                         "id": "adapter-example-1",
                         "name": "lark-example",
                         "online": true,
@@ -6510,6 +6533,15 @@
                         },
                         "error": {
                           "type": "string"
+                        },
+                        "historyHealth": {
+                          "enum": [
+                            "unknown",
+                            "checking",
+                            "complete",
+                            "restricted",
+                            "incomplete"
+                          ]
                         },
                         "id": {
                           "minLength": 1,
@@ -6662,6 +6694,7 @@
                 "agent": null,
                 "configured": true,
                 "desired": true,
+                "historyHealth": "restricted",
                 "id": "adapter-example-1",
                 "name": "lark-example",
                 "online": true,
@@ -6775,6 +6808,7 @@
                         "agent": null,
                         "configured": true,
                         "desired": false,
+                        "historyHealth": "unknown",
                         "id": "adapter-example-1",
                         "name": "lark-example",
                         "online": false,
@@ -6806,6 +6840,15 @@
                             },
                             "error": {
                               "type": "string"
+                            },
+                            "historyHealth": {
+                              "enum": [
+                                "unknown",
+                                "checking",
+                                "complete",
+                                "restricted",
+                                "incomplete"
+                              ]
                             },
                             "id": {
                               "minLength": 1,
@@ -6985,6 +7028,7 @@
                 "agent": null,
                 "configured": true,
                 "desired": false,
+                "historyHealth": "unknown",
                 "id": "adapter-example-1",
                 "name": "lark-example",
                 "online": false,
@@ -111874,6 +111918,15 @@
                 "error": {
                   "type": "string"
                 },
+                "historyHealth": {
+                  "enum": [
+                    "unknown",
+                    "checking",
+                    "complete",
+                    "restricted",
+                    "incomplete"
+                  ]
+                },
                 "id": {
                   "minLength": 1,
                   "type": "string"
@@ -111942,7 +111995,7 @@
       "retry": "safe",
       "x-mobe-examples": [
         {
-          "description": "one configured adapter is online",
+          "description": "live events are online and some chat history is inaccessible",
           "kind": "success",
           "name": "one-online-adapter",
           "params": {},
@@ -111952,6 +112005,7 @@
                 "agent": null,
                 "configured": true,
                 "desired": true,
+                "historyHealth": "restricted",
                 "id": "adapter-example-1",
                 "name": "lark-example",
                 "online": true,
@@ -114254,6 +114308,15 @@
               "error": {
                 "type": "string"
               },
+              "historyHealth": {
+                "enum": [
+                  "unknown",
+                  "checking",
+                  "complete",
+                  "restricted",
+                  "incomplete"
+                ]
+              },
               "id": {
                 "minLength": 1,
                 "type": "string"
@@ -114338,6 +114401,7 @@
               "agent": null,
               "configured": true,
               "desired": true,
+              "historyHealth": "restricted",
               "id": "adapter-example-1",
               "name": "lark-example",
               "online": true,
@@ -114446,6 +114510,15 @@
               "error": {
                 "type": "string"
               },
+              "historyHealth": {
+                "enum": [
+                  "unknown",
+                  "checking",
+                  "complete",
+                  "restricted",
+                  "incomplete"
+                ]
+              },
               "id": {
                 "minLength": 1,
                 "type": "string"
@@ -114526,6 +114599,7 @@
               "agent": null,
               "configured": true,
               "desired": true,
+              "historyHealth": "restricted",
               "id": "adapter-example-1",
               "name": "lark-example",
               "online": true,
@@ -114639,6 +114713,15 @@
                   "error": {
                     "type": "string"
                   },
+                  "historyHealth": {
+                    "enum": [
+                      "unknown",
+                      "checking",
+                      "complete",
+                      "restricted",
+                      "incomplete"
+                    ]
+                  },
                   "id": {
                     "minLength": 1,
                     "type": "string"
@@ -114746,6 +114829,7 @@
               "agent": null,
               "configured": true,
               "desired": false,
+              "historyHealth": "unknown",
               "id": "adapter-example-1",
               "name": "lark-example",
               "online": false,

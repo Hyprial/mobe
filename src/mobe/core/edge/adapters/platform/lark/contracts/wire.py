@@ -9,6 +9,13 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 MAX_RUNTIME_TARGET_FIELD_BYTES = 4096
 MAX_RUNTIME_TARGET_ITEM_BYTES = 4096
+HISTORY_HEALTH = ("unknown", "checking", "complete", "restricted", "incomplete")
+
+
+def history_health(value: object) -> str | None:
+    return value if isinstance(value, str) and value in HISTORY_HEALTH else None
+
+
 def encode_lark_text_content(text: str) -> str:
     """Encode the exact UTF-8 JSON string handed to the generated SDK."""
 
