@@ -25,6 +25,7 @@
       "CATALOG_MISMATCH": 409,
       "CATALOG_STALE": 503,
       "VERSION_MISMATCH": 409,
+      "PROFILE_REVISION_CONFLICT": 409,
       "PROXY_REVISION_CONFLICT": 409,
       "DAEMON_UNAVAILABLE": 503,
       "DAEMON_RESTORING": 503,
@@ -759,7 +760,7 @@
       "gaps": {},
       "examples": [
         {
-          "description": "one configured adapter is online",
+          "description": "live events are online and some chat history is inaccessible",
           "kind": "success",
           "name": "one-online-adapter",
           "params": {},
@@ -769,6 +770,7 @@
                 "agent": null,
                 "configured": true,
                 "desired": true,
+                "historyHealth": "restricted",
                 "id": "adapter-example-1",
                 "name": "lark-example",
                 "online": true,
@@ -1698,6 +1700,7 @@
               "agent": null,
               "configured": true,
               "desired": true,
+              "historyHealth": "restricted",
               "id": "adapter-example-1",
               "name": "lark-example",
               "online": true,
@@ -1777,6 +1780,7 @@
               "agent": null,
               "configured": true,
               "desired": true,
+              "historyHealth": "restricted",
               "id": "adapter-example-1",
               "name": "lark-example",
               "online": true,
@@ -1864,6 +1868,7 @@
               "agent": null,
               "configured": true,
               "desired": false,
+              "historyHealth": "unknown",
               "id": "adapter-example-1",
               "name": "lark-example",
               "online": false,
@@ -20880,7 +20885,7 @@
           "reason": "a new account has no display name",
           "result": {
             "displayName": null,
-            "revision": 0
+            "revision": 1
           }
         },
         {

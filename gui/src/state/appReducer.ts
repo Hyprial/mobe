@@ -161,7 +161,13 @@ function withRoute(state: AppState, route: GuiRoute, shell: Partial<ShellState> 
     ...state,
     page: route.page,
     route,
-    shell: { ...(state.shell ?? INITIAL_SHELL_STATE), popover: null, ...shell },
+    shell: {
+      ...(state.shell ?? INITIAL_SHELL_STATE),
+      popover: null,
+      returnToGroupForm: (route.page === 'org' || route.page === 'org-manage')
+        && (state.page === 'group-new' || state.shell?.returnToGroupForm === true),
+      ...shell,
+    },
     accountMenuOpen: false,
     notice: null,
   };

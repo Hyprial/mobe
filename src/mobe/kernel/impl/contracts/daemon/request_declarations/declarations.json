@@ -416,7 +416,7 @@
   ],
   "adapter.list": [
    {
-    "description": "one configured adapter is online",
+    "description": "live events are online and some chat history is inaccessible",
     "kind": "success",
     "name": "one-online-adapter",
     "params": {},
@@ -426,6 +426,7 @@
        "agent": null,
        "configured": true,
        "desired": true,
+       "historyHealth": "restricted",
        "id": "adapter-example-1",
        "name": "lark-example",
        "online": true,
@@ -926,6 +927,7 @@
       "agent": null,
       "configured": true,
       "desired": true,
+      "historyHealth": "restricted",
       "id": "adapter-example-1",
       "name": "lark-example",
       "online": true,
@@ -973,6 +975,7 @@
       "agent": null,
       "configured": true,
       "desired": true,
+      "historyHealth": "restricted",
       "id": "adapter-example-1",
       "name": "lark-example",
       "online": true,
@@ -1019,6 +1022,7 @@
       "agent": null,
       "configured": true,
       "desired": false,
+      "historyHealth": "unknown",
       "id": "adapter-example-1",
       "name": "lark-example",
       "online": false,
@@ -12915,7 +12919,7 @@
     "reason": "a new account has no display name",
     "result": {
      "displayName": null,
-     "revision": 0
+     "revision": 1
     }
    },
    {
@@ -15154,6 +15158,15 @@
         "error": {
          "type": "string"
         },
+        "historyHealth": {
+         "enum": [
+          "unknown",
+          "checking",
+          "complete",
+          "restricted",
+          "incomplete"
+         ]
+        },
         "id": {
          "minLength": 1,
          "type": "string"
@@ -16958,6 +16971,15 @@
        "error": {
         "type": "string"
        },
+       "historyHealth": {
+        "enum": [
+         "unknown",
+         "checking",
+         "complete",
+         "restricted",
+         "incomplete"
+        ]
+       },
        "id": {
         "minLength": 1,
         "type": "string"
@@ -17094,6 +17116,15 @@
        },
        "error": {
         "type": "string"
+       },
+       "historyHealth": {
+        "enum": [
+         "unknown",
+         "checking",
+         "complete",
+         "restricted",
+         "incomplete"
+        ]
        },
        "id": {
         "minLength": 1,
@@ -17238,6 +17269,15 @@
          },
          "error": {
           "type": "string"
+         },
+         "historyHealth": {
+          "enum": [
+           "unknown",
+           "checking",
+           "complete",
+           "restricted",
+           "incomplete"
+          ]
          },
          "id": {
           "minLength": 1,
@@ -89375,25 +89415,9 @@
      "description": "the stored state cannot be read or written now; retry the same call"
     },
     {
-     "code": "METHOD_NOT_FOUND",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "method": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "reason": {
-        "const": "DECLARED_ONLY"
-       }
-      },
-      "required": [
-       "method",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the method is declared but this daemon does not implement it yet"
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "A bound owner login is required."
     }
    ],
    "httpBinding": {
@@ -89488,6 +89512,11 @@
      "description": "the stored state cannot be read or written now; retry the same call"
     },
     {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "A bound owner login is required."
+    },
+    {
      "code": "PROFILE_REVISION_CONFLICT",
      "dataSchema": {
       "additionalProperties": false,
@@ -89516,27 +89545,6 @@
       "type": "object"
      },
      "description": "expectedRevision is not the current revision; data carries the current profile"
-    },
-    {
-     "code": "METHOD_NOT_FOUND",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "method": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "reason": {
-        "const": "DECLARED_ONLY"
-       }
-      },
-      "required": [
-       "method",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the method is declared but this daemon does not implement it yet"
     }
    ],
    "httpBinding": {

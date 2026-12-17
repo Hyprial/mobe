@@ -562,11 +562,7 @@ func ValidateResult(op string, data []byte) error {
 	case "invite-redeem":
 		value = &Roster{}
 	case "member-announce":
-		value = &struct {
-			TailnetID string `json:"tailnetId"`
-			Revision  uint64 `json:"revision"`
-			Member    Member `json:"member"`
-		}{}
+		value = &announceResult{}
 	case "member-revoke":
 		value = &RevokeResult{}
 	case "membership-status":

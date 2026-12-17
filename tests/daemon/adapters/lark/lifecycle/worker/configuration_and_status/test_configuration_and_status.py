@@ -205,7 +205,7 @@ def test_running_worker_history_check_is_explicit_and_not_online(
         os.write(fd, json.dumps({"status": "online", "name": name}).encode() + b"\\n")
         os.write(fd, json.dumps({
             "status": "health", "name": name, "streamHealth": "checking",
-            "reason": "history-reconcile-started"
+            "reason": "history-reconcile-started", "historyHealth": "checking"
         }).encode() + b"\\n")
         while True:
             time.sleep(0.05)
@@ -229,6 +229,8 @@ def test_running_worker_history_check_is_explicit_and_not_online(
         assert status["online"] is False
         assert status["streamHealth"] == "checking"
         assert status["reason"] == "history-reconcile-started"
+        assert supervisor.read_adapter("lark-test").to_payload()["historyHealth"] == "checking"
+        assert supervisor.read_adapters()[0].to_payload()["historyHealth"] == "checking"
     finally:
         supervisor.stop()
 
@@ -352,6 +354,14 @@ def test_ready_wait_exposes_health_from_the_same_buffer(
         )
         assert worker.wait_ready(1.0) == ONLINE
         assert worker.health["streamHealth"] == "stale"
+        wire = {"status": "health", "name": "lark-test", "streamHealth": "healthy"}
+        worker._record_health({**wire, "historyHealth": "restricted", "blocked_chats": ["oc_secret"]})
+        assert worker.health["historyHealth"] == "restricted"
+        assert "oc_secret" not in repr(worker.health)
+        for untrusted in ("oc_secret", {"chat": "oc_secret"}, ["complete"], 123, None):
+            worker._record_health({**wire, "historyHealth": untrusted})
+            assert "historyHealth" not in worker.health
+            assert "oc_secret" not in repr(worker.health)
     finally:
         release_health.set()
         os.close(ready_write)

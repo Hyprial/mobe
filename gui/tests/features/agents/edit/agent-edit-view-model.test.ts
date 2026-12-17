@@ -190,7 +190,7 @@ describe('agent edit view model', () => {
     expect(same.review).toEqual({ kind: 'no-change', revision: 4 });
     expect(same.dirty).toBe(false);
     const changed = buildAgentEditViewModel(source({ review: true, draft: setResponsibility(draftFromCell(cell()), '写日报') }));
-    expect(changed.review).toMatchObject({ kind: 'diff', from: 4, to: 5 });
+    expect(changed.review).toMatchObject({ kind: 'diff', from: 4 });
     expect(changed.review?.kind === 'diff' ? changed.review.groups[0]?.lines : []).toEqual([{ label: '职责', value: '整理周报 → 写日报' }]);
     expect(changed.dirty).toBe(true);
     expect(buildAgentEditViewModel(source({ displayName: 'Research 2' })).dirty).toBe(true);
@@ -215,7 +215,7 @@ describe('agent edit view model', () => {
     expect(empty.run).toEqual({ cwd: '', cwdEditable: true, startAfterCreate: null, runState: null });
     const named = create({ displayName: 'Ops', draft: draftFromCell(cell()), review: true });
     expect(named.run.startAfterCreate).toBe(true);
-    expect(named.review).toMatchObject({ kind: 'diff', from: null, to: null });
+    expect(named.review).toMatchObject({ kind: 'diff', from: null });
     expect(named.dirty).toBe(true);
   });
 });

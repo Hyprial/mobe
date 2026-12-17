@@ -21,7 +21,6 @@ import {
   ADAPTER_ROLE,
   adapterRoute,
   connectionTargets,
-  draftUnchanged,
   edges,
   effectiveEntry,
   harnessRefs,
@@ -151,7 +150,6 @@ export type AgentEditReview =
   | {
       readonly kind: 'diff';
       readonly from: number | null;
-      readonly to: number | null;
       readonly groups: readonly DiffGroup[];
       readonly overlaps?: readonly string[];
     };
@@ -429,8 +427,7 @@ function reviewOf(source: AgentEditSource): AgentEditReview {
   });
   const revision = source.base?.revision ?? null;
   if (groups.length === 0) return { kind: 'no-change', revision };
-  const cellChanged = !draftUnchanged(source.base, source.draft);
-  return { kind: 'diff', from: revision, to: revision === null || !cellChanged ? null : revision + 1, groups, overlaps: source.overlaps };
+  return { kind: 'diff', from: revision, groups, overlaps: source.overlaps };
 }
 
 function diffExtra(source: AgentEditSource): DiffExtra {

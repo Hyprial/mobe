@@ -2429,7 +2429,7 @@
                   "value": {}
                 },
                 "one-online-adapter": {
-                  "description": "one configured adapter is online",
+                  "description": "live events are online and some chat history is inaccessible",
                   "summary": "one-online-adapter",
                   "value": {}
                 }
@@ -2461,6 +2461,7 @@
                           "agent": null,
                           "configured": true,
                           "desired": true,
+                          "historyHealth": "restricted",
                           "id": "adapter-example-1",
                           "name": "lark-example",
                           "online": true,
@@ -2495,6 +2496,15 @@
                           },
                           "error": {
                             "type": "string"
+                          },
+                          "historyHealth": {
+                            "enum": [
+                              "unknown",
+                              "checking",
+                              "complete",
+                              "restricted",
+                              "incomplete"
+                            ]
                           },
                           "id": {
                             "minLength": 1,
@@ -2619,7 +2629,7 @@
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
           {
-            "description": "one configured adapter is online",
+            "description": "live events are online and some chat history is inaccessible",
             "kind": "success",
             "name": "one-online-adapter",
             "params": {},
@@ -2629,6 +2639,7 @@
                   "agent": null,
                   "configured": true,
                   "desired": true,
+                  "historyHealth": "restricted",
                   "id": "adapter-example-1",
                   "name": "lark-example",
                   "online": true,
@@ -6160,6 +6171,7 @@
                         "agent": null,
                         "configured": true,
                         "desired": true,
+                        "historyHealth": "restricted",
                         "id": "adapter-example-1",
                         "name": "lark-example",
                         "online": true,
@@ -6189,6 +6201,15 @@
                         },
                         "error": {
                           "type": "string"
+                        },
+                        "historyHealth": {
+                          "enum": [
+                            "unknown",
+                            "checking",
+                            "complete",
+                            "restricted",
+                            "incomplete"
+                          ]
                         },
                         "id": {
                           "minLength": 1,
@@ -6377,6 +6398,7 @@
                 "agent": null,
                 "configured": true,
                 "desired": true,
+                "historyHealth": "restricted",
                 "id": "adapter-example-1",
                 "name": "lark-example",
                 "online": true,
@@ -6482,6 +6504,7 @@
                         "agent": null,
                         "configured": true,
                         "desired": true,
+                        "historyHealth": "restricted",
                         "id": "adapter-example-1",
                         "name": "lark-example",
                         "online": true,
@@ -6510,6 +6533,15 @@
                         },
                         "error": {
                           "type": "string"
+                        },
+                        "historyHealth": {
+                          "enum": [
+                            "unknown",
+                            "checking",
+                            "complete",
+                            "restricted",
+                            "incomplete"
+                          ]
                         },
                         "id": {
                           "minLength": 1,
@@ -6662,6 +6694,7 @@
                 "agent": null,
                 "configured": true,
                 "desired": true,
+                "historyHealth": "restricted",
                 "id": "adapter-example-1",
                 "name": "lark-example",
                 "online": true,
@@ -6775,6 +6808,7 @@
                         "agent": null,
                         "configured": true,
                         "desired": false,
+                        "historyHealth": "unknown",
                         "id": "adapter-example-1",
                         "name": "lark-example",
                         "online": false,
@@ -6806,6 +6840,15 @@
                             },
                             "error": {
                               "type": "string"
+                            },
+                            "historyHealth": {
+                              "enum": [
+                                "unknown",
+                                "checking",
+                                "complete",
+                                "restricted",
+                                "incomplete"
+                              ]
                             },
                             "id": {
                               "minLength": 1,
@@ -6985,6 +7028,7 @@
                 "agent": null,
                 "configured": true,
                 "desired": false,
+                "historyHealth": "unknown",
                 "id": "adapter-example-1",
                 "name": "lark-example",
                 "online": false,
@@ -103983,7 +104027,7 @@
                     },
                     {
                       "displayName": null,
-                      "revision": 0
+                      "revision": 1
                     }
                   ],
                   "properties": {
@@ -104085,24 +104129,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
+                          "const": "CALLER_NOT_AUTHORIZED"
                         },
                         "message": {
                           "type": "string"
@@ -104151,7 +104178,7 @@
             "reason": "a new account has no display name",
             "result": {
               "displayName": null,
-              "revision": 0
+              "revision": 1
             }
           },
           {
@@ -104340,6 +104367,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "PROFILE_REVISION_CONFLICT"
                         },
                         "data": {
@@ -104365,39 +104408,6 @@
                           "required": [
                             "displayName",
                             "revision"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
                           ],
                           "type": "object"
                         },
@@ -111908,6 +111918,15 @@
                 "error": {
                   "type": "string"
                 },
+                "historyHealth": {
+                  "enum": [
+                    "unknown",
+                    "checking",
+                    "complete",
+                    "restricted",
+                    "incomplete"
+                  ]
+                },
                 "id": {
                   "minLength": 1,
                   "type": "string"
@@ -111976,7 +111995,7 @@
       "retry": "safe",
       "x-mobe-examples": [
         {
-          "description": "one configured adapter is online",
+          "description": "live events are online and some chat history is inaccessible",
           "kind": "success",
           "name": "one-online-adapter",
           "params": {},
@@ -111986,6 +112005,7 @@
                 "agent": null,
                 "configured": true,
                 "desired": true,
+                "historyHealth": "restricted",
                 "id": "adapter-example-1",
                 "name": "lark-example",
                 "online": true,
@@ -114288,6 +114308,15 @@
               "error": {
                 "type": "string"
               },
+              "historyHealth": {
+                "enum": [
+                  "unknown",
+                  "checking",
+                  "complete",
+                  "restricted",
+                  "incomplete"
+                ]
+              },
               "id": {
                 "minLength": 1,
                 "type": "string"
@@ -114372,6 +114401,7 @@
               "agent": null,
               "configured": true,
               "desired": true,
+              "historyHealth": "restricted",
               "id": "adapter-example-1",
               "name": "lark-example",
               "online": true,
@@ -114480,6 +114510,15 @@
               "error": {
                 "type": "string"
               },
+              "historyHealth": {
+                "enum": [
+                  "unknown",
+                  "checking",
+                  "complete",
+                  "restricted",
+                  "incomplete"
+                ]
+              },
               "id": {
                 "minLength": 1,
                 "type": "string"
@@ -114560,6 +114599,7 @@
               "agent": null,
               "configured": true,
               "desired": true,
+              "historyHealth": "restricted",
               "id": "adapter-example-1",
               "name": "lark-example",
               "online": true,
@@ -114673,6 +114713,15 @@
                   "error": {
                     "type": "string"
                   },
+                  "historyHealth": {
+                    "enum": [
+                      "unknown",
+                      "checking",
+                      "complete",
+                      "restricted",
+                      "incomplete"
+                    ]
+                  },
                   "id": {
                     "minLength": 1,
                     "type": "string"
@@ -114780,6 +114829,7 @@
               "agent": null,
               "configured": true,
               "desired": false,
+              "historyHealth": "unknown",
               "id": "adapter-example-1",
               "name": "lark-example",
               "online": false,
@@ -201132,25 +201182,9 @@
           "description": "the stored state cannot be read or written now; retry the same call"
         },
         {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A bound owner login is required."
         }
       ],
       "httpBinding": {
@@ -201225,7 +201259,7 @@
           "reason": "a new account has no display name",
           "result": {
             "displayName": null,
-            "revision": 0
+            "revision": 1
           }
         },
         {
@@ -201288,6 +201322,11 @@
           "description": "the stored state cannot be read or written now; retry the same call"
         },
         {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A bound owner login is required."
+        },
+        {
           "code": "PROFILE_REVISION_CONFLICT",
           "dataSchema": {
             "additionalProperties": false,
@@ -201316,27 +201355,6 @@
             "type": "object"
           },
           "description": "expectedRevision is not the current revision; data carries the current profile"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {

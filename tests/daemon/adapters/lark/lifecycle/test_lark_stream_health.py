@@ -653,3 +653,133 @@ def test_a_history_probe_failure_reports_the_constant_runtime_error() -> None:
         ("history", "RuntimeError")
     ]
     assert "synthetic" not in repr(events)
+
+
+@pytest.mark.parametrize(("scanned", "details", "expected", "restart"), [
+    (0, {}, "unknown", False),
+    (1, {}, "complete", False),
+    (1, {"blocked_chats": ("oc_private: history-permission-unavailable",)}, "restricted", False),
+    (2, {"retryable_errors": ("oc_private: history-permission-unavailable",)}, "restricted", False),
+    (2, {"retryable_errors": ("oc_private: timeout",)}, "incomplete", True),
+    (1, {"retired_chats": ("oc_private",)}, "incomplete", True),
+    (2, {"retired_chats": ("oc_private",)}, "incomplete", False),
+    (2, {"pending_remaining": 1}, "incomplete", False),
+])
+def test_idle_history_is_independent_and_has_no_chat_details(scanned, details, expected, restart):
+    from mobe.core.edge.adapters.platform.lark import ReconcileReport
+    from mobe.core.edge.adapters.platform.lark.worker.sweep import _history_probe
+
+    clock, reports, rebuilds = Clock(), [], []
+    report = ReconcileReport(scanned, 0, 0, 0, 0, **details)
+    health = monitor(clock, probe=lambda: None, reports=reports, rebuilds=rebuilds,
+                     reconcile_idle=lambda: _history_probe(report))
+    try:
+        assert health.connected()
+        assert health.drain_telemetry()
+        assert reports[-1]["historyHealth"] == "unknown"
+        clock.advance(1000)
+        health.transport_activity()
+        health.check_once()
+        health.event_activity()
+        assert health.drain_telemetry()
+        assert reports[-1]["historyHealth"] == expected
+        assert reports[-1]["streamHealth"] == ("stale" if restart else "healthy")
+        assert bool(rebuilds) == restart
+        assert "oc_private" not in repr(reports)
+    finally:
+        health.close()
+
+
+@pytest.mark.parametrize("forwarded", [0, 1])
+def test_late_idle_result_preserves_newer_history_and_detects_missed_events(forwarded):
+    from mobe.core.edge.adapters.platform.lark import ReconcileReport
+    from mobe.core.edge.adapters.platform.lark.worker.sweep import _history_probe
+
+    clock, reports, rebuilds = Clock(), [], []
+    started, release = threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        assert release.wait(2)
+        return _history_probe(ReconcileReport(1, forwarded, forwarded, 0, 0))
+
+    health = monitor(clock, probe=lambda: None, reports=reports, rebuilds=rebuilds, reconcile_idle=slow)
+    try:
+        health.connected()
+        clock.advance(1000)
+        health.transport_activity()
+        thread = threading.Thread(target=health.check_once)
+        thread.start()
+        assert started.wait(1)
+        assert health.drain_telemetry()
+        assert reports[-1]["historyHealth"] == "checking"
+        assert health.history_reconcile_started()
+        assert health.connected(history="restricted")
+        release.set()
+        thread.join(2)
+        assert not thread.is_alive()
+        health.event_activity()
+        assert health.drain_telemetry()
+        assert reports[-1]["historyHealth"] == "restricted"
+        assert rebuilds == (["event-path-stale"] if forwarded else [])
+    finally:
+        release.set()
+        health.close()
+
+@pytest.mark.parametrize("step", ["rest", "history"])
+@pytest.mark.parametrize("failure", ["timeout", "exception"])
+@pytest.mark.parametrize("latest", ["restricted", "complete"])
+def test_old_probe_failure_cannot_restart_a_reconnected_worker(step, failure, latest):
+    clock, reports, rebuilds = Clock(), [], []
+    calls = []
+
+    def run_probe(current):
+        calls.append(current)
+        if step == current and failure == "exception":
+            raise RuntimeError("old probe failed")
+        return 0
+
+    def wait(completed, _timeout):
+        assert completed.wait(2)
+        if step != calls[-1]:
+            return True
+        assert health.history_reconcile_started()
+        assert health.connected(history=latest)
+        return failure != "timeout"
+
+    health = monitor(clock, probe=lambda: run_probe("rest"), reports=reports, rebuilds=rebuilds,
+                     reconcile_idle=lambda: run_probe("history"), probe_wait=wait)
+    try:
+        assert health.connected()
+        clock.advance(1000)
+        health.check_once()
+        assert health.drain_telemetry()
+        assert calls[-1] == step
+        assert rebuilds == []
+        assert reports[-1]["streamHealth"] == "healthy"
+        assert reports[-1]["historyHealth"] == latest
+    finally:
+        health.close()
+
+
+@pytest.mark.parametrize("failure", ["rest", "transport"])
+def test_stale_worker_no_longer_reports_completed_history(failure):
+    from mobe.core.edge.adapters.platform.lark.runtime.health import HistoryProbe
+
+    def probe():
+        if failure == "rest":
+            raise RuntimeError("rest unavailable")
+
+    clock, reports, rebuilds = Clock(), [], []
+    health = monitor(clock, probe=probe, reports=reports, rebuilds=rebuilds,
+                     reconcile_idle=lambda: HistoryProbe(0, "complete"))
+    try:
+        assert health.connected(history="complete")
+        clock.advance(1000)
+        health.check_once()
+        assert health.drain_telemetry()
+        assert rebuilds == ["rest-probe-failed" if failure == "rest" else "websocket-transport-stale"]
+        assert reports[-1]["streamHealth"] == "stale"
+        assert reports[-1]["historyHealth"] == "unknown"
+    finally:
+        health.close()

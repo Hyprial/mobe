@@ -42,9 +42,14 @@ export const PROFILE_COPY = {
   subject: '保存显示名称',
   saved: (name: string) => `显示名称已改为 ${name}`,
   conflict: '名字已在别处修改，已更新为最新值',
-  unknownSettled: '保存结果未知；重新读取后名字没有变化，没有再次保存。',
-  unknownUnread: '保存结果未知，请稍后刷新核对；不会再次保存。',
-  failed: (code: string) => `保存没有完成（${code}）。`,
+  unknownSettled: '已显示刚读到的名字，与刚才提交的不同。没有再次保存。',
+  unknownUnread: '暂时无法确认是否保存成功，请稍后重新核对。不会重复提交。',
+  failed: (code: string) => {
+    if (code === 'DAEMON_UNAVAILABLE') return '暂时无法保存显示名称，输入已保留。请稍后再次点「保存」。';
+    if (code === 'CALLER_NOT_AUTHORIZED') return '无法确认当前账号，请先在本机检查登录状态。';
+    if (code === 'INVALID_ARGUMENT') return '请检查显示名称，修改后再次保存。';
+    return `保存没有完成（${code}）。`;
+  },
 } as const;
 
 export const LOGOUT_COPY = {
@@ -134,9 +139,35 @@ function useProfile(apis: UserProfileApis | undefined) {
     return () => { ++generation.current; };
   }, [read]);
 
+  const verify = useCallback(async (mine: number, target: string) => {
+    const get = apis?.get;
+    if (!get) return;
+    try {
+      const current = await get();
+      if (mine !== generation.current) return;
+      if (current.displayName === target) {
+        adopt(current, null);
+        notify({ tone: 'success', text: PROFILE_COPY.saved(target) });
+      } else {
+        adopt(current, PROFILE_COPY.unknownSettled);
+      }
+    } catch {
+      if (mine === generation.current) {
+        setForm(prev => ({ ...prev, saving: false, needsCheck: true, error: PROFILE_COPY.unknownUnread }));
+      }
+    }
+  }, [apis, adopt, notify]);
+
+  const retry = useCallback(() => {
+    if (form.saving) return;
+    if (!form.needsCheck) return read();
+    setForm(prev => ({ ...prev, saving: true, error: null }));
+    return verify(++generation.current, form.draft.trim());
+  }, [form, read, verify]);
+
   const save = useCallback(async () => {
     const set = apis?.set;
-    if (form.saving) return;
+    if (form.saving || form.needsCheck) return;
     const refusal = apis?.refusals?.set ?? apis?.refusals?.get;
     if (refusal) {
       notifyUnavailable(PROFILE_COPY.subject, refusal);
@@ -172,27 +203,16 @@ function useProfile(apis: UserProfileApis | undefined) {
         setForm((prev) => ({ ...prev, saving: false, error: PROFILE_COPY.failed(codeOf(error)) }));
         return;
       }
-      try {
-        const current = await apis!.get!();
-        if (mine !== generation.current) return;
-        if (current.displayName === target) {
-          adopt(current, null);
-          notify({ tone: 'success', text: PROFILE_COPY.saved(target) });
-        } else {
-          adopt(current, PROFILE_COPY.unknownSettled);
-        }
-      } catch {
-        if (mine === generation.current) setForm((prev) => ({ ...prev, saving: false, error: PROFILE_COPY.unknownUnread }));
-      }
+      await verify(mine, target);
     }
-  }, [apis, profile, form, adopt, notify, notifyUnavailable]);
+  }, [apis, profile, form, adopt, notify, notifyUnavailable, verify]);
 
   const change = useCallback((value: string) => {
     edited.current = true;
     setForm((prev) => ({ ...prev, draft: value, error: null, notice: null }));
   }, []);
 
-  return { profile, form, read, save, change };
+  return { profile, form, retry, save, change };
 }
 
 export interface UserSettingsControllerInput {
@@ -237,7 +257,7 @@ export function useUserSettingsController(
     ...(input.onOpenAvatar ? { onOpenAvatar: input.onOpenAvatar } : {}),
     onChangeName: profile.change,
     onSaveName: () => void profile.save(),
-    onRetryProfile: () => void profile.read(),
+    onRetryProfile: () => void profile.retry(),
     onChooseTheme: input.onChooseTheme,
     onRefreshAccount: () => void session.run('read', '刷新账号状态'),
     ...(canLogout && input.onAskLogout ? { onAskLogout: input.onAskLogout } : {}),

@@ -11,6 +11,7 @@
 import { useState, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import { Button, Dialog, EmptyState, ErrorState, ListRow, LoadingState, Notice } from '../../../../components/primitives';
+import { MemberChatRecovery } from '../../../org';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarKey, ResolvedAvatar } from '../../../avatar';
 import type { ContactRow, ContactsGroup } from './contacts-view-model';
@@ -48,7 +49,8 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
               subtitle={row.subtitle}
               onClick={() => row.remote ? setRemoteId(row.id) : onOpen(row.panel)}
             />
-            {target !== null && onMessage ? (
+            {target === undefined && row.kind === 'person' && onMessage && <span>成员身份尚未核验，暂时无法私聊</span>}
+            {target && onMessage ? (
               <Button variant="secondary" size="sm" aria-label={`给 ${row.name} 发消息`} onClick={() => onMessage(row, target)}>
                 发消息
               </Button>
@@ -150,6 +152,9 @@ export function ContactsView({ controller }: { readonly controller: ContactsCont
               />
             ) : (
               <GroupBody group={members} loading="正在读取成员" failed="成员读取失败" empty="组织里还没有成员" onRetry={controller.onRetryMembers}>
+                {controller.onMessage && members.rows.some(row => row.messageTarget === undefined) && (
+                  <MemberChatRecovery onRetry={controller.onRetryMembers} />
+                )}
                 <Rows rows={members.rows} avatars={avatars} onOpen={controller.onOpen} onMessage={controller.onMessage} />
               </GroupBody>
             )}

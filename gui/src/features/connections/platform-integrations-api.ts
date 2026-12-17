@@ -86,6 +86,18 @@ export interface AdapterIdentitySyncReport {
   readonly errors: readonly string[];
 }
 
+export type HistoryHealth = 'unknown' | 'checking' | 'complete' | 'restricted' | 'incomplete';
+
+function historyHealth(value: unknown): HistoryHealth {
+  switch (value) {
+    case 'checking':
+    case 'complete':
+    case 'restricted':
+    case 'incomplete': return value;
+    default: return 'unknown';
+  }
+}
+
 export interface PlatformIntegration {
   readonly name: string;
   readonly provider: string;
@@ -94,6 +106,7 @@ export interface PlatformIntegration {
   readonly desired: boolean;
   readonly processRunning: boolean;
   readonly online: boolean;
+  readonly historyHealth?: HistoryHealth;
   readonly error?: string;
   readonly boundAgent: string | null;
   readonly authorization: AdapterAuthorization;
@@ -236,6 +249,7 @@ function adapterRow(value: unknown): {
   desired: boolean;
   processRunning: boolean;
   online: boolean;
+  historyHealth: HistoryHealth;
   error?: string;
   agent: string | null;
 } {
@@ -261,6 +275,7 @@ function adapterRow(value: unknown): {
     desired: row.desired,
     processRunning: row.processRunning,
     online: row.online,
+    historyHealth: historyHealth(row.historyHealth),
     error: typeof row.error === 'string' ? row.error : undefined,
     agent: typeof row.agent === 'string' ? row.agent : null,
   };

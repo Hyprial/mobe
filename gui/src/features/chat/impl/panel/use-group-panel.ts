@@ -20,6 +20,7 @@ import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { avatarKey, useAvatar, useAvatars, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
 import type { GroupMember } from '../../../chat-channels';
 import { resolveViewedOrgId, useOrgDomain } from '../../../org';
+import { useGroupRoster } from '../members/use-group-roster';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
 import { formatAgentAttribution, matchesMemberQuery, parseAgentUriAttribution } from '../new/group-draft';
 import { candidateAvatarKey } from '../new/new-view-model';
@@ -84,12 +85,18 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const [addQuery, setAddQuery] = useState('');
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [stoppedAt, setStoppedAt] = useState<string | null>(null);
+  const groupOrg = resolveViewedOrgId(input.currentOrgId ?? null, org.snapshot);
+  useLayoutEffect(() => {
+    setSelected([]);
+    setAddQuery('');
+    setStoppedAt(null);
+  }, [id, groupOrg]);
   const addView = useRef<symbol | null>(null);
   const addRun = useRef<symbol | null>(null);
   useLayoutEffect(() => {
     if (view === 'add') addView.current = Symbol();
     return () => { addView.current = null; };
-  }, [controller, id, view]);
+  }, [controller, id, view, groupOrg]);
   useLayoutEffect(() => {
     if (controller) void controller.loadMembers(id);
   }, [controller, id]);
@@ -103,11 +110,15 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       ? 'member'
       : 'unknown';
 
-  const groupOrg = resolveViewedOrgId(input.currentOrgId ?? null, org.snapshot);
   const candidates = useGroupCandidates(capabilities, report, ports?.people, true, groupOrg);
   const present = useMemo(() => new Set(members.map(row => row.memberId)), [members]);
-  const remaining = selected.filter(member => !present.has(member));
+  const roster = useGroupRoster(groupOrg, id, view === 'add');
   const openSeeds = useMemo(() => candidates.candidateSeeds.filter(seed => !present.has(seed.id)), [candidates.candidateSeeds, present]);
+
+  const eligible = useMemo(() => new Set(openSeeds.filter(seed => !roster.reason(seed)).map(seed => seed.id)), [openSeeds, roster.reason]);
+  const eligibleNow = useRef(eligible);
+  useLayoutEffect(() => { eligibleNow.current = eligible; }, [eligible]);
+  const remaining = selected.filter(member => eligible.has(member));
 
   const keys = useMemo(() => [...members.map(memberKey), ...openSeeds.map(candidateAvatarKey)], [members, openSeeds]);
   const avatars = useAvatars(ports?.avatar, keys);
@@ -204,13 +215,14 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     return {
       id: seed.id,
       label: seed.name,
+      blocked: roster.reason(seed),
       typeLabel,
       ownerLabel: seed.ownerLabel ?? null,
       deviceLabel: seed.deviceLabel ?? null,
       avatar: avatarOf(seed.kind, seed.id, seed.name, avatars.get(candidateAvatarKey(seed))),
       subject: null,
     };
-  }), [openSeeds, avatars]);
+  }), [openSeeds, avatars, roster.reason]);
 
   const add = snapshot.addMember;
   const ownAdd = add.status !== 'idle' && add.groupId === id ? add : null;
@@ -249,7 +261,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       const membersToAdd = retryMember ? [retryMember, ...queue.filter(member => member !== retryMember)] : queue;
       for (const member of membersToAdd) {
         const seed = openSeeds.find(row => row.id === member);
-        if (!seed && member !== retryMember) return;
+        if (member !== retryMember && (!seed || !eligibleNow.current.has(member))) return;
         setStoppedAt(member);
         const result = member === retryMember ? await controller.retryAddMember() : await controller.addMember(id, seed?.reference ?? member);
         if (addView.current !== scope || !result) return;
@@ -282,6 +294,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       status: candidates.candidateStatus === 'ready' || candidateRows.length > 0 ? 'ready' : candidates.candidateStatus,
       error: candidates.candidateError,
       searchQuery: addQuery,
+      scopeHint: roster.hint,
       candidates: candidateRows,
       visibleCandidates,
       selected: remaining,
@@ -325,7 +338,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       } : undefined,
     onSearchCandidates: setAddQuery,
     onToggle: (member, checked) => setSelected(current =>
-      checked ? [...new Set([...current, member])] : current.filter(row => row !== member)),
+      checked && eligible.has(member) ? [...new Set([...current, member])] : current.filter(row => row !== member)),
     onAddSelected: () => { if (canAdd && remaining.length > 0 && !failed) void runAdds(remaining); },
     onCancelAdd: () => {
       if (ownAdd?.status === 'pending' || ownAdd?.status === 'unknown') return;
@@ -336,6 +349,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       leaveAdd('members');
     },
     onRetryCandidates: candidates.retry,
+    onRefreshRoster: roster.reload ? () => { setSelected([]); roster.reload?.(); } : undefined,
     onRetryMember: ownAdd?.status === 'unknown' ? () => { void runAdds(remaining, failedId ?? ownAdd.member); } : undefined,
     onDismissMember: controller && failed ? () => {
       controller.dismissAddMemberState();

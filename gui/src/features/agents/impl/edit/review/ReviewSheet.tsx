@@ -78,9 +78,9 @@ export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: Revi
           </ul>
         </section>
       ))}
-      {review.from !== null && review.to !== null ? (
+      {review.from !== null ? (
         <p className="agent-edit__note">
-          {`cell 版本 r${review.from} → r${review.to}。发布时带上 expectedRevision ${review.from}；如果有人刚改过，会提示刷新，草稿保留，可以重新确认。`}
+          {`当前 cell 版本为 r${review.from}。发布后会显示实际版本。如果版本冲突，草稿会保留，请刷新后重新确认。`}
         </p>
       ) : null}
       <PublishState publish={publish} onRefresh={actions.onRefresh} />

@@ -20,6 +20,7 @@ function MessageButton({ name, target, onMessage }: {
   readonly onMessage?: (targetUri: string | undefined) => void;
 }) {
   if (target === null || !onMessage) return null;
+  if (target === undefined) return <span>成员身份尚未核验，暂时无法私聊</span>;
   return (
     <Button variant="secondary" size="sm" aria-label={`给 ${name} 发消息`} onClick={() => onMessage(target)}>
       发消息
