@@ -12,7 +12,7 @@ import { ReviewApplications } from '../admission/Admission';
 import { useId } from 'react';
 import { MemberSelection } from '../members/MemberSelection';
 import { Avatar } from '../../../../components/avatar';
-import { Button, EmptyState, ErrorState, Field, ListRow, LoadingState, Switch } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, Field, ListRow, LoadingState, Notice, Switch } from '../../../../components/primitives';
 import { ObjectOrgPill, ObjectPanelFrame } from '../../../../components/shell';
 import { GROUP_TITLE_MAX_LENGTH } from '../new/new-view-model';
 import type { GroupPanelActions, GroupPanelModel } from './group-panel-model';
@@ -25,8 +25,14 @@ function AddMembers({ model, actions }: Props) {
   if (add.status === 'loading') return <LoadingState title="正在读取成员" />;
   if (add.status === 'error') return <ErrorState title="成员读取失败" message={add.error ?? '暂时读不到可加入的成员。'}
     retryable={Boolean(actions.onRetryCandidates)} onRetry={actions.onRetryCandidates} />;
-  if (add.candidates.length === 0) return <EmptyState title="所有成员都已在群里" />;
+  const scope = add.scopeHint ? (
+    <Notice action={actions.onRefreshRoster
+      ? { label: '重新读取组织成员', onClick: actions.onRefreshRoster, disabled: locked }
+      : undefined}>{add.scopeHint}</Notice>
+  ) : null;
+  if (add.candidates.length === 0) return <>{scope}<EmptyState title={scope ? '当前没有可选成员' : '所有成员都已在群里'} /></>;
   return <>
+    {scope}
     <MemberSelection query={add.searchQuery} locked={locked}
       selected={add.selectedItems} onSearch={actions.onSearchCandidates} onToggle={actions.onToggle} />
     {add.visibleCandidates.length === 0 ? (
@@ -39,7 +45,8 @@ function AddMembers({ model, actions }: Props) {
         {add.visibleCandidates.map(row => <li key={row.id}>
           <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar size={32} subject={row.avatar} decorative />}
             trailing={<Switch label={row.label} hideLabel checked={add.selected.includes(row.id)}
-              disabled={add.busy || add.failed?.id === row.id} onChange={checked => actions.onToggle(row.id, checked)} />} />
+              disabled={add.busy || Boolean(row.blocked) || add.failed?.id === row.id} onChange={checked => actions.onToggle(row.id, checked)} />} />
+          {row.blocked && row.blocked !== add.scopeHint && <span>{row.blocked}</span>}
           {add.failed?.id === row.id && (
             <div
               className="chat-panel__controls"

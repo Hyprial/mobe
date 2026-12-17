@@ -15,6 +15,7 @@ export interface PanelMember {
   readonly id: string;
   readonly label: string;
   readonly typeLabel: string;
+  readonly blocked?: string;
   readonly ownerLabel?: string | null;
   readonly deviceLabel?: string | null;
   readonly addedByLabel?: string | null;
@@ -41,6 +42,7 @@ export interface GroupPanelModel {
     readonly status: 'loading' | 'ready' | 'error';
     readonly error: string | null;
     readonly searchQuery: string;
+    readonly scopeHint?: string;
     readonly candidates: readonly PanelMember[];
     readonly visibleCandidates: readonly PanelMember[];
     readonly selected: readonly string[];
@@ -68,6 +70,7 @@ export interface GroupPanelActions {
   readonly onAddSelected: () => void;
   readonly onCancelAdd?: () => void;
   readonly onRetryCandidates?: () => void;
+  readonly onRefreshRoster?: () => void;
   readonly onRetryMember?: () => void;
   readonly onDismissMember?: () => void;
   readonly onTogglePublish?: (memberId: string, canPublish: boolean) => void;
