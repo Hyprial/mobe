@@ -342,3 +342,22 @@ key. The holder checks its own root and policy before connecting. A successful
 offer reports only the `connect-members` step. Completing synchronization,
 publishing the local device and applying the original ACL policy are separate.
 Without a replica the authority waits and cannot grant ordinary applications.
+
+## Authority status and configuration
+
+`org.list` keeps the nullable `authorityDevice` flag and includes an optional
+`authority` object when the root policy is known. `org.network.authorities`
+maps organization keys to the same view. Each view contains `policy`,
+`authorities`, `eligibleDevices`, `localRole`, `leaseRemainingSeconds` and
+`syncState`. A missing view means unknown. A new authority without a local
+replica reports `waiting-for-sync` and is not yet an active selection.
+Use `mobe org address group-<spaceId>` to share its current address with an
+existing member. The holder can offer its replica with `mobe org request -`
+and the shared address on stdin. Verify readiness on both sides.
+
+`org.authority.configure` accepts `org` plus a policy or device change. It
+returns the resulting `org`, `policy` and `authorities`. Re-read after a
+timeout. The local operator must be the root owner. The equivalent CLI is
+`mobe org authority <selector> [--policy same-account-auto|owner-grant]
+[--add <device-id>] [--remove <device-id>]`. Supply both device options
+for a transfer. Revoke authority before removing a device from membership.

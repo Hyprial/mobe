@@ -96,7 +96,7 @@ from mobe.identity import (
 )
 
 from mobe.core.runtime.ports import (
-    InviteGrant, Op, Scope, TailnetError, TailnetPort,
+    InviteGrant, MembershipSnapshot, Op, Scope, TailnetError, TailnetPort,
 )
 from .tailnet import TailnetLifecycle
 from .tailnet.budget import JoinBudget
@@ -161,7 +161,7 @@ class OrgNetworkService(TailnetLifecycle):
         tailnet: TailnetPort | None = None,
         start_tailnet: Callable[[], None] | None = None,
         membership_timeout: float | None = None,
-        network_probe: Callable[[], dict] | None = None,
+        network_probe: Callable[[], MembershipSnapshot | dict] | None = None,
         network_isolated: bool = False,
         logger: _Logger | None = None,
         invite_ttl_seconds: float = DEFAULT_INVITE_TTL_SECONDS,

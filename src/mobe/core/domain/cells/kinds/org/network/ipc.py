@@ -128,7 +128,7 @@ def _build_service(
 
     tailnet = getattr(app, "_tailnet_service", None)
 
-    def network_status_probe() -> dict:
+    def network_status_probe():
         bound = NETWORK_STATUS_PROBE_SECONDS
         if membership_timeout is not None:
             bound = min(bound, membership_timeout)
@@ -138,7 +138,7 @@ def _build_service(
         snapshot = tailnet.status(AllLocal(), deadline=bound)
         if snapshot.source == "unavailable":
             raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
-        return snapshot.to_dict()
+        return snapshot
 
     def map_peer(peer: str, address: str) -> int | None:
         # The invite/join bootstrap connects a peer by assigning it a
@@ -501,7 +501,11 @@ def ipc_org_delete(app: Any, params: JsonObject) -> dict:
 
 def ipc_org_list(app: Any, params: JsonObject) -> dict:
     try:
-        result = _request_service(app).list()
+        from .authorities.status import annotate_list
+
+        service = _request_service(app)
+        result = service.list()
+        annotate_list(app, result)
         _org_actors(app).reconcile()
         return result
     except OrgFsError as error:
@@ -528,6 +532,9 @@ def ipc_org_network(app: Any, params: JsonObject) -> dict:
             result = actors.read_network(org)
         else:
             result = _request_service(app).network(org)
+        from .authorities.status import annotate_network
+
+        annotate_network(app, result, org)
     except OrgFsError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:

@@ -18,6 +18,7 @@ from typing import Any
 from mobe.kernel import DaemonRequestError, HttpBinding, IdempotencySpec, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
 from ..wire import UNKNOWN_SPACE_DATA
+from .schemas import AUTHORITY_POLICY, DEVICE_IDS
 
 _TEXT = {"type": "string", "minLength": 1}
 _FLAG = {"type": "boolean"}
@@ -96,6 +97,31 @@ ORG_ADDRESS_SPEC = MethodSpec(
     audience=("local-operator",), http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")),
     confirmation="none", idempotency=IdempotencySpec(mode="safe", scope="org-address-read"),
 )
+
+ORG_AUTHORITY_CONFIGURE_SPEC = MethodSpec(
+    name="org.authority.configure", owner="daemon.org",
+    params_schema={
+        "type": "object",
+        "properties": {"org": _TEXT, "policy": AUTHORITY_POLICY, "add": _TEXT, "remove": _TEXT},
+        "required": ["org"], "additionalProperties": False,
+    },
+    result_schema=_record(org=_TEXT, policy=AUTHORITY_POLICY, authorities=DEVICE_IDS),
+    errors=(*_ACCESS_ERRORS,
+            MethodError("LAST_AUTHORITY_REFUSED", description="the root must keep at least one authority"),
+            MethodError("DEVICE_NOT_FOUND", description="the target must be an active member device"),
+            MethodError("MEMBERSHIP_NOT_INITIALIZED", description="membership is not ready"),
+            MethodError("ORG_NETWORK_ERROR", description="authority projection failed")),
+    mode="unary", mutates=True, retry="never", audience=("local-operator",),
+    http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")), confirmation="none",
+    idempotency=IdempotencySpec(mode="never", scope="org-authority-configure"),
+)
+
+
+def org_authority_configure(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_authority_configure
+
+    return ipc_org_authority_configure(app, dict(params))
+
 
 ORG_REQUEST_POLICY_SPEC = MethodSpec(
     name="org.request_policy.set", owner="daemon.org", params_schema=_POLICY, result_schema=_POLICY,

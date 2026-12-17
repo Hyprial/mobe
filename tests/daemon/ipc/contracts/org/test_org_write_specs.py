@@ -206,6 +206,7 @@ def test_the_three_lifecycle_methods_are_declared_and_bound_one_to_one() -> None
         "org.acl.ls",
         "org.acl.revoke",
         "org.address",
+        "org.authority.configure",
         "org.create",
         "org.delete",
         "org.fetch",

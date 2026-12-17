@@ -24,6 +24,7 @@ _EXPECTED = (
     "org.acl.ls",
     "org.acl.revoke",
     "org.address",
+    "org.authority.configure",
     "org.create",
     "org.delete",
     "org.fetch",

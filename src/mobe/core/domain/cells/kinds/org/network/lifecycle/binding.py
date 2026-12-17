@@ -115,7 +115,7 @@ def annotate_unbound_org_cells(
         )
 
 
-def _closed_tailnets(service: Any) -> set[str] | None:
+def _closed_tailnets(service: Any, view: dict[str, Any]) -> set[str] | None:
     """Closed tailnet ids, or None when the sidecar status cannot be read."""
 
     if service._network_isolated:
@@ -145,6 +145,13 @@ def _closed_tailnets(service: Any) -> set[str] | None:
                 code="MEMBERSHIP_NOT_INITIALIZED",
             )
             return None
+        from ..authorities.status import views
+
+        excluded = {row["org"] for row in view.get("unavailableOrgs", ())}
+        available = [name for name in view.get("orgs", ()) if name not in excluded]
+        statuses = views(service, available, status)
+        if statuses:
+            view["authorities"] = statuses
         return {
             row.tailnet_id
             for row in status.tailnets
@@ -187,7 +194,7 @@ def annotate_deleted_orgs(
             path, reason, value = ORG_META_DOC, "org-deleted", f"mobe org leave {name}"
         else:
             if not probed:
-                closed, probed = _closed_tailnets(service), True
+                closed, probed = _closed_tailnets(service, view), True
             if closed is None:
                 problems.append(
                     {"org": name, "path": "tailnet", "reason": TAILNET_STATUS_UNAVAILABLE}

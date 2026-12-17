@@ -79,6 +79,7 @@ import { decodeOrgAddressV2, isOrgSpaceId } from '../domain/validation';
 import type {
   InviteResult,
   JoinStep,
+  AuthorityChange,
   OrgAddressView,
   OrgContextSyncResult,
   OrgDeletePreview,
@@ -175,6 +176,7 @@ export interface OrgRequestApi {
   address(org: string): Promise<OrgAddressView>;
   join(link: string): Promise<OrgJoinOutcome>;
   requestJoin(address: string): Promise<OrgJoinOutcome>;
+  configureAuthorities(org: string, change: AuthorityChange): Promise<void>;
   setRequestPolicy(org: string, accept: boolean): Promise<OrgRequestPolicyView>;
   network(org: string): Promise<OrgNetworkResult>;
   hosts(): Promise<HostsResult>;
@@ -252,6 +254,15 @@ function checkList(result: OrgListResult): OrgListResult {
     if (row.name !== null && typeof row.name !== 'string') throw bad('name');
     if (row.role !== null && typeof row.role !== 'string') throw bad('role');
     if (!isCount(row.devices)) throw bad('devices');
+    const state = row.authority;
+    if (state !== undefined && (!isRecord(state)
+      || !['owner-grant', 'same-account-auto'].includes(state.policy)
+      || !['ready', 'pending', 'waiting-for-sync', 'unknown'].includes(state.syncState)
+      || !Array.isArray(state.authorities) || !state.authorities.length
+      || !Array.isArray(state.eligibleDevices)
+      || [...state.authorities, ...state.eligibleDevices].some((id) => typeof id !== 'string' || !id)
+      || (state.leaseRemainingSeconds !== null && typeof state.leaseRemainingSeconds !== 'number')
+    )) throw bad('authority');
     if (typeof row.state !== 'string' || row.state.length === 0) throw bad('state');
     if (row.kind !== undefined && row.kind !== 'work') throw bad('kind');
     if (row.current !== undefined && typeof row.current !== 'boolean') throw bad('current');
@@ -759,6 +770,14 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
         throw bad('steps');
       }
       return result;
+    },
+    async configureAuthorities(org, change) {
+      const result = await client.org.authority.configure({ org, ...change });
+      if (!isRecord(result) || result.org !== org || !Array.isArray(result.authorities)
+        || result.authorities.length === 0 || result.authorities.some((id) => typeof id !== 'string')
+        || (change.add && !result.authorities.includes(change.add))
+        || (change.remove && result.authorities.includes(change.remove))
+        || (change.policy && change.policy !== result.policy)) throw bad('authority');
     },
     async setRequestPolicy(org, accept) {
       return checkRequestPolicy(await client.org.requestPolicy.set({ org, accept }), org);

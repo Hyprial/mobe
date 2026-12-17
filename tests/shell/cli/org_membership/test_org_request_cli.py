@@ -365,3 +365,21 @@ def test_org_cli_surface_has_p2_commands_and_no_legacy_request_options(
         helped = CliRunner().invoke(_cli_root_app, argv)
         assert helped.exit_code == 0, (argv, helped.output)
         assert "mobe-request:v1" not in helped.output
+
+
+def test_waiting_authority_can_share_its_canonical_address_before_resolution(monkeypatch, tmp_path):
+    _isolated_env(monkeypatch, tmp_path)
+    org = "group-12345678-1234-4234-8234-123456789abc"
+    calls = []
+
+    def request(method, params=None, **kwargs):
+        calls.append((method, params))
+        if method == "org.resolve":
+            raise _cli_get_services().CliError("INVALID_ARGUMENT", "No synchronized directory yet")
+        return {"org": org, "address": ADDRESS_V2}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    result = CliRunner().invoke(_cli_root_app, ["org", "address", org, "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["address"] == ADDRESS_V2
+    assert calls == [("org.address", {"org": org})]

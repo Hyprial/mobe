@@ -58,6 +58,11 @@ _SUB_ORG_SPACE_ID = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
 _SUB_ORG_ACL_SPACE_ID = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"
 _SUB_ORG_CREATED_AT = "2026-11-03T09:05:00Z"
 
+_ROOT_AUTHORITY = {
+    "policy": "owner-grant", "authorities": ["node-a"], "eligibleDevices": ["node-a"],
+    "localRole": "authority", "leaseRemainingSeconds": None, "syncState": "ready",
+}
+
 _ORG_LIST = MethodExampleSet(
     method="org.list",
     cases=(
@@ -77,6 +82,7 @@ _ORG_LIST = MethodExampleSet(
                         "devices": 3,
                         "state": "active",
                         "authorityDevice": True,
+                        "authority": _ROOT_AUTHORITY,
                         "kind": "work",
                         "current": False,
                     }
@@ -103,6 +109,7 @@ _ORG_LIST = MethodExampleSet(
                         "devices": 2,
                         "state": "active",
                         "authorityDevice": True,
+                        "authority": _ROOT_AUTHORITY,
                         "kind": "work",
                         "current": True,
                     },{
@@ -122,6 +129,7 @@ _ORG_LIST = MethodExampleSet(
                         "devices": 2,
                         "state": "active",
                         "authorityDevice": True,
+                        "authority": _ROOT_AUTHORITY,
                         "parent": 'group-12345678-1234-4234-8234-123456789abc',
                         "tailnetId": _SYNTHETIC_SPACE_ID,
                         "kind": "work",
@@ -591,6 +599,15 @@ def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
                             error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "missing required fields"))
     closed = MethodExampleError(ipc_errors.ORG_REQUESTS_CLOSED, "membership requests are closed")
     return (
+        MethodExampleSet("org.authority.configure", (
+            MethodExample("automatic", "success", "the owner enables account authority admission",
+                          {**organization, "policy": "same-account-auto"},
+                          result={**organization, "policy": "same-account-auto", "authorities": ["node-a"]}),
+            invalid,
+            MethodExample("last", "domain-error", "the last remaining authority cannot be removed",
+                          {**organization, "remove": "node-a"},
+                          error=MethodExampleError("LAST_AUTHORITY_REFUSED", "appoint another authority first")),
+        ), empty_not_applicable="a root retains an authority"),
         MethodExampleSet("org.address", (
             MethodExample("public-address", "success", "share the organization's mailbox address", organization,
                           result={**organization, **public, **address}),

@@ -199,6 +199,31 @@ def org_resolve(
     services.runtime.execute(operation, json_output=json_output)
 
 
+@org_app.command("authority")
+def org_authority(
+    org: str = typer.Argument(..., help="Root organization selector."),
+    policy: str | None = typer.Option(None, "--policy", help="same-account-auto or owner-grant"),
+    add: str | None = typer.Option(None, "--add", help="Active device ID to appoint."),
+    remove: str | None = typer.Option(None, "--remove", help="Device ID to demote. Combine with --add to transfer."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
+) -> None:
+    """Configure the root authority list as the organization owner."""
+    services = get_services()
+
+    def operation() -> CliResult:
+        resolved = _resolve_org(org)
+        params = {"org": resolved["org"]}
+        for key, value in (("policy", policy), ("add", add), ("remove", remove)):
+            if value is not None:
+                params[key] = value
+        result = services.runtime.request("org.authority.configure", params)
+        if not isinstance(result, dict) or result.get("org") != resolved["org"]:
+            raise services.CliError("INVALID_RESPONSE", "Authority response did not match the organization")
+        return CliResult({"ok": True, **result}, render=render_generic)
+
+    services.runtime.execute(operation, json_output=json_output)
+
+
 @org_app.command("rename")
 def org_rename(
     org: str = typer.Argument(..., help="Organization selector to rename."),
