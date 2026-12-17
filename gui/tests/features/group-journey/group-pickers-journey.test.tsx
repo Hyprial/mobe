@@ -3,7 +3,7 @@
  * - Behavior tests covering #522 F12, B07, B08, B09 and #455 J01, J03 across GroupNewView and GroupPanel:
  *   search filtering with surviving selected summary/count, explicit confirm/cancel, organization setup
  *   round-trip with scoped session draft and candidate revalidation, subject isolation, no replay on unknown,
- *   factual owner/device/addedBy attribution, ordinary member application vs manager approval notifications,
+ *   factual owner/device/addedBy attribution, ordinary member application vs manager review,
  *   cross-owner refusal while preserving same-owner flows, and missing title/avatar edit notifications.
  * - jsdom evidence with hand-written ports and real NotificationsProvider/ToastHost only.
  */
@@ -146,6 +146,8 @@ function makeNewCapabilities(options: {
   generation?: string;
   includeRemoved?: boolean;
   createGroup?: GroupAdminApi['createGroup'];
+  admission?: GroupAdminApi['admission'];
+  addMember?: GroupAdminApi['addMember'];
 } = {}): GuiCapabilities {
   const actor = options.actor ?? ALICE;
   const generation = options.generation ?? 'gen-1';
@@ -175,7 +177,8 @@ function makeNewCapabilities(options: {
         ],
       })),
       getGroup: async () => makeGroupDetail(),
-      addMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
+      admission: options.admission,
+      addMember: options.addMember ?? (async () => ({ conversationId: GROUP_ID, members: [], entryId: null })),
       removeMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
     },
     chatSession: { actor, generation },
@@ -507,44 +510,79 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     expect(addMember).toHaveBeenLastCalledWith(expect.objectContaining({ member: ASSISTANT_ID }));
   });
 
-  it('distinguishes ordinary member application and manager approval via useNotifyUnavailable without granting permissions', async () => {
+  it('keeps applications private even when an ordinary member has the admission port', async () => {
     const addMember = vi.fn<GroupAdminApi['addMember']>();
+    const admission = vi.fn<NonNullable<GroupAdminApi['admission']>>();
     const memberCaps: GuiCapabilities = {
       ...makeNewCapabilities({ actor: ZHOU }),
       groupAdmin: {
         createGroup: async () => makeGroupDetail(),
         getGroup: async () => makeGroupDetail({ self: ZHOU, canManageMembers: false }),
         addMember,
+        admission,
         removeMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
       },
     };
-    const memberRender = renderWithNotifications(<GroupPanelHarness capabilities={memberCaps} ports={{ people: STATIC_PEOPLE }} />);
+    renderWithNotifications(<GroupPanelHarness capabilities={memberCaps} ports={{ people: STATIC_PEOPLE }} />);
     expect(await screen.findByText('3 位成员')).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: '群聊成员' })).getAllByText(/由 Alice 添加/).length).toBe(2);
     expect(screen.queryByRole('button', { name: '＋ 添加成员' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '审批入群申请' })).toBeNull();
+    expect(screen.queryByText(/入群申请/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '申请带入 Agent' }));
     expectUnavailableToast('申请带入 Agent暂不可用。');
     expect(addMember).not.toHaveBeenCalled();
-    memberRender.unmount();
+    expect(admission).not.toHaveBeenCalled();
+  });
 
-    const managerCaps: GuiCapabilities = {
-      ...makeNewCapabilities({ actor: ALICE }),
-      groupAdmin: {
-        createGroup: async () => makeGroupDetail(),
-        getGroup: async () => makeGroupDetail({ self: ALICE, canManageMembers: true }),
-        addMember,
-        removeMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
-      },
-    };
-    renderWithNotifications(<GroupPanelHarness capabilities={managerCaps} ports={{ people: STATIC_PEOPLE }} />);
+  it.each(['missing port', 'denied method'])('explains how to review before interaction with a %s', async reason => {
+    const addMember = vi.fn<GroupAdminApi['addMember']>();
+    const admission = vi.fn<NonNullable<GroupAdminApi['admission']>>();
+    const caps = makeNewCapabilities({ addMember, admission: reason === 'missing port' ? undefined : admission });
+    renderWithNotifications(<GroupPanelHarness capabilities={caps}
+      canCall={method => reason !== 'denied method' || method !== 'conversations.admission'} />);
     expect(await screen.findByRole('button', { name: '＋ 添加成员' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '申请带入 Agent' })).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: '审批入群申请' }));
-    expectUnavailableToast('审批入群申请暂不可用。');
+    expect(screen.queryByRole('button', { name: '审批入群申请' })).toBeNull();
+    expect(screen.getByText(/当前会话无法审批入群申请/)).toHaveTextContent(
+      /群创建者以管理员身份.*支持审批的客户端.*本群成员面板.*「审批入群申请」/,
+    );
+    expect(screen.queryByText('暂时没有入群申请')).toBeNull();
+    expect(admission).not.toHaveBeenCalled();
     expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('shows the applicant, target group and one-time approval only after a manager requests the list', async () => {
+    const admission = vi.fn<NonNullable<GroupAdminApi['admission']>>().mockResolvedValue({
+      ok: true,
+      items: [{
+        request: 'a'.repeat(32), applicant: 'user:lin', recipient: RESEARCH_URI,
+        title: '周末协作', state: 'pending', expiresAt: 0,
+      }],
+    });
+    renderWithNotifications(<GroupPanelHarness capabilities={makeNewCapabilities({ admission })} />);
+    const review = await screen.findByRole('button', { name: '审批入群申请' });
+    expect(admission).not.toHaveBeenCalled();
+    expect(screen.queryByText(/无法审批入群申请/)).toBeNull();
+    fireEvent.click(review);
+    expect(await screen.findByText('user:lin 申请加入「周末协作」')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '预批一次（60 秒）' })).toBeEnabled();
+    expect(admission).toHaveBeenCalledExactlyOnceWith({ action: 'list', conversationId: GROUP_ID });
+  });
+
+  it('distinguishes a failed read from an empty list and lets the manager retry', async () => {
+    const admission = vi.fn<NonNullable<GroupAdminApi['admission']>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ok: true, items: [] });
+    renderWithNotifications(<GroupPanelHarness capabilities={makeNewCapabilities({ admission })} />);
+    fireEvent.click(await screen.findByRole('button', { name: '审批入群申请' }));
+    expect(await screen.findByText(/暂时无法确认审批状态/)).toBeInTheDocument();
+    expect(screen.queryByText('暂时没有入群申请')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '刷新申请' }));
+    expect(await screen.findByText('暂时没有入群申请')).toBeInTheDocument();
+    expect(screen.queryByText(/暂时无法确认审批状态/)).toBeNull();
+    expect(admission).toHaveBeenCalledTimes(2);
+    expect(admission).toHaveBeenLastCalledWith({ action: 'list', conversationId: GROUP_ID });
   });
 
   it('reports unavailable warning on missing group title and avatar edits without mutating title or navigating', async () => {

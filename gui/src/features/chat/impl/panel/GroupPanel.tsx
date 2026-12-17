@@ -5,7 +5,7 @@
  * - Title refusals render under the input with the typed text kept; an unknown result replaces 保存 with
  *   重新确认 and locks the input so the retried key carries the same title.
  * - DEV-UI-04 (2026-12-12): adds search, surviving selected chips/count and explicit cancel in AddMembers,
- *   cross-owner refusal alert markup, and separate ordinary-member application vs manager approval buttons.
+ *   cross-owner refusal alert markup, and role-specific application and approval actions.
  */
 import './panels.css';
 import { ReviewApplications } from '../admission/Admission';
@@ -121,13 +121,14 @@ export function GroupPanel({ model, actions }: Props) {
                 {row.publishError && <p className="chat-panel__controls" role="alert">{row.publishError}</p>}
               </li>)}
             </ul>
-            {actions.review && <ReviewApplications key={model.id} root={model.id} review={actions.review} />}
-            {(actions.onAdd || actions.onReviewApplications || actions.onApplyAgent) && (
+            {model.membershipRole === 'manager' && (actions.review
+              ? <ReviewApplications key={model.id} root={model.id} review={actions.review} />
+              : <p className="chat-panel__controls" role="status">
+                当前会话无法审批入群申请。请由群创建者以管理员身份在支持审批的客户端打开本群成员面板，选择「审批入群申请」。
+              </p>)}
+            {(actions.onAdd || actions.onApplyAgent) && (
               <div className="chat-panel__role-actions">
                 {actions.onAdd && <Button variant="secondary" onClick={actions.onAdd}>＋ 添加成员</Button>}
-                {actions.onReviewApplications && (
-                  <Button variant="ghost" onClick={actions.onReviewApplications}>审批入群申请</Button>
-                )}
                 {actions.onApplyAgent && (
                   <Button variant="secondary" onClick={actions.onApplyAgent}>申请带入 Agent</Button>
                 )}
