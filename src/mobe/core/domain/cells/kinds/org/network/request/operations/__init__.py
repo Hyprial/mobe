@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.kernel import DaemonRequestError, ipc_errors
+from ...authorities.login import activate_authority, waiting
 from ...lifecycle.registry import (
     committed_org_deletion,
     default_create_intent,
@@ -52,6 +53,15 @@ def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
     body = _require_exact_params(params, frozenset({"org"}), "org.address")
     org = _text_param(body, "org")
     try:
+        for pending in waiting(app).values():
+            if pending.org == org:
+                from ..address import encode_address_v2
+
+                address = pending.address
+                return {
+                    "org": org, "issuer": address.issuer, "mailboxId": address.mailbox_id,
+                    "authorityServerPublic": address.authority_server_public, "address": encode_address_v2(address),
+                }
         return org_address(ipc._request_service(app), org)
     except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
         raise ipc._translate(error) from error
@@ -131,6 +141,7 @@ def claim_and_create_default_org(
 
 
 __all__ = [
+    "activate_authority",
     "claim_and_create_default_org",
     "committed_org_deletion",
     "default_create_intent",

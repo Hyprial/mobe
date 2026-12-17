@@ -182,7 +182,7 @@ class OrgRequestAdmission:
             derive_key=supervisor.derive_client_key,
             open_reply=supervisor.mailbox_open,
             join=lambda link: join_approved_request(self.app, link),
-            budget=budget, log=self.app._log,
+            budget=budget, log=self.app._log, replica_app=self.app,
         )
 
     def _failed(self, error):

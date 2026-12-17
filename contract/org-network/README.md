@@ -323,3 +323,22 @@ unconfirmed `pending-confirmation` previews do not deadlock completion, and
 `SELF_REVOKE_REFUSED` / `LAST_AUTHORITY_REFUSED` remain enforced so the
 authority never revokes its own device through a leave sweep. Admitted sub-org
 leave records stay upper-only (`tailnetUnchanged: true`, no `member-revoke`).
+
+## Account authority bootstrap
+
+A creator session whose effective policy is `same-account-auto` can initialize
+the local root authority before any replica is available. The daemon records
+the pending addition for the current login, opens a local mailbox and publishes
+the existing four-field v2 locator through the creator's
+`POST /api/auth/mobe/org-registry/orgs/:orgId/join-address`. The last published
+locator routes new requests. A still-pending request to an old mailbox must be
+submitted to the latest address. Lease renewal has no registry dependency.
+
+While awaiting synchronization, the mailbox accepts a replica offer from an
+existing holder. A domain-specific 16-byte nonce distinguishes the offer
+from a normal application. The sealed reply carries a connection descriptor
+and an issuer-signed mailbox proof binding the owner account to that server
+key. The holder checks its own root and policy before connecting. A successful
+offer reports only the `connect-members` step. Completing synchronization,
+publishing the local device and applying the original ACL policy are separate.
+Without a replica the authority waits and cannot grant ordinary applications.

@@ -341,3 +341,10 @@ v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 - `mobile-unexpose` 命令严格接受键 `v`、`op`、`requestId`、`port`（`1024..=65535`）。
 - 响应事件为 `mobile-exposed`（携带 `v`、`event`、`requestId`、`port`、`target`、`proxyProtocol: "v2"`）与 `mobile-unexposed`（携带 `v`、`event`、`requestId`、`port`）。
 - 准入语义：允许在启用 `membership` 时独立运行；拒绝与 `peerPort`、`controlPort` 或普通 `expose` 端口冲突（返回 `PORT_IN_USE`）。对每条已完成 Tailcat PSK WireGuard 握手的入站连接，通过 `inboundPeerKey` 实测对端公钥（失败即 fail-closed 关闭连接），强制写入带 TLV `0xE0` 对端 `nodekey:` 的 PROXY v2 头再转发给本机 Unix socket，由 daemon 移动准入层执行配对与 Bearer 鉴权。`mobile-unexpose` 与 `down` 立即关闭监听及所有已建立连接对。
+
+## 首次副本同步
+
+本地 `replica-allow {tailnetId, owner, peer}` 绑定核验申请中的账号与派生公钥，返回本机授权设备描述。
+持有方以 `replica-offer {tailnetId, authority}` 发起控制连接，控制帧携带名册及修订，接收方核对实测
+peer 与申请绑定。双方临时的 `replicaPeer` 仅用于建立同步连接，最长 300 秒，不给过期持有方续租，
+不加入普通服务映射。上层读回组织目录与 ACL 后用 `authority-set` 安装经确认的投影。

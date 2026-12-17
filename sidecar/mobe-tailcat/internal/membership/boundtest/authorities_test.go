@@ -91,3 +91,61 @@ func TestRenewFromAnotherAuthority(t *testing.T) {
 		t.Fatal("renewed with both authorities offline or demoted")
 	}
 }
+
+func TestExpiredReplicaCanSupplyNewAuthority(t *testing.T) {
+	a, b, c := newIdentity(t, "owner", "a"), newIdentity(t, "owner", "b"), newIdentity(t, "member", "c")
+	waiting, _, pin := openAuthority(t, b, "root")
+	peer, _ := c.derive(b.serverPub)
+	dial := func(ctx context.Context, p membership.Authority) (net.Conn, error) {
+		if p != pin {
+			return nil, errors.New("old authority offline")
+		}
+		local, remote := net.Pipe()
+		go waiting.ServeControl(remote, peer)
+		return local, nil
+	}
+	holder, err := membership.Open(filepath.Join(t.TempDir(), "private", "membership.json"), c.sender(), c.derive, dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(holder.Close)
+	run := func(m *membership.Manager, op string, p any) error {
+		_, err := m.Execute(context.Background(), membership.Request{V: membership.ProtocolVersion, Op: op, RequestID: "request", Params: mustJSON(t, p)})
+		return err
+	}
+	if err := run(holder, "membership-init", membership.InitParams{TailnetID: "root", OperationID: "init", Authority: a.authority(7448), Members: []membership.Member{}, Migration: membership.Migration{Source: "new", Completed: true}}); err != nil {
+		t.Fatal(err)
+	}
+	roster := membership.Roster{TailnetID: "root", Authority: a.authority(7448), Revision: 4, LeaseSeconds: 300}
+	for _, id := range []testIdentity{a, c} {
+		roster.Members = append(roster.Members, membership.Member{Owner: id.owner, DeviceID: id.device, MasterPublic: id.masterPub, ServerPublic: id.serverPub, Address: id.addr, ClientPublicByServer: map[string]string{}, State: "active", Revision: 4})
+	}
+	if err := holder.ApplyRoster(roster, time.Now().Add(-membership.Lease)); err != nil {
+		t.Fatal(err)
+	}
+	offer := map[string]any{"tailnetId": "root", "authority": pin}
+	if err := run(holder, "replica-offer", offer); err == nil {
+		t.Fatal("missing grant accepted")
+	}
+	if err := run(waiting, "replica-allow", map[string]any{"tailnetId": "root", "owner": c.owner, "peer": peer}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(holder, "replica-offer", offer); err != nil {
+		t.Fatal(err)
+	}
+	if holder.Readiness().Member || holder.AllowsAddress(b.addr) || waiting.Admits(peer) {
+		t.Fatal("sync enabled ordinary access")
+	}
+	set := map[string]any{"tailnetId": "root", "deviceIds": []string{"a", "b"}}
+	for _, m := range []*membership.Manager{waiting, holder} {
+		if err := run(m, "authority-set", set); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run(holder, "roster-fetch", membership.FetchParams{TailnetID: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	if !holder.Readiness().Member || !waiting.Admits(peer) {
+		t.Fatal("confirmed replica did not renew")
+	}
+}

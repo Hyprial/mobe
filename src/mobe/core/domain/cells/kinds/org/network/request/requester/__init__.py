@@ -31,6 +31,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+import json
 from pathlib import Path
 import secrets
 import time
@@ -116,6 +117,7 @@ class MailboxRequester:
     join: Callable[[str], dict]
     budget: CallBudget | None = None
     log: Callable[..., None] | None = None
+    replica_app: Any | None = None
 
     def _allowance(self, step: str) -> float:
         """Seconds this step may take now; a step with nothing left is reported as run out."""
@@ -247,6 +249,11 @@ class MailboxRequester:
             state = None
         if state is None:
             nonce = invitation.nonce(identity[1], identity[2], key) if invitation else secrets.token_urlsafe(16)
+            if self.replica_app is not None and not invitation:
+                from ...authorities.sync import has_replica, nonce as replica_nonce
+
+                if has_replica(self.replica_app, address.org_id):
+                    nonce = replica_nonce("offer", address.org_id, key)
             state = {"nonce": nonce}
             _write_json(path, state)
         if "requestId" not in state:
@@ -313,6 +320,19 @@ class MailboxRequester:
                                         "org": address.org_id, "uid": identity[1]},
                                ciphertext=state["reply"])
             payload = opened["payload"]
+            if self.replica_app is not None and not invitation and isinstance(payload, str):
+                from ...authorities.sync import PREFIX, nonce as replica_nonce, supply
+
+                if payload.startswith(PREFIX):
+                    if state["nonce"] != replica_nonce("offer", address.org_id, key):
+                        raise _error(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED)
+                    self._check_identity(identity)
+                    if opened["expiresAtMs"] <= time.time() * 1000:
+                        _remove(path)
+                        raise _error(ipc_errors.REQUEST_EXPIRED)
+                    result = supply(self.replica_app, address, json.loads(payload.removeprefix(PREFIX)))
+                    _remove(path)
+                    return result
             if invitation:
                 proof = InvitationProof(invitation.nonce(identity[1], identity[2], key), invitation.expires_at_ms)
                 if not isinstance(payload, str) or not payload.startswith(proof.grant_prefix):
