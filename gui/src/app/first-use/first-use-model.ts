@@ -9,7 +9,7 @@
 import type { StepDefinition } from '../../components/primitives';
 import type { AccountActionResult, DeviceActionResult } from '../../features/account';
 
-export type FirstUseStepId = 'account' | 'device' | 'engine' | 'join';
+export type FirstUseStepId = 'account' | 'device' | 'engine';
 export type FirstUseHarnessId = 'codex' | 'claude-code' | 'pi' | 'antigravity';
 export type FirstUseAuthMode = 'key' | 'account';
 export type PiOfficialLinkId = 'home' | 'quickstart';
@@ -115,7 +115,6 @@ export function deriveFirstUseProgress(input: {
   readonly device: DeviceActionResult;
   readonly deviceBusy: boolean;
   readonly inspectingDevice: boolean;
-  readonly invite?: boolean;
 }): FirstUseProgress | null {
   if (input.account.status === 'unauthenticated') {
     return { currentId: 'account', steps: SIGNED_OUT_STEPS };
@@ -132,16 +131,15 @@ export function deriveFirstUseProgress(input: {
         : input.device.status === 'unknown' || input.device.status === 'unavailable'
           ? 'blocked'
           : 'active';
-  const deviceReady = !input.deviceBusy && input.device.status === 'ready';
-  const nextStatus: StepDefinition['status'] = deviceReady ? 'active' : 'pending';
-  const nextId = input.invite ? 'join' : 'engine';
-  const currentId = !deviceReady || input.inspectingDevice ? 'device' : nextId;
+  const engineReadyToConfigure = !input.deviceBusy && input.device.status === 'ready';
+  const engineStatus: StepDefinition['status'] = engineReadyToConfigure ? 'active' : 'pending';
+  const currentId: FirstUseStepId = !engineReadyToConfigure || input.inspectingDevice ? 'device' : 'engine';
   return {
     currentId,
     steps: [
       { id: 'account', label: '账号登录', status: 'completed' },
       { id: 'device', label: '设备准备', status: deviceStatus },
-      { id: nextId, label: input.invite ? '加入组织' : '接入引擎', status: nextStatus },
+      { id: 'engine', label: '接入引擎', status: engineStatus },
     ],
   };
 }

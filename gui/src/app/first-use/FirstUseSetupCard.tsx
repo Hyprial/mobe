@@ -43,7 +43,6 @@ export interface FirstUseSetupCardProps {
   readonly hasDeviceInit: boolean;
   readonly deviceName: string | null;
   readonly canOpenProviderKeys: boolean;
-  readonly onJoinOrg?: () => void;
   readonly onInitializeDevice: () => void;
   readonly onRefreshStatus: () => void;
   readonly onOpenProviderKeys: (method: 'api-key' | 'subscription') => void;
@@ -59,7 +58,6 @@ export function FirstUseSetupCard({
   hasDeviceInit,
   deviceName,
   canOpenProviderKeys,
-  onJoinOrg,
   onInitializeDevice,
   onRefreshStatus,
   onOpenProviderKeys,
@@ -68,7 +66,6 @@ export function FirstUseSetupCard({
 }: FirstUseSetupCardProps) {
   const notifyUnavailable = useNotifyUnavailable();
   const headingId = useId();
-  const [personal, setPersonal] = useState(false);
   const [harness, setHarness] = useState<FirstUseHarnessId>('codex');
   const [authMode, setAuthMode] = useState<FirstUseAuthMode>('key');
   const [inspectingDevice, setInspectingDevice] = useState(false);
@@ -80,7 +77,6 @@ export function FirstUseSetupCard({
     device,
     deviceBusy,
     inspectingDevice,
-    invite: !!onJoinOrg && !personal,
   });
 
   if (!progress) {
@@ -129,16 +125,6 @@ export function FirstUseSetupCard({
           <p className="first-use__hint">
             完成账号登录后，再确认当前设备状态并前往配置 AI 引擎。
           </p>
-        ) : progress.currentId === 'join' ? (
-          <div className="first-use__panel" data-first-use-step="join">
-            <Notice tone="positive" title="当前设备已就绪" data-inline-feedback="state">
-              {account.status === 'authenticated' && (account.username ?? account.owner)}
-            </Notice>
-            <div className="first-use__actions">
-              <Button variant="primary" disabled={busy !== null} onClick={onJoinOrg}>继续加入组织</Button>
-              <Button variant="text" onClick={() => setPersonal(true)}>配置个人 AI</Button>
-            </div>
-          </div>
         ) : progress.currentId === 'device' ? (
           <div className="first-use__panel" data-first-use-step="device">
             {deviceBusy ? (
@@ -244,7 +230,7 @@ export function FirstUseSetupCard({
                 variant="text"
                 size="compact"
                 leadingIcon={<Icon name="arrow-left" />}
-                onClick={() => onJoinOrg ? setPersonal(false) : setInspectingDevice(true)}
+                onClick={() => setInspectingDevice(true)}
               >
                 返回上一步
               </Button>
