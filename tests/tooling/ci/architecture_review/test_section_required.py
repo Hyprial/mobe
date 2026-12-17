@@ -1,7 +1,7 @@
-"""When pr-hygiene requires the ``## Architecture`` section, and the workflow step that checks it.
+"""When contributing-rules requires the ``## Architecture`` section, and the workflow step that checks it.
 
 The section is required exactly when the architecture review would hand the pull request to the
-model. The step test runs the real step script of ``pr-hygiene.yml`` with stand-ins for ``gh`` and
+model. The step test runs the real step script of ``contributing-rules.yml`` with stand-ins for ``gh`` and
 ``uv``; the stand-in ``uv`` runs the step's own ``python`` command line with this interpreter.
 """
 
@@ -75,16 +75,16 @@ def test_missing_keys_are_named(tmp_path, capsys):
 
 
 def check_step():
-    workflow = yaml.safe_load((ROOT / '.github/workflows/pr-hygiene.yml').read_text(encoding='utf-8'))
-    steps = [step for step in workflow['jobs']['pr-hygiene']['steps'] if 'architecture-section' in str(step.get('run'))]
-    assert len(steps) == 1, 'pr-hygiene must have exactly one ## Architecture step'
+    workflow = yaml.safe_load((ROOT / '.github/workflows/contributing-rules.yml').read_text(encoding='utf-8'))
+    steps = [step for step in workflow['jobs']['contributing-rules']['steps'] if 'architecture-section' in str(step.get('run'))]
+    assert len(steps) == 1, 'contributing-rules must have exactly one ## Architecture step'
     return steps[0]
 
 
 def run_step(tmp_path, body, files, *, changed_files=None, pages=1):
     bash, jq = shutil.which('bash'), shutil.which('jq')
     if bash is None or jq is None:
-        pytest.fail('bash and jq are required to run the pr-hygiene step (both are on GitHub ubuntu images)')
+        pytest.fail('bash and jq are required to run the contributing-rules step (both are on GitHub ubuntu images)')
     stubs = tmp_path / 'bin'
     stubs.mkdir()
     pull = {'body': body, 'created_at': '2026-12-08T00:00:00Z',

@@ -1,6 +1,6 @@
-"""Who may report a required check, and how ``pr-hygiene`` reads the body it judges.
+"""Who may report a required check, and how ``contributing-rules`` reads the body it judges.
 
-A-S3 (gate-scope critic, plan A): ``pr-hygiene`` reads the pull request body
+A-S3 (gate-scope critic, plan A): ``contributing-rules`` reads the pull request body
 and ``created_at`` from the API when it runs. Read from the event payload, a
 re-run of an old run would judge an old, compliant body and post a newer green
 check over a body that has since been broken. The step script is executed here
@@ -26,15 +26,15 @@ import tests.support.ci_download.gate_scope_policy as scope
 import tests.support.ci_download.github_gate_policy as policy
 
 TREE = scope.tree_documents()
-HYGIENE = policy.PR_HYGIENE_FILE
-HYGIENE_TEXT = policy.pr_hygiene_path().read_text(encoding="utf-8")
+HYGIENE = policy.CONTRIBUTING_RULES_FILE
+HYGIENE_TEXT = policy.contributing_rules_path().read_text(encoding="utf-8")
 CHECK_STEP = "Require the Submitted-by identity line"
 CREATED_AT = "2026-11-27T01:02:03Z"
 
 
 def hygiene_tree(mutate) -> dict:
     tree = copy.deepcopy(TREE)
-    mutate(tree[HYGIENE]["jobs"]["pr-hygiene"], tree)
+    mutate(tree[HYGIENE]["jobs"]["contributing-rules"], tree)
     assert tree != TREE, "the mutation did not apply"
     return tree
 
@@ -44,9 +44,24 @@ def check_step(job: dict) -> dict:
 
 
 def test_the_owning_file_of_each_required_check_is_fixed():
-    assert policy.REQUIRED_CHECK_OWNERS == {"gate": "gate.yml", "pr-hygiene": "pr-hygiene.yml"}
-    assert policy.STRICT_FILES == {"gate.yml", "pr-hygiene.yml"}
-    assert policy.pr_hygiene_path().is_file() and policy.gate_path().is_file()
+    assert policy.REQUIRED_CHECK_OWNERS == {"gate": "gate.yml", "contributing-rules": "contributing-rules.yml"}
+    assert policy.STRICT_FILES == {"gate.yml", "contributing-rules.yml"}
+    assert policy.contributing_rules_path().is_file() and policy.gate_path().is_file()
+
+
+def test_contributing_rules_is_the_workflow_and_check_required_by_dev():
+    assert TREE[HYGIENE]["name"] == "contributing-rules"
+    ruleset = policy.WORKFLOW_DIR.parent / "rulesets/dev.json"
+    (checks,) = [
+        rule["parameters"]["required_status_checks"]
+        for rule in json.loads(ruleset.read_text())["rules"]
+        if rule["type"] == "required_status_checks"
+    ]
+    assert checks == [
+        {"context": "gate"},
+        {"context": "actor-turn-waits", "integration_id": 15368},
+        {"context": "contributing-rules"},
+    ]
 
 
 def test_only_the_gate_workflow_defines_a_gate_job():
@@ -73,9 +88,9 @@ def test_a_second_workflow_naming_a_job_gate_is_also_reported():
         ("gate", None, "extra.yml", "gate"),
         ("Gate", None, "extra.yml", "gate"),
         ("shadow", " GATE ", "extra.yml", "gate"),
-        ("pr-hygiene", None, "extra.yml", "pr-hygiene"),
-        ("shadow", "PR-Hygiene", "gate.yml", "pr-hygiene"),
-        ("gate", None, "pr-hygiene.yml", "gate"),
+        ("contributing-rules", None, "extra.yml", "contributing-rules"),
+        ("shadow", "Contributing-Rules", "gate.yml", "contributing-rules"),
+        ("gate", None, "contributing-rules.yml", "gate"),
     ],
 )
 def test_a_required_check_name_outside_its_owning_file_is_reported(job_id, display_name, file_name, claimed):
@@ -87,25 +102,25 @@ def test_a_required_check_name_outside_its_owning_file_is_reported(job_id, displ
 
 
 def test_a_job_whose_name_only_contains_a_check_name_is_not_a_claim():
-    jobs = {"gate-preview": {"name": "pr-hygiene helper"}, "lint": {"name": "gatekeeper"}}
+    jobs = {"gate-preview": {"name": "contributing-rules helper"}, "lint": {"name": "gatekeeper"}}
     assert scope.foreign_required_check_offenders({"jobs": jobs}, "extra.yml") == []
 
 
 def test_two_jobs_folding_to_one_required_id_are_reported():
     document = copy.deepcopy(TREE[HYGIENE])
-    document["jobs"]["PR-Hygiene"] = copy.deepcopy(document["jobs"]["pr-hygiene"])
+    document["jobs"]["Contributing-Rules"] = copy.deepcopy(document["jobs"]["contributing-rules"])
     found = scope.owned_job_offenders(document, HYGIENE)
-    assert any("defines 2 jobs with id 'pr-hygiene'" in item.message for item in found), found
+    assert any("defines 2 jobs with id 'contributing-rules'" in item.message for item in found), found
 
 
 def test_a_relaxed_job_or_step_in_the_hygiene_file_is_reported():
     assert policy.relaxed_gate_surfaces(HYGIENE_TEXT, HYGIENE) == []
     job_relaxed = yaml.safe_load(HYGIENE_TEXT)
-    job_relaxed["jobs"]["pr-hygiene"]["continue-on-error"] = True
+    job_relaxed["jobs"]["contributing-rules"]["continue-on-error"] = True
     found = policy.relaxed_gate_surfaces(yaml.safe_dump(job_relaxed), HYGIENE)
-    assert len(found) == 1 and "job pr-hygiene is relaxed" in found[0].message
+    assert len(found) == 1 and "job contributing-rules is relaxed" in found[0].message
     step_relaxed = yaml.safe_load(HYGIENE_TEXT)
-    check_step(step_relaxed["jobs"]["pr-hygiene"]).update({"continue-on-error": True, "if": "always()"})
+    check_step(step_relaxed["jobs"]["contributing-rules"]).update({"continue-on-error": True, "if": "always()"})
     assert len(policy.relaxed_gate_surfaces(yaml.safe_dump(step_relaxed), HYGIENE)) == 1
 
 
@@ -188,14 +203,24 @@ def test_actor_turn_audit_exception_does_not_apply_to_other_grants(name, job, sc
 def test_every_job_token_in_the_tree_is_on_the_whitelist():
     for name, document in TREE.items():
         assert scope.job_permission_offenders(document, name) == []
-    assert TREE[HYGIENE]["jobs"]["pr-hygiene"]["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert TREE[HYGIENE]["jobs"]["contributing-rules"]["permissions"] == {
+        "contents": "read", "pull-requests": "read", "issues": "read",
+    }
+
+
+@pytest.mark.parametrize("name,job,level", [
+    ("other.yml", "contributing-rules", "read"), (HYGIENE, "other", "read"), (HYGIENE, "contributing-rules", "write"),
+])
+def test_issue_lookup_permission_is_specific_to_pr_hygiene(name, job, level):
+    document = {"jobs": {job: {"permissions": {"issues": level}}}}
+    assert scope.job_permission_offenders(document, name)
 
 
 def test_a_s3_no_workflow_reads_the_body_from_the_event_and_hygiene_reads_it_live():
     for name, document in TREE.items():
         assert scope.event_body_offenders(document, name) == []
     assert scope.live_body_offenders(TREE[HYGIENE], HYGIENE) == []
-    step = check_step(TREE[HYGIENE]["jobs"]["pr-hygiene"])
+    step = check_step(TREE[HYGIENE]["jobs"]["contributing-rules"])
     assert step["env"]["GH_TOKEN"] == scope.RUN_TOKEN
     assert "PR_BODY" not in step["env"] and "PR_CREATED_AT" not in step["env"]
 
@@ -266,6 +291,7 @@ def test_a_longer_word_that_contains_secrets_is_not_a_secret_reference(case_id, 
         ("AS3-no-api-read", lambda job, _t: check_step(job).update(run="set -euo pipefail\nprintf '' > b\nuv run python scripts/ci/check_pr_hygiene.py submitted-by --body-file b"), "not exactly one"),
         ("AS3-pull-requests-write", lambda job, _t: job["permissions"].update({"pull-requests": "write"}), "only contents and pull-requests may be read"),
         ("AS3-no-pull-requests-scope", lambda job, _t: job["permissions"].pop("pull-requests"), "must read contents and pull-requests"),
+        ("no-issue-lookup", lambda job, _t: job["permissions"].pop("issues"), "issues"),
         ("S2-gate-reads-body-via-github-brackets", lambda _job, t: t["gate.yml"]["jobs"]["static"]["steps"][-1].update(env={"B": "${{ github['event']['pull_request']['body'] }}"}), "gate.yml:0: reads the pull request body"),
         ("S2-gate-dumps-github-context", lambda _job, t: t["gate.yml"]["jobs"]["static"]["steps"][-1].update(env={"B": "${{ toJSON(github) }}"}), "gate.yml:0: reads the pull request body"),
     ],
@@ -314,7 +340,7 @@ def test_s2_the_hygiene_script_may_not_read_the_event_file():
 
 def test_s2_only_job_scheduling_and_naming_read_the_edit_metadata():
     assert scope.hygiene_event_offenders(TREE[HYGIENE], HYGIENE) == []
-    steps = TREE[HYGIENE]["jobs"]["pr-hygiene"]["steps"]
+    steps = TREE[HYGIENE]["jobs"]["contributing-rules"]["steps"]
     references = [text for text in scope.strings_of(steps) if "github.event" in text]
     assert references and all("github.event.pull_request.number" in text for text in references)
 
@@ -332,7 +358,7 @@ def run_check_step(
 
     bash, jq = shutil.which("bash"), shutil.which("jq")
     if bash is None or jq is None:
-        pytest.fail("bash and jq are required to run the pr-hygiene step (both are on GitHub's ubuntu image)")
+        pytest.fail("bash and jq are required to run the contributing-rules step (both are on GitHub's ubuntu image)")
     stubs = tmp_path / "bin"
     stubs.mkdir()
     (tmp_path / "gh.json").write_text(gh_stdout, encoding="utf-8")
@@ -354,7 +380,7 @@ def run_check_step(
         **(extra_env or {}),
     }
     if script is None:
-        script = check_step(TREE[HYGIENE]["jobs"]["pr-hygiene"])["run"]
+        script = check_step(TREE[HYGIENE]["jobs"]["contributing-rules"])["run"]
     proc = subprocess.run(
         [bash, "--noprofile", "--norc", "-eo", "pipefail"],
         input=script, text=True, capture_output=True, env=env, cwd=tmp_path, check=False,
@@ -398,7 +424,7 @@ def test_s3_a_failing_check_fails_the_step(tmp_path):
 
 
 def test_s3_a_swallowed_check_exit_code_is_caught(tmp_path):
-    script = check_step(TREE[HYGIENE]["jobs"]["pr-hygiene"])["run"]
+    script = check_step(TREE[HYGIENE]["jobs"]["contributing-rules"])["run"]
     swallowed = script.rstrip("\n") + " || true\n"
     assert swallowed != script
     assert not check_failure_fails_the_step(tmp_path, swallowed)

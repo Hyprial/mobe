@@ -1,6 +1,6 @@
 # Decision 2026-12-08 (owner): the architecture review checks that a PR follows the architecture rules,
 # not its size. A PR the review hands to the model declares its architecture in a `## Architecture`
-# section of its body; pr-hygiene checks the section is present and architecture_review hands it to the
+# section of its body; contributing-rules checks the section is present and architecture_review hands it to the
 # model. This module is the one parser both use: pure standard library, no imports from the repository.
 """Parse the ``## Architecture`` section of a pull request body."""
 
@@ -32,6 +32,6 @@ def parse(body: str | None) -> tuple[str | None, list[str]]:
 
 
 def message(text: str | None, missing: list[str]) -> str:
-    """Return the pr-hygiene failure text for a missing section or missing keys."""
+    """Return the contributing-rules failure text for a missing section or missing keys."""
     part = '' if text is None else '（或其中的 ' + '、'.join(missing) + '）'
     return f'PR 正文缺少 {HEADING} 一节{part}；编辑 PR 正文补齐后本检查自动重跑。'

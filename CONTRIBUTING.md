@@ -64,6 +64,28 @@ CI planner 实际读取它；流程说明见 [dev-first PR 规则](docs/guides/d
 发布写入保持冻结，详见 [发布规则](docs/guides/release-rules.md) 和
 [dev 来源分支规则](docs/guides/dev-source-branch-rule.md)。
 
+## 设计先行
+
+开发前先开 GitHub Issue 讨论方案，在 Issue 中链接单独的设计 PR。设计 PR 在
+`docs/design/` 新增或更新设计文档，合入 `dev` 后再开始实现。按依赖顺序分层开发
+（stacked PR），多层改动通过 `intg/<line>` 集成，按上表在节点开 PR 进 `dev`。
+
+最终合入 `dev` 的开发 PR 在正文末尾各写一行，换成本仓库的实际编号：
+
+```text
+Design-PR: #123
+Issue: #456
+```
+
+`contributing-rules` 在开 PR、推送、重开或编辑标题和正文时核验引用。设计 PR 须已合入
+`dev` 且改过 `docs/design/` 下的文档。Issue 可已关闭，不能用 PR 编号代替。
+
+- 标题类型为 `feat`、`refactor`、`design-implementation`，或改动 `src/`、`gui/src/`、
+  `sidecar/`、`clients/`、`contract/` 的 PR，两项都要填。
+- 纯修复（`fix:`）、测试（`test:`）、CI（`ci:`）、杂务（`chore:`）和纯文档（含只改
+  `docs/design/` 的设计 PR）豁免设计引用。以上豁免和其他非开发 PR 只填 `Issue`。
+- 按 [Git flow](.github/git-flow.json) 从本仓库 `release/*` 回流 `dev` 的发布准备 PR 两项都免填。
+
 ## 提交与 Pull Request
 
 1. 从目标分支的新 head 建立短分支，保持每个提交可读、可测试。

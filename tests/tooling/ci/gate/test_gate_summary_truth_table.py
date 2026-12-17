@@ -1,6 +1,6 @@
 """Truth-table and structural guards for the ``gate`` summary job in ``gate.yml``.
 
-The ``gate`` job is the required status check of the code jobs; ``pr-hygiene``
+The ``gate`` job is the required status check of the code jobs; ``contributing-rules``
 is a separate required check in its own workflow. The gate's shell script is
 executed verbatim under ``bash -eo pipefail`` across the full Cartesian product
 of upstream job results and trigger events, and pure structural readers guard
