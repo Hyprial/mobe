@@ -263,7 +263,7 @@ def _send_once(services: Any, params: JsonObject) -> Any:
     except (ipc_errors.DaemonUnavailableError, ipc_errors.DaemonDisconnectedError,
             ipc_errors.IpcTimeoutError, CliError) as error:
         if isinstance(error, ipc_errors.DaemonUnavailableError) and error.before_send:
-            raise CliError(error.code, "Message not dispatched. Could not connect to the daemon.", error.data) from error
+            raise CliError(error.code, f"Message not dispatched. {error}", error.data) from error
         if isinstance(error, CliError) and not error.response_missing and error.code != codes.SUBMIT_OUTCOME_UNKNOWN:
             raise
         raise CliError(error.code, _receipt_check(params.get("conversationId")), error.data) from error
