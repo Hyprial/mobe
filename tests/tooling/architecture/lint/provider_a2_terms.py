@@ -45,7 +45,7 @@ _ACCOUNT_TERMS = {
         'self.provider_accounts = build_provider_accounts(self.state_dir)',
     ),
     APP_COMPOSITION: (
-        'from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieGrantGateways, MagpieManagement, MagpieMutationPolicy, MagpieProvider',
+        'from mobe.core.edge.adapters.provider.magpie.interface import DeviceToolManager, MagpieAccounts, MagpieGrantGateways, MagpieManagement, MagpieMutationPolicy, MagpieProvider',
         'def build_provider_accounts(state_dir: Path) -> MagpieAccounts:',
         'def _magpie_service(state_dir: Path) -> MagpieProvider:',
         '"build_provider_accounts",',

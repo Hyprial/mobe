@@ -354,9 +354,23 @@ def handle(action, app, params, *, trusted_message_origin=None):
 
     admit(app, params, trusted_message_origin=trusted_message_origin)
     if action.startswith("tools."):
-        from . import tools
-
-        return tools.handle(action, params)
+        manager = app.device_tools
+        try:
+            if action == "tools.inspect":
+                return manager.inspect(params["tool"])
+            if action == "tools.install":
+                return manager.install(tool=params["tool"], approve=params["approve"])
+            if action == "tools.operation":
+                return manager.operation(params["operationId"])
+            if action == "tools.cancel":
+                return manager.cancel(params["operationId"])
+            raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Unknown tool operation.")
+        except ModelProviderError as error:
+            if error.reason == "tool_approval_required":
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Explicit approval required.") from error
+            message = ("Installation receipt unavailable." if error.reason == "tool_receipt_unavailable"
+                       else "Installation unavailable.")
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, message) from error
     for name in ("secret", "callbackUrl"):
         if name in params:
             try:

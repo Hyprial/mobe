@@ -116,6 +116,7 @@ from mobe.core.runtime.agent.desired_state  import (
 )
 from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.composition import (
+    build_device_tools,
     build_model_provider,
     build_provider_accounts,
     AgentSessionDomains,
@@ -460,6 +461,7 @@ class DaemonApplication(
         self.persistent_config = PersistentConfigStore(self.mobe_home, self.state_dir)
         self._restore_policy_refresh_due = 0.0
         self.stop_event = threading.Event()
+        self.device_tools = build_device_tools(self.stop_event)
         from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies
 
         self._cell_member_policies = MemberLaunchPolicies()
