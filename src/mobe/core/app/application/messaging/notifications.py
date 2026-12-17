@@ -51,11 +51,8 @@ def _label(value: object) -> str:
     return value.strip()
 
 
-def _join_text(fs: Any, space_id: str, org: str, member: str) -> str:
-    try:
-        name = _label(fs.space_meta(space_id).get("orgName"))
-    except Exception:
-        name = ""
+def _join_text(org_name: str | None, org: str, member: str) -> str:
+    name = _label(org_name)
     owner = _label(parse_user_uri(member))
     if is_user_id_segment(owner):
         owner = ""
@@ -65,11 +62,11 @@ def _join_text(fs: Any, space_id: str, org: str, member: str) -> str:
     return f"{owner or '新成员'} 已加入组织「{_shorten(name, 120)}」。"
 
 
-def member_joined(app: Any, *, fs: Any, space_id: str, org: str, member: str, added_at: str) -> None:
+def member_joined(app: Any, *, org_name: str | None, org: str, member: str, added_at: str) -> None:
     try:
         event = sha256(f"{org}\0{member}\0{added_at}".encode()).hexdigest()
         at_ms = int(datetime.fromisoformat(added_at).timestamp() * 1000)
-        body = _join_text(fs, space_id, org, member)
+        body = _join_text(org_name, org, member)
         with _inbox(app) as db:
             inserted = db.execute(
                 "INSERT INTO joins(event, org, at_ms) VALUES (?, ?, ?) ON CONFLICT(event) DO NOTHING",

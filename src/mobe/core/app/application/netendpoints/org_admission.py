@@ -33,6 +33,7 @@ import threading
 from typing import Any
 
 from mobe.core.app.application.messaging.notifications import member_joined
+from mobe.core.domain.cells.kinds.org.interface import read_org_name
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
 from mobe.identity import (
@@ -865,6 +866,13 @@ def precheck_org_member_admission(
         return "AUTHORITY_UNREACHABLE"
 
 
+def _notification_org_name(fs: Any, space_id: str) -> str | None:
+    try:
+        return read_org_name(fs, space_id)
+    except Exception:
+        return None
+
+
 def admit_org_member(
     app: Any, *, tailnet_id: str, space_id: str, invite_id: str, owner: str, device_id: str, peer: str,
     generation: str | None = None, bound_subject: str = "",
@@ -970,7 +978,10 @@ def admit_org_member(
                 ),
             )
             if record["state"] != "completed" and principal not in _local_owner_uris(app):
-                member_joined(app, fs=fs, space_id=space_id, org=target.name, member=principal, added_at=dir_added_at)
+                member_joined(
+                    app, org=target.name, org_name=_notification_org_name(fs, space_id),
+                    member=principal, added_at=dir_added_at,
+                )
             return ""
     except _AdmitFailure as failure:
         if claim_releasable:
