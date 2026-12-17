@@ -268,39 +268,28 @@ def _component(prefix: str, name: str) -> str:
 def _operation(method: HttpMethod) -> dict[str, Any]:
     if method.mutates:
         description = (
-            f"Invoke {method.name} (mutates=true, retry=never). The HTTP entry "
-            "treats this request as never retried. A timeout, cancellation or disconnect "
-            "after dispatch keeps the dispatch fact (`dispatched` or `unknown`) "
-            "and never claims a rollback. A request budget exhausted before "
-            "dispatch returns 408 with dispatch=not-dispatched."
+            "Never retry writes. Budget expiry before dispatch returns 408 "
+            "(dispatch=not-dispatched). After dispatch, timeout, cancellation "
+            "or disconnect preserves dispatched or unknown and implies no rollback."
         )
     else:
         description = (
-            f"Invoke {method.name} (mutates=false, retry=safe). The HTTP entry "
-            "forwards one unary read; retry is safe only when the client did not "
-            "observe a completed response. The request budget is checked before "
-            "dispatch."
+            "One read per request. Check the budget before dispatch. "
+            "Retry only if no completed response was observed."
         )
+    caller = dict(_CALLER)
     if method.caller_mode != "none":
-        caller = dict(_CALLER)
+        foreign = "refused-before-dispatch"
         if method.caller_mode == "local-owner-selector":
             foreign = "refused-with-400-before-dispatch"
-            selector_rule = (
-                "a missing value is injected from the server configuration and any "
-                "browser-supplied value is refused with 400 before dispatch"
-            )
+            selector_rule = "The server supplies it and rejects any browser value with 400"
         elif method.caller_mode == "local-owner-user-selector":
-            foreign = "refused-before-dispatch"
             selector_rule = (
-                "a missing value is injected as the trusted owner's user identity and "
-                "a foreign value is refused with 403 before dispatch"
+                "The server defaults to the trusted owner's user identity "
+                "and rejects foreign values with 403"
             )
         else:
-            foreign = "refused-before-dispatch"
-            selector_rule = (
-                "a missing value is injected from the server configuration and a "
-                "foreign value is refused with 403 before dispatch"
-            )
+            selector_rule = "The server injects its configured identity and rejects foreign values with 403"
         caller["selector"] = {
             "param": method.caller_param,
             "mode": method.caller_mode,
@@ -308,29 +297,13 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
             "foreign": foreign,
         }
         body_description = (
-            "Method paramsSchema from daemon.catalog. "
-            f"`{method.caller_param}` is the caller selector, not a business target: "
-            f"{selector_rule}. Other declared fields are "
-            "ordinary business params under daemon authorization."
+            f"`{method.caller_param}` identifies the caller. {selector_rule} before dispatch. "
+            "The daemon authorizes business targets separately."
         )
-        if method.caller_mode == "local-owner-user-selector":
-            description += (
-                " The caller selector mirrors the trusted owner's user identity; "
-                "it does not select a business target."
-            )
-        else:
-            description += (
-                " The caller selector parameter mirrors the server-bound identity; it "
-                "does not select a business target. Ordinary business params remain "
-                "under daemon authorization."
-            )
     else:
-        caller = dict(_CALLER)
         body_description = (
-            "Method paramsSchema from daemon.catalog. The bearer token "
-            "authenticates the server-configured caller; no caller selector is "
-            "declared. Other declared fields are ordinary business params under "
-            "daemon authorization."
+            "The bearer authenticates the configured caller. No caller selector. "
+            "The daemon authorizes business parameters."
         )
     if method.state != "available":
         description += (
