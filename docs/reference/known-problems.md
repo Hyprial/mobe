@@ -4951,7 +4951,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与影响。#754 的提交 `80c1c5019c5cfd24bb09c89b0096412a250dd9e2` 在 CI 运行 `49004511236` 的作业 `150728800564` 中，`tests/daemon/harnesses/codex/app_server/ownership/test_ownership.py::test_repeated_process_stop_finishes_an_incomplete_forced_cleanup` 第 526 行第二次调用 `process.stop()` 时抛出 `RuntimeError: test app-server turn runtime did not drain`，导致分片失败。
 - 依据。该用例设置 `stop_timeout_seconds=0.01`（10 ms）。`src/mobe/core/runtime/harness/streaming/failure.py:96` 在剩余时间内未能排空运行时时抛出异常。测试文件和流式运行时与 dev `55ac85e7b6cdfccb8a242f4817783d9e8f5db9db` 相同。原提交本地焦点测试通过，尚未确认 CI 的触发条件或实际产品影响。
 - 后续观测（2026-12-14）。#865 的 gate 运行 `49209249222`、pytest (4) 作业 `151384811951` 中，同一用例在第 526 行第二次调用 `process.stop()` 时再次从 `src/mobe/core/runtime/harness/streaming/failure.py:96` 抛出 `RuntimeError: test app-server turn runtime did not drain`。该分片有 1 项失败、8,875 项通过、18 项跳过和 12 条告警（1,566.67 s）；#865 未改该测试或相关流式运行时。本次仍只登记复发，不作根因判断。
-- 复发（2026-12-17）。#1180 合入 dev 的 `e4fd563b6c`，推送检查 [50014117689 第一次运行](https://github.com/Hyprial/mobe/actions/runs/50014117689/attempts/1) 的 [pytest (2) 作业 154170834850](https://github.com/Hyprial/mobe/actions/runs/50014117689/job/154170834850) 中，同一测试第 526 行第二次调用 `process.stop()` 时再次报 `RuntimeError: test app-server turn runtime did not drain`。停止预算仍为 10 ms。本分片另有 KP-468，共 2 failed、10098 passed、27 skipped、2 xfailed。触发原因 UNKNOWN。
+- 复发（2026-12-17）。#1180 合入 dev 的 `e4fd563b6c`，推送检查 `50014117689` 首轮 pytest (2) 作业 `154170834850` 中，同一测试第 526 行第二次调用 `process.stop()` 时再次报 `RuntimeError: test app-server turn runtime did not drain`。停止预算仍为 10 ms。本分片另有 KP-468，共 2 failed、10098 passed、27 skipped、2 xfailed。触发原因 UNKNOWN。
 - 原规避与决定。保留停止超时和断言，出现同一错误时保留作业日志并单跑该用例核对。由 Codex turn runtime 线负责排查，本次只登记。
 
 ## KP-439 开发工具浮动球遮挡聊天页的「设备」按钮
@@ -5243,6 +5243,6 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 ## KP-468 Discord 网关收到关闭码 4002 后，测试等待第二次连接超时
 
 - 决定（2026-12-17）。待查，原因 UNKNOWN。保留原断言和超时。
-- 现象与依据。dev `e4fd563b6c` 的 [gate 50014117689 首轮 pytest (2)](https://github.com/Hyprial/mobe/actions/runs/50014117689/job/154170834850) 中，`tests/daemon/adapters/discord/test_gateway_ws.py::test_remote_resume_close_codes_reconnect_with_durable_tuple[4002]` 在第 430 行等待第二次连接，3 秒后抛出 `TimeoutError`。回环服务同时记录握手失败，读取 HTTP 请求行时连接已关闭。尚未执行新连接上的会话恢复断言。
-- 影响与规避。该分片与 KP-438 一同失败，阻断本次 internal 轨道推进。线上 Discord 重连影响 UNKNOWN。暂无已验证的规避办法。再次出现时对照关闭事件、拨号和握手的时间记录。
+- 现象与依据。dev `e4fd563b6c` 的 gate `50014117689` 首轮 pytest (2) 作业 `154170834850` 中，`tests/daemon/adapters/discord/test_gateway_ws.py::test_remote_resume_close_codes_reconnect_with_durable_tuple[4002]` 在第 430 行等待第二次连接，3 秒后抛出 `TimeoutError`。回环服务同时记录握手失败，读取 HTTP 请求行时连接已关闭。尚未执行新连接上的会话恢复断言。
+- 影响与规避。该用例与 KP-438 一同失败，首轮未能推进 internal 轨道。同一提交仅重跑失败作业一次，第二轮 pytest (2) 作业 `154184372029` 为 10100 passed、27 skipped、2 xfailed，gate 通过。两项失败的根因仍未确定。线上 Discord 重连影响 UNKNOWN。暂无已验证的规避办法。再次出现时对照关闭事件、拨号和握手的时间记录。
 - 负责人。Discord adapter 维护者。
