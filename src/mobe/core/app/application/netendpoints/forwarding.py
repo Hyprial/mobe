@@ -108,7 +108,7 @@ def record_tcp_slot_ports(app: object, reported: tuple[str, ...]) -> None:
 class _ForwardingOpsMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _start_forwarding_supervisor(self) -> None:
+    def _start_forwarding_supervisor(self) -> ForwardingSidecarError | None:
         if (
             not self._forwarding_environment
             or self._forwarding_discovery is not None
@@ -149,7 +149,7 @@ class _ForwardingOpsMixin:
             ),
         )
         self._forwarding_supervisor = supervisor
-        supervisor.ensure_started()
+        return supervisor.ensure_started()
 
     def _rebind_forwarding_endpoint(self, listener: str) -> None:
         """Restart the sidecar on the loopback listener chosen after a re-pick."""
