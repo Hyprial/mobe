@@ -128,7 +128,7 @@ def read_for_member(app: Any, cid: str, viewer: str | None) -> GroupRead:
     read, state = _existing_read(group_log(app), cid, complete=True)
     if viewer is None or state.member(viewer) is None:
         raise _not_member(cid)
-    return read
+    return read.for_member(viewer)
 
 
 def read_group_for_blocks(app: Any, group_id: str) -> tuple[GroupRead, GroupState]:

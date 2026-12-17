@@ -260,3 +260,175 @@ def test_invalid_route_does_not_starve_verified_device_or_keep_stale_view(golden
     finally:
         first.close()
         second.close()
+
+
+@pytest.mark.parametrize("surface", ["history", "list", "unread", "mark", "block", "quote", "send"])
+def test_rejoining_reader_does_not_inherit_same_device_history(golden_daemon, monkeypatch, surface):
+    from mobe.core.app.application.messaging.inbox_surface.blocks.policy import load_member_block
+    from mobe.core.app.application.messaging.inbox_surface.groups.heads import group_heads
+    from mobe.core.app.application.messaging.inbox_surface.groups.history import group_history
+    from mobe.kernel import DaemonRequestError
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest = second.app
+    reader = "user:guest"
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author=reader))
+    guest._direct_messages = SimpleNamespace(groups=second)
+    guest._history_caller = lambda *args: SimpleNamespace(subject=reader)
+
+    def history():
+        page = group_history(guest, "conversations.history", {"conversationId": cid, "mode": "tail"}, "ipc")
+        return [row for row in page["entries"] if row["messageClass"] == "interaction"]
+
+    try:
+        boot.call(ADD, conversationId=cid, member="org/support/" + ADDRESS, idempotencyKey="bot")
+        boot.call(ADD, conversationId=cid, member="org/support/" + reader, idempotencyKey="add")
+        seen = send(boot, cid, "first term", key="old")["messageId"]
+        first.sync()
+        group_read_state(guest, MARK, {"conversationId": cid, "throughMessageId": seen}, "ipc")
+        boot.call("conversations.members.remove", conversationId=cid, memberId=reader, idempotencyKey="left")
+        boot.advance()
+        hidden = send(boot, cid, "between terms", key="hidden")["messageId"]
+        first.sync()
+        with pytest.raises(DaemonRequestError) as refused:
+            history()
+        assert refused.value.code == "CONVERSATION_NOT_MEMBER"
+        boot.advance()
+        boot.call(ADD, conversationId=cid, member="org/support/" + reader, idempotencyKey="new")
+        first.sync()
+        assert any(e.entry_id == hidden for e in second.current()[cid][2].entries)
+        if surface == "history":
+            assert history() == []
+        elif surface == "list":
+            (head,), available = group_heads(guest, reader)
+            assert available and head.messages == 0 and head.last_message_id is None
+        elif surface == "unread":
+            [item] = group_read_state(guest, UNREAD, {"conversationIds": [cid]}, "ipc")["items"]
+            assert item == {"conversationId": cid, "unreadCount": 0, "lastReadMessageId": None, "preview": None}
+        elif surface == "send":
+            from mobe.core.app.application.messaging.inbox_surface.groups.messages import send_to_group
+
+            params = {"conversationId": cid, "message": "cannot quote", "replyTo": hidden}
+            with pytest.raises(DaemonRequestError) as refused:
+                send_to_group(guest, params, sender=reader, summary="summary", block={})
+            assert refused.value.code == "INVALID_ARGUMENT"
+        elif surface == "mark":
+            with pytest.raises(DaemonRequestError) as refused:
+                group_read_state(guest, MARK, {"conversationId": cid, "throughMessageId": hidden}, "ipc")
+            assert refused.value.code == "MESSAGE_NOT_IN_CONVERSATION"
+        elif surface == "block":
+            with pytest.raises(DaemonRequestError) as refused:
+                load_member_block(guest, cid, hidden, caller_subject=reader, caller_id=reader)
+            assert refused.value.code == "BLOCK_NOT_FOUND"
+        else:
+            latest = send(boot, cid, "current", "alpha", key="current", replyTo=hidden)["messageId"]
+            first.sync()
+            rows = history()
+            assert rows[-1]["replyTo"]["excerpt"] == ""
+            assert rows[-1]["replyTo"]["messageId"] == hidden
+            assert [row["messageId"] for row in rows] == [latest]
+            assert requests.read_for_member(guest, cid, BOT).entries[-1].reply_to.excerpt == "between terms"
+            assert requests.read_for_member(boot.app, cid, boot.agent_id("alpha")).entries[-1].reply_to.excerpt
+    finally:
+        first.close()
+        second.close()
+
+
+def test_projected_mention_clips_earlier_quote_for_agent_on_arrival_and_recovery(golden_daemon, monkeypatch):
+    import json
+
+    from mobe.core.app.application.messaging.inbox_surface.groups.delivery import deliver_recent
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest = second.app
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author="user:guest"))
+    guest._direct_messages = SimpleNamespace(groups=second)
+    guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS, actor="bot") if key == BOT else None
+    delivered = []
+    guest._local_delivery = SimpleNamespace(deliver=lambda row: delivered.append(json.loads(row.payload)) or True)
+    guest._wake_dormant_agent = lambda *args, **kwargs: None
+    try:
+        boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="user")
+        early = send(boot, cid, "before agent", key="early")["messageId"]
+        boot.call(ADD, conversationId=cid, member="org/support/" + ADDRESS, idempotencyKey="bot")
+        later = send(boot, cid, "later", key="later")["messageId"]
+        for key, referenced in (("first", early), ("second", later)):
+            send(boot, cid, key, key=key, replyTo=referenced, mentions=[BOT])
+        first.sync()
+        assert len(delivered) == 2
+        assert deliver_recent(guest) == 2
+        for hidden, visible in (delivered[:2], delivered[2:]):
+            assert hidden["replyTo"]["messageId"] == early
+            assert hidden["replyTo"]["excerpt"] == ""
+            assert visible["replyTo"]["excerpt"] == "later"
+        assert requests.read_for_member(guest, cid, "user:guest").entries[-2].reply_to.excerpt == "before agent"
+    finally:
+        first.close()
+        second.close()
+
+
+@pytest.mark.parametrize("method", ["send", "reply"])
+def test_projection_limits_immediate_local_delivery_after_authority_confirms(golden_daemon, monkeypatch, method):
+    import json
+
+    from mobe.core.app.application.messaging.inbox_surface.groups.messages import reply_in_group, send_to_group
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest = second.app
+    reader = "user:guest"
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author=reader))
+    guest._direct_messages = SimpleNamespace(groups=second)
+    guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS, actor="bot") if key == BOT else None
+    delivered = []
+    guest._local_delivery = SimpleNamespace(deliver=lambda row: delivered.append(json.loads(row.payload)) or True)
+    guest._wake_dormant_agent = lambda *args, **kwargs: None
+    try:
+        boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="user")
+        earlier = send(boot, cid, "before agent", key="before")["messageId"]
+        boot.call(ADD, conversationId=cid, member="org/support/" + ADDRESS, idempotencyKey="bot")
+        first.sync()
+        if method == "send":
+            params = {"conversationId": cid, "message": "answer", "replyTo": earlier, "mentions": [BOT]}
+            send_to_group(guest, params, sender=reader, summary="answer", block={})
+        else:
+            original = SimpleNamespace(conversation_id=cid, message_id="question",
+                                       payload=json.dumps({"groupMessageId": earlier}))
+            reply_in_group(guest, sender=reader, row=original, text="answer", summary="answer",
+                           pending=True, mentions=[BOT], no_mention=True)
+        [arrival] = delivered
+        assert arrival["message"] == "answer"
+        assert arrival["replyTo"]["messageId"] == earlier
+        assert arrival["replyTo"]["excerpt"] == ""
+        first.sync()
+        assert all(not row["replyTo"]["excerpt"] for row in delivered)
+        assert requests.read_for_member(guest, cid, reader).entries[-1].reply_to.excerpt == "before agent"
+    finally:
+        first.close()
+        second.close()
+
+
+def test_projected_history_uses_current_roster_and_visible_participants(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.history import group_history
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest = second.app
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author="user:guest"))
+    guest._direct_messages = SimpleNamespace(groups=second)
+    guest._history_caller = lambda *args: SimpleNamespace(subject="user:guest")
+    try:
+        alpha = boot.agent_id("alpha")
+        boot.call(ADD, conversationId=cid, member="org/support/" + ADDRESS, idempotencyKey="bot")
+        boot.call("conversations.members.remove", conversationId=cid, memberId=alpha, idempotencyKey="left")
+        boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="user")
+        first.sync()
+        page = group_history(guest, "conversations.history", {"conversationId": cid, "mode": "tail"}, "ipc")
+        assert alpha not in page["memberNames"]
+        assert page["memberNames"][BOT] == "Pat"
+        assert all(entry["system"]["memberId"] == "user:guest" for entry in page["entries"])
+    finally:
+        first.close()
+        second.close()
