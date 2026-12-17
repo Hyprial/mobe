@@ -268,28 +268,26 @@ def _component(prefix: str, name: str) -> str:
 def _operation(method: HttpMethod) -> dict[str, Any]:
     if method.mutates:
         description = (
-            "Never retry writes. Budget expiry before dispatch returns 408 "
+            "Writes are never retried. Budget expiry before dispatch returns 408 "
             "(dispatch=not-dispatched). After dispatch, timeout, cancellation "
             "or disconnect preserves dispatched or unknown and implies no rollback."
         )
     else:
         description = (
-            "One read per request. Check the budget before dispatch. "
-            "Retry only if no completed response was observed."
+            "After the budget check, perform one read. A retry is safe only "
+            "if the client saw no completed response."
         )
     caller = dict(_CALLER)
     if method.caller_mode != "none":
         foreign = "refused-before-dispatch"
         if method.caller_mode == "local-owner-selector":
             foreign = "refused-with-400-before-dispatch"
-            selector_rule = "The server supplies it and rejects any browser value with 400"
+            selector_rule = "It is injected by the server. Browser values are refused with 400"
         elif method.caller_mode == "local-owner-user-selector":
-            selector_rule = (
-                "The server defaults to the trusted owner's user identity "
-                "and rejects foreign values with 403"
-            )
+            description += " The caller is the trusted owner's user identity."
+            selector_rule = "The owner's user identity is injected if absent. Foreign values are refused with 403"
         else:
-            selector_rule = "The server injects its configured identity and rejects foreign values with 403"
+            selector_rule = "The server identity is injected if absent. Foreign values are refused with 403"
         caller["selector"] = {
             "param": method.caller_param,
             "mode": method.caller_mode,
