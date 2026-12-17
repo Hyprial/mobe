@@ -90,7 +90,7 @@
 | <a id="d-legacy-gui"></a>独立 src/gui 和旧 app 桌面壳 | 2026-10-27 | [设计记录](../design/gui-retirement-restore-ledger-2026-10-27.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | 旧前端和打包路径 | 旧目录已移除，工具测试中的假路径保留 |
 | <a id="d-shell"></a>第一版原生壳和配套打包线 | 2026-11-14 | [设计记录](../design/core-power-pack-architecture-2026-10-19.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | clients/native、packaging/clients | 后续最小壳复用目录，不恢复旧实现 |
 | <a id="d-single-gui"></a>共享网页 UI 配合最小原生壳 | 2026-11-15 | [设计记录](../design/gui-single-launch-2026-11-14.md) | 生效中 | gui、clients/native | 核对共享页面入口与启动记录 |
-| 全局新建按权限恢复新对话和通讯录 | 2026-12-17 | 产品负责人确认恢复五处入口，见[共享入口](../../gui/docs/shared-ui-entry.zh-CN.md#scoped-conversations) | 生效中 | #996 | 仅替代下一条对全局新建菜单的限制 |
+| 全局新建按权限恢复新对话和通讯录 | 2026-12-17 | 产品负责人确认保留四处入口，用户设置不提供加入组织入口，见[共享入口](../../gui/docs/shared-ui-entry.zh-CN.md#scoped-conversations) | 生效中 | #996 | 仅替代下一条对全局新建菜单的限制 |
 | <a id="d-gui-scoped"></a>全局新建仅含 Agent 和群组，对话在对象内以带名称的下划线标签切换。组织列表齿轮进名册，侧栏底部进服务，服务按本机与收到的共享分栏 | 2026-12-16 | 负责人对 #996 的裁定，见[共享入口](../../gui/docs/shared-ui-entry.zh-CN.md#scoped-conversations) | 生效中 | #913、KP-463、#1023–#1033 | 仅指定群内新对话、成员私信与服务待接线动作以禁用加「待实现」说明，接入后撤下。能力仍以当次会话为准 |
 | <a id="d-gui-v4"></a>改用新版原型完整替换旧界面 | 2026-12-08 | [设计记录](../design/gui-v4-handoff-2026-12-05/rework-plan.md) | 生效中 | GUI 页面和交互 | 新建、标签、名册和服务入口由[对象内对话](#d-gui-scoped)取代。旧原型中已取消的面板只作历史 |
 | <a id="d-gui-tabs"></a>旧 Agent 列表、详情、表单和逐 Agent 凭据页签 | 2026-12-10 发布 | [变更记录 L108](../../CHANGELOG.md#L108) | 被 [改用新版原型完整替换旧界面](#d-gui-v4) 取代 | GUI 设备页、Agent 入口 | 界面退役不推导后台方法退役 |
