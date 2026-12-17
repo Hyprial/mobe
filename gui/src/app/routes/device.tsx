@@ -20,8 +20,8 @@
  * - The sidebar name prefers the profile's display name, then the account's username or owner; the avatar comes
  *   from the shared loader under `user:<owner>`. Signed out or reading, there is no identity.
  */
-import type { ReactNode } from 'react';
-import { Button, Icon } from '../../components/primitives';
+import { useState, type ReactNode } from 'react';
+import { Button, Dialog, Icon } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
 import { ShellPage } from '../../components/shell';
 import {
@@ -43,6 +43,7 @@ import {
   type PlatformIntegrationsApi,
 } from '../../features/connections';
 import {
+  DeviceTools,
   ProviderKeysView,
   createProviderAccountsApi,
   useProviderKeysController,
@@ -147,6 +148,7 @@ function sectionBody(section: DeviceSectionLink, ports: DevicePorts, setup?: Dev
 
 function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly ports: DevicePorts; readonly route: DeviceRoute }) {
   const unavailable = useNotifyUnavailable();
+  const [showTools, setShowTools] = useState(false);
   const deviceId = route.deviceId ?? null;
   const { model, actions } = useDevicePageController({
     apis: ports.device,
@@ -157,8 +159,13 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
     onOpenAgent: (agentId) => ctx.shell.openPanel({ kind: 'agent', agentId }),
     onBackToDevices: () => ctx.shell.openPopover('devices'),
   });
+  const provider = model.scope === 'current' && ctx.authenticated && ports.providers?.tools ? ports.providers : null;
   return (
-    <ShellPage title={model.title}>
+    <ShellPage title={model.title} actions={provider && <Button size="sm" onClick={() => setShowTools(true)}>第三方依赖</Button>}>
+      {provider && showTools && <Dialog open title="第三方依赖" onClose={() => setShowTools(false)}
+        actions={[{ label: '返回当前设备', onClick: () => setShowTools(false) }]}>
+        <DeviceTools api={provider} />
+      </Dialog>}
       <DevicePageView model={model} actions={actions}
         daemonProxy={ports.daemonProxy}
         onRestartDeclined={!ctx.canCall('daemon.restart') ? () => unavailable('重启服务') : undefined}
@@ -227,6 +234,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       hasDeviceInit={session.hasDeviceInit}
       deviceName={deviceName}
       canOpenProviderKeys={canOpenProviderKeys}
+      {...(canOpenProviderKeys && ctx.ports?.providers?.tools ? { providerApi: ctx.ports.providers } : {})}
       onInitializeDevice={() => void session.run('device', '准备当前设备')}
       onRefreshStatus={() => void session.run('read', '核对设备状态')}
       onOpenProviderKeys={(providerSetup) => ctx.shell.navigate({ page: 'device', section: 'provider-keys', providerSetup })}

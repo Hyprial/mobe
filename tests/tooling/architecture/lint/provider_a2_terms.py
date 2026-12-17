@@ -45,13 +45,14 @@ _ACCOUNT_TERMS = {
         'self.provider_accounts = build_provider_accounts(self.state_dir)',
     ),
     APP_COMPOSITION: (
-        'from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieGrantGateways, MagpieManagement, MagpieMutationPolicy, MagpieProvider',
+        'from mobe.core.edge.adapters.provider.magpie.interface import DeviceToolManager, MagpieAccounts, MagpieGrantGateways, MagpieManagement, MagpieMutationPolicy, MagpieProvider',
         'def build_provider_accounts(state_dir: Path) -> MagpieAccounts:',
         'def _magpie_service(state_dir: Path) -> MagpieProvider:',
         '"build_provider_accounts",',
     ),
     f"{_CATALOG}/migration.py": (
         "'user.provider.catalog',",
+        *(f"'user.provider.tools.{action}'," for action in ("inspect", "install", "operation", "cancel")),
         "'user.provider.models',",
         "'user.provider.setEnabled',",
         "'user.provider.update',",
@@ -64,6 +65,10 @@ _ACCOUNT_TERMS = {
     _ACCOUNT_REQUESTS: (
         '"user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),',
         '"user.provider.models": (PICKER, MODEL_CHOICES),',
+        '"user.provider.tools.inspect": (obj({"tool": TOOL}), INSPECTION),',
+        '"user.provider.tools.install": (obj({"tool": {"const": "magpie"}, "approve": {"const": True}}), INSTALL),',
+        '"user.provider.tools.operation": (OP, INSTALL),',
+        '"user.provider.tools.cancel": (OP, INSTALL),',
         '"user.provider.setEnabled": (SET_ENABLED, SET_ENABLED),',
         '"user.provider.update": (UPDATE, UPDATE_RESULT),',
         '"managed_provider": (',
