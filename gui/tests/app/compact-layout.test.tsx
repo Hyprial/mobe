@@ -85,7 +85,7 @@ function stubViewport(width: number) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('phone layout', () => {
-  it('shows the fresh-bootstrap welcome in the visible phone home at 390×844', async () => {
+  it('shows the fresh-bootstrap login in the visible phone home at 390×844', async () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);
     stubViewport(window.innerWidth);
@@ -94,8 +94,7 @@ describe('phone layout', () => {
     });
     const { container } = render(<App backend={{ status: 'connected', connection }} />);
     const sidebar = within(screen.getByRole('navigation', { name: '侧栏' }));
-    fireEvent.click(await sidebar.findByRole('button', { name: '立即加入' }));
-    expect(sidebar.getByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
+    expect(await sidebar.findByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
     expect(container.querySelectorAll('.first-use-page')).toHaveLength(1);
     expect(sidebar.queryByRole('navigation', { name: '最近对话' })).toBeNull();
     fireEvent.click(sidebar.getByRole('button', { name: '去登录' }));

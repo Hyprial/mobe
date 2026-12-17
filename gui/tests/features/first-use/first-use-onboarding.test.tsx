@@ -360,7 +360,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(within(dialog).getByRole('button', { name: '安装指南' })).toBeInTheDocument();
   });
 
-  it('connects LoginRequiredPage welcome transition into real App settings sign-in and ready engine guidance', async () => {
+  it('connects LoginRequiredPage into real App settings sign-in and ready engine guidance', async () => {
     const user = userEvent.setup();
     let authenticated = false;
     const accountActions: AccountActions = {
@@ -377,9 +377,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
 
     renderWithNotifications(<App capabilities={{ account: accountActions }} />);
 
-    expect(await screen.findByRole('heading', { name: '你好，我是 mobe' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '立即加入' }));
-    expect(screen.getByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '去登录' }));
 
     await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
