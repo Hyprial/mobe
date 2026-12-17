@@ -227,6 +227,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       hasDeviceInit={session.hasDeviceInit}
       deviceName={deviceName}
       canOpenProviderKeys={canOpenProviderKeys}
+      {...(canOpenProviderKeys && ctx.ports?.providers?.tools ? { providerApi: ctx.ports.providers } : {})}
       onInitializeDevice={() => void session.run('device', '准备当前设备')}
       onRefreshStatus={() => void session.run('read', '核对设备状态')}
       onOpenProviderKeys={(providerSetup) => ctx.shell.navigate({ page: 'device', section: 'provider-keys', providerSetup })}

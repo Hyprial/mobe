@@ -5,10 +5,7 @@
  *   error and refusal states stay strictly truthful.
  * - Device readiness is projected strictly from the real account/device snapshot; an
  *   unknown write outcome offers only read-only verification and never auto-resends.
- * - AI engine setup offers the four harnesses and API key vs account guidance without
- *   fake key inputs, fake auth files, or auto-writes. Configuring credentials navigates
- *   to the existing device provider-keys section when available, and missing ports or
- *   the missing built-in assistant launch warn via useNotifyUnavailable.
+ * - Device tools and credential actions open on demand. Older clients keep the provider page link.
  */
 import { useId, useState } from 'react';
 import {
@@ -33,6 +30,7 @@ import {
   type FirstUseHarnessId,
 } from './first-use-model';
 import { PiGuideDialog } from './PiGuideDialog';
+import { DeviceTools, type ProviderAccountsApi } from '../../features/model';
 import './first-use.css';
 
 export interface FirstUseSetupCardProps {
@@ -43,6 +41,7 @@ export interface FirstUseSetupCardProps {
   readonly hasDeviceInit: boolean;
   readonly deviceName: string | null;
   readonly canOpenProviderKeys: boolean;
+  readonly providerApi?: ProviderAccountsApi;
   readonly onInitializeDevice: () => void;
   readonly onRefreshStatus: () => void;
   readonly onOpenProviderKeys: (method: 'api-key' | 'subscription') => void;
@@ -58,6 +57,7 @@ export function FirstUseSetupCard({
   hasDeviceInit,
   deviceName,
   canOpenProviderKeys,
+  providerApi,
   onInitializeDevice,
   onRefreshStatus,
   onOpenProviderKeys,
@@ -70,6 +70,7 @@ export function FirstUseSetupCard({
   const [authMode, setAuthMode] = useState<FirstUseAuthMode>('key');
   const [inspectingDevice, setInspectingDevice] = useState(false);
   const [piGuideOpen, setPiGuideOpen] = useState(false);
+  const [panel, setPanel] = useState<'setup' | 'tools' | null>(null);
 
   const deviceBusy = busy === 'device' || (!statusLoaded && busy === 'read');
   const progress = deriveFirstUseProgress({
@@ -238,7 +239,7 @@ export function FirstUseSetupCard({
             <div className="first-use__engine-head">
               <h3 className="first-use__engine-title">为 mobe 配置 AI 引擎</h3>
               <p className="first-use__hint">
-                选择引擎和授权方式，再前往当前设备配置真实凭据。选择本身不会保存密钥或视为已连接。
+                可跳过此步，直接加入组织、群聊或 @ 群内已有 Agent。接入个人 AI 时再准备本机工具。
               </p>
             </div>
 
@@ -278,20 +279,29 @@ export function FirstUseSetupCard({
               </div>
             </div>
 
-            <div className="first-use__guidance" role="status" aria-live="polite">
+            {providerApi ? <>
+              <div className="first-use__actions">
+                <Button variant="primary" aria-expanded={panel === 'setup'} onClick={() => setPanel(panel === 'setup' ? null : 'setup')}>接入 AI</Button>
+                <Button aria-expanded={panel === 'tools'} onClick={() => setPanel(panel === 'tools' ? null : 'tools')}>第三方依赖</Button>
+              </div>
+              {panel === 'setup' && <DeviceTools key={harness} api={providerApi}
+                engine={harness === 'claude-code' ? 'claude' : harness === 'antigravity' ? 'agy' : harness}
+                method={authMode === 'key' ? 'api-key' : 'subscription'} />}
+              {panel === 'tools' && <DeviceTools api={providerApi} />}
+            </> : <div className="first-use__guidance" role="status" aria-live="polite">
               <p className="first-use__guidance-summary">
                 当前选择：{selectedHarness.label} · {authModeLabel(authMode)}
               </p>
               <p className="first-use__guidance-text">{guidanceText}</p>
-            </div>
+            </div>}
 
             <div className="first-use__actions">
-              <Button variant="primary" onClick={handleOpenProviderKeys}>
+              {!providerApi && <Button variant="primary" onClick={handleOpenProviderKeys}>
                 {authMode === 'key' ? '选择供应商并添加密钥' : '选择供应商登录'}
-              </Button>
-              <Button variant="secondary" onClick={handleLaunchAssistant}>
+              </Button>}
+              {(!providerApi || onLaunchAssistant) && <Button variant="secondary" onClick={handleLaunchAssistant}>
                 开始与 mobe 对话
-              </Button>
+              </Button>}
               <Button
                 variant="text"
                 size="compact"

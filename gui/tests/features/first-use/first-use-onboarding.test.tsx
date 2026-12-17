@@ -14,6 +14,7 @@ import type { RouteContext } from '../../../src/app/routes/types';
 import { ThemeProvider } from '../../../src/app/theme';
 import { AccountSessionProvider, type AccountActions, type AccountSnapshot } from '../../../src/features/account';
 import type { DeviceApis } from '../../../src/features/settings';
+import type { ProviderAccountsApi } from '../../../src/features/model';
 import type { GuiRoute } from '../../../src/state/routes';
 import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
 
@@ -24,6 +25,7 @@ interface MountOptions {
   readonly authenticated: boolean;
   readonly hasDeviceRead?: boolean;
   readonly hasProviders?: boolean;
+  readonly providerApi?: ProviderAccountsApi;
   readonly route?: SettingsRoute;
 }
 
@@ -32,6 +34,7 @@ function mountSettings({
   authenticated,
   hasDeviceRead = true,
   hasProviders = true,
+  providerApi,
   route = { page: 'settings' },
 }: MountOptions) {
   const navigate = vi.fn();
@@ -53,7 +56,7 @@ function mountSettings({
         status: vi.fn(async () => ({ phase: 'serving' as const, running: true as const, version: '1.0.0' })),
       }
     : {};
-  const providers = hasProviders ? ({ list: vi.fn() } as unknown) : undefined;
+  const providers = providerApi ?? (hasProviders ? ({ list: vi.fn() } as unknown) : undefined);
   const ctx = {
     shell: {
       navigate,
@@ -86,6 +89,110 @@ function mountSettings({
 function snapshotOf(account: AccountSnapshot['account'], device: AccountSnapshot['device']): AccountSnapshot {
   return { account, device };
 }
+
+function setupTools() {
+  const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValue([]);
+  const importKey = vi.fn(async () => undefined);
+  const beginLogin = vi.fn(async () => ({
+    operationId: 'test-flow', state: 'waiting' as const, userCode: 'TEST', verificationUrl: null,
+  }));
+  const missing = new Set<string>();
+  const inspect = vi.fn(async ({ tool }: { tool: 'pi' | 'codex' | 'claude' | 'agy' | 'magpie' }) => ({
+    tool, state: missing.has(tool) ? 'missing' as const : 'installed' as const,
+    compatibility: 'supported' as const, platform: 'Linux/x86_64', version: missing.has(tool) ? '' : '1.3.0',
+    service: tool === 'magpie' ? 'running' as const : 'on-demand' as const, automatic: tool === 'magpie',
+  }));
+  const flow = { operationId: 'task', phase: 'downloading' as const, received: 50, total: 100, reason: '' as const };
+  const install = vi.fn(async () => flow);
+  const cancel = vi.fn(async () => ({ ...flow, phase: 'canceled' as const }));
+  const operation = vi.fn(async () => flow);
+  const providerApi: ProviderAccountsApi = {
+    list, importKey, beginLogin, tools: { inspect, install, operation, cancel },
+    catalog: async () => ({
+      capabilities: [],
+      choices: [
+        { provider: 'openai', label: 'OpenAI', kind: 'api-key' },
+        { provider: 'codex', label: 'Codex', kind: 'subscription' },
+        { provider: 'claude', label: 'Claude', kind: 'subscription' },
+        { provider: 'antigravity', label: 'Google', kind: 'subscription' },
+      ],
+    }),
+  };
+  const { navigate } = mountSettings({
+    authenticated: true, providerApi,
+    accountActions: {
+      getAccountState: async () => snapshotOf({ status: 'authenticated', owner: 'alice' }, { status: 'ready' }),
+    },
+  });
+  return { user: userEvent.setup(), missing, inspect, install, cancel, importKey, beginLogin, list, navigate };
+}
+
+describe('device dependencies and first-use provider authorization', () => {
+  it('defers probes and writes, rechecks missing tools, reads back enabled keys and stays on settings', async () => {
+    const { user, inspect, missing, importKey, list, navigate } = setupTools();
+    missing.add('pi');
+    await user.click(await screen.findByRole('radio', { name: 'Pi' }));
+    expect(inspect).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '接入 AI' }));
+    expect(await screen.findByText('还需安装')).toBeVisible();
+    expect(screen.queryByLabelText('API Key')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    expect(await screen.findByText('还需安装')).toBeVisible();
+    missing.clear();
+    await user.click(await screen.findByRole('button', { name: '我已安装，重新检测' }));
+    const field = await screen.findByLabelText('API Key');
+    expect(screen.getByRole('radio', { name: 'Pi' })).toBeChecked();
+    expect(screen.getByRole('combobox', { name: '模型服务商' })).toHaveTextContent('OpenAI');
+    await user.type(field, 'sample-value');
+    list.mockResolvedValue([{ provider: 'openai', enabled: true, accounts: [], keys: [{ keyId: 'k', enabled: true }] }]);
+    await user.click(screen.getByRole('button', { name: '保存 API Key' }));
+    expect(field).toHaveValue('');
+    expect(importKey).toHaveBeenCalledWith({ provider: 'openai', secret: 'sample-value', createOnly: true });
+    expect(await screen.findByText(/已接入.*OpenAI/)).toBeVisible();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('does not require a gateway for native Antigravity', async () => {
+    const { user, inspect, list, missing } = setupTools();
+    missing.add('magpie');
+    await user.click(await screen.findByRole('radio', { name: 'Antigravity' }));
+    await user.click(screen.getByRole('button', { name: '接入 AI' }));
+    expect(await screen.findByText(/原生 Google 登录/)).toBeVisible();
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(inspect).toHaveBeenCalledWith({ tool: 'agy' });
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it.each([['Codex', 'codex'], ['Claude Code', 'claude'], ['Pi', 'codex'], ['Antigravity', 'antigravity']])(
+    'uses an advertised subscription for %s and never equates waiting with authorization', async (engine, provider) => {
+      const { user, beginLogin, importKey } = setupTools();
+      await user.click(await screen.findByRole('radio', { name: engine }));
+      await user.click(screen.getByRole('radio', { name: '账号登录' }));
+      await user.click(screen.getByRole('button', { name: '接入 AI' }));
+      if (engine === 'Antigravity') await user.click(await screen.findByRole('button', { name: '另行授权 Magpie' }));
+      await user.click(await screen.findByRole('button', { name: /使用.+账号登录/ }));
+      expect(beginLogin).toHaveBeenCalledWith(provider);
+      expect(screen.queryByLabelText('API Key')).toBeNull();
+      expect(screen.queryByText(/已接入/)).toBeNull();
+      expect(importKey).not.toHaveBeenCalled();
+    },
+  );
+
+  it('requires approval and projects actual bytes and cancellation without starting a provider', async () => {
+    const { user, missing, install, cancel, list } = setupTools();
+    missing.add('magpie');
+    await user.click(await screen.findByRole('button', { name: '第三方依赖' }));
+    await user.click(await screen.findByRole('button', { name: '自动安装' }));
+    expect(install).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '确认下载安装' }));
+    expect(await screen.findByRole('progressbar')).toHaveAttribute('value', '50');
+    await user.click(screen.getByRole('button', { name: '取消安装' }));
+    expect(cancel).toHaveBeenCalledWith({ operationId: 'task' });
+    expect(await screen.findByText(/已取消安装/)).toBeVisible();
+    expect(list).not.toHaveBeenCalled();
+  });
+});
 
 describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
   it('shows setup progress on confirmed signed-out settings without hiding the sign-in flow', async () => {
@@ -326,7 +433,13 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
   it('offers the same two Pi documentation links supplied by the shared entry document', () => {
     const source = readFileSync(resolve(import.meta.dirname, '../../../index.html'), 'utf8');
     const metadata = new DOMParser().parseFromString(source, 'text/html');
-    const links = [...metadata.head.querySelectorAll<HTMLLinkElement>('link[rel="help"]')];
+    const links = [...metadata.head.querySelectorAll<HTMLLinkElement>('link[rel="help"][id^="pi-"]')];
+    const tools = [...metadata.head.querySelectorAll<HTMLLinkElement>('link[rel="help"][id^="tool-"]')];
+    expect(tools.map(link => [link.id, new URL(link.href).origin])).toEqual([
+      ['tool-magpie', 'https://usemagpie.ai'], ['tool-codex', 'https://github.com'],
+      ['tool-claude', 'https://code.claude.com'], ['tool-pi', 'https://pi.dev'],
+      ['tool-agy', 'https://antigravity.google'],
+    ]);
     expect(links.map(link => new URL(link.href).host)).toEqual(['pi.dev', 'docs.pi.dev']);
     document.head.append(...links);
     try {
