@@ -319,10 +319,12 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
     otherSubject.unmount();
 
+    const changed = vi.fn();
     const restored = renderWithNotifications(
       <OrgDomainProvider source={makeOrgSource([{ id: 'org-acme', name: 'Acme' }])}>
         <GroupNewHarness
           capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-b07', includeRemoved: false, createGroup })}
+          toast={changed}
           navigate={navigate}
           backToChat={backToChat}
         />
@@ -333,6 +335,8 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     await waitFor(() => expect(within(screen.getByLabelText('已选成员')).getByText('已选 1 位')).toBeInTheDocument());
     expect(screen.getByRole('switch', { name: '周末小帮手 · Agent' })).toHaveAttribute('aria-checked', 'true');
     expect(within(screen.getByLabelText('已选成员')).queryByText('待删助手')).toBeNull();
+    expect(changed).toHaveBeenCalledWith({ tone: 'warning', text: '草稿中有 1 位成员已无法加入，请重新核对已选成员。' });
+    expect(createGroup).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(backToChat).toHaveBeenCalledTimes(1);

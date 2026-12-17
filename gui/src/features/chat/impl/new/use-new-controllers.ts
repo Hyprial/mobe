@@ -249,6 +249,7 @@ export function useGroupNewController({
       : readGroupDraft(capabilities.groupAdmin, draftScope);
   }
   const persistHistory = useRef(Boolean(initialDraft.current?.fromHistory));
+  const restoredMembers = useRef(initialDraft.current?.draft.memberIds);
 
   const [name, setName] = useState(() =>
     groupAdminState.create.status === 'unknown'
@@ -268,11 +269,17 @@ export function useGroupNewController({
 
   useEffect(() => {
     if (candidateStatus !== 'ready' || isUnknown) return;
+    const restored = restoredMembers.current;
+    if (restored) {
+      restoredMembers.current = undefined;
+      const removed = restored.length - revalidateDraftMembers(restored, eligibleIds).length;
+      if (removed) notify({ tone: 'warning', text: `草稿中有 ${removed} 位成员已无法加入，请重新核对已选成员。` });
+    }
     setSelectedIds((current) => {
       const next = revalidateDraftMembers(current, eligibleIds);
       return next.length === current.length ? current : next;
     });
-  }, [candidateStatus, eligibleIds, isUnknown]);
+  }, [candidateStatus, eligibleIds, isUnknown, notify]);
 
   useEffect(() => {
     if (isUnknown || isBusy) return;
@@ -379,7 +386,7 @@ export function useGroupNewController({
 
 export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavailable: Reporter,
   people: ConversationPorts['people'], enabled = true, groupOrg?: string | null) {
-  const feed = useDeliverableTargets(capabilities, reportUnavailable);
+  const feed = useDeliverableTargets(capabilities, reportUnavailable, enabled && groupOrg === undefined);
   const agentDirectory = useAgentDirectory(enabled ? capabilities.agents : undefined);
   const roster = useConversationPeople(enabled ? people : undefined);
   const org = useOrgDomain();
