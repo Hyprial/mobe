@@ -246,8 +246,9 @@ async function openMember(view, input, facts, openOrganisation) {
     requireFact(matches.length <= 1 && !matches[0]?.uidRef && !await targetAvailable());
     if (!matches.length) requireFact(await action.count() === 0);
     else {
-      await action.click();
-      await page.getByText('成员私聊暂不可用。', { exact: true }).first().waitFor();
+      requireFact(await action.count() === 0);
+      await list.locator(':scope > li').filter({ hasText: name })
+        .getByText('成员身份尚未核验，暂时无法私聊', { exact: true }).waitFor();
       requireFact(await panel.isVisible() && !await box.isVisible());
     }
     return false;
