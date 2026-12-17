@@ -35,7 +35,12 @@ def binding(route: Route) -> str:
 
 
 def _refuse():
-    return DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "no verified organization member for this group")
+    return DaemonRequestError(
+        ipc_errors.UNSUPPORTED_TARGET,
+        "No verified organization member for this group. Check the group creator's authority device, "
+        "the selected organization and the verified roster. Use org/<encoded-org>/user:<account> "
+        "or org/<encoded-org>/<full-agent-URI>.",
+    )
 
 
 def owns(app, route: Route, owner: str) -> bool:

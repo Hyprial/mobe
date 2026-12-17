@@ -409,10 +409,22 @@ type DecisionStore struct {
 	membershipFile[InvitationRecord]
 }
 
+type announceResult struct {
+	TailnetID string `json:"tailnetId"`
+	Revision  uint64 `json:"revision"`
+	Member    Member `json:"member"`
+}
+
+type pendingRoster struct {
+	pin      Authority
+	revision uint64
+}
+
 type Manager struct {
 	replicaLinks map[string]*replicaLink
 	DecisionStore
 	refreshMu            sync.Mutex
+	pendingRosters       map[string]pendingRoster
 	derive               Derive
 	dial                 Dial
 	changed              Changed

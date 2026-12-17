@@ -26,6 +26,7 @@ _ADAPTER = {
         "configured": {"type": "boolean"},
         "desired": {"type": "boolean"},
         "processRunning": {"type": "boolean"},
+        "historyHealth": {"enum": ["unknown", "checking", "complete", "restricted", "incomplete"]},
         "agent": {"type": ["string", "null"]},
         "nextRetryAt": {"type": "number"},
         "retryAttempt": {"type": "integer", "minimum": 0},

@@ -18,7 +18,7 @@ import { IconButton } from '../primitives';
 export interface ShellLayout {
   readonly compact: boolean;
   readonly back: (() => void) | null;
-  readonly backLabel: '返回对话' | '返回';
+  readonly backLabel: '返回对话' | '返回' | '返回建群';
 }
 
 export const ShellLayoutContext = createContext<ShellLayout>({ compact: false, back: null, backLabel: '返回对话' });

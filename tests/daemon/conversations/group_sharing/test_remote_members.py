@@ -147,3 +147,34 @@ def test_other_device_cannot_write_shared_owner_log(golden_daemon, monkeypatch):
     result = boot.refused(ADD, conversationId=cid, member="beta", idempotencyKey="second-device")
     assert result.code == "DAEMON_UNAVAILABLE"
     assert log.read(cid) == before
+
+
+@pytest.mark.parametrize("reference", ["user:guest", "user:u." + "p" * 26, ADDRESS])
+def test_bare_remote_member_explains_scoped_add_without_guessing_an_organization(
+    golden_daemon, monkeypatch, reference
+):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    log = requests.group_log(boot.app)
+    before = log.read(cid)
+    result = boot.refused(ADD, conversationId=cid, member=reference, idempotencyKey="unscoped")
+    assert result.code == "UNSUPPORTED_TARGET"
+    assert result.data == {"member": reference}
+    assert "org/<encoded-org>/" in str(result)
+    assert "user:<account>" in str(result)
+    assert "user:u." in str(result)
+    assert log.read(cid) == before
+
+
+def test_invalid_scoped_member_explains_verification_without_disclosing_roster(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    log = requests.group_log(boot.app)
+    before = log.read(cid)
+    result = boot.refused(ADD, conversationId=cid, member="org/support/user:u." + "p" * 26,
+                          idempotencyKey="wrong-ref")
+    assert result.code == "UNSUPPORTED_TARGET"
+    assert "user:<account>" in str(result)
+    assert "authority device" in str(result)
+    assert "guest" not in str(result)
+    assert log.read(cid) == before

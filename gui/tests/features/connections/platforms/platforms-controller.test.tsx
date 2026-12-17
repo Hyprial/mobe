@@ -129,6 +129,39 @@ describe('usePlatformsController + PlatformsView (Contract Mock states)', () => 
 
     await user.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('实时连接')).toBeVisible();
+    expect(screen.getByText('历史补读')).toBeVisible();
+    expect(screen.getByText('有会话的历史消息无法读取')).toBeVisible();
+    expect(screen.getByText(/机器人是否仍在会话中.*历史消息读取权限/)).toBeVisible();
+  });
+
+  it.each([
+    [undefined, '暂无检查结果'],
+    ['unknown', '暂无检查结果'],
+    ['checking', '正在检查'],
+    ['complete', '本轮检查已完成'],
+    ['incomplete', '本轮补读未完成'],
+  ] as const)('shows history %s separately from live availability', async (historyHealth, expected) => {
+    const row = makeRow({ status: 'running', desired: true, processRunning: true, online: true, historyHealth });
+    const api = makePort({ list: vi.fn(async () => [row]) });
+    const user = userEvent.setup();
+    renderWithNotifications(<Harness api={api} />);
+    const toggle = await screen.findByRole('button', { name: /飞书 · feishu-main/ });
+    await user.click(toggle);
+    expect(within(toggle).getByText('在线')).toBeVisible();
+    expect(screen.getByText(expected)).toBeVisible();
+    expect(api.start).not.toHaveBeenCalled();
+    expect(api.stop).not.toHaveBeenCalled();
+  });
+
+  it('does not present a previous process as having completed history', async () => {
+    const row = makeRow({ historyHealth: 'complete' });
+    const api = makePort({ list: vi.fn(async () => [row]) });
+    const user = userEvent.setup();
+    renderWithNotifications(<Harness api={api} />);
+    await user.click(await screen.findByRole('button', { name: /飞书 · feishu-main/ }));
+    expect(screen.getByText('暂无检查结果')).toBeVisible();
+    expect(screen.queryByText('本轮检查已完成')).toBeNull();
   });
 
   it('renders empty state from Contract Mock no-adapters case', async () => {

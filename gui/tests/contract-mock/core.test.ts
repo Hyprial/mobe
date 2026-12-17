@@ -556,6 +556,19 @@ describe('real projection', () => {
     expect(reply.payload).toMatchObject({ ok: false, code: 'CALLER_NOT_AUTHORIZED' });
   });
 
+  it('returns the current profile and HTTP 409 on a stale revision', () => {
+    const method = 'user.profile.set';
+    const stale = createContractMock(table, { scenario: 'error', cases: { [method]: 'stale-revision' } });
+    const reply = stale.handle(method, stale.selectedCase(method)!.params);
+    expect(reply.status).toBe(409);
+    expect(reply.payload).toMatchObject({
+      ok: false,
+      code: 'PROFILE_REVISION_CONFLICT',
+      data: { displayName: 'Alice Chen', revision: 2 },
+    });
+    expectEnvelope(reply.payload, 'error');
+  });
+
   it('serves the first success case of every method with its own params', () => {
     for (const name of Object.keys(table.methods).sort()) {
       const example = served.selectedCase(name);

@@ -15,6 +15,7 @@ import { ShellPage } from '../../../../components/shell';
 import type { AvatarPorts } from '../../../avatar';
 import { InviteDialog } from '../dialogs/InviteDialog';
 import type { OrgEntryShell } from '../entry/use-org-entry-controller';
+import { MemberChatRecovery } from './MemberChatRecovery';
 import { FilesTab, InvitesTab } from './FilesInvitesTabs';
 import { ORG_TAB_LABELS, type OverviewOrg } from './org-overview-view-model';
 import { MachinesTab, MembersTab, OverviewTab, SubOrgsTab } from './OverviewTabs';
@@ -116,6 +117,10 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
             className="org-overview__tabs"
           />
           <section className="org-overview__panel" role="tabpanel" aria-label={ORG_TAB_LABELS[model.tab]} data-org-section={model.tab}>
+            {controller.onMessage && (model.tab === 'overview' || model.tab === 'members') &&
+              model.people?.some(person => person.target === undefined) && (
+                <MemberChatRecovery onRetry={controller.onRetry} />
+              )}
             <TabBody controller={controller} />
           </section>
         </>

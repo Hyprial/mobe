@@ -10,6 +10,7 @@ from mobe.core.edge.adapters.platform.lark.contracts.wire import (
     ReconcileReport,
 )
 from mobe.core.edge.adapters.platform.lark.runtime.health import (
+    HistoryProbe,
     LarkStreamHealthMonitor,
     report_reconcile_failure,
 )
@@ -46,6 +47,18 @@ def _reconcile_health_result(report: ReconcileReport | None) -> int:
     if report.chats_scanned > 0 and len(report.retired_chats) >= report.chats_scanned:
         raise RuntimeError("Lark history reconciliation reached no live chat")
     return report.forwarded + report.dead_lettered
+
+
+def _history_probe(report: ReconcileReport | None) -> HistoryProbe:
+    """Summarize the checked window without transporting chat identifiers."""
+    missed = _reconcile_health_result(report)
+    assert report is not None
+    if report.blocked_chats or report.retryable_errors:
+        return HistoryProbe(missed, "restricted")
+    if report.retired_chats or report.pending_remaining or report.dead_lettered:
+        return HistoryProbe(missed, "incomplete")
+    return HistoryProbe(missed, "complete" if report.chats_scanned > 0 else "unknown")
+
 
 class ReconnectSweepCoordinator:
     """Coalesce reconnect storms into one deadline-bound history pipeline."""
@@ -111,7 +124,7 @@ class ReconnectSweepCoordinator:
                     return
             if not failed:
                 try:
-                    _reconcile_health_result(report)
+                    outcome = _history_probe(report)
                 except RuntimeError:
                     failed = True
             if failed:
@@ -134,7 +147,7 @@ class ReconnectSweepCoordinator:
                     continue
                 # Keep the coordinator lock while publishing healthy so a new
                 # callback cannot slip between settlement and connected().
-                if not self._health.connected():
+                if not self._health.connected(history=outcome.history):
                     self._terminal_failure = True
                     self._active = False
                     self._pending = False

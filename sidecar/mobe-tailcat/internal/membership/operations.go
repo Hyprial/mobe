@@ -253,6 +253,8 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 				m.noteFailure(id, Code(err))
 			}
 		}
+	} else if r.Op == "member-announce" {
+		m.queueAnnouncedRoster(id, pin, data)
 	} else if r.Op == "member-revoke" {
 		// The committed remote receipt closes local gates immediately, without
 		// inventing a full roster at the authority's new revision.
@@ -624,6 +626,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		m.suspended[id] = true
 	}
 	if r.Op == "tailnet-forget" {
+		delete(m.pendingRosters, id)
 		delete(m.leases, id)
 		delete(m.suspended, id)
 		delete(m.codes, id)

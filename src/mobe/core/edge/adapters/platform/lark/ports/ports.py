@@ -101,6 +101,7 @@ class AdapterProjection:
     lifecycle_age_seconds: int | None = None
     next_retry_at: float | None = None
     retry_attempt: int | None = None
+    history_health: str | None = None
 
     def to_payload(self) -> dict[str, object]:
         return {
@@ -112,6 +113,7 @@ class AdapterProjection:
             "configured": self.configured,
             "desired": self.desired,
             "processRunning": self.process_running,
+            **({"historyHealth": self.history_health} if self.history_health is not None else {}),
             **({"nextRetryAt": self.next_retry_at} if self.next_retry_at is not None else {}),
             **({"retryAttempt": self.retry_attempt} if self.retry_attempt is not None else {}),
             **({"pid": self.pid} if self.pid is not None else {}),

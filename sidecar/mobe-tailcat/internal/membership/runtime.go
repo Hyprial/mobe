@@ -512,6 +512,33 @@ func (m *Manager) noteFailure(id, code string) {
 	}
 }
 
+func (m *Manager) queueAnnouncedRoster(id string, pin Authority, data json.RawMessage) {
+	var receipt announceResult
+	if json.Unmarshal(data, &receipt) != nil || receipt.TailnetID != id || receipt.Member.State != "active" ||
+		receipt.Member.Revision == 0 || receipt.Member.Revision > receipt.Revision {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets[id]
+	if tn == nil || tn.Closed || tn.Authority != pin || !m.activeIdentityLocked(tn) ||
+		!sameIdentity(receipt.Member, m.self) || receipt.Revision <= tn.Revision {
+		return
+	}
+	if m.pendingRosters == nil {
+		m.pendingRosters = make(map[string]pendingRoster)
+	}
+	if prev := m.pendingRosters[id]; prev.pin != pin || prev.revision < receipt.Revision {
+		m.pendingRosters[id] = pendingRoster{pin, receipt.Revision}
+	}
+}
+
+func (m *Manager) hasPendingRosters() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.pendingRosters) != 0
+}
+
 // Run refreshes without a daemon maintenance tick. Expiry checks are separate
 // from network calls so an unreachable authority cannot delay stream closure.
 func (m *Manager) Run(ctx context.Context) {
@@ -520,15 +547,12 @@ func (m *Manager) Run(ctx context.Context) {
 	refresh := time.NewTicker(60 * time.Second)
 	defer refresh.Stop()
 	workerDone := make(chan struct{}, 1)
-	running := false
-	start := func() {
-		if running {
-			return
-		}
+	running, periodic := false, false
+	start := func(announcedOnly bool) {
 		running = true
-		go func() { m.Refresh(ctx); workerDone <- struct{}{} }()
+		go func() { m.refresh(ctx, announcedOnly); workerDone <- struct{}{} }()
 	}
-	start()
+	start(false)
 	for {
 		select {
 		case <-ctx.Done():
@@ -539,9 +563,13 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-workerDone:
 			running = false
 		case <-refresh.C:
-			start()
+			periodic = true
 		case <-ticker.C:
 			m.Expire()
+		}
+		if !running && (periodic || m.hasPendingRosters()) {
+			start(!periodic)
+			periodic = false
 		}
 	}
 }
@@ -578,15 +606,26 @@ func (m *Manager) Expire() {
 	}
 }
 func (m *Manager) Refresh(ctx context.Context) {
+	m.refresh(ctx, false)
+}
+
+func (m *Manager) refresh(ctx context.Context, announcedOnly bool) {
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
 	m.mu.Lock()
 	ids := []string{}
-	for id := range m.store.Tailnets {
+	for id, tn := range m.store.Tailnets {
+		if announcedOnly {
+			hint, ok := m.pendingRosters[id]
+			if !ok || hint.pin != tn.Authority || hint.revision <= tn.Revision || tn.Closed || !m.activeIdentityLocked(tn) {
+				continue
+			}
+		}
 		if !m.suspended[id] {
 			ids = append(ids, id)
 		}
 	}
+	m.pendingRosters = nil
 	m.mu.Unlock()
 	var workers sync.WaitGroup
 	defer workers.Wait()
@@ -595,12 +634,12 @@ func (m *Manager) Refresh(ctx context.Context) {
 			return
 		}
 		workers.Add(1)
-		go func() { defer workers.Done(); m.refreshTailnet(ctx, id) }()
+		go func() { defer workers.Done(); m.refreshTailnet(ctx, id, announcedOnly) }()
 	}
 }
-func (m *Manager) refreshTailnet(ctx context.Context, id string) {
+func (m *Manager) refreshTailnet(ctx context.Context, id string, announcedOnly bool) {
 	_, err := m.Execute(ctx, Request{V: ProtocolVersion, Op: "roster-fetch", RequestID: randomToken(), Params: marshal(FetchParams{id})})
-	if err != nil {
+	if err != nil || announcedOnly {
 		return
 	}
 	m.mu.Lock()

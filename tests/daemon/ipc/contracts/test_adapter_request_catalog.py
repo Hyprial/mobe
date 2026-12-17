@@ -129,3 +129,18 @@ def test_retired_pin_methods_are_absent_from_registry_and_openapi() -> None:
     for name in ("adapter.pin", "adapter.pins", "adapter.unpin"):
         assert METHOD_REGISTRY.get(name) is None
         assert f"/daemon/request/{name}" not in daemon_openapi()["paths"]
+
+
+@pytest.mark.parametrize("history", ["unknown", "checking", "restricted", "complete", "incomplete"])
+def test_history_results_are_closed_and_optional_on_status_and_list(history):
+    row = {**ADAPTER, "historyHealth": history}
+    app = SimpleNamespace(
+        _ipc_adapter_list=lambda: {"ok": True, "adapters": [row]},
+        _ipc_adapter_status=lambda params: {"ok": True, "adapter": row},
+    )
+    assert METHOD_REGISTRY.invoke(app, "adapter.list", {})["adapters"] == [row]
+    assert METHOD_REGISTRY.invoke(app, "adapter.status", {"name": row["name"]})["adapter"] == row
+    row["historyHealth"] = "oc_private"
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(app, "adapter.list", {})
+    assert caught.value.code == ipc_errors.DAEMON_ERROR

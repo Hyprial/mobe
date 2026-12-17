@@ -268,33 +268,26 @@ def _component(prefix: str, name: str) -> str:
 def _operation(method: HttpMethod) -> dict[str, Any]:
     if method.mutates:
         description = (
-            "Writes are never retried. After dispatch, a lost response leaves the "
-            "outcome unknown. Check state before writing again."
+            "Writes are never retried. Budget expiry before dispatch returns 408 "
+            "(dispatch=not-dispatched). After dispatch, timeout, cancellation "
+            "or disconnect preserves dispatched or unknown and implies no rollback."
         )
     else:
         description = (
-            "Unary read. A retry is safe only if the client saw no completed response."
+            "After the budget check, perform one read. A retry is safe only "
+            "if the client saw no completed response."
         )
+    caller = dict(_CALLER)
     if method.caller_mode != "none":
-        caller = dict(_CALLER)
+        foreign = "refused-before-dispatch"
         if method.caller_mode == "local-owner-selector":
             foreign = "refused-with-400-before-dispatch"
-            selector_rule = (
-                "a missing value is injected from the server configuration and any "
-                "browser-supplied value is refused with 400 before dispatch"
-            )
+            selector_rule = "It is injected by the server. Browser values are refused with 400"
         elif method.caller_mode == "local-owner-user-selector":
-            foreign = "refused-before-dispatch"
-            selector_rule = (
-                "a missing value is injected as the trusted owner's user identity and "
-                "a foreign value is refused with 403 before dispatch"
-            )
+            description += " The caller is the trusted owner's user identity."
+            selector_rule = "The owner's user identity is injected if absent. Foreign values are refused with 403"
         else:
-            foreign = "refused-before-dispatch"
-            selector_rule = (
-                "a missing value is injected from the server configuration and a "
-                "foreign value is refused with 403 before dispatch"
-            )
+            selector_rule = "The server identity is injected if absent. Foreign values are refused with 403"
         caller["selector"] = {
             "param": method.caller_param,
             "mode": method.caller_mode,
@@ -302,22 +295,14 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
             "foreign": foreign,
         }
         body_description = (
-            f"For caller selector `{method.caller_param}`, {selector_rule}."
+            f"`{method.caller_param}` identifies the caller. {selector_rule} before dispatch. "
+            "The daemon authorizes business targets separately."
         )
-        if method.caller_mode == "local-owner-user-selector":
-            description += (
-                " The caller selector mirrors the trusted owner's user identity; "
-                "it does not select a business target."
-            )
-        else:
-            description += (
-                " The caller selector parameter mirrors the server-bound identity; it "
-                "does not select a business target. Ordinary business params remain "
-                "under daemon authorization."
-            )
     else:
-        caller = dict(_CALLER)
-        body_description = "Business parameters only. The bearer authenticates the server-bound caller."
+        body_description = (
+            "The bearer authenticates the configured caller. No caller selector. "
+            "The daemon authorizes business parameters."
+        )
     if method.state != "available":
         description += (
             f" State {method.state!r}: the method refuses with 503 until the "
@@ -348,7 +333,10 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
         }
     if method.errors:
         responses["default"] = {
-            "description": "Domain error. Check envelope dispatch.",
+            "description": (
+                "Domain errors use the shared HTTP status map. "
+                "Dispatch indicates whether the daemon saw the request."
+            ),
             "x-mobe-codes": [str(error["code"]) for error in method.errors],
             "content": {
                 "application/json": {
