@@ -192,14 +192,15 @@ type InviteV3 struct {
 type Tailnet = storedTailnet[InvitationRecord]
 
 type storedTailnet[I any] struct {
-	TailnetID  string            `json:"tailnetId"`
-	Authority  Authority         `json:"authority"`
-	Revision   uint64            `json:"revision"`
-	Members    map[string]Member `json:"members"`
-	Migration  Migration         `json:"migration"`
-	Invites    map[string]I      `json:"invites"`
-	Closed     bool              `json:"closed,omitempty"`
-	ClosedAtMs int64             `json:"closedAtMs,omitempty"`
+	TailnetID          string            `json:"tailnetId"`
+	Authority          Authority         `json:"authority"`
+	AuthorityDeviceIDs []string          `json:"authorityDeviceIds,omitempty"`
+	Revision           uint64            `json:"revision"`
+	Members            map[string]Member `json:"members"`
+	Migration          Migration         `json:"migration"`
+	Invites            map[string]I      `json:"invites"`
+	Closed             bool              `json:"closed,omitempty"`
+	ClosedAtMs         int64             `json:"closedAtMs,omitempty"`
 }
 type Receipt struct {
 	OperationID string          `json:"operationId"`
@@ -370,6 +371,7 @@ type TailnetStatus struct {
 	Role                  string   `json:"role"`
 	Revision              uint64   `json:"revision"`
 	AuthorityDeviceID     string   `json:"authorityDeviceId"`
+	AuthorityDeviceIDs    []string `json:"authorityDeviceIds,omitempty"`
 	MemberReady           bool     `json:"memberReady"`
 	LeaseRemainingSeconds *int     `json:"leaseRemainingSeconds"`
 	ActiveCount           int      `json:"activeCount"`

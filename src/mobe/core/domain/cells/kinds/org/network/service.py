@@ -638,7 +638,22 @@ class OrgNetworkService(TailnetLifecycle):
     ) -> dict[str, Any]:
         from .authorities import configure
 
-        return configure(self, org, policy=policy, add=add, remove=remove)
+        result = configure(self, org, policy=policy, add=add, remove=remove)
+        self.reconcile_authorities(org)
+        return result
+
+    def reconcile_authorities(self, org: str | None = None) -> None:
+        from .authorities import project
+
+        if self._network_isolated:
+            return
+        for name in [org] if org else self._orgs():
+            try:
+                project(self, name)
+            except (OrgNetworkError, OrgFsError) as error:
+                if org is not None:
+                    raise
+                self._log("warn", "org", "org.authorities.pending", org=name, code=error.code)
 
     def require_roster_write_authority(self, org: str, space_id: str) -> None:
         """M2: refuse org-cell roster writes off the tailnet authority device."""

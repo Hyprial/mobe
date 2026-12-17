@@ -94,3 +94,20 @@ def test_stale_update_reapplies_only_the_requested_device(app, monkeypatch):
     service.configure_authorities(created["org"], add="node-c")
     assert len(set(writes)) == 2
     assert _policy(app, created) == {"policy": "same-account-auto", "authorities": ["node-a", "node-b", "node-c"]}
+
+
+def test_reconcile_applies_current_root_document_to_the_local_transport(app):
+    from tests.support.tailnet_membership import member
+
+    created = ipc_org_create(app, {"name": "Research", "spaceId": canonical_uuid4()})
+    service = _direct_service(app)
+    sidecar = app._forwarding_supervisor
+    table = sidecar.tailnets[created["spaceId"]]
+    table["members"]["node-b"] = member(app.owner, "node-b")
+    service.configure_authorities(created["org"], add="node-b")
+    service.reconcile_authorities()
+    calls = [p for op, p in sidecar.calls if op == "authority-set"]
+    assert calls == [{"tailnetId": created["spaceId"], "deviceIds": ["node-a", "node-b"]}]
+    assert service._tailnet_status().tailnet(created["spaceId"]).authority_device_ids == ("node-a", "node-b")
+    service.configure_authorities(created["org"], remove="node-a")
+    assert service._tailnet_status().tailnet(created["spaceId"]).role == "member"

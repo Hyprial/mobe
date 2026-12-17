@@ -113,3 +113,27 @@ def configure(service, org: str, *, policy=None, add=None, remove=None) -> dict[
             raise OrgNetworkError("DEVICE_NOT_FOUND", "The new authority must be an active member device.")
     acl = service._require_acl_space(org)
     return update_policy(service._fs, acl.space_id, policy=policy, add=add, remove=remove).to_dict()
+
+
+def project(service, org: str) -> None:
+    """Pass a root's effective authority list down to the local sidecar."""
+    from mobe.core.runtime.ports import TailnetError
+
+    from ..service import OrgNetworkError
+
+    target = service._resolve_membership_target(org)
+    if not target.owns_network or service._org_state(org) != "active":
+        return
+    acl_id = service._require_acl_space(org).space_id
+    try:
+        desired, _ = read_policy(service._fs, acl_id)
+    except OrgFsError as error:
+        if error.code == "unknown-doc":
+            return
+        raise
+    current = service._tailnet_status(target).tailnet(target.tailnet_id)
+    if current and not current.closed and current.authority_device_ids != desired.authorities:
+        try:
+            service._tailnet_port().set_authorities(target, desired.authorities)
+        except TailnetError as error:
+            raise OrgNetworkError(error.code, str(error), error.details) from error

@@ -223,6 +223,7 @@ class TailnetRow:
     tombstone_count: int | None = None
     code: str | None = None
     members: tuple[MemberRecord, ...] = ()
+    authority_device_ids: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         row: dict[str, Any] = {

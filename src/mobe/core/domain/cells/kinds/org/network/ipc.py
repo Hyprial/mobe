@@ -772,6 +772,7 @@ def process_leave_requests_for_app(app: Any) -> dict:
         service = _build_service(app)
         actors = ensure_org_cell_actors(app, service_factory=lambda: service)
         actors.reconcile()
+        service.reconcile_authorities()
         processed: list[dict[str, Any]] = []
         skipped: list[str] = []
         for org in service.leave_request_orgs():
