@@ -250,6 +250,7 @@ export class ConnectedChatController {
   private started?: Promise<void>;
   private startEpoch = 0;
   private targetEpoch = 0;
+  private directoryEpoch = 0;
   private historyEpoch = 0;
   private recoveryEpoch = 0;
   /** Target whose dispatch left the tab holding the operation key, if this tab sent it. */
@@ -445,7 +446,7 @@ export class ConnectedChatController {
         .filter(row => !this.port.targets || this.eligible.some(target => target.targetUri === row.peer))
         .sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs),
       groups: [...groupMap.values()].sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs),
-      groupsUnknown: Boolean(this.port.includeGroups) && recordUnavailable && groupMap.size === 0,
+      groupsUnknown: Boolean(this.port.includeGroups) && recordUnavailable,
     };
   }
 
@@ -588,12 +589,22 @@ export class ConnectedChatController {
 
   async refreshDirectory(): Promise<void> {
     if (!this.port.conversations) return;
-    const epoch = this.startEpoch;
+    const start = this.startEpoch;
+    const epoch = ++this.directoryEpoch;
+    const fresh = () => start === this.startEpoch && epoch === this.directoryEpoch
+      && (!this.port.identity || this.port.isCurrentSession?.() !== false);
+    if (!fresh()) return;
     try {
-      const dir = await this.readDirectory(() => epoch === this.startEpoch);
-      if (dir !== null && epoch === this.startEpoch) this.applyDirectory(dir, true);
+      const dir = await this.readDirectory(fresh);
+      if (dir === null || !fresh()) return;
+      if (dir.groupsUnknown) {
+        this.update({ groupsUnknown: true });
+        return;
+      }
+      this.directoryRefused = false;
+      this.applyDirectory(dir, true);
     } catch (error) {
-      if (epoch !== this.startEpoch) return;
+      if (!fresh()) return;
       const refusal = methodRefusal(error);
       if (refusal !== null) {
         this.directoryRefused = true;
