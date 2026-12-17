@@ -1,5 +1,9 @@
 # J04 · 管理员或接待 Agent 加人（第 16A、16B 步）
 
+**研发交接 · 2026-12-17**　#1133 只改样式和插画。#1158 单独恢复五处入口。复验选人面板的宽窄窗口布局。#1158 不改变候选范围和加人权限。对照 #1090 的实际代码，用管理员与申请人两个账号检查名册和加人结果。不得用同名本地用户代替申请人。
+
+下方截图记录原 dev 版本。其余修改目标供研发复验和跟进。资料链接见本 PR 正文。
+
 两条路径都要在目标群的成员列表里找到申请账号。接待 Agent 的文字回复不能证明已经加人。
 
 | 页面或状态 | #455 Demo | dev | 修改目标 |
@@ -11,7 +15,7 @@
 
 ## 逐页修改与复验
 
-编号对应审核 HTML。仅比较指定控件。单侧记录不能推断另一侧的表现。右侧两列为待实施目标和验收条件。
+编号对应审核 HTML。仅比较指定控件。单侧记录不能推断另一侧的表现。右侧两列为修改目标和验收条件。
 
 | 编号 · 页面 | 观察与范围 | 改成什么样 | 怎样复验 |
 | --- | --- | --- | --- |
@@ -24,9 +28,9 @@
 
 ## 实施边界与代码检查
 
-1. **能看见谁**。[数据入口](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat/impl/ports.ts#L69-L74)读取 identity.users.list。[选择器](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat/impl/new/use-new-controllers.ts#L377-L446)用组织人员补显示名，从 roster.rows 生成真人候选。模拟组织名册里的小周未出现在候选中。增加同名本地测试用户后才可选中。两个记录不能视为同一组织身份。
-2. **能添加谁**。本机测试群原有两名成员。选中本地小周提交后返回 UNSUPPORTED_TARGET，回读仍为两人。[本机成员校验](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/src/mobe/core/app/application/messaging/inbox_surface/groups/members.py#L94-L109)拒绝其他所有者的用户引用。保留该限制。与 #1090 核对组织群提供的成员范围和写入授权。使用服务确认的组织、群和账号标识，不能通过注册本地用户解决跨账号加人。
-3. **部分目录失败**。[面板状态](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat/impl/panel/use-group-panel.ts#L274-L287)有候选时可能显示就绪，即使人员目录失败。[空态](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat/impl/panel/GroupPanel.tsx#L22-L38)在没有候选时显示全员已在群。拆分真人和 Agent 的加载与错误。只有已完整读取候选且全部在群时才能显示该结论。加人部分成功时只保留失败项。
+1. **能看见谁**。数据入口读取 identity.users.list。选择器用组织人员补显示名，从 roster.rows 生成真人候选。模拟组织名册里的小周未出现在候选中。增加同名本地测试用户后才可选中。两个记录不能视为同一组织身份。
+2. **能添加谁**。本机测试群原有两名成员。选中本地小周提交后返回 UNSUPPORTED_TARGET，回读仍为两人。本机成员校验拒绝其他所有者的用户引用。保留该限制。与 #1090 核对组织群提供的成员范围和写入授权。使用服务确认的组织、群和账号标识，不能通过注册本地用户解决跨账号加人。
+3. **部分目录失败**。面板状态有候选时可能显示就绪，即使人员目录失败。空态在没有候选时显示全员已在群。拆分真人和 Agent 的加载与错误。只有已完整读取候选且全部在群时才能显示该结论。加人部分成功时只保留失败项。
 4. **自动接待**。编号 36 移除不相关的私聊截图。服务端以已认证发件人、消息和目标群标识去重。拒绝使用正文声明的账号。群名不唯一先询问，权限不足转人工。执行结果未知先读名单，再决定是否重试。记录脱敏请求标识与结果。界面不能替接待服务赋权或显示假成功。
 
 先跑 `tests/chat-channels/group-members-panel.test.tsx`、`tests/features/chat-entry/group-panels.test.tsx` 和 `tests/features/group-journey/group-pickers-journey.test.tsx`。再验只有 Agent 可读、两个重名申请者、重复请求和授权撤销。16B 验收期间管理员只读名单。
@@ -62,6 +66,6 @@
 
 ## 对照位置
 
-[#455 Demo](https://github.com/Hyprial/mobe/blob/9f7d62bf2eec21708719ba89ad146e38870f51b5/docs/design/user-journey/recording/member-agent-handoff/preview.html)。dev 取自 42cad686b。尺寸按桌面样式声明列出。
+#455 Demo。dev 取自 42cad686b。尺寸按桌面样式声明列出。
 
-[GroupPanel.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/panel/GroupPanel.tsx) · [MemberSelection.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/members/MemberSelection.tsx) · [group-admin.ts](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat-channels/impl/group/group-admin.ts) · [use-group-panel.ts](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/panel/use-group-panel.ts)
+GroupPanel.tsx · MemberSelection.tsx · group-admin.ts · use-group-panel.ts
