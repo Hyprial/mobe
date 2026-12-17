@@ -430,7 +430,7 @@ class LarkStreamHealthMonitor:
             self._rest_probe, self.probe_timeout, "rest"
         )
         if probe_failed:
-            self._mark_stale("rest-probe-failed")
+            self._mark_stale("rest-probe-failed", checkpoint=checkpoint)
             return
         with self._lock:
             if self._rebuilding or checkpoint != self._history_round:
@@ -441,7 +441,7 @@ class LarkStreamHealthMonitor:
             self._reconcile_idle, self.reconcile_timeout, "history"
         )
         if reconcile_failed:
-            self._mark_stale("history-probe-failed")
+            self._mark_stale("history-probe-failed", checkpoint=checkpoint)
             return
 
         now = self._monotonic()
@@ -468,7 +468,7 @@ class LarkStreamHealthMonitor:
             # future messages return to the live websocket path.
             self._mark_stale("event-path-stale")
         elif transport_stale:
-            self._mark_stale("websocket-transport-stale")
+            self._mark_stale("websocket-transport-stale", checkpoint=checkpoint)
         else:
             self._dispatcher.enqueue(report)
 
@@ -509,13 +509,15 @@ class LarkStreamHealthMonitor:
             return True, HistoryProbe(0, "incomplete")
         return False, result[0]
 
-    def _mark_stale(self, reason: str) -> None:
+    def _mark_stale(self, reason: str, *, checkpoint: int | None = None) -> None:
         with self._lock:
-            if self._rebuilding:
+            if self._rebuilding or (checkpoint is not None and checkpoint != self._history_round):
                 return
             self._rebuilding = True
             if reason == "history-probe-failed" or self._history == "checking":
                 self._history = "incomplete"
+            elif self._history == "complete":
+                self._history = "unknown"
             self._reconciling = False
             # Invalidate every non-terminal snapshot prepared before this
             # transition. The dispatcher re-checks this epoch immediately

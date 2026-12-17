@@ -725,3 +725,61 @@ def test_late_idle_result_preserves_newer_history_and_detects_missed_events(forw
     finally:
         release.set()
         health.close()
+
+@pytest.mark.parametrize("step", ["rest", "history"])
+@pytest.mark.parametrize("failure", ["timeout", "exception"])
+@pytest.mark.parametrize("latest", ["restricted", "complete"])
+def test_old_probe_failure_cannot_restart_a_reconnected_worker(step, failure, latest):
+    clock, reports, rebuilds = Clock(), [], []
+    calls = []
+
+    def run_probe(current):
+        calls.append(current)
+        if step == current and failure == "exception":
+            raise RuntimeError("old probe failed")
+        return 0
+
+    def wait(completed, _timeout):
+        assert completed.wait(2)
+        if step != calls[-1]:
+            return True
+        assert health.history_reconcile_started()
+        assert health.connected(history=latest)
+        return failure != "timeout"
+
+    health = monitor(clock, probe=lambda: run_probe("rest"), reports=reports, rebuilds=rebuilds,
+                     reconcile_idle=lambda: run_probe("history"), probe_wait=wait)
+    try:
+        assert health.connected()
+        clock.advance(1000)
+        health.check_once()
+        assert health.drain_telemetry()
+        assert calls[-1] == step
+        assert rebuilds == []
+        assert reports[-1]["streamHealth"] == "healthy"
+        assert reports[-1]["historyHealth"] == latest
+    finally:
+        health.close()
+
+
+@pytest.mark.parametrize("failure", ["rest", "transport"])
+def test_stale_worker_no_longer_reports_completed_history(failure):
+    from mobe.core.edge.adapters.platform.lark.runtime.health import HistoryProbe
+
+    def probe():
+        if failure == "rest":
+            raise RuntimeError("rest unavailable")
+
+    clock, reports, rebuilds = Clock(), [], []
+    health = monitor(clock, probe=probe, reports=reports, rebuilds=rebuilds,
+                     reconcile_idle=lambda: HistoryProbe(0, "complete"))
+    try:
+        assert health.connected(history="complete")
+        clock.advance(1000)
+        health.check_once()
+        assert health.drain_telemetry()
+        assert rebuilds == ["rest-probe-failed" if failure == "rest" else "websocket-transport-stale"]
+        assert reports[-1]["streamHealth"] == "stale"
+        assert reports[-1]["historyHealth"] == "unknown"
+    finally:
+        health.close()
