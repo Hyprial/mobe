@@ -659,6 +659,7 @@ func (m *Manager) refreshTailnet(ctx context.Context, id string, announcedOnly b
 	if need {
 		_, _ = m.Execute(ctx, Request{V: ProtocolVersion, Op: "member-announce", RequestID: randomToken(), Params: marshal(AnnounceParams{randomToken(), id, addr, map[string]string{}})})
 	}
+	m.refreshAuthorityPeers(ctx, id)
 }
 
 func readReply(ctx context.Context, conn net.Conn, r Request) (Response, error) {

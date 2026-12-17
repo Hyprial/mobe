@@ -420,7 +420,15 @@ type pendingRoster struct {
 	revision uint64
 }
 
+type authorityGap struct {
+	revision uint64
+	desired  []string
+	rows     map[string]Member
+}
+
 type Manager struct {
+	gaps         map[string]*authorityGap
+	announced    map[string]map[string]uint64
 	replicaLinks map[string]*replicaLink
 	DecisionStore
 	refreshMu            sync.Mutex
