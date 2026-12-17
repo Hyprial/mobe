@@ -149,3 +149,89 @@ func TestExpiredReplicaCanSupplyNewAuthority(t *testing.T) {
 		t.Fatal("confirmed replica did not renew")
 	}
 }
+
+func TestReturningAuthorityLearnsOfflineAddition(t *testing.T) {
+	a, b, c := newIdentity(t, "owner", "a"), newIdentity(t, "owner", "b"), newIdentity(t, "owner", "c")
+	nodes := map[string]*membership.Manager{}
+	paths := map[string]string{}
+	ctx := context.Background()
+	open := func(id testIdentity) *membership.Manager {
+		t.Helper()
+		if paths[id.device] == "" {
+			m, path, _ := openAuthority(t, id, "root")
+			m.Close()
+			paths[id.device] = path
+		}
+		dial := func(_ context.Context, pin membership.Authority) (net.Conn, error) {
+			target := nodes[pin.DeviceID]
+			if target == nil {
+				return nil, errors.New("offline")
+			}
+			peer, err := id.derive(pin.ServerPublic)
+			if err != nil {
+				return nil, err
+			}
+			local, remote := net.Pipe()
+			go target.ServeControl(remote, peer)
+			return local, nil
+		}
+		m, err := membership.Open(paths[id.device], id.sender(), id.derive, dial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nodes[id.device] = m
+		t.Cleanup(m.Close)
+		return m
+	}
+	call := func(id testIdentity, op string, params any) error {
+		_, err := nodes[id.device].Execute(ctx, membership.Request{V: membership.ProtocolVersion, Op: op, RequestID: "local", Params: mustJSON(t, params)})
+		return err
+	}
+	project := func(id testIdentity, ids ...string) error {
+		return call(id, "authority-set", membership.AuthoritySetParams{TailnetID: "root", DeviceIDs: ids})
+	}
+	join := func(from, to testIdentity, ids ...string) {
+		t.Helper()
+		open(to)
+		peer, _ := from.derive(to.serverPub)
+		if err := call(to, "replica-allow", map[string]any{"tailnetId": "root", "owner": from.owner, "peer": peer}); err != nil {
+			t.Fatal(err)
+		}
+		if err := call(from, "replica-offer", map[string]any{"tailnetId": "root", "authority": to.authority(7448)}); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []testIdentity{to, from} {
+			if err := project(id, ids...); err != nil {
+				t.Fatalf("join %s: %v", id.device, err)
+			}
+		}
+	}
+	first := open(a)
+	join(a, b, "a", "b")
+	first.Close()
+	delete(nodes, "a")
+	join(b, c, "a", "b", "c")
+	nodes["c"].Refresh(ctx)
+	returning := open(a)
+	if err := project(a, "a", "b", "c"); membership.Code(err) != "DEVICE_NOT_FOUND" {
+		t.Fatalf("missing row: %v", err)
+	}
+	returning.Refresh(ctx)
+	if err := project(a, "a", "b", "c"); err != nil {
+		t.Fatalf("projection after refresh through b: %v", err)
+	}
+	returning.Refresh(ctx)
+	for _, pair := range [][2]testIdentity{{a, c}, {c, a}, {a, b}, {b, a}} {
+		from, to := pair[0], pair[1]
+		derived, _ := from.derive(to.serverPub)
+		if !nodes[to.device].Admits(derived) {
+			t.Fatalf("%s does not admit %s", to.device, from.device)
+		}
+	}
+	returning.Close()
+	restored := open(a)
+	peer, _ := c.derive(a.serverPub)
+	if !restored.Admits(peer) || !restored.AllowsAddress(c.addr) {
+		t.Fatal("member missing on restart")
+	}
+}

@@ -450,6 +450,11 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 		}
 	}
 	sort.Strings(p.DeviceIDs)
+	if !merging && isAuthority(tn.Authority, m.self) && slices.Contains(p.DeviceIDs, m.self.DeviceID) {
+		if err := m.fillAuthorityGap(dest, p.DeviceIDs); err != nil {
+			return nil, err
+		}
+	}
 	preferred := p.DeviceIDs[0]
 	for i, id := range p.DeviceIDs {
 		if i > 0 && p.DeviceIDs[i-1] == id {
@@ -482,6 +487,7 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 			}
 		}
 	}
+	delete(m.gaps, p.TailnetID)
 	return bounded(p)
 }
 
@@ -658,4 +664,127 @@ func (m *Manager) mergeReplica(tn *Tailnet, link *replicaLink) error {
 	local.Revision = tn.Revision
 	tn.Members[local.DeviceID] = local
 	return nil
+}
+
+func (m *Manager) fillAuthorityGap(dest *Tailnet, ids []string) error {
+	id := dest.TailnetID
+	gap := m.gaps[id]
+	if gap != nil && (gap.revision != dest.Revision || !slices.Equal(gap.desired, ids)) {
+		delete(m.gaps, id)
+		gap = nil
+	}
+	missing := false
+	for _, device := range ids {
+		if _, ok := dest.Members[device]; !ok {
+			missing = true
+			if gap == nil {
+				if m.gaps == nil {
+					m.gaps = make(map[string]*authorityGap)
+				}
+				m.gaps[id] = &authorityGap{revision: dest.Revision, desired: slices.Clone(ids)}
+				return fail("DEVICE_NOT_FOUND")
+			}
+			if _, ok := gap.rows[device]; !ok {
+				return fail("DEVICE_NOT_FOUND")
+			}
+		}
+	}
+	if !missing {
+		return nil
+	}
+	if m.derive == nil || dest.Revision >= MaxNumber-1 {
+		return fail("MEMBER_CONFLICT")
+	}
+	dest.Revision++
+	local := dest.Members[m.self.DeviceID]
+	for device, row := range gap.rows {
+		derived, err := m.derive(row.ServerPublic)
+		if err != nil {
+			return err
+		}
+		local.ClientPublicByServer[row.ServerPublic] = derived
+		row.Revision = dest.Revision
+		dest.Members[device] = row
+	}
+	local.Revision = dest.Revision
+	dest.Members[m.self.DeviceID] = local
+	return nil
+}
+
+func (m *Manager) stageAuthorityRows(id string, gap *authorityGap, pin Authority, snapshot Roster) {
+	if snapshot.TailnetID != id || snapshot.Authority != pin || snapshot.Closed || snapshot.Revision == 0 || len(snapshot.Members) > 1024 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets[id]
+	if tn == nil || m.gaps[id] != gap || tn.Revision != gap.revision || !m.valid(tn, time.Now()) || !slices.Contains(tn.pins(), pin) {
+		return
+	}
+	rows := make(map[string]Member)
+	for _, row := range snapshot.Members {
+		if _, exists := tn.Members[row.DeviceID]; exists || !slices.Contains(gap.desired, row.DeviceID) {
+			continue
+		}
+		if _, dup := rows[row.DeviceID]; dup || row.State != "active" || row.Revision == 0 || row.Revision > snapshot.Revision ||
+			!address(row.Address, row.ServerPublic, false) || !public(row.ClientPublicByServer[m.self.ServerPublic]) {
+			return
+		}
+		rows[row.DeviceID] = row
+	}
+	for _, device := range gap.desired {
+		if _, ok := tn.Members[device]; !ok && rows[device].DeviceID == "" {
+			return
+		}
+	}
+	gap.rows = rows
+}
+
+func (m *Manager) refreshAuthorityPeers(ctx context.Context, id string) {
+	m.mu.Lock()
+	tn := m.store.Tailnets[id]
+	if tn == nil || !isAuthority(tn.Authority, m.self) || !m.valid(tn, time.Now()) || len(tn.authorityIDs()) < 2 || m.dial == nil {
+		m.mu.Unlock()
+		return
+	}
+	gap := m.gaps[id]
+	self := m.self
+	local := tn.Members[self.DeviceID]
+	pins := tn.pins()
+	if m.announced == nil {
+		m.announced = make(map[string]map[string]uint64)
+	}
+	if m.announced[id] == nil {
+		m.announced[id] = make(map[string]uint64)
+	}
+	sent := m.announced[id]
+	m.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	for _, pin := range pins {
+		if ctx.Err() != nil {
+			return
+		}
+		if pin.DeviceID == self.DeviceID {
+			continue
+		}
+		attempt, stop := context.WithTimeout(ctx, Timeout/time.Duration(len(pins)-1))
+		if gap != nil && slices.Contains(gap.desired, pin.DeviceID) {
+			request := Request{Op: "roster-fetch", RequestID: randomToken(), Params: marshal(FetchParams{id})}
+			data, err := m.exchange(attempt, pin, request, self)
+			var snapshot Roster
+			if err == nil && Decode(data, &snapshot) == nil {
+				m.stageAuthorityRows(id, gap, pin, snapshot)
+			}
+		}
+		if sent[pin.ServerPublic] != local.Revision && local.ClientPublicByServer[pin.ServerPublic] != "" {
+			params := AnnounceParams{randomToken(), id, local.Address, local.ClientPublicByServer}
+			request := Request{Op: "member-announce", RequestID: randomToken(), Params: marshal(params)}
+			if _, err := m.exchange(attempt, pin, request, self); err == nil {
+				sent[pin.ServerPublic] = local.Revision
+			}
+		}
+		stop()
+	}
 }

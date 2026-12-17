@@ -17,6 +17,12 @@ daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投�
 普通成员按本机已知集合依次尝试获取名册，共用一次请求预算，从请求发起时间计算最多 300 秒。
 验证响应所绑定的网络、设备和公钥，保留名册修订及身份检查。邀请仍绑定具体签发设备。
 
+复归授权方缺少新授权设备的成员记录时，本次 `authority-set` 仍返回 `DEVICE_NOT_FOUND`。
+边车在已有刷新循环中向同一根网络仍受信的在线授权方发送 `roster-fetch`。各授权方用
+`member-announce` 通告自身针对不同服务器派生的公钥。候选记录必须活动、地址有效且包含对本机的绑定。
+下一次本地投影仍要求同一集合时，才补入所缺记录，生成反向绑定并一起提交。不得仅凭远端名册增加授权、
+覆盖已有记录或给普通成员续租。
+
 ## 一次性组织邀请
 
 `invite-create` 接受 `operationId`、`tailnetId`、目标目录 `spaceId` 和 `expiresAtMs`。返回的 v3 邀请最多有效一小时。子组织使用根组织的 `tailnetId` 和自己的 `spaceId`。签发时只在 authority 的 membership store 中登记邀请。
