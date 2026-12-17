@@ -329,8 +329,7 @@ export class ConnectedChatController {
   private async initialize(): Promise<void> {
     this.targetEpoch += 1;
     const epoch = ++this.startEpoch;
-    this.directoryEpoch += 1;
-    this.opening = undefined;
+    this.beginDirectoryRead();
     this.historyEpoch += 1;
     this.update({ status: 'loading', error: undefined, targetRefresh: undefined, conversationsUnknown: false });
     this.conversations.clear();
@@ -395,17 +394,23 @@ export class ConnectedChatController {
     }
   }
 
+  private beginDirectoryRead(): number {
+    this.opening = undefined;
+    return ++this.directoryEpoch;
+  }
+
   private applyDirectory(dir: Directory, source: 'startup' | 'refresh' | 'lookup'): void {
-    if (dir.groupsUnknown && source !== 'startup') {
-      this.update({ groupsUnknown: true });
-      return;
-    }
+    const partial = dir.groupsUnknown && source !== 'startup';
     const selected = new Set<string>();
     for (const session of dir.sessions) {
       this.documents.set(documentKey(session.peer, session.conversationId), session.documentId);
       this.tabDrafts.listed(session.peer, session.conversationId);
-      if (source !== 'lookup' && !selected.has(session.peer)) this.conversations.set(session.peer, session.conversationId);
+      if (!partial && source !== 'lookup' && !selected.has(session.peer)) this.conversations.set(session.peer, session.conversationId);
       selected.add(session.peer);
+    }
+    if (partial) {
+      this.update({ groupsUnknown: true });
+      return;
     }
     this.update({
       ...dir, ...(!dir.groupsUnknown ? { directoryNotice: undefined } : {}),
@@ -434,7 +439,7 @@ export class ConnectedChatController {
     if (known) return { status: 'found', documentId: known };
     if (!this.port.conversations) return { status: 'absent' };
     const epoch = this.startEpoch;
-    const listAt = this.directoryEpoch;
+    const listAt = this.beginDirectoryRead();
     const historyAt = this.historyEpoch;
     const current = () => epoch === this.startEpoch && historyAt === this.historyEpoch
       && (!this.port.identity || this.port.isCurrentSession?.() !== false);
@@ -578,7 +583,7 @@ export class ConnectedChatController {
 
   private async refreshList(): Promise<void> {
     const start = this.startEpoch;
-    const epoch = ++this.directoryEpoch;
+    const epoch = this.beginDirectoryRead();
     const fresh = () => start === this.startEpoch && epoch === this.directoryEpoch
       && (!this.port.identity || this.port.isCurrentSession?.() !== false);
     try {
@@ -847,16 +852,14 @@ export class ConnectedChatController {
       if (!conversationId) {
         if (!targetId.startsWith('user:') || !this.port.conversations || this.directoryRefused
           || !this.knownTarget(targetId) || this.snapshot.recoveryPending || entry.operation?.status === 'in-flight') return;
-        const listAt = this.directoryEpoch;
+        const listAt = this.beginDirectoryRead();
         const fresh = () => listAt === this.directoryEpoch && epoch === this.historyEpoch && this.snapshot.activeTargetId === targetId
           && this.snapshot.entries[targetId] === entry && this.knownTarget(targetId);
         const directory = await this.readDirectory(fresh);
-        if (!directory || !fresh() || directory.groupsUnknown) return;
+        if (!directory || !fresh()) return;
         const head = directory.sessions.find(row => row.peer === targetId);
-        if (head) {
-          this.applyDirectory(directory, 'refresh');
-          await this.loadHistory(targetId, head.conversationId);
-        }
+        this.applyDirectory(directory, head ? 'refresh' : 'lookup');
+        if (head) await this.loadHistory(targetId, head.conversationId);
         return;
       }
       const budget = entry.historyStatus === 'unread' ? this.attaching.get(documentKey(targetId, conversationId)) : undefined;

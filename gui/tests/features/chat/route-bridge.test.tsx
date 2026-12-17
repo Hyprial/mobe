@@ -312,6 +312,29 @@ describe('returning to conversations after creating a group elsewhere', () => {
     expect(chat.getSnapshot().groups).toEqual([other]);
   });
 
+  it.each([true, false])('keeps the newer document lookup with recordAvailable=%s when an old list arrives', async available => {
+    const { caps, list, page } = directory();
+    const value: GuiCapabilities = { ...caps, messageRead: {
+      ...caps.messageRead!, query: async () => [{ messageId: 'm', conversationId: SEND_ID, from: OWNER, to: WORKER, createdAtMs: 1 }],
+    } };
+    list.mockResolvedValueOnce({ ...page([head]), entries: [] });
+    const chat = renderHook(() => useSharedConnectedChat(value)).result.current!;
+    await act(() => chat.start());
+    let release!: (reply: PageResult) => void;
+    list.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const previous = chat.refreshDirectory(GROUP);
+    list.mockResolvedValueOnce(page([other], available));
+    act(() => chat.select(WORKER));
+    await waitFor(() => expect(chat.getSnapshot().entries[WORKER]?.historyStatus).toBe('ready'));
+    expect(chat.getSnapshot().entries[WORKER]?.documentId).toBe(DOCUMENT);
+    await act(async () => { release(page([])); await previous; });
+    expect(chat.getSnapshot()).toMatchObject({ groups: [available ? other : head], groupsUnknown: !available });
+    list.mockResolvedValueOnce(page([other]));
+    await act(() => chat.refreshDirectory(GROUP));
+    expect(list).toHaveBeenCalledTimes(4);
+    expect(chat.getSnapshot()).toMatchObject({ groups: [other], groupsUnknown: false });
+  });
+
   it('keeps the later refresh if the initial list arrives last', async () => {
     const { caps, list, page } = directory();
     let release!: (reply: PageResult) => void;
