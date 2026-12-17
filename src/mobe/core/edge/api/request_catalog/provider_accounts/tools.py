@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, current_uid, ipc_errors, mark_executable
 
 TOOLS = ("magpie", "codex", "claude", "pi", "agy")
 VERSION = "0.1.5692"
@@ -38,7 +38,7 @@ def release():
 
 
 def destination():
-    if release() is None or os.name != "posix" or os.geteuid() == 0:
+    if release() is None or current_uid() == 0:
         return None
     home = Path.home()
     folder = home / ".local" / "bin"
@@ -47,7 +47,7 @@ def destination():
     try:
         for path in (home, home / ".local", folder):
             info = path.lstat()
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != current_uid() or info.st_mode & 0o022:
                 return None
         target = folder / "magpie"
         if os.access(folder, os.W_OK) and not os.path.lexists(target):
@@ -184,7 +184,7 @@ class Install:
                 self.progress("publishing", received)
                 if target != destination() or resolve("magpie"):
                     raise ValueError
-                file.chmod(0o700)
+                mark_executable(file)
                 with self.lock:
                     if self.stopping:
                         raise InterruptedError
