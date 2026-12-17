@@ -59,6 +59,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-device-tools"></a>当前设备的第三方依赖按需检测和安装 | 2026-12-17 | Issue #912、[双人演示交接](../design/user-journey/dual-demo-522/README.md)（#1177）、[四个本机操作员方法与安装契约](../../contract/identity/device-tools.md) | 提交评审，合入后约束实现 | 登录与协作不依赖个人 AI。仅本机操作员可发起检测、批准安装、查询和取消。每个 daemon 同时一个任务，安装与服务、授权和模型绑定分开核对 | 逐项确认 Magpie 固定资产、适用条款和平台。回执失效后复检，禁止自动重发。未确认的资产仅提供手动指引 |
 | <a id="d-daemon"></a>daemon 作为唯一常驻后端，GUI 先确保 daemon | 2026-11-15 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | bootstrap、GUI launcher | 关闭界面不停止 daemon |
 | <a id="d-login"></a>init 不登录，登录统一由 daemon 托管 | 2026-11-18 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | init、login、auth.relogin | 检查历史 CLI 和 HTTP 登录说明 |
 | <a id="d-no-daemon"></a>login --no-daemon 和进程内登录 | 2026-11-18 | [变更记录 L358](../../CHANGELOG.md#L358) | 被 [init 不登录，登录统一由 daemon 托管](#d-login) 取代 | 登录选项 | 保留 Codex 和构建工具同名选项 |
