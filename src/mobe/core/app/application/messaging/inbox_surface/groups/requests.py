@@ -69,13 +69,18 @@ from .members import Candidate, caller_member_id, owner_candidate, owner_member_
 _ENTRY_NAMESPACE = uuid.UUID("6b1f3c58-2f0e-5d6a-9c41-3e8d7a0b5c21")
 
 
-def group_log(app: Any) -> GroupLog:
+def group_log(app: Any, *, local_only: bool = False) -> GroupLog:
     """The group log of this daemon's owner; ``DAEMON_UNAVAILABLE`` without a placement."""
 
     homes = getattr(app, "_conversation_placement", None)
     if homes is None:
         raise _unavailable()
     placement = OwnerHomeGroupPlacement(homes, conversation_authority(app))
+    exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
+    if not local_only and exchange is not None:
+        from .remote.exchange import SharedLog
+
+        return SharedLog(placement, exchange)
     return GroupLog(placement=placement)
 
 
@@ -300,7 +305,7 @@ def within_group(app: Any, params: dict[str, Any], *, method: str, trusted_origi
             raise _unavailable() from None
         return {"ok": True, "groupId": gid, "conversations": rows}
 
-    if caller != owner_member_id(app):
+    if caller != owner_member_id(app) or caller != state.created_by:
         raise _not_authorized()
     title = params["title"].strip()
     if not title:
@@ -339,6 +344,10 @@ def get_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -
 def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
     """``conversations.members.add``: the owner adds an agent; a current member is a no-op."""
 
+    if str(params.get("member", "")).startswith("application:"):
+        from .remote import authority
+
+        return authority.execute(app, params, trusted_origin)
     caller = caller_member_id(app, "conversations.members.add", params, trusted_origin)
     group_id = str(params["conversationId"])
     log = group_log(app)
@@ -347,20 +356,41 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
         raise _invalid("manage membership on the root groupId")
     entries = read.entries
     entry_id = _entry_id(group_id, "add", str(caller), str(params["idempotencyKey"]))
-    if any(entry.entry_id == entry_id for entry in entries):
-        return _members_json(group_id, state, entry_id, read.overlays)
     member = None if caller is None else state.member(caller)
     if member is None:
         raise _not_member(group_id)
     if not member.manager:
         raise _not_authorized()
-    candidate = resolve_member(app, str(params["member"]))
-    if state.member(candidate.member_id) is not None:
+    reference = str(params["member"])
+    seat = scope = None
+    if reference.startswith("org/"):
+        from .remote import seats
+
+        candidate, route = seats.resolve(app, reference)
+        scope, seat = seats.scope(route), seats.binding(route)
+        if any(entry.system and entry.system.scope not in (None, scope) for entry in entries):
+            raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "group belongs to a different organization")
+    else:
+        candidate = resolve_member(app, reference)
+    replay = next((entry for entry in entries if entry.entry_id == entry_id), None)
+    if replay is not None:
+        event = replay.system
+        if not event or not event.member or event.member_id != candidate.member_id or (
+            event.seat != seat or event.member.address != candidate.address
+        ):
+            raise _invalid("idempotencyKey already names a different member")
+        return _members_json(group_id, state, entry_id, read.overlays)
+    current = state.member(candidate.member_id)
+    if current is not None:
+        join = dict(state.join_ids)[candidate.member_id]
+        record = next(row.system for row in entries if row.entry_id == join)
+        if not record or record.seat != seat or current.address != candidate.address:
+            raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "member identity has changed")
         return _members_json(group_id, state, None, read.overlays)
     at = _stamp(entries)
     added = _system(_writer(app), group_id, entry_id, member.member_id, at,
                     SystemEvent(EVENT_MEMBER_ADDED, candidate.member_id,
-                                _member(candidate, at=at, added_by=member.member_id)))
+                                _member(candidate, at=at, added_by=member.member_id), scope=scope, seat=seat))
     after = _write_read(log, group_id, [added])
     return _members_json(group_id, after.state, entry_id, after.overlays)
 

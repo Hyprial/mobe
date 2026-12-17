@@ -9,6 +9,14 @@ Use `harness_whoami` to verify the session identity and `harness_targets` to fin
 
 For a local user, use the `user:u.<sub>` address that the target directory returns. Do not build a `user:` address from a display name. A `local-inbox` row means the daemon can enqueue a message for that user; it does not show IM delivery or a human read.
 
+## Process a preapproved group application
+
+Only the designated receptionist can execute an explicitly preapproved request.
+After fetching its body, verify the current message ID and requested root.
+Call `harness_admit_member` once with that `messageId` and `conversationId`
+before settling the message. Report the actual result. If the tool is missing
+or refuses the action, do not use shell commands, request elevation or retry.
+
 ## Handle the inbox
 
 1. Process a batch already delivered to the turn. If the carrier only wakes the session, call `harness_read` without `conversationId` to request the `message.pending.batch` batch (`inbox-batch-v1`). An interactive session that pulls its inbox should read between long steps and keep long commands in the background so it can handle wakes.

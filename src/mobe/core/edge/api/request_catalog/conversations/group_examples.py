@@ -231,6 +231,32 @@ def _associated(method: str, params: dict[str, Any], result: dict[str, Any]) -> 
 
 
 GROUP_EXAMPLES = (
+    MethodExampleSet(
+        method="conversations.admission",
+        cases=(
+            MethodExample(
+                name="pending", kind="success", description="a verified application awaits manager review",
+                params={"from": OPERATOR, "conversationId": GROUP_ID, "action": "list"},
+                result={"ok": True, "items": [{"request": "a" * 32, "applicant": "user:guest",
+                    "title": "release", "recipient": "agent:alice:node:worker", "state": "pending", "expiresAt": 0}]},
+            ),
+            MethodExample(
+                name="empty", kind="empty", description="no applications", reason="no member has applied",
+                params={"from": OPERATOR, "conversationId": _UNKNOWN_GROUP, "action": "list"},
+                result={"ok": True, "items": []},
+            ),
+            MethodExample(
+                name="missing-action", kind="invalid-params", description="missing action",
+                params={"from": OPERATOR, "conversationId": GROUP_ID},
+                error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "action is required"),
+            ),
+            MethodExample(
+                name="wrong-manager", kind="domain-error", description="not the manager",
+                params={"from": OPERATOR, "conversationId": GROUP_ID, "action": "approve", "request": "b" * 32},
+                error=MethodExampleError(ipc_errors.CALLER_NOT_AUTHORIZED, "only the manager can review"),
+            ),
+        ),
+    ),
     _associated("conversations.group.create", _GROUP_CREATE, _CHILD),
     _associated("conversations.group.list", {"groupId": GROUP_ID}, {
         "ok": True, "groupId": GROUP_ID,

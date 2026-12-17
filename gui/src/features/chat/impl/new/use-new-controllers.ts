@@ -32,7 +32,7 @@ import {
   isCanonicalAgentUri,
   type ConnectedChatPort,
 } from '../../../chat-channels';
-import { useOrgDomain } from '../../../org';
+import { resolveViewedOrgId, useOrgDomain } from '../../../org';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
 import type { ConversationPorts } from '../ports';
@@ -149,6 +149,7 @@ function useDeliverableTargets(capabilities: GuiCapabilities, reportUnavailable:
 }
 
 export interface ChatNewControllerInput {
+  readonly currentOrgId?: string | null;
   readonly capabilities: GuiCapabilities;
   readonly navigate: (route: GuiRoute) => void;
   readonly backToChat?: () => void;
@@ -162,6 +163,7 @@ export interface ChatNewController {
 
 /** Controller for the `chat-new` target-picker page. */
 export function useChatNewController({
+  currentOrgId,
   capabilities,
   navigate,
   backToChat,
@@ -185,7 +187,17 @@ export function useChatNewController({
     [capabilities.chatSend, feed.source, avatars],
   );
 
+  const { snapshot } = useOrgDomain();
+  const org = resolveViewedOrgId(currentOrgId ?? null, snapshot);
+  const send = capabilities.groupAdmin?.admission;
   const actions: ChatNewActions = {
+    applicationFor: id => {
+      if (!org || !send) return;
+      const target = targets.find(row => row.id === id && row.kind === 'agent');
+      const agent = snapshot.orgAgentDirectory?.[org]?.find(row => row.id === target?.agentId && row.chatTargetId === id);
+      if (!agent || agent.mine) return;
+      return { send, org, owner: agent.ownerLabel, machine: agent.machineLabel };
+    },
     onPickTarget: (targetId) => navigate({ page: 'chat', targetUri: targetId }),
     onRetry: feed.retry,
     onBack: backToChat,
@@ -366,7 +378,7 @@ export function useGroupNewController({
 }
 
 export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavailable: Reporter,
-  people: ConversationPorts['people'], enabled = true) {
+  people: ConversationPorts['people'], enabled = true, groupOrg?: string | null) {
   const feed = useDeliverableTargets(capabilities, reportUnavailable);
   const agentDirectory = useAgentDirectory(enabled ? capabilities.agents : undefined);
   const roster = useConversationPeople(enabled ? people : undefined);
@@ -399,6 +411,8 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
 
   const candidateSeeds = useMemo<readonly GroupCandidateSeed[]>(() => {
     const targets = feed.source?.targets ?? [];
+    const directory = groupOrg ? org.snapshot.orgAgentDirectory?.[groupOrg] ?? [] : [];
+    const scoped = (uri: string) => groupOrg ? { reference: `org/${encodeURIComponent(groupOrg)}/${uri}` } : {};
     const seeds: GroupCandidateSeed[] = [];
     const seen = new Set<string>();
     const agentById = new Map(agentDirectory.rows.flatMap((row) => (row.agentId ? [[row.agentId, row] as const] : [])));
@@ -411,7 +425,7 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
 
     if (hasAgentsList) {
       if (agentDirectory.status === 'ready') {
-        for (const candidate of buildGroupMemberCandidates(targets, agentDirectory.rows)) {
+        for (const candidate of buildGroupMemberCandidates(targets, agentDirectory.rows, [], directory)) {
           if (seen.has(candidate.memberId)) continue;
           seen.add(candidate.memberId);
           const row = agentById.get(candidate.memberId) ?? agentByUri.get(candidate.uri);
@@ -419,7 +433,8 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
           const parsed = parseAgentUriAttribution(candidate.uri);
           const ownerLabel = resolveOwnerLabel(row?.owner || orgMeta?.ownerLabel || parsed.owner);
           const deviceLabel = (row?.host || orgMeta?.machineLabel || parsed.device)?.trim() || null;
-          seeds.push({ id: candidate.memberId, name: candidate.displayName, kind: 'agent', ownerLabel, deviceLabel });
+          seeds.push({ id: candidate.memberId, name: candidate.displayName, kind: 'agent', ownerLabel, deviceLabel,
+            ...(candidate.remote ? scoped(candidate.uri) : {}) });
         }
       }
     } else {
@@ -435,6 +450,15 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
         seeds.push({ id: memberId, name: target.displayName || memberId, kind: 'agent', ownerLabel, deviceLabel });
       }
     }
+    if (groupOrg) {
+      for (const person of org.snapshot.details[groupOrg]?.people ?? []) {
+        const id = `user:${person.account.replace(/^user:/, '')}`;
+        if (person.isMe || !person.account || id === self || seen.has(id)) continue;
+        seen.add(id);
+        seeds.push({ id, kind: 'user', name: person.displayName, ownerLabel: person.account, ...scoped(id) });
+      }
+      return seeds;
+    }
     for (const person of roster.rows) {
       if (!person.owner) continue;
       const id = `user:${person.owner}`;
@@ -443,7 +467,7 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
       seeds.push({ id, name: personName(person) ?? id, kind: 'user', ownerLabel: person.owner });
     }
     return seeds;
-  }, [feed.source?.targets, hasAgentsList, agentDirectory.status, agentDirectory.rows, roster.rows, self, ownerDisplayNames, orgAgentsById]);
+  }, [feed.source?.targets, hasAgentsList, agentDirectory.status, agentDirectory.rows, roster.rows, self, ownerDisplayNames, orgAgentsById, groupOrg, org.snapshot]);
 
   const candidateStatus = useMemo<'loading' | 'ready' | 'error'>(() => {
     const targetStatus = feed.source?.status ?? 'ready';

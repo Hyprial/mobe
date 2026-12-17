@@ -197,7 +197,8 @@ class GroupLog:
             if entry.entry_id not in present:
                 fresh.setdefault(entry.entry_id, entry.to_line().rstrip())
         if fresh:
-            if feed_block_id is None and not existing.group_id:
+            scoped = any(row.sender_join or (row.system and row.system.seat) for row in entries)
+            if feed_block_id is None and not existing.group_id and not scoped:
                 stored = append_blocks(fs, space, group_id, fresh)
             else:
                 def commit(values: dict[str, str]) -> None:
@@ -207,6 +208,19 @@ class GroupLog:
                     for entry in entries:
                         if entry.entry_id not in fresh or entry.entry_id in values:
                             continue
+                        if entry.sender_join:
+                            joins = dict(live.state.join_ids)
+                            if joins.get(entry.sender) != entry.sender_join or (
+                                tuple(joins.get(mid) for mid in entry.mentions) != entry.mention_joins
+                            ):
+                                raise self.MembershipChanged
+                        if entry.system and entry.system.seat:
+                            manager = live.state.member(entry.sender)
+                            if not manager or not manager.manager or any(
+                                row.system and row.system.scope not in (None, entry.system.scope)
+                                for row in live.entries
+                            ):
+                                raise RecordUnavailable("group-admission-changed")
                         if live.group_id:
                             if live.state.member(entry.sender) is None:
                                 raise self.MembershipChanged

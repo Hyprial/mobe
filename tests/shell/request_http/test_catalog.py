@@ -201,6 +201,7 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "conversations.list",
         "conversations.create",
         "conversations.get",
+        "conversations.admission",
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",
