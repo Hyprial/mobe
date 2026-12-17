@@ -8,7 +8,7 @@
 #   checks already fail on dev.
 # - Growth is compared raw (no symbol_mappings): before against after. It is
 #   released by either
-#   1. a trusted architecture-review success: the latest "actor-turn-waits"
+#   1. a trusted architecture-review success: the latest "no-new-blocking-waits"
 #      status on the merged PR's head, created by github-actions[bot], whose
 #      target_url is a run of .github/workflows/architecture-review.yml on
 #      dev. The review already compared with mappings, so a verified move
@@ -41,7 +41,7 @@ if __name__ == "__main__":
 
 from scripts.ci import actor_turn_waits as rules  # noqa: E402
 
-CONTEXT = "actor-turn-waits"
+CONTEXT = "no-new-blocking-waits"
 REVIEW_WORKFLOW = ".github/workflows/architecture-review.yml"
 REVIEW_BOT = "github-actions[bot]"
 RUN_URL = re.compile(r"/actions/runs/(\d+)$")

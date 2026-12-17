@@ -59,7 +59,7 @@ def test_contributing_rules_is_the_workflow_and_check_required_by_dev():
     ]
     assert checks == [
         {"context": "gate"},
-        {"context": "actor-turn-waits", "integration_id": 15368},
+        {"context": "no-new-blocking-waits", "integration_id": 15368},
         {"context": "contributing-rules"},
     ]
 

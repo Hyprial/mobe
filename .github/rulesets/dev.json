@@ -44,7 +44,7 @@
             "context": "gate"
           },
           {
-            "context": "actor-turn-waits",
+            "context": "no-new-blocking-waits",
             "integration_id": 15368
           },
           {

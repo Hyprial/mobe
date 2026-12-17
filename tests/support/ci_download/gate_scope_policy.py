@@ -11,7 +11,7 @@ The evaluate job of architecture-review.yml may hold statuses: write to
 publish a commit status (owner approval for #222), and actions: read to
 verify generated output checks for the exact PR head and base.
 The actor-turn-audit job of gate.yml may read statuses and actions to check,
-on a dev push, that the merged PR head carries the actor-turn-waits status
+on a dev push, that the merged PR head carries the no-new-blocking-waits status
 published by an architecture-review.yml run (KP-213 CI hard gate, owner
 2026-12-07; ruling via the org-cell coordinator).  Only that job, only read.
 
@@ -91,7 +91,7 @@ only for main and release/*, so the node pull request is selected like any
 pull request into dev, and every push event runs the complete suite.
 
 Both workflows run on dev and main. The dev ruleset additionally requires
-contributing-rules and the actor-turn-waits status. See the rollout in
+contributing-rules and the no-new-blocking-waits status. See the rollout in
 docs/guides/github-branch-rules.md.
 
 Residual risk, accepted by t1rd (2026-12-08): a stacked pull request opened

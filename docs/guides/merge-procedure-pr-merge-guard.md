@@ -62,7 +62,7 @@ python scripts/ci/pr_merge_guard.py --pr 2160 --repo . --remote origin --base de
 ```
 1. 合前跑一次（无 --expect-in-base）: pr_head == branch_head?
 2. 记下这一行的 sha 作为"我要合的那个提交"
-3. 若看到 actor-turn-waits 账本的 override 行或「需 owner 确认」：停下转 owner，见 AGENTS.md「提交与 PR」
+3. 若等待账本新增 override 行，或 `no-new-blocking-waits` 显示「需 owner 确认」：停下转 owner，见 AGENTS.md「提交与 PR」
 4. 合并
 5. 合后跑一次带 --expect-in-base <sha>；rc=0 才算"真的进了主干"
 6. 若 rc=1: 不要重推覆盖，先看是"合并早于最后一次推送"还是"合到了别的头"

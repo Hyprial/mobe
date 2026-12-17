@@ -38,10 +38,10 @@
 #      paths with the merge and base SHAs, and "rebase onto current dev and
 #      rerun the gate". The commit status description (140 characters at most)
 #      carries only that reason; the paths stay in the report.
-# - A failure becomes the non-waivable review status "actor-turn-waits": the
+# - A failure becomes the non-waivable review status "no-new-blocking-waits": the
 #   author's /architecture-review accept cannot release it; only an owner
 #   forced merge can (section 4.4). The same verdict is published as its own
-#   commit status "actor-turn-waits" so it outlives edited PR text.
+#   commit status "no-new-blocking-waits" so it outlives edited PR text.
 # - An override row may arrive in the PR's own diff (t1rd 2026-12-07). Any
 #   override row that is new against the base is put first in the review
 #   report and in the status description as OWNER_CONFIRM. All gh operations
@@ -64,7 +64,7 @@ from pathlib import Path
 from scripts.ci import actor_turn_waits as ledger_rules
 from scripts.ci import actor_turn_waits_ast as scanner
 
-CONTEXT = "actor-turn-waits"
+CONTEXT = "no-new-blocking-waits"
 AST_STEP = "Actor turn waits"
 GUARD_STEP = "Actor turn guard"
 STATIC_JOB = "static"
