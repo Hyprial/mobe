@@ -15,7 +15,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from mobe.kernel import DaemonRequestError, current_uid, ipc_errors, mark_executable
+from mobe.core.runtime.ports import ModelProviderError
+from mobe.kernel import current_uid, mark_executable
 
 TOOLS = ("magpie", "codex", "claude", "pi", "agy")
 VERSION = "0.1.5692"
@@ -125,7 +126,8 @@ def download(asset):
 
 
 class Install:
-    def __init__(self):
+    def __init__(self, shutdown: threading.Event):
+        self.shutdown = shutdown
         self.lock = threading.Lock()
         self.token = uuid4().hex
         self.phase = "starting"
@@ -146,7 +148,7 @@ class Install:
 
     def progress(self, phase, received):
         with self.lock:
-            if self.stopping:
+            if self.stopping or self.shutdown.is_set():
                 raise InterruptedError
             self.phase = phase
             self.received = received
@@ -186,35 +188,55 @@ class Install:
                     raise ValueError
                 mark_executable(file)
                 with self.lock:
-                    if self.stopping:
+                    if self.stopping or self.shutdown.is_set():
                         raise InterruptedError
                     os.link(file, target)
                     self.phase = "installed"
         except Exception:
             with self.lock:
                 if self.phase != "installed":
-                    self.phase = "canceled" if self.stopping else "failed"
-                    self.reason = "" if self.stopping else reason
+                    canceled = self.stopping or self.shutdown.is_set()
+                    self.phase = "canceled" if canceled else "failed"
+                    self.reason = "" if canceled else reason
 
 
-_lock = threading.Lock()
-_current = None
+class DeviceToolManager:
+    """Own the active download and its latest receipt for one daemon instance."""
 
+    def __init__(self, shutdown: threading.Event):
+        self._shutdown = shutdown
+        self._lock = threading.Lock()
+        self._current: Install | None = None
 
-def handle(action, params):
-    global _current
-    if action == "tools.inspect":
-        return inspect(params["tool"])
-    with _lock:
-        if action == "tools.install":
-            if params.get("approve") is not True or params.get("tool") != "magpie":
-                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Explicit approval required.")
-            if _current is None or _current.snapshot()["phase"] in TERMINAL:
-                job = Install()
-                threading.Thread(target=job.run, daemon=True, name="magpie-download").start()
-                _current = job
-        elif _current is None or _current.token != params["operationId"]:
-            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Installation receipt unavailable.")
-        elif action == "tools.cancel":
-            _current.cancel()
-        return _current.snapshot()
+    def inspect(self, tool: str):
+        return inspect(tool)
+
+    def install(self, *, tool: str, approve: bool):
+        if approve is not True or tool != "magpie":
+            raise ModelProviderError("tool_approval_required")
+        with self._lock:
+            if self._shutdown.is_set():
+                raise ModelProviderError("tool_download_unavailable")
+            if self._current is None or self._current.snapshot()["phase"] in TERMINAL:
+                job = Install(self._shutdown)
+                try:
+                    threading.Thread(target=job.run, daemon=True, name="magpie-download").start()
+                except RuntimeError as error:
+                    raise ModelProviderError("tool_download_unavailable") from error
+                self._current = job
+            return self._current.snapshot()
+
+    def _receipt(self, token: str) -> Install:
+        if self._current is None or self._current.token != token:
+            raise ModelProviderError("tool_receipt_unavailable")
+        return self._current
+
+    def operation(self, token: str):
+        with self._lock:
+            return self._receipt(token).snapshot()
+
+    def cancel(self, token: str):
+        with self._lock:
+            job = self._receipt(token)
+            job.cancel()
+            return job.snapshot()

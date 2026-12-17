@@ -1,11 +1,15 @@
 from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.api.request_catalog.provider_accounts import tools
+from mobe.core.app.composition import build_device_tools
+from mobe.core.edge.adapters.provider.magpie import device_tools as tools
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 
@@ -38,7 +42,8 @@ def test_operator_only_and_fixed_arguments(monkeypatch):
     with pytest.raises(DaemonRequestError):
         METHOD_REGISTRY.invoke(SimpleNamespace(), "user.provider.tools.install",
                                {"tool": "magpie", "approve": False}, trusted_message_origin="ipc")
-    assert METHOD_REGISTRY.invoke(SimpleNamespace(), name, {"tool": "pi"},
+    app = SimpleNamespace(device_tools=build_device_tools(Event()))
+    assert METHOD_REGISTRY.invoke(app, name, {"tool": "pi"},
                                   trusted_message_origin="ipc")["state"] == "missing"
 
 
@@ -67,12 +72,12 @@ def install(tmp_path, monkeypatch):
 
 
 def test_atomic_verified_install_and_no_overwrite(install):
-    job = tools.Install()
+    job = tools.Install(Event())
     job.run()
     assert job.snapshot()["phase"] == "installed" and install.read_bytes() == b"test"
     assert job.snapshot()["received"] == 4
     install.write_bytes(b"existing")
-    retry = tools.Install()
+    retry = tools.Install(Event())
     retry.run()
     assert retry.snapshot()["phase"] == "failed" and install.read_bytes() == b"existing"
 
@@ -80,13 +85,13 @@ def test_atomic_verified_install_and_no_overwrite(install):
 @pytest.mark.parametrize("data", [b"bad!", b"x", b"overflow"])
 def test_bad_digest_or_size_never_published(install, monkeypatch, data):
     monkeypatch.setattr(tools, "download", lambda _: BytesIO(data))
-    job = tools.Install()
+    job = tools.Install(Event())
     job.run()
     assert job.snapshot()["phase"] == "failed" and not list(install.parent.iterdir())
 
 
 def test_cancel_cleans_staging_and_allows_retry(install, monkeypatch):
-    job = tools.Install()
+    job = tools.Install(Event())
 
     def stream(_):
         job.cancel()
@@ -96,7 +101,7 @@ def test_cancel_cleans_staging_and_allows_retry(install, monkeypatch):
     job.run()
     assert job.snapshot()["phase"] == "canceled" and not list(install.parent.iterdir())
     monkeypatch.setattr(tools, "download", lambda _: BytesIO(b"test"))
-    retry = tools.Install()
+    retry = tools.Install(Event())
     retry.run()
     assert retry.snapshot()["phase"] == "installed"
 
@@ -105,3 +110,20 @@ def test_redirect_rejects_untrusted_destination():
     for url in ("http://release-assets.githubusercontent.com/file", "https://example.invalid/x"):
         with pytest.raises(ValueError):
             tools.ReleaseRedirect().redirect_request(None, None, 302, "", {}, url)
+
+
+def test_adapter_refuses_to_start_without_explicit_magpie_approval(monkeypatch):
+    manager = build_device_tools(Event())
+    monkeypatch.setattr(tools, "download", lambda _: pytest.fail("unexpected download"))
+    for tool, approve in (("magpie", False), ("magpie", 1), ("pi", True)):
+        with pytest.raises(ModelProviderError, match="tool_approval_required"):
+            manager.install(tool=tool, approve=approve)
+
+
+def test_release_pins_exactly_match_the_device_contract():
+    contract = Path(__file__).resolve().parents[5] / "contract/identity/device-tools.md"
+    rows = contract.read_text(encoding="utf-8").splitlines()
+    assert [line for line in rows if line.startswith("| magpie-cli-")] == [
+        f"| magpie-cli-{asset} | {size} | `{digest}` |"
+        for asset, (size, digest) in tools.RELEASES.items()
+    ]

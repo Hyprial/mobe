@@ -27,8 +27,9 @@ def _pair(boot, patch):
     guest = SimpleNamespace(owner="guest", node_id="node-b", _tailnet_service=box,
                             agents=SimpleNamespace(get=lambda key: None))
     other = replace(route, local=route.peer, peer=route.local)
-    def lookup(app):
-        return routes if app is boot.app else [other]
+    def lookup(app, *, required_org=None):
+        return [item for item in (routes if app is boot.app else [other])
+                if required_org is None or item.org == required_org]
 
     patch.setattr(seats, "routes_for", lookup)
     patch.setattr(peer, "routes_for", lookup)
