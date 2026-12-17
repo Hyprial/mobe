@@ -22,6 +22,7 @@ import {
 import type { GroupAdminApi, GroupDetail, GroupMember, MessageReadApi } from '../../../src/features/chat-channels';
 import { OrgDomainProvider, UNWIRED_SNAPSHOT, createUnwiredGateway, type OrgDomainSource } from '../../../src/features/org';
 import type { GuiRoute, ObjectPanelSubject } from '../../../src/state/routes';
+import { newOrgDetail } from '../../support/org-fixture-data';
 import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
 
 const ALICE = 'user:alice';
@@ -456,8 +457,10 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
       makeMember(ALICE, 'user', 'Alice', { manager: true, addedBy: ALICE }),
       makeMember(RESEARCH_ID, 'agent', 'Research', { addedBy: ALICE, address: RESEARCH_URI }),
     ];
+    const orgId = 'org-acme';
+    const scopedZhou = `org/${orgId}/${ZHOU}`;
     const addMember = vi.fn<GroupAdminApi['addMember']>(async ({ conversationId, member: targetId }) => {
-      if (targetId === ZHOU) {
+      if (targetId === scopedZhou) {
         throw new DomainError('UNSUPPORTED_TARGET', 'cross owner', null, { ...DIAGNOSTICS, method: 'conversations.members.add' });
       }
       members = [...members, makeMember(targetId, 'agent', '周末小帮手', { addedBy: ALICE, address: ASSISTANT_URI })];
@@ -472,7 +475,39 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
         removeMember: async () => ({ conversationId: GROUP_ID, members, entryId: null }),
       },
     };
-    renderWithNotifications(<GroupPanelHarness capabilities={caps} ports={{ people: STATIC_PEOPLE }} />);
+    const base = makeOrgSource([{ id: orgId, name: 'Acme' }]);
+    const load = vi.fn();
+    const source: OrgDomainSource = {
+      initial: { ...base.initial, currentOrgId: orgId },
+      createGateway: store => ({
+        ...createUnwiredGateway(),
+        async loadOrgDetail(id) {
+          load(id);
+          const detail = newOrgDetail();
+          const common = { source: 'orgfs' as const, sync: 'synced' as const, machineIds: [], agentIds: [] };
+          store.update(previous => ({
+            ...previous,
+            details: {
+              [id]: {
+                ...detail,
+                people: [
+                  { ...common, id: ALICE, account: 'alice', displayName: 'Alice', isMe: true,
+                    role: 'owner', chatTargetId: 'user:u.ou_aaaaaaaaaaaaaaaa' },
+                  { ...common, id: ZHOU, account: 'zhou', displayName: '小周', isMe: false,
+                    role: 'member', chatTargetId: 'user:u.ou_bbbbbbbbbbbbbbbb' },
+                ],
+              },
+            },
+          }));
+          return { kind: 'ok', value: undefined };
+        },
+      }),
+    };
+    renderWithNotifications(
+      <OrgDomainProvider source={source}>
+        <GroupPanelHarness capabilities={caps} ports={{ people: STATIC_PEOPLE }} />
+      </OrgDomainProvider>,
+    );
 
     expect(await screen.findByText('2 位成员')).toBeInTheDocument();
     const memberList = screen.getByRole('list', { name: '群聊成员' });
@@ -486,6 +521,7 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     expect(search.closest('.ui-field')).not.toBeNull();
     const selectedRegion = screen.getByLabelText('已选成员');
     fireEvent.change(search, { target: { value: '小周' } });
+    await waitFor(() => expect(screen.getByRole('switch', { name: '小周' })).toBeEnabled());
     fireEvent.click(screen.getByRole('switch', { name: '小周' }));
     fireEvent.change(search, { target: { value: '周末小帮手' } });
     fireEvent.click(screen.getByRole('switch', { name: '周末小帮手' }));
@@ -498,7 +534,8 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     expect(screen.getByRole('list', { name: '群聊成员' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
-    await screen.findByRole('switch', { name: '小周' });
+    await waitFor(() => expect(screen.getByRole('switch', { name: '小周' })).toBeEnabled());
+    expect(load.mock.calls).toEqual([[orgId], [orgId]]);
     expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('switch', { name: '小周' }));
@@ -512,6 +549,7 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
     expect(await screen.findByText('3 位成员')).toBeInTheDocument();
     expect(addMember).toHaveBeenLastCalledWith(expect.objectContaining({ member: ASSISTANT_ID }));
+    expect(addMember.mock.calls.map(([params]) => params.member)).toEqual([scopedZhou, ASSISTANT_ID]);
   });
 
   it('keeps applications private even when an ordinary member has the admission port', async () => {
