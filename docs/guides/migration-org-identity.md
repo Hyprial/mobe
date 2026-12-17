@@ -1,12 +1,22 @@
 # Organization identity and rename migration
 
-Each organization has a permanent directory space UUID. Owners can change the display name without moving files or changing membership. Existing homes require a rebuild.
+Each organization has a permanent directory space UUID. Owners can change the display name without moving files or changing membership. Migrating an existing home requires a rebuild. Check the [authority warning](#rebuild-an-existing-home) before you begin.
 
 During the first personal organization creation, the daemon uses the saved display username and appends “的个人组织”. When the username is unavailable or contains only an internal identifier, it uses “我的个人组织”. Signing in again preserves a custom name.
 
 ## Rebuild an existing home
 
-Back up anything you need outside the home before rebuilding it. Create a new home, initialize and sign in, then create or join organizations again. Invitations, memberships, parent links, grants, and the current selection created by the new version all use the stable organization ID. Do not copy old organization directory names into new configuration as if they were identities.
+> [!WARNING]
+> **Do not rebuild a home that serves as an authority for any organization.**
+> Before stopping the daemon or moving the original home, run `mobe org list --json` against that home.
+> Check every entry in `orgs`. If any `authorityDevice` is `true`, keep the original home intact and its daemon online.
+> If the command fails, an expected organization is missing, or the field is missing or `null`, stop the migration until you can verify the home's role.
+>
+> Without the authority, new devices cannot join and other devices lose access when their leases expire (at most 300 seconds).
+> Signing in again leaves the default organization reserved and does not transfer authority.
+> See [KP-461](../reference/known-problems.md#kp-461-默认组织失去-authority-设备后无法接纳新设备预留仍阻挡新建).
+
+Proceed only after confirming that `authorityDevice` is `false` for every expected organization. Back up anything you need outside the home before rebuilding it. Create a new home, initialize and sign in, then create or join organizations again. Invitations, memberships, parent links, grants, and the current selection created by the new version all use the stable organization ID. Do not copy old organization directory names into new configuration as if they were identities.
 
 Create a root organization with a display name.
 
