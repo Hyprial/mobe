@@ -13,10 +13,11 @@ class RequestPortError(Exception):
     RuntimeError) compatibility for existing presentation exceptions.
     """
 
-    def __init__(self, code: str, message: str, data: object | None = None) -> None:
+    def __init__(self, code: str, message: str, data: object | None = None, *, response_missing: bool = False) -> None:
         super().__init__(message)
         self.code = code
         self.data = data
+        self.response_missing = response_missing
 
 
 class PortAdmission(StrEnum):
