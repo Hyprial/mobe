@@ -24,7 +24,7 @@
 }
 
 .first-use-page[data-page="chat"] > .ui-page-header,
-.first-use-welcome__cue {
+.first-use-welcome__step .first-use-welcome__cue {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -201,9 +201,10 @@
   overflow-wrap: anywhere;
 }
 
-.first-use-welcome__cue {
-  color: var(--ui-ink-3);
-  font-size: var(--ui-text-sm);
+.first-use-welcome__hero .first-use-welcome__cue {
+  margin: calc(-1 * var(--ui-space-3)) 0 var(--ui-space-4);
+  color: var(--ui-welcome-copy);
+  font-size: var(--ui-text-xs);
 }
 
 .first-use-section {
