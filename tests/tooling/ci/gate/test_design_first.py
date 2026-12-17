@@ -143,8 +143,8 @@ def test_design_must_add_or_update_a_document(gate, responses, file):
 
 
 def test_new_step_uses_checked_live_metadata_and_read_only_token():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/pr-hygiene.yml").read_text())
-    job = workflow["jobs"]["pr-hygiene"]
+    workflow = yaml.safe_load((ROOT / ".github/workflows/contributing-rules.yml").read_text())
+    job = workflow["jobs"]["contributing-rules"]
     steps = job["steps"]
     (design,) = [step for step in steps if "check_design_first.py" in step.get("run", "")]
     architecture = next(step for step in steps if "architecture-section" in step.get("run", ""))

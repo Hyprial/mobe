@@ -48,13 +48,13 @@ context is matched as a whole word wherever a string of the file carries it:
 writes R2 and the GitHub Release is still wheel-release's publish job and
 its gates.
 
-pr-hygiene.yml is held to the same whole-word match (KP-256 step 2
+contributing-rules.yml is held to the same whole-word match (KP-256 step 2
 review): it must reference no secret in any spelling, because the check
 runs with the run token only. An earlier check looked for the substring
 `secrets.` and let the bracket, format and toJSON spellings through.
 
 Decision (owner 2026-12-09, one integration branch per line): gate.yml and
-pr-hygiene.yml run for a pull request only when its base is dev or main
+contributing-rules.yml run for a pull request only when its base is dev or main
 (PR_BASE_BRANCHES). A pull request into any other base (intg/*, a stacked
 feature branch) starts no public CI. Inside a line, layers merge on the line
 owner's local focused tests and static gates, and the node pull request from
@@ -90,9 +90,9 @@ selection is unchanged: by target, pytest_impact.py forces the complete set
 only for main and release/*, so the node pull request is selected like any
 pull request into dev, and every push event runs the complete suite.
 
-The required checks are not affected. The rulesets of dev and main
-(.github/rulesets/dev.json and main.json) require only `gate`, so a pull
-request into dev or main still gets every required check.
+Both workflows run on dev and main. The dev ruleset additionally requires
+contributing-rules and the actor-turn-waits status. See the rollout in
+docs/guides/github-branch-rules.md.
 
 Residual risk, accepted by t1rd (2026-12-08): a stacked pull request opened
 straight into a feature branch, outside the intg/<line> flow, no longer
@@ -109,7 +109,7 @@ change.
 (`!intg/**`) and a wildcard (`*`) are rejected like any other wrong set: a
 negation admits every base but the one named, which is the rule of
 f581fac754 under another spelling, and a wildcard is no filter at all.
-pr-hygiene.yml must name the same bases as gate.yml, as before, so that the
+contributing-rules.yml must name the same bases as gate.yml, as before, so that the
 Submitted-by check and the gate are reported for the same pull requests.
 """
 
@@ -122,7 +122,7 @@ from typing import Any
 from tests.support.ci_download.github_gate_policy import (
     Finding,
     GATE_FILE,
-    PR_HYGIENE_FILE,
+    CONTRIBUTING_RULES_FILE,
     REQUIRED_CHECK_OWNERS,
     STRICT_FILES,
     as_list,
@@ -135,9 +135,9 @@ from tests.support.ci_download.github_gate_policy import (
 )
 
 GATE_PR_TYPES = frozenset({"opened", "synchronize", "reopened"})
-PR_HYGIENE_PR_TYPES = GATE_PR_TYPES | {"edited"}
+CONTRIBUTING_RULES_PR_TYPES = GATE_PR_TYPES | {"edited"}
 HYGIENE_IF = "github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null"
-HYGIENE_NAME = "${{ (" + HYGIENE_IF + ") && 'pr-hygiene' || 'ignored PR edit' }}"
+HYGIENE_NAME = "${{ (" + HYGIENE_IF + ") && 'contributing-rules' || 'ignored PR edit' }}"
 BACKSTOP_BRANCHES = frozenset({"dev", "main"})
 PR_BASE_BRANCHES = frozenset({"dev", "main"})
 TRIGGER_FILTERS = ("paths", "paths-ignore", "branches-ignore")
@@ -145,7 +145,7 @@ NIGHTLY_TRIGGER_FILTERS = ("paths", "paths-ignore", "branches", "branches-ignore
 GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"
 REQUIRED_CONCURRENCY_GROUPS = {
     GATE_FILE: "gate-${{ github.event.pull_request.number || github.ref }}",
-    PR_HYGIENE_FILE: "pr-hygiene-${{ github.event.pull_request.number }}",
+    CONTRIBUTING_RULES_FILE: "contributing-rules-${{ github.event.pull_request.number }}",
 }
 JOB_TOKEN_SCOPES = frozenset({"contents", "pull-requests"})
 OIDC_PUBLISH_JOBS = {("pypi-publish.yml", "publish"): "pypi"}
@@ -206,7 +206,7 @@ def owned_job_offenders(document: dict[str, Any], name: str) -> list[Finding]:
 
     found: list[Finding] = []
     jobs = jobs_of(document)
-    if name == PR_HYGIENE_FILE and len(jobs) != 1:
+    if name == CONTRIBUTING_RULES_FILE and len(jobs) != 1:
         found.append(Finding(name, 0, f"defines {len(jobs)} jobs {sorted(jobs)}, not exactly one job"))
     for check, owner in REQUIRED_CHECK_OWNERS.items():
         if name != owner:
@@ -282,8 +282,8 @@ def trigger_filter_offenders(document: dict[str, Any], name: str) -> list[Findin
 def required_trigger_offenders(documents: dict[str, dict[str, Any]]) -> list[Finding]:
     found: list[Finding] = []
     gate = documents.get(GATE_FILE)
-    hygiene = documents.get(PR_HYGIENE_FILE)
-    for file_name, document in ((GATE_FILE, gate), (PR_HYGIENE_FILE, hygiene)):
+    hygiene = documents.get(CONTRIBUTING_RULES_FILE)
+    for file_name, document in ((GATE_FILE, gate), (CONTRIBUTING_RULES_FILE, hygiene)):
         if document is None:
             found.append(Finding(file_name, 0, "the owning file of a required check is missing"))
         else:
@@ -300,13 +300,13 @@ def required_trigger_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
     if gate_branches != PR_BASE_BRANCHES:
         found.append(Finding(GATE_FILE, 0, f"on.pull_request.branches is {sorted(gate_branches or [])}, must be exactly {sorted(PR_BASE_BRANCHES)}"))
     if trigger_names(hygiene) != {"pull_request"}:
-        found.append(Finding(PR_HYGIENE_FILE, 0, f"triggers {sorted(trigger_names(hygiene))}, must be only pull_request"))
+        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"triggers {sorted(trigger_names(hygiene))}, must be only pull_request"))
     hygiene_types = trigger_values(hygiene, "pull_request", "types")
-    if hygiene_types != PR_HYGIENE_PR_TYPES:
-        found.append(Finding(PR_HYGIENE_FILE, 0, f"on.pull_request.types is {sorted(hygiene_types or [])}, must be exactly {sorted(PR_HYGIENE_PR_TYPES)}"))
+    if hygiene_types != CONTRIBUTING_RULES_PR_TYPES:
+        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"on.pull_request.types is {sorted(hygiene_types or [])}, must be exactly {sorted(CONTRIBUTING_RULES_PR_TYPES)}"))
     hygiene_branches = trigger_values(hygiene, "pull_request", "branches")
     if hygiene_branches != gate_branches:
-        found.append(Finding(PR_HYGIENE_FILE, 0, f"on.pull_request.branches {sorted(hygiene_branches or [])} differ from {GATE_FILE}'s {sorted(gate_branches or [])}"))
+        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"on.pull_request.branches {sorted(hygiene_branches or [])} differ from {GATE_FILE}'s {sorted(gate_branches or [])}"))
     return found
 
 
@@ -318,12 +318,12 @@ def concurrency_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
     block = document.get("concurrency")
     job_blocks = {key: job["concurrency"] for key, job in jobs_of(document).items() if "concurrency" in job}
-    if name == PR_HYGIENE_FILE:
+    if name == CONTRIBUTING_RULES_FILE:
         if "concurrency" in document:
             found.append(Finding(name, 0, "workflow-level concurrency can cancel validation on an ignored edit"))
-        block = job_blocks.pop("pr-hygiene", None)
+        block = job_blocks.pop("contributing-rules", None)
         if not isinstance(block, dict) or block.get("cancel-in-progress") is not True:
-            found.append(Finding(name, 0, "pr-hygiene job requires cancel-in-progress: true"))
+            found.append(Finding(name, 0, "contributing-rules job requires cancel-in-progress: true"))
     group = concurrency_group(block)
     expected = REQUIRED_CONCURRENCY_GROUPS.get(name)
     if expected is not None and group != expected:
@@ -515,7 +515,7 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
                 continue
             if scheduled_publication_grant_allowed(document, name, job_name, job, scope, level):
                 continue
-            if (name, job_name, scope, level) == (PR_HYGIENE_FILE, "pr-hygiene", "issues", "read"):
+            if (name, job_name, scope, level) == (CONTRIBUTING_RULES_FILE, "contributing-rules", "issues", "read"):
                 continue
             if oidc_grant_allowed(name, job_name, job, scope, level) or architecture_review_grant_allowed(
                 name, job_name, scope, level
@@ -553,11 +553,11 @@ def hygiene_event_offenders(document: dict[str, Any], name: str) -> list[Finding
     """Allow the exact edit expressions only in the job's condition and display name."""
 
     jobs = dict(document.get("jobs") or {})
-    job = dict(jobs_of(document).get("pr-hygiene") or {})
+    job = dict(jobs_of(document).get("contributing-rules") or {})
     for key, expected in (("if", HYGIENE_IF), ("name", HYGIENE_NAME)):
         if job.get(key) == expected:
             del job[key]
-    jobs["pr-hygiene"] = job
+    jobs["contributing-rules"] = job
     remaining = {**document, "jobs": jobs}
     return [
         Finding(name, 0, f"reaches the event outside github.event.pull_request.number: {match.group(0)!r} in {text!r}")
@@ -571,9 +571,9 @@ def live_body_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
     if any(SECRET_CONTEXT.search(text) for text in strings_of(document)):
         found.append(Finding(name, 0, "references a secret; the hygiene check uses only the run token"))
-    job = jobs_of(document).get("pr-hygiene") or {}
+    job = jobs_of(document).get("contributing-rules") or {}
     if job.get("permissions") != {"contents": "read", "pull-requests": "read", "issues": "read"}:
-        found.append(Finding(name, 0, f"job pr-hygiene permissions are {job.get('permissions')!r}, must read contents and pull-requests plus issues"))
+        found.append(Finding(name, 0, f"job contributing-rules permissions are {job.get('permissions')!r}, must read contents and pull-requests plus issues"))
     readers = [step for step in job.get("steps") or [] if isinstance(step, dict) and (step.get("env") or {}).get("GH_TOKEN") == RUN_TOKEN and "gh api" in str(step.get("run") or "") and LIVE_PULL_REQUEST_API in str(step.get("run") or "") and "check_pr_hygiene.py" in str(step.get("run") or "") and "submitted-by" in str(step.get("run") or "")]
     if len(readers) != 1:
         found.append(Finding(name, 0, f"{len(readers)} steps read the live pull request with GH_TOKEN={RUN_TOKEN} and check it, not exactly one"))
@@ -675,7 +675,7 @@ def nightly_workflow_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
         found.append(Finding(name, 0, "nightly concurrency must not cancel in-progress runs"))
     jobs = jobs_of(document)
     for job_name, job in jobs.items():
-        if job_name.casefold() in {"gate", "pr-hygiene"} or str(job.get("name", "")).strip().casefold() in {"gate", "pr-hygiene"}:
+        if job_name.casefold() in {"gate", "contributing-rules"} or str(job.get("name", "")).strip().casefold() in {"gate", "contributing-rules"}:
             found.append(Finding(name, 0, f"nightly defines reserved job {job_name!r}"))
         if job_name in {"nightly-static", "nightly-pytest", "nightly-summary"} and job.get("runs-on") != "ubuntu-latest":
             found.append(Finding(name, 0, f"job {job_name} must use the GitHub-hosted ubuntu-latest runner"))
@@ -758,9 +758,9 @@ def gate_scope_offenders(documents: dict[str, dict[str, Any]]) -> list[Finding]:
         found.extend(event_body_offenders(document, file_name))
     found.extend(required_trigger_offenders(documents))
     found.extend(cancel_policy_offenders(documents))
-    if PR_HYGIENE_FILE in documents and PR_HYGIENE_FILE in strict_files:
-        found.extend(live_body_offenders(documents[PR_HYGIENE_FILE], PR_HYGIENE_FILE))
-        found.extend(hygiene_event_offenders(documents[PR_HYGIENE_FILE], PR_HYGIENE_FILE))
+    if CONTRIBUTING_RULES_FILE in documents and CONTRIBUTING_RULES_FILE in strict_files:
+        found.extend(live_body_offenders(documents[CONTRIBUTING_RULES_FILE], CONTRIBUTING_RULES_FILE))
+        found.extend(hygiene_event_offenders(documents[CONTRIBUTING_RULES_FILE], CONTRIBUTING_RULES_FILE))
     if GATE_FILE in documents and GATE_FILE in strict_files:
         found.extend(selector_wiring_offenders(documents[GATE_FILE], GATE_FILE))
     found.extend(nightly_workflow_offenders(documents))

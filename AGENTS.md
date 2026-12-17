@@ -139,7 +139,7 @@ mock 数据只有一个来源：例子只在契约 `contract/daemon-request/open
   跑完整 CI，CI 绿后由协调者合入。手写 diff 超过架构评审预算（当前 110,000 个序列化字符）时不再要求拆分，
   评审改为按 PR 正文的 `## Architecture` 一节审查。架构评审使用节点 PR 的实际 base
   计算差异；改 base 后重新运行评审。
-- 公开 CI（`gate`、`pr-hygiene`）只对 base 为 dev 或 main 的 PR 触发：开到 `intg/*` 或 feature 分支的 PR
+- 公开 CI（`gate`、`contributing-rules`）只对 base 为 dev 或 main 的 PR 触发：开到 `intg/*` 或 feature 分支的 PR
   不跑公开 CI、不出架构评审、没有生成物复现核验，这些由线主在节点 PR 上负责。报 PR 不等 CI：本地门过了就报
   协调者；已开着且 CI 已绿的 PR 照旧报，由协调者连续合入，下一次 dev gate 统一验证，红了在那一批里二分。
 - [声明的生成物](scripts/ci/architecture-review-generated.json) 由同一 PR 的生成器或契约输入改动复现，
@@ -152,7 +152,7 @@ mock 数据只有一个来源：例子只在契约 `contract/daemon-request/open
 - PR 正文写动机、改动、验证命令与实测结果；未测项显式写 UNKNOWN 或 BLOCKED。
 - 架构评审会读的 PR（改 `src/mobe/`、声明的生成物或其清单，或带 replay 声明）正文须有 `## Architecture`
   一节，含 `模块与公共面`、`边界账本`、`生成物`、`契约影响`、`actor turn 等待` 五个键，各写一行（可写「无」）；
-  `pr-hygiene` 检查，编辑正文即重跑。格式见 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
+  `contributing-rules` 检查，编辑正文即重跑。格式见 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
 - 改变已发布字段语义（JSON 键、诊断字段、事件名、错误码）须同步 `contract/`，否则 PR 正文写
   `Contract-Impact: <放行理由>`（CI 门：`scripts/verify/check_contract_impact.py`）。
 - 改变 agent 操作方式须说明 Skill-Impact 并同步相关 skill。不绕分支保护。

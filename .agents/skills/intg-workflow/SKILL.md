@@ -115,7 +115,7 @@ A node PR `intg/<line>` → `dev` opens only when one of these holds:
 
 End the implementation PR body with `Design-PR: #<n>` and `Issue: #<m>` on separate lines.
 The node PR runs the full CI, then is reported to the coordinator, who merges it. Its body carries
-the `## Architecture` section (five keys, see the PR template; `pr-hygiene` checks it); over the
+the `## Architecture` section (five keys, see the PR template; `contributing-rules` checks it); over the
 architecture review budget the review runs against that section and no longer requires a split.
 Conditions — all of them:
 

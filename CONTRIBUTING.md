@@ -77,7 +77,7 @@ Design-PR: #123
 Issue: #456
 ```
 
-`pr-hygiene` 在开 PR、推送、重开或编辑标题和正文时核验引用。设计 PR 须已合入
+`contributing-rules` 在开 PR、推送、重开或编辑标题和正文时核验引用。设计 PR 须已合入
 `dev` 且改过 `docs/design/` 下的文档。Issue 可已关闭，不能用 PR 编号代替。
 
 - 标题类型为 `feat`、`refactor`、`design-implementation`，或改动 `src/`、`gui/src/`、

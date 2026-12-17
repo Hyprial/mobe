@@ -4,10 +4,10 @@
 #   body (edited) starts only this check. gate.yml does not listen to edited:
 #   an edited run there would either overwrite an earlier red gate on the same
 #   commit with a green one or cancel the full run in progress. Here an edited
-#   run touches nothing but pr-hygiene, in its own concurrency group.
+#   run touches nothing but contributing-rules, in its own concurrency group.
 # - Only edits to the title or body need a runner (2026-12-16). A skipped
 #   job can satisfy a required check, so unrelated edits get a separate
-#   display name. Every validation keeps the check name pr-hygiene.
+#   display name. Every validation keeps the check name contributing-rules.
 # - The body and created_at are read from the API when the job runs, never
 #   from the event payload. A re-run of an old run would otherwise judge the
 #   body as it was when that run started, and a newer green check could pass a
@@ -16,12 +16,9 @@
 # - The job owns the concurrency group so an ignored edit cannot cancel a
 #   validation. Only the job condition and display name read edit metadata.
 #   Steps use the event solely for the pull request number.
-# - Rollout: PR #78 is merged into dev; the owner adds the required check
-#   pr-hygiene to the dev and main rulesets (until this file is on dev, the
-#   pr-hygiene job of the old gate.yml supplies that check); then this
-#   workflow is merged. Rollback: revert this change first, then remove
-#   pr-hygiene from the rulesets. At any moment this file is on dev, the
-#   rulesets require pr-hygiene.
+# - Enable the required check on dev only after this workflow lands and
+#   open PRs report the new name. Remove the requirement before rollback.
+#   See docs/guides/github-branch-rules.md for the migration sequence.
 # - Changing only the base branch skips validation. After retargeting to dev
 #   or main, push or close and reopen to run both checks. A node pull request
 #   intg/<line> -> dev has base dev from the start.
@@ -32,11 +29,11 @@
 #   hand the PR to the model (src/mobe/, generated outputs or their registry, a
 #   replay declaration). It reads the body and the changed-file list from the
 #   API (the file count must equal the pull's changed_files), so editing the
-#   body reruns only pr-hygiene, never gate. Reading pull files needs no scope
+#   body reruns only contributing-rules, never gate. Reading pull files needs no scope
 #   beyond pull-requests: read.
 # - Design and issue references use that same live pull and complete file list.
 #   Only this job may read issues to distinguish a discussion from a PR.
-name: pr-hygiene
+name: contributing-rules
 
 on:
   pull_request:
@@ -52,13 +49,13 @@ env:
   NO_COLOR: "1"
 
 jobs:
-  pr-hygiene:
+  contributing-rules:
     if: github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null
     name: >-
       ${{ (github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null)
-      && 'pr-hygiene' || 'ignored PR edit' }}
+      && 'contributing-rules' || 'ignored PR edit' }}
     concurrency:
-      group: pr-hygiene-${{ github.event.pull_request.number }}
+      group: contributing-rules-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10

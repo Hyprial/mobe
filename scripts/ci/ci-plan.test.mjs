@@ -357,10 +357,6 @@ test('ordinary PRs into an integration batch run only the light plan', t => {
   }
 });
 test('a PR body edit fails closed to the full plan', t => {
-  // gate-python does not listen for `edited`; pr-hygiene re-evaluates the body
-  // on its own required workflow. A body edit therefore never produces a light
-  // run. If the planner is invoked for one anyway, it must demand the full plan
-  // rather than publish `unit` success with every shard skipped.
   const r = repo(t), head = r.commit('src/mobe/daemon/example.py');
   const event = pr(r, head);
   event.action = 'edited';

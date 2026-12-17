@@ -2,7 +2,7 @@
 # section 6.0 step 5; cutover record docs/guides/github-migration-cutover.md):
 # - This is the minimal merge gate for the public repository: static gates,
 #   Ruff, the Python suite and the GUI unit suite. The Submitted-by line is
-#   checked by pr-hygiene.yml, the second required check. It is a new workflow, not
+#   checked by contributing-rules.yml. This is a new workflow, not
 #   a translation of the internal gate-python.yml: no host cache, no proxy, no
 #   layered test selection, no artifact mount.
 # - GitHub-hosted runners only. No self-hosted runner is registered to this
@@ -19,12 +19,10 @@
 #   name, so an edited run that skipped the code jobs and still reported gate
 #   would overwrite an earlier red gate on the same commit (invariant 1), and
 #   sharing this concurrency group it cancelled the full run in progress
-#   (invariant 2). The body is still checked on every edit, by pr-hygiene.yml,
+#   (invariant 2). The body is still checked on every edit, by contributing-rules.yml,
 #   which is a separate workflow with its own concurrency group.
-# - pr-hygiene is the second required check of dev and main, next to gate. It
-#   is not a job of this workflow any more, so gate does not wait for it and
-#   its result is not part of gate's verdict; the branch rule requires both
-#   names. Rollout and rollback order are in pr-hygiene.yml.
+# - The dev ruleset requires contributing-rules separately. Rollout and
+#   rollback order are in docs/guides/github-branch-rules.md.
 # - Only a newer push to a pull request cancels that pull request's run in
 #   progress. Pushes to dev and main never interrupt a running gate (owner,
 #   2026-12-08): when dev took merges from several people, each merge

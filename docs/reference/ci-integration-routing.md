@@ -8,9 +8,9 @@ failure, never permission to skip checks. There are no PR-number exceptions.
 
 ## Public CI only runs for pull requests based on dev or main
 
-The `pull_request` triggers of `gate.yml` and `pr-hygiene.yml` fire only for a
+The `pull_request` triggers of `gate.yml` and `contributing-rules.yml` fire only for a
 base of `dev` or `main`. A pull request opened against `intg/*` or any feature
-branch runs neither `gate` nor `pr-hygiene`, produces no architecture review and gets no
+branch runs neither `gate` nor `contributing-rules`, produces no architecture review and gets no
 generated-artifact reproduction. The required check `gate` is demanded only by
 the rulesets of `dev` and `main`.
 
@@ -23,7 +23,7 @@ review and the generated-artifact check. The flow is in
 
 The branch table below lists only events that reach a workflow on `dev`. A pull
 request into `intg/*`, `release/*` or another non-`dev`/`main` base is not
-checked by `gate` or `pr-hygiene` at all; its evidence is the line's local gates.
+checked by `gate` or `contributing-rules` at all; its evidence is the line's local gates.
 
 ## Branch flow
 
@@ -35,9 +35,9 @@ from the `release-tag.yml` dispatch on a full commit SHA from dev history.
 
 | Event | Public workflows that run | What is checked |
 |---|---|---|
-| PR into `dev` from any source branch (feature, fix, docs, `intg/<line>` node PR, `release/*`, `hotfix/*`) | `gate`, `pr-hygiene`; `windows-smoke` and `magpie-accounts` when their paths change | `gate`: static gates, Ruff, the generated-artifact check against the PR base, and pytest over four shards with files chosen by `scripts/ci/pytest_impact.py` (a non-code PR runs no pytest). `pr-hygiene`: the PR body, again on every `edited`. A finished `gate` run of a PR starts the architecture review. |
-| PR into `main` | Same as a PR into `dev` | Same; `pytest_impact.py` runs the full suite for a `main` target |
-| PR into `intg/*`, `release/*` or any other base | No `gate`, no `pr-hygiene`, no `windows-smoke`; only `magpie-accounts` when its paths change (it has no base filter) | Nothing else in public CI. The line's local gates are the evidence; the node PR `intg/<line>` → `dev` carries the full CI |
+| PR into `dev` from any source branch (feature, fix, docs, `intg/<line>` node PR, `release/*`, `hotfix/*`) | `gate`, `contributing-rules`; `windows-smoke` and `magpie-accounts` when their paths change | `gate`: static gates, Ruff, the generated-artifact check against the PR base, and pytest over four shards with files chosen by `scripts/ci/pytest_impact.py` (a non-code PR runs no pytest). `contributing-rules` checks identity, architecture and [design and issue references](../../CONTRIBUTING.md#设计先行), including on title and body edits. A finished `gate` run of a PR starts the architecture review. |
+| PR into `main` | Same as a PR into `dev` | Identity and architecture checks still run. Design and issue references are dev-only. `pytest_impact.py` runs the full suite for a `main` target |
+| PR into `intg/*`, `release/*` or any other base | No `gate`, no `contributing-rules`, no `windows-smoke`; only `magpie-accounts` when its paths change (it has no base filter) | Nothing else in public CI. The line's local gates are the evidence; the node PR `intg/<line>` → `dev` carries the full CI |
 | Push to `dev` | `gate`; then `internal-track` after a successful push run | Full pytest suite. A push never cancels a running dev gate; the newest pending dev head runs next |
 | Push to `main` | `gate` | Full pytest suite |
 | Push to `intg/*` (including `intg/gui*`, `intg/sidecar*`, `intg/pac-v2-full-impl`) or any other branch | None | — |
@@ -48,7 +48,7 @@ The 2026-11-02 (Allen) rule that `dev` accepts only `release/*` and `hotfix/*`
 PRs is superseded by the 2026-11-08 dev-first flow
 ([dev-first PR targeting](../guides/dev-source-branch-rule.md),
 `.github/git-flow.json`). Since #442 the `pull_request` triggers of `gate.yml`
-and `pr-hygiene.yml` name only `dev` and `main` as bases, which ends both
+and `contributing-rules.yml` name only `dev` and `main` as bases, which ends both
 checks for pull requests into `intg/*` and `release/*`.
 
 No workflow on `dev` calls `scripts/ci/ci-plan.mjs`. The GUI, sidecar and native

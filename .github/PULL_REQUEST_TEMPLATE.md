@@ -31,10 +31,10 @@ Submitted-by: agent:<URI>
 <!-- Required when the architecture review reads this PR: it changes src/mobe/,
      a declared generated output or scripts/ci/architecture-review-generated.json,
      or the body has an /architecture-review replay declaration.
-     scripts/ci/check_pr_hygiene.py architecture-section (pr-hygiene) checks that
+     scripts/ci/check_pr_hygiene.py architecture-section (contributing-rules) checks that
      each key below has a value; write 无 when it does not apply. Over the
      review budget the model reviews against this section instead of the diff.
-     Editing the body reruns pr-hygiene only. -->
+     Editing the body reruns contributing-rules only. -->
 
 - 模块与公共面：
 - 边界账本：

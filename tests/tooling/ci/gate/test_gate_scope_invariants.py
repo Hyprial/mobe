@@ -1,7 +1,7 @@
 """The seven gate-scope invariants (owner ruling 2026-11-27, plan A; invariant 7 owner 2026-12-09), each with mutations that go red.
 
-``gate`` (``gate.yml``) and ``pr-hygiene`` (``pr-hygiene.yml``) are the two
-required checks of dev and main. Every test asserts the property on the real
+``gate`` (``gate.yml``) and ``contributing-rules`` (``contributing-rules.yml``) run on
+PRs into dev and main. Every test asserts the property on the real
 tree and then applies mutations to a deep copy of the loaded tree; each
 mutation must be reported by the reader named for it, recognised by a message
 fragment, so a mutation caught only by an unrelated rule does not count.
@@ -31,7 +31,7 @@ fragment, so a mutation caught only by an unrelated rule does not count.
    success/success passes (truth table in ``test_gate_summary_truth_table``);
    here, the gate's one step cannot be skipped or run under another shell.
 7. Pull request CI runs for pull requests into dev and main only (owner
-   2026-12-09). ``gate.yml`` and ``pr-hygiene.yml`` name exactly those two
+   2026-12-09). ``gate.yml`` and ``contributing-rules.yml`` name exactly those two
    bases in ``on.pull_request.branches``; no negated pattern, no wildcard, no
    ``branches-ignore``, and the two files never disagree. The decision and the
    rule it replaces are recorded in ``gate_scope_policy``.
@@ -56,7 +56,7 @@ import tests.support.ci_download.github_gate_policy as policy
 ROOT = Path(__file__).resolve().parents[4]
 TREE = scope.tree_documents()
 GATE = policy.GATE_FILE
-HYGIENE = policy.PR_HYGIENE_FILE
+HYGIENE = policy.CONTRIBUTING_RULES_FILE
 SELECT_STEP = "Select this shard's test files"
 RUN_STEP = "Run the shard"
 ONLY_MARKER = '"not gui_acceptance"'
@@ -72,7 +72,7 @@ def on(document: dict[str, Any]) -> dict[str, Any]:
 
 
 def hygiene_job(tree: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    return tree[HYGIENE]["jobs"]["pr-hygiene"]
+    return tree[HYGIENE]["jobs"]["contributing-rules"]
 
 
 def gate_job(tree: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -148,7 +148,7 @@ def test_invariant_1_only_gate_yml_reports_gate_and_it_ignores_edited():
         })
         for check in policy.REQUIRED_CHECK_OWNERS
     }
-    assert owners == {"gate": [GATE], "pr-hygiene": [HYGIENE]}
+    assert owners == {"gate": [GATE], "contributing-rules": [HYGIENE]}
 
 
 @pytest.mark.parametrize(
@@ -158,7 +158,7 @@ def test_invariant_1_only_gate_yml_reports_gate_and_it_ignores_edited():
         ("I1-hygiene-defines-gate", lambda t: t[HYGIENE]["jobs"].update(gate=copy.deepcopy(gate_job(t))), "reserved check name 'gate'"),
         ("I1-hygiene-job-named-gate", lambda t: hygiene_job(t).update(name=" Gate "), "reserved check name 'gate'"),
         ("I1-another-workflow-reports-gate", lambda t: t.update({"extra.yml": {"on": "pull_request", "jobs": {"GATE": {"runs-on": "ubuntu-latest", "steps": []}}}}), "reserved check name 'gate'"),
-        ("I1-gate-yml-regains-pr-hygiene", lambda t: t[GATE]["jobs"].update({"pr-hygiene": copy.deepcopy(hygiene_job(t))}), "reserved check name 'pr-hygiene'"),
+        ("I1-gate-yml-regains-contributing-rules", lambda t: t[GATE]["jobs"].update({"contributing-rules": copy.deepcopy(hygiene_job(t))}), "reserved check name 'contributing-rules'"),
     ],
 )
 def test_invariant_1_mutations_are_reported(case_id, mutator, fragment):
@@ -172,7 +172,7 @@ def test_invariant_2_the_two_checks_never_share_a_concurrency_group():
     assert "concurrency" not in TREE[HYGIENE]
     hygiene_group = scope.concurrency_group(hygiene_job(TREE)["concurrency"])
     assert gate_group == scope.REQUIRED_CONCURRENCY_GROUPS[GATE] == "gate-${{ github.event.pull_request.number || github.ref }}"
-    assert hygiene_group == scope.REQUIRED_CONCURRENCY_GROUPS[HYGIENE] == "pr-hygiene-${{ github.event.pull_request.number }}"
+    assert hygiene_group == scope.REQUIRED_CONCURRENCY_GROUPS[HYGIENE] == "contributing-rules-${{ github.event.pull_request.number }}"
     assert hygiene_job(TREE)["concurrency"]["cancel-in-progress"] is True
     assert all("concurrency" not in job for job in policy.jobs_of(TREE[GATE]).values())
 
@@ -180,12 +180,12 @@ def test_invariant_2_the_two_checks_never_share_a_concurrency_group():
 @pytest.mark.parametrize(
     "case_id,mutator,fragment",
     [
-        ("I2-hygiene-joins-gate-group", lambda t: hygiene_job(t)["concurrency"].update(group="gate-${{ github.event.pull_request.number }}"), "pr-hygiene.yml:0: concurrency group is 'gate-"),
-        ("I2-gate-joins-hygiene-group", lambda t: t[GATE]["concurrency"].update(group="pr-hygiene-${{ github.ref }}"), "gate.yml:0: concurrency group is 'pr-hygiene-"),
+        ("I2-hygiene-joins-gate-group", lambda t: hygiene_job(t)["concurrency"].update(group="gate-${{ github.event.pull_request.number }}"), "contributing-rules.yml:0: concurrency group is 'gate-"),
+        ("I2-gate-joins-hygiene-group", lambda t: t[GATE]["concurrency"].update(group="contributing-rules-${{ github.ref }}"), "gate.yml:0: concurrency group is 'contributing-rules-"),
         ("S4-gate-shared", lambda t: t[GATE]["concurrency"].update(group="gate-shared"), "concurrency group is 'gate-shared', must be exactly"),
-        ("S4-pr-hygiene-all", lambda t: hygiene_job(t)["concurrency"].update(group="pr-hygiene-all"), "concurrency group is 'pr-hygiene-all', must be exactly"),
+        ("S4-contributing-rules-all", lambda t: hygiene_job(t)["concurrency"].update(group="contributing-rules-all"), "concurrency group is 'contributing-rules-all', must be exactly"),
         ("S4-gate-group-without-ref", lambda t: t[GATE]["concurrency"].update(group="gate-${{ github.event.pull_request.number }}"), "gate.yml:0: concurrency group is 'gate-${{ github.event.pull_request.number }}'"),
-        ("I2-gate-job-level-group-uses-hygiene-prefix", lambda t: t[GATE]["jobs"]["static"].update(concurrency="pr-hygiene-x"), "job static concurrency group 'pr-hygiene-x' uses pr-hygiene.yml's prefix"),
+        ("I2-gate-job-level-group-uses-hygiene-prefix", lambda t: t[GATE]["jobs"]["static"].update(concurrency="contributing-rules-x"), "job static concurrency group 'contributing-rules-x' uses contributing-rules.yml's prefix"),
         ("I2-other-workflow-uses-gate-prefix", lambda t: t["windows-smoke.yml"]["concurrency"].update(group="Gate-${{ github.ref }}"), "uses gate.yml's prefix"),
         ("I2-job-level-group-uses-gate-prefix", lambda t: t["windows-smoke.yml"]["jobs"]["build-wheel"].update(concurrency="gate-x"), "job build-wheel concurrency group"),
         ("I2-ignored-edit-cancels-check", lambda t: t[HYGIENE].update(concurrency=hygiene_job(t)["concurrency"]), "workflow-level concurrency"),
@@ -201,11 +201,11 @@ def test_invariant_2_mutations_are_reported(case_id, mutator, fragment):
 def test_invariant_3_both_required_checks_appear_on_every_code_change():
     for name in policy.STRICT_FILES:
         assert scope.trigger_filter_offenders(TREE[name], name) == []
-    assert scope.trigger_values(TREE[HYGIENE], "pull_request", "types") == scope.PR_HYGIENE_PR_TYPES
+    assert scope.trigger_values(TREE[HYGIENE], "pull_request", "types") == scope.CONTRIBUTING_RULES_PR_TYPES
     assert scope.trigger_values(TREE[HYGIENE], "pull_request", "branches") == scope.trigger_values(TREE[GATE], "pull_request", "branches")
     assert on(TREE[HYGIENE])["pull_request"].get("branches") == on(TREE[GATE])["pull_request"].get("branches") == ["dev", "main"]
     assert {"strategy", "needs", "environment"}.isdisjoint(hygiene_job(TREE))
-    assert list(TREE[HYGIENE]["jobs"]) == ["pr-hygiene"]
+    assert list(TREE[HYGIENE]["jobs"]) == ["contributing-rules"]
     assert gate_job(TREE)["if"] == "always()"
 
 
@@ -213,11 +213,11 @@ def test_only_title_and_body_edits_can_report_a_new_hygiene_result():
     job = hygiene_job(TREE)
     guard = "github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null"
     assert job.get("if") == guard
-    assert job.get("name") == "${{ (" + guard + ") && 'pr-hygiene' || 'ignored PR edit' }}"
+    assert job.get("name") == "${{ (" + guard + ") && 'contributing-rules' || 'ignored PR edit' }}"
 
 
 def add_prep_job(needs: bool) -> Mutator:
-    """critic2 S1: a ``prep`` job skipped on edited, which ``pr-hygiene`` may depend on."""
+    """critic2 S1: a ``prep`` job skipped on edited, which ``contributing-rules`` may depend on."""
 
     def mutate(tree: dict[str, dict[str, Any]]) -> None:
         tree[HYGIENE]["jobs"]["prep"] = {
@@ -234,8 +234,8 @@ def add_prep_job(needs: bool) -> Mutator:
 @pytest.mark.parametrize(
     "case_id,mutator,fragment",
     [
-        ("I3-hygiene-job-if", lambda t: hygiene_job(t).update({"if": "github.event.action == 'edited'"}), "job pr-hygiene if"),
-        ("I3-hygiene-all-edits", lambda t: hygiene_job(t).pop("if"), "job pr-hygiene if"),
+        ("I3-hygiene-job-if", lambda t: hygiene_job(t).update({"if": "github.event.action == 'edited'"}), "job contributing-rules if"),
+        ("I3-hygiene-all-edits", lambda t: hygiene_job(t).pop("if"), "job contributing-rules if"),
         ("I3-skipped-edit-shadows-red", lambda t: hygiene_job(t).pop("name"), "check name"),
         ("I3-hygiene-matrix", lambda t: hygiene_job(t).update(strategy={"matrix": {"x": [1]}}), "has a strategy"),
         ("I3-hygiene-name", lambda t: hygiene_job(t).update(name="Submitted-by"), "overrides its check name"),
@@ -244,15 +244,15 @@ def add_prep_job(needs: bool) -> Mutator:
         ("I3-hygiene-paths-ignore", lambda t: on(t[HYGIENE])["pull_request"].update({"paths-ignore": ["docs/**"]}), "defines 'paths-ignore'"),
         ("I3-hygiene-branches-ignore", lambda t: on(t[HYGIENE])["pull_request"].update({"branches-ignore": ["x"]}), "defines 'branches-ignore'"),
         ("I3-gate-paths", lambda t: on(t[GATE])["push"].update(paths=["src/**"]), "defines 'paths'"),
-        ("I3-hygiene-drops-edited", lambda t: on(t[HYGIENE])["pull_request"].update(types=["opened", "synchronize", "reopened"]), "pr-hygiene.yml:0: on.pull_request.types"),
+        ("I3-hygiene-drops-edited", lambda t: on(t[HYGIENE])["pull_request"].update(types=["opened", "synchronize", "reopened"]), "contributing-rules.yml:0: on.pull_request.types"),
         ("I3-hygiene-branches-differ", lambda t: on(t[HYGIENE])["pull_request"].update(branches=["dev", "main", "intg/x"]), "differ from gate.yml"),
         ("I3-hygiene-on-push", lambda t: on(t[HYGIENE]).update(push={"branches": ["dev"]}), "must be only pull_request"),
         ("I3-hygiene-file-missing", lambda t: t.pop(HYGIENE), "owning file of a required check is missing"),
-        ("S1-prep-and-needs", add_prep_job(needs=True), "job pr-hygiene has needs: ['prep']"),
+        ("S1-prep-and-needs", add_prep_job(needs=True), "job contributing-rules has needs: ['prep']"),
         ("S1-prep-and-needs-second-job", add_prep_job(needs=True), "not exactly one job"),
-        ("S1-second-job-alone", add_prep_job(needs=False), "defines 2 jobs ['pr-hygiene', 'prep'], not exactly one job"),
-        ("S1-needs-alone", lambda t: hygiene_job(t).update(needs=[]), "job pr-hygiene has needs: []"),
-        ("N5-hygiene-environment", lambda t: hygiene_job(t).update(environment="review"), "job pr-hygiene has environment: 'review'"),
+        ("S1-second-job-alone", add_prep_job(needs=False), "defines 2 jobs ['contributing-rules', 'prep'], not exactly one job"),
+        ("S1-needs-alone", lambda t: hygiene_job(t).update(needs=[]), "job contributing-rules has needs: []"),
+        ("N5-hygiene-environment", lambda t: hygiene_job(t).update(environment="review"), "job contributing-rules has environment: 'review'"),
         ("N5-gate-environment", lambda t: gate_job(t).update(environment={"name": "review"}), "job gate has environment"),
     ],
 )
@@ -550,11 +550,11 @@ def swap_for_branches_ignore(name: str) -> Mutator:
         ("I7-gate-star", set_pr_branches(GATE, ["*"]), "gate.yml:0: on.pull_request.branches is ['*'], must be exactly ['dev', 'main']"),
         ("I7-gate-star-and-dev-main", set_pr_branches(GATE, ["*", "dev", "main"]), "gate.yml:0: on.pull_request.branches is ['*', 'dev', 'main'], must be exactly ['dev', 'main']"),
         ("I7-gate-branches-ignore", swap_for_branches_ignore(GATE), "gate.yml:0: on.pull_request defines 'branches-ignore'"),
-        ("I7-hygiene-drops-branches", drop_pr_branches(HYGIENE), "pr-hygiene.yml:0: on.pull_request.branches [] differ from gate.yml's ['dev', 'main']"),
-        ("I7-hygiene-dev-only", set_pr_branches(HYGIENE, ["dev"]), "pr-hygiene.yml:0: on.pull_request.branches ['dev'] differ from gate.yml's ['dev', 'main']"),
-        ("I7-hygiene-adds-intg", set_pr_branches(HYGIENE, ["dev", "main", "intg/x"]), "pr-hygiene.yml:0: on.pull_request.branches ['dev', 'intg/x', 'main'] differ from gate.yml's ['dev', 'main']"),
-        ("I7-hygiene-star", set_pr_branches(HYGIENE, ["*"]), "pr-hygiene.yml:0: on.pull_request.branches ['*'] differ from gate.yml's ['dev', 'main']"),
-        ("I7-hygiene-branches-ignore", swap_for_branches_ignore(HYGIENE), "pr-hygiene.yml:0: on.pull_request defines 'branches-ignore'"),
+        ("I7-hygiene-drops-branches", drop_pr_branches(HYGIENE), "contributing-rules.yml:0: on.pull_request.branches [] differ from gate.yml's ['dev', 'main']"),
+        ("I7-hygiene-dev-only", set_pr_branches(HYGIENE, ["dev"]), "contributing-rules.yml:0: on.pull_request.branches ['dev'] differ from gate.yml's ['dev', 'main']"),
+        ("I7-hygiene-adds-intg", set_pr_branches(HYGIENE, ["dev", "main", "intg/x"]), "contributing-rules.yml:0: on.pull_request.branches ['dev', 'intg/x', 'main'] differ from gate.yml's ['dev', 'main']"),
+        ("I7-hygiene-star", set_pr_branches(HYGIENE, ["*"]), "contributing-rules.yml:0: on.pull_request.branches ['*'] differ from gate.yml's ['dev', 'main']"),
+        ("I7-hygiene-branches-ignore", swap_for_branches_ignore(HYGIENE), "contributing-rules.yml:0: on.pull_request defines 'branches-ignore'"),
         ("I7-both-drop-branches", lambda t: [drop_pr_branches(name)(t) for name in (GATE, HYGIENE)], "gate.yml:0: on.pull_request.branches is [], must be exactly ['dev', 'main']"),
         ("I7-both-add-intg", lambda t: [set_pr_branches(name, ["dev", "main", "intg/x"])(t) for name in (GATE, HYGIENE)], "gate.yml:0: on.pull_request.branches is ['dev', 'intg/x', 'main'], must be exactly ['dev', 'main']"),
     ],
