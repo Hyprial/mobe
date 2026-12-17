@@ -1,0 +1,43 @@
+# CI 工作流与必需检查
+
+## 合入 dev 前看哪三项
+
+- **`gate`** 汇总静态检查、Python 分片、GUI 和合入审计。看失败子作业的日志定位问题。只编辑 PR 标题或正文不会重跑它。
+- **`no-new-blocking-waits`** 检查 actor 处理一次任务时是否新增阻塞等待。架构评审在 PR 的 `gate` 完成后对当前头提交发布状态。出现「需 owner 确认」时，按 [合入流程](../guides/merge-procedure-pr-merge-guard.md) 处理。`actor-turn-audit` 是合入后核验等待账本增长的作业。迁移期间同一判定也发布为 `actor-turn-waits`，在 dev 规则集切换前旧名仍为必需项。
+- **`contributing-rules`** 核验提交身份、适用的架构说明和[设计与讨论引用](../../CONTRIBUTING.md#设计先行)。补齐正文并保存即可重查。若只改了目标分支，推送新提交或关闭再重开 PR 以触发两套工作流。
+
+表中必需项指分支规则直接要求的检查。`main` 只要求 `gate`。合入前可用
+`gh pr checks <编号> --required` 查看实际结果，规则变更顺序见[分支规则](../guides/github-branch-rules.md)。
+
+## 工作流清单
+
+共 24 个。文件名链接到触发条件和具体路径。定时均为每日 UTC 时间。「派发」指
+`workflow_dispatch`，可由人或获准的工作流发起。最后一栏列出按工作流名、文件名或运行名
+触发、查验或选路的工作流和脚本，省略测试夹具及注释。「无」表示没有找到这样的调用方。
+
+| 工作流 | 用途 | 触发条件 | 必需检查 | 按名称依赖它的工作流或脚本 |
+| --- | --- | --- | --- | --- |
+| [gate.yml](../../.github/workflows/gate.yml) | 检查代码和测试，汇总合入结果 | 目标为 dev、main 的 PR 新建、推送、重开，或推送至这两个分支 | dev、main 的 `gate` | `architecture-review.yml`、`internal-track.yml` 监听 `gate` 完成。另有 `architecture_review.py`、`architecture_review_actor.py`、`pytest_impact.py`、`nightly_auto.py`、`nightly_promote.py` |
+| [architecture-review.yml](../../.github/workflows/architecture-review.yml) | 对 PR 头提交发布阻塞等待判定和独立的架构评审结果 | PR 的 gate 完成，或在 dev 派发。PR 新评论中的 `/architecture-review accept` 仅处理可解释的架构意见 | dev 的阻塞等待状态，见上文。评审作业本身不在必需项中 | `gate.yml` 的 `actor-turn-audit` 经 `actor_turn_audit.py` 查验运行来源 |
+| [contributing-rules.yml](../../.github/workflows/contributing-rules.yml) | 核验 PR 标题、正文和引用 | 目标为 dev、main 的 PR 新建、推送、重开或编辑标题、正文 | dev 的 `contributing-rules` | 无 |
+| [desktop-visual.yml](../../.github/workflows/desktop-visual.yml) | 在 macOS 检查桌面 WebView 显示并保存证据 | 19:37 或派发，限 dev | 否 | 无 |
+| [magpie-accounts.yml](../../.github/workflows/magpie-accounts.yml) | 检查 Magpie 账号接入只执行创建操作 | PR 涉及账号适配、接口、检查器或工作流，不限目标分支。也可派发 | 否 | 无 |
+| [mobile-guard.yml](../../.github/workflows/mobile-guard.yml) | 检查移动端边界、单测及 Android 和 iOS 未签名打包 | dev、main 的移动端、GUI、原生及相关构建路径 PR，20:17 或派发 | 否 | 无 |
+| [windows-smoke.yml](../../.github/workflows/windows-smoke.yml) | 构建 wheel，在 Windows x64、ARM 上检查安装与运行 | dev、main 的相关平台、应用、打包路径 PR 或推送，也可派发 | 否 | 无 |
+| [windows-suite.yml](../../.github/workflows/windows-suite.yml) | 分层运行 Windows 测试并汇总平台结果 | 19:00 或派发 | 否 | 无 |
+| [staging-oidc-e2e.yml](../../.github/workflows/staging-oidc-e2e.yml) | 验证预发布环境的 OIDC 登录 | dev 派发 | 否 | 无 |
+| [staging-org-network-e2e.yml](../../.github/workflows/staging-org-network-e2e.yml) | 验证预发布环境的组织网络 | dev 派发 | 否 | 无 |
+| [staging-user-dm-e2e.yml](../../.github/workflows/staging-user-dm-e2e.yml) | 验证预发布环境的用户私聊 | dev 派发 | 否 | 无 |
+| [internal-track.yml](../../.github/workflows/internal-track.yml) | 把 internal 轨道推进到验证过的提交 | 本仓库 dev 推送的 `gate` 成功完成 | 否 | 无 |
+| [internal-publish.yml](../../.github/workflows/internal-publish.yml) | 按 internal 轨道派发内部 wheel 发布 | 15:50 或派发，限 dev | 否 | 无 |
+| [nightly-auto.yml](../../.github/workflows/nightly-auto.yml) | 对同一提交安排全量、Lark 和 macOS 验证，核对 dev gate 后申请推进 nightly | 16:37 或派发，限 dev | 否 | 无 |
+| [nightly-full.yml](../../.github/workflows/nightly-full.yml) | 对指定 dev 提交运行全量静态检查和 Python 测试 | 派发 | 否 | `nightly-auto.yml` 经 `nightly_auto.py` 派发，`nightly_promote.py` 核验证据，`pytest_impact.py` 识别路径 |
+| [e2e-lark-credentialed.yml](../../.github/workflows/e2e-lark-credentialed.yml) | 用凭据验证 Lark 端到端场景 E2E-004 | dev 派发，指定提交 | 否 | `nightly-auto.yml` 经 `nightly_auto.py` 派发，`nightly_promote.py` 核验证据 |
+| [e2e-macos-isolated.yml](../../.github/workflows/e2e-macos-isolated.yml) | 在隔离 macOS 环境验证 E2E-007、E2E-011 的无凭据部分 | dev 派发，指定提交 | 否 | `nightly-auto.yml` 经 `nightly_auto.py` 派发，`nightly_promote.py` 核验证据 |
+| [release-nightly-promote.yml](../../.github/workflows/release-nightly-promote.yml) | 核对同一提交的证据，推进 nightly 并发布 | dev 派发 | 否 | `nightly-auto.yml` 经 `nightly_auto.py` 派发并核对 |
+| [release-tag.yml](../../.github/workflows/release-tag.yml) | 校验候选提交及预演产物，创建版本标签和发布记录，再派发 wheel 发布 | dev 派发 | 否 | `.github/git-flow.json` 与 `git-flow.mjs` 指定入口，`cancel-queue-plan.py` 默认排除 |
+| [wheel-release.yml](../../.github/workflows/wheel-release.yml) | 构建、暂存或发布各轨道的 wheel | dev 派发 | 否 | `release-tag.yml`、`internal_publish.py`、`nightly_promote.py` 派发，`wheel_release_run.py` 核验，`ci-plan.mjs`、`audit_actor_rustify_ci.py`、`cancel-queue-plan.py` 识别路径或名称 |
+| [pypi-publish.yml](../../.github/workflows/pypi-publish.yml) | 验证候选包、发布至 PyPI 并检查公开安装 | dev 派发 | 否 | 无 |
+| [package-clients.yml](../../.github/workflows/package-clients.yml) | 构建所选桌面和移动客户端并汇总产物清单 | dev 派发 | 否 | `release-desktop.yml` 经 `desktop_release.py` 派发或核对已有运行 |
+| [release-desktop.yml](../../.github/workflows/release-desktop.yml) | 按版本核验、附加并镜像桌面安装包 | dev 派发 | 否 | 无 |
+| [release-install-scripts.yml](../../.github/workflows/release-install-scripts.yml) | 校验、发布并回查安装脚本 | dev 派发 | 否 | 无 |

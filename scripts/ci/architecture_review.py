@@ -255,7 +255,8 @@ def actor_turn(pull, files, mappings):
         note(line)
     state, description = verdict.status()
     url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ.get("GITHUB_RUN_ID", "")}'
-    publish(pull, state, description, url, context=actor_check.CONTEXT)
+    for context in (actor_check.CONTEXT, 'no-new-blocking-waits'):
+        publish(pull, state, description, url, context=context)
     return verdict
 
 
