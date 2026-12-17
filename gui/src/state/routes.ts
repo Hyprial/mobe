@@ -127,6 +127,7 @@ export interface ShellState {
   readonly panel: ObjectPanelSubject | null;
   readonly sidebarCollapsed: boolean;
   readonly lastChat: ChatRoute | null;
+  readonly returnToGroupForm: boolean;
   readonly currentOrgId: string | null;
 }
 
@@ -135,6 +136,7 @@ export const INITIAL_SHELL_STATE: ShellState = {
   panel: null,
   sidebarCollapsed: false,
   lastChat: null,
+  returnToGroupForm: false,
   currentOrgId: null,
 };
 

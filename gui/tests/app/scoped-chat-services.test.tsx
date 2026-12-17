@@ -16,6 +16,22 @@ async function connected() {
   await screen.findByRole('button', { name: '当前组织，点击切换' });
 }
 
+it('returns from organisation settings to the same unsubmitted group form', async () => {
+  await connected();
+  fireEvent.click(screen.getByRole('button', { name: '新建' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '新建群聊' }));
+  fireEvent.change(await screen.findByLabelText('群聊名称'), { target: { value: '校对草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '前往组织设置' }));
+  const organisation = () => within(document.querySelector<HTMLElement>('.org-overview')!);
+  fireEvent.click(await organisation().findByRole('button', { name: '返回建群' }));
+  expect(await screen.findByLabelText('群聊名称')).toHaveValue('校对草稿');
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(screen.getByRole('button', { name: '当前组织，点击切换' }));
+  fireEvent.click((await screen.findAllByRole('button', { name: /^组织名册/ }))[0]!);
+  expect(await organisation().findByRole('button', { name: '返回对话' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: '返回建群' })).toBeNull();
+});
+
 it('limits global creation to entities and locates services in the footer', async () => {
   await connected();
   fireEvent.click(screen.getByRole('button', { name: '新建' }));
