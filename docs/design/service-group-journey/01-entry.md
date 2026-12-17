@@ -1,5 +1,9 @@
 # J01 · 从下载到登录后返回邀请（第 1–4 步和第 9 步入口）
 
+**研发交接 · 2026-12-17**　#1133 只改样式和插画。#1158 单独恢复五处入口。检查欢迎页插画、设置卡和登录返回。设备就绪、组织列表已确认且为空、有链接加入权限时，设置卡显示“继续加入组织”和“配置个人 AI”。已有组织时沿用原设置。下载、换号和授权恢复仍需独立复验。
+
+下方截图记录原 dev 版本。其余修改目标供研发复验和跟进。资料链接见本 PR 正文。
+
 受邀者登录或注册后就能继续加入组织。账号已登录时直接进入 J02。
 个人 AI 接入和首次个人对话都留到入群后，由用户主动选择。
 
@@ -13,7 +17,7 @@
 
 ## 逐页修改与复验
 
-编号对应审核 HTML。仅比较指定控件。单侧记录不能推断另一侧的表现。右侧两列为待实施目标和验收条件。
+编号对应审核 HTML。仅比较指定控件。单侧记录不能推断另一侧的表现。右侧两列为修改目标和验收条件。
 
 | 编号 · 页面 | 观察与范围 | 改成什么样 | 怎样复验 |
 | --- | --- | --- | --- |
@@ -28,11 +32,11 @@
 
 ## 实施边界与代码检查
 
-- **下载和安装**。读取[稳定版清单](https://dl.hyprial.com/release/stable.json)的 desktop 项，按系统、架构、包类型和签名状态选择。不要把命令行安装脚本当桌面包。[发布脚本](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/scripts/ci/desktop_mirror.py#L136-L158)生成清单。2026-12-16 下载 [v0.5.6.2](https://github.com/Hyprial/mobe/releases/tag/v0.5.6.2) 的 macOS arm64 包，共 132737783 字节。SHA-256 为 `953adfcc2b537764f075355bd5759fe521385d0c3945902f6eec806621f75405`。与发布清单相符。hdiutil 验证和只读挂载成功，codesign 深度严格验证通过。下载页自动识别和新机安装未测。
-- **启动**。飞书 0.5.6.1 记录旧环境出现 RETRY_INIT。没有证据说明原因或新版已修复。桌面端应分别记录初始化、后台连接、登录页挂载的最后成功阶段。只有到达 [LoginRequiredPage](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/app/LoginRequiredPage.tsx) 才能由界面处理。保留已有数据和登录前网络代理。用空环境、旧环境和后台暂时不可达分别复验。
+- **下载和安装**。读取稳定版清单的 desktop 项，按系统、架构、包类型和签名状态选择。不要把命令行安装脚本当桌面包。发布脚本生成清单。2026-12-16 下载 v0.5.6.2 的 macOS arm64 包，共 132737783 字节。SHA-256 为 `953adfcc2b537764f075355bd5759fe521385d0c3945902f6eec806621f75405`。与发布清单相符。hdiutil 验证和只读挂载成功，codesign 深度严格验证通过。下载页自动识别和新机安装未测。
+- **启动**。飞书 0.5.6.1 记录旧环境出现 RETRY_INIT。没有证据说明原因或新版已修复。桌面端应分别记录初始化、后台连接、登录页挂载的最后成功阶段。只有到达 LoginRequiredPage 才能由界面处理。保留已有数据和登录前网络代理。用空环境、旧环境和后台暂时不可达分别复验。
 - **注册**。#522 的注册按钮是演示。真实邮箱验证由外部账号服务负责。沿用 #1064 核对重发冷却、旧链接状态和换邮箱。客户端等待页持续显示返回方法。飞书的首封未收到是历史记录，本次没有发送邮件。
-- **授权与换号**。[等待面板](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/account/impl/AccountProgressPanel.tsx#L66-L88)在 30 秒和 90 秒更新提示，等待时间与授权码有效期分开。保留手动打开、取消和换号说明。结合 #1048 验证旧请求晚到时不能覆盖新账号。只在当前会话保留待处理邀请，退出或换号后重新核对，不在地址和日志写入原链接。
-- **设备与首页**。[欢迎文案](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/app/first-use/FirstUseWelcome.tsx#L67-L92)和[设备页](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/app/routes/device.tsx#L218-L232)分别调整。只在受邀路径隐藏个人引擎进度。[协作卡](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat/impl/recents/guide/guide-model.ts#L85-L96)要求组织数据就绪且组织数为零。已有其他组织的用户也需要稳定入口。无邀请时保留普通首次设置。
+- **授权与换号**。等待面板在 30 秒和 90 秒更新提示，等待时间与授权码有效期分开。保留手动打开、取消和换号说明。结合 #1048 验证旧请求晚到时不能覆盖新账号。只在当前会话保留待处理邀请，退出或换号后重新核对，不在地址和日志写入原链接。
+- **设备与首页**。欢迎文案和设备页分别调整。只在受邀路径隐藏个人引擎进度。协作卡要求组织数据就绪且组织数为零。已有其他组织的用户也需要稳定入口。无邀请时保留普通首次设置。
 
 回归先跑 `tests/features/first-use` 和 `tests/features/account`，再用真实邮件、外部授权和桌面启动补验。
 
@@ -67,6 +71,6 @@
 
 ## 对照位置
 
-[#522 Demo](https://github.com/Hyprial/mobe/blob/bcbd4d3a3218e392522f58603527f756d12e1398/docs/design/user-journey/first-conversation/preview.html)。dev 取自 42cad686b。尺寸按桌面样式声明列出。
+#522 Demo。dev 取自 42cad686b。尺寸按桌面样式声明列出。
 
-[FirstUseWelcome.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/app/first-use/FirstUseWelcome.tsx) · [FirstUseSetupCard.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/app/first-use/FirstUseSetupCard.tsx) · [first-use.css](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/app/first-use/first-use.css) · [AccountProgressPanel.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/account/impl/AccountProgressPanel.tsx) · [UserSettingsView.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/account/impl/settings/UserSettingsView.tsx) · [guide-model.ts](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/recents/guide/guide-model.ts)
+FirstUseWelcome.tsx · FirstUseSetupCard.tsx · first-use.css · AccountProgressPanel.tsx · UserSettingsView.tsx · guide-model.ts
