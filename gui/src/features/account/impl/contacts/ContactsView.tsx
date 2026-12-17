@@ -127,7 +127,7 @@ export function ContactsView({ controller, initialQuery = '' }: { readonly contr
       </> : undefined}
     >
       <div className="contacts__body" data-page="contacts">
-        <input type="search" aria-label="搜索成员和 Agent" placeholder="搜索成员和 Agent"
+        <input type="search" size={1} aria-label="搜索成员和 Agent" placeholder="搜索成员和 Agent"
           value={query} onChange={event => setQuery(event.target.value)} />
         {agents.status !== 'unavailable' ? (
           <section className="contacts__group" aria-labelledby="contacts-agents" data-contacts-group="agents">
