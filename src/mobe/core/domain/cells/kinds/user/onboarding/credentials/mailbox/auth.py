@@ -155,13 +155,19 @@ def recheck_bound_session(home: Path, expected: BoundSession) -> None:
         raise MailboxPrincipalMismatch("identity-changed")
 
 
+@dataclass(slots=True)
+class _Refresh:
+    future: Future[str] = field(default_factory=Future, repr=False)
+    step: str | None = None
+
+
 class _SessionTokens:
     """Shared by the built-in mailbox and registry clients while a home is in use."""
 
     def __init__(self) -> None:
         self.guard = threading.Lock()
         self.cache: dict[BoundSession, _CachedAccessToken] = {}
-        self.refreshing: dict[BoundSession, Future[str]] = {}
+        self.refreshing: dict[BoundSession, _Refresh] = {}
 
 
 _homes: WeakValueDictionary[Path, _SessionTokens] = WeakValueDictionary()
@@ -219,7 +225,7 @@ class MailboxAccessTokenProvider:
             shared.cache.pop(session, None)
             flight = shared.refreshing.get(session)
             if flight is None:
-                flight = Future()
+                flight = _Refresh()
                 shared.refreshing[session] = flight
                 try:
                     threading.Thread(
@@ -230,26 +236,26 @@ class MailboxAccessTokenProvider:
                     shared.refreshing.pop(session)
                     raise MailboxUnavailable("refresh-incomplete") from None
         try:
-            return flight.result(timeout=remaining())
+            return flight.future.result(timeout=remaining())
         except TimeoutError:
-            raise MailboxUnavailable("timeout").at("token") from None
+            raise MailboxUnavailable("timeout").at(flight.step) from None
 
-    def _finish_refresh(self, session: BoundSession, flight: Future[str]) -> None:
+    def _finish_refresh(self, session: BoundSession, flight: _Refresh) -> None:
         try:
-            flight.set_result(self._exchange(session))
+            flight.future.set_result(self._exchange(session, flight))
         except Exception as error:
-            flight.set_exception(error)
+            flight.future.set_exception(error)
         finally:
             with self._tokens.guard:
                 self._tokens.refreshing.pop(session)
 
-    def _exchange(self, session: BoundSession) -> str:
+    def _exchange(self, session: BoundSession, flight: _Refresh) -> str:
         deadline = self._clock() + _REFRESH_BUDGET_S
 
         def remaining() -> float:
             return max(0.0, deadline - self._clock())
 
-        tokens = self._refresh_under_lock(session, remaining=remaining)
+        tokens = self._refresh_under_lock(session, flight, remaining=remaining)
         try:
             self._wire_contract.verify_access_token_claims(
                 tokens.access_token,
@@ -275,13 +281,13 @@ class MailboxAccessTokenProvider:
     def _refresh_under_lock(
         self,
         session: BoundSession,
+        flight: _Refresh,
         *,
         remaining: Callable[[], float],
     ) -> TokenSet:
         tokens: TokenSet | None = None
         error: MailboxError = MailboxUnavailable("refresh-incomplete")
         intent_kept = False
-        step: list[str | None] = [None]
         wait_budget = remaining()
         if wait_budget <= 0:
             raise MailboxUnavailable("timeout")
@@ -304,11 +310,11 @@ class MailboxAccessTokenProvider:
                 )
 
                 def fetch_endpoints(wait: float | None):
-                    step[0] = "discovery"
+                    flight.step = "discovery"
                     return client.fetch_endpoints(profile, timeout=wait)
 
                 def post_token(url: str, data: Any, wait: float | None):
-                    step[0] = "token"
+                    flight.step = "token"
                     return client.request_json(url, data=data, timeout=wait)
 
                 try:
@@ -350,7 +356,7 @@ class MailboxAccessTokenProvider:
                 else MailboxUnavailable("issuer-answer-malformed")
             )
         if tokens is None:
-            raise error.at(step[0]) from None
+            raise error.at(flight.step) from None
         return tokens
 
 
