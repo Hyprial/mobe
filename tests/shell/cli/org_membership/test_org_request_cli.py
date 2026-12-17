@@ -174,6 +174,35 @@ def test_org_request_joins_in_one_step_and_reuses_org_join_result(
     assert join_human.exit_code == 0, join_human.output
     assert req_human.exit_code == 0, req_human.output
     assert req_human.stdout == join_human.stdout
+    for result in (join_human, req_human):
+        assert "mobe org list" in result.stderr
+        assert "active" in result.stderr
+        assert "partial" in result.stderr
+    assert [call["method"] for call in calls[2:]] == ["org.join", "org.request"]
+
+
+def test_org_list_explains_partial_without_retry_or_selection(monkeypatch, tmp_path: Path) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    calls = []
+    org = {"org": "group-acme", "state": "partial", "current": False}
+
+    def request(method, params=None, **kwargs):
+        calls.append(method)
+        return {"ok": True, "orgs": [org]}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    human = CliRunner().invoke(_cli_root_app, ["org", "list"])
+    assert human.exit_code == 0
+    assert "partial" in human.stdout
+    assert "mobe org use" in human.stderr and "active" in human.stderr
+    assert "mobe org list" in human.stderr
+    machine = CliRunner().invoke(_cli_root_app, ["org", "list", "--json"])
+    assert json.loads(machine.stdout) == {"ok": True, "orgs": [org]}
+    assert machine.stderr == ""
+    org["state"] = "active"
+    ready = CliRunner().invoke(_cli_root_app, ["org", "list"])
+    assert ready.exit_code == 0 and not ready.stderr
+    assert calls == ["org.list"] * 3
 
 
 def test_org_request_reads_stdin_and_rejects_empty_address(
