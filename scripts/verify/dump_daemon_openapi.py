@@ -34,26 +34,27 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--check", action="store_true", help="compare the snapshot")
     mode.add_argument("--write", action="store_true", help="rewrite the snapshot")
     args = parser.parse_args(argv)
+    target = TARGET.relative_to(ROOT).as_posix()
     verify_registry()
     expected = dumps(daemon_openapi())
     if args.write:
         TARGET.parent.mkdir(parents=True, exist_ok=True)
         TARGET.write_text(expected, encoding="utf-8", newline="\n")
-        print(f"wrote {TARGET.relative_to(ROOT)}")
+        print(f"wrote {target}")
         return 0
     try:
         actual = TARGET.read_text(encoding="utf-8")
     except FileNotFoundError:
-        print(f"missing {TARGET.relative_to(ROOT)}; run with --write", file=sys.stderr)
+        print(f"missing {target}; run with --write", file=sys.stderr)
         return 1
     if actual != expected:
         print(
-            f"{TARGET.relative_to(ROOT)} is stale; run "
+            f"{target} is stale; run "
             "`uv run python scripts/verify/dump_daemon_openapi.py --write`",
             file=sys.stderr,
         )
         return 1
-    print(f"PASS {TARGET.relative_to(ROOT)}")
+    print(f"PASS {target}")
     return 0
 
 
