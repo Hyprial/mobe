@@ -317,7 +317,7 @@ describe('group-new controller and view', () => {
     const navigate = vi.fn();
     render(<GroupNewHarness capabilities={groupCapabilities(createGroup)} navigate={navigate} toast={toast} />);
 
-    await screen.findByRole('switch', { name: 'Worker · Agent' });
+    await screen.findByRole('checkbox', { name: 'Worker · Agent' });
     const submit = screen.getByRole('button', { name: '创建群聊' });
     fireEvent.click(submit);
     expect(toast).toHaveBeenLastCalledWith({ tone: 'warning', text: '先给群聊起个名字' });
@@ -336,10 +336,10 @@ describe('group-new controller and view', () => {
     const navigate = vi.fn();
     render(<GroupNewHarness capabilities={groupCapabilities(createGroup)} navigate={navigate} toast={toast} />);
 
-    const workerSwitch = await screen.findByRole('switch', { name: 'Worker · Agent' });
+    const workerCheckbox = await screen.findByRole('checkbox', { name: 'Worker · Agent' });
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: ' 网络架构讨论 ' } });
-    fireEvent.click(workerSwitch);
-    expect(workerSwitch).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(workerCheckbox);
+    expect(workerCheckbox).toBeChecked();
 
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: CREATED_GROUP_ID }));
@@ -358,14 +358,14 @@ describe('group-new controller and view', () => {
     const navigate = vi.fn();
     render(<GroupNewHarness capabilities={groupCapabilities(createGroup)} navigate={navigate} toast={toast} />);
 
-    const workerSwitch = await screen.findByRole('switch', { name: 'Worker · Agent' });
+    const workerCheckbox = await screen.findByRole('checkbox', { name: 'Worker · Agent' });
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '评审群' } });
-    fireEvent.click(workerSwitch);
+    fireEvent.click(workerCheckbox);
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 
     await waitFor(() => expect(toast).toHaveBeenCalledWith({ tone: 'error', text: '创建群聊暂不可用。' }));
     expect(screen.getByLabelText('群聊名称')).toHaveValue('评审群');
-    expect(workerSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(workerCheckbox).toBeChecked();
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -384,9 +384,9 @@ describe('group-new controller and view', () => {
     const navigate = vi.fn();
     render(<GroupNewHarness capabilities={groupCapabilities(createGroup)} navigate={navigate} toast={toast} />);
 
-    const workerSwitch = await screen.findByRole('switch', { name: 'Worker · Agent' });
+    const workerCheckbox = await screen.findByRole('checkbox', { name: 'Worker · Agent' });
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '重试群' } });
-    fireEvent.click(workerSwitch);
+    fireEvent.click(workerCheckbox);
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 
     expect(await screen.findByText('结果未知。')).toBeInTheDocument();
@@ -407,7 +407,7 @@ describe('group-new controller and view', () => {
     const navigate = vi.fn();
     const props = { capabilities, navigate, toast: vi.fn() };
     const form = render(<GroupNewHarness {...props} />);
-    fireEvent.click(await screen.findByRole('switch', { name: 'Worker · Agent' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Worker · Agent' }));
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '原群名' } });
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
     await screen.findByText('结果未知。');
@@ -430,7 +430,7 @@ describe('group-new controller and view', () => {
     const createGroup = vi.fn(() => new Promise<GroupDetail>(resolve => { complete = resolve; }));
     const navigate = vi.fn();
     const form = render(<GroupNewHarness capabilities={groupCapabilities(createGroup)} navigate={navigate} toast={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('switch', { name: 'Worker · Agent' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Worker · Agent' }));
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '新群' } });
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
     expect(createGroup).toHaveBeenCalledOnce();
@@ -446,9 +446,9 @@ describe('group-new controller and view', () => {
     const people = vi.fn(async () => [person, { ...person, owner: 'owner', displayName: '我' },
       { ...person, owner: null, displayName: '访客', kind: 'guest' as const }]);
     render(<GroupNewHarness capabilities={groupCapabilities(createGroup, false)} navigate={vi.fn()} toast={vi.fn()} people={people} />);
-    fireEvent.click(await screen.findByRole('switch', { name: '小周' }));
-    expect(screen.queryByRole('switch', { name: '我' })).toBeNull();
-    expect(screen.queryByRole('switch', { name: '访客' })).toBeNull();
+    fireEvent.click(await screen.findByRole('checkbox', { name: '小周' }));
+    expect(screen.queryByRole('checkbox', { name: '我' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: '访客' })).toBeNull();
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '两人评审' } });
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
     await waitFor(() => expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({ members: ['user:zhou'] })));

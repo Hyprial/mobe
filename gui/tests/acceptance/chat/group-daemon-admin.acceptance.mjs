@@ -284,14 +284,14 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
       const candidates = form.getByRole('group', { name: '选择群成员', exact: true });
       await candidates.getByRole('searchbox', { name: '搜索成员' }).waitFor();
       for (const name of Object.values(names)) {
-        await candidates.getByRole('switch', { name: `${name} · Agent`, exact: true }).waitFor();
+        await candidates.getByRole('checkbox', { name: `${name} · Agent`, exact: true }).waitFor();
       }
-      assert.equal(await candidates.getByRole('switch').count(), Object.keys(names).length);
+      assert.equal(await candidates.getByRole('checkbox').count(), Object.keys(names).length);
       assert.equal(net.posts.slice(openIdx).filter(entry => entry.method === 'conversations.create').length, 0);
 
       const newTitle = `G7 新群 ${stamp}`;
       await page.getByLabel('群聊名称').fill(newTitle);
-      await form.getByRole('switch', { name: `${names.c} · Agent`, exact: true }).click();
+      await form.getByRole('checkbox', { name: `${names.c} · Agent`, exact: true }).click();
       const submitIdx = net.posts.length;
       const submitReceiptIdx = net.receipts.length;
       await form.getByRole('button', { name: '创建群聊', exact: true }).click();
@@ -365,7 +365,7 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
 
       await page.getByRole('button', { name: /添加成员/ }).click();
       const candidateList = page.getByRole('list', { name: '待添加成员', exact: true });
-      await candidateList.getByRole('switch', { name: names.c, exact: true }).click();
+      await candidateList.getByRole('checkbox', { name: names.c, exact: true }).click();
       const addIdx = net.posts.length;
       await page.getByRole('button', { name: '添加', exact: true }).click();
       await members.getByText(names.c, { exact: true }).waitFor();
@@ -381,7 +381,7 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
         [rows.a.agentId, rows.b.agentId, rows.c.agentId, `user:${OWNER}`].sort());
 
       await page.getByRole('button', { name: /添加成员/ }).click();
-      await candidateList.getByRole('switch', { name: names.d, exact: true }).click();
+      await candidateList.getByRole('checkbox', { name: names.d, exact: true }).click();
       const preview = await ipcCall(daemon.socketPath, 'agent.destroy.preview', { name: names.d });
       const destroyed = await ipcCall(daemon.socketPath, 'agent.destroy', { operationId: preview.operationId });
       assert.equal(destroyed?.destroyed, true);
@@ -436,7 +436,7 @@ test('real-daemon group create recovers dropped conversations.create answer with
 
       const title = `G9 群 ${stamp}`;
       await page.getByLabel('群聊名称').fill(title);
-      await form.getByRole('switch', { name: `${nameA} · Agent`, exact: true }).click();
+      await form.getByRole('checkbox', { name: `${nameA} · Agent`, exact: true }).click();
 
       const firstIdx = net.posts.length;
       await form.getByRole('button', { name: '创建群聊', exact: true }).click();

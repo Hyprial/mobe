@@ -2,7 +2,7 @@
  * Decision record (S6 and GUI rework P1): Real daemon group acceptance covers the recent conversation list,
  * bounded and isolated history polling, membership events, send receipts, quotes, and departed member names.
  * Isolated agents send through IPC, and the group is created through the CLI.
- * Keyboard coverage follows the creation page, including the New menu, member switch and Back control.
+ * Keyboard coverage follows the creation page, including the New menu, member checkbox and Back control.
  * At 390px the sidebar serves as home and opens a conversation through either a recent row or Contacts.
  */
 
@@ -482,10 +482,10 @@ async function assertCreatePageKeyboard(page, firstMember) {
   await title.focus();
   await page.keyboard.type('键盘创建');
   assert.equal(await title.inputValue(), '键盘创建');
-  const member = form.getByRole('switch', { name: `${firstMember} · Agent`, exact: true });
+  const member = form.getByRole('checkbox', { name: `${firstMember} · Agent`, exact: true });
   await member.focus();
   await page.keyboard.press('Space');
-  assert.equal(await member.getAttribute('aria-checked'), 'true');
+  assert.equal(await member.isChecked(), true);
   assert.equal(await form.getByRole('button', { name: '创建群聊', exact: true }).isEnabled(), true);
   const back = form.getByRole('button', { name: '返回对话', exact: true });
   await back.focus();

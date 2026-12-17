@@ -251,7 +251,7 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     const navigate = vi.fn();
     const view = render(<CreateGroup capabilities={capabilities} navigate={navigate} />);
 
-    await user.click(await screen.findByRole('switch', { name: 'worker · Agent' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'worker · Agent' }));
     await user.type(screen.getByRole('textbox', { name: '群聊名称' }), title);
     await user.click(screen.getByRole('button', { name: '创建群聊' }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId }));
@@ -297,12 +297,14 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     expect(screen.queryByRole('button', { name: /移除/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '＋ 添加成员' }));
-    const reviewerSwitch = await screen.findByRole('switch', { name: 'reviewer' });
-    expect(screen.queryByRole('switch', { name: 'worker' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: 'legacy' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: 'remote' })).not.toBeInTheDocument();
+    const reviewerCheckbox = await screen.findByRole('checkbox', { name: 'reviewer' });
+    expect(screen.queryByRole('checkbox', { name: 'worker' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'legacy' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'remote' })).not.toBeInTheDocument();
 
-    await user.click(reviewerSwitch);
+    await user.click(reviewerCheckbox);
+    expect(reviewerCheckbox).toBeChecked();
+    expect(addSpy).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '添加' }));
 
     expect(addSpy).toHaveBeenCalledTimes(1);
@@ -381,13 +383,13 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
 
     await user.click(await screen.findByRole('button', { name: '打开对象面板' }));
     await user.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    await user.click(await screen.findByRole('switch', { name: 'reviewer' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'reviewer' }));
     await user.click(screen.getByRole('button', { name: '添加' }));
     expect(await screen.findByText(/找不到这个 Agent/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: '放弃' }));
 
     mode = 'unknown';
-    await user.click(screen.getByRole('switch', { name: 'reviewer' }));
+    await user.click(screen.getByRole('checkbox', { name: 'reviewer' }));
     await user.click(screen.getByRole('button', { name: '添加' }));
     expect(await screen.findByText('结果未知。')).toBeVisible();
     expect(addKeys).toHaveLength(1);

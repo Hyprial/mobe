@@ -251,14 +251,14 @@ describe('group panel add members', () => {
     });
     render(<GroupHarness caps={capabilities({ addMember })} />);
     fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    const research = await screen.findByRole('switch', { name: 'Research' });
-    expect(screen.queryByRole('switch', { name: 'Worker' })).toBeNull();
+    const research = await screen.findByRole('checkbox', { name: 'Research' });
+    expect(screen.queryByRole('checkbox', { name: 'Worker' })).toBeNull();
     fireEvent.click(research);
-    fireEvent.click(screen.getByRole('switch', { name: 'Writer' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Writer' }));
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
 
     expect(await screen.findByRole('button', { name: '放弃' })).toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: 'Research' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Research' })).toBeNull();
     expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
@@ -275,15 +275,15 @@ describe('group panel add members', () => {
     });
     render(<GroupHarness caps={capabilities({ addMember })} />);
     fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    fireEvent.click(await screen.findByRole('switch', { name: 'Research' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'Writer' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Research' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Writer' }));
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
     expect(await screen.findByRole('button', { name: '放弃' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '放弃' }));
     expect(addMember).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('switch', { name: 'Research' })).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByRole('switch', { name: 'Writer' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('checkbox', { name: 'Research' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Writer' })).toBeChecked();
   });
 
   it('starts one add run and leaves the edit view alone when a member receipt arrives', async () => {

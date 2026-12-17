@@ -25,3 +25,23 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
+.member-choice__target {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--ui-space-10);
+  min-height: var(--ui-space-10);
+  cursor: pointer;
+}
+
+.member-choice__target input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ui-mobe-purple-deep);
+  cursor: inherit;
+}
+
+.member-choice__target:has(:disabled) {
+  cursor: not-allowed;
+}

@@ -416,9 +416,9 @@ describe('ChatView composer @ mentions', () => {
     expect(getGroupSpy).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole('button', { name: '进入新建群聊' }));
-    const workerSwitch = await screen.findByRole('switch', { name: 'worker · Agent' });
+    const workerCheckbox = await screen.findByRole('checkbox', { name: 'worker · Agent' });
     await user.type(screen.getByLabelText('群聊名称'), 'fresh-group');
-    await user.click(workerSwitch);
+    await user.click(workerCheckbox);
     await user.click(screen.getByRole('button', { name: '创建群聊' }));
 
     const newInput = await screen.findByRole('textbox', { name: '发消息' });

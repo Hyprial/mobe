@@ -2,6 +2,23 @@ import { useId } from 'react';
 import { Chip, Field } from '../../../../components/primitives';
 import './members.css';
 
+interface MemberCheckboxProps {
+  readonly label: string;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (checked: boolean) => void;
+}
+
+/** Selection is local until the user submits the group form. */
+export function MemberCheckbox({ label, checked, disabled, onChange }: MemberCheckboxProps) {
+  return (
+    <label className="member-choice__target">
+      <input type="checkbox" aria-label={label} checked={checked} disabled={disabled}
+        onChange={event => onChange(event.currentTarget.checked)} />
+    </label>
+  );
+}
+
 interface SelectionProps {
   readonly query: string;
   readonly selected: readonly { readonly id: string; readonly label: string }[];

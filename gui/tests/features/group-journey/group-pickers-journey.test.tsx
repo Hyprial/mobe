@@ -237,7 +237,7 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     const navigate = vi.fn();
     renderWithNotifications(<GroupNewHarness capabilities={makeNewCapabilities({ createGroup })} navigate={navigate} />);
 
-    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    await screen.findByRole('checkbox', { name: '周末小帮手 · Agent' });
     const selectedRegion = screen.getByLabelText('已选成员');
     expect(within(selectedRegion).getByText('已选 0 位')).toBeInTheDocument();
     expect(screen.getAllByText(/Alice 的 Agent · 设备 mac-mini/).length).toBeGreaterThanOrEqual(2);
@@ -245,16 +245,16 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     const search = screen.getByRole('searchbox', { name: '搜索成员' });
     expect(search.closest('.ui-field')).not.toBeNull();
     fireEvent.change(search, { target: { value: '小周' } });
-    expect(screen.queryByRole('switch', { name: 'Research · Agent' })).toBeNull();
-    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
+    expect(screen.queryByRole('checkbox', { name: 'Research · Agent' })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: '小周' }));
     expect(within(selectedRegion).getByText('已选 1 位')).toBeInTheDocument();
     expect(within(selectedRegion).getByText('小周')).toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: '周末小帮手' } });
-    expect(screen.queryByRole('switch', { name: '小周' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: '小周' })).toBeNull();
     expect(within(selectedRegion).getByText('已选 1 位')).toBeInTheDocument();
     expect(within(selectedRegion).getByText('小周')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手 · Agent' }));
     expect(within(selectedRegion).getByText('已选 2 位')).toBeInTheDocument();
     expect(within(selectedRegion).getByText('周末小帮手')).toBeInTheDocument();
 
@@ -262,8 +262,8 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     expect(screen.getByText('没有匹配的成员')).toBeInTheDocument();
     expect(within(selectedRegion).getByText('已选 2 位')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '清空搜索' }));
-    expect(screen.getByRole('switch', { name: '小周' })).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('switch', { name: '周末小帮手 · Agent' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('checkbox', { name: '小周' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '周末小帮手 · Agent' })).toBeChecked();
 
     expect(createGroup).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '周末协作' } });
@@ -295,10 +295,10 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
       </OrgDomainProvider>,
     );
 
-    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    await screen.findByRole('checkbox', { name: '周末小帮手 · Agent' });
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '组织前草稿' } });
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
-    fireEvent.click(screen.getByRole('switch', { name: '待删助手 · Agent' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '待删助手 · Agent' }));
     fireEvent.click(screen.getByRole('button', { name: '先创建组织' }));
     expect(onCreateOrg).toHaveBeenCalledOnce();
     expect(navigate).not.toHaveBeenCalled();
@@ -314,7 +314,7 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
         navigate={navigate}
       />,
     );
-    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    await screen.findByRole('checkbox', { name: '周末小帮手 · Agent' });
     expect(screen.getByLabelText('群聊名称')).toHaveValue('');
     expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
     otherSubject.unmount();
@@ -328,10 +328,10 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
         />
       </OrgDomainProvider>,
     );
-    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    await screen.findByRole('checkbox', { name: '周末小帮手 · Agent' });
     expect(screen.getByLabelText('群聊名称')).toHaveValue('组织前草稿');
     await waitFor(() => expect(within(screen.getByLabelText('已选成员')).getByText('已选 1 位')).toBeInTheDocument());
-    expect(screen.getByRole('switch', { name: '周末小帮手 · Agent' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('checkbox', { name: '周末小帮手 · Agent' })).toBeChecked();
     expect(within(screen.getByLabelText('已选成员')).queryByText('待删助手')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
@@ -347,12 +347,12 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
         navigate={navigate}
       />,
     );
-    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    await screen.findByRole('checkbox', { name: '周末小帮手 · Agent' });
     expect(screen.getByLabelText('群聊名称')).toHaveValue('');
     expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '成功清草稿' } });
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手 · Agent' }));
     fireEvent.click(screen.getByRole('button', { name: '前往组织设置' }));
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
     await waitFor(() => expect(createGroup).toHaveBeenCalledTimes(1));
@@ -364,7 +364,7 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
         navigate={navigate}
       />,
     );
-    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    await screen.findByRole('checkbox', { name: '周末小帮手 · Agent' });
     expect(screen.getByLabelText('群聊名称')).toHaveValue('');
     expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
     expect((window.history.state as Record<string, unknown>)?.existingRouteKey).toBe('keep-me');
@@ -376,16 +376,16 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     const first = renderWithNotifications(
       <GroupNewHarness capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-refresh' })} />,
     );
-    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    await screen.findByRole('checkbox', { name: '周末小帮手 · Agent' });
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '刷新保留群' } });
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手 · Agent' }));
     window.dispatchEvent(new Event('beforeunload'));
     first.unmount();
 
     renderWithNotifications(
       <GroupNewHarness capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-refresh' })} />,
     );
-    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    await screen.findByRole('checkbox', { name: '周末小帮手 · Agent' });
     expect(screen.getByLabelText('群聊名称')).toHaveValue('刷新保留群');
     expect(within(screen.getByLabelText('已选成员')).getByText('已选 1 位')).toBeInTheDocument();
     expect(window.localStorage.length).toBe(0);
@@ -399,9 +399,9 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     const caps = makeNewCapabilities({ actor: ALICE, generation: 'g-unk', createGroup });
     const first = renderWithNotifications(<GroupNewHarness capabilities={caps} />);
 
-    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    await screen.findByRole('checkbox', { name: '周末小帮手 · Agent' });
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '未知群' } });
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手 · Agent' }));
     fireEvent.click(screen.getByRole('button', { name: '前往组织设置' }));
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
     expect(await screen.findByText('结果未知。')).toBeInTheDocument();
@@ -426,10 +426,10 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     const navigate = vi.fn();
     renderWithNotifications(<GroupNewHarness capabilities={makeNewCapabilities({ createGroup })} navigate={navigate} toast={toast} />);
 
-    await screen.findByRole('switch', { name: '小周' });
+    await screen.findByRole('checkbox', { name: '小周' });
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '评审群' } });
-    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '小周' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手 · Agent' }));
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 
     expect(await screen.findByText(/不能将其他所有者的对象加入群聊/)).toBeInTheDocument();
@@ -472,16 +472,16 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     expect(within(memberList).getByText(/Alice 的 Agent · 设备 mac-mini · 由你添加/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
-    await screen.findByRole('switch', { name: '周末小帮手' });
-    expect(screen.queryByRole('switch', { name: 'Research' })).toBeNull();
+    await screen.findByRole('checkbox', { name: '周末小帮手' });
+    expect(screen.queryByRole('checkbox', { name: 'Research' })).toBeNull();
 
     const search = screen.getByRole('searchbox', { name: '搜索成员' });
     expect(search.closest('.ui-field')).not.toBeNull();
     const selectedRegion = screen.getByLabelText('已选成员');
     fireEvent.change(search, { target: { value: '小周' } });
-    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '小周' }));
     fireEvent.change(search, { target: { value: '周末小帮手' } });
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手' }));
     expect(within(selectedRegion).getByText('已选 2 位')).toBeInTheDocument();
     expect(within(selectedRegion).getByText('小周')).toBeInTheDocument();
     expect(within(selectedRegion).getByText('周末小帮手')).toBeInTheDocument();
@@ -491,11 +491,11 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     expect(screen.getByRole('list', { name: '群聊成员' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
-    await screen.findByRole('switch', { name: '小周' });
+    await screen.findByRole('checkbox', { name: '小周' });
     expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '小周' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手' }));
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
 
     expect(await screen.findByText(/不能将其他所有者的对象加入群聊/)).toBeInTheDocument();

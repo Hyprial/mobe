@@ -149,16 +149,16 @@ describe('GroupNewView and useGroupNewController extended group creation', () =>
       />,
     );
 
-    const workerSwitch = await screen.findByRole('switch', { name: 'worker · Agent' });
-    expect(screen.getByRole('switch', { name: 'reviewer · Agent' })).toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: /legacy/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: /remote/ })).not.toBeInTheDocument();
+    const workerCheckbox = await screen.findByRole('checkbox', { name: 'worker · Agent' });
+    expect(screen.getByRole('checkbox', { name: 'reviewer · Agent' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /legacy/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /remote/ })).not.toBeInTheDocument();
     expect(createSpy).not.toHaveBeenCalled();
 
     const titleInput = screen.getByLabelText('群聊名称');
     expect(titleInput).toHaveAttribute('maxlength', '200');
     fireEvent.change(titleInput, { target: { value: 'x'.repeat(201) } });
-    await user.click(workerSwitch);
+    await user.click(workerCheckbox);
     await user.click(screen.getByRole('button', { name: '创建群聊' }));
 
     expect(toast).toHaveBeenCalledWith({ tone: 'warning', text: '群聊名称最多 200 个字符' });
@@ -215,9 +215,9 @@ describe('GroupNewView and useGroupNewController extended group creation', () =>
     const navigate = vi.fn();
     const first = render(<GroupNewHarness capabilities={capabilities} navigate={navigate} />);
 
-    const workerSwitch = await screen.findByRole('switch', { name: 'worker · Agent' });
+    const workerCheckbox = await screen.findByRole('checkbox', { name: 'worker · Agent' });
     await user.type(screen.getByLabelText('群聊名称'), 'release-v2');
-    await user.click(workerSwitch);
+    await user.click(workerCheckbox);
     await user.click(screen.getByRole('button', { name: '创建群聊' }));
 
     expect(await screen.findByText('结果未知。')).toBeVisible();
@@ -228,7 +228,7 @@ describe('GroupNewView and useGroupNewController extended group creation', () =>
     render(<GroupNewHarness capabilities={capabilities} navigate={navigate} />);
     expect(await screen.findByText('结果未知。')).toBeVisible();
     expect(screen.getByLabelText('群聊名称')).toHaveValue('release-v2');
-    expect(screen.getByRole('switch', { name: 'worker · Agent' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('checkbox', { name: 'worker · Agent' })).toBeChecked();
 
     shouldFailUnknown = false;
     await user.click(screen.getByRole('button', { name: '重试' }));
@@ -264,14 +264,14 @@ describe('GroupNewView and useGroupNewController extended group creation', () =>
     const navigate = vi.fn();
 
     render(<GroupNewHarness capabilities={makePageCapabilities({ createGroup })} navigate={navigate} toast={toast} />);
-    const workerSwitch = await screen.findByRole('switch', { name: 'worker · Agent' });
+    const workerCheckbox = await screen.findByRole('checkbox', { name: 'worker · Agent' });
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: 'release' } });
-    fireEvent.click(workerSwitch);
+    fireEvent.click(workerCheckbox);
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 
     await waitFor(() => expect(toast).toHaveBeenCalledWith({ tone: 'error', text: '创建群聊暂不可用。' }));
     expect(screen.getByLabelText('群聊名称')).toHaveValue('release');
-    expect(workerSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(workerCheckbox).toBeChecked();
     expect(navigate).not.toHaveBeenCalled();
   });
 });

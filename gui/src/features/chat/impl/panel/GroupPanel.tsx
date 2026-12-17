@@ -9,7 +9,7 @@
  */
 import './panels.css';
 import { useId } from 'react';
-import { MemberSelection } from '../members/MemberSelection';
+import { MemberCheckbox, MemberSelection } from '../members/MemberSelection';
 import { Avatar } from '../../../../components/avatar';
 import { Button, EmptyState, ErrorState, Field, ListRow, LoadingState, Switch } from '../../../../components/primitives';
 import { ObjectOrgPill, ObjectPanelFrame } from '../../../../components/shell';
@@ -37,7 +37,7 @@ function AddMembers({ model, actions }: Props) {
       <ul className="chat-panel__members" aria-label="待添加成员">
         {add.visibleCandidates.map(row => <li key={row.id}>
           <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar size={32} subject={row.avatar} decorative />}
-            trailing={<Switch label={row.label} hideLabel checked={add.selected.includes(row.id)}
+            trailing={<MemberCheckbox label={row.label} checked={add.selected.includes(row.id)}
               disabled={add.busy || add.failed?.id === row.id} onChange={checked => actions.onToggle(row.id, checked)} />} />
           {add.failed?.id === row.id && (
             <div

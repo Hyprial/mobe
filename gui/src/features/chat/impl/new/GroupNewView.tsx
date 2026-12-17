@@ -2,7 +2,7 @@
  * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.12, §2.2, §2.3, layer E):
  * - Pure new-group page framed by `ShellPage title="新建群聊"` with root `data-page="group-new"`.
  * - Name row carries placeholder 「例如：网络架构讨论」 and caps input at 200 characters (§1.15).
- * - Member section renders each candidate as `名 · Agent` or `名` paired with the shared `Switch` primitive.
+ * - Member section renders each candidate as `名 · Agent` or `名` paired with the shared member checkbox.
  * - Without candidates, shows 「还没有可加入的成员」 and disables 「创建群聊」.
  * - Unknown creation result stays in place as a warning `Notice` with a 「重试」 button that replays the same key.
  * - DEV-UI-04 (2026-12-12): adds member search, search-independent selected summary with count and chips,
@@ -10,9 +10,9 @@
  *   explicit cancel, and in-place rejection detail (including cross-owner refusal).
  */
 import { useId, type FormEvent } from 'react';
-import { MemberSelection } from '../members/MemberSelection';
+import { MemberCheckbox, MemberSelection } from '../members/MemberSelection';
 import { Avatar } from '../../../../components/avatar';
-import { Button, EmptyState, ErrorState, LoadingState, Notice, Switch } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, LoadingState, Notice } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
 import {
   GROUP_TITLE_MAX_LENGTH,
@@ -131,9 +131,8 @@ export function GroupNewView({ model, actions }: GroupNewViewProps) {
                             ) : null}
                           </div>
                         </div>
-                        <Switch
+                        <MemberCheckbox
                           label={candidate.label}
-                          hideLabel
                           checked={candidate.checked}
                           disabled={locked}
                           onChange={(checked) => actions.onToggle(candidate.id, checked)}
