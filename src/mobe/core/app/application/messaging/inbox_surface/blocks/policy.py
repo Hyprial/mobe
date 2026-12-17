@@ -237,6 +237,7 @@ def load_member_block(
         member = None if caller_id is None else state.member(caller_id)
         if member is None:
             raise not_member(conversation_id)
+        read = read.for_member(caller_id)
         block = next(
             (
                 ResolvedBlock(

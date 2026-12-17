@@ -243,9 +243,11 @@ def _daemon_request(
         # paths differently: a malformed frame chained the decode error
         # (``from error``), every other refusal was raised bare. A single
         # "clean" mapping would change one of them.
+        translated = services.CliError(error.code, str(error), error.data)
+        translated.response_missing = error.response_missing
         if error.code == "INVALID_JSON" and isinstance(error.__cause__, BaseException):
-            raise services.CliError(error.code, str(error), error.data) from error.__cause__
-        raise services.CliError(error.code, str(error), error.data)
+            raise translated from error.__cause__
+        raise translated
 
 
 def _service_clock() -> object:

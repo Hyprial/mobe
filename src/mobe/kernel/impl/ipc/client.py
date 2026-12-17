@@ -292,7 +292,7 @@ def daemon_request_once(
             # which can be updated; a string constant cannot.
             raise ipc_errors.DaemonUnavailableError(
                 f"cannot connect to the Harness daemon socket "
-                f"{socket_path}: {error}"
+                f"{socket_path}: {error}", before_send=True
             ) from error
         try:
             client.sendall(json.dumps(frame, separators=(",", ":")).encode() + b"\n")
@@ -335,11 +335,11 @@ def daemon_request_once(
                     response = json.loads(line)
                 except (UnicodeDecodeError, json.JSONDecodeError) as error:
                     raise RequestPortError(
-                        "INVALID_JSON", f"invalid daemon IPC response: {error}"
+                        "INVALID_JSON", f"invalid daemon IPC response: {error}", response_missing=True
                     ) from error
                 if not isinstance(response, dict) or response.get("version") != 1:
                     raise RequestPortError(
-                        ipc_errors.VERSION_MISMATCH, "unsupported daemon IPC version"
+                        ipc_errors.VERSION_MISMATCH, "unsupported daemon IPC version", response_missing=True
                     )
                 if response.get("id") != request_id:
                     # Event frames and responses for other request IDs are not
@@ -378,7 +378,7 @@ def daemon_request_once(
                     continue
                 if "result" not in response:
                     raise RequestPortError(
-                        "INVALID_RESPONSE", "daemon response is missing result"
+                        "INVALID_RESPONSE", "daemon response is missing result", response_missing=True
                     )
                 result = response["result"]
                 if tty_fd is not None:
@@ -392,7 +392,7 @@ def daemon_request_once(
                         raise RequestPortError("INVALID_RESPONSE", "incomplete terminal handoff")
                 return result
         raise RequestPortError(
-            "IPC_RESPONSE_TOO_LARGE", "daemon IPC response exceeded 8 MiB"
+            "IPC_RESPONSE_TOO_LARGE", "daemon IPC response exceeded 8 MiB", response_missing=True
         )
     except TimeoutError as error:
         if handoff_phase == "started" and viewer_deadline is not None:

@@ -66,7 +66,7 @@ const noSnapshot = () => null;
 interface TargetsFeed {
   readonly source: ChatNewSource | null;
   readonly retry?: () => void;
-  readonly refreshDirectory?: () => void;
+  readonly refreshDirectory?: (conversationId: string) => void;
 }
 
 function mapDirectTargetRow(row: {
@@ -136,7 +136,7 @@ function useDeliverableTargets(capabilities: GuiCapabilities, reportUnavailable:
         targets: sharedSnapshot.targets,
       },
       retry: () => { void shared.retry(); },
-      refreshDirectory: () => { void shared.refreshDirectory(); },
+      refreshDirectory: conversationId => { void shared.refreshDirectory(conversationId); },
     };
   }
   if (chatTargets) {
@@ -331,7 +331,7 @@ export function useGroupNewController({
       if (detail) {
         persistHistory.current = false;
         clearGroupDraft(capabilities.groupAdmin, draftScope);
-        refreshDirectory?.();
+        refreshDirectory?.(detail.conversationId);
         navigate({ page: 'chat', conversationId: detail.conversationId });
       } else if (groupAdmin?.getSnapshot().create.status === 'rejected') {
         notify({ tone: 'error', text: unavailableText('创建群聊') });

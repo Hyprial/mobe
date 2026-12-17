@@ -50,6 +50,10 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
         <span>最近</span>
         {actions.onNew && <Button variant="ghost" onClick={actions.onNew}>选择对话对象</Button>}
       </div>
+      {model.error && <div className="recents__error">
+        <span role="status">{model.error}</span>
+        {actions.onRetry && <Button variant="ghost" onClick={actions.onRetry}>重新读取会话列表</Button>}
+      </div>}
       <ul className="recents__list">
         {model.rows.map(row => (
           <li key={row.conversationId} data-conversation-id={row.conversationId}>

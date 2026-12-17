@@ -23,7 +23,7 @@ from typing import Any
 from collections.abc import Mapping
 from pathlib import Path
 from mobe.error import codes
-from mobe.kernel import ipc_errors, parse_agent_uri, uri_scheme
+from mobe.kernel import ipc_errors, is_cell_id_segment, parse_agent_uri, uri_scheme
 import json
 import mimetypes
 import os
@@ -275,6 +275,35 @@ def _require_targets(
     raise MissingParameter(ctx=ctx, param=param)
 
 
+def _receipt_check(conversation: str | None) -> str:
+    group = is_group(conversation)
+    known = group or (conversation is not None and is_cell_id_segment(conversation))
+    steps = ["Send result unconfirmed. The message may have arrived. Check before taking action and do not resend."]
+    if not known:
+        steps.append("Find the original conversation with `mobe message conversation list`.")
+    cid = conversation if known else "CONVERSATION_ID"
+    steps.append(f"Read `mobe message history --conversation {cid}`.")
+    if group:
+        steps.append(f"Use `mobe message group show {cid}` for membership only.")
+    else:
+        steps.append("With the original ID, check `mobe message status --from SENDER --message-id MESSAGE_ID`.")
+    return " ".join(steps)
+
+
+def _send_once(services: Any, params: JsonObject) -> Any:
+    try:
+        return services.runtime.request("message.send", params)
+    except (ipc_errors.DaemonUnavailableError, ipc_errors.DaemonDisconnectedError,
+            ipc_errors.IpcTimeoutError, CliError) as error:
+        if isinstance(error, ipc_errors.DaemonUnavailableError) and error.before_send:
+            raise CliError(error.code, f"Message not dispatched. {error}", error.data) from error
+        if isinstance(error, CliError) and not error.response_missing and error.code != codes.SUBMIT_OUTCOME_UNKNOWN:
+            raise
+        raise CliError(error.code, _receipt_check(params.get("conversationId")), error.data) from error
+    except OSError as error:
+        raise OSError(_receipt_check(params.get("conversationId"))) from error
+
+
 @message_app.command("send")
 def send(
     message: list[str] = typer.Argument(..., help="Message text."),
@@ -373,7 +402,7 @@ def send(
             params["mentions"] = [member_id(members, value) for value in mentions]
         if resources:
             params["resourcePaths"] = resources
-        result = services.runtime.request("message.send", params)
+        result = _send_once(services, params)
         if isinstance(result, dict):
             result = _lift_hold(result)
         if (

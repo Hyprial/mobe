@@ -181,6 +181,11 @@ function useChatProjection({
   const identity = capabilities.chatSession?.actor;
   const trusted = typeof identity === 'string' && identity.length > 0;
   const refreshDirectory = useCallback(async () => { await controller?.refreshDirectory(); }, [controller]);
+  useEffect(() => {
+    if (capabilities.groupChatRead && controller?.getSnapshot().status === 'ready') {
+      void controller.refreshDirectory(route.conversationId);
+    }
+  }, [controller, capabilities.groupChatRead, route.conversationId, route.targetUri, route.draftId, route.orgId]);
 
   const participant = identity?.startsWith('u.') ? state.participant ?? identity : identity;
   const groupPort = useMemo<GroupChatPort | undefined>(() => (
@@ -481,7 +486,7 @@ function useChatProjection({
       : missingReason,
     notice: !controller
       ? '当前连接不能读取对话。'
-      : state.recoveryPending ? null : (directEntry?.notice ?? state.notice ?? null),
+      : state.recoveryPending ? null : (directEntry?.notice ?? ([state.notice, state.directoryNotice].filter(Boolean).join(' ') || null)),
     recovery: state.recoveryPending
       ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
       : null,

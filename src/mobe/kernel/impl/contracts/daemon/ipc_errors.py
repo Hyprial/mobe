@@ -328,9 +328,13 @@ class DaemonRestoringError(TransientDaemonError):
 
 
 class DaemonUnavailableError(TransientDaemonError):
-    """The daemon socket could not be connected (down / mid-restart)."""
+    """Only a local connect failure proves no request frame was sent."""
 
     CODE = DAEMON_UNAVAILABLE
+
+    def __init__(self, message: str, data: Any | None = None, *, before_send: bool = False) -> None:
+        super().__init__(message, data)
+        self.before_send = before_send
 
 
 class DaemonDisconnectedError(TransientDaemonError):
