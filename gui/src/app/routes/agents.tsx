@@ -49,6 +49,7 @@ import {
   AgentEditView,
   AgentPanelView,
   DeleteAgentDialog,
+  confirmedRow,
   createAgentPorts,
   readTrialEntry,
   useAgentEditController,
@@ -142,6 +143,19 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
   const avatarShown = usePageAvailable('avatar');
   const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'agent', agentId: route.agentId }));
   const agentId = route.agentId;
+  const [creation, setCreation] = useState(() => {
+    const result = shared.drafts?.creation;
+    return route.focusTitle && result?.agentId === agentId ? result : undefined;
+  });
+  const [problem, setProblem] = useState<string>();
+  const [opening, setOpening] = useState(false);
+  const contacts = usePageAvailable('contacts');
+  const chatAvailable = usePageAvailable('chat-new') && Boolean(ctx.capabilities.chatTargets
+    && ctx.capabilities.messageRead && ctx.capabilities.chatSend && ctx.capabilities.chatSession?.actor);
+  useEffect(() => {
+    if (shared.drafts) delete shared.drafts.creation;
+    if (!route.focusTitle) setCreation(undefined);
+  }, [route.focusTitle, shared.drafts]);
   const [deleting, setDeleting] = useState(false);
   const [openingTrial, setOpeningTrial] = useState(false);
   const chat = useSharedConnectedChat(ctx.capabilities);
@@ -149,8 +163,42 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
   const epoch = useRef(0);
   useEffect(() => {
     setOpeningTrial(false);
+    setOpening(false);
     return () => { epoch.current += 1; };
-  }, [agentId, chat]);
+  }, [agentId, chat, creation, chatAvailable, deleting]);
+  async function openCreatedChat() {
+    const list = shared.ports?.list;
+    if (opening || !chat || !list || !creation || !chatAvailable) return;
+    const turn = ++epoch.current;
+    setOpening(true);
+    setProblem(undefined);
+    try {
+      const rows = await list();
+      if (turn !== epoch.current) return;
+      if (!confirmedRow(rows, creation)) {
+        setCreation(undefined);
+        setProblem('Agent 已移除或无法确认身份，请核对通讯录。');
+        return;
+      }
+      if (chat.getSnapshot().status === 'error') await chat.retry();
+      else await chat.refreshTargets();
+      if (turn !== epoch.current) return;
+      const state = chat.getSnapshot();
+      const targets = state.targets.filter(row => row.id === creation.uri || row.agentId === agentId);
+      const target = targets[0];
+      if (state.status !== 'ready' || state.targetRefresh || state.recoveryPending
+          || Object.values(state.entries).some(entry => entry.operation?.status === 'in-flight')
+          || targets.length !== 1 || target.kind !== 'agent' || target.agentId !== agentId || target.id !== creation.uri) {
+        setProblem('暂时无法核对聊天对象或对话权限，请稍后重试。');
+        return;
+      }
+      ref.current.navigate({ page: 'chat', targetUri: target.id });
+    } catch {
+      if (turn === epoch.current) setProblem('读取 Agent 列表失败，请检查权限或稍后重试。');
+    } finally {
+      if (turn === epoch.current) setOpening(false);
+    }
+  }
   async function tryChat() {
     if (openingTrial) return;
     if (!chat || !ctx.capabilities.chatSend || !ctx.capabilities.chatSession?.actor) {
@@ -184,9 +232,27 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
   });
   const name = model.basics.displayName || agentId;
   const setup = useAgentSetup(ctx, model);
+  const gone = model.status === 'gone';
+  const result = creation && !gone ? creation : undefined;
+  const onContacts = contacts ? () => ref.current.navigate({ page: 'contacts' }) : undefined;
+  const entry = result || problem || (creation && gone) ? {
+    result,
+    problem,
+    opening,
+    onContacts,
+    onChat: result?.stable && result.uri && chatAvailable && chat && shared.ports?.list ? openCreatedChat : undefined,
+    onManage: result && shared.ports?.list && model.status === 'ready'
+      ? () => ref.current.openPanel({ kind: 'agent', agentId }) : undefined,
+    dismiss: () => {
+      epoch.current += 1;
+      setCreation(undefined);
+      setProblem(undefined);
+    },
+  } : undefined;
   return (
     <>
-      <AgentEditView model={model} actions={{ ...actions, ...setup.action, onTryChat: tryChat, openingTrial }} focusTitle={route.focusTitle === true} />
+      <AgentEditView model={model} actions={{ ...actions, ...setup.action, onTryChat: tryChat, openingTrial }}
+        entry={entry} focusTitle={route.focusTitle === true} />
       {setup.dialog}
       {deleting && loadPreview && destroy ? (
         <DeleteAgentDialog
@@ -258,6 +324,7 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
   const shared = useSharedInput(ctx, ref);
   const avatarShown = usePageAvailable('avatar');
   const contactsShown = usePageAvailable('contacts');
+  const editAvailable = usePageAvailable('agent-edit');
   const draft = ctx.shell.avatarDraft.get(NEW_AGENT_AVATAR);
   const image = useAvatarImage(ctx.ports?.avatar, draft?.imageId ?? null);
   const set = ctx.ports?.avatar.set;
@@ -277,8 +344,9 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
       return `头像没有保存：${avatarFailureMessage(error).text}`;
     }
   };
-  const { model, actions, directoryDialog } = useAgentEditController({
+  const { model, actions, directoryDialog, unconfirmed } = useAgentEditController({
     ...shared,
+    editAvailable,
     mode: { kind: 'create' },
     shell: facade,
     avatar: { look: draft?.look ?? null, image, ...(draft?.imageId ? { imageChange: 'uploaded' as const } : {}) },
@@ -296,7 +364,7 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
   });
   return (
     <>
-      <AgentEditView model={model} actions={{ ...actions, ...setup.action, onDiscard }} />
+      <AgentEditView model={model} actions={{ ...actions, ...setup.action, onDiscard }} unconfirmed={unconfirmed} />
       {setup.dialog}
       {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
     </>
@@ -347,8 +415,9 @@ export const agentsModule = defineRouteModule<AgentsModulePorts>({
     agents: createAgentPorts(input), avatar: createAvatarPorts(input), agentProviders: createProviderAccountsApi(input),
   }),
   pages: {
-    'agent-create': (ctx) => <AgentCreatePage ctx={ctx} />,
-    'agent-edit': (ctx) => <AgentEditPage key={ctx.route.agentId} ctx={ctx} route={ctx.route} />,
+    'agent-create': (ctx) => <AgentCreatePage key={ctx.state.sessionIdentity} ctx={ctx} />,
+    'agent-edit': (ctx) => <AgentEditPage key={JSON.stringify([ctx.route.focusTitle && ctx.state.sessionIdentity, ctx.route.agentId])}
+      ctx={ctx} route={ctx.route} />,
     avatar: (ctx) => <AvatarPage key={avatarPageKey(ctx.route.subject)} ctx={ctx} subject={ctx.route.subject} />,
   },
   panels: {
