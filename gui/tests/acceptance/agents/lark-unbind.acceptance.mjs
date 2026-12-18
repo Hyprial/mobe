@@ -128,7 +128,7 @@ async function runLarkUnbindBrowser(gui, daemon, evidenceDir, { adapter, expecte
   };
   try {
     await mkdir(evidenceDir, { recursive: true });
-    await page.goto(gui.launchUrl, { waitUntil: 'networkidle' });
+    await page.goto(gui.launchUrl, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
 
     const normal = await draftRemoval();

@@ -9,20 +9,22 @@
  *   isolated homes without provider credentials exercise the real daemon path.
  * - Test 1 verifies first send omits `conversationId`, adopts returned id,
  *   replaces local `"已发送"` row with recorded entry, stops `conversations.list`
- *   polling after attach, matches IPC `conversations.history` `messageId`,
+ *   refreshes after attach, matches IPC `conversations.history` `messageId`,
  *   displays agent reply in the same conversation, reuses `adoptedId` on second
- *   send, labels own row `'你'` and reply row with agent name, never calls
- *   `message.history`, and keeps history polling bounded without polling the Agent
- *   directory while the conversation is open.
+ *   send without duplicates, labels own row `'你'` and reply row with agent
+ *   name, never calls `message.history`, subscribes to `documentId` via
+ *   `daemon.subscribe`, emits zero history reads during silence, and reconciles
+ *   on foreground return and tab switch.
  * - Test 2 uses `startIpcDropProxy` (`dropMethod: 'message.send'`) to drop one
  *   real `message.send` IPC response, verifies unknown-result recovery without
  *   auto-resend or auto-lookup while switching to `other`, verifies manual
  *   `查询原消息结果` settles onto `unique` while leaving `other` empty, and
  *   verifies legacy `conversationId` listing, reading, and reply preservation.
- * - Test 3 stops the daemon with `SIGTERM` (`stopChild`), verifies polling
- *   failure preserves loaded messages, unlinks stale `daemon.sock`, restarts
- *   daemon on the same root (`prepareHome: false`), and
- *   verifies history resumes with 0 post-restart 5xx errors.
+ * - Test 3 stops the daemon with `SIGTERM` (`stopChild`), verifies stream
+ *   interruption preserves loaded messages, unlinks stale `daemon.sock`,
+ *   restarts daemon on the same root (`prepareHome: false`), and verifies
+ *   subscription reconnect and history reconciliation with 0 post-restart 5xx
+ *   errors and no duplicate sends.
  */
 
 import assert from 'node:assert/strict';
@@ -30,7 +32,16 @@ import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { launchBrowser, openChatPage, openFromPlus, chatPage, openTargetChat, recentConversation } from '../support/browser.mjs';
+import {
+  chatPage,
+  isEventStreamResponse,
+  launchBrowser,
+  openChatPage,
+  openFromPlus,
+  openTargetChat,
+  recentConversation,
+  returnToForeground,
+} from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -81,6 +92,7 @@ function attachRecorder(page, origin) {
   page.on('response', async (response) => {
     const url = new URL(response.url());
     if (url.origin !== origin || !url.pathname.startsWith('/daemon/request/')) return;
+    if (isEventStreamResponse(response)) return;
     const requestAtMs = requestTimes.get(response.request()) ?? Date.now();
     const body = await response.json().catch(() => null);
     receipts.push({
@@ -92,7 +104,7 @@ function attachRecorder(page, origin) {
 }
 
 async function openChatApp(page, handoffPath, launchUrl) {
-  await page.goto(launchUrl, { waitUntil: 'networkidle' });
+  await page.goto(launchUrl, { waitUntil: 'domcontentloaded' });
   await page.locator(CONNECTED_READY).waitFor();
   await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
   await openChatPage(page);
@@ -198,7 +210,7 @@ async function sendMessage(page, text) {
   await page.getByRole('button', { name: '发送' }).click();
 }
 
-test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and messageId parity', { timeout: 300_000 }, async () => {
+test('real-daemon 1:1 chat happy path, reply, sender label, SSE silence/reconcile, and messageId parity', { timeout: 300_000 }, async () => {
   if (!driverEnabled('daemon')) {
     recordNotRun('actual-cli chat-daemon happy-path', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
@@ -296,14 +308,49 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       assert.equal(await replyRow.getAttribute('data-author'), 'other');
       assert.equal(await chatPage(page).getByRole('heading', { name: unique, exact: true }).count(), 1);
 
-      const rateFrom = Date.now();
-      await delay(12_000);
-      const windowPosts = net.posts.filter((entry) => entry.atMs >= rateFrom);
+      await waitFor(
+        () => net.posts.some((entry) => entry.method === 'daemon.subscribe' && entry.params?.conversationId === documentId),
+        'daemon.subscribe scoped to direct documentId',
+        10_000,
+      );
+      await waitFor(
+        () => net.receipts.some(
+          (entry) => entry.method === 'conversations.history'
+            && entry.body?.result?.entries?.some((row) => row.message === secondText),
+        ),
+        'second sent message settled in conversations.history',
+        15_000,
+      );
+      await delay(500);
+      const silentFrom = Date.now();
+      await delay(6_000);
+      const silentPosts = net.posts.filter((entry) => entry.atMs >= silentFrom);
       assert.equal(net.posts.filter((entry) => entry.method === 'message.history').length, 0);
-      const historyPolls = windowPosts.filter((entry) => entry.method === 'conversations.history').length;
-      const agentPolls = windowPosts.filter((entry) => entry.method === 'agent.list').length;
-      assert.ok(historyPolls >= 1 && historyPolls <= 8, `expected bounded conversations.history polls, got ${historyPolls}`);
-      assert.equal(agentPolls, 0, 'open chat does not poll the Agent directory');
+      const silentHistoryReads = silentPosts.filter((entry) => entry.method === 'conversations.history').length;
+      const silentListReads = silentPosts.filter((entry) => entry.method === 'conversations.list').length;
+      const silentAgentReads = silentPosts.filter((entry) => entry.method === 'agent.list').length;
+      assert.equal(silentHistoryReads, 0, `expected 0 conversations.history reads while silent, got ${silentHistoryReads}`);
+      assert.equal(silentListReads, 0, 'open silent chat does not re-read conversations.list');
+      assert.equal(silentAgentReads, 0, 'open silent chat does not re-read agent.list');
+      assert.equal(net.posts.filter((entry) => entry.method === 'message.send').length, 2);
+
+      const foregroundIdx = net.posts.length;
+      await returnToForeground(page);
+      await waitFor(
+        () => net.posts.slice(foregroundIdx).some(
+          (entry) => entry.method === 'daemon.subscribe' && entry.params?.conversationId === documentId,
+        ),
+        'foreground daemon.subscribe reconnect for documentId',
+        10_000,
+      );
+      await waitFor(
+        () => net.posts.slice(foregroundIdx).some(
+          (entry) => entry.method === 'conversations.history' && entry.params?.conversationId === documentId,
+        ),
+        'foreground conversations.history reconcile for documentId',
+        10_000,
+      );
+      assert.equal(net.posts.filter((entry) => entry.method === 'message.send').length, 2);
 
       await page.getByRole('button', { name: `与 ${unique} 新建对话`, exact: true }).click();
       await page.getByRole('tab', { name: /新对话/, selected: true }).waitFor();
@@ -317,18 +364,32 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       assert.ok(third.params.conversationId && third.params.conversationId !== adoptedId);
       const nextDocument = await documentIdOf(daemon.socketPath, agent, third.params.conversationId);
       assert.ok(nextDocument && nextDocument !== documentId);
+      await waitFor(
+        () => net.posts.some((entry) => entry.method === 'daemon.subscribe' && entry.params?.conversationId === nextDocument),
+        'daemon.subscribe switches to new direct tab documentId',
+        10_000,
+      );
       const strip = chatPage(page).getByRole('tablist');
       await strip.locator(`[data-tab-id="${nextDocument}"]`).waitFor();
+      const backTabIdx = net.posts.length;
       await strip.locator(`[data-tab-id="${documentId}"]`).click();
       await ownRow.waitFor();
+      await waitFor(
+        () => net.posts.slice(backTabIdx).some(
+          (entry) => entry.method === 'daemon.subscribe' && entry.params?.conversationId === documentId,
+        ),
+        'daemon.subscribe returns to original direct documentId',
+        10_000,
+      );
       assert.equal(await chatPage(page).getByText(separate).count(), 0);
+      assert.equal(net.posts.filter((entry) => entry.method === 'message.send').length, 3);
 
       assert.deepEqual(net.pageErrors, []);
       await browser.close();
       browser = null;
       await terminateGuiAndCheck(gui, { daemon });
       process.stdout.write(
-        `PASS actual-cli chat-daemon-happy adopted=${adoptedId} historyPolls=${historyPolls} agentPolls=${agentPolls}\n`,
+        `PASS actual-cli chat-daemon-happy adopted=${adoptedId} silentHistoryReads=${silentHistoryReads} silentAgentReads=${silentAgentReads}\n`,
       );
     } finally {
       if (browser !== null) await browser.close().catch(() => undefined);
@@ -420,7 +481,8 @@ test('real-daemon 1:1 chat recovers dropped message.send response and handles le
 
       const legacyDocument = await documentIdOf(daemon.upstreamPath, uniqueUri, legacyId);
       assert.ok(legacyDocument, 'a legacy conversation has a document id');
-      await page.reload({ waitUntil: 'networkidle' });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator(CONNECTED_READY).waitFor();
       await openChatPage(page);
       await recentConversation(page, legacyDocument).click();
       await chatPage(page).locator('li[data-author="me"]', { hasText: legacyText1 }).waitFor();
@@ -438,7 +500,8 @@ test('real-daemon 1:1 chat recovers dropped message.send response and handles le
       const sendsBeforeAbandon = net.posts.filter((entry) => entry.method === 'message.send').length;
       const lookupsBeforeReload = net.receipts.filter((entry) => entry.method === 'message.send.key_lookup').length;
       await page.evaluate(key => sessionStorage.setItem('mobe.gui.chat.send.operationKey', key), unsettledKey);
-      await page.reload({ waitUntil: 'networkidle' });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator(CONNECTED_READY).waitFor();
       await openChatPage(page);
       await recentConversation(page, legacyDocument).click();
       await waitFor(() => net.receipts.filter((entry) => entry.method === 'message.send.key_lookup')
@@ -501,8 +564,9 @@ test('real-daemon 1:1 chat survives daemon SIGTERM stop and recovers cleanly aft
       await stopChild(daemon.child);
       await waitFor(
         async () => (await page.getByText('消息更新失败', { exact: false }).count()) > 0
-          || (await page.getByText('历史消息读取失败', { exact: false }).count()) > 0,
-        'polling failure notice after daemon stop',
+          || (await page.getByText('历史消息读取失败', { exact: false }).count()) > 0
+          || (await page.getByText('更新中断', { exact: false }).count()) > 0,
+        'interruption or failure notice after daemon stop',
         30_000,
       );
       assert.ok(
@@ -520,12 +584,15 @@ test('real-daemon 1:1 chat survives daemon SIGTERM stop and recovers cleanly aft
       await waitFor(
         async () => (await page.getByText('消息更新失败', { exact: false }).count()) === 0
           && (await page.getByText('历史消息读取失败', { exact: false }).count()) === 0
+          && (await page.getByText('更新中断', { exact: false }).count()) === 0
           && (await chatPage(page).getByText(firstText, { exact: true }).count()) === 1
-          && net.receipts.some(entry => entry.requestAtMs >= restartAt
+          && net.posts.some((entry) => entry.atMs >= restartAt && entry.method === 'daemon.subscribe')
+          && net.receipts.some((entry) => entry.requestAtMs >= restartAt
             && entry.method === 'conversations.history' && entry.body?.ok === true),
-        'recorded messages and history polling recover after daemon restart',
+        'recorded messages, subscription reconnect, and history reconciliation recover after daemon restart',
         20_000,
       );
+      assert.equal(net.posts.filter((entry) => entry.method === 'message.send').length, 1);
 
       await delay(500);
       const settled = net.receipts;

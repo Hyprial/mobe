@@ -12,7 +12,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { launchBrowser } from '../support/browser.mjs';
+import { isEventStreamResponse, launchBrowser } from '../support/browser.mjs';
 import { startActualGui, stopChild, terminateGuiAndCheck } from '../support/cli.mjs';
 import { startRealDaemon } from '../support/daemon.mjs';
 import { CONNECTED_READY, exists, prepareRoot, waitFor, withRoot } from '../support/home.mjs';
@@ -75,7 +75,7 @@ async function openApp(browser, gui) {
   });
   page.on('response', async (response) => {
     const method = methodOf(response.url(), gui.origin);
-    if (method === null) return;
+    if (method === null || isEventStreamResponse(response)) return;
     const body = await response.json().catch(() => null);
     const kept = CREDENTIAL_METHODS.has(method) ? { ok: body?.ok ?? null, code: body?.code ?? null } : body;
     responses.push({ method, status: response.status(), body: kept });

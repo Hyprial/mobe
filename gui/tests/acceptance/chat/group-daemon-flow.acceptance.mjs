@@ -1,6 +1,7 @@
 /**
- * Decision record (S6 and GUI rework P1): Real daemon group acceptance covers the recent conversation list,
- * bounded and isolated history polling, membership events, send receipts, quotes, and departed member names.
+ * Decision record (S6, GUI rework P1, and #1286): Real daemon group acceptance covers the recent conversation list,
+ * SSE subscription scope isolation, zero history reads during silence, foreground reconciliation, membership events,
+ * send receipts without duplicate sends, quotes, and departed member names.
  * Isolated agents send through IPC, and the group is created through the CLI.
  * Keyboard coverage follows the creation page, including the New menu, member switch and Back control.
  * At 390px the sidebar serves as home and opens a conversation through either a recent row or Contacts.
@@ -10,7 +11,15 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { launchBrowser, openChatPage, chatPage, openTargetChat, recentConversation } from '../support/browser.mjs';
+import {
+  chatPage,
+  isEventStreamResponse,
+  launchBrowser,
+  openChatPage,
+  openTargetChat,
+  recentConversation,
+  returnToForeground,
+} from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -63,6 +72,7 @@ function attachRecorder(page, origin) {
   page.on('response', (response) => {
     const url = new URL(response.url());
     if (url.origin !== origin || !url.pathname.startsWith('/daemon/request/')) return;
+    if (isEventStreamResponse(response)) return;
     receipts.push(
       response.json().then((body) => ({
         atMs: Date.now(),
@@ -90,7 +100,7 @@ async function waitForReceipt(net, fromIndex, method, predicate, label, timeoutM
 }
 
 async function openChatApp(page, handoffPath, launchUrl) {
-  await page.goto(launchUrl, { waitUntil: 'networkidle' });
+  await page.goto(launchUrl, { waitUntil: 'domcontentloaded' });
   await page.locator(CONNECTED_READY).waitFor();
   await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
   await openChatPage(page);
@@ -150,18 +160,7 @@ async function clickGroupAndVerifySingleRead(page, net, groupId, title) {
   return firstOpen;
 }
 
-function assertMinHistoryInterval(entries, minGapMs, label) {
-  for (let i = 1; i < entries.length; i += 1) {
-    const gapMs = entries[i].atMs - entries[i - 1].atMs;
-    assert.ok(gapMs >= minGapMs, `${label} gap[${i - 1}->${i}]=${gapMs}ms < ${minGapMs}ms`);
-  }
-}
-
-async function waitForHistoryPollSettle(net, label) {
-  return waitForReceipt(net, net.receipts.length, 'conversations.history', (entry) => entry.body?.ok === true, label, 10_000);
-}
-
-test('real-daemon group list, polling isolation, messages, reply, and departed member names', { timeout: 300_000 }, async () => {
+test('real-daemon group list, SSE isolation/reconcile, messages, reply, and departed member names', { timeout: 300_000 }, async () => {
   if (!driverEnabled('daemon')) {
     recordNotRun('actual-cli group-daemon-flow', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
@@ -206,15 +205,6 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
 
       await clickGroupAndVerifySingleRead(page, net, groupId, '发布组');
 
-      const steadyStart = Date.now();
-      await delay(10_000);
-      const steadyPosts = net.posts.filter((entry) => entry.atMs >= steadyStart && entry.atMs <= steadyStart + 10_000);
-      const steadyHistories = steadyPosts.filter((entry) => entry.method === 'conversations.history');
-      assert.ok(steadyHistories.length >= 2 && steadyHistories.length <= 6, `expected 2..6 history polls in 10s, got ${steadyHistories.length}`);
-      assert.ok(steadyHistories.every((entry) => entry.params?.conversationId === groupId));
-      assertMinHistoryInterval(steadyHistories, 1_800, 'G3 steady polling');
-      assert.equal(steadyPosts.filter(entry => entry.method === 'conversations.list').length, 0);
-
       const membershipSpans = chatPage(page).locator('.chat-stream__event[data-message-id]');
       await waitFor(async () => (await membershipSpans.count()) === 3, '3 initial membership rows', 10_000);
       const initialMembershipTexts = (await membershipSpans.allInnerTexts()).map((text) => text.trim());
@@ -223,6 +213,35 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
         `你添加了 ${nameA}`,
         `你添加了 ${nameB}`,
       ]);
+      await waitFor(
+        () => net.posts.some((entry) => entry.method === 'daemon.subscribe' && entry.params?.conversationId === groupId),
+        'daemon.subscribe scoped to groupId',
+        10_000,
+      );
+      await delay(500);
+      const steadyStart = Date.now();
+      await delay(6_000);
+      const steadyPosts = net.posts.filter((entry) => entry.atMs >= steadyStart);
+      const steadyHistories = steadyPosts.filter((entry) => entry.method === 'conversations.history');
+      assert.equal(steadyHistories.length, 0, `expected 0 conversations.history reads during silence, got ${steadyHistories.length}`);
+      assert.equal(steadyPosts.filter((entry) => entry.method === 'conversations.list').length, 0);
+      assert.equal(
+        steadyPosts.filter((entry) => entry.method === 'daemon.subscribe' && entry.params?.conversationId !== groupId).length,
+        0,
+      );
+
+      const fgIdx = net.posts.length;
+      await returnToForeground(page);
+      await waitFor(
+        () => net.posts.slice(fgIdx).some((entry) => entry.method === 'daemon.subscribe' && entry.params?.conversationId === groupId),
+        'foreground daemon.subscribe reconnect for groupId',
+        10_000,
+      );
+      await waitFor(
+        () => net.posts.slice(fgIdx).some((entry) => entry.method === 'conversations.history' && entry.params?.conversationId === groupId),
+        'foreground conversations.history reconcile for groupId',
+        10_000,
+      );
 
       const firstText = `s6-a-first-${stamp}`;
       const firstBeforeMs = Date.now();
@@ -240,7 +259,7 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       assert.equal((await firstRow.locator('.chat-message__author').innerText()).trim(), nameA);
 
       const ownerText = `s6-owner-${stamp}`;
-      await waitForHistoryPollSettle(net, 'G2 conversations.history settle before send');
+      const ownerPostIdx = net.posts.length;
       const ownerReceiptIdx = net.receipts.length;
       await sendFromComposer(page, ownerText);
       const ownerReceipt = await waitForReceipt(
@@ -250,6 +269,7 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
         (entry) => entry.body?.ok === true,
         'owner conversations.post receipt',
       );
+      assert.equal(net.posts.slice(ownerPostIdx).filter((entry) => entry.method === 'conversations.post').length, 1);
       const ownerMessageId = ownerReceipt.body.result.messageId;
       assert.equal(typeof ownerMessageId, 'string');
       const ownerRow = messageRow(page, ownerMessageId);
@@ -280,7 +300,6 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       assert.equal(await agentQuote.getByText(ownerText, { exact: true }).count(), 1);
 
       const g4Text = `s6-g4-${stamp}`;
-      await waitForHistoryPollSettle(net, 'G4 conversations.history settle before send');
       const g4PostIdx = net.posts.length;
       const g4ReceiptIdx = net.receipts.length;
       await sendFromComposer(page, g4Text);
@@ -356,15 +375,27 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       );
       await delay(3_500);
 
+      const isoSwitchIdx = net.posts.length;
       await clickGroupAndVerifySingleRead(page, net, groupId, '发布组');
+      await waitFor(
+        () => net.posts.slice(isoSwitchIdx).some(
+          (entry) => entry.method === 'daemon.subscribe' && entry.params?.conversationId === groupId,
+        ),
+        'daemon.subscribe returns to groupId',
+        10_000,
+      );
+      await delay(500);
       const isoStart = Date.now();
-      await delay(8_000);
-      const isoPosts = net.posts.filter((entry) => entry.atMs >= isoStart && entry.atMs <= isoStart + 8_000);
+      await delay(5_000);
+      const isoPosts = net.posts.filter((entry) => entry.atMs >= isoStart);
       const isoHistories = isoPosts.filter((entry) => entry.method === 'conversations.history');
-      assert.equal(isoHistories.filter((entry) => entry.params?.conversationId !== groupId).length, 0);
-      assert.ok(isoHistories.length >= 2 && isoHistories.length <= 5, `expected bounded group polls in 8s, got ${isoHistories.length}`);
-      assertMinHistoryInterval(isoHistories, 1_800, 'G3 isolation polling');
-      assert.equal(isoPosts.filter(entry => entry.method === 'conversations.list').length, 0);
+      assert.equal(isoHistories.length, 0, `expected 0 group history reads during silence, got ${isoHistories.length}`);
+      assert.equal(
+        isoPosts.filter((entry) => entry.method === 'daemon.subscribe' && entry.params?.conversationId !== groupId).length,
+        0,
+      );
+      assert.equal(isoPosts.filter((entry) => entry.method === 'conversations.list').length, 0);
+      assert.equal(isoPosts.filter((entry) => entry.method === 'conversations.post' || entry.method === 'message.send').length, 0);
 
       const backToBIdx = net.posts.length;
       await openTargetChat(page, nameB);
@@ -372,7 +403,16 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
         () => net.posts.slice(backToBIdx).some(
           (entry) => entry.method === 'conversations.history' && entry.params?.conversationId !== groupId,
         ),
-        '1:1 conversations.history resumes',
+        '1:1 conversations.history reconciles on switch',
+        8_000,
+      );
+      await waitFor(
+        () => net.posts.slice(backToBIdx).some(
+          (entry) => entry.method === 'daemon.subscribe'
+            && typeof entry.params?.conversationId === 'string'
+            && entry.params.conversationId !== groupId,
+        ),
+        '1:1 daemon.subscribe switches to direct documentId',
         8_000,
       );
 
@@ -398,7 +438,7 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       const unsent = '群聊未发送草稿\n刷新后继续编辑';
       const beforeReload = net.posts.length;
       await input.fill(unsent);
-      await page.reload({ waitUntil: 'networkidle' });
+      await page.reload({ waitUntil: 'domcontentloaded' });
       await page.locator(CONNECTED_READY).waitFor();
       await openChatPage(page);
       await chatPage(page).waitFor();
@@ -563,7 +603,7 @@ test('real-daemon phone home at 390px: the sidebar is the home screen, a recent 
       page.setDefaultTimeout(20_000);
       const net = attachRecorder(page, gui.origin);
 
-      await page.goto(gui.launchUrl, { waitUntil: 'networkidle' });
+      await page.goto(gui.launchUrl, { waitUntil: 'domcontentloaded' });
       await page.locator(CONNECTED_READY).waitFor();
       await waitFor(async () => !(await exists(gui.handoffPath)), 'consumed handoff removal', 10_000);
       await openChatPage(page);

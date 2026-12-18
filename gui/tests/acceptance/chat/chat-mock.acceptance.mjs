@@ -1,9 +1,10 @@
 /**
- * Decision record (G1/S1/S4 browser acceptance, 2026-11-18..2026-11-22)
+ * Decision record (G1/S1/S4/#1286 browser acceptance, 2026-11-18..2026-12-18)
  * - Drives Contract Mock `success` chat workspace: selects `worker`, waits
- *   for `hello`, asserts `message.history` is never called and
- *   `conversations.history` reads `c.defaultconversationaaaaaaa` with a tick
- *   rate bounded by `2 + Math.floor(elapsed / 2000)`.
+ *   for `hello`, asserts `message.history` is never called, verifies
+ *   `daemon.subscribe` tracks the active document scope, verifies silence
+ *   triggers zero `conversations.history` reads, and verifies foreground
+ *   visibility recovery reconciles history without duplicate sends.
  * - Accepts Contract Mock echo responses directly when `operationId` matches
  *   the caller's `idempotencyKey`; keeps recovery-row / key-lookup /
  *   key-retention assertions for non-echo responses.
@@ -14,9 +15,11 @@ import test from 'node:test';
 import {
   captureChatLayout,
   chatPage,
+  isEventStreamResponse,
   launchBrowser,
   openChatPage,
   recentConversation,
+  returnToForeground,
 } from '../support/browser.mjs';
 import {
   startActualGui,
@@ -46,22 +49,29 @@ async function runChatMockBrowser(handoffPath, launchUrl, origin) {
     page.on('request', (request) => {
       const url = new URL(request.url());
       if (url.origin !== origin || !url.pathname.startsWith('/daemon/request/')) return;
-      posts.push({ method: decodeURIComponent(url.pathname.slice('/daemon/request/'.length)),
-        body: request.postData() ?? '' });
+      posts.push({
+        atMs: Date.now(),
+        method: decodeURIComponent(url.pathname.slice('/daemon/request/'.length)),
+        body: request.postData() ?? '',
+      });
     });
     page.on('response', (response) => {
       const url = new URL(response.url());
       if (url.origin !== origin || !url.pathname.startsWith('/daemon/request/')) return;
+      if (isEventStreamResponse(response)) return;
       receipts.push(response.json().then((body) => ({
         method: decodeURIComponent(url.pathname.slice('/daemon/request/'.length)), body,
       })).catch(() => null));
     });
-    await page.goto(launchUrl, { waitUntil: 'networkidle' });
+    await page.goto(launchUrl, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
     await openChatPage(page);
     await captureChatLayout(page, 'contract-mock-success');
-    const selectedAt = Date.now();
+    await waitFor(async () => {
+      const settled = (await Promise.all(receipts)).filter(Boolean);
+      return settled.filter((entry) => entry.method === 'message.query').length >= 2;
+    }, 'both message.query receipts', 10_000);
     await recentConversation(page, 'c.defaultconversationaaaaaaa').click();
     const chat = chatPage(page);
     await chat.getByText('hello', { exact: true }).waitFor();
@@ -158,25 +168,70 @@ async function runChatMockBrowser(handoffPath, launchUrl, origin) {
       assert.ok(entry.body.result.entries.length >= 1);
       assert.equal(entry.body.result.entries[0].conversationId, 'conversation-1');
     }
-    const elapsed = Date.now() - selectedAt;
     assert.equal(posts.filter((entry) => entry.method === 'message.history').length, 0);
     assert.equal(resolved.filter((entry) => entry.method === 'message.history').length, 0);
+    await waitFor(
+      () => posts.some(
+        (entry) => entry.method === 'daemon.subscribe'
+          && JSON.parse(entry.body || '{}').conversationId === 'c.defaultconversationaaaaaaa',
+      ),
+      'daemon.subscribe for selected direct conversation',
+      10_000,
+    );
+    await delay(500);
+    const quietFrom = Date.now();
+    await delay(4_500);
+    const quietHistoryReads = posts.filter(
+      (entry) => entry.atMs >= quietFrom && entry.method === 'conversations.history',
+    );
+    assert.equal(quietHistoryReads.length, 0, 'silent chat must not poll conversations.history');
+    assert.equal(posts.filter((entry) => entry.method === 'message.send').length, 1);
+
+    const foregroundIdx = posts.length;
+    await returnToForeground(page);
+    await waitFor(
+      () => posts.slice(foregroundIdx).some(
+        (entry) => entry.method === 'daemon.subscribe'
+          && JSON.parse(entry.body || '{}').conversationId === 'c.defaultconversationaaaaaaa',
+      ),
+      'foreground daemon.subscribe reconnect',
+      10_000,
+    );
+    await waitFor(
+      () => posts.slice(foregroundIdx).some(
+        (entry) => entry.method === 'conversations.history'
+          && JSON.parse(entry.body || '{}').conversationId === 'c.defaultconversationaaaaaaa',
+      ),
+      'foreground conversations.history reconcile',
+      10_000,
+    );
+    assert.equal(posts.filter((entry) => entry.method === 'message.send').length, 1);
+
     const historyRequests = posts.filter((entry) => entry.method === 'conversations.history')
       .map((entry) => JSON.parse(entry.body));
-    assert.ok(historyRequests.length >= 1 && historyRequests.length <= 2 + Math.floor(elapsed / 2000),
-      `history reads ${historyRequests.length} in ${elapsed} ms`);
+    assert.ok(historyRequests.length >= 2, `expected initial + foreground history reads, got ${historyRequests.length}`);
     for (const params of historyRequests) assert.equal(params.conversationId, 'c.defaultconversationaaaaaaa');
-    const history = resolved.filter((entry) => entry.method === 'conversations.history');
+    const history = (await Promise.all(receipts)).filter(Boolean)
+      .filter((entry) => entry.method === 'conversations.history');
     assert.ok(history.length >= 1);
     for (const entry of history) assert.deepEqual(entry.body.result, history[0].body.result);
     assert.equal(history[0].body.result.conversationId, 'c.defaultconversationaaaaaaa');
     assert.equal(history[0].body.result.legacyConversationId, 'dc.example-default-conversation');
     assert.deepEqual(history[0].body.result.entries.map((row) => row.messageId), ['message-1']);
 
+    const switchIdx = posts.length;
     await recentConversation(page, 'g.5nwm5tv7i6fkxiryphjufinzvu').click();
     const reply = chat.locator('[data-message-id="177b169b-10bc-5b64-b466-385489614053"]');
     await reply.getByText('please tag the release', { exact: true }).waitFor();
     await reply.getByText('@worker', { exact: true }).waitFor();
+    await waitFor(
+      () => posts.slice(switchIdx).some(
+        (entry) => entry.method === 'daemon.subscribe'
+          && JSON.parse(entry.body || '{}').conversationId === 'g.5nwm5tv7i6fkxiryphjufinzvu',
+      ),
+      'daemon.subscribe switches to group document',
+      10_000,
+    );
     assert.deepEqual(errors, []);
     return {
       focused, sendOutcome: sendAccepted ? 'accepted' : 'unknown', lookupOutcome,

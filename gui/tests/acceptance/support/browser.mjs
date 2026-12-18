@@ -26,6 +26,10 @@
  * - Contacts (GUI rework P3 follow-up, 2026-12-09): the old contacts page and its Agent detail with 「开始对话」 are
  *   gone. `openTargetChat` opens contacts through the ＋ menu and presses the row's own 「给 <名> 发消息」 in the
  *   Agent group, the only product control that opens a 1:1 chat from contacts; there is no fallback to the old path.
+ * - SSE readiness (#1286, 2026-12-18): persistent `text/event-stream` subscriptions keep network activity open, so
+ *   `page.goto`/`page.reload` use `domcontentloaded` plus DOM readiness markers (`CONNECTED_READY`), response body
+ *   recorders skip `text/event-stream` responses, and `returnToForeground` dispatches `visibilitychange` for
+ *   foreground reconciliation checks.
  */
 
 import assert from 'node:assert/strict';
@@ -79,6 +83,21 @@ export const chatPage = page => page.locator('section[data-page="chat"]');
 
 export const recentConversation = (page, id) => page.getByRole('navigation', { name: '最近对话' })
   .locator(`[data-conversation-id="${id}"]`).getByRole('button');
+
+export function isEventStreamResponse(response) {
+  return (response.headers()['content-type'] ?? '').toLowerCase().startsWith('text/event-stream');
+}
+
+export async function returnToForeground(page) {
+  await page.evaluate(() => {
+    const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    if (descriptor) Object.defineProperty(document, 'visibilityState', descriptor);
+    else delete document.visibilityState;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
 
 export async function openTargetChat(page, name) {
   await openContacts(page);
@@ -142,16 +161,20 @@ export async function runBrowser(handoffPath, launchUrl, origin, secrets = [], d
     page.on('response', (response) => {
       const url = new URL(response.url());
       if (url.origin !== origin || !url.pathname.startsWith('/daemon/request/')) return;
+      if (isEventStreamResponse(response)) return;
       receipts.push(response.json().then((body) => ({ path: url.pathname, body })).catch(() => null));
     });
-    await page.goto(launchUrl, { waitUntil: 'networkidle' });
+    await page.goto(launchUrl, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
     assert.equal(new URL(page.url()).hash, '');
     assert.equal(page.url().includes(launchUrl.split('#')[1]), false);
     assert.equal(await page.locator('.app-frame').getAttribute('data-shell-page'), 'chat', 'the shell must open on the chat page');
     const chat = await captureChatLayout(page, `ordinary-${driver}-${scenario}`);
-    await delay(500);
+    await waitFor(async () => {
+      const settled = (await Promise.all(receipts)).filter(Boolean);
+      return settled.filter((entry) => entry.path === '/daemon/request/message.query').length >= 2;
+    }, 'both message.query receipts', 10_000);
     const chatReceipts = (await Promise.all(receipts)).filter(Boolean);
     const queryReceipts = chatReceipts.filter((entry) => entry.path === '/daemon/request/message.query');
     assert.equal(queryReceipts.length, 2, 'the page must read both message.query views');
@@ -250,13 +273,14 @@ export async function runDevToolsBrowser(gui, { layer, apiDocs, live = false }) 
       })));
     });
     context.on('response', (response) => {
+      if (isEventStreamResponse(response)) return;
       const path = new URL(response.url()).pathname;
       bodies.push(response.text().then((text) => ({ path, text })).catch(() => ({ path, text: '' })));
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.goto(gui.launchUrl, { waitUntil: 'networkidle' });
+    await page.goto(gui.launchUrl, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(gui.handoffPath)), 'consumed handoff removal', 10_000);
     const shell = await probe(gui.origin, '/');
@@ -323,7 +347,7 @@ export async function runDevToolsBrowser(gui, { layer, apiDocs, live = false }) 
       }));
       for (const secret of gui.secrets) assert.equal(docsStorage.includes(secret), false);
       const [next] = await Promise.all([
-        page.waitForResponse((response) => new URL(response.url()).pathname.startsWith('/daemon/request/')),
+        page.waitForResponse((response) => new URL(response.url()).pathname.startsWith('/daemon/request/') && !isEventStreamResponse(response)),
         page.locator('[data-dev-tools-toggle]').click().then(async () => {
           const back = page.getByRole('button', { name: /^(返回|返回对话)$/ });
           if (await back.count()) await back.first().click();
