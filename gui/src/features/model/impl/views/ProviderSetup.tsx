@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { Button, Field } from '../../../../components/primitives';
 import type { ProviderAccountsApi } from '../provider-accounts-api';
 import { useProviderKeysController } from '../use-provider-keys-controller';
@@ -6,13 +6,12 @@ import { SubscriptionLoginDialog } from './SubscriptionLoginDialog';
 import { canChooseTarget } from './provider-screen/provider-capabilities';
 import { SetupChoice, preferences, providerId, type Engine, type Method } from './SetupChoices';
 
-export function ProviderSetup({ api, engine, method, ready, initial, compact }: {
-  api: ProviderAccountsApi; engine: Engine; method: Method; ready: boolean; initial: string; compact: boolean;
+export function ProviderSetup({ api, engine, method, ready, chosen, choose, compact }: {
+  api: ProviderAccountsApi; engine: Engine; method: Method; ready: boolean; chosen: string; choose: (provider: string) => void; compact: boolean;
 }) {
   const { model, actions } = useProviderKeysController(api);
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
-  const [chosen, setChosen] = useState(initial);
   const { catalog, dialog, providers } = model;
   const key = method === 'api-key';
   const preferred = preferences(engine, method);
@@ -44,12 +43,12 @@ export function ProviderSetup({ api, engine, method, ready, initial, compact }: 
     ? catalog.directory?.presets.find(item => item.provider === p.provider)?.name ?? p.label
     : p.provider === 'codex' ? 'OpenAI' : ['claude', 'claudecode'].includes(p.provider) ? 'Anthropic' : 'Google';
   return <div className="device-tools">
-    <SetupChoice title="模型服务商" compact={compact} value={provider} disabled={busy} onChange={setChosen}
+    <SetupChoice title="模型服务商" compact={compact} value={provider} disabled={busy} onChange={choose}
       options={[...(!selected && compact ? [{ value: '', label: '请重新选择' }] : []),
         ...choices.map(p => ({ value: p.provider, label: compact ? `${label(p)} · ${p.provider}` : label(p) }))]} />
-    {!selected ? <p role="alert">网关目录不支持原选择，请重新选择服务商。</p>
+    {!selected ? <p role="alert" data-inline-feedback="blocking">网关目录不支持原选择，请重新选择服务商。</p>
       : !ready ? <p>复检通过后继续授权。</p>
-      : existing ? <p role="status">{label(selected)} · {key ? '密钥' : '账号'}已启用，可在 Agent 中选择模型。</p>
+      : existing ? <p role="status" data-inline-feedback="state">{label(selected)} · {key ? '密钥' : '账号'}已启用，可在 Agent 中选择模型。</p>
       : !allowed ? <p>此服务商限制了凭据添加。请在“模型服务商”中检查授权设置。</p>
       : add && <>
         {key ? <>

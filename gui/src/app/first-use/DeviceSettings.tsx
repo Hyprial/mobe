@@ -18,8 +18,8 @@ function summary(result: Inventory | null | undefined) {
 function BindingList({ inventory, retry, open }: {
   inventory: Inventory | null | undefined; retry: () => void; open: (engine: Engine) => void;
 }) {
-  if (inventory === undefined) return <p role="status">正在核对本机 Agent 的模型绑定…</p>;
-  if (!inventory) return <div role="alert">未能读取本机 Agent 的模型绑定。<Button onClick={retry}>重试</Button></div>;
+  if (inventory === undefined) return <p role="status" data-inline-feedback="progress">正在核对本机 Agent 的模型绑定…</p>;
+  if (!inventory) return <div role="alert" data-inline-feedback="blocking">未能读取本机 Agent 的模型绑定。<Button onClick={retry}>重试</Button></div>;
   const { rows, partial } = inventory;
   const ids = [...new Set(rows.map(row => row.engine))];
   return <div className="device-tools">
@@ -28,7 +28,7 @@ function BindingList({ inventory, retry, open }: {
       {ids.map(id => <ListRow key={id} title={engines[id]} onClick={() => open(id)}
         trailing={<Icon name="caret-right" />} subtitle={rows.filter(row => row.engine === id).map(row => row.model).join('、')} />)}
     </div>}
-    {partial ? <div role="status">部分绑定尚未确认，请核对本机 Agent 的设置。<Button onClick={retry}>重新核对</Button></div>
+    {partial ? <div role="status" data-inline-feedback="state">部分绑定尚未确认，请核对本机 Agent 的设置。<Button onClick={retry}>重新核对</Button></div>
       : !ids.length && <p className="device-tools__group ai-setup__empty">还没有接入 AI 引擎</p>}
     <p>只列出本机 Agent 已绑定模型的引擎。添加授权后，在 Agent 中选择模型并发布。原生 Antigravity 的登录状态请在本机核对。</p>
   </div>;

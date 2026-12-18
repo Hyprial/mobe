@@ -63,6 +63,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
   const [gateway, setGateway] = useState(false);
   const [intent, setIntent] = useState({ method, provider: '' });
   const chosen = intent.method === method ? intent.provider : '';
+  const choose = (provider: string) => setIntent({ method, provider });
   const native = engine === 'agy' && !gateway;
   const required: Tool[] = native ? ['agy'] : engine ? ['magpie', engine] : tools;
   const recheck = () => { setChecking(true); setApproved(false); setRevision(n => n + 1); };
@@ -109,10 +110,10 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
           </Button>
         </>}
         {!native && (!ready('magpie') || needsStart) && <ProviderIntent engine={engine} method={method}
-          chosen={chosen} choose={provider => setIntent({ method, provider })} compact={compact} />}
+          chosen={chosen} choose={choose} compact={compact} />}
         {!native && ready('magpie') && !needsStart &&
           <ProviderSetup key={engine + method} api={api} engine={engine} method={method} ready={!checking && !blocked.length}
-            initial={chosen} compact={compact} />}
+            chosen={chosen} choose={choose} compact={compact} />}
         {blocked.length ? <>
           {blocked.some(t => rows[t]?.state === 'missing') && <>
             <strong>还需安装</strong>

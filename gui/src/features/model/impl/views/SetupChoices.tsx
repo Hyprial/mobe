@@ -51,9 +51,11 @@ export function ProviderIntent({ engine, method, chosen, choose, compact }: {
   engine: Engine; method: Method; chosen: string; choose: (id: string) => void; compact: boolean;
 }) {
   const ids = preferences(engine, method);
+  const current = providerId(chosen) || ids[0];
+  const options = ids.includes(current) ? ids : [current, ...ids];
   return <>
-    <SetupChoice title="模型服务商" value={chosen || ids[0]} onChange={choose} compact={compact}
-      options={ids.map(value => ({ value, label: labels[value] }))} />
+    <SetupChoice title="模型服务商" value={current} onChange={choose} compact={compact}
+      options={options.map(value => ({ value, label: labels[value] ?? value }))} />
     <p>可先选择服务商。网关就绪后会核对是否支持此授权方式。</p>
   </>;
 }

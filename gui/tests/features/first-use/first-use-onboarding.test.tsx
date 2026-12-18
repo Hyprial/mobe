@@ -208,6 +208,25 @@ describe('device dependencies and first-use provider authorization', () => {
     expect(beginLogin).not.toHaveBeenCalled();
   });
 
+  it('retains the provider chosen from a live catalog if Magpie is missing on recheck', async () => {
+    const { user, missing, beginLogin } = setupTools('running', false);
+    missing.add('pi');
+    const group = await screen.findByRole('region', { name: '当前设备' });
+    await user.click(within(group).getByRole('button', { name: /接入 AI/ }));
+    await user.click(await screen.findByRole('button', { name: '添加' }));
+    await user.click(screen.getByRole('radio', { name: 'Pi' }));
+    await user.click(screen.getByRole('radio', { name: '账号登录' }));
+    await user.click(await screen.findByRole('radio', { name: 'Anthropic' }));
+    missing.add('magpie');
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    await waitFor(() => expect(screen.getAllByText('未安装')).toHaveLength(2));
+    expect(screen.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
+    missing.clear();
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    expect(await screen.findByRole('button', { name: '使用 Anthropic 账号登录' })).toBeEnabled();
+    expect(beginLogin).not.toHaveBeenCalled();
+  });
+
   it('opens installed versions without registering services or reading credentials', async () => {
     const { user, list } = setupTools();
     await user.click(await screen.findByRole('button', { name: '第三方依赖' }));
