@@ -60,7 +60,8 @@ export function ProviderDirectoryRow({
   const panelId = `provider-${row.provider}-credentials`;
   const accounts = row.credentials.filter((item) => item.kind === 'account');
   const keys = row.credentials.filter((item) => item.kind === 'key');
-  const switchDisabled = writeBlocked || switchBusy;
+  const capability = catalog?.capabilities.find(item => item.provider === row.provider);
+  const switchDisabled = writeBlocked || switchBusy || capability?.canSetEnabled === false;
   const hasRemovePort = Boolean(actions.onAskRemove && model.canRemove);
   const canSwitchProvider = canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider);
   const canAddAccount = catalogAllows(
@@ -138,7 +139,7 @@ export function ProviderDirectoryRow({
                 masked={masked}
                 index={index}
                 writeBlocked={writeBlocked}
-                switchBusy={switchBusy}
+                switchDisabled={writeBlocked || switchBusy}
                 canSwitch={false}
                 canRemove={canRemoveChild('account', credential.id)}
                 onSetEnabled={onSetEnabled}
@@ -172,7 +173,9 @@ export function ProviderDirectoryRow({
                 masked={masked}
                 index={index}
                 writeBlocked={writeBlocked}
-                switchBusy={switchBusy}
+                switchDisabled={writeBlocked || switchBusy || capability?.keys.some(
+                  key => key.keyId === credential.id && !key.canSetEnabled,
+                ) === true}
                 canSwitch={canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider, credential.id)}
                 canRemove={canRemoveChild('key', credential.id)}
                 onSetEnabled={onSetEnabled}

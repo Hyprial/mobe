@@ -331,6 +331,29 @@ describe('switches, capabilities and catalog states', () => {
     expectUnavailableToast('切换 订阅账号 状态暂不可用。');
   });
 
+  it('disables unsupported gateway switches until a refreshed catalog permits them', () => {
+    const actions = makeActions();
+    const providers = toProviderRows(ACCEPTED_LIST, new Set(['example']));
+    const capabilities = ACCEPTED_CATALOG.capabilities.map(cap => ({
+      ...cap, canSetEnabled: false, keys: cap.keys.map(key => ({ ...key, canSetEnabled: false })),
+    }));
+    const view = renderView(makeModel({ providers, catalog: { ...ACCEPTED_CATALOG, capabilities } }), actions);
+    const provider = screen.getByRole('switch', { name: '切换 example 启用状态' });
+    const key = screen.getByRole('switch', { name: '切换 example Key sample-key-id 启用状态' });
+    expect(provider).toBeDisabled();
+    expect(key).toBeDisabled();
+    expect(screen.getByText(/0\.1\.6003.*0\.1\.6098.*刷新/)).toBeVisible();
+    fireEvent.click(provider);
+    fireEvent.click(key);
+    expect(actions.onSetEnabled).not.toHaveBeenCalled();
+    view.update(makeModel({ providers }), actions);
+    expect(screen.queryByText(/0\.1\.6098/)).toBeNull();
+    expect(provider).toBeEnabled();
+    expect(key).toBeEnabled();
+    fireEvent.click(provider);
+    expect(actions.onSetEnabled).toHaveBeenCalledTimes(1);
+  });
+
   it('enforces managed/restricted capabilities and fails closed for rows absent from capabilities', () => {
     const actions = makeActions();
     const model = makeModel({
@@ -345,15 +368,12 @@ describe('switches, capabilities and catalog states', () => {
     dismissToasts();
 
     const managedRow = document.getElementById(`provider-${MANAGED_ROW.provider}-credentials`)!.closest('li')!;
-    fireEvent.click(within(managedRow).getByRole('switch', { name: `切换 ${MANAGED_ROW.provider} 启用状态` }));
-    expectUnavailableToast(`切换 ${MANAGED_ROW.provider} 状态暂不可用。`);
-    dismissToasts();
+    expect(within(managedRow).getByRole('switch', { name: `切换 ${MANAGED_ROW.provider} 启用状态` })).toBeDisabled();
+    expect(screen.queryByText(/0\.1\.6098/)).toBeNull();
     fireEvent.click(within(managedRow).getByRole('button', { name: '再添加一把 Key' }));
     expectUnavailableToast('添加 Key暂不可用。');
     dismissToasts();
-    fireEvent.click(within(managedRow).getByRole('switch', { name: `切换 ${MANAGED_ROW.provider} Key ${MANAGED_CAP.keys[0]!.keyId} 启用状态` }));
-    expectUnavailableToast('切换 Key 状态暂不可用。');
-    dismissToasts();
+    expect(within(managedRow).getByRole('switch', { name: `切换 ${MANAGED_ROW.provider} Key ${MANAGED_CAP.keys[0]!.keyId} 启用状态` })).toBeDisabled();
     fireEvent.click(within(managedRow).getByRole('button', { name: `Key ${MANAGED_CAP.keys[0]!.keyId} 操作菜单` }));
     fireEvent.click(within(screen.getByRole('menu', { name: `Key ${MANAGED_CAP.keys[0]!.keyId} 操作菜单` })).getByRole('menuitem', { name: '删除 Key' }));
     expectUnavailableToast('删除账号或 Key暂不可用。');
