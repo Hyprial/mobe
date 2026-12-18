@@ -1,6 +1,8 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { createOrgLiveSource } from '../../../src/features/org';
+import {
+  createOrgLiveSource, OrgDialogScreen, OrgDomainProvider, type OrgDomainSource, type OrgEntryShell,
+} from '../../../src/features/org';
 import {
   createResult,
   domainError,
@@ -321,6 +323,44 @@ describe('the organisation dialog: join', () => {
     joinIn(dialog, LINK);
     await within(dialog).findByRole('alert');
     expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
+  });
+
+  it('discards checked and pending targets across session changes and restores the opener on exit', async () => {
+    const first = port(() => joinResult(key));
+    let finish: (value: unknown) => void = () => undefined;
+    const second = port(() => joinResult(key), () => new Promise((resolve) => { finish = resolve; }));
+    const source = (double: ReturnType<typeof port>) => createOrgLiveSource(orgBackendFor(double));
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const noop = () => undefined;
+    const shell: OrgEntryShell = {
+      currentOrgId: null, setCurrentOrgId: noop, popover: 'org-dialog', openPopover: noop,
+      closePopover: () => view.unmount(), navigate: noop, toast: noop,
+    };
+    const dialog = (value: OrgDomainSource) => (
+      <OrgDomainProvider source={value}><OrgDialogScreen shell={shell} initialMode="join" /></OrgDomainProvider>
+    );
+    const view = render(dialog(source(first)));
+    const field = () => screen.getByLabelText('邀请码或邀请链接');
+    const submit = () => {
+      fireEvent.change(field(), { target: { value: 'test-input' } });
+      fireEvent.submit(field());
+    };
+    submit();
+    await screen.findByText(JOIN_SPACE_ID);
+    view.rerender(dialog(source(second)));
+    expect(screen.queryByText(JOIN_SPACE_ID)).toBeNull();
+    expect(field()).toHaveValue('');
+    submit();
+    view.rerender(dialog(source(first)));
+    await act(async () => finish(target()));
+    expect(screen.queryByRole('button', { name: '确认加入' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(opener).toHaveFocus());
+    opener.remove();
+    expect(writes(first, 'org.join.confirm')).toHaveLength(0);
+    expect(writes(second, 'org.join.confirm')).toHaveLength(0);
   });
 
   it('drops a revoked preview before another attempt', async () => {
