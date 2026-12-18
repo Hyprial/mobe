@@ -65,6 +65,8 @@ Clients
 
 Cell 的逻辑身份不等于某个进程、Harness 或 Host。Runtime 可以重建或迁移承载，但不得改变 Cell 的领域身份和授权语义。
 
+**Harness 与 Agent Cell 的位置（当前设计）。** 当前设计与实现中，Agent Cell 所使用的 Harness 与该 Cell 位于同一台 Host：第 4 步的执行适配器只在当前 Host 上选择，Harness Adapter 在本机启动进程，读取本机工作区与凭据。按本文的边界，Cell 只经 Harness Port 使用 Harness，因此理论上允许由多台机器上的 Harness 共同组成一个 Agent Cell。但当前设计还有缺口（工作区位置、凭据位置、跨网络的回合生命周期、跨账号授权），是否补齐待产品决策，见 #1237。在决策之前，同机是前提，不是可选项。
+
 ## 3. 关键依赖关系：Model Provider 与 Harness
 
 正确的抽象关系：
