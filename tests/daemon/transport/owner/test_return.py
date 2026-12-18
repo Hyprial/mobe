@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import replace
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -136,6 +137,57 @@ def test_original_device_receives_a_local_owner_reply_once_after_loss_and_restar
     assert len(bus.frames) == 4
     assert [m.message_id for m in b._inbox.pending_messages(ASKER)] == [reply.message_id]
     assert not any(secret in data for data in bus.frames for secret in (b"ready", ASKER.encode(), AGENT.encode()))
+
+
+def test_one_organization_route_failure_does_not_skip_another(homes, monkeypatch):
+    a, _b, _bus = homes
+    first, second = a.routes[0], replace(a.routes[0], org="second-org")
+    a.routes = (first, second)
+    calls = []
+
+    def returns(route):
+        calls.append(route.org)
+        if route.org == first.org:
+            raise ValueError("first route unavailable")
+
+    monkeypatch.setattr(a.exchange, "_returns", returns)
+    a.exchange.sync()
+    assert calls == [first.org, second.org]
+
+
+def test_one_return_failure_does_not_block_later_records(homes, monkeypatch):
+    a, b, bus = homes
+    reply = original(a, b)
+    digest = hashlib.sha256(reply.payload).hexdigest()
+    monkeypatch.setattr(
+        a._inbox,
+        "owner_returns",
+        lambda **_criteria: ((1, reply.message_id, "original", digest), (2, reply.message_id, "original", digest)),
+    )
+    attempts = []
+
+    def send(*_args):
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise ValueError("first return unavailable")
+
+    monkeypatch.setattr(a.exchange, "_send", send)
+    a.exchange.sync()
+    assert len(attempts) == 2
+    assert not bus.frames
+
+
+def test_pending_return_does_not_transfer_to_a_new_login_generation(homes):
+    a, b, bus = homes
+    reply = original(a, b)
+    bus.offline = True
+    a.exchange.sync()
+    assert not bus.frames
+    bus.offline = False
+    a.generation = 2
+    a.exchange.sync()
+    assert not bus.frames
+    assert not b._inbox.has_received(reply.message_id)
 
 
 @pytest.mark.parametrize("condition", [

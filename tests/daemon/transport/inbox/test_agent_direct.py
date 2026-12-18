@@ -1,10 +1,12 @@
 """A published Agent can initiate a sealed private conversation with an organization member."""
 
 from dataclasses import replace
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network import member_agents
+from mobe.core.domain.messaging.inbox import SubmissionResult
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.user_target.user_target_support import conversation_entries
 from tests.daemon.transport.inbox.test_direct_peer import people as people
@@ -70,6 +72,29 @@ def test_agent_opens_and_continues_without_push(people, directory, direction):
             assert sorted((row["messageId"], row["from"], row["to"], row["message"]) for row in entries) == sorted(expected)
             app._conversation_recorder.run_once()
     assert not first._user_delivery.requests and not second._user_delivery.requests
+
+
+def test_agent_direct_reuses_a_legacy_submission_receipt(people, directory, monkeypatch):
+    first, _second = people
+    recipient = BOB
+    operation = "legacy-operation"
+    agent = first.agents.require(first.agent_name).uri
+    legacy_key = f"{operation}:{recipient}:0"
+    legacy_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{legacy_key}"))
+    monkeypatch.setattr(
+        first._inbox,
+        "submission_result_for_message",
+        lambda message_id: SubmissionResult(message_id, accepted=True, queued=False)
+        if message_id == legacy_id else None,
+    )
+    result = send(first, recipient=recipient, key=operation)
+    assert result["deliveries"] == [{
+        "target": recipient, "messageId": legacy_id, "accepted": True, "queued": False,
+        "conversationId": result["conversationId"],
+    }]
+    assert not first._inbox.outbox_items()
+    assert not first._user_delivery.requests
+    assert result["actingPrincipal"] == agent
 
 
 @pytest.mark.parametrize("case", ["no-organization", "unpublished", "other-space", "replaced", "duplicate", "wrong-owner", "reply"])

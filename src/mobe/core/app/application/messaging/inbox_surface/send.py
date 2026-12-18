@@ -430,10 +430,15 @@ class _MessageSendMixin(_SendReceiptsMixin):
             spans.append((len(deliveries), conversation))
             target_key = f"{operation_id}:{target}"
             agent_key = f"{target_key}:{index}"
-            message_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
+            legacy_message_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
+            message_id = recorded_message_id or legacy_message_id
             request = None
             direct_pin = direct_pins.get(target)
             if direct_pin is not None:
+                legacy_replay = self._replay_delivery(legacy_message_id, target=target)
+                if legacy_replay is not None:
+                    deliveries.append(legacy_replay)
+                    continue
                 message_id = str(uuid5(NAMESPACE_URL, f"mobe:dm:{source}:{agent_key}"))
             elif is_user_target(target):
                 request = user_delivery_request(
