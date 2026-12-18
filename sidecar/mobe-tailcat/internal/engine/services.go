@@ -814,16 +814,12 @@ func (e *Engine) forwardMobileExposure(ctx context.Context, exposed *mobileExpos
 	exposed.streams[remote] = pair
 	e.mu.Unlock()
 
-	if !writeMobileHeader(local, header) || ctx.Err() != nil {
+	if err := local.SetWriteDeadline(time.Now().Add(dialTimeout)); err != nil || ctx.Err() != nil {
+		return
+	}
+	n, err := local.Write(header)
+	if err != nil || n != len(header) || local.SetWriteDeadline(time.Time{}) != nil || ctx.Err() != nil {
 		return
 	}
 	collectSplice(pair, io.Copy)
-}
-
-func writeMobileHeader(local net.Conn, header []byte) bool {
-	if err := local.SetWriteDeadline(time.Now().Add(dialTimeout)); err != nil {
-		return false
-	}
-	n, err := local.Write(header)
-	return err == nil && n == len(header) && local.SetWriteDeadline(time.Time{}) == nil
 }

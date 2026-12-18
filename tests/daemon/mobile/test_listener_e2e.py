@@ -567,6 +567,31 @@ def test_unbounded_backend_can_listen_and_publishes_only_its_live_target(short_t
             server.close()
 
 
+def test_mobile_fatal_accept_withdraws_endpoint_and_allows_restart(short_tmp: Path) -> None:
+    import errno
+    from mobe.kernel.impl.manysys.ipc import local_ipc_backend
+
+    closed = threading.Event()
+
+    def accept():
+        raise OSError(errno.EBADF, "listener lost")
+
+    listener = SimpleNamespace(
+        accept=accept, close=closed.set, settimeout=lambda _: None, forwarding_target="local:" + "0" * 32,
+    )
+    backend = SimpleNamespace(listen_supported=lambda: True, listen=lambda *args, **kw: listener)
+    server = MobileAdmissionServer(SimpleNamespace(mobe_home=short_tmp))
+    try:
+        with local_ipc_backend(backend):
+            assert server.start()
+            assert closed.wait(2.0)
+            assert server.forwarding_target is None
+        assert server.start()
+        assert server.forwarding_target not in (None, listener.forwarding_target)
+    finally:
+        server.close()
+
+
 def test_unsupported_listener_does_not_bind_even_with_path_budget(short_tmp: Path) -> None:
     from mobe.kernel.impl.manysys.ipc import local_ipc_backend
 

@@ -926,33 +926,32 @@ def test_mobile_pipe_reject_remote_clients_flag_and_negative_control(
     monkeypatch.setitem(sys.modules, "mobe.kernel.impl.manysys.ipc.windows_pipe", module)
     directory = tmp_path / "ingress"
     mkdir_private_directory(directory)
-    seen_modes: list[tuple[int, int]] = []
-    real_create = io.create_named_pipe
 
-    def require_reject_remote(name: object, open_mode: int, pipe_mode: int, *rest: object):
-        seen_modes.append((open_mode, pipe_mode))
-        if not (pipe_mode & 8):
-            raise _FakeWinError(87)
-        return real_create(name, open_mode, pipe_mode, *rest)
+    def unavailable(*args):
+        raise _FakeWinError(5)
 
-    monkeypatch.setattr(module.win32pipe, "CreateNamedPipe", require_reject_remote)
-    with pytest.raises(_FakeWinError):
-        require_reject_remote(r"\\.\pipe\mobe-mobile-" + ("0" * 32), 0x00080000, 0)
-    seen_modes.clear()
+    def transient(*args):
+        monkeypatch.setattr(module.win32pipe, "CreateNamedPipe", io.create_named_pipe)
+        raise _FakeWinError(5)
+
     with local_ipc_backend(WindowsPipeBackend()):
         listener = listen_local_ipc(directory / "mobile.sock", exclusive=True, mobile=True)
         try:
+            monkeypatch.setattr(module.win32pipe, "CreateNamedPipe", transient)
             io.complete_connect(io.operations[0])
             stream, _peer = listener.accept()
             stream.close()
+            assert len(io.create_calls) == 2
+            assert all(call[2] & 8 for call in io.create_calls)
+            assert io.create_calls[0][1] & 0x00080000 and not (io.create_calls[1][1] & 0x00080000)
+            monkeypatch.setattr(module.win32pipe, "CreateNamedPipe", unavailable)
+            io.complete_connect(io.operations[-1])
+            with pytest.raises(OSError, match="rearm"):
+                listener.accept()
         finally:
             listener.close()
-    assert len(seen_modes) == 2
-    assert (seen_modes[0][0] & 0x00080000) != 0 and (seen_modes[0][1] & 8) == 8
-    assert (seen_modes[1][0] & 0x00080000) == 0 and (seen_modes[1][1] & 8) == 8
-    monkeypatch.setattr(module.win32pipe, "CreateNamedPipe", lambda *_a: (_ for _ in ()).throw(_FakeWinError(5)))
     with local_ipc_backend(WindowsPipeBackend()):
-        with pytest.raises(_FakeWinError):
+        with pytest.raises(OSError, match="mobile pipe creation failed"):
             listen_local_ipc(directory / "mobile.sock", exclusive=True, mobile=True)
 
 

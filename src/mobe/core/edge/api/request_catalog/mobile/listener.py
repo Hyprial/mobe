@@ -226,8 +226,16 @@ class MobileAdmissionServer:
             except TimeoutError:
                 continue
             except OSError as error:
-                if self._stop_event.is_set() or error.errno in {errno.EBADF, errno.EINVAL}:
+                if self._stop_event.is_set():
                     break
+                if error.errno in {errno.EBADF, errno.EINVAL}:
+                    with self._lock:
+                        if self._listener is not listener:
+                            return
+                        self._listener = None
+                    self._warn("mobile.admission.listener_lost", reason=type(error).__name__)
+                    listener.close()
+                    return
                 self._warn("mobile.admission.accept_failed", reason=type(error).__name__)
                 continue
             with self._lock:

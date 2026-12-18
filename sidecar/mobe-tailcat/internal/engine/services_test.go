@@ -679,6 +679,40 @@ func (c *blockedMobileHeader) Write(data []byte) (int, error) {
 	return c.Conn.Write(data)
 }
 
+type cancelBeforeHeader struct {
+	net.Conn
+	cancel context.CancelFunc
+	wrote  bool
+}
+
+func (c *cancelBeforeHeader) SetWriteDeadline(time.Time) error {
+	c.cancel()
+	return nil
+}
+
+func (c *cancelBeforeHeader) Write(data []byte) (int, error) {
+	c.wrote = true
+	return 0, io.ErrClosedPipe
+}
+
+func TestMobileCanceledBeforeFirstWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	local, peer := net.Pipe()
+	defer peer.Close()
+	remote, client := net.Pipe()
+	defer client.Close()
+	probe := &cancelBeforeHeader{Conn: local, cancel: cancel}
+	exposure := &mobileExposure{exposure: MobileExposure{Port: 7449}, streams: make(map[net.Conn]*connPair)}
+	engine := &Engine{up: true, mobileExposed: map[int]*mobileExposure{7449: exposure}}
+	engine.forwardMobileExposure(ctx, exposure, &mobileTestRemote{remote}, key.NewNode().Public(), func(context.Context, string) (net.Conn, error) {
+		return probe, nil
+	})
+	if ctx.Err() == nil || probe.wrote {
+		t.Fatal("cancellation at deadline setup must prevent the first header write")
+	}
+}
+
 func TestMobileUnexposeCancelsDialAndHeader(t *testing.T) {
 	for _, phase := range []string{"dial", "header"} {
 		t.Run(phase, func(t *testing.T) {

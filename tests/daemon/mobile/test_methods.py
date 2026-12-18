@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import tempfile
-from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,7 +22,6 @@ from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.core.edge.services.forwarding.authority import ForwardingControllerAuthority
 from mobe.kernel import DaemonRequestError, ipc_errors as E
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
-from tests.support.runtime._tmp import mobe_test_tmp_root
 
 from .support import (
     CLIENT_PUBLIC_A as CP_A, CLIENT_PUBLIC_B as CP_B, FAKE_MOBILE_INGRESS_TARGET, FakeClock,
@@ -113,14 +110,7 @@ def test_registry_create_status_confirm_revoke_flow_and_redaction(tmp_path: Path
     assert _inv(app, 'mobile.pair.status', {})['targetHost'] is None
 
 
-@pytest.fixture
-def short_tmp() -> Iterator[Path]:
-    with tempfile.TemporaryDirectory(prefix='mobe-mm-', dir=mobe_test_tmp_root()) as raw:
-        yield Path(raw)
-
-
-def test_real_daemon_application_wires_mobile_store_and_trusted_owner_uid(short_tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    tmp_path = short_tmp
+def test_real_daemon_application_wires_mobile_store_and_trusted_owner_uid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home, state = tmp_path / 'home', tmp_path / 'home' / 'state'
     for k, v in (('MOBE_HOME', str(home)), ('HARNESS_STATE_DIR', str(tmp_path / 'harness-state')), ('MOBE_PEER_DISCOVERY', '0')):
         monkeypatch.setenv(k, v)
@@ -233,9 +223,8 @@ def test_pair_create_wires_mobile_expose_and_rejects_unsupported_or_busy(tmp_pat
 
 
 def test_restart_daemon_replays_persisted_custom_port_and_logs_unexpose_warn(
-    short_tmp: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    tmp_path = short_tmp
     home, state_dir = tmp_path / 'home', tmp_path / 'home' / 'state'
     for k, v in (('MOBE_HOME', str(home)), ('HARNESS_STATE_DIR', str(tmp_path / 'harness-state')), ('MOBE_PEER_DISCOVERY', '0')):
         monkeypatch.setenv(k, v)

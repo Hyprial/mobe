@@ -87,8 +87,13 @@ class WindowsPipeBackend:
                 mobile=mobile,
                 nonce=nonce,
             )
-        except BaseException:
+        except BaseException as error:
             remove_hint()
+            if mobile:
+                from mobe.kernel.impl.manysys.ipc.windows_pipe import pywintypes
+
+                if isinstance(error, pywintypes.error):
+                    raise OSError(error.winerror, "mobile pipe creation failed") from error
             raise
         return LocalIpcListener(
             listener, peer_factory=_pipe_peer, remove_endpoint=remove_hint,

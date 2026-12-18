@@ -533,7 +533,17 @@ class PipeListener:
             accepted = PipeStream(handle)
             handle = None
             try:
-                next_handle, next_operation, next_connected = self._create_pending()
+                try:
+                    next_handle, next_operation, next_connected = self._create_pending()
+                except (pywintypes.error, OSError):
+                    if self.forwarding_target is None:
+                        raise
+                    next_handle, next_operation, next_connected = self._create_pending()
+            except (pywintypes.error, OSError) as error:
+                accepted.close()
+                if self.forwarding_target is not None:
+                    raise OSError(errno.EBADF, "mobile pipe rearm failed") from error
+                raise
             except BaseException:
                 accepted.close()
                 raise
