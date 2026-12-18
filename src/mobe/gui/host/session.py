@@ -99,6 +99,7 @@ class SessionAuthority:
     http_contract_version: int
     catalog_version: str
     methods: tuple[SessionMethod, ...]
+    backend_phase: str | None = None
 
 
 @dataclass

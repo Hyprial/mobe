@@ -22,7 +22,9 @@
     "authentication": "Authorization: Bearer <server.json token>",
     "corsAllowMethods": "GET, POST, OPTIONS",
     "corsAllowHeaders": "Authorization, Content-Type, X-Mobe-Catalog-Digest",
-    "corsExposeHeaders": "X-Mobe-Request-Id, X-Mobe-Catalog-Digest",
+    "backendEpoch": "X-Mobe-Backend-Epoch",
+    "backendPhase": "X-Mobe-Backend-Phase",
+    "corsExposeHeaders": "X-Mobe-Request-Id, X-Mobe-Catalog-Digest, X-Mobe-Backend-Epoch, X-Mobe-Backend-Phase",
     "caseInsensitive": true
   },
   "endpoints": {

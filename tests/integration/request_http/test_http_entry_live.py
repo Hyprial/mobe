@@ -390,6 +390,10 @@ def test_epoch_change_without_a_connection_error_is_rehandshaken(http_server, da
     new_epoch = daemon.restart()
     assert new_epoch != old_epoch
 
+    status, headers, response = http_server.request("POST", "/daemon/request/conversations.list", body={})
+    assert status == 200 and response["dispatch"] == "dispatched"
+    assert headers["X-Mobe-Backend-Epoch"] == new_epoch
+    assert headers["X-Mobe-Backend-Phase"] in {"serving", "reconciled"}
     status, headers, after = http_server.request("GET", "/daemon/request")
     assert status == 200, after
     assert after["backend"]["epoch"] == new_epoch

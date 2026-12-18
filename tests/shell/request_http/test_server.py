@@ -132,13 +132,12 @@ def test_not_ready_route_is_refused_before_the_daemon_call(tmp_path: Path) -> No
                 entry["state"] = "not-ready"
                 entry["callable"] = False
                 entry["reason"] = "SERVICE_NOT_READY"
-        server.refresh(force=True)
         before = calls["count"]
         envelope = server._invoke("conversations.list", "http-1", time.monotonic(), {}, None)
         assert envelope.status == 503
         assert envelope.payload["code"] == "HTTP_NOT_READY"
         assert envelope.payload["dispatch"] == "not-dispatched"
-        assert calls["count"] == before
+        assert calls["count"] == before + 3
     finally:
         server.shutdown()
 

@@ -62,7 +62,7 @@ def _server(app: Any, seen: list[dict[str, Any]]) -> RequestHttpServer:
     server._view = replace(view)
     server._startup_declaration = view.declaration_digest
     server._startup_http = view.http_contract_digest
-    server._snapshot_at = time.monotonic()
+    server.refresh = lambda *, force: (server.current_view(), view.backend.phase)
     return server
 
 

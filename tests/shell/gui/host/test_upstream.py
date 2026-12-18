@@ -182,6 +182,42 @@ def test_a_catalog_digest_header_that_differs_from_its_body_is_a_mismatch() -> N
     assert caught.value.code == "CATALOG_MISMATCH"
 
 
+def backend_hint(epoch: str = EPOCH, phase: str = "serving") -> list[tuple[str, str]]:
+    return [("x-mobe-backend-epoch", epoch), ("x-mobe-backend-phase", phase)]
+
+
+@pytest.mark.parametrize(
+    ("ready_hint", "catalog_hint", "expected_phase"),
+    [
+        pytest.param([], [], None, id="legacy"),
+        pytest.param(backend_hint(phase="reconciled"), backend_hint(phase="reconciled"), "reconciled", id="matching"),
+        pytest.param(backend_hint(), [], False, id="missing-catalog-pair"),
+        pytest.param([], backend_hint(), False, id="missing-ready-pair"),
+        pytest.param([], backend_hint()[1:], False, id="partial"),
+        pytest.param(backend_hint(epoch="wrong"), backend_hint(), False, id="ready-epoch"),
+        pytest.param(backend_hint(), backend_hint(epoch="wrong"), False, id="catalog-epoch"),
+        pytest.param(backend_hint(), backend_hint(phase="reconciled"), False, id="phase-changed"),
+        pytest.param(backend_hint(), backend_hint() * 2, False, id="duplicate"),
+    ],
+)
+def test_daemon_handshake_requires_a_consistent_backend_hint(ready_hint, catalog_hint, expected_phase) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/readyz":
+            return httpx.Response(200, content=json.dumps(ready_payload()).encode(), headers=ready_hint)
+        return httpx.Response(200, content=json.dumps(catalog_payload()).encode(), headers=catalog_hint)
+
+    client = UpstreamClient(transport=httpx.MockTransport(handle))
+    if expected_phase is False:
+        with pytest.raises(HostFailure) as caught:
+            asyncio.run(client.describe(host_config()))
+        assert (caught.value.status, caught.value.code, caught.value.dispatch) == (
+            502, "UPSTREAM_CONTRACT_MISMATCH", "not-dispatched",
+        )
+    else:
+        authority = asyncio.run(client.describe(host_config()))
+        assert authority.backend_phase == expected_phase
+
+
 def test_probe_calls_carry_the_bearer_and_nothing_from_the_browser() -> None:
     upstream = FakeUpstream()
     describe(upstream)
@@ -383,16 +419,47 @@ def test_a_get_relay_has_no_content_type_and_uses_the_pin_for_the_digest_header(
     assert "x-mobe-dispatch" not in result.headers
 
 
+@pytest.mark.parametrize(
+    "hint",
+    [
+        backend_hint()[:1],
+        backend_hint()[1:],
+        backend_hint() + backend_hint()[:1],
+        backend_hint() + backend_hint()[1:],
+        backend_hint(epoch=""),
+        backend_hint(epoch=" epoch"),
+        backend_hint(epoch="epoch,other"),
+        backend_hint(epoch="epoch\r\nother"),
+        [(b"x-mobe-backend-epoch", b"\xff"), (b"x-mobe-backend-phase", b"serving")],
+        backend_hint(phase="serving, serving"),
+        backend_hint(phase="ready"),
+    ],
+)
+def test_a_malformed_backend_hint_leaves_the_successful_write_receipt_intact(hint) -> None:
+    raw = json.dumps(method_success("agent.list"), indent=1).encode()
+    transport = httpx.MockTransport(lambda request: httpx.Response(201, content=raw, headers=hint))
+
+    result = relay(transport, write=True, body=b"{}")
+
+    assert (result.status, result.body) == (201, raw)
+    assert result.headers["x-mobe-dispatch"] == "dispatched"
+    assert "x-mobe-backend-epoch" not in result.headers
+    assert "x-mobe-backend-phase" not in result.headers
+
+
 def test_a_relayed_error_envelope_passes_through_byte_for_byte() -> None:
     missing = {
         "schemaVersion": 1, "ok": False, "method": "agent.list", "requestId": "mock-request",
         "code": "MOCK_SCENARIO_MISSING", "message": "no empty example", "dispatch": "not-dispatched",
     }
     raw = json.dumps(missing, indent=1).encode()
-    result = relay(httpx.MockTransport(lambda request: httpx.Response(409, content=raw)), body=b"{}")
+    hint = backend_hint(epoch="new-epoch", phase="restoring")
+    transport = httpx.MockTransport(lambda request: httpx.Response(409, content=raw, headers=hint))
+    result = relay(transport, body=b"{}")
     assert result.status == 409 and result.body == raw
     assert result.headers["x-mobe-request-id"] == "mock-request"
     assert result.headers["x-mobe-dispatch"] == "not-dispatched"
+    assert {key: result.headers[key] for key, _ in hint} == dict(hint)
 
 
 @pytest.mark.parametrize(

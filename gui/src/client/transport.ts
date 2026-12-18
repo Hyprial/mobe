@@ -5,15 +5,16 @@ import {
   HttpError,
   TransportError,
 } from './errors';
-import type {
-  CatalogMethod,
-  CatalogSnapshot,
-  DispatchState,
-  HttpTransportAuth,
-  HttpTransportConfig,
-  InvocationResult,
-  RequestDiagnostics,
-  RequestOptions,
+import {
+  isCatalogBackendPhase,
+  type CatalogMethod,
+  type CatalogSnapshot,
+  type DispatchState,
+  type HttpTransportAuth,
+  type HttpTransportConfig,
+  type InvocationResult,
+  type RequestDiagnostics,
+  type RequestOptions,
 } from './types';
 
 const ENVELOPE_SCHEMA_VERSION = 1;
@@ -54,6 +55,7 @@ export class HttpTransport {
   readonly #baseUrl: string;
   readonly #auth: HttpTransportAuth;
   #lastDiagnostics: RequestDiagnostics | null = null;
+  #catalogChangeReported = false;
 
   constructor(config: HttpTransportConfig) {
     const baseUrl = config.baseUrl.replace(/\/+$/, '');
@@ -77,6 +79,28 @@ export class HttpTransport {
   /** Diagnostics of the most recent invocation (success or failure). */
   get lastDiagnostics(): RequestDiagnostics | null {
     return this.#lastDiagnostics;
+  }
+
+  /**
+   * Compare response or stream hints with this transport's handshake.
+   * A mismatch stays observable after the first notification. Only a new
+   * handshake installs an identity, and observer failures cannot alter receipts.
+   */
+  observeCatalog(epoch: unknown, phase: unknown): boolean {
+    const identity = this.#config.catalogIdentity;
+    if (!identity || !isCatalogBackendPhase(phase)
+      || typeof epoch !== 'string' || !epoch || epoch !== epoch.trim() || /[^\x20-\x7e]|,/.test(epoch)
+      || (epoch === identity.epoch && phase === identity.phase)) return false;
+
+    if (!this.#catalogChangeReported) {
+      this.#catalogChangeReported = true;
+      try {
+        identity.onChange();
+      } catch {
+        return true;
+      }
+    }
+    return true;
   }
 
   async invoke<TResult>(
@@ -205,7 +229,7 @@ export class HttpTransport {
           redirect: 'error',
           cache: 'no-store',
         });
-        text = await response.text();
+        text = await this.#readResponse(response);
       } catch (error) {
         const kind = isAbortError(error) ? abortReason(caller, timedOut) : 'network';
         const code = kind === 'timeout' ? 'REQUEST_TIMEOUT' : kind === 'aborted' ? 'REQUEST_ABORTED' : 'NETWORK_ERROR';
@@ -448,7 +472,7 @@ export class HttpTransport {
           redirect: 'error',
           cache: 'no-store',
         });
-        text = await response.text();
+        text = await this.#readResponse(response);
       } catch (error) {
         const kind = isAbortError(error) ? abortReason(caller, timedOut) : 'network';
         throw this.#remember(
@@ -552,6 +576,16 @@ export class HttpTransport {
     };
     this.#lastDiagnostics = { ...base, catalogDigest: snapshot.catalogDigest };
     return snapshot;
+  }
+
+  async #readResponse(response: Response): Promise<string> {
+    try {
+      return await response.text();
+    } finally {
+      this.observeCatalog(
+        response.headers.get('x-mobe-backend-epoch'), response.headers.get('x-mobe-backend-phase'),
+      );
+    }
   }
 
   #untilAborted<T>(promise: Promise<T>, signal: AbortSignal, onAbort: () => Error): Promise<T> {

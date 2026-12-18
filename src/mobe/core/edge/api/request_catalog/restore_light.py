@@ -10,6 +10,8 @@
 #   zenoh's endpoint arrays and isolated flag stay closed and typed, while
 #   evolving diagnostic subprojections (storageHealth, zenoh.session,
 #   zenoh.isolation, forwarding) remain open JSON objects.
+# - Only catalog probes opt in to the same in-memory readiness inputs as
+#   daemon.catalog. Ordinary ping callers keep their existing response shape.
 # - shutdown result_schema matches the identical 6-key acknowledgement emitted
 #   by serving _ipc_shutdown and the bootstrap wire host.
 # - Callbacks use unique names (_handle_ping, _handle_shutdown) for static
@@ -23,7 +25,11 @@ from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from .daemon.catalog import onboarding_host_registered
+from .daemon.readiness import READINESS_PROBES
+
 JsonObject = dict[str, Any]
+_READINESS_KEYS = ("onboarding", *sorted(READINESS_PROBES))
 
 _JSON_VALUE: JsonObject = {
     "type": ["string", "number", "boolean", "null", "array", "object"],
@@ -78,6 +84,12 @@ _PING_RESULT: JsonObject = {
             "enum": ["bootstrap", "restoring", "serving", "reconciled"],
         },
         "restorePending": {"type": "boolean"},
+        "catalogReadiness": {
+            "type": "object",
+            "properties": {key: {"type": "boolean"} for key in _READINESS_KEYS},
+            "required": list(_READINESS_KEYS),
+            "additionalProperties": False,
+        },
         "identityMode": _NULLABLE_STRING,
         "identityIssuer": _NULLABLE_STRING,
         "storageHealth": _JSON_OBJECT,
@@ -164,8 +176,14 @@ def _handle_ping(
 ) -> JsonObject:
     """Delegate ping to the application's in-memory probe without arguments."""
 
-    del params, trusted_message_origin
-    return app._ipc_ping()
+    del trusted_message_origin
+    result = app._ipc_ping()
+    if params.get("catalogReadiness") is not True:
+        return result
+    return {**result, "catalogReadiness": {
+        "onboarding": onboarding_host_registered(app),
+        **{name: probe(app) for name, probe in READINESS_PROBES.items()},
+    }}
 
 
 def _handle_shutdown(

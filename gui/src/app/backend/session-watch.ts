@@ -1,7 +1,9 @@
 /**
- * Same-window lifecycle (2026-11-13): poll only the host control channel.
- * A generation change retires adapters and clears protected UI before a new
- * handshake. No business operation is replayed; expiry requires a new launch.
+ * Same-window lifecycle: poll the host control channel for generation changes.
+ * A catalog hint schedules a handshake on the next watcher tick, after the
+ * triggering request can deliver its receipt and signal an explicit rotation.
+ * Recovery retires adapters and clears protected UI before a new handshake.
+ * No business operation is replayed; expiry requires a new launch.
  * Recovery has one 30-second deadline, including rotation waits and handshakes.
  * A successful handshake clears it; failures never extend the same deadline.
  */
@@ -24,6 +26,7 @@ export function watchBrowserSession(
   let stopped = false;
   let reconnecting = false;
   let awaitingRotation = false;
+  let catalogChangePending = false;
   let timer: ReturnType<typeof setTimeout>;
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
@@ -41,17 +44,26 @@ export function watchBrowserSession(
   const change = (reason: BackendTransition = 'reconnect') => {
     if (reconnecting) return;
     reconnecting = true;
+    catalogChangePending = false;
     recoveryTimer = setTimeout(() => fail(new BrowserBootstrapError(
       'SESSION_RECOVERY_TIMEOUT', 'the local service did not recover within 30 seconds',
     )), 30_000);
     current.connection.retire();
     callbacks.changing(reason);
   };
-  const transition = (reason: BackendTransition) => { if (!stopped) { awaitingRotation = true; change(reason); } };
+  const transition = (reason: BackendTransition, awaitRotation: boolean) => {
+    if (stopped) return;
+    if (!awaitRotation) {
+      if (!reconnecting) catalogChangePending = true;
+      return;
+    }
+    awaitingRotation = true;
+    change(reason);
+  };
   let unsubscribe = current.subscribeTransition(transition);
   const tick = async () => {
     try {
-      if (!reconnecting || awaitingRotation) {
+      if ((!reconnecting && !catalogChangePending) || awaitingRotation) {
         const response = await requestSessionStatus(current.session, options);
         if (stopped) return;
         if (!response.ok) throw new BrowserBootstrapError('SESSION_UNAVAILABLE', 'the view session is unavailable', response.status);
@@ -60,6 +72,7 @@ export function watchBrowserSession(
         if (body.ok !== true || typeof body.current !== 'boolean') throw new BrowserBootstrapError('SESSION_INVALID_RESPONSE', 'the host session response is invalid');
         if (!body.current) { awaitingRotation = false; change(); }
       }
+      if (catalogChangePending) change();
       if (reconnecting && !awaitingRotation) {
         const next = await connectBrowserBackend(options);
         if (stopped) { next.connection.retire(); return; }

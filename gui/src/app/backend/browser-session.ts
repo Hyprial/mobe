@@ -20,9 +20,11 @@
   an absent or malformed value is `undefined` (no tools), never an error, so
   an older host and a newer one both connect. Nothing in the browser (URL,
   storage, globals, build flags) can set it.
+- The raw daemon catalog phase is separate from the browser session phase.
+  Catalog hints request another handshake through the current view proof.
  */
 
-import { HttpTransport } from '../../client';
+import { HttpTransport, isCatalogBackendPhase, type CatalogBackendPhase } from '../../client';
 import { methodMetadata } from '../../client/generated';
 import { createBackendConnection } from './connection';
 import type { BackendDriver, BackendDescriptor, BackendMethod, BackendTransition, ManagedBackendConnection } from './types';
@@ -69,6 +71,7 @@ export interface BrowserSession {
     readonly digest: string;
     readonly declarationDigest: string;
     readonly backendEpoch: string;
+    readonly backendPhase?: CatalogBackendPhase;
     readonly httpContractVersion: number;
     readonly catalogVersion: string;
     readonly methodCount: number;
@@ -76,10 +79,12 @@ export interface BrowserSession {
   };
 }
 
+type TransitionListener = (reason: BackendTransition, awaitRotation: boolean) => void;
+
 export interface BrowserBackendBootstrap {
   readonly connection: ManagedBackendConnection;
   readonly session: BrowserSession;
-  readonly subscribeTransition: (listener: (reason: BackendTransition) => void) => () => void;
+  readonly subscribeTransition: (listener: TransitionListener) => () => void;
 }
 
 export interface BrowserSessionOptions {
@@ -191,6 +196,8 @@ function parseSession(value: JsonRecord): BrowserSession {
     });
   });
   const devTools = parseDevTools(value.devTools);
+  const backendPhase = value.driver === 'daemon' && isCatalogBackendPhase(catalog.backendPhase)
+    ? catalog.backendPhase : undefined;
   return Object.freeze({
     driver: value.driver,
     phase: value.phase as BrowserSession['phase'],
@@ -208,6 +215,7 @@ function parseSession(value: JsonRecord): BrowserSession {
       digest: catalog.digest,
       declarationDigest: catalog.declarationDigest,
       backendEpoch: catalog.backendEpoch,
+      ...(backendPhase ? { backendPhase } : {}),
       httpContractVersion: catalog.httpContractVersion,
       catalogVersion: catalog.catalogVersion,
       methodCount: catalog.methodCount,
@@ -296,6 +304,9 @@ export async function connectBrowserBackend(options: BrowserSessionOptions = {})
   } catch {
     throw new BrowserBootstrapError('BOOTSTRAP_STORAGE_UNAVAILABLE', 'the browser cannot retain the per-view session proof');
   }
+  const listeners = new Set<TransitionListener>();
+  let catalogChanged = false;
+  const { backendEpoch, backendPhase } = session.catalog;
   const transport = new HttpTransport({
     baseUrl: location.origin,
     auth: {
@@ -307,6 +318,16 @@ export async function connectBrowserBackend(options: BrowserSessionOptions = {})
     },
     fetch: fetcher,
     expectedCatalogDigest: session.catalog.digest,
+    ...(backendPhase ? {
+      catalogIdentity: {
+        epoch: backendEpoch,
+        phase: backendPhase,
+        onChange() {
+          catalogChanged = true;
+          for (const listener of listeners) listener('reconnect', false);
+        },
+      },
+    } : {}),
   });
   const descriptor: BackendDescriptor = {
     interfaceVersion: 1,
@@ -328,16 +349,16 @@ export async function connectBrowserBackend(options: BrowserSessionOptions = {})
       }
       : {}),
   };
-  const listeners = new Set<(reason: BackendTransition) => void>();
   return Object.freeze({
     connection: createBackendConnection(transport, descriptor, {
       ...(session.driver === 'daemon' ? {
-        beginTransition: (reason: BackendTransition) => { for (const listener of listeners) listener(reason); },
+        beginTransition: (reason: BackendTransition) => { for (const listener of listeners) listener(reason, true); },
       } : {}),
     }),
     session,
-    subscribeTransition: (listener: (reason: BackendTransition) => void) => {
+    subscribeTransition: (listener: TransitionListener) => {
       listeners.add(listener);
+      if (catalogChanged) listener('reconnect', false);
       return () => { listeners.delete(listener); };
     },
   });

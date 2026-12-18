@@ -56,6 +56,8 @@ from .session import SessionAuthority, SessionMethod
 
 Json = dict[str, Any]
 DISPATCH_VALUES = ("not-dispatched", "dispatched", "unknown")
+_BACKEND_HINT_HEADERS = ("x-mobe-backend-epoch", "x-mobe-backend-phase")
+_BACKEND_PHASES = ("bootstrap", "restoring", "serving", "reconciled")
 
 
 @dataclass(frozen=True)
@@ -180,14 +182,14 @@ class UpstreamClient:
         return await self._describe_mock(config)
 
     async def _describe_daemon(self, config: HostConfig) -> SessionAuthority:
-        status, _, ready = await self.get_json(config, "/readyz", authenticated=True)
+        status, ready_headers, ready = await self.get_json(config, "/readyz", authenticated=True)
         if status != 200:
             raise _status_failure(status, ready)
         identity = _check_ready(ready, config.principal)
-        status, headers, catalog = await self.get_json(config, "/daemon/request", authenticated=True)
+        status, catalog_headers, catalog = await self.get_json(config, "/daemon/request", authenticated=True)
         if status != 200:
             raise _status_failure(status, catalog)
-        return _check_catalog(catalog, headers, identity, config.principal)
+        return _check_catalog(catalog, catalog_headers, identity, config.principal, ready_headers=ready_headers)
 
     async def _describe_mock(self, config: HostConfig) -> SessionAuthority:
         status, _, health = await self.get_json(config, "/healthz", authenticated=False)
@@ -310,6 +312,8 @@ class UpstreamClient:
                 dispatch=uncertain,
                 method=expected_method,
             ) from None
+        if config.driver == "daemon" and (hint := _backend_hint(upstream_headers)) is not None:
+            relayed.update(zip(_BACKEND_HINT_HEADERS, hint, strict=True))
         return RelayResult(status, relayed, raw)
 
 
@@ -393,6 +397,26 @@ def _relay_headers(upstream: httpx.Headers, body: Json, fallback_digest: str) ->
     return result
 
 
+def _backend_hint(headers: httpx.Headers) -> tuple[str, str] | None:
+    epoch_name, phase_name = _BACKEND_HINT_HEADERS
+    epochs, phases = headers.get_list(epoch_name), headers.get_list(phase_name)
+    if len(epochs) != 1 or len(phases) != 1:
+        return None
+    epoch, phase = epochs[0], phases[0]
+    if not epoch or not header_safe(epoch) or epoch != epoch.strip() or "," in epoch or phase not in _BACKEND_PHASES:
+        return None
+    return epoch, phase
+
+
+def _check_backend_phase(ready_headers: httpx.Headers, catalog_headers: httpx.Headers, epoch: str) -> str | None:
+    ready_hint = _backend_hint(ready_headers)
+    if ready_hint is not None and ready_hint == _backend_hint(catalog_headers) and ready_hint[0] == epoch:
+        return ready_hint[1]
+    if any(name in headers for headers in (ready_headers, catalog_headers) for name in _BACKEND_HINT_HEADERS):
+        raise _mismatch("the daemon readiness and catalog backend hints are invalid or differ")
+    return None
+
+
 @dataclass(frozen=True)
 class _Identity:
     owner: str | None
@@ -428,7 +452,12 @@ def _check_ready(ready: Json, principal: Principal | None) -> _Identity:
 
 
 def _check_catalog(
-    catalog: Json, headers: httpx.Headers, identity: _Identity, principal: Principal | None
+    catalog: Json,
+    headers: httpx.Headers,
+    identity: _Identity,
+    principal: Principal | None,
+    *,
+    ready_headers: httpx.Headers,
 ) -> SessionAuthority:
     if catalog.get("ok") is not True:
         raise _mismatch("the daemon catalog is not ok")
@@ -472,6 +501,7 @@ def _check_catalog(
         http_contract_version=version if isinstance(version, int) and not isinstance(version, bool) and version > 0 else 1,
         catalog_version=_text(catalog.get("catalogVersion")) or "1",
         methods=methods,
+        backend_phase=_check_backend_phase(ready_headers, headers, identity.epoch),
     )
 
 
