@@ -41,10 +41,10 @@ export function ChatNewView({ model, actions }: ChatNewViewProps) {
                 {model.targets.map((target) => {
                   const via = actions.applicationFor?.(target.id);
                   return (
-                  <li key={target.id} data-target-id={target.id}>
+                  <li key={target.id} data-target-id={target.id} className="chat-new__target">
                     <ListRow
                       title={target.title}
-                      subtitle={target.role ?? (target.kind === 'agent' ? 'Agent' : undefined)}
+                      subtitle={via ? `${via.owner} 的 Agent · 设备 ${via.machine}` : target.role ?? (target.kind === 'agent' ? 'Agent' : undefined)}
                       leading={<Avatar subject={target.avatar} size={36} decorative />}
                       onClick={() => actions.onPickTarget(target.id)}
                     />

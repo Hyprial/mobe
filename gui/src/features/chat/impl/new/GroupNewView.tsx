@@ -104,6 +104,12 @@ export function GroupNewView({ model, actions }: GroupNewViewProps) {
               ) : null}
               <fieldset className="group-new__members" aria-label="选择群成员">
                 <legend className="group-new__section-title">成员</legend>
+                {model.candidates.some(candidate => candidate.kind === 'agent') && (
+                  <aside className="group-new__reception">
+                    <strong>接待 Agent 如何加人？</strong>
+                    <p>先将本机的 Agent 加为群成员。申请人可在「选择对话对象」中找到它，点击「申请加入服务群」。群创建者预批后，接待 Agent 需在 60 秒内完成加人。</p>
+                  </aside>
+                )}
                 <MemberSelection query={model.searchQuery} locked={locked}
                   selected={model.selectedItems.map(({ id, name }) => ({ id, label: name }))}
                   onSearch={model.candidates.length ? actions.onSearch : undefined} onToggle={actions.onToggle} />
