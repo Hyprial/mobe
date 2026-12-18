@@ -15,7 +15,7 @@ type Result = { choices: ReturnType<typeof contacts>['choices'] } | { error: str
 export function usePersonDraftAvailable() {
   const capabilities = useGuiCapabilities();
   const { provided, tabShown, snapshot } = useOrgDomain();
-  return usePageAvailable('chat') && provided && snapshot.status == 'ready' && bool(snapshot.orgs) && tabShown('members') && Boolean(capabilities.chatSend
+  return usePageAvailable('chat') && provided && snapshot.status == 'ready' && Boolean(snapshot.orgs) && tabShown('members') && Boolean(capabilities.chatSend
     && capabilities.chatSession?.actor && capabilities.messageRead && capabilities.chatTargets);
 }
 
