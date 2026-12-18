@@ -32,7 +32,7 @@ def admitted(app, org, peer):
     uid = app._bound_inbox_uid()
     if not view or not uid or not local or not local.device_uid:
         raise HandoffError("organization permissions unavailable")
-    devices, status = OrgFsDirectoryStore(fs).scan_devices(org)
+    devices, status = OrgFsDirectoryStore(fs, invalid_devices=app._org_directory_quarantine).scan_devices(org)
     if status.get("contentPending") or status.get("dataProblems"):
         raise HandoffError("organization directory incomplete")
     return matches(devices, view, "d." + local.device_uid, uid) and matches(devices, view, peer, uid)

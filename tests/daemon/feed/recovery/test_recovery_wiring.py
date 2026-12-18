@@ -61,3 +61,25 @@ def test_catalog_is_owner_only_and_does_not_change_list():
     assert methods["feed.blocks.recover"].audience == ("local-operator",)
     assert not methods["feed.blocks.recover"].mutates
     assert "state" not in methods["feed.blocks.list"].result_schema["properties"]
+
+
+def test_organization_read_reuses_daemon_quarantine(monkeypatch):
+    from mobe.core.app.composition.feed_recovery import admission
+
+    cache = object()
+    fs = object()
+    placement = SimpleNamespace(org_spaces=lambda: {"team": SimpleNamespace(space_id="team-space")},
+                                read_fs=lambda: fs)
+    app = SimpleNamespace(_conversation_placement=placement, mobe_home=None,
+                          _bound_inbox_uid=lambda: "alice", _org_directory_quarantine=cache)
+    seen = []
+
+    def store(facade, *, invalid_devices=None):
+        seen.append((facade, invalid_devices))
+        return SimpleNamespace(scan_devices=lambda org: ([], {}))
+
+    monkeypatch.setattr(admission, "OrgFsDirectoryStore", store)
+    monkeypatch.setattr(admission, "verified_roster", lambda *_: {"members": []})
+    monkeypatch.setattr(admission, "read_device_record", lambda _: SimpleNamespace(device_uid="local"))
+    assert not admission.admitted(app, "team", "d.other")
+    assert seen == [(fs, cache)]
