@@ -182,6 +182,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
 
         return accepts_owner_copy(self, owner)
 
+    def _status_owns_user_delivery(self, owner: str) -> bool:
+        """Whether this node can answer old-operation status for *owner*."""
+
+        from .send_targets.incoming import status_owns_user_delivery
+
+        return status_owns_user_delivery(self, owner)
+
     def _bound_inbox_uid(self) -> str | None:
         return bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
 

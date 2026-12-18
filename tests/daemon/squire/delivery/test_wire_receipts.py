@@ -14,6 +14,10 @@ from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, Z
 from mobe.core.edge.adapters.transport.user_delivery.transport import (
     ZenohUserDeliveryEndpoint, ZenohUserDeliveryTransport,
 )
+from mobe.core.app.application.messaging import direct_users
+from mobe.core.app.application.messaging.inbox_surface.send_targets.incoming import (
+    status_owns_user_delivery,
+)
 from mobe.core.runtime.ports.interface import (
     LEGACY_USER_DELIVERY_ABSENT, UserDeliveryRequest, UserDeliveryResult,
 )
@@ -190,3 +194,70 @@ def test_bound_owner_without_push_selection_reports_absent_status(actor_host, tm
         assert decode_user_result(payload).code == LEGACY_USER_DELIVERY_ABSENT
     finally:
         endpoint.close()
+
+
+class _Space:
+    def __init__(self, space_id):
+        self.name = "org/test"
+        self.space_id = space_id
+
+
+class _Facade:
+    def __init__(self, spaces):
+        self._spaces = spaces
+
+    def spaces(self):
+        return self._spaces
+
+
+class _OrgRuntime:
+    def __init__(self, spaces):
+        self.facade = _Facade(spaces)
+
+
+class _StatusApp:
+    node_id = "device-a"
+    owner = "u.ou_aaaaaaaaaaaaaaaa"
+
+    def __init__(self, members):
+        self._members = members
+
+    def _bound_inbox_uid(self):
+        return self.owner
+
+    def _dm_roster(self, _network, _space):
+        return self._members
+
+    def _require_orgfs_runtime(self):
+        return _OrgRuntime([_Space("space-a")])
+
+    def _owner_copy_policy(self, _target):
+        return None
+
+
+def test_status_ownership_requires_single_verified_uid_device(monkeypatch):
+    owner = _StatusApp.owner
+    view = {
+        "spaceId": "space-a", "tailnetId": "tailnet-a", "revision": "a" * 64,
+        "tailnetRevision": 1, "members": [
+            {"state": "active", "revision": "a" * 64, "uid": owner,
+             "deviceId": "device-a", "addedAt": "seat-a"},
+        ],
+    }
+    monkeypatch.setattr(direct_users, "org_from_space_name", lambda *_args, **_kwargs: "org/test")
+    monkeypatch.setattr(direct_users, "verified_roster", lambda *_args, **_kwargs: view)
+    app = _StatusApp(view)
+    assert status_owns_user_delivery(app, owner)
+
+    view["members"].append({
+        "state": "active", "revision": "a" * 64, "uid": owner,
+        "deviceId": "device-b", "addedAt": "seat-b",
+    })
+    assert not status_owns_user_delivery(app, owner)
+
+
+def test_status_ownership_fails_closed_when_roster_is_unknown(monkeypatch):
+    app = _StatusApp({})
+    monkeypatch.setattr(direct_users, "org_from_space_name", lambda *_args, **_kwargs: "org/test")
+    monkeypatch.setattr(direct_users, "verified_roster", lambda *_args, **_kwargs: None)
+    assert not status_owns_user_delivery(app, app.owner)
