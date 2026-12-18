@@ -259,6 +259,12 @@ def test_unary_and_stream_dispatch_remain_strictly_isolated(tmp_path: Path) -> N
     err_legacy = read_frame(_BufferStream(bytes(buf_legacy.written)))
     assert err_legacy is not None and err_legacy["ok"] is False and err_legacy["code"] == ipc_errors.METHOD_NOT_FOUND
 
+    stale = _BufferStream()
+    request = _stream_req("daemon.subscribe", {}, rev="stale")
+    assert not serve_stream_request(app, stream_session, request, stream=stale)
+    mismatch = read_frame(_BufferStream(bytes(stale.written)))
+    assert mismatch and mismatch["code"] == ipc_errors.VERSION_MISMATCH
+
     buf_unary = _BufferStream()
     opened_unary = serve_stream_request(app, stream_session, _stream_req("daemon.status", {}), stream=buf_unary)
     assert opened_unary is False

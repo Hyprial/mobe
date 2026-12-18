@@ -51,7 +51,7 @@ class _MobileStreamQuota:
         self._total = 0
         self._by_binding: dict[str, int] = {}
 
-    def acquire(self, binding_id: str, *, max_per_binding: int, max_total: int) -> bool:
+    def try_reserve(self, binding_id: str, *, max_per_binding: int, max_total: int) -> bool:
         with self._lock:
             current = self._by_binding.get(binding_id, 0)
             if current >= max_per_binding or self._total >= max_total:
@@ -253,7 +253,12 @@ def _validate_stream_request(
     if bound is None or bound.spec.mode != "server-stream" or bound.spec.mutates:
         return error_frame(request_id=raw_id, code=ipc_errors.METHOD_NOT_FOUND, message="unknown stream method", method=rpc_name), None
     spec = bound.spec
-    params_schema, _result_schema, expected_rev = _method_projection(spec)
+    params_schema, _, expected_rev = _method_projection(spec)
+    if "revision" in frame and frame["revision"] != expected_rev:
+        return error_frame(
+            request_id=raw_id, code=ipc_errors.VERSION_MISMATCH,
+            message="method revision mismatch", method=rpc_name,
+        ), None
     if next(_validator_for(("params", expected_rev), params_schema).iter_errors(params), None) is not None:
         return error_frame(request_id=raw_id, code=ipc_errors.INVALID_ARGUMENT, message="params do not match mobile schema", method=rpc_name), None
     owner = getattr(app, "owner", None)
@@ -319,20 +324,6 @@ def serve_stream_request(
             ),
         )
 
-    quota = _quota_for_app(app)
-    if not quota.acquire(
-        session.binding_id,
-        max_per_binding=max_per_binding_streams,
-        max_total=max_total_streams,
-    ):
-        return _write_stream_error(
-            stream,
-            error_frame(
-                request_id=raw_id, code=ipc_errors.DAEMON_UNAVAILABLE,
-                message="mobile stream capacity reached", method=rpc_name,
-            ),
-        )
-
     result_schema = _to_plain_json(spec.result_schema)
     result_validator = _validator_for(("result", expected_rev), result_schema)
     requested_conversation_id = invoke_params.get("conversationId")
@@ -345,7 +336,7 @@ def serve_stream_request(
         if not _is_restore_done(app):
             return False
         current_owner_uid = _serving_owner_uid(app)
-        if current_owner_uid != session.owner_uid:
+        if current_owner_uid is None or current_owner_uid != session.owner_uid:
             return False
         current_owner = getattr(app, "owner", None)
         if not isinstance(current_owner, str) or not current_owner.strip() or canonical_user_uri(current_owner) != owner_uri:
@@ -379,6 +370,19 @@ def serve_stream_request(
             return True
         return not _authorize()
 
+    quota = _quota_for_app(app)
+    if not quota.try_reserve(
+        session.binding_id,
+        max_per_binding=max_per_binding_streams,
+        max_total=max_total_streams,
+    ):
+        return _write_stream_error(
+            stream,
+            error_frame(
+                request_id=raw_id, code=ipc_errors.DAEMON_UNAVAILABLE,
+                message="mobile stream capacity reached", method=rpc_name,
+            ),
+        )
     opened = False
     try:
         with open_subscription(invoke_params, authorize=_authorize) as subscription:
