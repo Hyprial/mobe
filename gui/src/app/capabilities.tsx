@@ -48,6 +48,7 @@ import {
   type ConnectedChatPort,
   type GroupAdminApi,
   type GroupChatReadApi,
+  type TabDrafts,
   type GroupPostApi,
   type MessageReadApi,
 } from '../features/chat-channels';
@@ -69,6 +70,7 @@ export interface GuiCapabilities {
   readonly groupAdmin?: GroupAdminApi;
   readonly groupPost?: GroupPostApi;
   readonly chatSend?: ChatSendApi;
+  readonly chatDrafts?: { readonly owner: string; readonly store: TabDrafts };
   readonly chatSession?: { readonly actor: string; readonly generation: string };
   readonly chatTargets?: ConnectedChatPort['targets'];
   readonly orgSource?: OrgDomainSource;

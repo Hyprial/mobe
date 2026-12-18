@@ -21,6 +21,7 @@ import { useMemo } from 'react';
 import type { UnavailableDetail } from '../../../../components/notifications';
 import type { ConversationMessage } from '../../../../state/gui-view-model';
 import type { OperationStatus } from '../../../../state/operation-lifecycle';
+import type { TabDrafts } from '../tab-drafts';
 import { clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from '../composer-draft';
 import { isGroupPostMethodRefused, type GroupPostApi } from '../daemon-api/group-post';
 
@@ -31,6 +32,7 @@ export interface GroupReplyTarget {
 }
 
 export interface GroupSendPort {
+  readonly draftStore?: TabDrafts;
   readonly post: GroupPostApi;
   readonly reportUnavailable?: (subject: string, detail: UnavailableDetail) => void;
   readonly identity?: string;
@@ -81,7 +83,27 @@ export class GroupSendController {
   private snapshot: GroupSendSnapshot = EMPTY_GROUP_SEND_SNAPSHOT;
   private listeners = new Set<() => void>();
 
-  constructor(private readonly port: GroupSendPort) {}
+  constructor(private readonly port: GroupSendPort) {
+    port.draftStore?.onDiscard(address => {
+      if (!address) this.update(EMPTY_GROUP_SEND_SNAPSHOT);
+      else if (address[0] === 'group') {
+        const drafts = { ...this.snapshot.drafts };
+        const recapDrafts = { ...this.snapshot.recapDrafts };
+        delete drafts[address[1]];
+        delete recapDrafts[address[1]];
+        this.update({ drafts, recapDrafts });
+      }
+    });
+  }
+
+  restore(groupId: string): void {
+    if (this.snapshot.drafts[groupId] !== undefined || this.snapshot.recapDrafts[groupId]) return;
+    const record = this.port.draftStore?.read(['group', groupId]);
+    if (record) this.update({
+      drafts: { ...this.snapshot.drafts, [groupId]: record.text },
+      recapDrafts: { ...this.snapshot.recapDrafts, [groupId]: record.recap },
+    });
+  }
 
   getSnapshot = (): GroupSendSnapshot => this.snapshot;
 
@@ -96,10 +118,12 @@ export class GroupSendController {
   }
 
   setRecapDraft = (groupId: string, value: RecapDraft): void => {
+    this.port.draftStore?.save(['group', groupId], this.snapshot.drafts[groupId] ?? '', value);
     this.update({ recapDrafts: { ...this.snapshot.recapDrafts, [groupId]: value } });
   };
 
   setDraft = (groupId: string, value: string): void => {
+    this.port.draftStore?.save(['group', groupId], value, this.snapshot.recapDrafts[groupId]);
     const currentOp = this.snapshot.operations[groupId];
     const clearsOperation = currentOp !== undefined
       && (currentOp.status === 'definitive-failure' || currentOp.status === 'not-sent' || currentOp.status === 'success');
@@ -208,6 +232,7 @@ export class GroupSendController {
         [groupId]: { targetId: groupId, requestId: '', status: 'in-flight', canRetry: false },
       },
     });
+    const settleDraft = this.port.draftStore?.sending(['group', groupId]);
     const outcome = await this.port.post.post({
       conversationId: groupId,
       message: text,
@@ -216,6 +241,7 @@ export class GroupSendController {
       ...(kind ? { kind } : {}),
       ...(tags ? { tags } : {}),
     });
+    settleDraft?.(outcome.status);
     if (outcome.status === 'accepted') {
       const mentionNames = mentions.map(id => (this.port.resolveMemberName
         ? this.port.resolveMemberName(groupId, id)
