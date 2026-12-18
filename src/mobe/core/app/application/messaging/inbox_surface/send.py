@@ -67,7 +67,7 @@ from mobe.core.domain.messaging.inbox import (
     InboxMessage,
 )
 from mobe.core.domain.messaging.inbox.contracts.summary import check_summary
-from mobe.core.runtime.ports.interface import is_user_target
+from mobe.core.runtime.ports.interface import LEGACY_USER_DELIVERY_ABSENT, is_user_target
 from mobe.core.domain.messaging.dispatch.admission import dispatch_gate
 from mobe.core.app.identity.impl.alias_resolver import AliasSurface
 from mobe.core.app.configuration.identity import (
@@ -446,7 +446,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 legacy_receipt = getattr(self._user_delivery, "legacy_receipt", None)
                 if callable(legacy_receipt):
                     previous = legacy_receipt(legacy_request)
-                    if previous is not None:
+                    if previous is not None and previous.code != LEGACY_USER_DELIVERY_ABSENT:
                         deliveries.append({
                             "target": target,
                             "messageId": legacy_message_id,

@@ -9,6 +9,8 @@ from typing import Protocol, runtime_checkable
 
 from mobe.kernel import AdmissionResult, canonical_user_uri, parse_user_uri
 
+LEGACY_USER_DELIVERY_ABSENT = "LEGACY_USER_DELIVERY_ABSENT"
+
 
 @dataclass(frozen=True, slots=True)
 class UserDeliveryTarget:
@@ -123,5 +125,6 @@ def optional_receipt_text(value: object) -> str | None:
 
 __all__ = [
     "HandoffError", "ReceivingJournal", "Registration", "UserDeliveryIngress", "UserDeliveryPort", "UserDeliveryReceipts", "UserDeliveryRequest",
-    "UserDeliveryResult", "UserDeliveryTarget", "is_user_target", "optional_receipt_text",
+    "UserDeliveryResult", "UserDeliveryTarget", "LEGACY_USER_DELIVERY_ABSENT",
+    "is_user_target", "optional_receipt_text",
 ]

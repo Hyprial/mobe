@@ -187,6 +187,7 @@ from .tailnet import (
 from .user_delivery import (
     FencedBeforeAdmission,
     HandoffError,
+    LEGACY_USER_DELIVERY_ABSENT,
     ReceivingJournal,
     Registration,
     UserDeliveryIngress,
@@ -380,6 +381,7 @@ __all__ = [
     "UserDeliveryPort",
     "UserDeliveryReceipts",
     "UserDeliveryRequest",
+    "LEGACY_USER_DELIVERY_ABSENT",
     "UserDeliveryResult",
     "UserDeliveryTarget",
     "is_user_target",

@@ -14,7 +14,9 @@ from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, Z
 from mobe.core.edge.adapters.transport.user_delivery.transport import (
     ZenohUserDeliveryEndpoint, ZenohUserDeliveryTransport,
 )
-from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
+from mobe.core.runtime.ports.interface import (
+    LEGACY_USER_DELIVERY_ABSENT, UserDeliveryRequest, UserDeliveryResult,
+)
 from mobe.core.edge.adapters.transport.user_delivery.frames import decode_user_result, encode_user_result
 from mobe.kernel import AdmissionResult, ipc_errors
 
@@ -114,3 +116,30 @@ def test_sender_reads_a_legacy_user_delivery_receipt_by_operation_key():
         keys.user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key),
         timeout=3.0,
     )
+
+
+def test_sender_fails_closed_when_legacy_status_has_no_reply():
+    session = Mock()
+    session.get.return_value = []
+    transport = ZenohUserDeliveryTransport(session, keys=KeySpace(), receipt_timeout=0.01)
+    result = transport.legacy_receipt(REQUEST)
+    assert result == UserDeliveryResult(
+        REQUEST.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+        message="legacy user delivery status unavailable",
+    )
+
+
+def test_receiver_reports_absent_legacy_status_without_waiting(actor_host, tmp_path):
+    receiver = ReceiverUserDelivery(
+        node_id="receiver", owns=lambda owner: owner == REQUEST.owner,
+        ledger=UserDeliveryLedger(tmp_path / "deliveries.json"),
+    )
+    actor = UserDeliveryActor(receiver, actor_host=actor_host)
+    session = Mock()
+    endpoint = ZenohUserDeliveryEndpoint(session, actor, keys=KeySpace())
+    status = session.declare_queryable.call_args_list[0].args[1]
+    try:
+        payload = status(KeySpace().user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key))
+        assert decode_user_result(payload).code == LEGACY_USER_DELIVERY_ABSENT
+    finally:
+        endpoint.close()

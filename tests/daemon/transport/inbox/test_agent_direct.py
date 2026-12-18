@@ -7,7 +7,7 @@ import pytest
 
 from mobe.core.domain.cells.kinds.org.network import member_agents
 from mobe.core.domain.messaging.inbox import SubmissionResult
-from mobe.core.runtime.ports.interface import UserDeliveryResult
+from mobe.core.runtime.ports.interface import LEGACY_USER_DELIVERY_ABSENT, UserDeliveryResult
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.user_target.user_target_support import conversation_entries
 from tests.daemon.transport.inbox.test_direct_peer import people as people
@@ -118,6 +118,24 @@ def test_agent_direct_reuses_a_legacy_user_delivery_receipt(people, directory, m
         "conversationId": result["conversationId"],
     }
     assert not first._inbox.outbox_items()
+
+
+def test_agent_direct_continues_without_legacy_operation_after_explicit_absence(people, directory, monkeypatch):
+    first, _second = people
+    monkeypatch.setattr(
+        first._user_delivery,
+        "legacy_receipt",
+        lambda request: UserDeliveryResult(
+            request.message_id, False, code=LEGACY_USER_DELIVERY_ABSENT,
+            definitely_not_sent=True,
+        ),
+        raising=False,
+    )
+    result = send(first, recipient=BOB, key="legacy-absent")
+    assert result["ok"] and result["deliveries"][0]["queued"]
+    assert result["deliveries"][0]["messageId"] != str(
+        uuid5(NAMESPACE_URL, f"mobe:send:legacy-absent:{BOB}:0")
+    )
 
 
 @pytest.mark.parametrize("case", ["no-organization", "unpublished", "other-space", "replaced", "duplicate", "wrong-owner", "reply"])

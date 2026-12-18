@@ -9,7 +9,8 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import (
-    Registration, UserDeliveryIngress, UserDeliveryRequest, UserDeliveryResult, is_user_target,
+    LEGACY_USER_DELIVERY_ABSENT, Registration, UserDeliveryIngress, UserDeliveryRequest,
+    UserDeliveryResult, is_user_target,
 )
 from mobe.kernel import AdmissionResult, ipc_errors, is_user_id_segment
 from .frames import decode_user_delivery, decode_user_result, encode_user_delivery, encode_user_result
@@ -111,6 +112,11 @@ class ZenohUserDeliveryEndpoint:
         except ValueError:
             return None
         result = self._authority.receipt_for_key(operation, sender=sender)
+        if result is None:
+            result = UserDeliveryResult(
+                operation, False, code=LEGACY_USER_DELIVERY_ABSENT,
+                definitely_not_sent=True,
+            )
         return encode_user_result(result) if result is not None else None
 
     def close(self) -> None:
@@ -192,11 +198,20 @@ class ZenohUserDeliveryTransport:
 
     def legacy_receipt(self, request: UserDeliveryRequest) -> UserDeliveryResult | None:
         key = self._keys.user_status(request.owner, request.sender, request.idempotency_key)
-        for sample in self._session.get(key, timeout=self._receipt_timeout):
-            result = decode_user_result(sample.payload)
-            if result.message_id == request.message_id:
-                return result
-        return None
+        try:
+            for sample in self._session.get(key, timeout=self._receipt_timeout):
+                result = decode_user_result(sample.payload)
+                if result.code == LEGACY_USER_DELIVERY_ABSENT or result.message_id == request.message_id:
+                    return result
+        except Exception as error:
+            return UserDeliveryResult(
+                request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+                message=f"legacy user delivery status unavailable: {type(error).__name__}",
+            )
+        return UserDeliveryResult(
+            request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+            message="legacy user delivery status unavailable",
+        )
 
     def _safe_log(self, level: str, event: str, **fields: object) -> None:
         if self._logger is None:
