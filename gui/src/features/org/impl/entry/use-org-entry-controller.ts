@@ -173,6 +173,7 @@ export interface OrgDialogController {
   readonly onDraft: (text: string) => void;
   readonly preview: InvitePreview | null;
   readonly checking: boolean;
+  readonly checkUnavailable: boolean;
   readonly onConfirm: () => void;
   readonly onSubmit: () => void;
   readonly onRecheck: () => void;
@@ -192,6 +193,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   const [continuation, setContinuation] = useState<RequestContinuation | null>(null);
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [checking, setChecking] = useState(false);
+  const [checkUnavailable, setCheckUnavailable] = useState(false);
   const round = useRef(0);
   const pending = mode === 'request' && continuation?.kind === 'pending' ? continuation : null;
   const unknownRequest = mode === 'request' && continuation?.kind === 'unknown' ? continuation : null;
@@ -211,6 +213,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
 
   const discard = useCallback(() => {
     round.current += 1;
+    setCheckUnavailable(false);
     setChecking(false);
     setPreview(null);
   }, []);
@@ -241,6 +244,8 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
       if (result?.kind === 'ok' && result.value.expiresAtMs > Date.now()) {
         setPreview(result.value);
       } else {
+        setCheckUnavailable(!result || result.kind === 'unavailable' ||
+          (result.kind === 'failed' && result.code === 'SERVICE_UNAVAILABLE'));
         setOutcome({ tone: 'error', text: result?.kind === 'failed' && result.code === 'INVITE_INVALID'
           ? '邀请已失效，请重新核对。' : unavailable });
       }
@@ -371,7 +376,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   };
 
   const onSubmit = () => {
-    if (inFlight.current || checking || preview) return;
+    if (inFlight.current || checking || preview || checkUnavailable) return;
     if (mode === 'request') {
       if (!unknownRequest) void submitRequest(draft);
       return;
@@ -427,6 +432,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     },
     preview,
     checking,
+    checkUnavailable,
     onConfirm: () => {
       if (!preview || inFlight.current || mode !== 'join') return;
       discard();

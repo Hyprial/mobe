@@ -41,7 +41,7 @@ function joinSteps(progress: OrgDialogController['progress']): readonly StepDefi
 
 export function OrgDialogView({ controller }: { readonly controller: OrgDialogController }) {
   const { modes, mode, draft, fieldError, busy, progress, outcome, pending, requestUnknown, cooldown, joined,
-    onMode, onDraft, onSubmit, onRecheck, onClose, preview, onConfirm, checking } = controller;
+    onMode, onDraft, onSubmit, onRecheck, onClose, preview, onConfirm, checking, checkUnavailable } = controller;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (preview) title.current?.focus();
@@ -104,7 +104,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           </div>
         ) : joined ? (
           <Button type="button" variant="primary" onClick={onClose}>完成</Button>
-        ) : !requestUnknown && (request || !pending) ? (
+        ) : !checkUnavailable && !requestUnknown && (request || !pending) ? (
           <Button type="submit" variant="primary" loading={busy || checking} disabled={waiting || cooldown > 0 || checking}>
             {submitLabel}
           </Button>

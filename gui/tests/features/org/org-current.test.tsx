@@ -6,6 +6,7 @@ import {
   harnessShell,
   harnessViewedOrg,
   joinResult,
+  JOIN_SPACE_ID,
   notServed,
   orgList,
   orgPortDouble,
@@ -209,9 +210,12 @@ describe('the shell organisation follows the list', () => {
   it('writes the joined organisation and opens its page', async () => {
     const { port, state } = listing(TREE);
     port.handler = (method) => {
-      if (method === 'org.join') {
-        state.rows = [...TREE, { org: 'group-partner' }];
-        return joinResult('group-partner');
+      if (method === 'org.join.preview') {
+        return { name: 'partner', spaceId: JOIN_SPACE_ID, expiresAtMs: Date.now() + 60_000, operationId: 'synthetic' };
+      }
+      if (method === 'org.join.confirm') {
+        state.rows = [...TREE, { org: 'group-' + JOIN_SPACE_ID, name: 'partner', spaceId: JOIN_SPACE_ID }];
+        return joinResult('group-' + JOIN_SPACE_ID);
       }
       if (method === 'org.list') return orgList(state.rows);
       if (method === 'targets') return { targets: [] };
@@ -223,10 +227,11 @@ describe('the shell organisation follows the list', () => {
 
     fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
     fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: 'mobe-invite:v2:abc' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '核对组织' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: '确认加入' }));
 
-    await waitFor(() => expect(harnessViewedOrg()).toBe('group-partner'));
-    expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-partner' });
+    await waitFor(() => expect(harnessViewedOrg()).toBe('group-' + JOIN_SPACE_ID));
+    expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-' + JOIN_SPACE_ID });
   });
 });
 

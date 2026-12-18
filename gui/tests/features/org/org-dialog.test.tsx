@@ -304,6 +304,10 @@ describe('the organisation dialog: join', () => {
     await within(dialog).findByRole('alert');
     expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
     expect(writes(double, 'org.join')).toHaveLength(0);
+    if (code === 'SERVICE_UNAVAILABLE') {
+      expect(within(dialog).queryByRole('button', { name: '核对组织' })).toBeNull();
+      expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled();
+    }
     expect(writes(double, 'org.request')).toHaveLength(0);
     expect(writes(double, 'org.join.confirm')).toHaveLength(0);
     expect([location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
