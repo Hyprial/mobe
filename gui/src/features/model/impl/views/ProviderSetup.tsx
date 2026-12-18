@@ -46,7 +46,7 @@ export function ProviderSetup({ api, engine, method, ready, chosen, choose, comp
     <SetupChoice title="模型服务商" compact={compact} value={provider} disabled={busy} onChange={choose}
       options={[...(!selected && compact ? [{ value: '', label: '请重新选择' }] : []),
         ...choices.map(p => ({ value: p.provider, label: compact ? `${label(p)} · ${p.provider}` : label(p) }))]} />
-    {!selected ? <p role="alert" data-inline-feedback="blocking">网关目录不支持原选择，请重新选择服务商。</p>
+    {!selected ? <p role="alert" data-inline-feedback="blocking">原先选择的服务商不在当前列表中，请重新选择。</p>
       : !ready ? <p>复检通过后继续授权。</p>
       : existing ? <p role="status" data-inline-feedback="state">{label(selected)} · {key ? '密钥' : '账号'}已启用，可在 Agent 中选择模型。</p>
       : !allowed ? <p>此服务商限制了凭据添加。请在“模型服务商”中检查授权设置。</p>

@@ -210,7 +210,7 @@ request: Host, Origin, Fetch Metadata (section 2); then read the current authori
 | `POST /daemon/session/status` | 405 → body (415, 413, 400, 400 object) → body is `{}` (400) → control valid (401) |
 | `POST /daemon/session/logout` | 405 → body (415, 413, 400, 400 object) → authenticate (401 `SESSION_REQUIRED`, then 403 `GENERATION_REJECTED`) → CSRF (403) → revoke |
 | `GET /daemon/readyz`, `GET /daemon/request` | 405 → authenticate → digest pin (409 `CATALOG_MISMATCH`) → relay or synthesise → authority re-check |
-| `POST /daemon/request/{method}` | 405 → authenticate → not in the pinned catalog (404) → not callable (409) → digest pin (409) → CSRF if `mutates` (403) → body (415, 413, 400, 400 object) → authority re-check (409) → authenticate again (401) → relay → authority re-check (409, `unknown` after a write) |
+| `POST /daemon/request/{method}` | 405 → authenticate → not in the pinned catalog (404) → not callable (409) → digest pin (409) → CSRF if `mutates` (403) → body (415, 413, 400, 400 object) → authority re-check (409) → authenticate again (401) → consume checked invitation for `org.join.confirm` (409 on refusal) → relay → authority re-check (409, `unknown` after a write) → bind successful `org.join.preview` (409 if expired) |
 
 Consequences that the suite pins: session, status and logout read the body before they
 authenticate (an unauthenticated `text/plain` call is 415, not 401); a method call
@@ -222,6 +222,13 @@ generation (section 4): unknown, expired, revoked or view-mismatched session is 
 `SESSION_REQUIRED`, a live session with a different generation is 403 `GENERATION_REJECTED`;
 a wrong view together with a wrong generation is 401. Logout does not look at the catalog
 digest.
+
+A successful `org.join.preview` binds the returned operation to the authenticated session.
+Its expiry is the earlier of the upstream deadline and the session expiry. The host retains
+at most 64 operations per session, evicting the oldest first. An expired preview or a
+confirmation without exactly one live `operationId` returns 409 `INVITE_INVALID` with
+`not-dispatched` and no catalog digest. Confirmation consumes the operation before relay.
+A failed or lost reply cannot authorize a second attempt.
 
 ## 6. Headers
 
@@ -289,7 +296,7 @@ bump (section 13). Upstream envelopes that pass through are opaque bytes governe
 | 401 | `SESSION_REQUIRED`, `LAUNCH_GRANT_EXPIRED` |
 | 403 | `HTTP_HOST_DENIED`, `ORIGIN_REQUIRED`, `ORIGIN_REJECTED`, `LAUNCH_GRANT_INVALID`, `GENERATION_REJECTED`, `CSRF_REJECTED` |
 | 404, 405, 413, 415, 429 | `METHOD_NOT_FOUND`, `HTTP_METHOD_NOT_ALLOWED`, `HTTP_REQUEST_TOO_LARGE`, `HTTP_UNSUPPORTED_MEDIA_TYPE`, `SESSION_CAPACITY` |
-| 409 | `LAUNCH_GRANT_USED`, `METHOD_NOT_CALLABLE`, `GUI_SESSION_CHANGED`, `SESSION_CONTRACT_UNSUPPORTED`, `CATALOG_MISMATCH` (browser digest) |
+| 409 | `INVITE_INVALID`, `LAUNCH_GRANT_USED`, `METHOD_NOT_CALLABLE`, `GUI_SESSION_CHANGED`, `SESSION_CONTRACT_UNSUPPORTED`, `CATALOG_MISMATCH` (browser digest) |
 | 500 | `HOST_INTERNAL_ERROR` |
 | 502 | `UPSTREAM_AUTH_REJECTED`, `PRINCIPAL_MISMATCH`, `UPSTREAM_CONTRACT_MISMATCH`, `CATALOG_MISMATCH` (upstream digests), `UPSTREAM_UNAVAILABLE`, `UPSTREAM_INVALID_RESPONSE`, `UPSTREAM_RESPONSE_TOO_LARGE`, `UPSTREAM_NOT_READY` |
 | 503 | `GUI_AUTHORITY_UNAVAILABLE`, `HTTP_NOT_READY`, `UPSTREAM_UNAVAILABLE` (probe) |

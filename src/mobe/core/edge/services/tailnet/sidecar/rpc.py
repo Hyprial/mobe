@@ -73,6 +73,13 @@ class SidecarRpc:
         candidate = getattr(supervisor, "membership_request", None)
         return candidate if callable(candidate) else None
 
+    @property
+    def invite_preview_capable(self) -> bool:
+        if self._rpc is not None:
+            return getattr(self._rpc, "invite_preview_capable", False) is True
+        supervisor = self._get_supervisor() if self._get_supervisor is not None else None
+        return getattr(supervisor, "invite_preview_capable", False) is True
+
     def available(self) -> bool:
         return self._active_rpc() is not None
 
