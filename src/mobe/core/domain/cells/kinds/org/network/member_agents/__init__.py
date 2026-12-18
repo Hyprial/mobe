@@ -211,6 +211,11 @@ def publish_for_app(app: Any, orgs: list[str]) -> dict[str, object]:
     return {"published": published, "errors": errors}
 
 
+def devices_for_app(app: Any, org: str):
+    fs = app._require_orgfs_runtime().facade
+    return OrgFsDirectoryStore(fs, invalid_devices=_invalid_device_diagnostics(app)).list_devices(org)
+
+
 def chat_directory_for_app(app: Any) -> dict[str, object]:
     owner_value = getattr(app, "owner", None)
     if not isinstance(owner_value, str) or not owner_value:
@@ -232,12 +237,7 @@ def chat_directory_for_app(app: Any) -> dict[str, object]:
             if owner not in members:
                 continue
             result = directory.list(org)
-            live_devices = {
-                device.device_id
-                for device in OrgFsDirectoryStore(
-                    fs, invalid_devices=_invalid_device_diagnostics(app)
-                ).list_devices(org)
-            }
+            live_devices = {device.device_id for device in devices_for_app(app, org)}
         except (OrgFsError, RuntimeError, ValueError):
             status[org] = "unavailable"
             continue

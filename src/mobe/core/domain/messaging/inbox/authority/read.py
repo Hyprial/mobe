@@ -1,4 +1,5 @@
 from __future__ import annotations
+import hashlib
 import json
 import sqlite3
 import time
@@ -75,6 +76,43 @@ def delivery_pending(
 
 class InboxReadProjection:
     """Stable read-only SQLite face; every connection is opened ``mode=ro``."""
+    def has_owner_question(self, *, original, sender, recipient, conversation, digest) -> bool:
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT payload, body_dropped_at_ms, body_payload_sha256 FROM sender_copies
+                     WHERE message_id=? AND sender=? AND recipient=? AND conversation_id=?
+                       AND intent='request' AND lifecycle='durable_service' AND rowid >
+                         COALESCE((SELECT floor_position FROM history_cutover WHERE source='sender_copies'),0)""",
+                (original, sender, recipient, conversation),
+            ).fetchone()
+        if row is None:
+            return False
+        return digest == (hashlib.sha256(row[0]).hexdigest() if row[1] is None else row[2])
+
+    def owner_returns(self, *, user, local, peer, after, since):
+        """Only locally committed replies to this peer's own requests, in arrival order."""
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT a.arrival_id, a.message_id, q.message_id AS original, s.payload,
+                          s.body_dropped_at_ms, s.body_payload_sha256
+                   FROM inbox a JOIN sender_copies s ON s.message_id=a.message_id
+                   JOIN inbox q ON q.message_id=substr(a.idempotency_key, 7)
+                   WHERE a.arrival_id>? AND a.created_at_ms>=? AND a.origin_node=? AND q.origin_node=?
+                     AND a.recipient=? AND a.intent='reply' AND a.idempotency_key LIKE 'reply:%'
+                     AND a.lifecycle='durable_service' AND q.lifecycle=a.lifecycle AND q.intent='request'
+                     AND s.sender=a.sender AND s.recipient=a.recipient AND s.conversation_id=a.conversation_id
+                     AND s.idempotency_key=a.idempotency_key AND s.intent=a.intent AND s.created_at_ms=a.created_at_ms
+                     AND s.lifecycle=a.lifecycle AND (s.payload=a.payload OR s.body_dropped_at_ms IS NOT NULL
+                                                      OR a.body_dropped_at_ms IS NOT NULL)
+                     AND q.recipient=a.sender AND q.sender=a.recipient AND q.conversation_id=a.conversation_id
+                     AND MIN(a.arrival_id,q.arrival_id)>
+                         COALESCE((SELECT floor_position FROM history_cutover WHERE source='inbox'),0)
+                     AND s.rowid>COALESCE((SELECT floor_position FROM history_cutover WHERE source='sender_copies'),0)
+                   ORDER BY a.arrival_id LIMIT 16""",
+                (after, since, local, peer, user),
+            ).fetchall()
+        return tuple((r[0], r[1], r[2], hashlib.sha256(r[3]).hexdigest() if r[4] is None else r[5]) for r in rows)
+
     def correlated_request(self, **selectors: str) -> CorrelatedRequest | None:
         with self._connect() as connection:
             return correlated_request(connection, **selectors)

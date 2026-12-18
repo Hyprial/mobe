@@ -520,7 +520,9 @@ class _WiringTransportMixin:
         )
         from mobe.core.app.application.messaging.direct_users.peer import DirectMessages
 
-        self._direct_messages = DirectMessages(self, transport, KeySpace())
+        from mobe.core.app.composition.cell_delivery.approval import OwnerTransferAccess
+
+        self._direct_messages = DirectMessages(self, transport, KeySpace(), access=OwnerTransferAccess(self))
         network_delivery = stamped_network_transport(
             transport, presence, origin_node=self.node_id
         )
