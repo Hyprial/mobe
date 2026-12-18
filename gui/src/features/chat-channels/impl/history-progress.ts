@@ -1,13 +1,13 @@
 import type { HistoryMode, HistoryPage } from './message-read-api';
 
-type HistoryQuery = readonly [cursor?: string, mode?: HistoryMode];
+export type HistoryQuery = readonly [cursor?: string, mode?: HistoryMode];
 type Completeness = NonNullable<HistoryPage['pageCompleteness']>;
 
 export interface HistoryProgress {
   readonly headCursor?: string | null;
   readonly nextCursor?: string | null;
   readonly olderCursor?: string;
-  readonly pendingHistory?: ReadonlyMap<HistoryQuery, Completeness>;
+  readonly pendingHistory?: ReadonlyMap<HistoryQuery, Completeness | 'retry'>;
   readonly pageCompleteness?: Completeness;
   readonly recordAvailable?: boolean;
   readonly historyEmpty?: boolean;
@@ -33,13 +33,14 @@ export function applyHistoryPage(
   const initialRange = cursor === undefined && mode !== 'after';
   const after = mode === 'after';
   const olderCursor = loadingOlder ? cursor : current.olderCursor;
-  const nextOlder = page.nextOlderCursor ?? page.nextCursor;
+  const nextOlder = page.nextOlderCursor === undefined ? page.nextCursor : page.nextOlderCursor;
   const updateOlder = initialRange ? olderCursor === undefined : !after && cursor === olderCursor;
   const completeness = page.recordAvailable === false ? 'unknown' : page.pageCompleteness ?? 'unknown';
   const pending = new Map(current.pendingHistory);
   const previous = [...pending.keys()].find(([start, kind]) => start === cursor && kind === mode);
+  const incomplete = previous && pending.get(previous) !== 'retry';
   if (previous) pending.delete(previous);
-  if (completeness === 'syncing' || (previous && completeness === 'unknown')) pending.set(query, completeness);
+  if (completeness === 'syncing' || (incomplete && completeness === 'unknown')) pending.set(query, completeness);
 
   return {
     pendingHistory: pending,
@@ -49,8 +50,11 @@ export function applyHistoryPage(
     historyEmpty: initialRange
       ? completeness === 'complete' && page.entries.length === 0 && !nextOlder && !page.headCursor
       : current.historyEmpty && page.entries.length === 0,
-    ...(initialRange ? { headCursor: page.headCursor ?? null } : {}),
-    ...(after ? { headCursor: page.nextCursor ?? page.headCursor ?? cursor } : {}),
+    ...(initialRange && completeness !== 'syncing' && page.recordAvailable !== false
+      ? { headCursor: page.headCursor ?? null } : { headCursor: current.headCursor }),
+    ...(after && completeness !== 'syncing' && page.recordAvailable !== false && page.entries.length > 0
+      && !(incomplete && completeness === 'unknown')
+      ? { headCursor: page.nextCursor ?? page.headCursor ?? cursor } : {}),
     ...(updateOlder ? { nextCursor: nextOlder === cursor ? null : nextOlder } : {}),
   };
 }
@@ -62,21 +66,16 @@ export function historyNotice(history: HistoryProgress): string | undefined {
   return undefined;
 }
 
-export function pollHistory(read: () => void): () => void {
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let hidden = document.visibilityState === 'hidden';
-  const schedule = () => {
-    const resume = hidden;
-    hidden = document.visibilityState === 'hidden';
-    clearInterval(timer);
-    if (hidden) return;
-    timer = setInterval(read, 2000);
-    if (resume) read();
-  };
-  schedule();
-  document.addEventListener('visibilitychange', schedule);
-  return () => {
-    clearInterval(timer);
-    document.removeEventListener('visibilitychange', schedule);
-  };
+export const HISTORY_RETRY_NOTICE = '消息更新仍未完成，请重试。';
+
+export function historyNeedsRetry(progress: HistoryProgress): boolean {
+  return Boolean(progress.pendingHistory?.size);
+}
+
+export function rememberOlderRead(current: HistoryProgress, query: HistoryQuery): HistoryProgress {
+  const pending = new Map(current.pendingHistory);
+  if (![...pending.keys()].some(([cursor, mode]) => cursor === query[0] && mode === query[1])) {
+    pending.set(query, 'retry');
+  }
+  return { pendingHistory: pending };
 }

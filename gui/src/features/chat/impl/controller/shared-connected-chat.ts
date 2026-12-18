@@ -3,8 +3,7 @@
  * - The recent list in the sidebar and the chat page read one ConnectedChatController per connection. The shell
  *   renders the two as separate slots, so the controller is kept per capabilities object (the composition builds
  *   that object once per connection) instead of inside either component; neither reads the daemon a second time.
- * - Polling runs while at least one of them is mounted and stops with the last one. A remount on the same
- *   connection keeps the controller's state (selection, drafts, recovery key) instead of starting from nothing.
+ * - The chat route owns history subscriptions. The sidebar shares the directory, drafts and recovery key.
  * - Refusals go to the reporter of whichever user rendered last; every user hands in the same notifier.
  * - The daemon catalog gates each write. Without a target directory the controller can send only
  *   to the canonical agent of an existing participant-scoped conversation.
@@ -14,7 +13,7 @@
 import { useEffect } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { accessRefusal } from '../../../../client';
-import { ConnectedChatController, pollHistory, type ConnectedChatPort } from '../../../chat-channels';
+import { ConnectedChatController, type ConnectedChatPort } from '../../../chat-channels';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
@@ -23,7 +22,6 @@ interface SharedEntry {
   readonly reporter: { current: Reporter | undefined };
   readonly scope: { current?: ChatSessionScope };
   users: number;
-  stop: (() => void) | null;
 }
 
 type ChatSessionScope = NonNullable<GuiCapabilities['chatSession']> & {
@@ -60,15 +58,15 @@ function entryFor(capabilities: GuiCapabilities): SharedEntry | null {
     draftStore: capabilities.chatDrafts?.store,
     send: capabilities.chatSend,
     identity: capabilities.chatSession?.actor,
-    isCurrentSession: () => scope.current !== undefined && scope.current === activeSession,
+    isCurrentSession: () => scope.current === activeSession,
     reportUnavailable: (subject, detail) => reporter.current?.(subject, detail),
   });
-  const entry: SharedEntry = { controller, reporter, scope, users: 0, stop: null };
+  const entry: SharedEntry = { controller, reporter, scope, users: 0 };
   SHARED.set(capabilities, entry);
   return entry;
 }
 
-/** The connection's one chat controller, started and polled while any user is mounted; null without the ports. */
+/** The connection's one chat controller, shared by the chat route and recents. */
 export function useSharedConnectedChat(
   capabilities: GuiCapabilities,
   reportUnavailable?: Reporter,
@@ -80,16 +78,10 @@ export function useSharedConnectedChat(
     if (!entry) return undefined;
     entry.scope.current = scope;
     entry.users += 1;
-    if (entry.users === 1) {
-      void entry.controller.start();
-      entry.stop = pollHistory(() => { void entry.controller.refresh(); });
-    }
+    if (entry.users === 1) void entry.controller.start();
     return () => {
       entry.users -= 1;
-      if (entry.users === 0) {
-        entry.stop?.();
-        entry.stop = null;
-      }
+      if (entry.users === 0) entry.controller.close();
     };
   }, [capabilities, entry]);
   return entry?.controller ?? null;

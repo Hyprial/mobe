@@ -180,6 +180,7 @@ export function ChatView({ model, actions }: ChatViewProps) {
       <header className="chat-view__head">
         <ShellBackButton />
         <SubjectPill model={model} onOpenPanel={actions.onOpenPanel} />
+        {actions.onRefreshHistory && <Button size="sm" variant="ghost" onClick={actions.onRefreshHistory}>刷新消息</Button>}
         {actions.onNewGroup && (
           <Button size="sm" variant="ghost" className="chat-view__new-group" onClick={actions.onNewGroup}
             title="如果 Agent 无法代办，你可以自己选择成员并确认建群">

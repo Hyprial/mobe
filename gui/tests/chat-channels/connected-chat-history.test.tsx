@@ -158,7 +158,7 @@ it('lets a user reload a missing target and opens only that address once availab
   expect(read.history).not.toHaveBeenCalled();
 });
 
-it('reads the conversation discovered for the selected agent and keeps it across a poll refresh', async () => {
+it('stays idle without a subscription and reads immediately on foreground resume', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   try {
     const calls: Array<[string, string | undefined]> = [];
@@ -176,7 +176,12 @@ it('reads the conversation discovered for the selected agent and keeps it across
     fireEvent.click(screen.getByRole('button', { name: /one/ }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText('newer')).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(2000));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(calls).toEqual([['c.one', undefined]]);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    fireEvent(document, new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(calls).toEqual([['c.one', undefined], ['c.one', undefined]]);
     expect(screen.getByText('newer')).toBeInTheDocument();
   } finally {
@@ -222,11 +227,17 @@ it('shows a reply without refresh and retains the message already displayed', as
       conversations: heads('one'),
       lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
     };
-    render(<ChatHarness capabilities={capabilities(api)} route={{ conversationId: 'c.one' }} />);
+    let notify: ((kind: 'history' | 'reset' | 'interrupted') => void) | undefined;
+    const watchHistory = vi.fn((_id: string, callback: NonNullable<typeof notify>) => {
+      notify = callback;
+      return vi.fn();
+    });
+    render(<ChatHarness capabilities={{ ...capabilities(api), watchHistory }} route={{ conversationId: 'c.one' }} />);
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText('你好')).toBeVisible();
+    expect(watchHistory).toHaveBeenCalledExactlyOnceWith('c.one', expect.any(Function));
     replied = true;
-    await act(() => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => { notify?.('history'); });
     expect(screen.getByText('测试成功')).toBeVisible();
     expect(screen.getAllByText('你好')).toHaveLength(1);
   } finally {

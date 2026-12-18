@@ -105,7 +105,7 @@ describe('GroupChatController read budget and state', () => {
     expect(directoryRefreshes).toBe(1);
   });
 
-  it('caps group polling at 1 + 5 calls in 10s, silences 1:1 polling while a group is open, and pauses when hidden', async () => {
+  it('leaves both controllers idle once the selected history has loaded', async () => {
     vi.useFakeTimers();
     const groupHistoryCalls: string[] = [];
     const directHistoryCalls: string[] = [];
@@ -165,21 +165,40 @@ describe('GroupChatController read budget and state', () => {
     expect(groupHistoryCalls).toHaveLength(1);
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(60_000);
     });
-    expect(groupHistoryCalls.length).toBeLessThanOrEqual(6);
-    expect(groupHistoryCalls.length).toBeGreaterThanOrEqual(2);
+    expect(groupHistoryCalls).toEqual([GROUP_ID]);
     expect(directHistoryCalls).toEqual(['c.1']);
+  });
 
-    const countBeforeHidden = groupHistoryCalls.length;
-    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
-    act(() => {
-      document.dispatchEvent(new Event('visibilitychange'));
+  it('drains a change arriving during an older page and reconciles that window on reset', async () => {
+    let finishOlder!: (page: HistoryPage) => void;
+    let resetting = false;
+    const old = makeEntry('old', { createdAtMs: 500 });
+    const recent = makeEntry('recent');
+    const withdrawn = makeEntry('withdrawn', { createdAtMs: 750 });
+    const newEntry = makeEntry('new', { createdAtMs: 2000 });
+    const history = vi.fn(async (_id: string, _cursor?: string, mode?: string): Promise<HistoryPage> => {
+      if (mode === 'older') return resetting
+        ? { entries: [{ ...old, message: 'edited old' }], nextCursor: null }
+        : new Promise(resolve => { finishOlder = resolve; });
+      if (mode === 'after') return { entries: [newEntry], nextCursor: null, headCursor: 'h-new' };
+      return { entries: resetting ? [recent, newEntry] : [recent], nextCursor: null,
+        headCursor: resetting ? 'h-new' : 'h-recent', nextOlderCursor: 'older-1' };
     });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(6_000);
-    });
-    expect(groupHistoryCalls).toHaveLength(countBeforeHidden);
+    const controller = new GroupChatController({ read: { history } });
+    await controller.select(GROUP_ID);
+    const older = controller.loadMore(GROUP_ID);
+    void controller.refresh();
+    expect(history).toHaveBeenCalledTimes(2);
+    finishOlder({ entries: [old, withdrawn], nextCursor: null });
+    await older;
+    await vi.waitFor(() => expect(controller.getSnapshot().entries[GROUP_ID].messages.map(row => row.id))
+      .toEqual(['old', 'withdrawn', 'recent', 'new']));
+    resetting = true;
+    await controller.refresh(true);
+    expect(controller.getSnapshot().entries[GROUP_ID].messages.map(row => [row.id, row.text]))
+      .toEqual([['old', 'edited old'], ['recent', 'recent'], ['new', 'new']]);
   });
 
   it('merges incremental entries by message id without duplication', async () => {

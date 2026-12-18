@@ -24,6 +24,7 @@ import type { OperationStatus } from '../../../../state/operation-lifecycle';
 import type { TabDrafts } from '../tab-drafts';
 import { clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from '../composer-draft';
 import { isGroupPostMethodRefused, type GroupPostApi } from '../daemon-api/group-post';
+import { pendingMessage } from '../pending-message';
 
 export interface GroupReplyTarget {
   readonly messageId: string;
@@ -52,6 +53,7 @@ export interface GroupSendSnapshot extends ComposerDrafts {
   readonly mentions: Readonly<Record<string, readonly string[]>>;
   readonly operations: Readonly<Record<string, GroupSendOperation | undefined>>;
   readonly sentMessages: Readonly<Record<string, readonly ConversationMessage[]>>;
+  readonly pendingMessages: Readonly<Record<string, ConversationMessage | undefined>>;
 }
 
 export const EMPTY_GROUP_SEND_SNAPSHOT: GroupSendSnapshot = {
@@ -59,7 +61,7 @@ export const EMPTY_GROUP_SEND_SNAPSHOT: GroupSendSnapshot = {
   replyTargets: {},
   mentions: {},
   operations: {},
-  sentMessages: {},
+  sentMessages: {}, pendingMessages: {},
 };
 
 function replyExcerptOf(text: string): string {
@@ -92,6 +94,7 @@ export class GroupSendController {
         delete drafts[address[1]];
         delete recapDrafts[address[1]];
         this.update({ drafts, recapDrafts });
+        this.clearTransient(address[1]);
       }
     });
   }
@@ -134,7 +137,8 @@ export class GroupSendController {
   };
 
   setReplyTarget(groupId: string, message: ConversationMessage): void {
-    if (!groupId || message.membershipEvent || message.author === 'system') return;
+    if (!groupId || message.membershipEvent || message.author === 'system'
+      || (message.delivery !== undefined && message.delivery !== 'sent')) return;
     const authorName = message.author === 'user' ? '你' : (message.authorName ?? message.targetId);
     const excerpt = message.bodyNotRecorded ? '正文未记录' : replyExcerptOf(message.text);
     const replyMentionId = message.author === 'assistant'
@@ -199,6 +203,21 @@ export class GroupSendController {
     if (this.snapshot.operations[groupId]?.status !== 'unknown') return;
     this.update({
       operations: { ...this.snapshot.operations, [groupId]: undefined },
+      pendingMessages: { ...this.snapshot.pendingMessages, [groupId]: undefined },
+    });
+  }
+
+  clearTransient(groupId?: string): void {
+    if (groupId === undefined) {
+      this.update({ operations: {}, pendingMessages: {}, sentMessages: {} });
+      return;
+    }
+    this.update({
+      operations: { ...this.snapshot.operations, [groupId]: undefined },
+      pendingMessages: { ...this.snapshot.pendingMessages, [groupId]: undefined },
+      sentMessages: { ...this.snapshot.sentMessages, [groupId]: [] },
+      replyTargets: { ...this.snapshot.replyTargets, [groupId]: undefined },
+      mentions: { ...this.snapshot.mentions, [groupId]: [] },
     });
   }
 
@@ -221,15 +240,17 @@ export class GroupSendController {
     if (!this.port.identity || !groupId || text.trim().length === 0) return;
     const current = this.snapshot.operations[groupId];
     if (current?.status === 'in-flight' || current?.status === 'unknown') return;
+    const pending = pendingMessage(groupId, this.port.identity, text);
     const replyTarget = this.snapshot.replyTargets[groupId];
     const mentions = this.snapshot.mentions[groupId] ?? [];
     const submitted = this.snapshot;
     const kind = options?.kind;
     const tags = options?.tags && options.tags.length > 0 ? [...options.tags] : undefined;
     this.update({
+      pendingMessages: { ...this.snapshot.pendingMessages, [groupId]: pending },
       operations: {
         ...this.snapshot.operations,
-        [groupId]: { targetId: groupId, requestId: '', status: 'in-flight', canRetry: false },
+        [groupId]: { targetId: groupId, requestId: pending.id, status: 'in-flight', canRetry: false },
       },
     });
     const settleDraft = this.port.draftStore?.sending(['group', groupId]);
@@ -242,18 +263,15 @@ export class GroupSendController {
       ...(tags ? { tags } : {}),
     });
     settleDraft?.(outcome.status);
+    if (this.snapshot.pendingMessages[groupId]?.id !== pending.id) return;
+    const pendingMessages = { ...this.snapshot.pendingMessages, [groupId]: outcome.status === 'unknown'
+      ? { ...pending, delivery: 'unknown' as const } : undefined };
     if (outcome.status === 'accepted') {
       const mentionNames = mentions.map(id => (this.port.resolveMemberName
         ? this.port.resolveMemberName(groupId, id)
         : id));
       const localMessage: ConversationMessage = {
-        id: outcome.messageId,
-        targetId: groupId,
-        author: 'user',
-        authorId: this.port.identity,
-        text,
-        createdAt: new Date().toISOString(),
-        delivery: 'sent',
+        ...pending, id: outcome.messageId, delivery: 'sent',
         ...(kind === 'recap' ? { blockKind: 'recap' as const } : {}),
         ...(tags ? { tags } : {}),
         ...(replyTarget ? {
@@ -269,8 +287,11 @@ export class GroupSendController {
       const nextSent = [...existing.filter(item => item.id !== outcome.messageId), localMessage];
       this.update({
         ...clearAcceptedDraft(this.snapshot, submitted, groupId),
-        replyTargets: { ...this.snapshot.replyTargets, [groupId]: undefined },
-        mentions: { ...this.snapshot.mentions, [groupId]: [] },
+        pendingMessages,
+        ...(this.snapshot.replyTargets[groupId] === replyTarget
+          ? { replyTargets: { ...this.snapshot.replyTargets, [groupId]: undefined } } : {}),
+        ...(this.snapshot.mentions[groupId] === submitted.mentions[groupId]
+          ? { mentions: { ...this.snapshot.mentions, [groupId]: [] } } : {}),
         operations: {
           ...this.snapshot.operations,
           [groupId]: { targetId: groupId, requestId: outcome.operationKey, status: 'success', canRetry: false },
@@ -281,6 +302,7 @@ export class GroupSendController {
     }
     if (isGroupPostMethodRefused(outcome)) {
       this.update({
+        pendingMessages,
         operations: {
           ...this.snapshot.operations,
           [groupId]: { targetId: groupId, requestId: '', status: 'not-sent', canRetry: false },
@@ -291,6 +313,7 @@ export class GroupSendController {
     }
     if (outcome.status === 'refused') {
       this.update({
+        pendingMessages,
         operations: {
           ...this.snapshot.operations,
           [groupId]: {
@@ -306,6 +329,7 @@ export class GroupSendController {
     }
     if (outcome.status === 'unknown') {
       this.update({
+        pendingMessages,
         operations: {
           ...this.snapshot.operations,
           [groupId]: {
@@ -320,6 +344,7 @@ export class GroupSendController {
       return;
     }
     this.update({
+      pendingMessages,
       operations: {
         ...this.snapshot.operations,
         [groupId]: {

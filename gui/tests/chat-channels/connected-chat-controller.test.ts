@@ -124,7 +124,6 @@ it('uses incremental cursors without losing a partial page or repeating accepted
   await controller.start(); controller.select(TARGET); await Promise.resolve();
   controller.setDraft(TARGET, '尚未发送');
   await controller.refresh();
-  await controller.refresh();
   expect(history.mock.calls).toEqual([[DOCUMENT, undefined, 'tail'], [DOCUMENT, 'head-1', 'after'], [DOCUMENT, 'more-after', 'after']]);
   expect(controller.getSnapshot().entries[TARGET].messages.map(message => message.id)).toEqual(['message-1', 'reply-1', 'reply-2']);
   expect(controller.getSnapshot().entries[TARGET].nextCursor).toBe('older-1');
@@ -140,11 +139,13 @@ it('coalesces refresh reads and rejects a late read after selecting another targ
   const controller = new ConnectedChatController({ targets: async () => [row(TARGET), row(OTHER)],
     query: async () => [ENTRY], conversations: listing([CONVERSATION, TARGET]), history });
   await controller.start(); controller.select(TARGET); await Promise.resolve();
-  const pending = controller.refresh(); await controller.refresh();
+  const pending = controller.refresh();
+  await vi.waitFor(() => expect(history).toHaveBeenCalledTimes(2));
+  const dirty = controller.refresh();
   expect(history).toHaveBeenCalledTimes(2);
   controller.select(OTHER);
   finish({ entries: [{ ...ENTRY, messageId: 'late' }], nextCursor: null });
-  await pending;
+  await Promise.all([pending, dirty]);
   expect(controller.getSnapshot().entries[TARGET].messages.map(message => message.id)).toEqual(['message-1']);
   expect(controller.getSnapshot().entries[OTHER].messages).toEqual([]);
 });
@@ -197,7 +198,7 @@ it('restores conversations from the paged daemon directory even when message.que
   expect(history).toHaveBeenCalledTimes(2);
 });
 
-it('does not duplicate page reads or apply a late page after refresh', async () => {
+it('does not duplicate page reads or apply a late page after reopening', async () => {
   let finish!: (page: HistoryPage) => void;
   const history = vi.fn((_id: string, cursor?: string) => cursor
     ? new Promise<HistoryPage>(resolve => { finish = resolve; })
@@ -212,6 +213,7 @@ it('does not duplicate page reads or apply a late page after refresh', async () 
   controller.select(TARGET);
   await Promise.resolve();
   const pending = controller.loadMore(TARGET);
+  await vi.waitFor(() => expect(history).toHaveBeenCalledTimes(2));
   await controller.loadMore(TARGET);
   expect(history).toHaveBeenCalledTimes(2);
   controller.select(TARGET);

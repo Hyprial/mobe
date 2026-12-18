@@ -41,6 +41,7 @@ import {
   isCanonicalAgentUri,
   mergeGroupDisplayedMessages,
   useGroupChat,
+  useHistorySubscription,
   type ConnectedChatController,
   type ConnectedChatPort,
   type ConnectedChatSnapshot,
@@ -210,6 +211,7 @@ function useChatProjection({
     } : undefined
   ), [capabilities.groupPost, capabilities.chatDrafts, reportUnavailable, identity]);
   const groupSend = groupSender(capabilities, groupSendPort);
+  useEffect(() => () => groupSend?.clearTransient(), [groupSend]);
   const groupSendState = useSyncExternalStore(
     groupSend?.subscribe ?? noSubscription,
     groupSend?.getSnapshot ?? (() => EMPTY_GROUP_SEND_SNAPSHOT),
@@ -259,7 +261,8 @@ function useChatProjection({
   useEffect(() => {
     appliedRoute.current = null;
     leavingRoute.current = null;
-  }, [controller]);
+  }, [controller, groupController]);
+  useEffect(() => () => controller?.close(), [controller]);
 
   useEffect(() => {
     if (!controller || state.status !== 'ready') return;
@@ -343,6 +346,12 @@ function useChatProjection({
   const subject: ChatSubjectModel | null = seed ? { ...seed.subject, avatar: avatarOf(seed, resolvedAvatar) } : null;
 
   const groupEntry = groupSelected ? groupState.entries[groupSelected] : undefined;
+  const directEntry = directSelected ? state.entries[directSelected] : undefined;
+  const activeGroupReader = groupSelected && !groupEntry?.membershipStatus ? groupController : null;
+  const activeDirectReader = directSelected && !directEntry?.historyRevoked ? controller : null;
+  const activeHistoryReader = activeGroupReader ?? activeDirectReader;
+  const historyDocumentId = activeGroupReader ? groupSelected : activeDirectReader ? directEntry?.documentId ?? null : null;
+  const historyInterrupted = useHistorySubscription(activeHistoryReader, historyDocumentId, capabilities.watchHistory);
   const groupDetail = groupSelected ? groupAdminState.groups[groupSelected]?.detail : undefined;
   const groupMembers = groupDetail?.members;
   useEffect(() => {
@@ -354,23 +363,34 @@ function useChatProjection({
   useEffect(() => {
     if (!groupSend || !groupSelected || groupEntry?.historyStatus !== 'ready') return;
     groupSend.reconcileMessages(groupSelected, groupEntry.messages);
-  }, [groupSend, groupSelected, groupEntry?.historyStatus, groupEntry?.messages]);
-  const groupMessages = groupSelected
+  }, [groupSend, groupSelected, groupEntry?.historyStatus, groupEntry?.messages, groupSendState.sentMessages]);
+  const lostMembership = activeGroupId && (groupState.entries[activeGroupId]?.membershipStatus
+    || (!state.groupsUnknown && !groupIds.includes(activeGroupId))) ? activeGroupId : null;
+  useEffect(() => {
+    if (lostMembership) groupSend?.clearTransient(lostMembership);
+  }, [groupSend, lostMembership]);
+  const groupMessages = groupSelected && !groupEntry?.membershipStatus
     ? mergeGroupDisplayedMessages(groupEntry?.messages ?? [], groupSendState.sentMessages[groupSelected])
     : [];
+  const pending = groupSelected && !groupEntry?.membershipStatus
+    ? groupSendState.pendingMessages[groupSelected] : directEntry?.pendingMessage;
   const hasRecapBlock = groupMessages.some(message => message.blockKind === 'recap');
   useEffect(() => {
     if (!groupSelected || !hasRecapBlock || !groupAdmin) return;
     void groupAdmin.ensureMembersLoaded(groupSelected);
   }, [groupSelected, hasRecapBlock, groupAdmin]);
 
-  const directEntry = directSelected ? state.entries[directSelected] : undefined;
   const confirmed = directEntry?.historyStatus !== 'new' && typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
-  const sendable = capabilities.chatSend !== undefined && trusted && (capabilities.chatTargets !== undefined
+  const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && (capabilities.chatTargets !== undefined
     || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
   const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
-  const conversationId = groupEntry?.membershipStatus ? null : groupSelected ?? (confirmed ? subject?.id ?? null : null);
+  const unknownGroupOperation = groupOperation?.status === 'unknown' ? groupOperation.requestId : undefined;
+  useEffect(() => {
+    if (unknownGroupOperation !== undefined) void activeGroupReader?.refresh();
+  }, [activeGroupReader, groupSelected, unknownGroupOperation]);
+  const conversationId = groupEntry?.membershipStatus || directEntry?.historyRevoked
+    ? null : groupSelected ?? (confirmed ? subject?.id ?? null : null);
   const entry = groupEntry ?? directEntry;
   const refreshActiveHistory = useCallback(() => {
     if (groupSelected) void groupController?.refresh();
@@ -399,8 +419,8 @@ function useChatProjection({
     [groupController, groupSelected],
   );
   const latest = entry?.historyStatus === 'ready' && !groupEntry?.stale
-    ? entry.messages.filter(row => row.author !== 'system' && !row.membershipEvent
-      && (row.delivery === undefined || row.delivery === 'sent')).at(-1)?.id : undefined;
+    ? entry.messages.filter(row => row.author !== 'system' && !row.membershipEvent && row.delivery === undefined).at(-1)?.id
+    : undefined;
   const onLatestVisible = useReadMarker(readPorts, conversationId, latest, reportUnavailable);
 
   let history: ChatHistoryInput | undefined;
@@ -430,7 +450,7 @@ function useChatProjection({
       status: groupEntry?.historyStatus ?? 'loading',
       error: groupEntry?.historyError,
       stale: groupEntry?.stale,
-      messages: groupMessages,
+      messages: pending ? [...groupMessages, pending] : groupMessages,
       canLoadOlder: Boolean(groupEntry?.nextCursor),
       loadingOlder: groupEntry?.loadingMore === true,
       notice: groupEntry ? historyNotice(groupEntry) : undefined,
@@ -451,12 +471,12 @@ function useChatProjection({
     };
   } else if (directSelected) {
     history = !confirmed || !directEntry
-      ? { status: !startNew && state.conversationsUnknown ? 'unread' : sendable ? 'new' : 'unconfirmed', messages: [] }
+      ? { status: !startNew && state.conversationsUnknown ? 'unread' : sendable ? 'new' : 'unconfirmed', messages: pending ? [pending] : [] }
       : {
         status: directEntry.historyStatus,
         error: directEntry.historyError,
         stale: directEntry.historyStatus === 'ready' && directEntry.historyError !== undefined,
-        messages: directEntry.messages,
+        messages: pending ? [...directEntry.messages, pending] : directEntry.messages,
         canLoadOlder: Boolean(directEntry.nextCursor),
         loadingOlder: directEntry.loadingMore === true,
         notice: historyNotice(directEntry),
@@ -490,7 +510,9 @@ function useChatProjection({
       : missingReason,
     notice: !controller
       ? '当前连接不能读取对话。'
-      : state.recoveryPending ? null : (directEntry?.notice ?? ([state.notice, state.directoryNotice, capabilities.chatDrafts?.store.notice].filter(Boolean).join(' ') || null)),
+      : ([historyInterrupted ? '实时消息更新已中断。' : null,
+        state.recoveryPending ? null : (directEntry?.notice ?? state.notice), state.directoryNotice,
+        capabilities.chatDrafts?.store.notice].filter(Boolean).join(' ') || null),
     recovery: state.recoveryPending
       ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
       : null,
@@ -584,6 +606,9 @@ function useChatProjection({
         if (groupSelected) void groupController?.loadMore(groupSelected);
         else if (directSelected) void controller?.loadMore(directSelected);
       }
+      : undefined,
+    onRefreshHistory: historyDocumentId && activeHistoryReader
+      ? () => { void activeHistoryReader.refresh(true); }
       : undefined,
     onRetryRead: controller && !expiredDraft
       ? () => {

@@ -53,7 +53,8 @@ export {
   type GroupMembersMutationResult,
   type GroupRemoveMemberState,
 } from './impl/group/group-admin';
-export { historyNotice, pollHistory } from './impl/history-progress';
+export { historyNotice } from './impl/history-progress';
+export { useHistorySubscription } from './impl/use-history-subscription';
 export {
   type SendDirectoryTarget,
   sendSessionsFromMessages,

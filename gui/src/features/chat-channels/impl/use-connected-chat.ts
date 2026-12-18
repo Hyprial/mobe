@@ -1,7 +1,7 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../app/capabilities';
 import { ConnectedChatController, type ConnectedChatPort } from './connected-chat';
-import { pollHistory } from './history-progress';
+import { useHistorySubscription } from './use-history-subscription';
 
 export function useConnectedChat(
   capabilities: GuiCapabilities,
@@ -19,10 +19,13 @@ export function useConnectedChat(
     identity: capabilities.chatSession?.actor,
     reportUnavailable,
   }), [chatTargets, messageRead, capabilities.groupChatRead, capabilities.chatSend,
-    capabilities.chatSession?.actor, reportUnavailable]);
+    capabilities.chatSession?.actor, capabilities.chatSession?.generation, reportUnavailable]);
   useEffect(() => {
     void controller.start();
-    return pollHistory(() => { void controller.refresh(); });
+    return () => controller.close();
   }, [controller]);
+  const { activeTargetId, entries } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const entry = activeTargetId ? entries[activeTargetId] : undefined;
+  useHistorySubscription(entry && !entry.historyRevoked ? controller : null, entry?.documentId ?? null, capabilities.watchHistory);
   return controller;
 }

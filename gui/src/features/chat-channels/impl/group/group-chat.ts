@@ -1,10 +1,7 @@
 /**
  * Decision record (group chat read controller, slice GC5-1, 2026-11-21):
- * - Owns group selection, read-only history, 2s incremental polling, older page
- *   loading, and member-name resolution outside `connected-chat.ts` so the 1:1
- *   controller stays below its 1000-line ceiling.
- * - One public action issues at most one port call; `deselect()` clears the
- *   active group and increments `historyEpoch` so in-flight responses are fenced.
+ * - Owns group selection, history reconciliation, older page loading, and
+ *   member-name resolution. Selection and membership fence in-flight reads.
  * - Member names follow the 3-tier fallback (`resolveGroupMemberName`): caller
  *   identity -> per-entry name table (future B1) -> cached member list -> chat
  *   target directory (`agentId` match) -> raw `memberId`.
@@ -19,7 +16,9 @@ import { ClientError, methodRefusal } from '../../../../client';
 import type { UnavailableDetail } from '../../../../components/notifications';
 import type { ConversationMessage } from '../../../../state/gui-view-model';
 import { historyBlockMetadata, type GroupChatReadApi, type GroupHead, type HistoryPage } from '../message-read-api';
-import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, nextHistoryQuery, pollHistory, TAIL_HISTORY_QUERY, type HistoryProgress } from '../history-progress';
+import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, HISTORY_RETRY_NOTICE, historyNeedsRetry, rememberOlderRead, TAIL_HISTORY_QUERY, type HistoryProgress, type HistoryQuery } from '../history-progress';
+import { HistoryQueue, historyErrorCode as errorCodeOf, temporaryHistoryError, type HistoryRefresh } from '../history-queue';
+import { refreshHistory } from '../history-read';
 
 export interface GroupMemberNameSource {
   readonly memberId: string;
@@ -67,15 +66,6 @@ interface GroupContext {
   readonly targets: readonly GroupTargetNameSource[];
   readonly membersByGroup: Readonly<Record<string, readonly GroupMemberNameSource[]>>;
   readonly entryNamesByGroup: Readonly<Record<string, Readonly<Record<string, string>>>>;
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  if (error instanceof ClientError) return error.code;
-  if (error && typeof error === 'object') {
-    const code = (error as { readonly code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return undefined;
 }
 
 function failureText(error: unknown): string {
@@ -198,7 +188,7 @@ export class GroupChatController {
   private snapshot: GroupChatSnapshot = EMPTY_GROUP_CHAT_SNAPSHOT;
   private listeners = new Set<() => void>();
   private historyEpoch = 0;
-  private refreshEpoch?: number;
+  private readonly reads = new HistoryQueue(kind => this.readUpdates(kind));
   private context: GroupContext = { groups: [], targets: [], membersByGroup: {}, entryNamesByGroup: {} };
   private rawEntries = new Map<string, readonly HistoryPage['entries'][number][]>();
 
@@ -292,6 +282,7 @@ export class GroupChatController {
     const membership = code === 'CONVERSATION_NOT_MEMBER' ? 'not-member'
       : code === 'CONVERSATION_NOT_FOUND' ? 'not-found' : null;
     if (membership === null) return false;
+    this.reads.clear();
     this.rawEntries.delete(groupId);
     this.mergeEntryNames(groupId, undefined, true);
     this.entry(groupId, {
@@ -307,11 +298,17 @@ export class GroupChatController {
 
   deselect(): void {
     this.historyEpoch += 1;
+    this.reads.clear();
     if (this.snapshot.activeGroupId !== null) this.update({ activeGroupId: null });
   }
 
-  async select(groupId: string): Promise<void> {
-    if (!groupId) return;
+  select(groupId: string): Promise<void> {
+    if (!groupId) return Promise.resolve();
+    this.reads.clear();
+    return this.reads.run(() => this.loadInitial(groupId));
+  }
+
+  private async loadInitial(groupId: string): Promise<void> {
     const epoch = ++this.historyEpoch;
     const prior = this.snapshot.entries[groupId];
     this.update({ activeGroupId: groupId });
@@ -328,16 +325,9 @@ export class GroupChatController {
       const page = await this.port.read.history(groupId, ...TAIL_HISTORY_QUERY);
       if (epoch !== this.historyEpoch || this.snapshot.activeGroupId !== groupId) return;
       this.rawEntries.delete(groupId);
-      this.storeRawEntries(groupId, page.entries);
-      this.mergeEntryNames(groupId, page.memberNames, true);
-      this.entry(groupId, {
-        ...applyHistoryPage(EMPTY_HISTORY_PROGRESS, TAIL_HISTORY_QUERY, page),
-        historyStatus: 'ready',
-        historyError: undefined,
-        stale: undefined,
-        membershipStatus: undefined,
-        messages: mergeGroupMessages([], page.entries, groupId, this.context, this.port.identity),
-      });
+      this.mergeEntryNames(groupId, undefined, true);
+      this.applyPage(groupId, TAIL_HISTORY_QUERY, page);
+      this.retryIncomplete(groupId);
     } catch (error) {
       if (epoch !== this.historyEpoch || this.snapshot.activeGroupId !== groupId) return;
       const refusal = methodRefusal(error);
@@ -349,6 +339,7 @@ export class GroupChatController {
         return;
       }
       if (this.rejectMembership(groupId, error)) return;
+      if (temporaryHistoryError(error)) this.reads.retry('history');
       if (errorCodeOf(error) === 'DAEMON_UNAVAILABLE' && prior && prior.messages.length > 0) {
         this.entry(groupId, {
           historyStatus: 'error',
@@ -369,87 +360,103 @@ export class GroupChatController {
     }
   }
 
-  async refresh(reload = false): Promise<void> {
-    const groupId = this.snapshot.activeGroupId;
-    const entry = groupId ? this.snapshot.entries[groupId] : undefined;
-    if (!groupId || !entry) return;
-    if (reload && (entry.historyStatus !== 'ready' || !entry.pendingHistory?.size)) {
-      await this.select(groupId);
-      return;
-    }
-    const epoch = this.historyEpoch;
-    if (this.refreshEpoch === epoch || entry.historyStatus !== 'ready' || entry.loadingMore) return;
-    const query = nextHistoryQuery(entry, entry.headCursor ? [entry.headCursor, 'after'] : TAIL_HISTORY_QUERY);
-    this.refreshEpoch = epoch;
-    try {
-      const page = await this.port.read.history(groupId, ...query);
-      const current = this.snapshot.entries[groupId];
-      if (epoch !== this.historyEpoch || current.historyStatus !== 'ready') return;
-      this.storeRawEntries(groupId, page.entries);
-      this.mergeEntryNames(groupId, page.memberNames);
-      this.entry(groupId, {
-        ...applyHistoryPage(current, query, page),
-        messages: page.memberNames
-          ? mergeGroupMessages([], this.rawEntries.get(groupId) ?? page.entries, groupId, this.context, this.port.identity)
-          : mergeGroupMessages(current.messages, page.entries, groupId, this.context, this.port.identity),
-        historyError: undefined,
-        stale: undefined,
-      });
-    } catch (error) {
-      const current = this.snapshot.entries[groupId];
-      if (epoch !== this.historyEpoch || current.historyStatus !== 'ready') return;
-      if (this.rejectMembership(groupId, error)) return;
-      const refusal = reload ? methodRefusal(error) : null;
-      if (refusal !== null) {
-        this.port.reportUnavailable?.('读取消息', refusal);
-        return;
-      }
-      if (errorCodeOf(error) === 'DAEMON_UNAVAILABLE' && !current.pendingHistory?.size) {
-        this.entry(groupId, {
-          historyStatus: 'error',
-          stale: current.messages.length > 0 ? true : undefined,
-          historyError: `历史消息读取失败：${failureText(error)}`,
-          loadingMore: false,
-        });
-        return;
-      }
-      this.entry(groupId, { historyError: `消息更新失败：${failureText(error)}` });
-    } finally {
-      if (this.refreshEpoch === epoch) this.refreshEpoch = undefined;
+  refresh(reload = false): Promise<void> {
+    return this.reads.request(reload ? 'retry' : 'history');
+  }
+
+  reconcile(): Promise<void> {
+    return this.reads.request('reset');
+  }
+
+  private applyPage(groupId: string, query: HistoryQuery, page: HistoryPage, older = false): void {
+    this.storeRawEntries(groupId, page.entries);
+    this.mergeEntryNames(groupId, page.memberNames);
+    this.entry(groupId, {
+      ...applyHistoryPage(this.snapshot.entries[groupId], query, page, older),
+      messages: mergeGroupMessages([], this.rawEntries.get(groupId) ?? [], groupId, this.context, this.port.identity),
+      historyStatus: 'ready', historyError: undefined, stale: undefined, membershipStatus: undefined, loadingMore: false,
+    });
+  }
+
+  private retryIncomplete(groupId: string): void {
+    if (historyNeedsRetry(this.snapshot.entries[groupId]) && !this.reads.retry('history')) {
+      this.entry(groupId, { historyError: HISTORY_RETRY_NOTICE, stale: true });
     }
   }
 
-  async loadMore(groupId: string): Promise<void> {
-    const entry = this.snapshot.entries[groupId];
-    if (this.snapshot.activeGroupId !== groupId || !entry || !entry.nextCursor
-      || entry.loadingMore || entry.historyStatus !== 'ready') return;
+  private async readUpdates(kind: HistoryRefresh): Promise<void> {
+    const groupId = this.snapshot.activeGroupId;
+    const entry = groupId ? this.snapshot.entries[groupId] : undefined;
+    if (!groupId || !entry || (entry.membershipStatus && kind !== 'retry')) return;
     const epoch = this.historyEpoch;
-    const query = [entry.nextCursor, 'older'] as const;
-    this.entry(groupId, { loadingMore: true, historyError: undefined });
+    const fresh = () => epoch === this.historyEpoch && this.snapshot.activeGroupId === groupId;
+    const reset = kind === 'reset' || (kind === 'retry' && !historyNeedsRetry(entry));
+    const retry = reset ? 'reset' : 'history';
     try {
-      const page = await this.port.read.history(groupId, ...query);
-      const current = this.snapshot.entries[groupId];
-      if (epoch !== this.historyEpoch || current.historyStatus !== 'ready') return;
-      this.storeRawEntries(groupId, page.entries);
-      this.mergeEntryNames(groupId, page.memberNames);
-      this.entry(groupId, {
-        ...applyHistoryPage(current, query, page, true),
-        loadingMore: false,
-        messages: page.memberNames
-          ? mergeGroupMessages([], this.rawEntries.get(groupId) ?? page.entries, groupId, this.context, this.port.identity)
-          : mergeGroupMessages(current.messages, page.entries, groupId, this.context, this.port.identity),
-      });
+      const incomplete = await refreshHistory({
+        read: (...query) => this.port.read.history(groupId, ...query),
+        current: () => this.snapshot.entries[groupId],
+        fresh,
+        apply: (query, page) => this.applyPage(groupId, query, page, query[1] === 'older'),
+        replace: ({ pages, progress }) => {
+          this.rawEntries.delete(groupId);
+          this.mergeEntryNames(groupId, undefined, true);
+          for (const page of pages) {
+            this.storeRawEntries(groupId, page.entries);
+            this.mergeEntryNames(groupId, page.memberNames);
+          }
+          this.entry(groupId, {
+            ...progress, historyStatus: 'ready', historyError: undefined, stale: undefined, membershipStatus: undefined,
+            messages: mergeGroupMessages([], this.rawEntries.get(groupId) ?? [], groupId, this.context, this.port.identity),
+          });
+        },
+      }, reset, entry.messages);
+      if (!fresh()) return;
+      if (!incomplete) this.reads.settled();
+      else if (!this.reads.retry(retry)) this.entry(groupId, { historyError: HISTORY_RETRY_NOTICE, stale: true });
     } catch (error) {
-      if (epoch !== this.historyEpoch || this.snapshot.entries[groupId].historyStatus !== 'ready') return;
-      if (this.rejectMembership(groupId, error)) return;
+      if (!fresh() || this.rejectMembership(groupId, error)) return;
       const refusal = methodRefusal(error);
       if (refusal !== null) {
-        this.entry(groupId, { loadingMore: false });
-        this.port.reportUnavailable?.('读取消息', refusal);
+        if (kind === 'retry') this.port.reportUnavailable?.('读取消息', refusal);
         return;
       }
-      this.entry(groupId, { loadingMore: false, historyError: `历史消息读取失败：${failureText(error)}` });
+      if (temporaryHistoryError(error)) this.reads.retry(retry);
+      this.entry(groupId, { historyError: `消息更新失败：${failureText(error)}`, stale: true });
     }
+  }
+
+  loadMore(groupId: string): Promise<void> {
+    const entry = this.snapshot.entries[groupId];
+    if (this.snapshot.activeGroupId !== groupId || !entry?.nextCursor || entry.loadingMore || entry.historyStatus !== 'ready') {
+      return Promise.resolve();
+    }
+    return this.reads.loadOlder(async () => {
+      const epoch = this.historyEpoch;
+      const cursor = this.snapshot.entries[groupId].nextCursor;
+      if (!cursor) return;
+      const query = [cursor, 'older'] as const;
+      this.entry(groupId, { loadingMore: true, historyError: undefined });
+      try {
+        const page = await this.port.read.history(groupId, ...query);
+        if (epoch !== this.historyEpoch) return;
+        this.applyPage(groupId, query, page, true);
+        this.retryIncomplete(groupId);
+      } catch (error) {
+        if (epoch !== this.historyEpoch || this.rejectMembership(groupId, error)) return;
+        const refusal = methodRefusal(error);
+        this.entry(groupId, { loadingMore: false });
+        if (refusal !== null) this.port.reportUnavailable?.('读取消息', refusal);
+        else if (errorCodeOf(error) === 'INVALID_ARGUMENT') void this.reconcile();
+        else {
+          this.entry(groupId, { historyError: `历史消息读取失败：${failureText(error)}`, stale: true });
+          if (temporaryHistoryError(error)) {
+            this.entry(groupId, rememberOlderRead(this.snapshot.entries[groupId], query));
+            this.reads.retry('history');
+          }
+        }
+      }
+    });
   }
 
   async refreshList(): Promise<void> {
@@ -479,6 +486,6 @@ export function useGroupChat(
   useEffect(() => {
     controller?.setContext(groups, targets);
   }, [controller, groups, targets]);
-  useEffect(() => controller ? pollHistory(() => { void controller.refresh(); }) : undefined, [controller]);
+  useEffect(() => () => controller?.deselect(), [controller]);
   return controller;
 }

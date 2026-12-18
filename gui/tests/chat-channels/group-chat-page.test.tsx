@@ -8,7 +8,7 @@
  *   and `CONVERSATION_NOT_MEMBER`.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { HttpError } from '../../src/client';
@@ -212,7 +212,6 @@ describe('ChatView and ConnectedRecents group chat read', () => {
   });
 
   it('supports loadMore, DAEMON_UNAVAILABLE with retained messages, and CONVERSATION_NOT_MEMBER', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     let mode: 'ok' | 'unavailable' = 'ok';
     const historyCalls = vi.fn(async (_id: string, cursor?: string) => {
       if (mode === 'unavailable') {
@@ -237,9 +236,7 @@ describe('ChatView and ConnectedRecents group chat read', () => {
     expect(await screen.findByText('earlier request')).toBeVisible();
 
     mode = 'unavailable';
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-    });
+    fireEvent.click(screen.getByRole('button', { name: '刷新消息' }));
     expect(await screen.findByText(/DAEMON_UNAVAILABLE/)).toBeVisible();
     expect(screen.getByText('please cut the release')).toBeVisible();
     first.unmount();
@@ -257,7 +254,6 @@ describe('ChatView and ConnectedRecents group chat read', () => {
   });
 
   it('recovers from a stale group read when the user retries', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const history = vi.fn<GroupChatReadApi['history']>();
     history.mockResolvedValueOnce({ entries: [groupEntries[4]], nextCursor: null });
     history.mockRejectedValueOnce(new HttpError('DAEMON_UNAVAILABLE', 'unavailable', 503, {
@@ -270,7 +266,7 @@ describe('ChatView and ConnectedRecents group chat read', () => {
     });
     render(<ChatShell capabilities={makeCapabilities({ groupHistory: history })} initialConversationId={GROUP_ID} />);
     expect(await screen.findByText('please cut the release')).toBeVisible();
-    await act(async () => { vi.advanceTimersByTime(2000); });
+    fireEvent.click(screen.getByRole('button', { name: '刷新消息' }));
     expect(await screen.findByText(/DAEMON_UNAVAILABLE/)).toBeVisible();
     expect(screen.getByText('please cut the release')).toBeVisible();
 
