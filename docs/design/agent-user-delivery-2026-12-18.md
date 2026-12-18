@@ -1,6 +1,6 @@
 # Agent 主动私信组织成员与本人跨设备收件
 
-讨论见 [#1254](https://github.com/Hyprial/mobe/issues/1254)。本文规定目标行为和切换条件。当前实现仍以 [UC11](../../contract/identity/user-cell.md#messaging-delivery-identity) 和[用户私信协议](../../contract/sidecar-tailcat/dm-messages.md)为准。
+讨论见 #1254。本文规定目标行为和切换条件。当前实现仍以 [UC11](../../contract/identity/user-cell.md#messaging-delivery-identity) 和[用户私信协议](../../contract/sidecar-tailcat/dm-messages.md)为准。
 
 ## 已复现的两条路径
 
