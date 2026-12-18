@@ -815,6 +815,43 @@ ORG_INVITE_SPEC = MethodSpec(
     idempotency=IdempotencySpec(mode="never", scope="org-invite"),
 )
 
+def _checked_method(confirmation: bool):
+    operation = {"type": "string", "minLength": 1}
+    action = "confirm" if confirmation else "preview"
+    spec = MethodSpec(
+        name="org.join." + action, owner="daemon.org",
+        params_schema={
+            "type": "object", "properties": {"operationId": operation},
+            "required": ["operationId"], "additionalProperties": False,
+        } if confirmation else _JOIN_PARAMS,
+        result_schema=_ORG_JOIN_RESULT if confirmation else {
+            "type": "object",
+            "properties": {
+                "operationId": operation, "name": operation, "spaceId": operation,
+                "expiresAtMs": {"type": "integer", "minimum": 1},
+            },
+            "required": ["name", "spaceId", "expiresAtMs", "operationId"],
+            "additionalProperties": False,
+        },
+        errors=(
+            MethodError(ipc_errors.INVALID_ARGUMENT, description="invalid invitation request"),
+            MethodError("INVITE_INVALID", description="check the invitation again"),
+            MethodError(ipc_errors.SERVICE_UNAVAILABLE, description="invitation service unavailable"),
+        ),
+        mode="unary", mutates=confirmation, retry="never", audience=("local-operator",),
+        http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")),
+        confirmation="none", idempotency=IdempotencySpec(mode="never", scope="org-join-" + action),
+        call_timeout_seconds=60,
+    )
+
+    def invoke(app, params, *, trusted_message_origin=None):
+        from mobe.core.domain.cells.kinds.org.network.ipc import ipc_checked_invite
+
+        return ipc_checked_invite(app, params, confirm=confirmation)
+
+    return spec, invoke
+
+
 ORG_JOIN_SPEC = MethodSpec(
     name="org.join",
     owner="daemon.org",
@@ -924,6 +961,8 @@ ORG_BINDINGS = (
     (ORG_FETCH_SPEC, org_fetch),
     (ORG_INVITE_SPEC, org_invite),
     (ORG_JOIN_SPEC, org_join),
+    _checked_method(False),
+    _checked_method(True),
     (ORG_LIST_SPEC, org_list),
     (ORG_RENAME_SPEC, org_rename),
 ) + MEMBERSHIP_BINDINGS + BATCH1_ORG_BINDINGS + BATCH2_ORG_BINDINGS + BATCH3_ORGFS_BINDINGS + BATCH4_ORGFS_BINDINGS + BATCH5_VIEW_BINDINGS + BATCH6_ACL_BINDINGS

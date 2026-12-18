@@ -15172,6 +15172,162 @@
         }
       ]
     },
+    "org.join.confirm": {
+      "path": "/daemon/request/org.join.confirm",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "operationId": "example-operation"
+          },
+          {
+            "operationId": "example-operation"
+          }
+        ],
+        "properties": {
+          "operationId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a checked invitation has one target"
+      },
+      "examples": [
+        {
+          "description": "one checked invitation",
+          "kind": "success",
+          "name": "target",
+          "params": {
+            "operationId": "example-operation"
+          },
+          "result": {
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "spaceId": "12345678-1234-4234-8234-123456789abc",
+            "steps": [
+              {
+                "detail": "tailnet redeemed; selected roster candidates mapped",
+                "kind": "connect-inviter",
+                "ok": true
+              },
+              {
+                "detail": "joined the org directory and ACL spaces",
+                "kind": "join-org",
+                "ok": true
+              },
+              {
+                "detail": "registered this device in the org directory",
+                "kind": "register-device",
+                "ok": true
+              },
+              {
+                "detail": "mapped 2 member device(s)",
+                "kind": "connect-members",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "description": "missing parameter",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing parameter."
+          },
+          "kind": "invalid-params",
+          "name": "missing",
+          "params": {}
+        },
+        {
+          "description": "the invitation is no longer active",
+          "error": {
+            "code": "INVITE_INVALID",
+            "message": "Check the invitation again."
+          },
+          "kind": "domain-error",
+          "name": "expired",
+          "params": {
+            "operationId": "example-operation"
+          }
+        }
+      ]
+    },
+    "org.join.preview": {
+      "path": "/daemon/request/org.join.preview",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "link": "mobe://join#v3.example-payload"
+          },
+          {
+            "link": "mobe://join#v3.example-payload"
+          }
+        ],
+        "properties": {
+          "link": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "link"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "a checked invitation has one target"
+      },
+      "examples": [
+        {
+          "description": "one checked invitation",
+          "kind": "success",
+          "name": "target",
+          "params": {
+            "link": "mobe://join#v3.example-payload"
+          },
+          "result": {
+            "expiresAtMs": 4102444800000,
+            "name": "Studio",
+            "operationId": "example-operation",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
+          }
+        },
+        {
+          "description": "missing parameter",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing parameter."
+          },
+          "kind": "invalid-params",
+          "name": "missing",
+          "params": {}
+        },
+        {
+          "description": "the invitation is no longer active",
+          "error": {
+            "code": "INVITE_INVALID",
+            "message": "Check the invitation again."
+          },
+          "kind": "domain-error",
+          "name": "expired",
+          "params": {
+            "link": "mobe://join#v3.example-payload"
+          }
+        }
+      ]
+    },
     "org.leave": {
       "path": "/daemon/request/org.leave",
       "paramsSchema": {

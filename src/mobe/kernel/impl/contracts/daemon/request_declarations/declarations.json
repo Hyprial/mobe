@@ -9242,6 +9242,102 @@
     }
    }
   ],
+  "org.join.confirm": [
+   {
+    "description": "one checked invitation",
+    "kind": "success",
+    "name": "target",
+    "params": {
+     "operationId": "example-operation"
+    },
+    "result": {
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "spaceId": "12345678-1234-4234-8234-123456789abc",
+     "steps": [
+      {
+       "detail": "tailnet redeemed; selected roster candidates mapped",
+       "kind": "connect-inviter",
+       "ok": true
+      },
+      {
+       "detail": "joined the org directory and ACL spaces",
+       "kind": "join-org",
+       "ok": true
+      },
+      {
+       "detail": "registered this device in the org directory",
+       "kind": "register-device",
+       "ok": true
+      },
+      {
+       "detail": "mapped 2 member device(s)",
+       "kind": "connect-members",
+       "ok": true
+      }
+     ]
+    }
+   },
+   {
+    "description": "missing parameter",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing parameter."
+    },
+    "kind": "invalid-params",
+    "name": "missing",
+    "params": {}
+   },
+   {
+    "description": "the invitation is no longer active",
+    "error": {
+     "code": "INVITE_INVALID",
+     "message": "Check the invitation again."
+    },
+    "kind": "domain-error",
+    "name": "expired",
+    "params": {
+     "operationId": "example-operation"
+    }
+   }
+  ],
+  "org.join.preview": [
+   {
+    "description": "one checked invitation",
+    "kind": "success",
+    "name": "target",
+    "params": {
+     "link": "mobe://join#v3.example-payload"
+    },
+    "result": {
+     "expiresAtMs": 4102444800000,
+     "name": "Studio",
+     "operationId": "example-operation",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
+    }
+   },
+   {
+    "description": "missing parameter",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing parameter."
+    },
+    "kind": "invalid-params",
+    "name": "missing",
+    "params": {}
+   },
+   {
+    "description": "the invitation is no longer active",
+    "error": {
+     "code": "INVITE_INVALID",
+     "message": "Check the invitation again."
+    },
+    "kind": "domain-error",
+    "name": "expired",
+    "params": {
+     "link": "mobe://join#v3.example-payload"
+    }
+   }
+  ],
   "org.leave": [
    {
     "description": "a member's local departure preview for an exclusive root org whose tailnet detaches on confirmation",
@@ -59192,6 +59288,182 @@
      "org",
      "spaceId",
      "steps"
+    ],
+    "type": "object"
+   },
+   "retry": "never",
+   "timeoutSeconds": 60
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "invalid invitation request"
+    },
+    {
+     "code": "INVITE_INVALID",
+     "dataSchema": null,
+     "description": "check the invitation again"
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "invitation service unavailable"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "org.join.confirm",
+   "owner": "daemon.org",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "operationId": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "operationId"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "spaceId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "steps": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "detail": {
+         "type": "string"
+        },
+        "kind": {
+         "enum": [
+          "connect-inviter",
+          "join-org",
+          "register-device",
+          "connect-members"
+         ],
+         "type": "string"
+        },
+        "ok": {
+         "const": true
+        }
+       },
+       "required": [
+        "kind",
+        "ok",
+        "detail"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "org",
+     "spaceId",
+     "steps"
+    ],
+    "type": "object"
+   },
+   "retry": "never",
+   "timeoutSeconds": 60
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "invalid invitation request"
+    },
+    {
+     "code": "INVITE_INVALID",
+     "dataSchema": null,
+     "description": "check the invitation again"
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "invitation service unavailable"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "org.join.preview",
+   "owner": "daemon.org",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "link": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "link"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "expiresAtMs": {
+      "minimum": 1,
+      "type": "integer"
+     },
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "operationId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "spaceId": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "spaceId",
+     "expiresAtMs",
+     "operationId"
     ],
     "type": "object"
    },
