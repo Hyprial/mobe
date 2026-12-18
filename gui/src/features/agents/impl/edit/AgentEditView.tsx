@@ -11,6 +11,7 @@
  *   返回对话, 设备, 动态 or 我的账号, which the shell already uses.
  */
 import { ShellPage } from '../../../../components/shell';
+import type { CreationResult } from '../launch/creation';
 import { Button, EmptyState, ErrorState, LoadingState, Notice, Tabs } from '../../../../components/primitives';
 import { EDIT_TABS, type AgentEditActions, type AgentEditViewModel } from './agent-edit-view-model';
 import { ReviewSheet } from './review/ReviewSheet';
@@ -24,6 +25,16 @@ import { RunSection } from './sections/RunSection';
 import './agent-edit.css';
 
 export interface AgentEditViewProps {
+  readonly unconfirmed?: string;
+  readonly entry?: {
+    readonly result?: CreationResult;
+    readonly problem?: string;
+    readonly opening: boolean;
+    readonly onChat?: () => void;
+    readonly onManage?: () => void;
+    readonly onContacts?: () => void;
+    readonly dismiss: () => void;
+  };
   readonly model: AgentEditViewModel;
   readonly actions: AgentEditActions;
   readonly focusTitle?: boolean;
@@ -85,7 +96,13 @@ function Footer({ model, actions }: AgentEditViewProps) {
   );
 }
 
-function Body({ model, actions }: AgentEditViewProps) {
+function Body({ model, actions, unconfirmed }: AgentEditViewProps) {
+  if (unconfirmed) {
+    return <Notice title={unconfirmed} tone="warning"
+      action={actions.onOpenContacts ? { label: '去通讯录查看', onClick: actions.onOpenContacts } : undefined}>
+      无法确认可编辑的 Agent，请先核对通讯录。未继续配置或启动。
+    </Notice>;
+  }
   if (model.status === 'loading') return <LoadingState />;
   if (model.status === 'error') {
     return <ErrorState message={model.error ?? '读取 Agent 失败。'} retryable onRetry={actions.onRetry} />;
@@ -96,6 +113,7 @@ function Body({ model, actions }: AgentEditViewProps) {
     return (
       <>
         <Notice tone="warning" role="alert" title="创建结果未知">
+          {model.error}
           请求可能已生效。请先去通讯录核对 Agent 列表。重试会再次发送创建请求，可能创建重复的 Agent。
         </Notice>
         <div className="agent-edit__footer">
@@ -109,6 +127,9 @@ function Body({ model, actions }: AgentEditViewProps) {
   if (model.review !== null) return <ReviewSheet review={model.review} publish={model.publish} modelSaveBlocked={model.modelSaveBlocked} actions={actions} />;
   return (
     <>
+      {model.mode === 'create' && model.error && (
+        <Notice tone="danger" title="创建失败"><span>{model.error}</span> 请修改后重试。</Notice>
+      )}
       <Tabs label="Agent 设置" value={model.tab} items={EDIT_TABS} onChange={actions.onTab} className="agent-edit__tabs" />
       <div className="agent-edit__panel" role="tabpanel" aria-label={EDIT_TABS.find((tab) => tab.id === model.tab)?.label}>
         <TabBody model={model} actions={actions} />
@@ -119,10 +140,34 @@ function Body({ model, actions }: AgentEditViewProps) {
   );
 }
 
-export function AgentEditView({ model, actions, focusTitle = false }: AgentEditViewProps) {
+function CreationNotice({ entry, model }: Required<Pick<AgentEditViewProps, 'entry' | 'model'>>) {
+  const { result, problem, onChat, onManage, onContacts, opening, dismiss } = entry;
+  if (!result) {
+    return <Notice tone="warning" action={onContacts ? { label: '去通讯录查看', onClick: onContacts } : undefined}>
+      {problem ?? '请在通讯录核对 Agent 列表。'}
+    </Notice>;
+  }
+  return (
+    <Notice tone={result.problems.length ? 'warning' : 'positive'} title={result.title}
+      onDismiss={dismiss} dismissLabel="关闭创建结果">
+      <div>{result.launch}{model.run.runState && !result.launch.includes(model.run.runState) ? model.run.runState : null}</div>
+      {result.problems.length > 0 && <div>{result.problems.join('')}</div>}
+      {!onChat && <div>当前连接或权限无法开始对话。</div>}
+      {problem && <div>{problem}</div>}
+      <div className="agent-edit__result-actions">
+        {onChat && <Button variant="primary" loading={opening} onClick={onChat}>开始对话</Button>}
+        {onManage ? <Button variant="secondary" onClick={onManage}>管理 Agent</Button>
+          : onContacts && <Button variant="secondary" onClick={onContacts}>去通讯录查看</Button>}
+      </div>
+    </Notice>
+  );
+}
+
+export function AgentEditView({ model, actions, focusTitle = false, entry, unconfirmed }: AgentEditViewProps) {
   return (
     <ShellPage title={model.title} className="agent-edit" focusTitle={focusTitle}>
-      <Body model={model} actions={actions} />
+      {entry && model.status !== 'loading' && <CreationNotice model={model} entry={entry} />}
+      <Body model={model} actions={actions} unconfirmed={unconfirmed} />
     </ShellPage>
   );
 }
