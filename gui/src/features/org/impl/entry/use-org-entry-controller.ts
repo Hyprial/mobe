@@ -246,8 +246,15 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
       if (result?.kind === 'ok' && result.value.expiresAtMs > Date.now()) {
         setPreview(result.value);
       } else {
-        setCheckUnavailable(!result || result.kind === 'unavailable' ||
-          (result.kind === 'failed' && result.code === 'SERVICE_UNAVAILABLE'));
+        const unsupported = !result || result.kind === 'unavailable' ||
+          (result.kind === 'failed' && result.code === 'SERVICE_UNAVAILABLE');
+        setCheckUnavailable(unsupported);
+        const quoted = (link.startsWith("'") || link.startsWith('"')) && link.endsWith(link[0]);
+        const code = quoted ? link.slice(1, -1).trim() : link;
+        if (unsupported && ['mobe://join#v4.', 'mobe-invite:v4:', 'v4.'].some(prefix => code.startsWith(prefix))) {
+          setOutcome({ tone: 'error', text: '当前版本无法核对这条账号核验邀请。请取消并联系组织所有者，核实双方版本和新邀请。原设备无需退出组织。' });
+          return;
+        }
         setOutcome({ tone: 'error', text: result?.kind === 'failed' && result.code === 'INVITE_INVALID'
           ? '邀请已失效，请重新核对。' : unavailable });
       }

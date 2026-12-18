@@ -299,6 +299,23 @@ describe('the organisation dialog: join', () => {
     expect(writes(double, 'org.join.confirm')).toHaveLength(0);
   });
 
+  it.each(['mobe://join#v4.example', 'mobe-invite:v4:example', 'v4.example', "'v4.example'"])(
+    'explains an unsupported account invitation and preserves the input for %s', async link => {
+      const double = port(() => joinResult(key), () => { throw domainError('SERVICE_UNAVAILABLE', 'org.join.preview', 'dispatched'); });
+      const dialog = await openDialog(double);
+      joinIn(dialog, link);
+      const alert = await within(dialog).findByRole('alert');
+      expect(alert).toHaveTextContent('当前版本无法核对这条账号核验邀请');
+      expect(alert).toHaveTextContent('联系组织所有者');
+      expect(alert).not.toHaveTextContent(link);
+      expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue(link);
+      expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
+      expect(within(dialog).queryByRole('button', { name: '核对组织' })).toBeNull();
+      expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled();
+      for (const method of ['org.join', 'org.join.confirm', 'org.request']) expect(writes(double, method)).toHaveLength(0);
+    },
+  );
+
   it.each(['INVITE_INVALID', 'SERVICE_UNAVAILABLE', 'TIMEOUT'])('never falls back on %s', async (code) => {
     const double = port(() => joinResult(key), () => { throw domainError(code, 'org.join.preview', 'dispatched'); });
     const dialog = await openDialog(double);

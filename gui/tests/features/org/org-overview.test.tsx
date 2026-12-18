@@ -439,7 +439,8 @@ describe('organisation overview page', () => {
     fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
     const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
     expect(within(dialog).queryByRole('textbox')).toBeNull();
-    expect(within(dialog).getByRole('switch', { name: '兼容旧版客户端' })).not.toBeChecked();
+    expect(within(dialog).queryByRole('switch', { name: '兼容旧版客户端' })).toBeNull();
+    expect(dialog).toHaveTextContent('每台设备需要一条新邀请');
     expect(dialog).toHaveTextContent('登录后选择「用邀请链接加入」，粘贴链接');
     expect(dialog).toHaveTextContent('已有成员换设备时，组织需要核实原账号');
     expect(dialog).toHaveTextContent('请保持管理设备在线');
@@ -456,7 +457,7 @@ describe('organisation overview page', () => {
     expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('test-credential');
   });
 
-  it('creates a legacy invitation only after an explicit choice', async () => {
+  it('never shows an unverified receipt from a legacy daemon', async () => {
     const port = backend({ 'org.invite': () => ({
       org: 'group-acme', spaceId: 'space-acme', aclSpaceId: 'acl-acme',
       link: 'mobe://join#v3.old', deepLink: 'mobe://join#v3.old', invite: 'mobe-invite:v3:old',
@@ -465,12 +466,12 @@ describe('organisation overview page', () => {
     await openOrg(port, { page: 'org', tab: 'invites' });
     fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
     const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
-    fireEvent.click(within(dialog).getByRole('switch', { name: '兼容旧版客户端' }));
-    expect(dialog).toHaveTextContent('不能用于已有成员换设备');
+    expect(within(dialog).queryByRole('switch')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
-    expect(await screen.findByText('mobe://join#v3.old')).toBeInTheDocument();
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('mobe://join#v3.old')).toBeNull();
     expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([
-      { method: 'org.invite', params: { org: 'group-acme' } },
+      { method: 'org.invite', params: { org: 'group-acme', verifyAccount: true } },
     ]);
   });
 
