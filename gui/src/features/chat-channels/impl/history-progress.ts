@@ -64,9 +64,14 @@ export function historyNotice(history: HistoryProgress): string | undefined {
 
 export function pollHistory(read: () => void): () => void {
   let timer: ReturnType<typeof setInterval> | undefined;
+  let hidden = document.visibilityState === 'hidden';
   const schedule = () => {
+    const resume = hidden;
+    hidden = document.visibilityState === 'hidden';
     clearInterval(timer);
-    if (document.visibilityState !== 'hidden') timer = setInterval(read, 2000);
+    if (hidden) return;
+    timer = setInterval(read, 2000);
+    if (resume) read();
   };
   schedule();
   document.addEventListener('visibilitychange', schedule);

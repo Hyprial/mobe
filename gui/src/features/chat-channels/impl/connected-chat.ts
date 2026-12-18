@@ -4,68 +4,17 @@
   Abandoning it releases every affected target. Unknown sends are never replayed.
 - Only an eligible target can start an explicit conversation. Per-connection drafts
   use the send id until the daemon supplies a document id.
-- The chat reads the conversation document (slice G1, 2026-11-18). An entry
-  keeps two ids: `conversationId`, the id `message.send` takes and the value
-  of the session selector, and `documentId`, the `c.` id `conversations.history`
-  takes. The document id comes only from a `conversations.list` head; it is
-  never derived. It is looked up by peer and send id together: one send id
-  can name a cell per peer (an older multi-target send), so the send id alone
-  could open another peer's document. A send id with no listed head (a conversation `message.query`
-  alone found, or one the directory has not listed yet) has no readable
-  document: its history is `unread`, which claims neither an empty history nor
-  a missing conversation, and sending into it still works.
-- One peer can list two heads under one send id: a cell is (owner, thread,
-  send id), and a row whose stored thread its two ends do not infer keeps its
-  own cell (daemon conversations/read.py). The table keeps the head with the
-  greatest `lastMessageAtMs` of each completed directory sweep, the first
-  listed on a tie (the daemon lists newest first, then by `c.` id), so the
-  result does not depend on page order; the session list keeps the same one
-  head per (peer, send id), because the selector's value is the send id. The
-  other cell is not reachable from this page (handoff 7.3).
-- Opening a chat (select, a conversation switch, 刷新消息, a recovered send)
-  is a user read. When its directory re-read fails, a refusal goes to
-  `reportUnavailable` with the history-read subject (读取消息) and leaves the
-  entry as a refused history read does; any other failure is the entry's
-  `error` with the directory failure text, never `unread`: a failed read is
-  not shown as a chat without messages (PR 2936 review 1). A head that is
-  simply absent stays `unread`.
-- A first message names no conversation. The daemon files it under the default
-  conversation of the user and the target and returns that id, which the
-  entry adopts; later sends reuse it. A send never promotes history: an entry
-  whose document was not read stays `unread` (an `error` or `loading` entry
-  keeps its status) with the local copy of the sent message, which the page
-  shows under the 历史尚未读取，这里只显示你刚发送的消息。 line and without 暂无消息 or
-  加载更多, so a client-made thread is not presented as the whole
-  conversation (review 3). It becomes `ready` only when the document's tail
-  is read; that read merges by message id, so the local copy is replaced, not
-  duplicated, and the agent's messages in that conversation appear.
-- Attaching that document is a background read with a budget (review 2): at
-  most ATTACH_READS = 6 attempts, the first at acceptance and then on refresh
-  ticks no earlier than 2, 4, 8, 16 and 32 s after the previous attempt
-  (about one minute in all, at most 6 directory sweeps per accepted send
-  instead of one every 2 s for as long as the page is open). The recorder
-  normally lists a new conversation within one or two 2 s cycles, so six
-  attempts over a minute cover a slow recorder; a head that is still absent
-  after that will not appear by polling (for example a head whose peer is
-  not the target URI). A refused directory or history method stops the
-  attempts at once and silently, and a directory refused at start-up means
-  none start; an older daemon whose catalog lacks the method is refused
-  before dispatch, while a daemon that answers METHOD_NOT_FOUND after
-  dispatch is an ordinary failure and is bounded the same way. Attempts are
-  silent; after the last one the entry becomes `error` with the last failure
-  text, or, when every sweep succeeded without the head, with
-  会话目录里还没有这段会话，暂时读不到历史消息。 Opening the chat again is a user read
-  and gives the attempts a new budget. An entry left in `error` stays until a
-  user-caused read succeeds (刷新消息, reopening, selecting the conversation, a
-  recovered send); no timer re-reads it. An accepted send in `error` is such a
-  user-caused read: it runs the same loadHistory as reopening, exactly once
-  per send, under the same budget and staleness fences. Sends in `ready`,
-  `unread` and `loading` and sends that are not accepted read nothing new, and
-  the sent row survives the re-read whatever its outcome.
-- A background read whose result is discarded as stale gives its attempt back
-  (directory lookup, tail read and tail failure alike). This covers the retry
-  and initialize (directory restart) paths; leaving the chat needs no give-back
-  because loadHistory resets the budget to { reads: 1 } on reopen.
+- The send id belongs to a peer. Only a listed (peer, send id) can supply the
+  document id for history. Prefer the newest head, keeping the first on ties.
+  A missing head means unread. Report explicit refusals separately from failures.
+- A first send adopts the daemon's conversation id. Keep local rows until
+  the tail read succeeds, then merge by message id. Limit background attachment
+  to six reads with delays of 2, 4, 8, 16 and 32 seconds. Return stale attempts
+  to the budget. Refusals stop attachment. A user read can start a new budget.
+- For member chats, keep the unsent draft when the first inbound message assigns
+  a document. Retry an initial transport loss on at most two normal poll ticks.
+  After a quiet forward poll, check the latest page for late arrivals without
+  moving either pagination boundary or adding a timer.
 - Reopening a conversation keeps the messages this tab sent (`delivery:
   'sent'`), including ones sent while the reopen was loading: every write after
   the await merges the current entry's sent rows with those taken before it, by
@@ -95,27 +44,13 @@
   operation leaves the draft in place. A declared admission refusal
   (`refused`, e.g. AGENT_ADDRESS_RETIRED) is a definitive failure whose key the
   adapter already cleared, so it never marks the tab recovery-pending.
-- Refusals before dispatch (PR 1f/F3, 2026-11-14): a `method-refused` send or a
-  refused user-started history read (refresh, select, load-more) goes to
-  `reportUnavailable` (the notification mechanism) with no inline text. A
-  refused send leaves the draft and composer as they were; a refused history
-  read leaves the previous history state and messages untouched, and when
-  there was none the entry is `unread`, which renders no text and claims
-  neither an empty history nor a missing conversation. A refused discovery
-  read at start-up (`message.query`, `conversations.list`) writes no page
-  notice and marks `conversationsUnknown`, so a target without a discovered
-  conversation is shown without a conversation claim. A refused or failed
-  target read is a visible load failure with a retry, never an empty list; the
-  composition hands the target port down only when its method is callable. The
-  shared controller requires the message read port.
-- `message.query` port (#569 mobile guard, 2026-12-09): the port is optional. A
-  composition whose catalog does not admit `message.query` (the mobile
-  whitelist) hands none, and start-up then reads the conversation directory
-  alone and marks `conversationsUnknown`, the same state a refused query
-  leaves, without asking a method the catalog refuses.
+- Report pre-dispatch refusals via reportUnavailable. Preserve the composer and
+  previous messages. Unknown discovery stays unknown, including mobile catalogs
+  without message.query. A refused target read remains a visible load failure.
  */
 
-import { ClientError, methodRefusal } from '../../../client';
+import { isCanonicalUserUri } from '../../../lib/user-address';
+import { ClientError, methodRefusal, TransportError } from '../../../client';
 import type { UnavailableDetail } from '../../../components/notifications';
 import type { ConversationMessage, SessionTarget } from '../../../state/gui-view-model';
 import type { OperationStatus } from '../../../state/operation-lifecycle';
@@ -258,6 +193,8 @@ export class ConnectedChatController {
     return { participant: this.snapshot.participant, identity: this.port.identity, localUser: this.localUser };
   }
   private refreshEpoch?: number;
+  private checkRecentAt?: number;
+  private resumeRead?: { epoch: number; left: number };
   /** (peer, send id) → attach budget of an entry waiting for its document. */
   private attaching = new Map<string, AttachBudget>();
   private directoryRefused = false;
@@ -460,7 +397,7 @@ export class ConnectedChatController {
     const listAt = this.beginDirectoryRead();
     const historyAt = this.historyEpoch;
     const current = () => epoch === this.startEpoch && historyAt === this.historyEpoch
-      && (!this.port.identity || this.port.isCurrentSession?.() !== false);
+      && this.activeReader();
     try {
       const dir = await this.readDirectory(current);
       if (!dir || !current()) return { status: 'stale' };
@@ -603,7 +540,7 @@ export class ConnectedChatController {
     const start = this.startEpoch;
     const epoch = this.beginDirectoryRead();
     const fresh = () => start === this.startEpoch && epoch === this.directoryEpoch
-      && (!this.port.identity || this.port.isCurrentSession?.() !== false);
+      && this.activeReader();
     try {
       if (this.snapshot.status === 'loading' && this.started) await this.started;
       if (!fresh() || this.snapshot.status === 'error') return;
@@ -650,6 +587,14 @@ export class ConnectedChatController {
     const old = this.snapshot.entries[peer];
     if ((old?.conversationId ?? null) === id) return;
     if (!isCanonicalAgentUri(peer) && !(this.port.draftStore && this.hasListedSession(peer))) return;
+    if (id && old?.conversationId === null && isCanonicalUserUri(peer) && this.hasListedSession(peer, id)) {
+      const text = this.snapshot.drafts[peer] ?? '';
+      const recap = this.snapshot.recapDrafts[peer];
+      if (text || recap?.enabled || recap?.tags) {
+        this.port.draftStore?.save(['direct', peer, id], text, recap);
+        return;
+      }
+    }
     if (old || this.tabDrafts.ids(peer).includes(id ?? '')) {
       this.update(this.tabDrafts.switchTo(this.snapshot, peer, old?.conversationId ?? null, id));
       this.entry(peer, { notice: undefined, operation: undefined });
@@ -791,10 +736,15 @@ export class ConnectedChatController {
     });
   }
 
-  private async loadHistory(targetId: string, conversationId: string): Promise<void> {
+  private activeReader(): boolean {
+    return !this.port.identity || this.port.isCurrentSession?.() !== false;
+  }
+
+  private async loadHistory(targetId: string, conversationId: string, retries = 2): Promise<void> {
     const history = this.port.history;
     const epoch = ++this.historyEpoch;
     const prior = this.snapshot.entries[targetId];
+    this.resumeRead = undefined;
     this.switchDraft(targetId, conversationId);
     if (!history) {
       this.entry(targetId, { ...EMPTY_HISTORY_PROGRESS, conversationId, documentId: null, historyStatus: 'unconfirmed', messages: [], loadingMore: false });
@@ -846,7 +796,7 @@ export class ConnectedChatController {
     this.entry(targetId, { documentId });
     try {
       const page = await history(documentId, ...TAIL_HISTORY_QUERY);
-      if (epoch !== this.historyEpoch) return;
+      if (epoch !== this.historyEpoch || !this.activeReader()) return;
       this.attaching.delete(key);
       this.entry(targetId, {
         ...applyHistoryPage(EMPTY_HISTORY_PROGRESS, TAIL_HISTORY_QUERY, page),
@@ -854,7 +804,7 @@ export class ConnectedChatController {
         messages: mergeMessages(sentRows(), page.entries, targetId, this.reader),
       });
     } catch (error) {
-      if (epoch !== this.historyEpoch) return;
+      if (epoch !== this.historyEpoch || !this.activeReader()) return;
       const refusal = methodRefusal(error);
       if (refusal !== null) {
         this.entry(targetId, prior?.conversationId === conversationId && prior.historyStatus !== 'loading'
@@ -862,6 +812,10 @@ export class ConnectedChatController {
           : { conversationId, historyStatus: 'unread', historyError: undefined, messages: sentRows(), nextCursor: null, loadingMore: false });
         this.port.reportUnavailable?.('读取消息', refusal);
         return;
+      }
+      if (retries && !budget && isCanonicalUserUri(targetId) && error instanceof TransportError
+        && (error.kind === 'network' || error.kind === 'timeout')) {
+        this.resumeRead = { epoch, left: retries - 1 };
       }
       this.entry(targetId, {
         conversationId, historyStatus: 'error', messages: sentRows(),
@@ -874,7 +828,7 @@ export class ConnectedChatController {
     const targetId = this.snapshot.activeTargetId;
     const entry = targetId ? this.snapshot.entries[targetId] : undefined;
     const history = this.port.history;
-    if (!targetId || !history || !entry) return;
+    if (!targetId || !history || !entry || !this.activeReader()) return;
     const conversationId = entry.conversationId;
     if (conversationId && reload && (entry.historyStatus !== 'ready' || !entry.pendingHistory?.size)) {
       await this.loadHistory(targetId, conversationId);
@@ -882,6 +836,12 @@ export class ConnectedChatController {
     }
     const epoch = this.historyEpoch;
     if (this.refreshEpoch === epoch || entry.loadingMore) return;
+    const human = isCanonicalUserUri(targetId);
+    if (human && this.port.targets && !this.knownTarget(targetId)) return;
+    if (conversationId && entry.historyStatus === 'error' && this.resumeRead?.epoch === epoch) {
+      await this.loadHistory(targetId, conversationId, this.resumeRead.left);
+      return;
+    }
     this.refreshEpoch = epoch;
     try {
       if (!conversationId) {
@@ -889,6 +849,7 @@ export class ConnectedChatController {
           || !this.knownTarget(targetId) || this.snapshot.recoveryPending || entry.operation?.status === 'in-flight') return;
         const listAt = this.beginDirectoryRead();
         const fresh = () => listAt === this.directoryEpoch && epoch === this.historyEpoch && this.snapshot.activeTargetId === targetId
+          && this.activeReader()
           && this.snapshot.entries[targetId] === entry && this.knownTarget(targetId);
         const directory = await this.readDirectory(fresh);
         if (!directory || !fresh()) return;
@@ -903,18 +864,23 @@ export class ConnectedChatController {
         return;
       }
       if (entry.historyStatus !== 'ready' || !entry.documentId) return;
-      const query = nextHistoryQuery(entry, entry.headCursor ? [entry.headCursor, 'after'] : TAIL_HISTORY_QUERY);
+      const recent = human && this.checkRecentAt === epoch && !entry.pendingHistory?.size;
+      const query = nextHistoryQuery(entry, entry.headCursor && !recent ? [entry.headCursor, 'after'] : TAIL_HISTORY_QUERY);
       const page = await history(entry.documentId, ...query);
-      if (epoch !== this.historyEpoch || this.snapshot.activeTargetId !== targetId) return;
+      if (epoch !== this.historyEpoch || this.snapshot.activeTargetId !== targetId || !this.activeReader()
+        || (human && this.port.targets && !this.knownTarget(targetId))) return;
       const current = this.snapshot.entries[targetId];
       if (current?.conversationId !== conversationId || current.historyStatus !== 'ready') return;
+      const idle = human && query[1] === 'after' && !page.entries.length && !page.nextCursor;
+      this.checkRecentAt = idle ? epoch : undefined;
       this.entry(targetId, {
         ...applyHistoryPage(current, query, page),
+        ...(recent || idle ? { headCursor: current.headCursor, nextCursor: current.nextCursor, historyEmpty: false } : {}),
         messages: mergeMessages(current.messages, page.entries, targetId, this.reader),
         historyError: undefined,
       });
     } catch (error) {
-      if (epoch !== this.historyEpoch || this.snapshot.activeTargetId !== targetId) return;
+      if (epoch !== this.historyEpoch || this.snapshot.activeTargetId !== targetId || !this.activeReader()) return;
       const refusal = reload ? methodRefusal(error) : null;
       if (refusal !== null) this.port.reportUnavailable?.('读取消息', refusal);
       else this.historyReadFailed(targetId, error, `消息更新失败：${failureText(error)}`);
