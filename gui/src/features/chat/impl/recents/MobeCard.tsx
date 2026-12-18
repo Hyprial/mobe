@@ -80,7 +80,7 @@ function AssistantEntry({ navigate, setup }: Navigation) {
         <Composer inputRef={input} onRecapDraftChange={setRecapDraft} continueLabel={navigate ? '选择接收人' : undefined}
           model={{ draft, recapDraft, placeholder: navigate ? '写下你的问题' : '给 mobe 发消息', capability: 'ready',
           sending: false, blocked: false, quote: null, mentions: [], mentionCandidates: null }}
-          onDraftChange={setDraft} onSend={() => navigate ? setPicking(parseRecipient(draft) ? 'auto' : 'agent') : unavailable('和 mobe 对话')} />
+          onDraftChange={setDraft} onSend={() => navigate ? setPicking(personAvailable && parseRecipient(draft) ? 'auto' : 'agent') : unavailable('和 mobe 对话')} />
       </>}
     </Dialog>
   </>;

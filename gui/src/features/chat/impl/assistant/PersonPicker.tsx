@@ -14,8 +14,8 @@ type Result = { choices: ReturnType<typeof contacts>['choices'] } | { error: str
 
 export function usePersonDraftAvailable() {
   const capabilities = useGuiCapabilities();
-  const { provided, tabShown } = useOrgDomain();
-  return usePageAvailable('chat') && provided && tabShown('members') && Boolean(capabilities.chatSend
+  const { provided, tabShown, snapshot } = useOrgDomain();
+  return usePageAvailable('chat') && provided && snapshot.status == 'ready' && bool(snapshot.orgs) && tabShown('members') && Boolean(capabilities.chatSend
     && capabilities.chatSession?.actor && capabilities.messageRead && capabilities.chatTargets);
 }
 
@@ -65,7 +65,6 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
       setResult({ error: '还有消息正在确认，请稍后再试。' });
       return;
     }
-    chat.select(uri);
     const selected = chat.getSnapshot();
     const old = selected.drafts[uri] ?? '';
     const priorRecap = selected.recapDrafts[uri];
@@ -74,6 +73,7 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
       setResult({ conflict: choice, old, priorRecap });
       return;
     }
+    chat.select(uri);
     if (body) {
       chat.setDraft(uri, old ? old + '\n' + body : body);
       if (!occupied) chat.setRecapDraft(uri, recap);
