@@ -297,7 +297,7 @@ export function createContractMockFetch(
     }
     const params = await readObject(input, init, headers, MAX_REQUEST_BYTES, method);
     authenticate(headers);
-    if (method === 'org.join.confirm') {
+    if (method === table.envelope.sessionInvite.confirm) {
       const operation = params.operationId;
       if (Object.keys(params).length !== 1 || typeof operation !== 'string') {
         throw refuse(409, 'INVITE_INVALID', 'Check the invitation again.');
@@ -307,7 +307,7 @@ export function createContractMockFetch(
       if (expires <= now()) throw refuse(409, 'INVITE_INVALID', 'Check the invitation again.');
     }
     const reply: MockResponse = mock.handle(method, params);
-    if (method === 'org.join.preview' && reply.status === 200 && reply.payload.ok === true) {
+    if (method === table.envelope.sessionInvite.preview && reply.status === 200 && reply.payload.ok === true) {
       const preview = reply.payload.result;
       if (!isObject(preview) || typeof preview.operationId !== 'string' || typeof preview.expiresAtMs !== 'number') {
         throw refuse(500, 'HOST_INTERNAL_ERROR', 'the same-origin host could not complete the request');

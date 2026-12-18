@@ -43,7 +43,7 @@
 
 ## 合入后的回归
 
-[原始 CI](https://github.com/Hyprial/mobe/actions/runs/50242272004) 中 GUI 的四种场景均复现确认前缺少会话检查。
+原始 CI 运行 `50242272004` 中 GUI 的四种场景均复现确认前缺少会话检查。
 `gui/tests/contract-mock/conformance.test.ts` 逐项比较状态、应答和目录摘要，并检查成功预览后的单次确认与重放拒绝。
 `tests/daemon/org/rename/test_replication.py` 区分签发时缺少边车能力和发布后失去能力。
 前者不应产生发布意图，后者必须保留失效屏障，直到重新取得并核实回执。
