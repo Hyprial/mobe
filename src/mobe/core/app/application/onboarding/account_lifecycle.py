@@ -374,9 +374,7 @@ class ServingOnboardingGateway:
         self._identity_factory = identity_factory
         self._credential = "unverified"
         self._logout_artifacts: LogoutArtifactPort = (
-            logout_artifacts
-            if logout_artifacts is not None
-            else _IdentityLogoutArtifacts()
+            logout_artifacts if logout_artifacts is not None else _IdentityLogoutArtifacts()
         )
         self._request_stop = request_stop
         self._on_logout_accepted = on_logout_accepted
@@ -659,6 +657,7 @@ class ServingOnboardingGateway:
         except IdentityRecordError as error:
             with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
                 self._operations.mark_logout(effective, accepted.operation_id, "failed", ())
+            self._request_daemon_stop()
             raise OnboardingGatewayError(error.code, str(error), error.data) from error
         except LogoutError:
             with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
