@@ -118,8 +118,13 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
           />
           <section className="org-overview__panel" role="tabpanel" aria-label={ORG_TAB_LABELS[model.tab]} data-org-section={model.tab}>
             {controller.onMessage && (model.tab === 'overview' || model.tab === 'members') &&
-              model.people?.some(person => person.target === undefined) && (
-                <MemberChatRecovery onRetry={controller.onRetry} />
+              (model.people?.some(person => person.target === undefined) ||
+                (model.people === null && controller.identityIssue)) && (
+                <MemberChatRecovery
+                  state={controller.identityRetry}
+                  issue={controller.identityIssue}
+                  onRetry={controller.onRetry}
+                />
               )}
             <TabBody controller={controller} />
           </section>

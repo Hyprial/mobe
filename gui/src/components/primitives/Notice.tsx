@@ -7,6 +7,7 @@ export interface NoticeAction {
   readonly label: string;
   readonly onClick: () => void;
   readonly disabled?: boolean;
+  readonly loading?: boolean;
 }
 
 export interface NoticeProps {
@@ -61,6 +62,7 @@ export function Notice({
               variant="secondary"
               size="sm"
               disabled={action.disabled}
+              loading={action.loading}
               onClick={action.onClick}
             >
               {action.label}

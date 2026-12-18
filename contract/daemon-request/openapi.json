@@ -81663,6 +81663,25 @@
                     }
                   ],
                   "properties": {
+                    "identityError": {
+                      "enum": [
+                        "AUTHORITY_UNREACHABLE",
+                        "MEMBERSHIP_LEASE_EXPIRED",
+                        "MEMBERSHIP_SIDECAR_TIMEOUT",
+                        "FORWARD_PROTOCOL",
+                        "AUTHORITY_PIN_MISMATCH",
+                        "MEMBER_UNKNOWN",
+                        "MEMBER_CONFLICT",
+                        "MEMBER_REVOKED",
+                        "ROSTER_ROLLBACK",
+                        "MEMBERSHIP_NOT_INITIALIZED",
+                        "PEER_UPGRADE_REQUIRED",
+                        "ROSTER_INVALID",
+                        "ROSTER_CHANGED",
+                        "ROSTER_UNAVAILABLE"
+                      ],
+                      "type": "string"
+                    },
                     "members": {
                       "items": {
                         "additionalProperties": false,
@@ -177422,6 +177441,25 @@
       "resultSchema": {
         "additionalProperties": false,
         "properties": {
+          "identityError": {
+            "enum": [
+              "AUTHORITY_UNREACHABLE",
+              "MEMBERSHIP_LEASE_EXPIRED",
+              "MEMBERSHIP_SIDECAR_TIMEOUT",
+              "FORWARD_PROTOCOL",
+              "AUTHORITY_PIN_MISMATCH",
+              "MEMBER_UNKNOWN",
+              "MEMBER_CONFLICT",
+              "MEMBER_REVOKED",
+              "ROSTER_ROLLBACK",
+              "MEMBERSHIP_NOT_INITIALIZED",
+              "PEER_UPGRADE_REQUIRED",
+              "ROSTER_INVALID",
+              "ROSTER_CHANGED",
+              "ROSTER_UNAVAILABLE"
+            ],
+            "type": "string"
+          },
           "members": {
             "items": {
               "additionalProperties": false,

@@ -16,6 +16,7 @@ from __future__ import annotations
 import pytest
 
 from mobe.core.app.application import DaemonApplication
+from mobe.core.runtime.ports import TailnetError
 from mobe.core.app.application.messaging.orgfs_bridge import (
     _ORG_ACL_CONTENT_WRITE_METHODS,
     _ORGFS_MUTATING_METHODS,
@@ -473,3 +474,21 @@ def test_org_member_uid_only_for_one_verified_current_seat(application, monkeypa
     result = application._handle_orgfs("orgfs.members", params)["members"]
     assert result == ([{**row, "uidRef": uid}] if case == "verified" else before)
     assert application._orgfs_json(application._require_orgfs_runtime().facade.members(space)) == before
+
+
+@pytest.mark.parametrize("code", [
+    "AUTHORITY_UNREACHABLE", "MEMBERSHIP_LEASE_EXPIRED", "MEMBERSHIP_SIDECAR_TIMEOUT",
+    "MEMBER_REVOKED", "ROSTER_ROLLBACK", "private-detail",
+])
+def test_member_identity_failure_preserves_rows_and_filters_diagnostics(application, monkeypatch, code):
+    space = _org_directory_space_id(application, org_key("identity"))
+    rows = application._orgfs_json(application._require_orgfs_runtime().facade.members(space))
+
+    def offline(network, requested):
+        assert network == requested == space
+        raise TailnetError("sensitive message", code=code, details={"secret": "sensitive data"})
+
+    monkeypatch.setattr(application, "_dm_roster", offline, raising=False)
+    result = application._handle_orgfs("orgfs.members", {"spaceId": space, **OPERATOR})
+    expected = "ROSTER_UNAVAILABLE" if code == "private-detail" else code
+    assert result == {"members": rows, "identityError": expected}
