@@ -81,3 +81,18 @@ a direct user delivery. No adapter push is attempted.
 
 Details of the internal v8 operations are in the dm-roster and dm-seal
 contracts. These operations do not add daemon request methods.
+
+### Reply to the same user's requesting device
+
+A second device bound to the same user can receive an Agent's reply to a request
+originating there. The devices must share an active verified organization route.
+The Agent's host checks the retained request, the reply's local sender copy and
+the published Agent identity. Before disclosing the reply body it challenges
+the other device to match the original sender copy, including its content hash,
+conversation and participants. The reply is committed once under its original
+message ID. The acknowledgement binds the commit to the current encrypted
+exchange. An offline peer or an unconfirmed exchange can be retried within
+the existing retention window. A local commit alone acknowledges local storage.
+
+This exchange grants access to that specific reply. Receiving unsolicited
+messages or conversation history on another device requires separate authority.

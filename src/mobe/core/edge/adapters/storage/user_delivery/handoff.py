@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 _LAYOUT = {
+    "owner_progress": ("pair TEXT PRIMARY KEY", "position INTEGER NOT NULL", "pending TEXT"),
     "owner_pairing": ("slot INTEGER PRIMARY KEY", "fingerprint TEXT NOT NULL", "record TEXT NOT NULL"),
     "identity": ("slot INTEGER PRIMARY KEY", "scope TEXT NOT NULL"),
     "receiving_origin": ("slot INTEGER PRIMARY KEY", "policy TEXT NOT NULL", "key_id TEXT NOT NULL", "fingerprint TEXT NOT NULL", "lineage TEXT NOT NULL"),

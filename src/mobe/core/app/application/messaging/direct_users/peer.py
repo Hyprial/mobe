@@ -51,7 +51,7 @@ class Route:
         }
 
 
-def routes_for(app: Any, *, required_org: str | None = None):
+def routes_for(app: Any, *, required_org: str | None = None, owner_devices: bool = False):
     uid = app._bound_inbox_uid()
     if not uid or not callable(getattr(app, "_dm_roster", None)):
         if required_org is not None:
@@ -82,7 +82,7 @@ def routes_for(app: Any, *, required_org: str | None = None):
                 _trace_route(app, "no_matching_local_seat")
             continue
         for row in members:
-            if row["uid"] != uid and row["deviceId"] != app.node_id:
+            if (row["uid"] == uid) == owner_devices and row["deviceId"] != app.node_id:
                 yield Route(org, view, local, row)
     if required_org is not None and not matched:
         _trace_route(app, "no_matching_org")
@@ -197,13 +197,15 @@ def body_bytes(message: InboxMessage) -> bytes:
 
 
 class DirectMessages:
-    def __init__(self, app, session, keys):
+    def __init__(self, app, session, keys, *, access=None):
+        self.access = access
         self.app = app
         self.session = session
         self.keys = keys
         self.registration = None
         self._receive = None
         self.groups = None
+        self.owner_exchange = None
 
     def bind_receiver(self, receive):
         """Bind the same committed receive operation as local delivery."""
@@ -225,8 +227,16 @@ class DirectMessages:
 
             self.groups = GroupExchange(self, lambda: group_log(self.app, local_only=True))
             self.groups.worker.start()
+            from .owner import OwnerExchange
+
+            if self.access is not None:
+                self.owner_exchange = OwnerExchange(self)
+                self.owner_exchange.start()
 
     def close(self):
+        if self.owner_exchange is not None:
+            self.owner_exchange.close()
+            self.owner_exchange = None
         if self.groups is not None:
             self.groups.close()
             self.groups = None

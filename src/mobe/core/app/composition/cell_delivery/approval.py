@@ -101,6 +101,31 @@ def owner_pairing(app, action, params):
         raise ipc_errors.DaemonUnavailableError("Could not verify this home's device pairing.") from error
 
 
+class OwnerTransferAccess:
+    """Local login fence and metadata store for the private device transport."""
+
+    def __init__(self, app):
+        self.app = app
+
+    def progress(self):
+        return SqliteDeliveryRows(Path(self.app.state_dir) / "owner-direct.sqlite3", ("owner_progress",))
+
+    def login(self):
+        return owner_login(self.app)
+
+
+@contextmanager
+def owner_login(app):
+    """Fence one private-device commit against logout or a changed serving account."""
+    home = Path(app.mobe_home)
+    try:
+        with IdentityTransactionLock.acquire(home, timeout=0.25):
+            _, generation = _current_login(app, home, Path(app.state_dir))
+            yield generation
+    except (CellError, IdentityTransactionBusy, IdentityRecordError, PrivateAccessUnsupported) as error:
+        raise HandoffError("owner login unavailable") from error
+
+
 @contextmanager
 def confirmed_roster(app, expected_generation):
     """Hold the owner login while using the current corroborated device history."""
