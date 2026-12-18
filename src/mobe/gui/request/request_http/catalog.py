@@ -301,7 +301,10 @@ def _unsupported_reason(entry: Mapping[str, Any]) -> str | None:
         or binding.get("paramsConstraints") is not None
     ):
         return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    if entry["mode"] != "unary":
+    if entry["mode"] == "server-stream":
+        if entry["mutates"] is not False or entry["confirmation"] != "none":
+            return "HTTP_CALL_PROFILE_UNSUPPORTED"
+    elif entry["mode"] != "unary":
         return "HTTP_CALL_PROFILE_UNSUPPORTED"
     if entry["mutates"] is True:
         # A write is admitted only under the never-retry profile; the entry

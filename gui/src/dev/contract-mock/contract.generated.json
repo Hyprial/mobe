@@ -10432,6 +10432,105 @@
         }
       ]
     },
+    "daemon.subscribe": {
+      "path": "/daemon/request/daemon.subscribe",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          {}
+        ],
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "A successful subscription always starts with reset."
+      },
+      "examples": [
+        {
+          "description": "Reconcile after registration",
+          "kind": "success",
+          "name": "open",
+          "params": {},
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "reason": "open",
+            "seq": 1,
+            "type": "reset"
+          }
+        },
+        {
+          "description": "Read the current document",
+          "kind": "success",
+          "name": "history",
+          "params": {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          "result": {
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "seq": 2,
+            "type": "history",
+            "version": "v2"
+          }
+        },
+        {
+          "description": "Check the pinned catalog",
+          "kind": "success",
+          "name": "catalog",
+          "params": {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "reconciled",
+            "seq": 3,
+            "type": "catalog"
+          }
+        },
+        {
+          "description": "Invalid document scope",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid document scope"
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "conversationId": ""
+          }
+        },
+        {
+          "description": "Subscription capacity exhausted",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "stream unavailable"
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        }
+      ],
+      "stream": true
+    },
     "doctor.model-catalog": {
       "path": "/daemon/request/doctor.model-catalog",
       "paramsSchema": {

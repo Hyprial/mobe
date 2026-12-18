@@ -22,7 +22,8 @@ const httpMethods = document['x-mobe-methods'].filter(entry => entry.httpExposed
 for (const entry of httpMethods) {
   const path = document.paths?.[`/daemon/request/${entry.name}`]?.post;
   const httpParams = path?.requestBody?.content?.['application/json']?.schema;
-  const httpResult = path?.responses?.['200']?.content?.['application/json']?.schema;
+  const stream = entry.mode === 'server-stream';
+  const httpResult = path?.responses?.['200']?.content?.[stream ? 'text/event-stream' : 'application/json']?.schema;
   if (!httpParams || !httpResult) throw new Error(`Missing HTTP schemas for ${entry.name}`);
   projection.paths[`/daemon/request/${entry.name}`] = { post: {
     operationId: entry.name,
@@ -34,7 +35,8 @@ for (const entry of httpMethods) {
     // HTTP-exposed methods use the listener projection (host-injected fields
     // removed); IPC-only methods keep their full declaration.
     requestBody: { content: { 'application/json': { schema: httpParams } } },
-    responses: { 200: { content: { 'application/json': { schema: {
+    ...(stream ? { 'x-mobe-mode': entry.mode } : {}),
+    responses: { 200: { content: stream ? { 'text/event-stream': { schema: httpResult } } : { 'application/json': { schema: {
       type: 'object', properties: { result: httpResult }, required: ['result'],
     } } } } },
   } };

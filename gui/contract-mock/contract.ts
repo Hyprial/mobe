@@ -93,6 +93,7 @@ export interface MethodEntry {
   selectors: string[];
   echo: Record<string, string>;
   mutates: boolean;
+  stream?: true;
   gaps: Record<string, string>;
   examples: ExampleCase[];
 }
@@ -325,12 +326,14 @@ export function projectContract(openapi: unknown, envelope: unknown): ContractPr
       name,
       path,
       readSchema(isObject(operation.requestBody) ? operation.requestBody.content : undefined),
-      readSchema(ok.content),
+      isObject(ok.content) && isObject(ok.content['text/event-stream'])
+        ? ok.content['text/event-stream'].schema : readSchema(ok.content),
       examples,
       operation['x-mobe-example-gaps'] ?? {},
       operation['x-mobe-mutates'],
       operation['x-mobe-mock-echo'],
     );
+    if (operation['x-mobe-mode'] === 'server-stream') methods[name].stream = true;
   }
   const declarations = openapi['x-mobe-methods'];
   if (Array.isArray(declarations)) {

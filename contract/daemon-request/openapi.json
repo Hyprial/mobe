@@ -45943,6 +45943,466 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/daemon.subscribe": {
+      "post": {
+        "operationId": "daemon.subscribe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "catalog": {
+                  "description": "Check the pinned catalog",
+                  "summary": "catalog",
+                  "value": {
+                    "conversationId": "c.conversationoneaaaaaaaaaaa"
+                  }
+                },
+                "history": {
+                  "description": "Read the current document",
+                  "summary": "history",
+                  "value": {
+                    "conversationId": "c.conversationoneaaaaaaaaaaa"
+                  }
+                },
+                "open": {
+                  "description": "Reconcile after registration",
+                  "summary": "open",
+                  "value": {}
+                },
+                "unavailable": {
+                  "description": "Subscription capacity exhausted",
+                  "summary": "unavailable",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {
+                    "conversationId": "c.conversationoneaaaaaaaaaaa"
+                  },
+                  {
+                    "conversationId": "c.conversationoneaaaaaaaaaaa"
+                  },
+                  {}
+                ],
+                "properties": {
+                  "conversationId": {
+                    "pattern": "^[cg]\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "epoch": "example-epoch",
+                      "phase": "serving",
+                      "reason": "open",
+                      "seq": 1,
+                      "type": "reset"
+                    },
+                    {
+                      "conversationId": "c.conversationoneaaaaaaaaaaa",
+                      "epoch": "example-epoch",
+                      "phase": "serving",
+                      "seq": 2,
+                      "type": "history",
+                      "version": "v2"
+                    },
+                    {
+                      "epoch": "example-epoch",
+                      "phase": "reconciled",
+                      "seq": 3,
+                      "type": "catalog"
+                    }
+                  ],
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "epoch": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "phase": {
+                          "enum": [
+                            "bootstrap",
+                            "restoring",
+                            "serving",
+                            "reconciled"
+                          ],
+                          "type": "string"
+                        },
+                        "reason": {
+                          "enum": [
+                            "open",
+                            "gap",
+                            "overflow",
+                            "resync",
+                            "expiry"
+                          ],
+                          "type": "string"
+                        },
+                        "seq": {
+                          "maximum": 9007199254740991,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "type": {
+                          "const": "reset",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "seq",
+                        "epoch",
+                        "phase",
+                        "reason"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "epoch": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "phase": {
+                          "enum": [
+                            "bootstrap",
+                            "restoring",
+                            "serving",
+                            "reconciled"
+                          ],
+                          "type": "string"
+                        },
+                        "seq": {
+                          "maximum": 9007199254740991,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "type": {
+                          "const": "catalog",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "seq",
+                        "epoch",
+                        "phase"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "conversationId": {
+                          "pattern": "^[cg]\\.[a-z2-7]{26}$",
+                          "type": "string"
+                        },
+                        "epoch": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "phase": {
+                          "enum": [
+                            "bootstrap",
+                            "restoring",
+                            "serving",
+                            "reconciled"
+                          ],
+                          "type": "string"
+                        },
+                        "seq": {
+                          "maximum": 9007199254740991,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "type": {
+                          "const": "history",
+                          "type": "string"
+                        },
+                        "version": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "seq",
+                        "epoch",
+                        "phase",
+                        "conversationId",
+                        "version"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "properties": {
+                    "conversationId": {
+                      "pattern": "^[cg]\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    },
+                    "epoch": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "phase": {
+                      "enum": [
+                        "bootstrap",
+                        "restoring",
+                        "serving",
+                        "reconciled"
+                      ],
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "open",
+                        "gap",
+                        "overflow",
+                        "resync",
+                        "expiry"
+                      ],
+                      "type": "string"
+                    },
+                    "seq": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "type": {
+                      "enum": [
+                        "reset",
+                        "catalog",
+                        "history"
+                      ],
+                      "type": "string"
+                    },
+                    "version": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "daemon.subscribe result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_NOT_READY"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CONVERSATION_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CONVERSATION_NOT_MEMBER"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.catalog: daemon.subscribe",
+        "tags": [
+          "daemon.catalog"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A successful subscription always starts with reset."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Reconcile after registration",
+            "kind": "success",
+            "name": "open",
+            "params": {},
+            "result": {
+              "epoch": "example-epoch",
+              "phase": "serving",
+              "reason": "open",
+              "seq": 1,
+              "type": "reset"
+            }
+          },
+          {
+            "description": "Read the current document",
+            "kind": "success",
+            "name": "history",
+            "params": {
+              "conversationId": "c.conversationoneaaaaaaaaaaa"
+            },
+            "result": {
+              "conversationId": "c.conversationoneaaaaaaaaaaa",
+              "epoch": "example-epoch",
+              "phase": "serving",
+              "seq": 2,
+              "type": "history",
+              "version": "v2"
+            }
+          },
+          {
+            "description": "Check the pinned catalog",
+            "kind": "success",
+            "name": "catalog",
+            "params": {
+              "conversationId": "c.conversationoneaaaaaaaaaaa"
+            },
+            "result": {
+              "epoch": "example-epoch",
+              "phase": "reconciled",
+              "seq": 3,
+              "type": "catalog"
+            }
+          },
+          {
+            "description": "Invalid document scope",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "invalid document scope"
+            },
+            "kind": "invalid-params",
+            "name": "invalid",
+            "params": {
+              "conversationId": ""
+            }
+          },
+          {
+            "description": "Subscription capacity exhausted",
+            "error": {
+              "code": "DAEMON_UNAVAILABLE",
+              "message": "stream unavailable"
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {}
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "local-owner-user-selector",
+            "param": "from"
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "server-stream",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/doctor.model-catalog": {
       "post": {
         "operationId": "doctor.model-catalog",
@@ -148833,7 +149293,8 @@
                 "mode": {
                   "enum": [
                     "unary",
-                    "cursor-poll"
+                    "cursor-poll",
+                    "server-stream"
                   ],
                   "type": "string"
                 },
@@ -150543,6 +151004,317 @@
             "running": true,
             "version": "0.5.5.3"
           }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_NOT_READY",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CONVERSATION_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CONVERSATION_NOT_MEMBER",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "local-owner-user-selector",
+          "param": "from"
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "mode": "server-stream",
+      "mutates": false,
+      "name": "daemon.subscribe",
+      "owner": "daemon.catalog",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "epoch": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "phase": {
+                "enum": [
+                  "bootstrap",
+                  "restoring",
+                  "serving",
+                  "reconciled"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "open",
+                  "gap",
+                  "overflow",
+                  "resync",
+                  "expiry"
+                ],
+                "type": "string"
+              },
+              "seq": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "const": "reset",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "epoch",
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "epoch": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "phase": {
+                "enum": [
+                  "bootstrap",
+                  "restoring",
+                  "serving",
+                  "reconciled"
+                ],
+                "type": "string"
+              },
+              "seq": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "const": "catalog",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "epoch",
+              "phase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "conversationId": {
+                "pattern": "^[cg]\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              "epoch": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "phase": {
+                "enum": [
+                  "bootstrap",
+                  "restoring",
+                  "serving",
+                  "reconciled"
+                ],
+                "type": "string"
+              },
+              "seq": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "const": "history",
+                "type": "string"
+              },
+              "version": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "epoch",
+              "phase",
+              "conversationId",
+              "version"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "epoch": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "bootstrap",
+              "restoring",
+              "serving",
+              "reconciled"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "open",
+              "gap",
+              "overflow",
+              "resync",
+              "expiry"
+            ],
+            "type": "string"
+          },
+          "seq": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "reset",
+              "catalog",
+              "history"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "empty": "A successful subscription always starts with reset."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Reconcile after registration",
+          "kind": "success",
+          "name": "open",
+          "params": {},
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "reason": "open",
+            "seq": 1,
+            "type": "reset"
+          }
+        },
+        {
+          "description": "Read the current document",
+          "kind": "success",
+          "name": "history",
+          "params": {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          "result": {
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "seq": 2,
+            "type": "history",
+            "version": "v2"
+          }
+        },
+        {
+          "description": "Check the pinned catalog",
+          "kind": "success",
+          "name": "catalog",
+          "params": {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "reconciled",
+            "seq": 3,
+            "type": "catalog"
+          }
+        },
+        {
+          "description": "Invalid document scope",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid document scope"
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "conversationId": ""
+          }
+        },
+        {
+          "description": "Subscription capacity exhausted",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "stream unavailable"
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
         }
       ]
     },
