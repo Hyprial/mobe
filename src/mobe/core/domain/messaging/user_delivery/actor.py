@@ -322,6 +322,11 @@ class UserDeliveryActor:
             recorded = self._receipts.get((sender, attempt))
             return recorded[1] if recorded else None
 
+    def receipt_for_key(self, key: str, *, sender: str):
+        if self._ledger_owner is None:
+            return None
+        return self._ledger_owner.get(key)
+
     def snapshot(self):
         with self._guard:
             return UserDeliveryActorStatus(

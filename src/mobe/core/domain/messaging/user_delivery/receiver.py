@@ -48,6 +48,9 @@ class ReceiverUserDelivery:
     def owns(self, owner: str) -> bool:
         return self._owns(owner)
 
+    def receipt_for_key(self, key: str, *, sender: str) -> UserDeliveryResult | None:
+        return self.ledger.get(key)
+
     def handle(self, request: UserDeliveryRequest) -> UserDeliveryResult:
         with self._lock:
             return self._handle_owned(request)

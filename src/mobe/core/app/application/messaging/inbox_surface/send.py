@@ -439,6 +439,24 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 if legacy_replay is not None:
                     deliveries.append(legacy_replay)
                     continue
+                legacy_request = user_delivery_request(
+                    target, message_id=legacy_message_id, target_key=target_key,
+                    source=source, text=text, conversation=conversation,
+                )
+                legacy_receipt = getattr(self._user_delivery, "legacy_receipt", None)
+                if callable(legacy_receipt):
+                    previous = legacy_receipt(legacy_request)
+                    if previous is not None:
+                        deliveries.append({
+                            "target": target,
+                            "messageId": legacy_message_id,
+                            "accepted": previous.accepted,
+                            "queued": False,
+                            "duplicate": previous.duplicate,
+                            **({"code": previous.code} if previous.code else {}),
+                            **({"nativeMessageId": previous.native_message_id} if previous.native_message_id else {}),
+                        })
+                        continue
                 message_id = str(uuid5(NAMESPACE_URL, f"mobe:dm:{source}:{agent_key}"))
             elif is_user_target(target):
                 request = user_delivery_request(

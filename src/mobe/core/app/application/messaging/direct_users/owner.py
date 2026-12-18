@@ -77,6 +77,12 @@ def _scope(app, device, purpose, generation, organization):
     ]))
 
 
+def _legacy_scope(app, device, purpose):
+    return digest(canonical([
+        app.user_issuer, app.user_id, app.node_id, device, purpose,
+    ]))
+
+
 def _previous_progress(rows, app, device, purpose, generation, organization):
     for previous in range(generation - 1, 0, -1):
         state = rows.get("owner_progress", _scope(app, device, purpose, previous, organization))
@@ -225,11 +231,16 @@ class OwnerExchange:
             state = rows.get("owner_progress", scope)
             if state is None:
                 previous = _previous_progress(rows, app, remote, "return", generation, route.org)
+                if previous is None:
+                    previous = rows.get(
+                        "owner_progress", _legacy_scope(app, remote, "return")
+                    )
                 if previous is not None:
+                    cursor = previous[0]
                     if previous[1] is not None:
-                        return
-                    rows.put("owner_progress", scope, previous[0], None)
-                    state = (previous[0], None)
+                        cursor = json.loads(previous[1])[0]
+                    rows.put("owner_progress", scope, cursor, None)
+                    state = (cursor, None)
             cursor, pending = state or (0, None)
         records = app._inbox.owner_returns(
             user=canonical_user_uri(route.local["uid"]), local=app.node_id, peer=remote, after=cursor,

@@ -12,7 +12,7 @@ from mobe.core.app.composition.cell_delivery import approval
 from mobe.core.domain.messaging.inbox import MemoryDeliveryTransport
 from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.identity import EncryptionKey
-from mobe.kernel import canonical_agent_uri
+from mobe.kernel import canonical_agent_uri, reply_message_id
 from tests.daemon.transport.inbox.test_direct_peer import Bus
 from tests.daemon.transport.inbox.test_user_return import ASKER, HERE, THERE, UID, answer, question
 from tests.daemon.transport.inbox.test_zenoh_inbox_integration import _actor_owned_sender
@@ -97,14 +97,22 @@ def homes(tmp_path, monkeypatch):
             app._inbox.close()
 
 
-def original(a, b, *, proof=True, origin=HERE):
-    sent = replace(question(), recipient=AGENT)
+def original(a, b, *, proof=True, origin=HERE, label="original"):
+    sent = replace(
+        question(), message_id=label, conversation_id="dialog-" + label,
+        recipient=AGENT,
+    )
     if proof:
         assert b._inbox.submit(sent, defer_direct=True).accepted
     assert a._inbox.receive(replace(sent, origin_node=origin)).accepted
     response = replace(
-        answer(), sender=AGENT, summary="sent",
-        payload=b'{"message":"ready","origin":{"via":"session"},"replyTo":"original"}',
+        answer(), sender=AGENT, message_id=reply_message_id(label),
+        idempotency_key="reply:" + label, conversation_id=sent.conversation_id,
+        summary="sent",
+        payload=(
+            b'{"message":"ready","origin":{"via":"session"},"replyTo":"'
+            + label.encode() + b'"}'
+        ),
     )
     assert a._inbox.submit(replace(response, origin_node=None), defer_direct=True).accepted
     assert a._inbox.receive(response).accepted
@@ -188,6 +196,20 @@ def test_pending_return_does_not_transfer_to_a_new_login_generation(homes):
     a.exchange.sync()
     assert not bus.frames
     assert not b._inbox.has_received(reply.message_id)
+
+
+def test_new_login_generation_can_return_new_reply_after_old_pending_is_fenced(homes):
+    a, b, bus = homes
+    old_reply = original(a, b, label="old-original")
+    bus.offline = True
+    a.exchange.sync()
+    bus.offline = False
+    a.generation = 2
+    new_reply = original(a, b, label="new-original")
+    a.exchange.sync()
+    assert bus.frames
+    assert b._inbox.has_received(new_reply.message_id)
+    assert not b._inbox.has_received(old_reply.message_id)
 
 
 @pytest.mark.parametrize("condition", [

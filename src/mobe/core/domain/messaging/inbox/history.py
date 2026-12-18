@@ -486,5 +486,8 @@ def history_message(row: sqlite3.Row) -> InboxMessage:
         expires_at_ms=(
             None if message_expires_at_ms is None else int(message_expires_at_ms)
         ),
+        reply_device=(
+            None if row["reply_device"] is None else str(row["reply_device"])
+        ),
         **envelope_fields(row),
     )

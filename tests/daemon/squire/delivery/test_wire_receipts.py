@@ -101,3 +101,16 @@ def test_sender_uses_only_a_result_for_the_requested_message():
     ]
     transport = ZenohUserDeliveryTransport(session, keys=KeySpace())
     assert transport.deliver(REQUEST) == original
+
+
+def test_sender_reads_a_legacy_user_delivery_receipt_by_operation_key():
+    session = Mock()
+    result = UserDeliveryResult(REQUEST.message_id, True, native_message_id="platform-old")
+    session.get.return_value = [SimpleNamespace(payload=encode_user_result(result))]
+    keys = KeySpace()
+    transport = ZenohUserDeliveryTransport(session, keys=keys)
+    assert transport.legacy_receipt(REQUEST) == result
+    session.get.assert_called_once_with(
+        keys.user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key),
+        timeout=3.0,
+    )

@@ -41,6 +41,8 @@ class UserDeliveryKeys(Protocol):
     def user_delivery_any(self) -> str: ...
     def user_receipt(self, sender: str, message_id: str) -> str: ...
     def user_receipt_any(self) -> str: ...
+    def user_status(self, owner: str, sender: str, key: str) -> str: ...
+    def user_status_any(self) -> str: ...
 
 
 class ZenohUserDeliveryEndpoint:
@@ -57,6 +59,9 @@ class ZenohUserDeliveryEndpoint:
         self._authority = authority
         self._registrations: list[Registration] = []
         try:
+            self._registrations.append(session.declare_queryable(
+                self._keys.user_status_any(), self._status
+            ))
             self._registrations.append(session.declare_queryable(
                 self._keys.user_receipt_any(), self._receipt
             ))
@@ -92,6 +97,20 @@ class ZenohUserDeliveryEndpoint:
         except ValueError:
             return None
         result = self._authority.receipt(attempt_id, sender=sender)
+        return encode_user_result(result) if result is not None else None
+
+    def _status(self, selector: str) -> bytes | None:
+        key = selector.split("?", 1)[0]
+        try:
+            _, owner_segment, sender_segment, operation_segment = key.rsplit("/", 3)
+            owner = self._keys.decode_identity(owner_segment)
+            sender = self._keys.decode_identity(sender_segment)
+            operation = self._keys.decode_identity(operation_segment)
+            if _user_sender(sender) or self._keys.user_status(owner, sender, operation) != key:
+                return None
+        except ValueError:
+            return None
+        result = self._authority.receipt_for_key(operation, sender=sender)
         return encode_user_result(result) if result is not None else None
 
     def close(self) -> None:
@@ -170,6 +189,14 @@ class ZenohUserDeliveryTransport:
             code=result.code,
         )
         return result
+
+    def legacy_receipt(self, request: UserDeliveryRequest) -> UserDeliveryResult | None:
+        key = self._keys.user_status(request.owner, request.sender, request.idempotency_key)
+        for sample in self._session.get(key, timeout=self._receipt_timeout):
+            result = decode_user_result(sample.payload)
+            if result.message_id == request.message_id:
+                return result
+        return None
 
     def _safe_log(self, level: str, event: str, **fields: object) -> None:
         if self._logger is None:
