@@ -48,6 +48,7 @@ from .network.join.proof import (
     verify_minted_org_join_proof,
     verify_org_join_proof,
 )
+from .network.preview import matches_projection
 from .network.request import (
     ADDRESS_V2_SCHEME,
     AdmissionPrecheckPort,
@@ -144,6 +145,7 @@ __all__ = [
     "existing_seat_issuances",
     "mailbox_space_lock",
     "matches_invitation_issuance",
+    "matches_projection",
     "read_issuance_state",
     "withdraw_seat_grants",
     "notify_org_request_policy_changed_for_app",
