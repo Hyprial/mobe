@@ -157,7 +157,8 @@ describe('edit controller against the Contract Mock', () => {
     await act(async () => { result.current.actions.onCreate?.(); });
 
     await waitFor(() => expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'worker', focusTitle: true }));
-    expect(shell.toast).toHaveBeenCalledWith('已创建 Ops');
+    expect(ports.drafts.creation).toMatchObject({ title: '已创建 worker' });
+    expect(shell.toast).not.toHaveBeenCalled();
     expect(ports.drafts.get('agent:worker')).toBeUndefined();
   });
 });
@@ -276,7 +277,7 @@ describe('manual model edits', () => {
       bound = receipt(request, 6);
       return bound;
     });
-    const { result } = harness({
+    const { result, drafts } = harness({
       mode: { kind: 'create' },
       ports: { create: async () => ({ actor: 'lead', agentId: 'a.lead', uri }), cellGet: async () => got(cell), cellUpdate, start },
       modelPorts: { readMember, configureMember },
@@ -291,6 +292,7 @@ describe('manual model edits', () => {
     });
     expect(configureMember).toHaveBeenCalledTimes(1);
     expect(cell.params['cell.entry']).toBe('harness');
+    expect(drafts.creation?.launch).toBe(enabled ? '启动成功，运行中。' : '未请求启动。');
     if (enabled) {
       expect(start).toHaveBeenCalledExactlyOnceWith('a.lead', { member: 'harness', harness: 'claude', mode: 'headless' });
     } else {
@@ -620,7 +622,7 @@ describe('edit controller edge cases on fake ports', () => {
     expect(ports.create).toHaveBeenCalledWith({ name: 'Ops', cwd: null });
     expect(saveCreatedAvatar).toHaveBeenCalledWith('a.ops');
     expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.ops', focusTitle: true });
-    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: '已创建 Ops，但参数或 cell 结构未通过校验，修改未执行。' });
+    expect(drafts.creation?.problems.join('')).toContain('参数或 cell 结构未通过校验，修改未执行。');
     expect(shell.toast).not.toHaveBeenCalled();
     expect(drafts.get('agent:a.ops')?.draft.responsibility).toBe('Keeps the lights on.');
     expect(drafts.get('agent:a.ops')?.base?.revision).toBe(1);
@@ -642,13 +644,13 @@ describe('edit controller edge cases on fake ports', () => {
     }) } });
     await act(async () => { result.current.actions.onCreate?.(); });
     expect(start).toHaveBeenCalledExactlyOnceWith('a.builder', { member: 'lead', harness: 'claude', mode: 'headless' });
-    expect(shell.toast).toHaveBeenCalledWith('已创建 builder');
+    expect(drafts.creation?.problems).toContain('启动未受理。');
     expect(shell.toast).not.toHaveBeenCalledWith(expect.stringContaining('正在启动'));
   });
 
   it('reports an avatar failure after create through the same edit-page path', async () => {
     const ports: AgentEditPorts = { create: vi.fn(async () => ({ agentId: 'a.ops', actor: 'ops' })) };
-    const { result, shell } = harness({
+    const { result, shell, drafts } = harness({
       mode: { kind: 'create' },
       ports,
       saveCreatedAvatar: async () => '头像没有保存。',
@@ -656,7 +658,7 @@ describe('edit controller edge cases on fake ports', () => {
     act(() => result.current.actions.onName?.('Ops'));
     await act(async () => { result.current.actions.onCreate?.(); });
     expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.ops', focusTitle: true });
-    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: '已创建 Ops，但头像没有保存。' });
+    expect(drafts.creation?.problems).toContain('头像没有保存。');
     expect(shell.toast).not.toHaveBeenCalled();
   });
 
@@ -668,9 +670,9 @@ describe('edit controller edge cases on fake ports', () => {
     act(() => first.result.current.actions.onName?.('Ops'));
     await act(async () => { first.result.current.actions.onCreate?.(); });
     expect(ports.create).toHaveBeenCalledTimes(1);
-    const notice = first.shell.notify.mock.calls[0]![0];
-    expect(notice).toMatchObject({ tone: 'error', text: '创建结果未知', action: { label: '去通讯录查看' } });
-    notice.action.onSelect();
+    expect(first.result.current.model.publish.state).toBe('unknown');
+    expect(first.shell.notify).not.toHaveBeenCalled();
+    first.result.current.actions.onOpenContacts?.();
     expect(onOpenContacts).toHaveBeenCalled();
     expect(first.result.current.model.creating).toBe(false);
     expect(first.result.current.model.basics.displayName).toBe('Ops');
@@ -678,7 +680,7 @@ describe('edit controller edge cases on fake ports', () => {
     const second = harness({ mode: { kind: 'create' }, ports: { create: vi.fn(unknown) } });
     act(() => second.result.current.actions.onName?.('Ops'));
     await act(async () => { second.result.current.actions.onCreate?.(); });
-    expect(second.shell.notify.mock.calls[0]![0].action).toBeUndefined();
+    expect(second.result.current.actions.onOpenContacts).toBeUndefined();
   });
 
   it('retains an unknown create on return from contacts and allows an explicit retry or discard', async () => {

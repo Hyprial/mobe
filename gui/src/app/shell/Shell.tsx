@@ -130,8 +130,12 @@ function AccountAndDomain(props: AppShellProps) {
   const sessionIdentity = accountStatus.status === 'authenticated' ? accountStatus.owner ?? ''
     : accountStatus.status === 'unauthenticated' || account.logoutState?.status === 'logged-out' ? null : undefined;
   useLayoutEffect(() => {
+    const drafts = capabilities.chatDrafts;
+    if (drafts && (sessionIdentity === null || (sessionIdentity && sessionIdentity !== drafts.owner))) {
+      drafts.store.retire(true);
+    }
     if (sessionIdentity !== undefined) dispatch({ type: 'session-identity', identity: sessionIdentity });
-  }, [sessionIdentity, dispatch]);
+  }, [sessionIdentity, dispatch, capabilities.chatDrafts]);
   const orgSource = capabilities.orgSource ?? UNWIRED_SOURCE;
   const body = (
     <ShellBody

@@ -44,6 +44,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Callable, Mapping, Protocol
 from urllib.parse import unquote
@@ -670,9 +671,16 @@ class HostApp:
         write = metadata.mutates
         if write:
             self._require_csrf(request, session, name)
-        _, raw = await request.json_object(MAX_REQUEST_BYTES, name)
+        params, raw = await request.json_object(MAX_REQUEST_BYTES, name)
         assert_current()
         self._authenticate(request)
+        if name == "org.join.confirm":
+            operation = params.get("operationId")
+            if (
+                set(params) != {"operationId"} or not isinstance(operation, str)
+                or session.checked_invites.pop(operation, 0) <= self.store.now
+            ):
+                raise HostFailure(409, "INVITE_INVALID", "Check the invitation again.")
         try:
             result = await self.upstream.relay(
                 config,
@@ -689,6 +697,21 @@ class HostApp:
                 else metadata.timeout_seconds + DECLARED_DEADLINE_MARGIN_SECONDS,
             )
             assert_current(write)
+            if name == "org.join.preview" and result.status == 200:
+                self._authenticate(request)
+                payload = json.loads(result.body)
+                if payload.get("ok") is False:
+                    return relay_reply(result.status, result.headers, result.body)
+                preview = payload["result"]
+                expires = min(preview["expiresAtMs"], session.expires_at)
+                if expires <= self.store.now:
+                    raise HostFailure(409, "INVITE_INVALID", "Check the invitation again.")
+                preview["expiresAtMs"] = expires
+                while len(session.checked_invites) >= 64:
+                    session.checked_invites.pop(next(iter(session.checked_invites)))
+                session.checked_invites[preview["operationId"]] = expires
+                headers = {k: v for k, v in result.headers.items() if k.lower() != "content-length"}
+                return relay_reply(result.status, headers, json.dumps(payload).encode("utf-8"))
             return relay_reply(result.status, result.headers, result.body)
         except HostFailure:
             raise

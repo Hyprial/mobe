@@ -13,19 +13,21 @@ import { AppShell } from '../../../../src/app/AppShell';
 import { createConnectedGuiCapabilities, GuiCapabilitiesProvider, type GuiCapabilities } from '../../../../src/app/capabilities';
 import { createRouteRegistry } from '../../../../src/app/routes';
 import { agentsModule } from '../../../../src/app/routes/agents';
+import { conversationsModule } from '../../../../src/app/routes/conversations';
 import { connectContractMock } from '../../../../src/dev/contract-mock/index';
 import { appReducer, createEmptyState } from '../../../../src/state/appReducer';
 import type { AppAction, AppState } from '../../../../src/state/types';
 
 const registry = createRouteRegistry([agentsModule]);
+const chatRegistry = createRouteRegistry([agentsModule, conversationsModule]);
 let latest: AppState | undefined;
 
-function Harness({ capabilities, path }: { readonly capabilities: GuiCapabilities; readonly path: readonly AppAction[] }) {
+function Harness({ capabilities, path, chat }: { readonly capabilities: GuiCapabilities; readonly path: readonly AppAction[]; chat?: boolean }) {
   const [state, dispatch] = useReducer(appReducer, undefined, () => path.reduce(appReducer, createEmptyState()));
   latest = state;
   return (
     <GuiCapabilitiesProvider value={capabilities}>
-      <AppShell state={state} dispatch={dispatch} registry={registry} />
+      <AppShell state={state} dispatch={dispatch} registry={chat ? chatRegistry : registry} />
     </GuiCapabilitiesProvider>
   );
 }
@@ -42,6 +44,119 @@ function methodNames(invoke: { readonly mock: { readonly calls: readonly (readon
 }
 
 describe('agents route module in the shell', () => {
+  const agentId = 'a.' + 'b'.repeat(26);
+  const uri = 'agent:acme:node-1:' + agentId;
+  async function directory(created = true) {
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const { client } = connection;
+    const receipt = await client.agent.create({ name: 'worker' });
+    const list = await client.agent.list({});
+    const cell = await client.agent.cell.get({ name: 'worker' });
+    vi.spyOn(client.agent.cell, 'get').mockResolvedValue(cell);
+    const agent = { ...receipt.agent, agentId, uri, displayName: '小林' };
+    const local = { ...list.agents[0], ...agent, lastActiveAtMs: null };
+    const other = { ...local, actor: 'other', agentId: 'a.other', uri: 'agent:acme:node-1:other' };
+    const create = vi.spyOn(client.agent, 'create').mockResolvedValue({ ...receipt, agent, created });
+    const read = vi.spyOn(client.agent, 'list').mockResolvedValue({ ...list, agents: [other, local] });
+    const targets = [other, local].map(row => ({
+      targetKind: 'agent' as const, targetUri: row.uri, actor: row.uri, agentId: row.agentId,
+      displayName: row.displayName, status: 'offline', deliverable: true as const,
+    }));
+    vi.spyOn(client, 'targets').mockImplementation(async params => ({ targets: params?.kind === 'user' ? [] : targets }));
+    const find = vi.spyOn(client.conversations, 'find').mockResolvedValue({ conversationId: null });
+    const start = vi.spyOn(client.agent, 'start');
+    const send = vi.spyOn(client.message, 'send');
+    const path = [{ type: 'navigate', page: 'agent-create' }] as const;
+    const capabilities = { ...createConnectedGuiCapabilities(connection), chatSession: { actor: 'user:acme', generation: 'one' } };
+    const view = render(<Harness chat capabilities={capabilities} path={path} />);
+    const form = await screen.findByRole('region', { name: '创建 Agent' });
+    fireEvent.change(within(form).getByLabelText(/^名字/), { target: { value: 'worker' } });
+    return { ...view, path, capabilities, create, read, other, list, start, send, find, targets,
+      submit: () => fireEvent.click(within(form).getByRole('button', { name: '创建' })) };
+  }
+
+  it('returns from optional setup to the unsubmitted Agent draft', async () => {
+    const { create, start, send } = await directory();
+    fireEvent.click(screen.getByRole('button', { name: '配置 AI 引擎' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '添加 AI 引擎' }));
+    fireEvent.click(dialog.getByRole('radio', { name: 'Pi' }));
+    expect(await dialog.findByText('未安装')).toBeVisible();
+    fireEvent.click(dialog.getByRole('button', { name: '返回 Agent' }));
+    expect(screen.getByLabelText(/^名字/)).toHaveValue('worker');
+    expect(create).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('keeps one receipt and opens only the offline same-name recipient by id, created=%s', async created => {
+    const user = userEvent.setup();
+    const world = await directory(created);
+    world.submit();
+    const page = within(await screen.findByRole('region', { name: '编辑 小林' }));
+    const title = page.getByRole('heading', { name: '编辑 小林' });
+    expect(title).toHaveFocus();
+    expect(page.getByRole('status')).toHaveTextContent(created ? '已创建 小林' : '已找到已有 Agent 小林');
+    expect(screen.getAllByText(/已创建 小林|已找到已有 Agent 小林/)).toHaveLength(1);
+    await user.tab();
+    expect(page.getByRole('button', { name: '开始对话' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'chat', targetUri: uri }));
+    expect(world.find).toHaveBeenCalledExactlyOnceWith({ target: uri });
+    expect(await screen.findByRole('textbox', { name: '发消息' })).toHaveValue('');
+    expect(world.create).toHaveBeenCalledTimes(1);
+    expect(world.start).not.toHaveBeenCalled();
+    expect(world.send).not.toHaveBeenCalled();
+    expect(latest?.openedChatTargetIds ?? []).toEqual([]);
+  });
+
+  it('does not follow a replacement after the created agent disappears', async () => {
+    const world = await directory();
+    world.submit();
+    const button = await screen.findByRole('button', { name: '开始对话' });
+    world.read.mockResolvedValue({ ...world.list, agents: [world.other] });
+    fireEvent.click(button);
+    await screen.findByText(/已移除|无法确认/);
+    expect(latest?.route?.page).toBe('agent-edit');
+    expect(world.find).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '开始对话' })).toBeNull();
+  });
+
+  it('stays on the editor if the refreshed target has another id for the same address', async () => {
+    const world = await directory();
+    world.submit();
+    const button = await screen.findByRole('button', { name: '开始对话' });
+    world.targets[1].agentId = 'a.replacement';
+    fireEvent.click(button);
+    await screen.findByText(/暂时无法核对聊天对象/);
+    expect(world.find).not.toHaveBeenCalled();
+    expect(world.send).not.toHaveBeenCalled();
+    expect(latest?.route?.page).toBe('agent-edit');
+  });
+
+  it('does not show a send action without messaging permission and supports dismissal', async () => {
+    const world = await directory();
+    world.rerender(<Harness chat capabilities={{ ...world.capabilities, chatSend: undefined }} path={world.path} />);
+    world.submit();
+    await screen.findByText(/无法开始对话/);
+    expect(screen.queryByRole('button', { name: '开始对话' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '关闭创建结果' }));
+    expect(screen.queryByText(/已创建 小林/)).toBeNull();
+  });
+
+  it('ignores a create receipt after switching clients', async () => {
+    const world = await directory();
+    const receipt = await world.create.getMockImplementation()!({ name: 'worker' });
+    let finish!: () => void;
+    world.create.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(receipt); }));
+    world.submit();
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    world.rerender(<Harness chat capabilities={createConnectedGuiCapabilities(connection)} path={world.path} />);
+    await act(async () => { finish(); });
+    expect(latest?.route?.page).toBe('agent-create');
+    expect(screen.queryByText(/已创建 小林/)).toBeNull();
+    expect(screen.getByLabelText(/^名字/)).toHaveValue('');
+  });
+
   it('opens the object panel and editor through generated reads without fetching legacy link, PAC or Key data', async () => {
     const invoke = vi.spyOn(HttpTransport.prototype, 'invoke');
     await mount([
@@ -115,6 +230,10 @@ describe('agents route module in the shell', () => {
     expect(title).toHaveAttribute('tabindex', '-1');
     await within(page).findByRole('tab', { name: '成员' });
     await user.tab();
+    expect(within(page).getByRole('button', { name: '管理 Agent' })).toHaveFocus();
+    await user.tab();
+    expect(within(page).getByRole('button', { name: '关闭创建结果' })).toHaveFocus();
+    await user.tab();
     const activeTab = within(page).getByRole('tab', { selected: true });
     expect(activeTab).toHaveFocus();
     await user.keyboard('{ArrowRight}');
@@ -153,6 +272,11 @@ describe('agents route module in the shell', () => {
     expect(responsibility.value).toBe('Review builds.');
     expect(screen.queryByText('已创建 worker')).toBeNull();
     expect(create).toHaveBeenCalledTimes(1);
+    fireEvent.change(name, { target: { value: 'renamed' } });
+    await user.click(within(page).getByRole('button', { name: '创建' }));
+    await within(page).findByText('创建失败');
+    expect(create).toHaveBeenLastCalledWith({ name: 'renamed' });
+    expect(responsibility.value).toBe('Review builds.');
   });
 
   it('discards a stale edit read after the backend goes away and a new client remounts the page', async () => {

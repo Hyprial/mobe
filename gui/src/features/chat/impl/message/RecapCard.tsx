@@ -4,7 +4,7 @@
  *   author-only edit form (`conversations.block.edit`), publish/unpublish switch (`feed.blocks.publish`), and a link
  *   to the live block on the feed page. Legacy draft/superseded/re-summarize/continuation controls are removed.
  */
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Button, Chip, Icon } from '../../../../components/primitives';
 import { parseRecapTags, publishedLine, type RecapActions, type RecapBlockModel } from './recap-model';
 
@@ -14,6 +14,7 @@ export function RecapCard({ item, text, actions, children }: {
   readonly actions: RecapActions;
   readonly children: ReactNode;
 }) {
+  const impactId = useId();
   const [editing, setEditing] = useState(false);
   const [bodyDraft, setBodyDraft] = useState(text);
   const [tagsDraft, setTagsDraft] = useState(item.tags.join(', '));
@@ -48,9 +49,13 @@ export function RecapCard({ item, text, actions, children }: {
       </header>
       {editing ? (
         <form className="chat-recap__edit-form" onSubmit={(event) => { void submitEdit(event); }}>
+          {item.published && (
+            <p className="chat-recap__notice" id={impactId}>保存后，动态中的正文和标签会同步更新，已有引用仍指向这条小结。</p>
+          )}
           <textarea
             className="ui-input"
             aria-label="小结正文"
+            aria-describedby={item.published ? impactId : undefined}
             rows={3}
             value={bodyDraft}
             disabled={busy}
@@ -59,6 +64,7 @@ export function RecapCard({ item, text, actions, children }: {
           <input
             className="ui-input"
             aria-label="标签"
+            aria-describedby={item.published ? impactId : undefined}
             placeholder="用逗号分隔标签"
             value={tagsDraft}
             disabled={busy}

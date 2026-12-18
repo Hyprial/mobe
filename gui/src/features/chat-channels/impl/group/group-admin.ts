@@ -585,11 +585,13 @@ export class GroupAdminController {
     return this.loadMembers(groupId);
   }
 
-  async loadMembers(groupId: string): Promise<GroupDetail | null> {
+  async loadMembers(groupId: string, options?: { background?: boolean }): Promise<GroupDetail | null> {
     if (!groupId) return null;
     const read: PendingMemberRead = { publish: new Map() };
     this.memberReads.set(groupId, read);
-    this.setGroupEntry(groupId, { status: 'loading' });
+    if (!options?.background || this.snapshot.groups[groupId]?.status !== 'ready') {
+      this.setGroupEntry(groupId, { status: 'loading' });
+    }
     try {
       const result = await this.port.api.getGroup(groupId);
       if (this.memberReads.get(groupId) !== read) return null;

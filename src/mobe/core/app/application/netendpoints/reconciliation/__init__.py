@@ -12,6 +12,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
     existing_seat_issuances,
     mailbox_space_lock,
     matches_invitation_issuance,
+    matches_projection,
     read_issuance_state,
     withdraw_seat_grants,
 )
@@ -182,8 +183,21 @@ def _apply(app, service: TailnetPort, table, row) -> None:
         if current != seat:
             service.withdraw_invitation(table.tailnet_id, row["inviteId"], row["generation"])
         return
+    def guard():
+        target = service.bind(Scope(local_scope_id=table.tailnet_id))
+        latest = service.status(target, deadline=1.0).tailnets
+        if len(latest) != 1:
+            return False
+        authority = _authority(latest[0])
+        return (
+            authority is not None and authority == _authority(table)
+            and _current_member(latest[0], row) == member
+            and matches_projection(Path(app.mobe_home), admission_facade(app), service, row, authority)
+        )
+
     result = admit_org_member(
         app,
+        **({"confirmed": row["confirmedV1"], "guard": guard} if "confirmedV1" in row else {}),
         tailnet_id=table.tailnet_id,
         space_id=row["spaceId"],
         invite_id=row["inviteId"],
@@ -195,6 +209,7 @@ def _apply(app, service: TailnetPort, table, row) -> None:
     )
     if result in {
         "NO_WRITE_MEMBER_CONFLICT",
+        "INVITE_BINDING_CHANGED",
         "NO_WRITE_INVITE_INVALID",
         "NO_WRITE_ORG_ACTION_NOT_AUTHORIZED",
     } or (result == "MEMBER_CONFLICT" and _removed_seat(app, row)):

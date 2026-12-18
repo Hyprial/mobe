@@ -10,6 +10,7 @@ import type { AgentEditTab } from '../../../../state/routes';
 import type { AgentModelConfigureRequest } from '../api/model-binding';
 import { emptyDraft, type CellDocument, type CellDraft } from './cell-draft';
 import type { ModelEdits } from './model/publication';
+import type { CreationResult } from '../launch/creation';
 
 export type DraftKey = 'create' | `agent:${string}`;
 
@@ -29,6 +30,7 @@ export interface AgentEditDraft {
 }
 
 export interface AgentDraftStore {
+  creation?: CreationResult;
   readonly get: (key: DraftKey) => AgentEditDraft | undefined;
   readonly set: (key: DraftKey, value: AgentEditDraft) => void;
   readonly clear: (key: DraftKey) => void;

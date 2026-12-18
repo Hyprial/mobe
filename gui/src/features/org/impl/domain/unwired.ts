@@ -42,6 +42,8 @@ export const ORG_ACTION_SUBJECTS: Readonly<Record<OrgGatewayMethod, string>> = {
   deleteOrg: '确认删除',
   createInvite: '生成邀请',
   getOrgAddress: '显示组织地址',
+  previewJoin: '核对组织',
+  confirmJoin: '确认加入',
   joinByLink: '加入',
   requestJoin: '申请加入',
   configureAuthorities: '管理授权设备',

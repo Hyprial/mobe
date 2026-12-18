@@ -60,6 +60,8 @@ export {
   type AgentEditShell,
 } from './impl/edit/use-agent-edit-controller';
 export { readTrialEntry } from './impl/launch/online-entry';
+export { confirmedRow, type CreationResult } from './impl/launch/creation';
+export { readDeviceBindings, type DeviceBinding } from './impl/ports/device-bindings';
 export { createAgentPorts, type AgentPortInput, type AgentPorts } from './impl/ports/agent-ports';
 export { AgentPanelView, type AgentPanelViewProps } from './impl/panel/AgentPanelView';
 export type { AgentPanelActions, AgentPanelViewModel } from './impl/panel/agent-panel-view-model';

@@ -5,7 +5,8 @@
  * later configuration step fails. Only an explicitly selected harness can start after creation.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { keepCreatedEntry, prepareLaunch, useDirectoryApproval, type LaunchIdentity } from '../launch/prepare';
+import { keepCreatedEntry, useDirectoryApproval } from '../launch/prepare';
+import { identifyAgent, startCreatedAgent, type CreatedAgent, type CreationResult } from '../launch/creation';
 import { writeNavigationValue } from '../../../../lib/navigation-state';
 import type { MobeLook } from '../../../../components/avatar';
 import type { NotifyInput } from '../../../../components/notifications';
@@ -25,7 +26,6 @@ import {
   RESPONSIBILITY_TOO_LONG_TEXT,
   cellUpdateFailureMessage,
   methodFailureMessage,
-  startFailureMessage,
   toAgentRequestError,
   type AgentRequestError,
   type AgentStartOptions,
@@ -89,10 +89,6 @@ import {
   type EditorTarget,
 } from './agent-edit-view-model';
 
-export interface CreatedAgent extends LaunchIdentity {
-  readonly agentId: string;
-}
-
 export interface AgentEditPorts {
   readonly targets?: ReadTargets;
   readonly cellGet?: (name: string) => Promise<AgentCellGetResult>;
@@ -118,6 +114,7 @@ export interface AgentEditAvatar {
 }
 
 export interface AgentEditControllerInput {
+  readonly editAvailable?: boolean;
   readonly mode: AgentEditMode;
   readonly ports: AgentEditPorts | undefined;
   readonly modelPorts?: HarnessModelPorts;
@@ -133,12 +130,14 @@ export interface AgentEditControllerInput {
 }
 
 export interface AgentEditController {
+  readonly unconfirmed?: string;
   readonly directoryDialog: ReturnType<typeof useDirectoryApproval>['dialog'];
   readonly model: AgentEditViewModel;
   readonly actions: AgentEditActions;
 }
 
 interface EditState {
+  readonly unconfirmed?: string;
   readonly assistantTask?: AgentEditDraft['assistantTask'];
   readonly status: AgentEditSource['status'];
   readonly error: string | null;
@@ -433,7 +432,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   }, [agentId, cellRevision, memberInEditor, patch, readModel, savedHarnessInEditor]);
 
   useEffect(() => {
-    if (drafts && state.status === 'ready') drafts.set(key, retainedDraft(state));
+    if (drafts && state.status === 'ready' && !state.unconfirmed) drafts.set(key, retainedDraft(state));
   }, [drafts, key, state]);
 
   const rejectTooLong = useCallback((): boolean => {
@@ -699,27 +698,31 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     if (retry !== (s.publish.state === 'unknown')) return;
     if (rejectTooLong() || !modelInputsValid(s)) return;
     const seq = loadSeq.current;
-    const live = () => seq === loadSeq.current;
+    const live = () => seq === loadSeq.current && inputRef.current.drafts === current.drafts && inputRef.current.ports === write;
     publishing.current = true;
-    patch({ creating: true });
+    patch({ creating: true, error: null });
     try {
-      let created: CreatedAgent;
+      let receipt: CreatedAgent;
       try {
-        created = await write.create({ name, cwd: s.cwd.trim() || null });
+        receipt = await write.create({ name, cwd: s.cwd.trim() || null });
       } catch (error) {
-        const failure = methodFailureMessage(CREATE_DECLARED_ERROR_TEXT, toAgentRequestError(error));
-        const publish: AgentEditPublish = retry || failure.dispatch === 'unknown' ? { state: 'unknown' } : IDLE;
-        if (publish.state === 'unknown') current.drafts?.set('create', retainedDraft({ ...s, publish }));
         if (!live()) return;
+        const request = toAgentRequestError(error);
+        const failure = methodFailureMessage(CREATE_DECLARED_ERROR_TEXT, request);
+        const unknown = failure.dispatch === 'unknown' || ['DOMAIN_COMMAND_TIMEOUT', 'AGENT_DESTROY_SETTLEMENT_UNKNOWN', 'AGENT_RESPONSE_INVALID'].includes(request.code);
+        const publish: AgentEditPublish = retry || unknown ? { state: 'unknown' } : IDLE;
+        if (publish.state === 'unknown') current.drafts?.set('create', retainedDraft({ ...s, publish }));
         patch((latest) => publish.state === 'unknown'
-          ? { ...s, adapters: latest.adapters, agentDirectory: latest.agentDirectory, publish }
-          : { creating: false });
-        const open = inputRef.current.onOpenContacts;
-        current.shell.notify({
-          tone: 'error',
-          text: failure.dispatch === 'unknown' ? '创建结果未知' : failure.text,
-          ...(failure.dispatch === 'unknown' && open ? { action: { label: '去通讯录查看', onSelect: open } } : {}),
-        });
+          ? { ...s, adapters: latest.adapters, agentDirectory: latest.agentDirectory, publish, error: unknown ? null : failure.text }
+          : { creating: false, error: failure.text });
+        return;
+      }
+      if (!live()) return;
+      const created = await identifyAgent(receipt, write.list);
+      if (!live()) return;
+      const title = (receipt.created === false ? '已找到已有 Agent ' : '已创建 ') + (created?.displayName || receipt.displayName || name);
+      if (!created || current.editAvailable === false || (!created.stable && !draftUnchanged(null, s.draft))) {
+        patch({ creating: false, unconfirmed: title });
         return;
       }
       current.drafts?.clear('create');
@@ -749,8 +752,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
             base = { cellId: base.cellId, revision, members: params.members, params: params.params };
             draft = draftFromCell(base);
           } catch (error) {
-            failures.push(cellUpdateFailureMessage(toAgentRequestError(error)).text);
+            failures.push('成员、连接与职责未确认。' + cellUpdateFailureMessage(toAgentRequestError(error)).text);
           }
+          if (!live()) return;
           stash(s.modelEdits);
         }
       }
@@ -765,36 +769,23 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           track, (request) => clearPendingModel(current.drafts, createdKey, request));
         if (!live()) return;
         track(outcome.cell, outcome.edits, outcome.pending);
-        if (outcome.problem) failures.push(outcome.problem.text);
+        if (outcome.problem) failures.push('模型设置未完成。' + outcome.problem.text);
       }
       if (failures.length === 0) current.drafts?.clear(createdKey);
       const avatarFailure = current.saveCreatedAvatar ? await current.saveCreatedAvatar(created.agentId) : null;
       if (!live()) return;
       if (avatarFailure !== null) failures.push(avatarFailure);
-      let started = false;
-      if (failures.length === 0 && s.startAfterCreate && harnessRefs(s.draft).length > 0 && write.start && base) {
-        try {
-          const launch = await prepareLaunch({ agent: created, name: created.agentId, cell: base,
-            readMember: current.modelPorts?.readMember, readCell: write.cellGet, approve, active: live });
-          if (!live()) return;
-          if ('reason' in launch) failures.push(launch.reason);
-          else {
-            started = (await write.start(created.agentId, launch.options)).accepted;
-            if (!live()) return;
-            if (!started) current.shell.notify({ tone: 'warning', text: '启动未受理。' });
-          }
-        } catch (error) {
-          if (!live()) return;
-          const failure = startFailureMessage(toAgentRequestError(error));
-          current.shell.notify({ tone: failure.dispatch === 'unknown' ? 'warning' : 'error', text: failure.text });
-        }
-      }
+      const launch = s.startAfterCreate && harnessRefs(s.draft).length > 0
+        ? await startCreatedAgent(current, created, base, approve, live, failures) : '未请求启动。';
+      if (!live()) return;
+      if (created.orgMembership?.state === 'pending') failures.push('组织关联结果未知，请在组织详情核对。');
+      if (created.orgMembership?.state === 'unassigned') failures.push('尚未关联组织，可在组织详情关联。');
+      const result: CreationResult = { title, agentId: created.agentId, uri: created.uri, stable: created.stable, launch, problems: failures };
+      if (current.drafts) current.drafts.creation = result;
       setState(initialState({ kind: 'create' }, undefined, true));
       const shell = inputRef.current.shell;
       if (s.assistantTask) writeNavigationValue('dismissedTaskHint', s.assistantTask.owner);
       shell.navigate({ page: 'agent-edit', agentId: created.agentId, focusTitle: true });
-      if (failures.length > 0) shell.notify({ tone: 'warning', text: `已创建 ${name}，但${failures.join('')}` });
-      else shell.toast(started ? `已创建 ${name}，正在启动` : `已创建 ${name}`);
     } finally {
       publishing.current = false;
     }
@@ -964,7 +955,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       } : {}),
       onDiscard: discard,
     } : {}),
-    ...(creating && ports?.create ? state.publish.state === 'unknown' ? {
+    ...(creating && ports?.create ? state.unconfirmed ? { onOpenContacts: input.onOpenContacts } : state.publish.state === 'unknown' ? {
       onRetryCreate: () => { void create(true); },
       onOpenContacts: input.onOpenContacts,
       onDiscard: () => {
@@ -994,5 +985,5 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     onRetry: () => { void load(); },
   };
 
-  return { model: buildAgentEditViewModel(source), actions, directoryDialog };
+  return { model: buildAgentEditViewModel(source), actions, directoryDialog, unconfirmed: state.unconfirmed };
 }

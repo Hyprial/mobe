@@ -23,6 +23,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-chat-tab-draft"></a>已确认的会话只在同一标签页刷新后恢复未发文字和小结标签，关闭、退出、换号或失权后不再恢复 | 2026-12-18 | [草稿恢复设计](../design/chat-tab-draft-reload-2026-12-18.md)（#1246） | 生效中 | GUI 单聊、群聊输入框 | 不恢复附件，不重放发送请求，不跨设备同步 |
 | <a id="d-send-link"></a>发送许可、首发 hold 与窗口指标 | 2026-11-19 | [迁移与操作](../guides/send-link-and-thread-removal.md) | 已退役 | inbox、top、E2E | 已由 #994 清理单机前置与计数，另查 hosted |
 | <a id="d-link-api"></a>agent link、link.* 请求及事件 | 2026-11-22 | [变更记录 L180](../../CHANGELOG.md#L180) | 已退役 | CLI、请求目录、hooks | 不移除网络层 link |
 | <a id="d-thread"></a>thread 作为独立会话层与公开查询入口 | 2026-11-17 | [术语表 L127](../../GLOSSARY.md#L127) | 被 [消息归属与记录统一称 conversation](#d-conversation) 取代 | message thread、threads.* | 保留持久化归属戳和外部协议标识 |
@@ -41,6 +42,7 @@
 | <a id="d-user-agent"></a>本机用户 Agent 收件和兜底推送 | 2026-12-08 合入 | [现行契约](../../contract/daemon-request/README.md) | 被 [本机收件使用已绑定的 `user:u.<sub>`](#d-uid) 取代 | 用户目录、消息收件和 IM 教程 | 旧记录可查，不据此选择收件路由 |
 | <a id="d-display"></a>按显示名构造收件人 | 2026-12-08 合入 | [现行契约](../../contract/identity/user-cell.md) | 被 [本机收件使用已绑定的 `user:u.<sub>`](#d-uid) 取代 | message.send、routine、PAC | 查操作指南和技能，保留历史发送身份 |
 | <a id="d-uid"></a>本机收件使用已绑定的 `user:u.<sub>` | 2026-12-08 合入 | [现行契约](../../contract/identity/user-cell.md) | 生效中 | User Cell、本机 inbox | 队列受理、外部推送和已读取分别核实 |
+| <a id="d-agent-user-delivery"></a>同组织 Agent 主动私信走站内收件，本人原件回信和获准设备的历史同步分别核验 | 2026-12-18 | [设计与验收](../design/agent-user-delivery-2026-12-18.md) · #1254 | 已定方向，待实现 | 补充[本机收件](#d-uid)和 User Cell 设计第 5 节 | 保留原作者、组织席位和设备权限。外部推送回执不能结清站内消息，组织准入不授予私人空间读权。 |
 | <a id="d-pin-dm"></a>由固定机器人决定用户私信路径 | 2026-10-27 | [设计记录](../design/design-agent-bot-dm-2026-10-08.md) | 已退役 | 外部副本投递 | 核对实际回执，不推断固定路径 |
 | <a id="d-adapter-twin"></a>adapter.route-config.* 孪生请求 | 2026-11-23 | [迁移与操作](../guides/migration-adapter-route-config-retired.md) | 已退役 | adapter route | adapter.routes.* 有效，保留拒绝测试 |
 | <a id="d-route"></a>route: 地址和 channel_route 目标 | 2026-11-24 | [迁移与操作](../guides/migration-route-uri-retired.md) | 已退役 | 端点分类、消息发送 | 保留 adapter 命名路由 |
@@ -121,6 +123,7 @@
 | <a id="d-personal"></a>个人专用邮箱和独立担保模型 | 2026-12-14 | [设计记录](../design/personal-tailnet-mailbox-contract-2026-12-13.md) | 被 [默认个人组织采用普通组织模型](#d-ordinary-org) 取代 | 个人 Tailnet、申请邮箱 | 旧方案不实施，保留普通组织申请 |
 | <a id="d-org-device-admission"></a>同一账号的新设备仍须取得组织准入 | 2026-12-17 | 换机决定 #1135（评论 7778707857）、[反馈 26](../design/gui-org-invite-2026-12-17.md) | 生效中 | 组织成员与设备 | 新设备需新邀请或在组织开放时重新申请。登录不自动继承，原邀请不可复用。具体路径以单独的验收记录为准。 |
 | <a id="d-org-invite-preview"></a>通过邀请加入前先由组织权威只读核对目标，确认写入须复核同一绑定 | 2026-12-18（提案） | [交互设计](../design/invite-org-preview.md) · [邀请预览契约](../../contract/org-network/invite-preview.md) · #1132 | 随契约合入，产品待实现 | 共享网页与桌面邀请入口、daemon 与组织权威 | v4 信箱提交和 v3 兑换均有写入。缺只读通路或写前复核时禁止直接加入。保留[设备准入规则](#d-org-device-admission)，不改变 CLI 与公开申请。 |
+| <a id="d-v3-invite-projection"></a>普通 v3 邀请的目标由组织权威下推，先失效再变更，按消费时的绑定完成两处条件写入 | 2026-12-18（提案） | [补充契约](../../contract/sidecar-tailcat/invite-preview-v1.md) · [邀请预览](#d-org-invite-preview) · [本地兑换裁定](../design/tailnet-store-only-redemption-2026-12-12.md) · #1132 | 随契约合入，产品待实现 | 签发设备、Tailcat、组织对账与共享 GUI | 兑换不回调组织层。缺少失效屏障或最终复核时禁用预览和确认。保留 v3 设备准入及 CLI，v4 仍须另核信箱能力。 |
 | <a id="d-org-authorities"></a>根组织共用授权设备列表，模板决定初始策略 | 2026-12-17 | [组织授权契约](../../contract/org-network/README.md#root-authority-policy) · #866 | 分层实施 | OrgFS、组织网络、Tailcat | 保留普通组织模型、单一 v2 加入地址与成员租期上限。任职不转移组织所有权 |
 | <a id="d-ordinary-org"></a>默认个人组织采用普通组织模型 | 2026-12-14 | [设计记录](../design/tailnet-module-unification-2026-12-12.md) | 生效中 | 组织登记、不可变目录 UUID | 方案生效不代表线上切换已验收 |
 | <a id="d-proxy-v2"></a>撤销仅记录 PROXY v2 缺口的旧安排，批准实施 | 2026-10-30 | [设计记录](../design/sidecar-proxy-v2-unix-gap-2026-10-18.md) | 生效中 | Tailcat 校验 | 原报告的暂缓决定失效 |
@@ -136,6 +139,7 @@
 | <a id="d-grant-http-renewal"></a>按调用入口区分授权更新的旧决定 | 2026-12-16 | #1025 | 被[同一授权更新规则](#d-grant-reissue)取代 | service.grant | 仅保留历史锚点 |
 | <a id="d-grant-reissue"></a>CLI 与 GUI 续授权时，省略凭据或备注即保留，提供则替换，显式 null 清除 | 2026-12-16 | [服务授权契约](../../contract/service-grants/README.md#renewal) · #1025 | 生效中 | service.grant | daemon 在写入时读取当前授权。HTTP 仍拒绝自报 confirmedBy，输出不含凭据和备注 |
 | <a id="d-grant-writer"></a>单个 daemon 内串行处理授权创建、续期和显式撤销，进入写入区后重查绑定、有效期和当前记录 | 2026-12-16 | [服务授权并发回归](../../tests/daemon/service_grants/authority/test_grant_order.py) · #1025、#1027 | 生效中 | service.grant、service.revoke | 读取和准入通知不持有写锁。跨设备协调及 KP-224 另计 |
+| <a id="d-admission-progress"></a>群申请进度以群管理端的申请列表为准 | 2026-12-18 | [16B 授权](#d-bound-root-admission) | 随实现合入 | 建群、选择对话对象、群成员面板 | 建群时说明接待条件，申请人逐次选择接待 Agent。管理端展示预批剩余时间并只读刷新，入群、过期和撤销均以服务端确认为准。倒计时不授予或延长权限，界面不重放审批或加人操作。 |
 | <a id="d-root-group-bindings"></a>根群申请使用已认证会话 | 2026-12-17 | [接口绑定](../../contract/daemon-request/README.md#root-group-request-bindings) · [接待授权](#d-bound-root-admission) · #1150 | 随实现合入 | 群成员接口与接待工具 | 申请入口复用对话对象选择页。受管接待会话以原收件和根群编号调用 `harness_admit_member`，由权威端校验。 |
 | <a id="d-group-peer"></a>同组织跨账号根群沿用唯一群日志 | 2026-12-16 | 负责人批准的[投影与写入规则](../../contract/daemon-request/README.md#authenticated-root-group-exchange) | 已批准 | 在线纯文本根群 | 组织权威设备独占写入，仍由创建者私有空间中的根文档推导成员。共享前核对创建者为组织空间属主且创建设备为权威设备，其他账号或设备创建的群保留在原私有空间（[准入回归](../../tests/daemon/conversations/group_sharing/test_remote_members.py)，#1161）。其他设备的只读投影未获确认满 60 秒即失效，每份快照最多 700000 个编码后字节。 |
 | <a id="d-group-seats"></a>同组织跨账号成员须绑定当前席位 | 2026-12-16 | [成员准入](../../contract/daemon-request/README.md#adding-a-member-in-a-shared-organization) | 已批准 | 已认证用户与 Agent | 复核组织、席位和加入代次，Agent 还须匹配属主与具体设备。用户与 Agent 各自入群，不互相授权。 |
