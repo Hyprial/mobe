@@ -42,8 +42,8 @@
  * - `AgentPanel` and `AvatarPage` wire `useNotifyUnavailable()` into their controllers.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ConfirmDialog, Dialog, Select } from '../../components/primitives';
-import { DeviceTools, createProviderAccountsApi, type ProviderAccountsApi } from '../../features/model';
+import { ConfirmDialog, Dialog } from '../../components/primitives';
+import { EngineSetup, createProviderAccountsApi, type ProviderAccountsApi } from '../../features/model';
 import { useNotifyUnavailable } from '../../components/notifications';
 import {
   AgentEditView,
@@ -118,21 +118,18 @@ function useSharedInput(ctx: Ctx, ref: { readonly current: ShellApi }) {
 
 function useAgentSetup(ctx: Ctx, model: AgentEditViewModel) {
   const [open, setOpen] = useState(false);
-  const [method, setMethod] = useState<'api-key' | 'subscription'>('api-key');
   const api = ctx.ports?.agentProviders;
   if (!api?.tools || !ctx.authenticated) return {};
   const engine = model.editor?.kind === 'harness' ? model.editor.harness : model.members.harness[0]?.kind;
-  if (engine !== 'pi' && engine !== 'codex' && engine !== 'claude') return {};
+  const initial = engine === 'pi' || engine === 'codex' || engine === 'claude' ? engine : undefined;
+  if (!initial && model.mode !== 'create') return {};
+  const onOpenDevice = () => setOpen(true);
   return {
-    action: { onOpenDevice: () => setOpen(true) },
-    dialog: open && <Dialog open title={`接入 AI · ${engine}`} onClose={() => setOpen(false)}
+    action: { onOpenDevice },
+    shortcut: model.mode === 'create' ? onOpenDevice : undefined,
+    dialog: open && <Dialog open title="添加 AI 引擎" onClose={() => setOpen(false)}
       actions={[{ label: '返回 Agent', onClick: () => setOpen(false) }]}>
-      <div className="device-tools">
-        <Select aria-label="授权方式" value={method} options={[
-          { value: 'api-key', label: 'API Key' }, { value: 'subscription', label: '账号登录' },
-        ]} onValueChange={value => setMethod(value === 'subscription' ? value : 'api-key')} />
-        <DeviceTools key={engine} api={api} engine={engine} method={method} />
-      </div>
+      <EngineSetup api={api} initialEngine={initial} fixed={!!initial && model.editor?.kind === 'harness'} />
     </Dialog>,
   };
 }
@@ -364,7 +361,7 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
   });
   return (
     <>
-      <AgentEditView model={model} actions={{ ...actions, ...setup.action, onDiscard }} unconfirmed={unconfirmed} />
+      <AgentEditView model={model} onSetup={setup.shortcut} actions={{ ...actions, ...setup.action, onDiscard }} unconfirmed={unconfirmed} />
       {setup.dialog}
       {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
     </>

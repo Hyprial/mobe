@@ -2,7 +2,7 @@
  * The built-in assistant has no address in the session catalogue. Keep the draft local to the
  * connected account and do not route it to an ordinary Agent that happens to have the same name.
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { useGuiCapabilities } from '../../../../app/capabilities';
 import { usePageAvailable } from '../../../../app/page-availability';
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
@@ -22,9 +22,10 @@ const STARTERS = [
   ['安排周末待办', '周末要还书、买菜和洗衣服。图书馆中午关门，帮我排个顺序。'],
 ] as const;
 
-type Navigation = { readonly navigate?: (route: GuiRoute) => void };
+type Navigation = { readonly setup?: ReactNode; readonly navigate?: (route: GuiRoute) => void };
 
-function AssistantEntry({ navigate }: Navigation) {
+function AssistantEntry({ navigate, setup }: Navigation) {
+  const [configuring, setConfiguring] = useState(false);
   const groupAvailable = usePageAvailable('group-new');
   const [picking, setPicking] = useState(false);
   const [open, setOpen] = useState(false);
@@ -44,9 +45,13 @@ function AssistantEntry({ navigate }: Navigation) {
     <span className="mobe-card__name">mobe</span></>;
   return <>
     <Button variant="ghost" className="mobe-card" data-mobe-card="true" aria-label="和 mobe 对话"
-      onClick={() => { setPicking(false); setOpen(true); }}>{identity}</Button>
-    <Dialog open={open} title="和 mobe 对话" onClose={() => setOpen(false)} className="assistant-dialog">
-      {open && picking && navigate ? <QuestionPicker draft={draft} recap={recapDraft}
+      onClick={() => { setPicking(false); setConfiguring(false); setOpen(true); }}>{identity}</Button>
+    <Dialog open={open} title={configuring ? '添加 AI 引擎' : '和 mobe 对话'} onClose={() => setOpen(false)} className="assistant-dialog">
+      {open && configuring && setup ? <div className="device-tools">
+        <p>消息未发送，草稿已保留。配置后请返回问题并选择接收人。</p>
+        {setup}
+        <Button onClick={() => { setPicking(false); setConfiguring(false); }}>返回问题</Button>
+      </div> : open && picking && navigate ? <QuestionPicker onSetup={setup ? () => setConfiguring(true) : undefined} draft={draft} recap={recapDraft}
         onBack={() => setPicking(false)} onOpen={openPage} /> : <>
         <div className="assistant-intro">
           {identity}
@@ -72,9 +77,9 @@ function AssistantEntry({ navigate }: Navigation) {
   </>;
 }
 
-export function MobeCard({ connected, navigate }: Navigation & { readonly connected?: boolean }) {
+export function MobeCard({ connected, navigate, setup }: Navigation & { readonly connected?: boolean }) {
   const session = useGuiCapabilities().chatSession;
-  if (connected ?? Boolean(session?.actor)) return <AssistantEntry key={JSON.stringify([session?.actor, session?.generation])} navigate={navigate} />;
+  if (connected ?? Boolean(session?.actor)) return <AssistantEntry key={JSON.stringify([session?.actor, session?.generation])} navigate={navigate} setup={setup} />;
   return (
     <div className="mobe-card" data-mobe-card="true">
       <Avatar subject={{ kind: 'agent', name: 'mobe', look: defaultMobeLook('mobe') }} size={56} decorative />

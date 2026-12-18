@@ -301,7 +301,7 @@ describe('home question', () => {
     hasLastSessionId: null, lastActiveAtMs: null,
   };
 
-  function openQuestion(list: () => Promise<readonly AgentDirectoryRow[]>, generation = 'one') {
+  function openQuestion(list: () => Promise<readonly AgentDirectoryRow[]>, generation = 'one', setup?: React.ReactNode) {
     const navigate = vi.fn();
     const send = vi.fn(async () => { throw new Error('unexpected send'); });
     const capabilities: GuiCapabilities = {
@@ -310,7 +310,7 @@ describe('home question', () => {
     };
     const probe = renderHook(() => useSharedConnectedChat(capabilities));
     const view = (value: GuiCapabilities) => <GuiCapabilitiesProvider value={value}>
-      <MobeCard navigate={navigate} />
+      <MobeCard navigate={navigate} setup={setup} />
     </GuiCapabilitiesProvider>;
     const { rerender } = renderWithNotifications(view(capabilities));
     fireEvent.click(screen.getByRole('button', { name: '和 mobe 对话' }));
@@ -319,6 +319,18 @@ describe('home question', () => {
     type();
     return { navigate, send, chat: probe.result.current!, pick, view, rerender, capabilities };
   }
+
+  it('returns to the question draft after setup without selecting a recipient or sending', async () => {
+    const { navigate, send, pick } = openQuestion(async () => [], 'one', <p>配置中</p>);
+    pick();
+    fireEvent.click(await screen.findByRole('button', { name: '配置 AI 引擎' }));
+    expect(screen.getByText('配置中')).toBeVisible();
+    expect(screen.getByText(/消息未发送/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '返回问题' }));
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('还书和买菜');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
 
   it('opens the existing group form without copying the question, picking a recipient or sending', async () => {
     const list = vi.fn(async () => [personal]);

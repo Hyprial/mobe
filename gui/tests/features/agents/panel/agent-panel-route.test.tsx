@@ -75,6 +75,19 @@ describe('agents route module in the shell', () => {
       submit: () => fireEvent.click(within(form).getByRole('button', { name: '创建' })) };
   }
 
+  it('returns from optional setup to the unsubmitted Agent draft', async () => {
+    const { create, start, send } = await directory();
+    fireEvent.click(screen.getByRole('button', { name: '配置 AI 引擎' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '添加 AI 引擎' }));
+    fireEvent.click(dialog.getByRole('radio', { name: 'Pi' }));
+    expect(await dialog.findByText('未安装')).toBeVisible();
+    fireEvent.click(dialog.getByRole('button', { name: '返回 Agent' }));
+    expect(screen.getByLabelText(/^名字/)).toHaveValue('worker');
+    expect(create).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])('keeps one receipt and opens only the offline same-name recipient by id, created=%s', async created => {
     const user = userEvent.setup();
     const world = await directory(created);

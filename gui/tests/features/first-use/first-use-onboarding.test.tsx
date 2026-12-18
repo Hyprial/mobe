@@ -27,11 +27,13 @@ interface MountOptions {
   readonly hasProviders?: boolean;
   readonly providerApi?: ProviderAccountsApi;
   readonly route?: SettingsRoute;
+  readonly agentPorts?: unknown;
 }
 
 function mountSettings({
   accountActions,
   authenticated,
+  agentPorts,
   hasDeviceRead = true,
   hasProviders = true,
   providerApi,
@@ -69,7 +71,7 @@ function mountSettings({
       toast: vi.fn(),
     },
     capabilities: { account: accountActions },
-    ports: { device, providers, platforms: {}, profile: {}, avatar: {} },
+    ports: { device, providers, agentPorts, platforms: {}, profile: {}, avatar: {} },
     canCall: () => false,
     authenticated,
     route,
@@ -120,7 +122,7 @@ function setupTools(service: 'running' | 'stopped' = 'running', automatic = true
     }),
   };
   const { navigate } = mountSettings({
-    authenticated: true, providerApi,
+    authenticated: true, providerApi, agentPorts: { edit: { list: async () => [] }, model: {} },
     accountActions: {
       getAccountState: async () => snapshotOf({ status: 'authenticated', owner: 'alice' }, { status: 'ready' }),
     },
@@ -129,6 +131,110 @@ function setupTools(service: 'running' | 'stopped' = 'running', automatic = true
 }
 
 describe('device dependencies and first-use provider authorization', () => {
+  it('enters AI and tools independently from current device and preserves the return path', async () => {
+    const { user, inspect, missing, list, navigate } = setupTools('running', false);
+    const group = await screen.findByRole('region', { name: '当前设备' });
+    expect(inspect).not.toHaveBeenCalled();
+    await user.click(within(group).getByRole('button', { name: /接入 AI/ }));
+    expect(await screen.findByText('还没有接入 AI 引擎')).toBeVisible();
+    expect(inspect).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '添加' }));
+    expect(await screen.findByRole('heading', { name: '添加 AI 引擎' })).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: 'Pi' }));
+    await user.click(screen.getByRole('radio', { name: '账号登录' }));
+    await user.click(await screen.findByRole('radio', { name: 'Anthropic' }));
+    expect(await screen.findByRole('button', { name: '使用 Anthropic 账号登录' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '返回接入 AI' }));
+    await user.click(screen.getByRole('button', { name: '返回用户设置' }));
+    missing.add('pi');
+    list.mockClear();
+    await user.click(screen.getByRole('button', { name: /第三方依赖.*按需检测/ }));
+    expect(await screen.findByText('未安装')).toBeVisible();
+    expect(screen.getByRole('heading', { name: '模型网关' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '返回用户设置' }));
+    expect(screen.getByRole('button', { name: /第三方依赖.*4 项已安装/ })).toBeVisible();
+    expect(list).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('shows only confirmed member bindings and distinguishes partial reads from an empty list', async () => {
+    const inspect = vi.fn();
+    const accountActions: AccountActions = {
+      getAccountState: async () => snapshotOf({ status: 'authenticated', owner: 'alice' }, { status: 'ready' }),
+    };
+    const list = vi.fn(async () => [{ agentId: 'local', displayName: 'Code' }]);
+    const readMember = vi.fn(async ({ member }) => ({
+      agentId: 'local', member, cell: { intentMatches: member !== 'stale', revision: 7 },
+      binding: { configuration: { harness: member === 'stale' ? 'claude' : 'pi', model: 'example' } },
+    }));
+    mountSettings({ authenticated: true, accountActions, providerApi: { list: vi.fn(), tools: { inspect } },
+      agentPorts: { edit: { list, cellGet: async () => ({ cell: { revision: 7, members: [
+        { role: 'harness', ref: 'worker' }, { role: 'harness', ref: 'stale' }, { role: 'adapter', ref: 'other' },
+      ] } }) }, model: { readMember } },
+    });
+    const group = await screen.findByRole('region', { name: '当前设备' });
+    await userEvent.click(within(group).getByRole('button', { name: /接入 AI/ }));
+    expect(await screen.findByText(/部分绑定尚未确认/)).toBeVisible();
+    expect(screen.queryByText('Claude Code')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /Pi/ }));
+    expect(screen.getByText(/Code.*worker/)).toBeVisible();
+    expect(screen.getByText('example')).toBeVisible();
+    expect(readMember).toHaveBeenCalledTimes(2);
+    expect(inspect).not.toHaveBeenCalled();
+  });
+
+  it('keeps Pi and Anthropic selected when both programs are missing and one recheck fails', async () => {
+    const { user, missing, list, beginLogin } = setupTools('running', false);
+    missing.add('magpie');
+    missing.add('pi');
+    await user.click(await screen.findByRole('radio', { name: 'Pi' }));
+    await user.click(screen.getByRole('radio', { name: '账号登录' }));
+    await user.click(screen.getByRole('button', { name: '接入 AI' }));
+    const select = await screen.findByRole('combobox', { name: '模型服务商' });
+    window.HTMLElement.prototype.scrollIntoView ??= () => {};
+    fireEvent.keyDown(select, { key: 'Enter' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: /Anthropic/ }), { key: 'Enter' });
+    expect(list).not.toHaveBeenCalled();
+    expect(screen.getAllByText('未安装')).toHaveLength(2);
+    await user.click(screen.getAllByRole('button', { name: '查看安装指引' })[1]);
+    missing.delete('magpie');
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    await waitFor(() => expect(screen.getAllByText('未安装')).toHaveLength(1));
+    expect(screen.getByText(/将 pi 加入/)).toBeVisible();
+    missing.clear();
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    expect(await screen.findByRole('button', { name: '使用 Anthropic 账号登录' })).toBeEnabled();
+    expect(screen.queryByText(/将 pi 加入/)).toBeNull();
+    expect(beginLogin).not.toHaveBeenCalled();
+  });
+
+  it('retains the provider chosen from a live catalog if Magpie is missing on recheck', async () => {
+    const { user, missing, beginLogin } = setupTools('running', false);
+    missing.add('pi');
+    const group = await screen.findByRole('region', { name: '当前设备' });
+    await user.click(within(group).getByRole('button', { name: /接入 AI/ }));
+    await user.click(await screen.findByRole('button', { name: '添加' }));
+    await user.click(screen.getByRole('radio', { name: 'Pi' }));
+    await user.click(screen.getByRole('radio', { name: '账号登录' }));
+    await user.click(await screen.findByRole('radio', { name: 'Anthropic' }));
+    missing.add('magpie');
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    await waitFor(() => expect(screen.getAllByText('未安装')).toHaveLength(2));
+    expect(screen.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
+    missing.clear();
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    expect(await screen.findByRole('button', { name: '使用 Anthropic 账号登录' })).toBeEnabled();
+    expect(beginLogin).not.toHaveBeenCalled();
+  });
+
+  it('opens installed versions without registering services or reading credentials', async () => {
+    const { user, list } = setupTools();
+    await user.click(await screen.findByRole('button', { name: '第三方依赖' }));
+    await user.click(await screen.findByRole('button', { name: '查看 Magpie 版本' }));
+    expect(screen.getByText(/当前版本 · 1.3.0/)).toBeVisible();
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('defers probes and writes, rechecks missing tools, reads back enabled keys and stays on settings', async () => {
     const { user, inspect, missing, importKey, list, navigate } = setupTools();
     missing.add('pi');
@@ -150,7 +256,8 @@ describe('device dependencies and first-use provider authorization', () => {
     await user.click(screen.getByRole('button', { name: '保存 API Key' }));
     expect(field).toHaveValue('');
     expect(importKey).toHaveBeenCalledWith({ provider: 'openai', secret: 'sample-value', createOnly: true });
-    expect(await screen.findByText(/已接入.*OpenAI/)).toBeVisible();
+    expect(await screen.findByText(/OpenAI.*密钥已启用/)).toBeVisible();
+    expect(screen.queryByText(/已接入/)).toBeNull();
     expect(navigate).not.toHaveBeenCalled();
   });
 

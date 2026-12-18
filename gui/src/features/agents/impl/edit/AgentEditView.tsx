@@ -38,6 +38,7 @@ export interface AgentEditViewProps {
   readonly model: AgentEditViewModel;
   readonly actions: AgentEditActions;
   readonly focusTitle?: boolean;
+  readonly onSetup?: () => void;
 }
 
 function TabBody({ model, actions }: AgentEditViewProps) {
@@ -163,10 +164,15 @@ function CreationNotice({ entry, model }: Required<Pick<AgentEditViewProps, 'ent
   );
 }
 
-export function AgentEditView({ model, actions, focusTitle = false, entry, unconfirmed }: AgentEditViewProps) {
+export function AgentEditView({ model, actions, onSetup, focusTitle = false, entry, unconfirmed }: AgentEditViewProps) {
   return (
     <ShellPage title={model.title} className="agent-edit" focusTitle={focusTitle}>
       {entry && model.status !== 'loading' && <CreationNotice model={model} entry={entry} />}
+      {onSetup && model.status === 'ready' && model.publish.state !== 'unknown' &&
+        <div className="device-tools__actions">
+          <Button onClick={onSetup} disabled={model.creating}>配置 AI 引擎</Button>
+          <span>也可以先创建，稍后配置。</span>
+        </div>}
       <Body model={model} actions={actions} unconfirmed={unconfirmed} />
     </ShellPage>
   );
