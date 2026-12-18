@@ -182,6 +182,23 @@ EXAMPLES = (
         empty_not_applicable="toggling publish state returns the block's publish state or refuses",
     ),
     MethodExampleSet(
+        method="feed.blocks.recover",
+        cases=(
+            success(
+                "all-items", "the owner's combined publication view", {"limit": 20},
+                _page("items", [{**DIRECT_ITEM, "remoteOnly": False}, {**RELEASE_ITEM, "remoteOnly": False}],
+                      total=2, state="complete", ticket="complete-read"),
+            ),
+            empty(
+                "no-items", "no published items after all sources responded", {"org": EMPTY_ORG},
+                _page("items", [], total=0, state="complete", ticket="empty-read"),
+                "an authorized empty result is distinct from a pending read",
+            ),
+            invalid_case("invalid-limit", "page size must be positive", {"limit": 0}, "invalid page size"),
+            refused("not-joined", "the organization has not been joined", {"org": UNJOINED_ORG}, *_ORG_NOT_JOINED),
+        ),
+    ),
+    MethodExampleSet(
         method="feed.blocks.list",
         cases=(
             success(

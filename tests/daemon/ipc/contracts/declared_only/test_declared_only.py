@@ -55,6 +55,7 @@ RETIRED_FEED = {
 FEED_BLOCKS_LIVE = {
     "feed.blocks.publish",
     "feed.blocks.list",
+    "feed.blocks.recover",
     "feed.blocks.get",
     "feed.blocks.like.set",
     "feed.blocks.save.set",

@@ -105,6 +105,11 @@ class FeedChannel:
         _require(registry.signing_key(device, keys[0]) == keys[1])
         return _Access(generation, device, keys, registry)
 
+    def stamp(self):
+        access = self._access()
+        members = [access.binding(m.ref) for m in access.registry.members() if m.ref != access.device]
+        return delivery_digest([access.generation, access.device, members])
+
     def peers(self):
         access = self._access()
         return tuple(member.ref for member in access.registry.members() if member.ref != access.device)
