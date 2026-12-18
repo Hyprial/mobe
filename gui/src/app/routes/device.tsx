@@ -71,12 +71,15 @@ import {
   type DeviceSectionLink,
 } from '../../features/settings';
 import type { GuiRoute, DeviceSection } from '../../state/routes';
+import { createAgentPorts, type AgentPorts } from '../../features/agents';
+import { DeviceSettings } from '../first-use/DeviceSettings';
 import { FirstUseSetupCard } from '../first-use';
 import { usePageAvailable } from '../page-availability';
 import { useTheme } from '../theme';
 import { defineRouteModule, type RouteContext } from './types';
 
 interface DevicePorts {
+  readonly agentPorts?: AgentPorts;
   readonly services: DeviceApisInput;
   readonly device: DeviceApis;
   readonly daemonProxy: DaemonProxyApi | undefined;
@@ -240,6 +243,12 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       onOpenProviderKeys={(providerSetup) => ctx.shell.navigate({ page: 'device', section: 'provider-keys', providerSetup })}
     />
   ) : undefined;
+  if (!sub && account.status === 'authenticated' && canOpenProviderKeys && ctx.ports?.providers?.tools) {
+    return <DeviceSettings key={owner} api={ctx.ports.providers} agents={ctx.ports.agentPorts}>
+      <UserSettingsView model={model} actions={actions} />
+      {onboarding}
+    </DeviceSettings>;
+  }
   return (
     <ShellPage
       title={model.title}
@@ -280,6 +289,7 @@ export const deviceModule = defineRouteModule<DevicePorts>({
   id: 'device',
   createPorts: (input) => ({
     services: input,
+    agentPorts: createAgentPorts(input),
     device: createDeviceApis(input),
     daemonProxy: createDaemonProxyApi(input),
     providers: createProviderAccountsApi(input),

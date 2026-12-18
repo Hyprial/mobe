@@ -32,5 +32,7 @@ export {
   type ProviderKeysActions,
 } from './impl/use-provider-keys-controller';
 export { ProviderKeysView, type ProviderKeysViewProps } from './impl/views/ProviderKeysView';
+export { engines } from './impl/views/SetupChoices';
+export { EngineSetup } from './impl/views/EngineSetup';
 export { DeviceTools } from './impl/views/DeviceTools';
 export { ProviderIcon } from './impl/views/provider-screen/ProviderDirectoryRow';
