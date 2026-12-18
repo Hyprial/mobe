@@ -217,6 +217,7 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "feed.blocks.publish",
         "feed.blocks.get",
         "feed.blocks.list",
+        "feed.blocks.recover",
         "feed.blocks.like.set",
         "feed.blocks.save.set",
         "feed.blocks.read",

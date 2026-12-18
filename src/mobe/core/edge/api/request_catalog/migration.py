@@ -104,6 +104,7 @@ MIGRATED_METHODS = frozenset(
         'conversations.find',
         'feed.blocks.publish',
         'feed.blocks.list',
+        'feed.blocks.recover',
         'feed.blocks.get',
         'feed.blocks.like.set',
         'feed.blocks.save.set',

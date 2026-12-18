@@ -1,4 +1,4 @@
-"""The conversation-backed feed (动态): live handlers for all ten ``feed.blocks.*`` methods (#746).
+"""The conversation-backed feed (动态): live handlers for the ``feed.blocks.*`` methods (#746).
 
 Decision notes (feed/recap #746 §4 & §5, 2026-12-13):
 
@@ -6,7 +6,7 @@ Decision notes (feed/recap #746 §4 & §5, 2026-12-13):
   item is a published ``kind: "recap"`` block in a conversation the caller can
   read, addressed everywhere by ``(conversationId, blockId)``.  Publishing
   never widens read permissions.
-- All ten ``feed.blocks.*`` methods share the conversation caller rule and HTTP
+- The original ten ``feed.blocks.*`` methods share the conversation caller rule and HTTP
   identity binding (``local-owner-user-selector`` on ``from``, ``_IDENTITY``
   aliases forbidden over HTTP, ``audience=("local-operator", "bound-agent")``)
   so ``app._history_caller`` authorizes both HTTP and IPC callers uniformly.
@@ -131,6 +131,7 @@ def _live_spec(
     errors: tuple[MethodError, ...] = (),
     *,
     mutates: bool = False,
+    audience: tuple[str, ...] = AUDIENCE_ALL,
 ) -> MethodSpec:
     return MethodSpec(
         name=name,
@@ -141,7 +142,7 @@ def _live_spec(
         mode="unary",
         mutates=mutates,
         retry="never" if mutates else "safe",
-        audience=AUDIENCE_ALL,
+        audience=audience,
         http_exposed=True,
         http_binding=_HTTP,
         confirmation="none",
@@ -198,6 +199,24 @@ LIST_SPEC = _live_spec(
     _LIST_PARAMS,
     page("items", FEED_ITEM, total=COUNT),
     (NOT_FOUND, NOT_MEMBER, ORG_NOT_JOINED),
+)
+RECOVER_SPEC = _live_spec(
+    "feed.blocks.recover",
+    _identity_params(
+        "org", "tag", "conversationId", "blockId", "cursor", "ticket", "limit",
+        org=ORG, tag=TAG, conversationId=CONVERSATION_ID, blockId=STRING, cursor=CURSOR,
+        ticket=STRING, limit=LIMIT,
+    ),
+    page(
+        "items",
+        obj("likeCount", "liked", "saved", "replyCount", "unread",
+            **FEED_ITEM["properties"], remoteOnly={"type": "boolean"}),
+        total=nullable(COUNT),
+        ticket=STRING,
+        state={"enum": ["syncing", "complete", "partial", "unpaired"]},
+    ),
+    (NOT_FOUND, NOT_MEMBER, ORG_NOT_JOINED, NOT_AUTHORIZED),
+    audience=("local-operator",),
 )
 GET_SPEC = _live_spec(
     "feed.blocks.get",
@@ -272,7 +291,7 @@ def _feed_handler(method: str):
 
 
 _QUERY_SPECS = (
-    LIST_SPEC, GET_SPEC, LIKE_SET_SPEC, SAVE_SET_SPEC, READ_SPEC,
+    LIST_SPEC, RECOVER_SPEC, GET_SPEC, LIKE_SET_SPEC, SAVE_SET_SPEC, READ_SPEC,
     RELATED_LIST_SPEC, STATUS_SPEC, REPLIES_LIST_SPEC, REF_RESOLVE_SPEC,
 )
 SPECS = (PUBLISH_SPEC, *_QUERY_SPECS)

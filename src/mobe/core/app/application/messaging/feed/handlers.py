@@ -59,8 +59,12 @@ def feed_dispatch(
 ) -> JsonObject:
     from mobe.core.domain.messaging.interface import RecordUnavailable
 
-    attr = _METHOD_MAP[method]
     try:
+        if method == "feed.blocks.recover":
+            from .recovery import recover
+
+            return recover(app, dict(params), trusted_message_origin)
+        attr = _METHOD_MAP[method]
         return getattr(feed_service_for(app), attr)(
             dict(params), trusted_origin=trusted_message_origin, method=method,
         )

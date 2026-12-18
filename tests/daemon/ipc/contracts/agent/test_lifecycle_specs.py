@@ -958,6 +958,7 @@ def test_http_exposure_is_explicit() -> None:
         "feed.blocks.publish",
         "feed.blocks.get",
         "feed.blocks.list",
+        "feed.blocks.recover",
         "feed.blocks.like.set",
         "feed.blocks.save.set",
         "feed.blocks.read",

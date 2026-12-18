@@ -138,6 +138,7 @@ DECLARED_NOT_A_TARGET = {
     "conversations.unread.list": "lists the caller's unread conversations; " + _CALLER_WHY,
     "feed.blocks.publish": "toggles publish state on a recap block; " + _CALLER_WHY,
     "feed.blocks.list": "lists readable published recap blocks; " + _CALLER_WHY,
+    "feed.blocks.recover": "checks the bound owner and rejects delegated caller selectors",
     "feed.blocks.get": "reads one published recap block; " + _CALLER_WHY,
     "feed.blocks.like.set": "toggles the caller's like reaction on a block; " + _CALLER_WHY,
     "feed.blocks.save.set": "toggles the caller's personal save mark on a block; " + _CALLER_WHY,

@@ -50088,6 +50088,899 @@
         "x-mobe-retry": "never"
       }
     },
+    "/daemon/request/feed.blocks.recover": {
+      "post": {
+        "operationId": "feed.blocks.recover",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "all-items": {
+                  "description": "the owner's combined publication view",
+                  "summary": "all-items",
+                  "value": {
+                    "limit": 20
+                  }
+                },
+                "no-items": {
+                  "description": "no published items after all sources responded",
+                  "summary": "no-items",
+                  "value": {
+                    "org": "group-mobe-context"
+                  }
+                },
+                "not-joined": {
+                  "description": "the organization has not been joined",
+                  "summary": "not-joined",
+                  "value": {
+                    "org": "group-other"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "limit": 20
+                  },
+                  {
+                    "org": "group-mobe-context"
+                  },
+                  {
+                    "org": "group-other"
+                  }
+                ],
+                "properties": {
+                  "blockId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "conversationId": {
+                    "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+                    "pattern": "^[cg]\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  },
+                  "cursor": {
+                    "description": "The nextCursor of the previous page.",
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "org": {
+                    "description": "The organisation name; omitted, every readable conversation.",
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "tag": {
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "pattern": "^[^#\\s]+$",
+                    "type": "string"
+                  },
+                  "ticket": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "items": [
+                        {
+                          "author": {
+                            "displayName": "worker",
+                            "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                            "kind": "agent"
+                          },
+                          "blockId": "recap-direct-design-01",
+                          "canReply": true,
+                          "canUnpublish": true,
+                          "conversationId": "c.conversationoneaaaaaaaaaaa",
+                          "conversationKind": "direct",
+                          "conversationTitle": null,
+                          "createdAtMs": 1790000950000,
+                          "editedAtMs": null,
+                          "likeCount": 0,
+                          "liked": false,
+                          "message": "worker drafted the settings page layout and split it into three sections.",
+                          "org": null,
+                          "publishedAtMs": 1790000960000,
+                          "publishedBy": {
+                            "displayName": "alice",
+                            "id": "user:alice",
+                            "kind": "user"
+                          },
+                          "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                          "remoteOnly": false,
+                          "replyCount": 0,
+                          "saved": true,
+                          "tags": [
+                            "design"
+                          ],
+                          "unread": true
+                        },
+                        {
+                          "author": {
+                            "displayName": "worker",
+                            "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                            "kind": "agent"
+                          },
+                          "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                          "canReply": true,
+                          "canUnpublish": true,
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "conversationKind": "group",
+                          "conversationTitle": "release",
+                          "createdAtMs": 1790000360000,
+                          "editedAtMs": 1790000362000,
+                          "likeCount": 2,
+                          "liked": true,
+                          "message": "worker cut the release branch and is tagging it at alice's request.",
+                          "org": "group-mobe-dev",
+                          "publishedAtMs": 1790000365000,
+                          "publishedBy": {
+                            "displayName": "alice",
+                            "id": "user:alice",
+                            "kind": "user"
+                          },
+                          "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                          "remoteOnly": false,
+                          "replyCount": 1,
+                          "saved": false,
+                          "tags": [
+                            "release",
+                            "tagging"
+                          ],
+                          "unread": false
+                        }
+                      ],
+                      "nextCursor": null,
+                      "state": "complete",
+                      "ticket": "complete-read",
+                      "total": 2
+                    },
+                    {
+                      "items": [],
+                      "nextCursor": null,
+                      "state": "complete",
+                      "ticket": "empty-read",
+                      "total": 0
+                    }
+                  ],
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "author": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "displayName": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "id": {
+                                "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                                "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                                "type": "string"
+                              },
+                              "kind": {
+                                "enum": [
+                                  "user",
+                                  "agent"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "kind",
+                              "displayName"
+                            ],
+                            "type": "object"
+                          },
+                          "blockId": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "canReply": {
+                            "type": "boolean"
+                          },
+                          "canUnpublish": {
+                            "type": "boolean"
+                          },
+                          "conversationId": {
+                            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+                            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+                            "type": "string"
+                          },
+                          "conversationKind": {
+                            "enum": [
+                              "group",
+                              "direct"
+                            ]
+                          },
+                          "conversationTitle": {
+                            "oneOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "createdAtMs": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "editedAtMs": {
+                            "oneOf": [
+                              {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "likeCount": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "liked": {
+                            "type": "boolean"
+                          },
+                          "message": {
+                            "maxLength": 4000,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "org": {
+                            "oneOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "publishedAtMs": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "publishedBy": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "displayName": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "id": {
+                                "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                                "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                                "type": "string"
+                              },
+                              "kind": {
+                                "enum": [
+                                  "user",
+                                  "agent"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "kind",
+                              "displayName"
+                            ],
+                            "type": "object"
+                          },
+                          "ref": {
+                            "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
+                            "type": "string"
+                          },
+                          "remoteOnly": {
+                            "type": "boolean"
+                          },
+                          "replyCount": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "saved": {
+                            "type": "boolean"
+                          },
+                          "tags": {
+                            "items": {
+                              "maxLength": 32,
+                              "minLength": 1,
+                              "pattern": "^[^#\\s]+$",
+                              "type": "string"
+                            },
+                            "maxItems": 8,
+                            "type": "array"
+                          },
+                          "unread": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "author",
+                          "blockId",
+                          "canReply",
+                          "canUnpublish",
+                          "conversationId",
+                          "conversationKind",
+                          "conversationTitle",
+                          "createdAtMs",
+                          "editedAtMs",
+                          "message",
+                          "org",
+                          "publishedAtMs",
+                          "publishedBy",
+                          "ref",
+                          "remoteOnly",
+                          "tags"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "nextCursor": {
+                      "description": "Pass as cursor for the next page; null on the last page.",
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "syncing",
+                        "complete",
+                        "partial",
+                        "unpaired"
+                      ]
+                    },
+                    "ticket": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "total": {
+                      "oneOf": [
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor",
+                    "state",
+                    "ticket",
+                    "total"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "feed.blocks.recover result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CONVERSATION_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "conversationId": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "conversationId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CONVERSATION_NOT_MEMBER"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "conversationId": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "conversationId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_SPACE_NOT_JOINED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "org": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "org"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.feed: feed.blocks.recover",
+        "tags": [
+          "daemon.feed"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-examples": [
+          {
+            "description": "the owner's combined publication view",
+            "kind": "success",
+            "name": "all-items",
+            "params": {
+              "limit": 20
+            },
+            "result": {
+              "items": [
+                {
+                  "author": {
+                    "displayName": "worker",
+                    "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "kind": "agent"
+                  },
+                  "blockId": "recap-direct-design-01",
+                  "canReply": true,
+                  "canUnpublish": true,
+                  "conversationId": "c.conversationoneaaaaaaaaaaa",
+                  "conversationKind": "direct",
+                  "conversationTitle": null,
+                  "createdAtMs": 1790000950000,
+                  "editedAtMs": null,
+                  "likeCount": 0,
+                  "liked": false,
+                  "message": "worker drafted the settings page layout and split it into three sections.",
+                  "org": null,
+                  "publishedAtMs": 1790000960000,
+                  "publishedBy": {
+                    "displayName": "alice",
+                    "id": "user:alice",
+                    "kind": "user"
+                  },
+                  "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                  "remoteOnly": false,
+                  "replyCount": 0,
+                  "saved": true,
+                  "tags": [
+                    "design"
+                  ],
+                  "unread": true
+                },
+                {
+                  "author": {
+                    "displayName": "worker",
+                    "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "kind": "agent"
+                  },
+                  "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "canReply": true,
+                  "canUnpublish": true,
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "conversationKind": "group",
+                  "conversationTitle": "release",
+                  "createdAtMs": 1790000360000,
+                  "editedAtMs": 1790000362000,
+                  "likeCount": 2,
+                  "liked": true,
+                  "message": "worker cut the release branch and is tagging it at alice's request.",
+                  "org": "group-mobe-dev",
+                  "publishedAtMs": 1790000365000,
+                  "publishedBy": {
+                    "displayName": "alice",
+                    "id": "user:alice",
+                    "kind": "user"
+                  },
+                  "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "remoteOnly": false,
+                  "replyCount": 1,
+                  "saved": false,
+                  "tags": [
+                    "release",
+                    "tagging"
+                  ],
+                  "unread": false
+                }
+              ],
+              "nextCursor": null,
+              "state": "complete",
+              "ticket": "complete-read",
+              "total": 2
+            }
+          },
+          {
+            "description": "no published items after all sources responded",
+            "kind": "empty",
+            "name": "no-items",
+            "params": {
+              "org": "group-mobe-context"
+            },
+            "reason": "an authorized empty result is distinct from a pending read",
+            "result": {
+              "items": [],
+              "nextCursor": null,
+              "state": "complete",
+              "ticket": "empty-read",
+              "total": 0
+            }
+          },
+          {
+            "description": "page size must be positive",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "invalid page size"
+            },
+            "kind": "invalid-params",
+            "name": "invalid-limit",
+            "params": {
+              "limit": 0
+            }
+          },
+          {
+            "description": "the organization has not been joined",
+            "error": {
+              "code": "ORG_SPACE_NOT_JOINED",
+              "data": {
+                "org": "group-other"
+              },
+              "message": "this device has not joined the organisation's space"
+            },
+            "kind": "domain-error",
+            "name": "not-joined",
+            "params": {
+              "org": "group-other"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "local-owner-user-selector",
+            "param": "from"
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/feed.blocks.ref.resolve": {
       "post": {
         "operationId": "feed.blocks.ref.resolve",
@@ -152756,6 +153649,626 @@
           "name": "empty-list",
           "params": {
             "items": []
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "CONVERSATION_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "conversationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "conversationId"
+            ],
+            "type": "object"
+          },
+          "description": "no readable conversation has this id"
+        },
+        {
+          "code": "CONVERSATION_NOT_MEMBER",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "conversationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "conversationId"
+            ],
+            "type": "object"
+          },
+          "description": "the caller is not a current member of this conversation"
+        },
+        {
+          "code": "ORG_SPACE_NOT_JOINED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "org": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "org"
+            ],
+            "type": "object"
+          },
+          "description": "this device has not joined the organisation's space"
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "the caller is not authorized for this block operation"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "local-owner-user-selector",
+          "param": "from"
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "feed"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "feed.blocks.recover",
+      "owner": "daemon.feed",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "blockId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "org": {
+            "description": "The organisation name; omitted, every readable conversation.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "tag": {
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[^#\\s]+$",
+            "type": "string"
+          },
+          "ticket": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "author": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "displayName": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "id": {
+                      "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                      "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "agent"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "displayName"
+                  ],
+                  "type": "object"
+                },
+                "blockId": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "canReply": {
+                  "type": "boolean"
+                },
+                "canUnpublish": {
+                  "type": "boolean"
+                },
+                "conversationId": {
+                  "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+                  "pattern": "^[cg]\\.[a-z2-7]{26}$",
+                  "type": "string"
+                },
+                "conversationKind": {
+                  "enum": [
+                    "group",
+                    "direct"
+                  ]
+                },
+                "conversationTitle": {
+                  "oneOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAtMs": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "editedAtMs": {
+                  "oneOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "likeCount": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "liked": {
+                  "type": "boolean"
+                },
+                "message": {
+                  "maxLength": 4000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "org": {
+                  "oneOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "publishedAtMs": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "publishedBy": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "displayName": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "id": {
+                      "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                      "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "agent"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "displayName"
+                  ],
+                  "type": "object"
+                },
+                "ref": {
+                  "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
+                  "type": "string"
+                },
+                "remoteOnly": {
+                  "type": "boolean"
+                },
+                "replyCount": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "saved": {
+                  "type": "boolean"
+                },
+                "tags": {
+                  "items": {
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "pattern": "^[^#\\s]+$",
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "unread": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "author",
+                "blockId",
+                "canReply",
+                "canUnpublish",
+                "conversationId",
+                "conversationKind",
+                "conversationTitle",
+                "createdAtMs",
+                "editedAtMs",
+                "message",
+                "org",
+                "publishedAtMs",
+                "publishedBy",
+                "ref",
+                "remoteOnly",
+                "tags"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass as cursor for the next page; null on the last page.",
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "syncing",
+              "complete",
+              "partial",
+              "unpaired"
+            ]
+          },
+          "ticket": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "total": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "state",
+          "ticket",
+          "total"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-examples": [
+        {
+          "description": "the owner's combined publication view",
+          "kind": "success",
+          "name": "all-items",
+          "params": {
+            "limit": 20
+          },
+          "result": {
+            "items": [
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "recap-direct-design-01",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "c.conversationoneaaaaaaaaaaa",
+                "conversationKind": "direct",
+                "conversationTitle": null,
+                "createdAtMs": 1790000950000,
+                "editedAtMs": null,
+                "likeCount": 0,
+                "liked": false,
+                "message": "worker drafted the settings page layout and split it into three sections.",
+                "org": null,
+                "publishedAtMs": 1790000960000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                "remoteOnly": false,
+                "replyCount": 0,
+                "saved": true,
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              },
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "conversationKind": "group",
+                "conversationTitle": "release",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "likeCount": 2,
+                "liked": true,
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "org": "group-mobe-dev",
+                "publishedAtMs": 1790000365000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "remoteOnly": false,
+                "replyCount": 1,
+                "saved": false,
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "unread": false
+              }
+            ],
+            "nextCursor": null,
+            "state": "complete",
+            "ticket": "complete-read",
+            "total": 2
+          }
+        },
+        {
+          "description": "no published items after all sources responded",
+          "kind": "empty",
+          "name": "no-items",
+          "params": {
+            "org": "group-mobe-context"
+          },
+          "reason": "an authorized empty result is distinct from a pending read",
+          "result": {
+            "items": [],
+            "nextCursor": null,
+            "state": "complete",
+            "ticket": "empty-read",
+            "total": 0
+          }
+        },
+        {
+          "description": "page size must be positive",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid page size"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-limit",
+          "params": {
+            "limit": 0
+          }
+        },
+        {
+          "description": "the organization has not been joined",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "data": {
+              "org": "group-other"
+            },
+            "message": "this device has not joined the organisation's space"
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "org": "group-other"
           }
         }
       ]
