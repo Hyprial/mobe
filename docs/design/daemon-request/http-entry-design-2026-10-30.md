@@ -1,8 +1,8 @@
 # H-01 设计：真实 HTTP 请求入口与 daemon 权威可用目录（R1/R2 修订）
 
-> 2026-12-18：[GUI 变更订阅](../../reference/decisions.md#d-gui-sse)单独扩展 §4 的 unary 限制，只允许声明的只读流，不改变其他方法的响应格式。
-
 > **状态**　[访客拒绝码](../../reference/decisions.md#d-org-context-error)已退役。下文对应的 HTTP 映射仅作历史记录。
+
+> 2026-12-18：[GUI 变更订阅](../../reference/decisions.md#d-gui-sse)单独扩展 §4 的 unary 限制，只允许声明的只读流，不改变其他方法的响应格式。
 
 状态：**R2 收尾稿；设计已通过，H-01 实现中（不改已审技术契约）**。
 日期：2026-10-30。
