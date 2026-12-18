@@ -394,12 +394,20 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       const destroyed = await ipcCall(daemon.socketPath, 'agent.destroy', { operationId: preview.operationId });
       assert.equal(destroyed?.destroyed, true);
 
+      const input = chatPage(page).getByRole('textbox', { name: '发消息', exact: true });
+      const unsent = '群聊未发送草稿\n刷新后继续编辑';
+      const beforeReload = net.posts.length;
+      await input.fill(unsent);
       await page.reload({ waitUntil: 'networkidle' });
       await page.locator(CONNECTED_READY).waitFor();
       await openChatPage(page);
       await chatPage(page).waitFor();
       await groupRow(page, groupId).click();
       await historyLoaded(page);
+      assert.equal(await input.inputValue(), unsent);
+      assert.equal(net.posts.slice(beforeReload).some(entry =>
+        entry.method === 'conversations.post' || entry.method === 'message.send'), false);
+      await input.fill('');
 
       assert.equal(
         (await messageRow(page, firstAnswer.messageId).locator('.chat-message__author').innerText()).trim(),
