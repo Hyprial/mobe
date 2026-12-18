@@ -203,11 +203,12 @@ function useChatProjection({
   const groupSendPort = useMemo<GroupSendPort | undefined>(() => (
     capabilities.groupPost ? {
       post: capabilities.groupPost,
+      draftStore: capabilities.chatDrafts?.store,
       reportUnavailable,
       identity,
       resolveMemberName: (groupId, memberId) => groupChat.current?.resolveMemberName(groupId, memberId) ?? memberId,
     } : undefined
-  ), [capabilities.groupPost, reportUnavailable, identity]);
+  ), [capabilities.groupPost, capabilities.chatDrafts, reportUnavailable, identity]);
   const groupSend = groupSender(capabilities, groupSendPort);
   const groupSendState = useSyncExternalStore(
     groupSend?.subscribe ?? noSubscription,
@@ -319,6 +320,9 @@ function useChatProjection({
   }, [controller, state.status, state.sessions, selection, ref, activeTargetId, activeGroupId, activeEntry, navigate]);
 
   const groupSelected = selection.kind === 'group' && activeGroupId === selection.groupId ? selection.groupId : null;
+  useEffect(() => {
+    if (groupSelected && !state.groupsUnknown) groupSend?.restore(groupSelected);
+  }, [groupSelected, groupSend, state.groups, state.groupsUnknown]);
   const directSelected = !groupSelected && activeTargetId && !activeGroupId
     && ((selection.kind === 'session' && selection.peer === activeTargetId && selection.legacyId === activeEntry?.conversationId)
       || (selection.kind === 'target' && selection.targetId === activeTargetId
@@ -486,7 +490,7 @@ function useChatProjection({
       : missingReason,
     notice: !controller
       ? '当前连接不能读取对话。'
-      : state.recoveryPending ? null : (directEntry?.notice ?? ([state.notice, state.directoryNotice].filter(Boolean).join(' ') || null)),
+      : state.recoveryPending ? null : (directEntry?.notice ?? ([state.notice, state.directoryNotice, capabilities.chatDrafts?.store.notice].filter(Boolean).join(' ') || null)),
     recovery: state.recoveryPending
       ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
       : null,

@@ -25,6 +25,22 @@ export class DirectDrafts {
     return [...(this.pending.get(peer) ?? [])];
   }
 
+  clearSubmitted(peer: string, id: string, submitted: ComposerDrafts) {
+    const key = JSON.stringify([peer, id]);
+    const saved = this.saved.get(key);
+    if (saved && saved.text === submitted.drafts[peer] && saved.recap === submitted.recapDrafts[peer]) {
+      this.saved.delete(key);
+    }
+  }
+
+  forget(peer?: string, id?: string) {
+    if (peer && id) this.saved.delete(JSON.stringify([peer, id]));
+    else {
+      this.pending.clear();
+      this.saved.clear();
+    }
+  }
+
   listed(peer: string, id: string) {
     this.pending.get(peer)?.delete(id);
   }
