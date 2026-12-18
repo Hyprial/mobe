@@ -73,6 +73,7 @@ class _FakeSubscription:
         self._items = list(items)
         self._on_exit = on_exit
         self._wait_for_cancel = wait_for_cancel
+        self.waiting_for_cancel = threading.Event()
         self.cancel_observed = False
         self.exited = False
 
@@ -83,6 +84,7 @@ class _FakeSubscription:
                 raise item
             return item
         if self._wait_for_cancel is not None:
+            self.waiting_for_cancel.set()
             while not self._wait_for_cancel.is_set():
                 if cancelled():
                     self.cancel_observed = True
@@ -508,6 +510,7 @@ def test_revocation_and_socket_cancel_stop_stream_immediately(tmp_path: Path) ->
             assert open_frame is not None and open_frame["type"] == "stream-open"
             first_chunk = client_sock.recv(4096)
             assert b"event: reset\n" in first_chunk
+            assert observed_sub[-1].waiting_for_cancel.wait(timeout=2.0)
             if action == "close":
                 client_sock.close()
             else:
