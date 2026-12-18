@@ -105,7 +105,7 @@ export function useViewedOrgDetail(
       if (message) setFailure({ scope, message });
     };
     void gateway.loadOrgDetail(orgId).then(
-      result => finish(result.kind === 'failed' ? result.message : result.kind === 'unavailable' ? '组织详情暂时不可用。' : undefined),
+      result => finish(result.kind === 'failed' ? result.message : result.kind === 'unavailable' ? '未读到组织详情，请重新读取。' : undefined),
       () => finish('未能读取组织详情。请稍后重试。'),
     );
   };
