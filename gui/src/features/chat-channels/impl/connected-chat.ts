@@ -220,12 +220,14 @@ export class ConnectedChatController {
   getSnapshot = (): ConnectedChatSnapshot => this.snapshot;
 
   getStoredDraft = (targetId: string): ComposerDrafts & { conversationId?: string; ambiguous?: boolean } => {
+    const defaultConversationId = this.conversations.get(targetId);
     const ids = [...new Set([
-      this.conversations.get(targetId),
+      defaultConversationId,
       this.snapshot.entries[targetId]?.conversationId,
       ...this.tabDrafts.savedIds(targetId),
       ...this.tabDrafts.ids(targetId),
-    ].filter((id): id is string => Boolean(id)))];
+    ].filter((id): id is string => Boolean(id)))].filter(id =>
+      id === defaultConversationId || this.hasListedSession(targetId, id));
     const records = ids.flatMap(conversationId => {
       const inMemory = this.tabDrafts.read(targetId, conversationId);
       const stored = inMemory ?? this.port.draftStore?.read(['direct', targetId, conversationId]);
@@ -235,7 +237,7 @@ export class ConnectedChatController {
     const record = records[0];
     return record
       ? { conversationId: record.conversationId, drafts: { [targetId]: record.stored.text }, recapDrafts: { [targetId]: record.stored.recap } }
-      : { drafts: {}, recapDrafts: {} };
+      : { conversationId: defaultConversationId, drafts: {}, recapDrafts: {} };
   };
 
   subscribe = (listener: () => void): (() => void) => {
@@ -584,9 +586,12 @@ export class ConnectedChatController {
   }
 
   select(targetId: string, mode?: 'new', draftId?: string): void {
-    if (!this.knownTarget(targetId)) return;
+    if (this.port.targets && !this.knownTarget(targetId)) return;
     this.update({ activeTargetId: targetId });
-    const conversationId = mode === 'new' ? null : this.conversations.get(targetId) ?? null;
+    const explicitConversationId = draftId && (
+      draftId === this.conversations.get(targetId) || this.hasListedSession(targetId, draftId)
+    ) ? draftId : null;
+    const conversationId = mode === 'new' ? null : explicitConversationId ?? this.conversations.get(targetId) ?? null;
     if (conversationId) {
       void this.loadHistory(targetId, conversationId);
       return;

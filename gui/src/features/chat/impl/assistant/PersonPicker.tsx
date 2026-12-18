@@ -71,8 +71,12 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
       setResult({ error: '目标会话存在多个未完成草稿，请先打开目标会话后重试。' });
       return;
     }
-    const old = stored.drafts[uri] ?? selected.drafts[uri] ?? '';
-    const priorRecap = stored.recapDrafts[uri] ?? selected.recapDrafts[uri];
+    const selectedConversationId = selected.entries[uri]?.conversationId ?? null;
+    const storedConversationId = stored.conversationId ?? null;
+    const sameConversation = selectedConversationId === storedConversationId
+      && (stored.conversationId !== undefined || selectedConversationId === null);
+    const old = stored.drafts[uri] ?? (sameConversation ? selected.drafts[uri] : '') ?? '';
+    const priorRecap = stored.recapDrafts[uri] ?? (sameConversation ? selected.recapDrafts[uri] : undefined);
     const occupied = Boolean(old || priorRecap?.enabled || priorRecap?.tags);
     if (occupied && body && (check.appendTo !== old || check.priorRecap !== priorRecap)) {
       setResult({ conflict: choice, old, priorRecap });
