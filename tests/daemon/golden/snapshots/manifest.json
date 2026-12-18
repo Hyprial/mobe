@@ -814,6 +814,14 @@
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
   },
+  "org.join.confirm": {
+   "covered": false,
+   "reason": "Needs a live one-use preview and conditional redemption on a second device outside phase A. See scripts/verify/invite_preview/runner.py."
+  },
+  "org.join.preview": {
+   "covered": false,
+   "reason": "Needs a signed invitation projection from a second device outside phase A. See tests/daemon/org_membership/invites/test_preview.py."
+  },
   "org.leave": {
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."

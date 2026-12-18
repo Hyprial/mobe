@@ -880,6 +880,8 @@ def test_http_exposure_is_explicit() -> None:
         "org.fetch",
         "org.invite",
         "org.join",
+        "org.join.confirm",
+        "org.join.preview",
         "org.leave",
         "org.list",
         "org.network",

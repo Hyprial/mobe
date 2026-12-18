@@ -201,7 +201,7 @@
       "setsCookies": [],
       "emits": [
         "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
-        "SESSION_REQUIRED", "GENERATION_REJECTED", "METHOD_NOT_FOUND", "METHOD_NOT_CALLABLE", "CATALOG_MISMATCH",
+        "SESSION_REQUIRED", "GENERATION_REJECTED", "METHOD_NOT_FOUND", "METHOD_NOT_CALLABLE", "CATALOG_MISMATCH", "INVITE_INVALID",
         "CSRF_REJECTED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE",
         "GUI_SESSION_CHANGED"
       ]
@@ -264,7 +264,7 @@
     "session.logout": ["method", "content-type", "size", "json", "object", "authenticate", "csrf"],
     "daemon.readyz": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check"],
     "daemon.catalog": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check"],
-    "daemon.method": ["method", "authenticate", "not in catalog", "not callable", "digest pin", "csrf when mutates", "content-type", "size", "json", "object", "authority re-check", "authenticate", "relay", "authority re-check"],
+    "daemon.method": ["method", "authenticate", "not in catalog", "not callable", "digest pin", "csrf when mutates", "content-type", "size", "json", "object", "authority re-check", "authenticate", "consume checked invitation on org.join.confirm", "relay", "authority re-check", "bind successful org.join.preview"],
     "session.attach": ["flag", "method", "content-type", "size", "json", "object", "empty object", "control valid", "session of that control"],
     "daemon.openapi": ["flag and driver", "method", "authenticate", "upstream read", "projection", "authority re-check"]
   },
@@ -345,6 +345,7 @@
     { "code": "UPSTREAM_AUTH_REJECTED", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream refused the host's credential" },
     { "code": "PRINCIPAL_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream identity differs from the launcher's principal" },
     { "code": "UPSTREAM_CONTRACT_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream readiness or catalog payload is not the served contract" },
+    { "code": "INVITE_INVALID", "status": [409], "dispatch": ["not-dispatched"], "when": "the invitation preview expired or confirmation lacks a live unused operation in this session" },
     { "code": "CATALOG_MISMATCH", "status": [409, 502], "dispatch": ["not-dispatched"], "when": "409: the browser digest differs from the pin; 502: upstream digests disagree" },
     { "code": "UPSTREAM_UNAVAILABLE", "status": [502, 503], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream could not be reached or read; unknown for a write that may have been sent" },
     { "code": "UPSTREAM_INVALID_RESPONSE", "status": [502], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream returned a body that is not a valid envelope" },
