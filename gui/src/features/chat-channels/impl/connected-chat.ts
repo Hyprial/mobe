@@ -220,11 +220,14 @@ export class ConnectedChatController {
   getSnapshot = (): ConnectedChatSnapshot => this.snapshot;
 
   getStoredDraft = (targetId: string): ComposerDrafts => {
-    const ids = new Set<string>(this.tabDrafts.ids(targetId));
-    const current = this.snapshot.entries[targetId]?.conversationId;
-    if (current) ids.add(current);
-    for (const conversationId of ids) {
+    const conversationId = this.conversations.get(targetId)
+      ?? this.snapshot.entries[targetId]?.conversationId;
+    if (conversationId) {
       const stored = this.port.draftStore?.read(['direct', targetId, conversationId]);
+      if (stored) return { drafts: { [targetId]: stored.text }, recapDrafts: { [targetId]: stored.recap } };
+    }
+    for (const draftId of this.tabDrafts.ids(targetId)) {
+      const stored = this.port.draftStore?.read(['direct', targetId, draftId]);
       if (stored) return { drafts: { [targetId]: stored.text }, recapDrafts: { [targetId]: stored.recap } };
     }
     return { drafts: {}, recapDrafts: {} };
