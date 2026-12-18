@@ -77,6 +77,7 @@ class _Reader:
 
         if self.connection is None:
             self._open(deadline)
+        assert self.connection is not None
         while (end := self.pending.find(b"\n")) < 0:
             if len(self.pending) >= 4096:
                 raise ValueError
@@ -94,7 +95,7 @@ class _Reader:
             return b": ping\n\n", None
         if not self.seq and packet.keys() == {"error"} and isinstance(packet["error"], dict):
             code = packet["error"].get("code")
-            if any(item["code"] == code for item in self.admission.route.errors):
+            if isinstance(code, str) and any(item["code"] == code for item in self.admission.route.errors):
                 status = {"CONVERSATION_NOT_MEMBER": 403, "CONVERSATION_NOT_FOUND": 404}.get(code)
                 raise HttpFailure(code, "subscription refused", status=status, dispatch="dispatched")
             raise ValueError
@@ -160,6 +161,13 @@ class StreamResponse(Response):
                     self.server._still(self.grant.binding)
                 async with asyncio.timeout(5):
                     if not started:
+                        if notice is None:
+                            raise ValueError
+                        epoch = notice["epoch"]
+                        if not (epoch.isascii() and epoch.isprintable() and "," not in epoch and epoch.strip() == epoch):
+                            raise ValueError
+                        self.headers["X-Mobe-Backend-Epoch"] = epoch
+                        self.headers["X-Mobe-Backend-Phase"] = notice["phase"]
                         started = True
                         await send({"type": "http.response.start", "status": 200, "headers": self.raw_headers})
                     self.server._still(self.grant.binding)

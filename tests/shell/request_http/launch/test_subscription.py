@@ -59,7 +59,7 @@ def test_no_unary_fallback_or_self_asserted_identity(server):
     assert status_of(server.asgi_app(), "POST", PATH, server.token, {}, headers={**headers, "x-mobe-catalog-digest": "old"})[0] == 409
 
 
-@pytest.mark.parametrize("bad", ["id", "extra", "seq", "heartbeat", "scope", "oversize", "denied"])
+@pytest.mark.parametrize("bad", ["id", "extra", "seq", "heartbeat", "scope", "oversize", "denied", "invalid-header"])
 def test_reject_before_start_without_exposing_daemon_details(server, monkeypatch, bad):
     from mobe.gui.request.request_http import streams
 
@@ -79,6 +79,8 @@ def test_reject_before_start_without_exposing_daemon_details(server, monkeypatch
                     opening["seq"] = 2
                 elif bad == "extra":
                     opening["body"] = "private detail"
+                elif bad == "invalid-header":
+                    opening["epoch"] = "invalid\r\nprivate detail"
                 elif bad == "scope":
                     opening["conversationId"] = "g." + "a" * 26
                 else:
@@ -119,7 +121,10 @@ def test_stream_first_frame_heartbeat_and_disconnect(server, monkeypatch):
 
     asyncio.run(drive())
     assert messages[0]["status"] == 200
-    assert dict(messages[0]["headers"])[b"content-type"].startswith(b"text/event-stream")
+    headers = dict(messages[0]["headers"])
+    assert headers[b"content-type"].startswith(b"text/event-stream")
+    assert headers[b"x-mobe-backend-epoch"] == b"daemon-epoch-1"
+    assert headers[b"x-mobe-backend-phase"] == b"serving"
     assert messages[1]["body"].startswith(b"event: reset\ndata: ") and messages[1]["more_body"]
     assert messages[2]["body"] == b": ping\n\n"
     assert peer.sent[0]["params"] == {"from": ACTOR} and peer.sent[0]["serverStream"] is True
