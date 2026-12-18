@@ -1,0 +1,140 @@
+import type { RecapDraft } from './composer-draft';
+
+type Address = readonly ['group', string] | readonly ['direct', string, string];
+type Vault = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type Draft = { text: string; recap?: RecapDraft };
+
+const KEY = 'mobe.chat.drafts.v1';
+const LIMIT = 256 * 1024;
+const WARNING = '当前输入仍可发送，但刷新后可能无法恢复草稿。';
+
+function validAddress(value: unknown): value is Address {
+  return Array.isArray(value) && value.every(item => typeof item === 'string' && item.length > 0 && item.length <= 2048)
+    && ((value[0] === 'group' && value.length === 2) || (value[0] === 'direct' && value.length === 3));
+}
+
+function draft(text: unknown, recap?: RecapDraft): Draft | undefined {
+  if (typeof text !== 'string' || text.length > 64 * 1024) return undefined;
+  if (recap !== undefined && (!recap || typeof recap.enabled !== 'boolean'
+    || typeof recap.tags !== 'string' || recap.tags.length > 4096)) return undefined;
+  if (recap && (recap.enabled || recap.tags)) return { text, recap: { enabled: recap.enabled, tags: recap.tags } };
+  return text ? { text } : undefined;
+}
+
+export class TabDrafts {
+  private records = new Map<string, Draft>();
+  private allowed = new Set<string>();
+  private pending = new Map<string, symbol>();
+  private active = true;
+  notice?: string;
+
+  constructor(private storage: Vault, private scope: string, resume: boolean) {
+    try {
+      const raw = storage.getItem(KEY);
+      if (raw === null) return;
+      const parsed = resume && scope && raw.length <= LIMIT ? JSON.parse(raw) : null;
+      if (parsed?.scope !== scope || !Array.isArray(parsed.items)) {
+        this.erase();
+        return;
+      }
+      for (const item of parsed.items) {
+        if (!Array.isArray(item) || !validAddress(item[0])) continue;
+        const record = draft(item[1]?.text, item[1]?.recap);
+        if (record) this.records.set(JSON.stringify(item[0]), record);
+      }
+      this.flush();
+    } catch {
+      this.notice = WARNING;
+      this.records.clear();
+      this.erase();
+    }
+  }
+
+  allow(
+    sessions: readonly { peer: string; conversationId: string }[],
+    groups: readonly { conversationId: string }[],
+  ): void {
+    if (!this.active) return;
+    this.allowed = new Set([
+      ...sessions.map(s => JSON.stringify(['direct', s.peer, s.conversationId])),
+      ...groups.map(g => JSON.stringify(['group', g.conversationId])),
+    ]);
+    for (const id of this.pending.keys()) if (!this.allowed.has(id)) this.pending.delete(id);
+    const size = this.records.size;
+    for (const id of this.records.keys()) if (!this.allowed.has(id)) this.records.delete(id);
+    if (size !== this.records.size) this.flush();
+  }
+
+  read(address: Address): Draft | undefined {
+    const id = JSON.stringify(address);
+    return this.allowed.has(id) ? this.records.get(id) : undefined;
+  }
+
+  save(address: Address, text: string, recap?: RecapDraft): void {
+    const id = JSON.stringify(address);
+    if (!this.active || !this.allowed.has(id) || !validAddress(address)) return;
+    this.pending.delete(id);
+    this.records.delete(id);
+    const record = draft(text, recap);
+    if (record) this.records.set(id, record);
+    else if (text || recap?.tags) this.notice = WARNING;
+    this.flush();
+  }
+
+  sending(address: Address) {
+    const id = JSON.stringify(address);
+    const record = this.read(address);
+    const token = Symbol();
+    if (record) {
+      this.pending.set(id, token);
+      this.records.delete(id);
+      this.flush();
+    }
+    return (status: string) => {
+      if (!record || this.pending.get(id) !== token) return;
+      this.pending.delete(id);
+      if (status === 'refused' || status === 'not-started') this.save(address, record.text, record.recap);
+    };
+  }
+
+  retire(clear: boolean): void {
+    if (!this.active) return;
+    this.active = false;
+    this.records.clear();
+    this.pending.clear();
+    this.allowed.clear();
+    if (clear) this.erase();
+  }
+
+  private erase(): void {
+    try {
+      this.storage.removeItem(KEY);
+    } catch {
+      this.notice = WARNING;
+      this.retire(false);
+    }
+  }
+
+  private flush(): void {
+    if (!this.records.size) return this.erase();
+    const rows: string[] = [];
+    let budget = LIMIT - JSON.stringify(this.scope).length - 48;
+    for (const [id, record] of [...this.records].reverse()) {
+      const row = JSON.stringify([JSON.parse(id), record]);
+      if (row.length + 1 > budget) {
+        this.records.delete(id);
+        this.notice = WARNING;
+      } else {
+        budget -= row.length + 1;
+        rows.push(row);
+      }
+    }
+    if (!rows.length) return this.erase();
+    try {
+      this.storage.setItem(KEY, `{"scope":${JSON.stringify(this.scope)},"items":[${rows.reverse().join(',')}]}`);
+    } catch {
+      this.notice = WARNING;
+      this.erase();
+    }
+  }
+}
