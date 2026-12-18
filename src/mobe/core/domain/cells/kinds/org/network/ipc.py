@@ -417,7 +417,7 @@ def ipc_checked_invite(app, params, *, confirm):
     except (OSError, RuntimeError) as error:
         if getattr(error, "code", "") in {
             "INVITE_INVALID", "INVITE_EXPIRED", "INVITE_CONSUMED", "MEMBER_CONFLICT",
-            "MEMBER_REVOKED", "AUTHORITY_PIN_MISMATCH", "IDENTITY_CONFLICT",
+            "MEMBER_REVOKED", "AUTHORITY_PIN_MISMATCH", ipc_errors.IDENTITY_CONFLICT,
         }:
             raise _invalid() from None
         raise _unavailable() from None

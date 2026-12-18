@@ -182,13 +182,18 @@ def error_envelope_schema() -> dict[str, Any]:
     }
 
 
+def declared_error_properties(error: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "code": {"const": error["code"]},
+        "data": thaw_json(error.get("dataSchema")) or {},
+    }
+
+
 def declared_error_envelope_schema(error: Mapping[str, Any]) -> dict[str, Any]:
     """A failure envelope narrowed to one declared domain error code."""
 
     schema = error_envelope_schema()
-    properties = schema["properties"]
-    properties["code"] = {"const": error["code"]}
-    properties["data"] = thaw_json(error.get("dataSchema")) or {}
+    schema["properties"].update(declared_error_properties(error))
     return schema
 
 

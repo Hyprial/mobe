@@ -430,11 +430,14 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         self._exposure_control().unexpose(port)
 
     @property
+    def invite_preview_capable(self) -> bool:
+        backend = self.endpoints()
+        return backend is not None and getattr(backend.controller, "invite_preview_capable", False) is True
+
+    @property
     def mobile_expose_capable(self) -> bool:
         backend = self.endpoints()
-        if backend is None:
-            return False
-        return getattr(backend.controller, "mobile_expose_capable", False) is True
+        return backend is not None and getattr(backend.controller, "mobile_expose_capable", False) is True
 
     @property
     def mobile_exposed_port(self) -> int | None:
@@ -472,7 +475,6 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
         """Forward the caller's bound; None selects the operation's table budget."""
-
         backend = self.endpoints()
         if backend is None:
             raise ForwardingSidecarError("forwarding sidecar is not running", code="AUTHORITY_UNREACHABLE")

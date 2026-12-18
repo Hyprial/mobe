@@ -493,6 +493,10 @@ class TailnetService:
             log=log if log is not None else self._log,
         )
 
+    @property
+    def invite_preview_capable(self) -> bool:
+        return self._rpc.invite_preview_capable
+
     def project_invitation(self, params: Mapping[str, Any], *, invalidate: bool) -> dict[str, Any]:
         op = "invite-invalidate-v1" if invalidate else "invite-project-v1"
         result = self._rpc.request(op, params, deadline=10.0)

@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from mobe.kernel import atomic_json_write, fsync_directory
+from mobe.kernel import atomic_json_write, fsync_directory, ipc_errors
 
 
 class ProjectionError(RuntimeError):
@@ -112,7 +112,7 @@ def decision(port, key):
 
 
 @contextmanager
-def changing(service, space):
+def changing(service, space, *, unavailable=ipc_errors.SERVICE_UNAVAILABLE):
     from ..request.store import MailboxStoreError, mailbox_space_lock
     from ..service import OrgNetworkError
 
@@ -122,22 +122,23 @@ def changing(service, space):
         return
     try:
         with mailbox_space_lock(home, space):
-            before_change(service, space)
+            before_change(service, space, unavailable=unavailable)
             yield
     except MailboxStoreError as error:
-        raise OrgNetworkError("SERVICE_UNAVAILABLE", "Invitation change pending.") from error
+        raise OrgNetworkError(unavailable, "Invitation change pending.") from error
 
 
-def before_change(service, space):
+def before_change(service, space, *, unavailable="AUTHORITY_UNREACHABLE"):
     from ..service import OrgNetworkError
 
     home = getattr(service, "_home", None)
-    if home is None or not read(home, space):
+    if home is None:
         return
     try:
-        invalidate(home, service._tailnet_port(), space)
-    except (OSError, KeyError, ValueError, RuntimeError) as error:
-        raise OrgNetworkError("SERVICE_UNAVAILABLE", "Invitation change pending.") from error
+        if any(row["phase"] != "closed" for row in read(home, space).values()):
+            invalidate(home, service._tailnet_port(), space)
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError) as error:
+        raise OrgNetworkError(unavailable, "Invitation change pending.") from error
 
 
 def publish_link(service, link, generation, encoded):
@@ -147,7 +148,7 @@ def publish_link(service, link, generation, encoded):
     from ..binding import OrgFsError
     from mobe.core.runtime.ports import TailnetError
 
-    if link.parent_org is not None or not hasattr(service._tailnet, "project_invitation"):
+    if link.parent_org is not None or getattr(service._tailnet, "invite_preview_capable", False) is not True:
         return
     space, acl = link.space_id, link.acl_space_id
     try:
