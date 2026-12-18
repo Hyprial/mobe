@@ -10760,7 +10760,7 @@
     "packaging/legal/about.toml": "826c8dd61be2ea7a844f1696d475266cac569092c40e475e76d91b25eedc0316",
     "packaging/legal/overrides.json": "5c5af8aaaddcdbdc787ceb80677dde619b72a0ec7e6e3a8905efacbc47ebad24",
     "packaging/legal/vendored.json": "e32e55fd2f7cdf80d2737b204e2469de8c4837a3e1c3ff5fb65427e97f9d9d70",
-    "sidecar/mobe-tailcat/go.mod": "8a3b1bd48e6b7d9ef1582eff65a8ddd6b70c45f99406c3b5e72a66150583f3d4",
+    "sidecar/mobe-tailcat/go.mod": "9a64875eeaf918c3a00d95ca67b2900be26cbf78bc11e3e8c082bbb06390a10a",
     "sidecar/mobe-tailcat/go.sum": "a82e139dade6ad6793ab0a9cbe48d1b36cf9d8b1e69f43280c678b1d57a5bb67"
   },
   "schema": "mobe.third-party-notices/v1"
