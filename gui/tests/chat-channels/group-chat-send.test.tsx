@@ -428,6 +428,7 @@ describe('ChatView group send and reply', () => {
 
     expect(await screen.findByText(GROUP_POST_UNKNOWN_NOTICE)).toBeVisible();
     expect(screen.getByText('待核对')).toBeVisible();
+    expect(document.querySelector('li[data-message-id^="local:send:"] .chat-message__bubble')).toBeNull();
     await waitFor(() => expect(history).toHaveBeenCalledWith(GROUP_ID, 'h-1', 'after'));
     expect(postCalls).toHaveLength(1);
     expect(groupInput).toHaveValue('ambiguous group msg');

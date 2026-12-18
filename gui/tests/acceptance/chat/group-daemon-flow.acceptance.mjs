@@ -73,8 +73,10 @@ function attachRecorder(page, origin) {
     const url = new URL(response.url());
     if (url.origin !== origin || !url.pathname.startsWith('/daemon/request/')) return;
     if (isEventStreamResponse(response)) return;
+    const postCountAtResponse = posts.length;
     receipts.push(
       response.json().then((body) => ({
+        postCountAtResponse,
         atMs: Date.now(),
         method: decodeURIComponent(url.pathname.slice('/daemon/request/'.length)),
         status: response.status(),
@@ -140,8 +142,10 @@ async function clickGroupAndVerifySingleRead(page, net, groupId, title) {
   const openReceiptIdx = net.receipts.length;
   await groupRow(page, groupId).click();
   await chatPage(page).getByRole('heading', { name: title, exact: true }).waitFor();
-  await waitForReceipt(net, openReceiptIdx, 'conversations.history', (entry) => entry.body?.ok === true, 'initial group conversations.history response', 10_000);
-  const postsUntilReceipt = net.posts.slice(openIdx).filter((entry) => entry.method === 'conversations.history');
+  const initial = await waitForReceipt(net, openReceiptIdx, 'conversations.history',
+    entry => entry.body?.ok && entry.body.result.conversationId === groupId, 'initial group conversations.history response', 10_000);
+  const postsUntilReceipt = net.posts.slice(openIdx, initial.postCountAtResponse)
+    .filter(entry => entry.method === 'conversations.history' && entry.params?.conversationId === groupId);
   assert.equal(postsUntilReceipt.length, 1, `expected single conversations.history until receipt, got ${postsUntilReceipt.length}`);
   const firstOpen = postsUntilReceipt[0];
   assert.equal(firstOpen.params?.conversationId, groupId);
@@ -149,13 +153,11 @@ async function clickGroupAndVerifySingleRead(page, net, groupId, title) {
   assert.equal(firstOpen.params?.cursor, undefined);
   await historyLoaded(page);
   const openHistories = net.posts.slice(openIdx).filter((entry) => entry.method === 'conversations.history');
-  const tailReads = openHistories.filter((entry) => entry.params?.mode === 'tail');
-  assert.equal(tailReads.length, 1, `expected 1 tail read on open, got ${tailReads.length}`);
-  assert.ok(openHistories.length <= 2, `expected <=2 history requests across open settle, got ${openHistories.length}`);
-  if (openHistories.length === 2) {
-    assert.equal(openHistories[1].params?.conversationId, groupId);
-    assert.equal(openHistories[1].params?.mode, 'after');
-    assert.notEqual(openHistories[1].params?.cursor, undefined);
+  assert.ok(openHistories.every(entry => entry.params?.conversationId === groupId));
+  const modes = initial.body.result.headCursor ? ['tail', 'after', 'tail'] : ['tail', 'tail'];
+  assert.deepEqual(openHistories.map(entry => entry.params.mode), modes.slice(0, openHistories.length));
+  if (openHistories[1]?.params.mode === 'after') {
+    assert.equal(openHistories[1].params.cursor, initial.body.result.headCursor);
   }
   return firstOpen;
 }

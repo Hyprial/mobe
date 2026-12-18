@@ -118,7 +118,14 @@ async function runChatMockBrowser(handoffPath, launchUrl, origin) {
     let keyAfterLookup = null;
     let lookupOutcome = 'not-needed';
     if (sendAccepted) {
-      await page.getByText('browser hello', { exact: true }).waitFor();
+      const receiptId = sendBody.result.messageId;
+      assert.ok(receiptId);
+      const history = (await Promise.all(receipts)).filter(Boolean).find(entry => entry.method === 'conversations.history');
+      const recorded = history.body.result.entries.find(row => row.messageId === receiptId);
+      const row = chat.locator(`li[data-message-id="${receiptId}"]`);
+      await row.getByText(recorded?.message ?? 'browser hello', { exact: true }).waitFor();
+      assert.equal(await row.count(), 1);
+      assert.equal(await chat.locator('.chat-message__delivery--pending').count(), 0);
       await waitFor(async () => (await composer.inputValue()) === '', 'composer cleared after accepted send', 10_000);
       await waitFor(async () => (await recoveryRow.count()) === 0, 'recovery row absent after accepted send', 10_000);
       assert.equal(await page.evaluate(() => sessionStorage.getItem('mobe.gui.chat.send.operationKey')), null);

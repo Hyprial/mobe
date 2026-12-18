@@ -48,6 +48,13 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
   const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
   const additionalMentions = [...new Set(item.mentions)].filter(name => name && !inlineMentions.has(name));
   const className = `chat-message chat-message--${item.author}${highlighted ? ' chat-message--highlight' : ''}`;
+  if (item.delivery === 'unknown') {
+    return (
+      <li className={className}>
+        <span className="chat-message__delivery chat-message__delivery--unknown" role="status">{DELIVERY_COPY.unknown}</span>
+      </li>
+    );
+  }
   return (
     <li className={className} data-message-id={item.id} data-author={item.author}>
       {!mine && (
