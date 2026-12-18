@@ -189,6 +189,9 @@ export class ConnectedChatController {
   private documents = new Map<string, string>();
   private eligible: readonly ConnectedChatTargetRow[] = [];
   private localUser?: string;
+  get localInboxUri(): string | undefined {
+    return this.port.isCurrentSession?.() === false ? undefined : this.localUser;
+  }
   private get reader(): Reader {
     return { participant: this.snapshot.participant, identity: this.port.identity, localUser: this.localUser };
   }
