@@ -421,7 +421,7 @@ describe('ChatView group send and reply', () => {
       postInvoke: async () => { throw new Error('socket closed'); },
     });
 
-    render(<ChatShell capabilities={capabilities} withRecents />);
+    const route = render(<ChatShell capabilities={capabilities} withRecents />);
     const groupInput = await screen.findByRole('textbox', { name: '发消息' });
     fireEvent.change(groupInput, { target: { value: 'ambiguous group msg' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -436,6 +436,10 @@ describe('ChatView group send and reply', () => {
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     expect(postCalls).toHaveLength(1);
 
+    route.unmount();
+    render(<ChatShell capabilities={capabilities} withRecents />);
+    expect(await screen.findByText(GROUP_POST_UNKNOWN_NOTICE)).toBeVisible();
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
     const nav = screen.getByRole('navigation', { name: '最近对话' });
     fireEvent.click(within(nav).getByRole('button', { name: /worker/ }));
     const directInput = await screen.findByRole('textbox', { name: '发消息' });

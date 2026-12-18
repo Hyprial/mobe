@@ -207,11 +207,7 @@ export class GroupSendController {
     });
   }
 
-  clearTransient(groupId?: string): void {
-    if (groupId === undefined) {
-      this.update({ operations: {}, pendingMessages: {}, sentMessages: {} });
-      return;
-    }
+  clearTransient(groupId: string): void {
     this.update({
       operations: { ...this.snapshot.operations, [groupId]: undefined },
       pendingMessages: { ...this.snapshot.pendingMessages, [groupId]: undefined },

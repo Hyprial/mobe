@@ -211,7 +211,6 @@ function useChatProjection({
     } : undefined
   ), [capabilities.groupPost, capabilities.chatDrafts, reportUnavailable, identity]);
   const groupSend = groupSender(capabilities, groupSendPort);
-  useEffect(() => () => groupSend?.clearTransient(), [groupSend]);
   const groupSendState = useSyncExternalStore(
     groupSend?.subscribe ?? noSubscription,
     groupSend?.getSnapshot ?? (() => EMPTY_GROUP_SEND_SNAPSHOT),
