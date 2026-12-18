@@ -53,6 +53,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from functools import wraps
 from typing import Any, TypeVar
+from uuid import NAMESPACE_URL, uuid5
 
 from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSession
 from mobe.kernel import is_user_id_segment, parse_agent_uri, parse_user_uri
@@ -106,6 +107,15 @@ class DeliveryStatus:
     recorded_at_ms: int
     conversation_id: str = ""
     idempotency_key: str | None = None
+
+    @property
+    def private_agent_request(self) -> bool:
+        if parse_agent_uri(self.sender) is None or not is_user_id_segment(parse_user_uri(self.recipient) or ""):
+            return False
+        key = self.idempotency_key
+        return isinstance(key, str) and (
+            key.startswith("agent-dm:") or self.message_id == str(uuid5(NAMESPACE_URL, f"mobe:dm:{self.sender}:{key}"))
+        )
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -640,6 +650,7 @@ def _mesh_records(
         if record.sender == sender
         and (message_id is None or record.message_id == message_id)
         and not (user_sender and (parse_user_uri(record.recipient) is not None or is_user_id_segment(record.recipient)))
+        and not record.private_agent_request
     )
 
 

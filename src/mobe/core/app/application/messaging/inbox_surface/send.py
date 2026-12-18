@@ -306,6 +306,15 @@ class _MessageSendMixin(_SendReceiptsMixin):
             )
         except RouteDeliveryError as error:
             raise DaemonRequestError(error.code, str(error), error.data) from error
+        agent_direct = caller.via != "adapter" and parse_agent_uri(source) is not None and any(
+            target != local_target for target in user_targets
+        )
+        if agent_direct:
+            from ..direct_users.peer import agent_author
+
+            if reply_to is not None:
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "reply from the original request")
+            source = agent_author(self, caller)
         text = _required_string(params.get("message"), "message")
         self._queue_agent_activity(caller.subject)
         reply_to = self._link_reply_to_param(params.get("replyTo"))
@@ -398,7 +407,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         error=type(error).__name__,
                     )
         direct_pins = {}
-        if user_targets and source.startswith("user:"):
+        if agent_direct:
+            from ..direct_users.peer import recipient_pin
+
+            for target in user_targets:
+                if target != local_target:
+                    direct_pins[target] = recipient_pin(self, target, agent=source)
+        elif user_targets and source.startswith("user:"):
             from ..direct_users.peer import recipient_pin
 
             if source != local_target:
@@ -492,7 +507,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         # Absent when the adapter reports no origin: rows
                         # written before this change and messages from an
                         # adapter with no such concept simply lack the key.
-                        "origin": origin,
+                        "origin": {"via": caller.via} if agent_direct and direct_pin is not None else origin,
                     },
                     separators=(",", ":"),
                 ).encode(),

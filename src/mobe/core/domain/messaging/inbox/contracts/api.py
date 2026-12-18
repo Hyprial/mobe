@@ -29,9 +29,12 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
+import re
 from typing import Protocol, runtime_checkable
 
-from mobe.kernel import MessageClass, is_cell_id_segment, is_thread_id_segment, is_user_id_segment, parse_user_uri
+from mobe.kernel import (
+    MessageClass, is_cell_id_segment, is_thread_id_segment, is_user_id_segment, parse_agent_uri, parse_user_uri,
+)
 
 
 class DeliveryLifecycle(StrEnum):
@@ -74,8 +77,18 @@ class InboxMessage:
     reply_device: str | None = None
 
     @property
+    def agent_direct(self) -> bool:
+        """A pinned outbound Agent request or a locally stamped, authenticated receipt."""
+        if parse_agent_uri(self.sender) is None or not is_user_id_segment(parse_user_uri(self.recipient) or ""):
+            return False
+        if self.reply_device is not None:
+            return re.fullmatch(r"agent-dm:[0-9a-f]{64}", self.reply_device) is not None
+        key = self.idempotency_key
+        return isinstance(key, str) and re.fullmatch(r"agent-dm:[0-9a-f]{64}:[0-9a-f]{64}", key) is not None
+
+    @property
     def direct_user(self) -> bool:
-        return (
+        return self.agent_direct or (
             self.sender != self.recipient
             and is_user_id_segment(parse_user_uri(self.sender) or "")
             and is_user_id_segment(parse_user_uri(self.recipient) or "")

@@ -11,6 +11,18 @@ mobe message reply MESSAGE_ID --from USER_URI --summary 'Status response' --json
 
 Choose the command that matches the task, not both. Replace `MESSAGE_ID` with the user's pending inbound message ID for a reply. Use a short, non-sensitive summary (at most 512 UTF-8 bytes). If the shell requires it, quote substituted values too. Do not put an agent's URI in `--from` to simulate that agent. A reply is linked to the original inbound message; a new send is not a substitute.
 
+## Initiate a private message from a managed Agent
+
+In an authorized Agent session, find the intended person's published
+`user:u.<sub>` address in the user targets. Check that the originating
+Agent is published in the same organization. Send once from that session
+with the actual target, a short summary and the approved text. A previous
+conversation is optional. Use the original pending message for a reply.
+Do not select a person by display name or use an operator shell to impersonate
+an Agent. If the directory is still updating, verify both publications
+before the first send. For an accepted or uncertain operation, check its ID
+and history before taking any further action. Queued means local custody.
+
 ## Inspect or retry an unknown native member delivery (local operator only)
 
 Run `mobe message inbox AGENT_URI --json`. `memberDeliveries` shows at most 50 attempts for that actor, separately from pending messages. If `nextDeliveryAfter` is present, continue with `mobe message inbox AGENT_URI --delivery-after CURSOR --json`. An absent projection is not evidence that no attempts exist.

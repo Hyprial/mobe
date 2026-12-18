@@ -8,13 +8,18 @@ import hashlib
 import json
 import time
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 from mobe.core.domain.messaging.interface import (
-    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxMessage, decode_delivery_frame, encode_delivery_frame,
+    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxMessage, check_summary,
+    decode_delivery_frame, encode_delivery_frame, posted_block,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.identity import org_from_space_name
-from mobe.kernel import DaemonRequestError, canonical_user_uri, is_group_id_segment
+from mobe.kernel import (
+    DaemonRequestError, canonical_user_uri, ipc_errors, is_agent_id_segment, is_group_id_segment,
+    member_actor_parts, parse_agent_uri,
+)
 
 from . import _trace_route, verified_roster
 
@@ -83,11 +88,76 @@ def routes_for(app: Any, *, required_org: str | None = None):
         _trace_route(app, "no_matching_org")
 
 
-def _binding(message: InboxMessage, route: Route, digest: str, *, incoming: bool) -> dict[str, str]:
-    sender, recipient = (route.peer, route.local) if incoming else (route.local, route.peer)
-    if (message.sender, message.recipient) != (
-        canonical_user_uri(sender["uid"]), canonical_user_uri(recipient["uid"])
+_AGENT_FRAME = b"mobe-agent-dm/v1\n"
+
+
+def _registered(app, author):
+    address = parse_agent_uri(author)
+    if not address or address[:2] != (app.owner, app.node_id) or not is_agent_id_segment(address[2]):
+        return False
+    agent = app.agents.get(author)
+    return agent is not None and agent.uri == author and (agent.owner, agent.machine, agent.agent_id) == address
+
+
+def agent_author(app, caller):
+    author = caller.sender
+    address = parse_agent_uri(author)
+    if caller.via not in ("session", "daemon") or caller.on_behalf_of is not None or address is None:
+        raise app._sender_not_authenticated(author)
+    if member_actor_parts(address[2]) is not None:
+        scope = app._entry_reply_scope(author) if caller.via == "session" else None
+        if scope is None:
+            raise app._sender_not_authenticated(author)
+        author = scope[0]
+    if not _registered(app, author):
+        raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "a registered Agent ID is required")
+    return author
+
+
+def _published(app, route, author, *, incoming):
+    device = route.peer if incoming else route.local
+    address = parse_agent_uri(author)
+    if (
+        not address or not is_agent_id_segment(address[2])
+        or address[:2] != (device.get("owner"), device["deviceId"])
+        or (not incoming and not _registered(app, author))
     ):
+        return False
+    rows = [
+        row for row in app._published_chat_directory()["targets"]
+        if route.org in row["orgs"] and row["agentId"] == address[2]
+    ]
+    return (
+        len(rows) == 1 and rows[0]["targetKind"] == "agent" and rows[0]["deliverable"] is True
+        and rows[0]["targetUri"] == rows[0]["actor"] == author
+    )
+
+
+def _validate_request(message):
+    check_summary(message.summary, required=True)
+    key = message.idempotency_key
+    payload = json.loads(message.payload)
+    if (
+        message.intent != "request" or message.expires_at_ms is not None
+        or not isinstance(key, str) or not key.rpartition(":")[0].endswith(f":{message.recipient}")
+        or not key.rpartition(":")[2].isdecimal()
+        or message.message_id != str(uuid5(NAMESPACE_URL, f"mobe:dm:{message.sender}:{key}"))
+        or not isinstance(payload, dict) or not isinstance(payload.get("message"), str)
+        or not payload["message"] or payload.get("origin") not in ({"via": "session"}, {"via": "daemon"})
+        or set(payload) != {"message", "topic", "origin", *posted_block(payload)}
+    ):
+        raise ValueError("invalid Agent request")
+
+
+def _binding(app, message: InboxMessage, route: Route, digest: str, *, incoming: bool) -> dict[str, str]:
+    sender, recipient = (route.peer, route.local) if incoming else (route.local, route.peer)
+    if message.agent_direct:
+        _validate_request(message)
+        if not _published(app, route, message.sender, incoming=incoming):
+            raise ValueError("unverified Agent")
+    elif message.sender != canonical_user_uri(sender["uid"]):
+        raise ValueError("direct user sender changed")
+    if message.recipient != canonical_user_uri(recipient["uid"]):
         raise ValueError("direct user participants changed")
     return {
         "senderUid": sender["uid"], "recipientUid": recipient["uid"],
@@ -120,7 +190,7 @@ def _frame(data: bytes) -> dict[str, str]:
 
 
 def body_bytes(message: InboxMessage) -> bytes:
-    body = encode_delivery_frame(message)
+    body = (_AGENT_FRAME if message.agent_direct else b"") + encode_delivery_frame(message)
     if len(body) > 737280 or len(message.conversation_id.encode()) > 1024:
         raise ValueError("direct message too large")
     return body
@@ -186,12 +256,12 @@ class DirectMessages:
     def deliver(self, message):
         try:
             route = next((item for item in routes_for(self.app)
-                          if item.pin == message.reply_device
+                          if ("agent-dm:" + item.pin if message.agent_direct else item.pin) == message.reply_device
                           and canonical_user_uri(item.peer["uid"]) == message.recipient), None)
             if route is None:
                 return False
             body = body_bytes(replace(message, origin_node=self.app.node_id))
-            binding = _binding(message, route, hashlib.sha256(body).hexdigest(), incoming=False)
+            binding = _binding(self.app, message, route, hashlib.sha256(body).hexdigest(), incoming=False)
             wire = self._seal(route, "body", binding, body)
             samples = self.session.query(self._key(route.peer["deviceId"]), wire, timeout=5.0, all_replies=True)
             for sample in samples:
@@ -199,7 +269,10 @@ class DirectMessages:
                     result = self._open(route, "receipt", _frame(sample.payload))
                 except (ValueError, TypeError, KeyError, RuntimeError):
                     continue
-                if result == {"binding": binding, "payload": ""} and self._current(route):
+                if (
+                    result == {"binding": binding, "payload": ""} and self._current(route)
+                    and (not message.agent_direct or _published(self.app, route, message.sender, incoming=False))
+                ):
                     return True
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, DaemonRequestError):
             return False
@@ -216,10 +289,15 @@ class DirectMessages:
             opened = self._open(route, "body", frame)
             body = base64.b64decode(opened["payload"] + "==", altchars=b"-_")
             digest = hashlib.sha256(body).hexdigest()
-            if not isinstance(json.loads(body), dict):
+            encoded = body.removeprefix(_AGENT_FRAME)
+            if not isinstance(json.loads(encoded), dict):
                 return
-            message = decode_delivery_frame(body)
-            binding = _binding(message, route, digest, incoming=True)
+            message = decode_delivery_frame(encoded)
+            if encoded != body:
+                message = replace(message, reply_device=f"agent-dm:{route.pin}")
+            if message.agent_direct != (encoded != body):
+                return
+            binding = _binding(self.app, message, route, digest, incoming=True)
             now = time.time_ns() // 1_000_000
             if (
                 binding != opened["binding"] or body_bytes(message) != body
@@ -232,26 +310,31 @@ class DirectMessages:
                 or not self._current(route)
             ):
                 return
-            result = self._receive(replace(message, idempotency_key=f"dm:{route.pin}:{digest}"))
+            prefix = "agent-dm" if message.agent_direct else "dm"
+            result = self._receive(replace(message, idempotency_key=f"{prefix}:{route.pin}:{digest}"))
             if result.acknowledged and self._current(route):
                 yield self._key(self.app.node_id), self._seal(route, "receipt", binding, b"")
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, DaemonRequestError):
             return
 
 
-def recipient_pin(app, recipient: str) -> str:
-    from mobe.kernel import ipc_errors
-
+def recipient_pin(app, recipient: str, *, agent: str | None = None) -> str:
+    found_recipient = False
     if getattr(app, "_direct_messages", None) is not None:
         for route in routes_for(app):
             if canonical_user_uri(route.peer["uid"]) == recipient:
-                return route.pin
-    raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "no verified direct recipient", {"target": recipient})
+                if agent is None:
+                    return route.pin
+                found_recipient = True
+                if _published(app, route, agent, incoming=False):
+                    return f"agent-dm:{route.pin}"
+    message = "no verified direct recipient"
+    if found_recipient:
+        message = "Agent publication is missing or ambiguous in the shared organization"
+    raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, message, {"target": recipient})
 
 
 def reply_pin(app, original: InboxMessage) -> str:
-    from mobe.kernel import ipc_errors
-
     for route in routes_for(app):
         if (
             route.peer["deviceId"] == original.origin_node
@@ -263,8 +346,6 @@ def reply_pin(app, original: InboxMessage) -> str:
 
 
 def verify_size(message: InboxMessage, device: str) -> None:
-    from mobe.kernel import ipc_errors
-
     try:
         body_bytes(replace(message, origin_node=device))
     except ValueError as error:

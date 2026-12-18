@@ -102,6 +102,7 @@ class MemberAgentDirectory:
         space = self._space(org)
         members = self._members(space.space_id, space.owner)
         by_id: dict[str, dict[str, str]] = {}
+        ambiguous: set[str] = set()
         partial = False
         for owner in sorted(members):
             parent = _person_dir(owner)
@@ -157,11 +158,12 @@ class MemberAgentDirectory:
                 for row in rows:
                     existing = by_id.setdefault(row["agentId"], row)
                     if existing != row:
+                        ambiguous.add(row["agentId"])
                         partial = True
         return {
             "org": org,
             "status": "partial" if partial else "ok",
-            "agents": [by_id[key] for key in sorted(by_id)],
+            "agents": [by_id[key] for key in sorted(by_id.keys() - ambiguous)],
         }
 
     def _space(self, org: str) -> Any:

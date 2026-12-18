@@ -89,7 +89,7 @@ def _status_query_timeout(params: JsonObject) -> float:
 
 
 def _private_status(record: DeliveryStatus) -> bool:
-    return (
+    return record.private_agent_request or (
         record.sender != record.recipient
         and is_user_id_segment(parse_user_uri(record.sender) or "")
         and is_user_id_segment(parse_user_uri(record.recipient) or "")
@@ -218,7 +218,7 @@ class _DeliveryStatusMixin:
             hold = _outbox_hold(self._inbox, message_id)
             if hold is not None and hold.message.direct_user:
                 private_ids.add(message_id)
-        elif self._transport is not None and parse_user_uri(sender) is not None:
+        elif self._transport is not None and (parse_user_uri(sender) is not None or parse_agent_uri(sender) is not None):
             private_ids.update(
                 item.message.message_id for item in self._inbox.outbox_items() if item.message.direct_user
             )
@@ -244,7 +244,9 @@ class _DeliveryStatusMixin:
                     break
         private_ids.update(key for key, record in local_by_id.items() if _private_status(record))
         reader = None
-        if private_ids and caller.via == "operator" and caller.on_behalf_of is None:
+        if private_ids and parse_agent_uri(caller.subject) is not None:
+            reader = caller.subject
+        elif private_ids and caller.via == "operator" and caller.on_behalf_of is None:
             uid = self._bound_inbox_uid()
             if uid and (address := canonical_user_uri(uid)) in sender_keys:
                 reader = address
