@@ -577,6 +577,8 @@ class _MaintenanceMixin:
             and self._readiness_expected <= self._readiness_reports.keys()
         ):
             self._readiness_first_round.set()
+            if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
+                subscriptions.catalog_changed()
             # A histogram, not a branch: failure must look different from
             # success in the record, and counting per verdict value is the
             # whole of what the daemon may do with the content.

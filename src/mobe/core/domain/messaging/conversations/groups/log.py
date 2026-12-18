@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 import json
@@ -143,8 +143,11 @@ class GroupLog:
     class MembershipChanged(Exception):
         """The sender left the root before a child write committed."""
 
-    def __init__(self, *, placement: GroupPlacement) -> None:
+    def __init__(
+        self, *, placement: GroupPlacement, on_commit: Callable[[str, bool, bool], None] | None = None,
+    ) -> None:
         self._placement = placement
+        self._on_commit = on_commit
 
     def read(self, group_id: str) -> tuple[GroupEntry, ...]:
         """The group's entries by ``(createdAtMs, entryId)``; raises ``RecordUnavailable``."""
@@ -184,6 +187,8 @@ class GroupLog:
                 values.setdefault("group", metadata)
 
             update_blocks(fs, space, conversation_id, commit)
+            if self._on_commit is not None:
+                self._on_commit(conversation_id, True, False)
             return self.read_status(conversation_id)
         except RecordUnavailable:
             raise
@@ -291,6 +296,17 @@ class GroupLog:
                 if item is None or item.conversation_id != group_id or item.entry_id != key:
                     raise RecordUnavailable("invalid-group-block")
                 present[key] = item
+            if self._on_commit is not None:
+                first_order = min(present[key].order for key in fresh)
+                backfill = len(spaces) > 1 or bool(existing.entries and existing.entries[-1].order >= first_order)
+                if not backfill:
+                    backfill = any(
+                        (row := GroupEntry.from_line(line)) is not None
+                        and row.conversation_id == group_id and row.order >= first_order
+                        for key, line in stored.items() if key not in present
+                    )
+                membership = any(present[key].system is not None for key in fresh)
+                self._on_commit(group_id, backfill, membership)
         return {entry.entry_id: present[entry.entry_id] for entry in entries}
 
     def _read_files(

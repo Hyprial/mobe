@@ -838,6 +838,8 @@ class _RestoreMixin:
             # is not claimed for a daemon that is leaving.
             return
         self._restore_done.set()
+        if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
+            subscriptions.catalog_changed()
         for error in self._cell_reconcile_barrier.open():
             self._log(
                 "warn",

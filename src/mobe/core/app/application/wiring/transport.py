@@ -573,6 +573,7 @@ class _WiringTransportMixin:
                         normalize_agent_recipient(name)
                     ),
                     "recipient_claimed": self._local_recipient_claimed,
+                    "on_history_commit": self._notify_inbox_history,
                 },
             ),
             DaemonStartupPhase.ACTOR_RUNTIME_INBOX_STORE,

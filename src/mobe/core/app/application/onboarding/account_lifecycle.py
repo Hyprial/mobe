@@ -336,6 +336,7 @@ class ServingOnboardingGateway:
         clock: Callable[[], float] = time.time,
         logout_artifacts: LogoutArtifactPort | None = None,
         request_stop: Callable[[], None] | None = None,
+        on_logout_accepted: Callable[[], None] | None = None,
         provisioner: Any | None = None,
         user_key: Callable[[Path, Path, str, Any], Any] | None = None,
     ) -> None:
@@ -378,6 +379,7 @@ class ServingOnboardingGateway:
             else _IdentityLogoutArtifacts()
         )
         self._request_stop = request_stop
+        self._on_logout_accepted = on_logout_accepted
         self._clock = clock
         self._verification_by_id: dict[str, dict[str, Any]] = {}
         self._relogin = ServingRelogin(
@@ -627,12 +629,12 @@ class ServingOnboardingGateway:
             )
         if accepted.operation_id != operation_id:
             return _logout_result(accepted)
+        if self._on_logout_accepted is not None:
+            self._on_logout_accepted()
         if not preview.present:
             # Nothing login-owned is left: complete without stopping or removing.
             with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
-                completed = self._operations.mark_logout(
-                    effective, accepted.operation_id, "completed", ()
-                )
+                completed = self._operations.mark_logout(effective, accepted.operation_id, "completed", ())
             return _logout_result(completed)
         revocation = logout_issuer_revocation(
             self._identity_factory,

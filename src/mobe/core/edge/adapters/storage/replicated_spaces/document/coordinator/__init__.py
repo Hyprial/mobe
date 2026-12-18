@@ -73,6 +73,7 @@ class LocalOrgFs(
         logger: Callable[..., None] | None = None,
         admission: ResultStateAdmission | None = None,
         remote_writer_verifier: RemoteWriterVerifier | None = None,
+        on_remote_document: Callable[[str], None] | None = None,
         content_capacity: int = CONTENT_CAPACITY,
     ) -> None:
         if store_factory is None:
@@ -88,6 +89,7 @@ class LocalOrgFs(
         self._logger = logger or _silent
         self._admission = admission or ResultStateAdmission()
         self._remote_writer_verifier = remote_writer_verifier
+        self._on_remote_document = on_remote_document
         self._content_capacity = content_capacity
         self._process_token = uuid.uuid4().hex[:12]
         self._registries: dict[str, DocRegistry] = {}

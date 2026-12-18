@@ -34,6 +34,7 @@ from mobe.kernel import (
     parse_user_uri,
 )
 
+from ...subscription import notify_history
 from ..groups import member_id_of, owner_member_id, read_group_for_blocks
 from ..history import conversation_authority, conversation_subject, direct_block_sources
 
@@ -163,6 +164,7 @@ def mutate_overlay(
         update_blocks(fs, space, conversation_id, make_change(other_overlays))
     except (RecordUnavailable, StorageError):
         raise _block_unavailable() from None
+    notify_history(app, conversation_id, reset=True)
 
 
 def read_overlays(app: Any, conversation_id: str) -> BlockOverlays:

@@ -13,6 +13,7 @@ from mobe.core.domain.messaging.interface import (
 )
 from mobe.kernel import canonical_user_uri, parse_agent_uri
 
+from ....subscription import notify_history
 from . import seats
 from .channel import FAILURES, GroupChannel
 
@@ -128,6 +129,11 @@ class GroupExchange:
     def close(self):
         self.stop.set()
         self.changed.set()
+        with self.lock:
+            removed = tuple(self.views)
+            self.views.clear()
+        for cid in removed:
+            notify_history(self.app, cid, reset=True, membership=True)
         self.channel.close()
         if self.worker.is_alive():
             self.worker.join(timeout=5)
@@ -152,8 +158,10 @@ class GroupExchange:
             except FAILURES as error:
                 self._delayed(type(error).__name__)
             with self.lock:
-                if self.views.get(cid) is view:
-                    del self.views[cid]
+                if self.views.get(cid) is not view:
+                    continue
+                del self.views[cid]
+            notify_history(self.app, cid, reset=True, membership=True)
 
     def sync(self):
         self._prune_views()
@@ -213,12 +221,19 @@ class GroupExchange:
     def current(self):
         with self.lock:
             now = time.monotonic()
-            self.views = {cid: view for cid, view in self.views.items() if now - view[0] < 60}
-            return dict(self.views)
+            expired = [cid for cid, view in self.views.items() if now - view[0] >= 60]
+            for cid in expired:
+                del self.views[cid]
+            views = dict(self.views)
+        for cid in expired:
+            notify_history(self.app, cid, reset=True, membership=True)
+        return views
 
     def receive(self, route, cid, action, data):
         from ..delivery import deliver_written
 
+        if self.stop.is_set():
+            return False
         if action == "application":
             if not seats.owns(self.app, route, self.app.owner):
                 return False
@@ -233,7 +248,8 @@ class GroupExchange:
                 if not old or old[1].pin != route.pin:
                     return False
                 del self.views[cid]
-                return True
+            notify_history(self.app, cid, reset=True, membership=True)
+            return True
         if action != "snapshot" or cid in self.local().groups():
             return False
         read = _snapshot(self.app, route, cid, data)
@@ -241,10 +257,12 @@ class GroupExchange:
             return False
         with self.lock:
             old = self.views.get(cid)
-            if old and (seats.binding(old[1]) != seats.binding(route)
-                        or old[2].entries[-1].order > read.entries[-1].order):
+            if self.stop.is_set() or (old and (seats.binding(old[1]) != seats.binding(route)
+                                              or old[2].entries[-1].order > read.entries[-1].order)):
                 return False
             self.views[cid] = time.monotonic(), route, read
+        if old is None or old[2] != read:
+            notify_history(self.app, cid, reset=True, membership=True)
         known = set() if old is None else {row.entry_id for row in old[2].entries}
         for row in read.entries:
             if not row.system and row.entry_id not in known:
@@ -306,8 +324,8 @@ class GroupExchange:
 
 
 class SharedLog(GroupLog):
-    def __init__(self, placement, exchange):
-        super().__init__(placement=placement)
+    def __init__(self, placement, exchange, *, on_commit=None):
+        super().__init__(placement=placement, on_commit=on_commit)
         self.exchange = exchange
 
     def groups(self):

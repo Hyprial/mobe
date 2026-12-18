@@ -326,6 +326,7 @@ class _OrgFsBridgeMixin:
                     self, "_trace_presence_enabled", False
                 ),
                 actor_host=self._actor_hosts.host_for("orgfs"),
+                on_remote_document=self._notify_replicated_history,
             )
             self._orgfs_runtime.bind_device_owner_hint(TailnetDeviceOwners(
                 lambda: self._tailnet_service.status(AllLocal(), deadline=_TAILNET_STATUS_TIMEOUT_S),

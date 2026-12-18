@@ -113,6 +113,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from mobe.core.app.application.messaging.subscription import require_authorized, subscription_params
+from mobe.core.app.application.messaging.subscription.hub import SubscriptionHub
+from mobe.core.edge.api.interface import (
+    SUBSCRIPTION_METHOD, ipc_request_metadata, local_operator, peer_pid, serve_subscription,
+)
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
 from mobe.core.app.terminals import private_core_hosts_peer
@@ -202,15 +207,13 @@ class _WireApplication(_OnboardingAssemblyMixin):
         self._logger: Logger | None = None
 
     def _is_local_operator(
-        self, params: Mapping[str, Any], origin: str | None
+        self, params: Mapping[str, Any], origin: str | None, *, desktop_shell_pid: int | None = None,
     ) -> bool:
         from mobe.core.app.application import DaemonApplication
 
-        if not getattr(self._ipc_peer, "desktop_proxy", False):
-            return DaemonApplication._is_local_operator(self, params, origin)
-        return DaemonApplication._is_local_operator(
-            self, params, origin, desktop_shell_pid=manysys.desktop_shell_pid()
-        )
+        if getattr(self._ipc_peer, "desktop_proxy", False):
+            desktop_shell_pid = manysys.desktop_shell_pid()
+        return DaemonApplication._is_local_operator(self, params, origin, desktop_shell_pid=desktop_shell_pid)
 
     def _log(self, level: str, component: str, event: str, **fields: Any) -> None:
         if self._logger is None:
@@ -272,6 +275,7 @@ class BootstrapWireHost:
         self._workers: dict[threading.Thread, LocalIpcStream] = {}
         self._parked: set[threading.Thread] = set()
         self._slots = threading.BoundedSemaphore(_MAX_CONNECTIONS)
+        self._subscriptions = SubscriptionHub(capacity=_MAX_PARKED)
         self._closed = False
         self.rejected_peers = 0
 
@@ -381,6 +385,7 @@ class BootstrapWireHost:
         with self._state_lock:
             if self._outcome is None:
                 self._outcome = outcome
+        self._subscriptions.seal()
 
     def _bind(self) -> None:
         path = self.socket_path
@@ -490,11 +495,15 @@ class BootstrapWireHost:
                 if not self._peer_allowed(admitted_peer):
                     return
                 try:
-                    line = self._read_frame(connection)
+                    frame = self._read_frame(connection, keep_pipeline=True)
                 except DaemonRequestError as error:
                     reply = self._failure(None, error)
                 else:
-                    if line is None:
+                    if frame is None:
+                        return
+                    line, _, remaining = frame.partition(b"\n")
+                    if ipc_request_metadata(line)[1] == SUBSCRIPTION_METHOD:
+                        self._serve_subscription(connection, line, admitted_peer, pipelined=bool(remaining))
                         return
                     reply = self._respond(line, peer=admitted_peer)
                 written = self._write(connection, reply.frame)
@@ -529,7 +538,7 @@ class BootstrapWireHost:
         with self._state_lock:
             self.rejected_peers += 1
 
-    def _read_frame(self, connection: LocalIpcStream) -> bytes | None:
+    def _read_frame(self, connection: LocalIpcStream, *, keep_pipeline: bool = False) -> bytes | None:
         connection.settimeout(_POLL_SECONDS)
         buffer = bytearray()
         idle_deadline = time.monotonic() + _IDLE_SECONDS
@@ -551,10 +560,34 @@ class BootstrapWireHost:
                 return None
             buffer.extend(chunk)
             if b"\n" in buffer:
-                return bytes(buffer.partition(b"\n")[0])
+                return bytes(buffer if keep_pipeline else buffer.partition(b"\n")[0])
         raise DaemonRequestError(
             ipc_errors.IPC_REQUEST_TOO_LARGE, "bootstrap request exceeded 1 MiB"
         )
+
+    def _serve_subscription(self, connection: LocalIpcStream, line: bytes, peer: LocalIpcPeer, *, pipelined: bool) -> None:
+        def cancelled() -> bool:
+            return self._leaving() or connection.peer_disconnected()
+
+        def open_stream(params):
+            subscription_params(params, bootstrap=True)
+            def authorize() -> None:
+                require_authorized(lambda: local_operator(
+                    self._dispatcher._app, peer_pid(peer), params, desktop=peer.same_user_enforced,
+                ))
+
+            return self._subscriptions.open(
+                document=None, root=None, state=lambda: (self._dispatcher.epoch, "bootstrap"),
+                authorize=authorize,
+            )
+
+        def write(frame: bytes, stopped: Callable[[], bool]) -> bool:
+            return connection.send_response(
+                frame, timeout=5.0, poll_interval=_POLL_SECONDS,
+                should_stop=lambda: cancelled() or stopped(),
+            )
+
+        serve_subscription(line, pipelined=pipelined, open_subscription=open_stream, write=write, cancelled=cancelled)
 
     def _write(self, connection: LocalIpcStream, frame: bytes) -> bool:
         try:
@@ -589,6 +622,8 @@ class BootstrapWireHost:
                     ipc_errors.VERSION_MISMATCH, "unsupported daemon IPC version"
                 )
             method = _non_empty_string(request.get("method"), "method")
+            if method == SUBSCRIPTION_METHOD or "serverStream" in request:
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Invalid IPC stream mode")
             params = request.get("params", {})
             if not isinstance(params, dict):
                 raise DaemonRequestError(

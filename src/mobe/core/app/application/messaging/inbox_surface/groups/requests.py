@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
+from functools import partial
 import time
 import uuid
 from typing import Any
@@ -63,6 +64,7 @@ from mobe.core.domain.messaging.interface import (
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, mint_group_id
 
+from ...subscription import notify_history
 from ..history import conversation_authority
 from .members import Candidate, caller_member_id, owner_candidate, owner_member_id, resolve_member
 
@@ -76,12 +78,13 @@ def group_log(app: Any, *, local_only: bool = False) -> GroupLog:
     if homes is None:
         raise _unavailable()
     placement = OwnerHomeGroupPlacement(homes, conversation_authority(app))
+    on_commit = partial(notify_history, app)
     exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
     if not local_only and exchange is not None:
         from .remote.exchange import SharedLog
 
-        return SharedLog(placement, exchange)
-    return GroupLog(placement=placement)
+        return SharedLog(placement, exchange, on_commit=on_commit)
+    return GroupLog(placement=placement, on_commit=on_commit)
 
 
 def _writer(app: Any) -> str:

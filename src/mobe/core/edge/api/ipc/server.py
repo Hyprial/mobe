@@ -38,6 +38,8 @@ from mobe.kernel import (
     request_cancellation,
 )
 from mobe.core.edge.api.ipc.ipc_request_owner  import IpcRequestOwner
+from mobe.core.edge.api.ipc.subscription import METHOD as SUBSCRIPTION_METHOD
+from mobe.core.edge.api.ipc.subscription import ipc_request_metadata, local_operator, peer_pid as subscription_peer_pid, serve_subscription
 from mobe.core.domain.messaging.dispatch.runtime.diagnostics  import DispatchDiagnostics
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
@@ -126,6 +128,7 @@ class _IpcClientState:
     current_method: str | None = None
     tty_peer: bool = False
     tty_reserved: bool = False
+    subscription_peer: LocalIpcPeer | None = None
 
     def to_json(self) -> JsonObject:
         return {
@@ -273,7 +276,7 @@ class _IpcServerMixin:
             peer_pid = None
         tty_peer = (peer is not None and peer_pid is not None and peer_pid > 0
                     and not peer.uid_unreadable and peer.uid == current_uid())
-        rejected_state = _IpcClientState(peer_pid, connected_since_ms, tty_peer=tty_peer)
+        rejected_state = _IpcClientState(peer_pid, connected_since_ms, tty_peer=tty_peer, subscription_peer=peer)
         active_clients: list[JsonObject] = []
         with self._ipc_clients_lock:
             if self.stop_event.is_set():
@@ -445,7 +448,7 @@ class _IpcServerMixin:
             idle_deadline = time.monotonic() + _IPC_CLIENT_IDLE_TIMEOUT
             if b"\n" not in buffer:
                 continue
-            line, _, _ = buffer.partition(b"\n")
+            line, _, remaining = buffer.partition(b"\n")
             # Domain actors/facades own business ordering.  This lock only
             # fences socket admission against shutdown; no slow lifecycle,
             # workflow or adapter operation can convoy unrelated IPC.
@@ -461,6 +464,10 @@ class _IpcServerMixin:
                     peer_pid = state.peer_pid
                 else:
                     peer_pid = None
+            if method == SUBSCRIPTION_METHOD:
+                stream_peer = state.subscription_peer if state is not None else None
+                self._serve_subscription(connection, line, stream_peer, pipelined=bool(remaining))
+                return
             response = self._dispatch_ipc_response(
                 connection,
                 line,
@@ -500,6 +507,27 @@ class _IpcServerMixin:
         raise DaemonRequestError(
             ipc_errors.IPC_REQUEST_TOO_LARGE, "daemon IPC request exceeded 8 MiB"
         )
+
+    def _serve_subscription(
+        self, connection: _IpcStream, line: bytes, peer: LocalIpcPeer | None, *, pipelined: bool,
+    ) -> None:
+        def cancelled() -> bool:
+            return self._ipc_closing or self.stop_event.is_set() or self._ipc_peer_disconnected(connection)
+
+        def open_stream(params):
+            return self.open_subscription(
+                params, authorize=lambda: local_operator(
+                    self, subscription_peer_pid(peer), params, desktop=bool(peer and peer.same_user_enforced),
+                ),
+            )
+
+        def write(frame: bytes, stopped: Callable[[], bool]) -> bool:
+            return _write_ipc_response(
+                connection, frame, timeout=5.0, poll_interval=_IPC_CLIENT_POLL_INTERVAL,
+                should_stop=lambda: cancelled() or stopped(),
+            )
+
+        serve_subscription(line, pipelined=pipelined, open_subscription=open_stream, write=write, cancelled=cancelled)
 
     def _serve_tty_handoff(self, connection, state, request, result, send) -> None:
         if not isinstance(connection, LocalIpcStream) or not connection.supports_tty_handoff():
@@ -558,16 +586,7 @@ class _IpcServerMixin:
             with self._ipc_clients_lock:
                 state.tty_reserved = False
 
-    @staticmethod
-    def _ipc_request_metadata(line: bytes) -> tuple[object, str | None]:
-        try:
-            request = json.loads(line)
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return None, None
-        if not isinstance(request, dict):
-            return None, None
-        method = request.get("method")
-        return request.get("id"), method if isinstance(method, str) else None
+    _ipc_request_metadata = staticmethod(ipc_request_metadata)
 
     @staticmethod
     def _ipc_peer_disconnected(connection: _IpcStream) -> bool:
@@ -709,6 +728,8 @@ class _IpcServerMixin:
                     ipc_errors.VERSION_MISMATCH, "unsupported daemon IPC version"
                 )
             method = _required_string(request.get("method"), "method")
+            if method == SUBSCRIPTION_METHOD or "serverStream" in request:
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Invalid IPC stream mode")
             if "ttyHandoff" in request and (method != "agent.tui.attach" or request["ttyHandoff"] is not True):
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Invalid terminal handoff request")
             params = request.get("params", {})
