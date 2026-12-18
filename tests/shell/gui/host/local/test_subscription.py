@@ -75,3 +75,59 @@ def test_stream_is_pinned_scoped_and_released(tmp_path, monkeypatch, retire):
         drive(local, scenario)
     finally:
         local.close()
+
+
+def test_scope_switch_waits_for_teardown_without_opening_two_peers(tmp_path, monkeypatch):
+    world(tmp_path, monkeypatch, phase="serving")
+    local = open_local(tmp_path)
+    peers = []
+
+    def connect(*args, **kwargs):
+        assert all(peer.closed.is_set() for peer in peers)
+        peers.append(Peer())
+        return peers[-1]
+
+    monkeypatch.setattr(streams, "connect_local_ipc", connect)
+
+    async def scenario(gateway):
+        opened = await gateway.open()
+        origin = urlsplit(ORIGIN)
+        headers = {**opened.headers(), "accept": "text/event-stream", "host": origin.netloc,
+                   "origin": ORIGIN, "content-type": "application/json"}
+        scope = {"type": "http", "path": PATH, "method": "POST", "server": (origin.hostname, origin.port),
+                 "headers": [(k.encode(), v.encode()) for k, v in headers.items()]}
+        queues = [asyncio.Queue(), asyncio.Queue()]
+        ready = [asyncio.Event(), asyncio.Event()]
+
+        async def serve(index, body):
+            await queues[index].put({"type": "http.request", "body": body})
+
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    assert message["status"] == 200
+                if message.get("body", b"").startswith(b"event: reset"):
+                    ready[index].set()
+
+            await gateway.app(scope, queues[index].get, send)
+
+        async with asyncio.timeout(15), asyncio.TaskGroup() as tasks:
+            first = tasks.create_task(serve(0, b"{}"))
+            await ready[0].wait()
+            replacement = tasks.create_task(serve(1, b'{"conversationId":"g.aaaaaaaaaaaaaaaaaaaaaaaaaa"}'))
+            while not next(iter(gateway.app.stream_views.values())).waiting:
+                await asyncio.sleep(0)
+            assert len(peers) == 1
+            duplicate = await gateway.call(PATH, method="POST", body={}, headers=headers)
+            assert duplicate.status == 429
+            await queues[0].put({"type": "http.disconnect"})
+            await first
+            await ready[1].wait()
+            assert len(peers) == 2 and peers[0].closed.is_set()
+            await queues[1].put({"type": "http.disconnect"})
+            await replacement
+        assert not gateway.app.stream_views and peers[1].closed.is_set()
+
+    try:
+        drive(local, scenario)
+    finally:
+        local.close()

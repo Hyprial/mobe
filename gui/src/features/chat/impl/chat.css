@@ -24,8 +24,12 @@
   column-gap: var(--ui-space-2);
 }
 
-.chat-view__new-group {
+.chat-view__actions {
   grid-column: 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
 }
 
 .chat-view__head > .ui-shell-back {

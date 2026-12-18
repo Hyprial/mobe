@@ -234,7 +234,7 @@ class HostApp:
         self.live = live
         self.dev_tools = dev_tools
         self.upstream = upstream
-        self.stream_views: set[str] = set()
+        self.stream_views: dict[str, StreamReply] = {}
         self.clock = clock
         self.store = SessionStore(config, clock=clock, tokens=tokens)
         self.authority = AuthorityView(config, self.store.invalidate_business_sessions, authority)

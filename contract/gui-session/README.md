@@ -168,8 +168,11 @@ through a conforming HTTP/1.1 stack, and a target not starting with `/daemon/` a
 **Subscriptions.** The session advertises `mode: server-stream` only for a read-only stream.
 `POST /daemon/request/daemon.subscribe` requires the session cookie, view, generation,
 `X-Mobe-Catalog-Digest` and `Accept: text/event-stream`. Missing stream headers yield
-400 `INVALID_ARGUMENT`. The session host admits one stream per view and four per host,
-then returns 429 `HTTP_BUSY`. It rechecks the session before forwarding each event and closes
+400 `INVALID_ARGUMENT`. The session host admits one stream per view and four per host.
+During a scope switch, one replacement per view can wait up to 500 ms for the previous
+stream to release its slot. This wait opens no upstream connection. The host returns
+429 `HTTP_BUSY` if capacity is still unavailable or another replacement is already waiting.
+It rechecks the session before forwarding each event and closes
 on disconnect, expiry, rotation or authority change. Only errors before the first validated
 frame use JSON. Stream responses carry no content length and use `Cache-Control: no-store`.
 See the [subscription contract](../daemon-request/README.md).
