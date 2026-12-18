@@ -111,6 +111,8 @@ class ZenohUserDeliveryEndpoint:
                 return None
         except ValueError:
             return None
+        if not self._authority.owns(owner):
+            return None
         result = self._authority.receipt_for_key(operation, sender=sender)
         if result is None:
             result = UserDeliveryResult(
@@ -198,16 +200,26 @@ class ZenohUserDeliveryTransport:
 
     def legacy_receipt(self, request: UserDeliveryRequest) -> UserDeliveryResult | None:
         key = self._keys.user_status(request.owner, request.sender, request.idempotency_key)
+        absent = None
         try:
             for sample in self._session.get(key, timeout=self._receipt_timeout):
                 result = decode_user_result(sample.payload)
-                if result.code == LEGACY_USER_DELIVERY_ABSENT or result.message_id == request.message_id:
+                if result.code == LEGACY_USER_DELIVERY_ABSENT:
+                    absent = result
+                    continue
+                if result.message_id == request.message_id:
                     return result
+                return UserDeliveryResult(
+                    request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+                    message="legacy user delivery status conflicted",
+                )
         except Exception as error:
             return UserDeliveryResult(
                 request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
                 message=f"legacy user delivery status unavailable: {type(error).__name__}",
             )
+        if absent is not None:
+            return absent
         return UserDeliveryResult(
             request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
             message="legacy user delivery status unavailable",

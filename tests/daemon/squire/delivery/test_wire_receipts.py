@@ -118,6 +118,21 @@ def test_sender_reads_a_legacy_user_delivery_receipt_by_operation_key():
     )
 
 
+def test_sender_prefers_owned_legacy_receipt_over_non_owner_absent():
+    session = Mock()
+    result = UserDeliveryResult(REQUEST.message_id, True, native_message_id="platform-old")
+    absent = UserDeliveryResult(
+        REQUEST.message_id, False, code=LEGACY_USER_DELIVERY_ABSENT,
+        definitely_not_sent=True,
+    )
+    session.get.return_value = [
+        SimpleNamespace(payload=encode_user_result(absent)),
+        SimpleNamespace(payload=encode_user_result(result)),
+    ]
+    transport = ZenohUserDeliveryTransport(session, keys=KeySpace())
+    assert transport.legacy_receipt(REQUEST) == result
+
+
 def test_sender_fails_closed_when_legacy_status_has_no_reply():
     session = Mock()
     session.get.return_value = []
@@ -141,5 +156,20 @@ def test_receiver_reports_absent_legacy_status_without_waiting(actor_host, tmp_p
     try:
         payload = status(KeySpace().user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key))
         assert decode_user_result(payload).code == LEGACY_USER_DELIVERY_ABSENT
+    finally:
+        endpoint.close()
+
+
+def test_non_owner_does_not_report_absent_legacy_status(actor_host, tmp_path):
+    receiver = ReceiverUserDelivery(
+        node_id="receiver", owns=lambda owner: owner == "other",
+        ledger=UserDeliveryLedger(tmp_path / "deliveries.json"),
+    )
+    actor = UserDeliveryActor(receiver, actor_host=actor_host)
+    session = Mock()
+    endpoint = ZenohUserDeliveryEndpoint(session, actor, keys=KeySpace())
+    status = session.declare_queryable.call_args_list[0].args[1]
+    try:
+        assert status(KeySpace().user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key)) is None
     finally:
         endpoint.close()

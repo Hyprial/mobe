@@ -100,6 +100,7 @@ class UserDeliveryActor:
                 undelivered_sink=self._undelivered,
             )
         )
+
         self._effects = actor_host.effect_lane(
             name="user-delivery-io",
             execute=self._execute,
@@ -107,6 +108,9 @@ class UserDeliveryActor:
             capacity=capacity,
             workers=4,
         )
+
+    def owns(self, owner: str) -> bool:
+        return self._receiver.owns(owner)
 
     def admit(self, request: UserDeliveryRequest) -> AdmissionResult:
         fingerprint = request.fingerprint

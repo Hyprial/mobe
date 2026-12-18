@@ -138,6 +138,22 @@ def test_agent_direct_continues_without_legacy_operation_after_explicit_absence(
     )
 
 
+def test_agent_direct_does_not_create_new_delivery_when_legacy_status_is_unknown(people, directory, monkeypatch):
+    first, _second = people
+    monkeypatch.setattr(
+        first._user_delivery,
+        "legacy_receipt",
+        lambda request: UserDeliveryResult(
+            request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+        ),
+        raising=False,
+    )
+    result = send(first, recipient=BOB, key="legacy-unknown")
+    assert not result["ok"] and result["deliveries"][0]["queued"] is False
+    assert result["deliveries"][0]["code"] == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    assert not first._inbox.outbox_items()
+
+
 @pytest.mark.parametrize("case", ["no-organization", "unpublished", "other-space", "replaced", "duplicate", "wrong-owner", "reply"])
 def test_agent_cannot_bypass_admission_or_fall_back_to_a_platform(people, directory, case):
     first, second = people
