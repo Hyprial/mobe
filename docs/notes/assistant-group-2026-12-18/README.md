@@ -1,6 +1,6 @@
 # 从 Agent 回复继续建群
 
-跟踪 [#1188](https://github.com/Hyprial/mobe/issues/1188)，沿用 [#1213 的设计](../../design/group-delivery-and-creation-2026-12-17.md)。
+跟踪 #1188，沿用 [#1213 的设计](../../design/group-delivery-and-creation-2026-12-17.md)。
 
 ## 原场景和修前检查
 
@@ -29,3 +29,7 @@
 - `npm --prefix gui run test:unit -- tests/features/chat tests/features/chat-entry tests/features/group-journey tests/app/scoped-chat-services.test.tsx tests/app/page-availability-gating.test.tsx` 通过 212 项。
 - `npm --prefix gui run build`、`verify:dev-product-parity` 通过。通用 `verify:dev-browser-parity` 通过 17 项，未将其计为上述实测。样式检查未命中新行。
 - Safari、原验收包、真实模型及其沙箱、其他操作系统的原生壳为 UNKNOWN。未增加代理建群工具或申请新的系统权限。
+
+## 合入 326673044 后复核
+
+集成树重新跑上面的聊天、表单与入口用例，加上主题和不可用文案检查，共 15 文件 226 项通过。生产构建和双入口检查均通过，浏览器矩阵 17 项通过。另用正式会话 host 重新跑 1440 和 390 两条用户路径，两端宽度各收到一次原件、一次回复、一次手工确认，群内无自动发言，成员、最近列表及私人草稿读回通过。修正本次说明里违反旧名称检查的一处仓库链接，不调整允许列表。
