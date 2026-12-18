@@ -218,6 +218,36 @@ def test_daemon_handshake_requires_a_consistent_backend_hint(ready_hint, catalog
         assert authority.backend_phase == expected_phase
 
 
+@pytest.mark.parametrize("second", ["stable", "repeated", "reversed", "legacy", "wrong-epoch"])
+def test_session_probe_rechecks_one_serving_to_reconciled_edge(second: str) -> None:
+    serving = backend_hint()
+    reconciled = backend_hint(phase="reconciled")
+    followup = {
+        "stable": (reconciled, reconciled),
+        "repeated": (serving, reconciled),
+        "reversed": (reconciled, serving),
+        "legacy": ([], []),
+        "wrong-epoch": (backend_hint("other", "reconciled"),) * 2,
+    }[second]
+    hints = iter((serving, reconciled, *followup))
+    requests = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, request.url.path))
+        payload = ready_payload() if request.url.path == "/readyz" else catalog_payload()
+        return httpx.Response(200, json=payload, headers=next(hints))
+
+    client = UpstreamClient(transport=httpx.MockTransport(handle))
+    if second == "stable":
+        authority = asyncio.run(client.describe(host_config()))
+        assert (authority.backend_epoch, authority.backend_phase) == (EPOCH, "reconciled")
+    else:
+        with pytest.raises(HostFailure) as caught:
+            asyncio.run(client.describe(host_config()))
+        assert (caught.value.status, caught.value.code) == (502, "UPSTREAM_CONTRACT_MISMATCH")
+    assert requests == [("GET", "/readyz"), ("GET", "/daemon/request")] * 2
+
+
 def test_probe_calls_carry_the_bearer_and_nothing_from_the_browser() -> None:
     upstream = FakeUpstream()
     describe(upstream)

@@ -388,8 +388,12 @@ direct refusals below.
 12. When both responses omit both backend hint headers, the session catalog omits
     `backendPhase`. Otherwise both responses MUST carry the same well-formed pair (section 6)
     and the header epoch MUST equal both `backend.epoch` body values. The session catalog's
-    `backendPhase` is the verified header phase. A missing, malformed or inconsistent pair
-    fails the probe with 502 `UPSTREAM_CONTRACT_MISMATCH`.
+    `backendPhase` is the verified header phase. When the first reconciliation finishes
+    between the two reads (`serving` then `reconciled` for the same verified epoch and
+    serving principal), discard that snapshot and repeat both GETs once. Both new replies
+    MUST confirm `reconciled` with unchanged owner, node, epoch and digests. Never retry a
+    relayed business request. A missing, malformed or otherwise inconsistent pair fails
+    the probe with 502 `UPSTREAM_CONTRACT_MISMATCH`.
 
 **Contract Mock driver** (`GET /healthz` without the bearer, `GET /mock/contract`):
 `/healthz` status 200 and `ok === true`, else 503 `HTTP_NOT_READY`; `/mock/contract` status

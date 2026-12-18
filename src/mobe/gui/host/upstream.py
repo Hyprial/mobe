@@ -1,7 +1,9 @@
 # Decision record (GUI session host, PR 2b):
 # - The host never becomes a business request router. It verifies the selected
-#   upstream's ready/catalog projection once per session mint or refresh, then
-#   relays the canonical method path and its envelope unchanged.
+#   upstream's ready/catalog projection at session mint or refresh, then
+#   relays the canonical method path and its envelope unchanged. Only the
+#   read-only probe may repeat once if the first reconciliation finished
+#   between its two GETs (#1287); both new snapshots must confirm that edge.
 # - The upstream bearer, principal and endpoint stay host-only. Browser cookies
 #   and identity headers are never forwarded; only accept, content-type, the
 #   pinned catalog digest, the request id and the bearer cross.
@@ -10,7 +12,7 @@
 #   upstream is the configured loopback endpoint and nothing else.
 # - A failure before a response is not-dispatched for a read and unknown for a
 #   write; an unreadable or invalid response to a write is unknown. The host
-#   never retries.
+#   never retries a relayed request.
 # - The client keeps no cookie: upstream Set-Cookie is refused by a reject-all
 #   policy, so nothing an upstream sets can ever return on a later call, across
 #   sessions and authority rotations. The request headers are built from one
@@ -42,7 +44,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.cookiejar import DefaultCookiePolicy
 from typing import Any
 
@@ -182,14 +184,29 @@ class UpstreamClient:
         return await self._describe_mock(config)
 
     async def _describe_daemon(self, config: HostConfig) -> SessionAuthority:
-        status, ready_headers, ready = await self.get_json(config, "/readyz", authenticated=True)
-        if status != 200:
-            raise _status_failure(status, ready)
-        identity = _check_ready(ready, config.principal)
-        status, catalog_headers, catalog = await self.get_json(config, "/daemon/request", authenticated=True)
-        if status != 200:
-            raise _status_failure(status, catalog)
-        return _check_catalog(catalog, catalog_headers, identity, config.principal, ready_headers=ready_headers)
+        previous: _Identity | None = None
+        while True:
+            status, ready_headers, ready = await self.get_json(config, "/readyz", authenticated=True)
+            if status != 200:
+                raise _status_failure(status, ready)
+            identity = _check_ready(ready, config.principal)
+            status, catalog_headers, catalog = await self.get_json(config, "/daemon/request", authenticated=True)
+            if status != 200:
+                raise _status_failure(status, catalog)
+            authority = _check_catalog(catalog, catalog_headers, identity, config.principal)
+            ready_hint = _backend_hint(ready_headers)
+            catalog_hint = _backend_hint(catalog_headers)
+            if (previous is None and config.principal is not None
+                    and ready_hint == (identity.epoch, "serving") and catalog_hint == (identity.epoch, "reconciled")):
+                previous = identity
+                continue
+            if previous is not None and (identity != previous or ready_hint != (previous.epoch, "reconciled")):
+                raise _mismatch("the daemon changed during the reconciliation check")
+            if ready_hint is not None and ready_hint == catalog_hint and ready_hint[0] == identity.epoch:
+                return replace(authority, backend_phase=ready_hint[1])
+            if any(name in headers for headers in (ready_headers, catalog_headers) for name in _BACKEND_HINT_HEADERS):
+                raise _mismatch("the daemon readiness and catalog backend hints are invalid or differ")
+            return authority
 
     async def _describe_mock(self, config: HostConfig) -> SessionAuthority:
         status, _, health = await self.get_json(config, "/healthz", authenticated=False)
@@ -408,15 +425,6 @@ def _backend_hint(headers: httpx.Headers) -> tuple[str, str] | None:
     return epoch, phase
 
 
-def _check_backend_phase(ready_headers: httpx.Headers, catalog_headers: httpx.Headers, epoch: str) -> str | None:
-    ready_hint = _backend_hint(ready_headers)
-    if ready_hint is not None and ready_hint == _backend_hint(catalog_headers) and ready_hint[0] == epoch:
-        return ready_hint[1]
-    if any(name in headers for headers in (ready_headers, catalog_headers) for name in _BACKEND_HINT_HEADERS):
-        raise _mismatch("the daemon readiness and catalog backend hints are invalid or differ")
-    return None
-
-
 @dataclass(frozen=True)
 class _Identity:
     owner: str | None
@@ -456,8 +464,6 @@ def _check_catalog(
     headers: httpx.Headers,
     identity: _Identity,
     principal: Principal | None,
-    *,
-    ready_headers: httpx.Headers,
 ) -> SessionAuthority:
     if catalog.get("ok") is not True:
         raise _mismatch("the daemon catalog is not ok")
@@ -501,7 +507,6 @@ def _check_catalog(
         http_contract_version=version if isinstance(version, int) and not isinstance(version, bool) and version > 0 else 1,
         catalog_version=_text(catalog.get("catalogVersion")) or "1",
         methods=methods,
-        backend_phase=_check_backend_phase(ready_headers, headers, identity.epoch),
     )
 
 
