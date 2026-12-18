@@ -102,15 +102,17 @@ export function App({
 
   const effectiveState = useMemo(() => applyStateSeed(state, stateSeed), [state, stateSeed]);
 
-  const connectedCapabilities = useMemo(
-    () => backend?.status === 'connected' ? createConnectedGuiCapabilities(backend.connection) : undefined,
-    [backend],
-  );
+  const connectedCapabilities = useMemo(() => {
+    if (backend?.status !== 'connected') return undefined;
+    const ports = createConnectedGuiCapabilities(backend.connection);
+    return chatDrafts && ports.chatSession && backend.connection.descriptor.driver === 'daemon'
+      ? { ...ports, chatDrafts } : ports;
+  }, [backend, chatDrafts]);
   const effectiveCapabilities = useMemo<GuiCapabilities | undefined>(() => (
     connectedCapabilities === undefined
       ? capabilities
-      : Object.freeze({ ...connectedCapabilities, ...(capabilities ?? {}), ...(chatDrafts ? { chatDrafts } : {}) })
-  ), [capabilities, connectedCapabilities, chatDrafts]);
+      : Object.freeze({ ...connectedCapabilities, ...(capabilities ?? {}) })
+  ), [capabilities, connectedCapabilities]);
   const backendState: BackendState = backend ?? { status: 'unavailable' };
   return (
     <BackendProvider value={backendState}>
