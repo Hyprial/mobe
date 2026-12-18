@@ -36,6 +36,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { browserDrafts } from './app/browser-drafts';
 import { Button, LoadingState } from './components/primitives';
 import brandMark from './assets/brand/mobe-mark.svg';
 import {
@@ -142,7 +143,11 @@ async function renderApp(): Promise<void> {
   }
 
   const application = createRoot(root);
-  const changing = (reason: BackendTransition) => application.render(<BootstrapTransition reason={reason} />);
+  const drafts = browserDrafts();
+  const changing = (reason: BackendTransition) => {
+    drafts?.change(reason);
+    application.render(<BootstrapTransition reason={reason} />);
+  };
   changing('reconnect');
   let page: GuiPage | undefined;
   const rememberPage = (next: GuiPage) => { page = next; };
@@ -151,6 +156,7 @@ async function renderApp(): Promise<void> {
       <StrictMode>
         <App
           key={bootstrap.session.generation}
+          chatDrafts={drafts?.connect(bootstrap.session)}
           backend={{ status: 'connected', connection: bootstrap.connection }}
           initialPage={page}
           onPageChange={rememberPage}
@@ -158,7 +164,11 @@ async function renderApp(): Promise<void> {
       </StrictMode>,
     );
   };
-  const failed = (error: unknown) => application.render(<StrictMode><BootstrapUnavailable error={error} /></StrictMode>);
+  const failed = (error: unknown) => {
+    if (error instanceof BrowserBootstrapError && (error.status === 401 || error.status === 403
+      || error.code === 'SESSION_VIEW_MISMATCH' || error.code === 'SESSION_REQUIRED')) drafts?.clear();
+    application.render(<StrictMode><BootstrapUnavailable error={error} /></StrictMode>);
+  };
   try {
     const bootstrap = await connectBrowserBackend();
     connected(bootstrap);
@@ -172,7 +182,7 @@ async function renderApp(): Promise<void> {
       changing,
       failed,
     });
-    window.addEventListener('pagehide', stop, { once: true });
+    window.addEventListener('pagehide', () => { drafts?.leave(); stop(); }, { once: true });
     window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
   } catch (error) {
     failed(error);

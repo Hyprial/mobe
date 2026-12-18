@@ -119,10 +119,17 @@ export class TabDrafts {
     this.removals.clear();
   }
 
-  private erase(): void {
+  static clear(storage: Vault): boolean {
     try {
-      this.storage.removeItem(KEY);
+      storage.removeItem(KEY);
+      return true;
     } catch {
+      return false;
+    }
+  }
+
+  private erase(): void {
+    if (!TabDrafts.clear(this.storage)) {
       this.notice = WARNING;
       this.retire(false);
     }

@@ -48,6 +48,7 @@ import { landingRoute, type GuiPage } from './state/routes';
 export interface AppProps {
   readonly backend?: BackendState;
   readonly capabilities?: GuiCapabilities;
+  readonly chatDrafts?: GuiCapabilities['chatDrafts'];
   /**
    * Composition-only initial route: seeds `state.page` before any user
    * navigation. It never seeds business data, so a connected backend keeps
@@ -72,6 +73,7 @@ export interface AppProps {
 export function App({
   backend,
   capabilities,
+  chatDrafts,
   initialPage,
   onPageChange,
   initialState,
@@ -107,8 +109,8 @@ export function App({
   const effectiveCapabilities = useMemo<GuiCapabilities | undefined>(() => (
     connectedCapabilities === undefined
       ? capabilities
-      : Object.freeze({ ...connectedCapabilities, ...(capabilities ?? {}) })
-  ), [capabilities, connectedCapabilities]);
+      : Object.freeze({ ...connectedCapabilities, ...(capabilities ?? {}), ...(chatDrafts ? { chatDrafts } : {}) })
+  ), [capabilities, connectedCapabilities, chatDrafts]);
   const backendState: BackendState = backend ?? { status: 'unavailable' };
   return (
     <BackendProvider value={backendState}>
