@@ -100,6 +100,7 @@
 | <a id="d-gui-tabs"></a>旧 Agent 列表、详情、表单和逐 Agent 凭据页签 | 2026-12-10 发布 | [变更记录 L108](../../CHANGELOG.md#L108) | 被 [改用新版原型完整替换旧界面](#d-gui-v4) 取代 | GUI 设备页、Agent 入口 | 界面退役不推导后台方法退役 |
 | <a id="d-gui-catalog"></a>GUI 方法目录按 daemon epoch 和阶段核对，静态声明与投影复用，变化经响应头和 SSE 通知 | 2026-12-18 | [目录刷新设计](../design/gui-catalog-2026-12-18.md) · #1287、#1286 | 已裁定，待实现 | daemon request、会话 host、共享客户端 | 取代 H-01 §8 的定时和无条件重取。身份、就绪、契约与逐次授权检查保留 |
 | <a id="d-request"></a>GUI 业务数据只经 daemon request | 2026-11-14 | [负责人裁定 L112](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L112) | 生效中 | GUI 传输、请求路径检查 | 例外与待删清单只减 |
+| <a id="d-gui-sse"></a>GUI 直接订阅 SSE，以变更提示触发历史补读，取代前台两秒轮询；目录代次和阶段复用同一流 | 2026-12-18 | [变更订阅设计](../design/gui-sse-2026-12-18.md) · #1286、#1287 | 已定方向，待实现 | 直聊、群聊、会话 host、Daemon Request、移动准入 | 只扩展只读流；写入仍需原请求回执。不增加等待方法、不另开业务入口。 |
 | <a id="d-mock"></a>模拟数据来自 OpenAPI 示例，复用单一引擎 | 2026-11-15 | [负责人裁定 L118](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L118) | 生效中 | gui/contract-mock、契约 | 不得添加手写业务应答 |
 | <a id="d-node-host"></a>Node GUI host 和 npm start | 2026-11-16 | [现行契约](../../contract/gui-session/README.md) | 被 [Python 会话 host 内嵌 daemon driver 的 request_http](#d-python-host) 取代 | GUI 开发与安装 | 保留 Vite 和 Contract Mock |
 | <a id="d-file-auth"></a>GUI 通过文件交接 authority 和启动配置 | 2026-11-20 | [负责人裁定 L72](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L72) | 被 [Python 会话 host 内嵌 daemon driver 的 request_http](#d-python-host) 取代 | GUI launcher、会话 host | MOBE_GUI_AUTHORITY_PATH 已删，独立运维服务另核 |

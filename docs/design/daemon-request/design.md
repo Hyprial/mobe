@@ -1,5 +1,7 @@
 # daemon request / CLI 拆分设计（A 公共基础与 C / 0.5.6，待审）
 
+> 2026-12-18：[GUI 变更订阅](../../reference/decisions.md#d-gui-sse)为方法模式新增只读 `server-stream`，下文 `unary / cursor-poll` 不再是目标全集。
+
 > 2026-10-28 执行更新：用户已批准 A 开工；五卡已建、DeepSeek Flash Max 开发、协调者验收。最新状态以 [执行记录](execution-2026-10-28.md) 为准；下文原审批描述保留作来源，C 审批边界不变。
 
 - 状态：**设计提案；A 留档后由用户明确批准开工，C 保留 Allen 设计审阅要求。尚无实施授权。**
