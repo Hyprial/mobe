@@ -147,7 +147,7 @@ def test_permissions_catalog_and_guard_serialization(tmp_path):
 
 
 def test_unsupported_legacy_and_invalid_inputs(policy):
-    for version in (None, "", "0.1.6097", "0.1.6099", "v0.1.6098", 6098):
+    for version in (None, "", "0.1.6003", "0.1.6097", "0.1.6099", "v0.1.6098", 6098):
         mgmt = MockManagement(version=version)
         accounts = MagpieAccounts(mgmt, policy=policy)
         cap = accounts.catalog()["capabilities"][0]

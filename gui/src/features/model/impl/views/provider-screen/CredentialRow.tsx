@@ -20,7 +20,7 @@ export interface CredentialRowProps {
   readonly credential: CredentialRowModel;
   readonly index: number;
   readonly writeBlocked: boolean;
-  readonly switchBusy: boolean;
+  readonly switchDisabled: boolean;
   readonly canSwitch: boolean;
   readonly canRemove: boolean;
   readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
@@ -45,7 +45,7 @@ export function CredentialRow({
   credential,
   index,
   writeBlocked,
-  switchBusy,
+  switchDisabled,
   canSwitch,
   canRemove,
   onSetEnabled,
@@ -60,7 +60,6 @@ export function CredentialRow({
   const displayLabel = masked ? `${kindLabel} ${index + 1}` : maskCredentialLabel(credential.id, credential.kind, index).label;
   const status = stateBadge(providerEnabled, credential.enabled);
   const menuLabel = `${kindLabel} ${displayLabel} 操作菜单`;
-  const switchDisabled = writeBlocked || switchBusy;
 
   useEffect(() => {
     if (!menuOpen) return undefined;
