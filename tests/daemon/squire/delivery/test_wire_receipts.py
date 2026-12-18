@@ -219,8 +219,9 @@ class _StatusApp:
     node_id = "device-a"
     owner = "u.ou_aaaaaaaaaaaaaaaa"
 
-    def __init__(self, members):
+    def __init__(self, members, spaces=None):
         self._members = members
+        self._spaces = spaces or [_Space("space-a")]
 
     def _bound_inbox_uid(self):
         return self.owner
@@ -229,7 +230,7 @@ class _StatusApp:
         return self._members
 
     def _require_orgfs_runtime(self):
-        return _OrgRuntime([_Space("space-a")])
+        return _OrgRuntime(self._spaces)
 
     def _owner_copy_policy(self, _target):
         return None
@@ -261,3 +262,30 @@ def test_status_ownership_fails_closed_when_roster_is_unknown(monkeypatch):
     monkeypatch.setattr(direct_users, "org_from_space_name", lambda *_args, **_kwargs: "org/test")
     monkeypatch.setattr(direct_users, "verified_roster", lambda *_args, **_kwargs: None)
     assert not status_owns_user_delivery(app, app.owner)
+
+
+def test_status_ownership_rejects_same_uid_device_in_another_org(monkeypatch):
+    owner = _StatusApp.owner
+    revision = "a" * 64
+    views = {
+        "space-a": {
+            "spaceId": "space-a", "tailnetId": "tailnet-a", "revision": revision,
+            "tailnetRevision": 1, "members": [{
+                "state": "active", "revision": revision, "uid": owner,
+                "deviceId": "device-a", "addedAt": "seat-a",
+            }],
+        },
+        "space-b": {
+            "spaceId": "space-b", "tailnetId": "tailnet-b", "revision": revision,
+            "tailnetRevision": 1, "members": [{
+                "state": "active", "revision": revision, "uid": owner,
+                "deviceId": "device-b", "addedAt": "seat-b",
+            }],
+        },
+    }
+    app = _StatusApp(views["space-a"], spaces=[_Space("space-a"), _Space("space-b")])
+    monkeypatch.setattr(direct_users, "org_from_space_name", lambda *_args, **_kwargs: "org/test")
+    monkeypatch.setattr(
+        direct_users, "verified_roster", lambda _app, _fs, space: views[space]
+    )
+    assert not status_owns_user_delivery(app, owner)

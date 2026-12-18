@@ -106,6 +106,8 @@ def owner_device_status(app: Any, owner: str) -> bool | None:
         if view is None:
             return None
         members = view["members"]
+        if any(row["uid"] == uid and row["deviceId"] != app.node_id for row in members):
+            return False
         local = next(
             (row for row in members if row["deviceId"] == app.node_id and row["uid"] == uid),
             None,
@@ -113,6 +115,4 @@ def owner_device_status(app: Any, owner: str) -> bool | None:
         if local is None:
             continue
         found_local = True
-        if any(row["uid"] == uid and row["deviceId"] != app.node_id for row in members):
-            return False
     return True if found_local else None
