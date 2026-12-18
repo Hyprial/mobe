@@ -300,6 +300,7 @@
 | KP-466 | 运行中的 turn 收到排队批次后，测试首次派发计数为 0，预期为 1 | 登记观察，原因 UNKNOWN，2026-12-16 |
 | KP-467 | 脚本安装升级失败后 `mobe` 命令消失 | 修复中，已验证重跑安装脚本可恢复，2026-12-16 |
 | KP-468 | Discord 网关收到关闭码 4002 后，测试等待第二次连接超时 | 待查，原因 UNKNOWN，2026-12-17 |
+| KP-469 | macOS 上 TTY 交接测试超时、主端查询报错与描述符清理失败 | 待测，2026-12-18 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5247,3 +5248,10 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与依据。dev `e4fd563b6c` 的 gate `50014117689` 首轮 pytest (2) 作业 `154170834850` 中，`tests/daemon/adapters/discord/test_gateway_ws.py::test_remote_resume_close_codes_reconnect_with_durable_tuple[4002]` 在第 430 行等待第二次连接，3 秒后抛出 `TimeoutError`。回环服务同时记录握手失败，读取 HTTP 请求行时连接已关闭。尚未执行新连接上的会话恢复断言。
 - 影响与规避。该用例与 KP-438 一同失败，首轮未能推进 internal 轨道。同一提交仅重跑失败作业一次，第二轮 pytest (2) 作业 `154184372029` 为 10100 passed、27 skipped、2 xfailed，gate 通过。两项失败的根因仍未确定。线上 Discord 重连影响 UNKNOWN。暂无已验证的规避办法。再次出现时对照关闭事件、拨号和握手的时间记录。
 - 负责人。Discord adapter 维护者。
+
+## KP-469 macOS 上 TTY 交接测试超时、主端查询报错与描述符清理失败
+
+- 决定（2026-12-18）。待测。与手机入口无关，保留原断言和超时，另查终端与描述符生命周期。
+- 现象与依据。macOS、Python 3.12，`uv run pytest -q tests/daemon/ipc/platform/test_tty_handoff.py` 在未改产品的 `1993908c88` 上为 19 通过、1 跳过、2 失败、1 清理错误。`test_cli_pty_handoff_waits_for_viewer_and_restores_terminal` 等待超时，`test_reject_invalid_descriptors[master]` 在 `os.ttyname` 报 `Errno 34`，`[two]` 结束时有一个描述符未释放。`22669f0404` 的调用方测试集复现相同三项。
+- 影响与规避。此环境无法用该文件证明 TTY 交接通过；真实终端影响和根因 UNKNOWN。暂无已验证规避办法，单列该文件的基线与候选结果，不用其他 IPC 测试替代。
+- 负责人。本机 IPC 与终端交接维护者。
