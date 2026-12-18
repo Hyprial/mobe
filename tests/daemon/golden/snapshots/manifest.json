@@ -505,6 +505,10 @@
    "covered": false,
    "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
+  "feed.blocks.recover": {
+   "covered": false,
+   "reason": "New paired-device read for #1141 with no previous response to preserve. Per-query tickets and current pairing state are tested in tests/daemon/feed/recovery and tests/daemon/feed/test_device_exchange.py."
+  },
   "feed.blocks.ref.resolve": {
    "covered": false,
    "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"

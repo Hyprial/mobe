@@ -637,4 +637,9 @@ NATIVE_ORIGINS_PART = {
     "core/app/updates/staging.py": ("resident", ("new-module: stage, verify and roll back script upgrades",)),
     "core/domain/cells/kinds/org/network/preview/__init__.py": ("resident", ("new-module: persist and invalidate invitation projections before directory changes",)),
     "core/domain/cells/kinds/org/network/preview/session.py": ("resident", ("new-module: bind one-use invitation checks to the current principal and device",)),
+    "core/app/application/messaging/feed/recovery.py": ("resident", ("new-module: merge authorized published feed blocks for the current owner",)),
+    "core/app/composition/feed_recovery/__init__.py": ("resident", ("new-module: paired device feed composition package",)),
+    "core/app/composition/feed_recovery/admission.py": ("resident", ("new-module: verify the organization seat and both device registrations",)),
+    "core/app/composition/feed_recovery/channel.py": ("resident", ("new-module: authenticate and seal feed pages between approved devices",)),
+    "core/app/composition/feed_recovery/install.py": ("resident", ("new-module: attach the owner feed reader to the serving transport",)),
 }
