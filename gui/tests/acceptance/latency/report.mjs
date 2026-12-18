@@ -9,7 +9,9 @@ function quantiles(samples) {
     p95: round(values[Math.ceil(n * 0.95) - 1]) };
 }
 
-function sample(row, spans) {
+const clockToleranceMs = 5;
+
+function sample(row, spans, usedHosts) {
   const { method, click, dom, pending, sent, receipt, notice, start, headers, end, previous } = row;
   const one = (stage, scope, name = null, required = true, thread = undefined) => {
     const matches = spans.filter(([s, m, a, b, worker]) => s === stage && m === name && a >= scope[2] && b <= scope[3]
@@ -20,7 +22,9 @@ function sample(row, spans) {
   };
   const delta = (a, b) => Number.isFinite(a) && Number.isFinite(b) ? b - a : null;
   const duration = span => span ? span[3] - span[2] : null;
-  const host = one('host', [null, null, start - 1, headers + 1], method);
+  const host = one('host', [null, null, start - clockToleranceMs, headers + clockToleranceMs], method);
+  assert.ok(!usedHosts.has(host), `reused host for ${method}`);
+  usedHosts.add(host);
   const ipc = one('ipc', host, method);
   const handler = one('handler', ipc, method);
   const refresh = one('refresh', [null, null, host[2], ipc[2]], null, true, ipc[4]);
@@ -44,7 +48,8 @@ function sample(row, spans) {
 
 export function report(rows, trace, idle, intervals) {
   const spans = trace.trim().split('\n').map(line => JSON.parse(line));
-  const samples = rows.map(row => sample(row, spans));
+  const usedHosts = new Set();
+  const samples = rows.map(row => sample(row, spans, usedHosts));
   const groups = {};
   for (const phase of new Set(samples.map(r => r.phase))) {
     const all = samples.filter(r => r.phase === phase);
