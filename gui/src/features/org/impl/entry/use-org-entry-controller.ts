@@ -13,7 +13,7 @@
  * - Address requests accept surrounding whitespace and matching quotes at the operator boundary, then submit the
  *   validated canonical v2 bytes. Pending and unknown continuations retain that same canonical value for recheck.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useOrgDomain } from '../domain/context';
 import { JOIN_FAILURES, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
 import type { InvitePreview, JoinStep, OrgResult, OrgSummary } from '../domain/types';
@@ -217,12 +217,14 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     setChecking(false);
     setPreview(null);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (mode !== 'join') return;
     discard();
     setDraft('');
+    setFieldError(null);
     setOutcome(null);
     setProgress(null);
-  }, [domain.gateway, discard]);
+  }, [domain.gateway, mode, discard]);
   useEffect(() => {
     if (!preview) return;
     const timer = window.setTimeout(() => {
@@ -257,8 +259,8 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   };
 
   const finish = useCallback((org: OrgSummary, verb: string) => {
-    if (!alive.current) return;
     shell.toast(`${verb} ${org.name} · OrgFS 空间已就绪`);
+    if (!alive.current) return;
     shell.setCurrentOrgId(org.id);
     shell.closePopover();
     if (shell.route?.page !== 'group-new') shell.navigate({ page: 'org', orgId: org.id });
@@ -303,10 +305,10 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
         lastStep = step;
         if (alive.current && round.current === id) setProgress({ kind: 'running', step });
       });
-      if (joining && round.current !== id) return;
+      if (joining && (round.current !== id || !alive.current)) return;
       settle(result, verb, joining ? lastStep : null);
     } catch {
-      if (alive.current) {
+      if (alive.current && (!joining || round.current === id)) {
         setProgress(null);
         setOutcome({ tone: 'unknown', text: joining ? ORG_COPY.joinUnknown : ORG_COPY.createUnknown });
       }

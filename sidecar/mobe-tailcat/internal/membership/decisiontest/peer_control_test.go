@@ -424,3 +424,65 @@ func TestProjectionFrames(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewConcurrentConsumers(t *testing.T) {
+	for _, competitor := range []string{"redeem", "withdraw", "confirm"} {
+		t.Run(competitor, func(t *testing.T) {
+			f := newPeerFixture(t, false)
+			digest := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+			request := func(op string, p any) membership.Request {
+				return membership.Request{V: 8, RequestID: "req", Op: op, Params: mustJSONBytes(t, p)}
+			}
+			_, err := f.store.Project(request("invite-project-v1", map[string]any{
+				"operationId": "publish", "tailnetId": "root", "spaceId": "root", "inviteId": f.invite.InviteID, "generation": "issue",
+				"name": "Studio", "aclSpaceId": "acl", "inviteDigest": digest, "expectedRevision": 0,
+			}))
+			if err != nil {
+				t.Fatal("projection failed")
+			}
+			one, two := f.client(t, nil), f.client(t, nil)
+			result, err := one.Execute(t.Context(), request("invite-preview-v1", map[string]any{"invite": f.invite, "inviteDigest": digest}))
+			var out membership.PreviewResult
+			if err != nil || membership.DecodeFields(result, &out) != nil {
+				t.Fatal("check failed")
+			}
+			confirm := func(id string) membership.Request {
+				return request("invite-confirm-v1", map[string]any{"invite": f.invite, "inviteDigest": digest, "operationId": id, "proof": out.Proof})
+			}
+			first, other := confirm("primary"), confirm("secondary")
+			start := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				<-start
+				_, e := one.Execute(t.Context(), first)
+				done <- e
+			}()
+			close(start)
+			switch competitor {
+			case "redeem":
+				_, err = two.ExchangeRedemption(t.Context(), f.invite.Authority, f.request)
+			case "withdraw":
+				_, err = f.store.Withdraw(membership.WithdrawParams{OperationID: "withdraw", TailnetID: "root", InviteID: f.invite.InviteID, Generation: "issue"})
+			default:
+				_, err = two.Execute(t.Context(), other)
+			}
+			confirmed := <-done == nil
+			data, e := f.store.Decisions("root", "")
+			var rows membership.InviteDecisionsResult
+			if e != nil || membership.DecodeFields(data, &rows) != nil || len(rows.Decisions) != 1 {
+				t.Fatal("missing decision")
+			}
+			row := rows.Decisions[0]
+			if (competitor != "confirm" && (row.Confirmed != nil) != confirmed) || (competitor == "confirm" && row.Confirmed == nil) {
+				t.Fatal("confirmation receipt mismatch")
+			}
+			if competitor == "withdraw" {
+				if err != nil || row.State != "withdrawn" || row.Active == nil || *row.Active {
+					t.Fatal("revocation did not fence consumption")
+				}
+			} else if (err == nil) == confirmed || row.State != "redeemed" {
+				t.Fatal("expected exactly one consumer")
+			}
+		})
+	}
+}
