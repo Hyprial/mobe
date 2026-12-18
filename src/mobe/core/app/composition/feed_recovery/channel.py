@@ -117,7 +117,7 @@ class FeedChannel:
     def _key(self, device):
         return f"{self.keys.prefix}/feed-read/{self.keys.encode_identity(device)}"
 
-    def listen(self):
+    def register_feed_reader(self):
         _, _, device = signed_sender_scope(self.app)
         key = self._key(device)
         self.registration = self.session.declare_query_handler(key, self._answer)

@@ -125,7 +125,7 @@ class FeedReads:
         self.app = app
         self.channel = channel
         self.allowed = allowed
-        self.submit = submit
+        self.schedule_feed_read = submit
         self.lock = threading.Lock()
         self.current = None
         self.closed = False
@@ -187,7 +187,7 @@ class FeedReads:
                 self.timer.start()
                 start = True
         if start:
-            self.submit(lambda: self._worker(job))
+            self.schedule_feed_read(lambda: self._worker(job))
         with self.lock:
             snapshot = _Read(job.ticket, job.state, job.rows, job.expires, job.stamp)
         if snapshot.stamp is not None:

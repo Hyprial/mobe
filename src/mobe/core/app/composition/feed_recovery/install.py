@@ -26,7 +26,7 @@ def install(app, session, keys):
     channel = FeedChannel(app, session, keys, read)
     try:
         channel.peers()
-        channel.listen()
+        channel.register_feed_reader()
     except (OSError, ValueError, RuntimeError, DaemonRequestError):
         channel.close()
         return None
