@@ -120,6 +120,7 @@
 | <a id="d-work"></a>任务专用写入、图审计与自动关联 | 2026-11-08 | [现行契约](../../contract/work-items/README.md) | 已退役 | work/、org work | 按 #2214 保留普通文档和读取捷径 |
 | <a id="d-personal"></a>个人专用邮箱和独立担保模型 | 2026-12-14 | [设计记录](../design/personal-tailnet-mailbox-contract-2026-12-13.md) | 被 [默认个人组织采用普通组织模型](#d-ordinary-org) 取代 | 个人 Tailnet、申请邮箱 | 旧方案不实施，保留普通组织申请 |
 | <a id="d-org-device-admission"></a>同一账号的新设备仍须取得组织准入 | 2026-12-17 | 换机决定 #1135（评论 7778707857）、[反馈 26](../design/gui-org-invite-2026-12-17.md) | 生效中 | 组织成员与设备 | 新设备需新邀请或在组织开放时重新申请。登录不自动继承，原邀请不可复用。具体路径以单独的验收记录为准。 |
+| <a id="d-org-invite-preview"></a>通过邀请加入前先由组织权威只读核对目标，确认写入须复核同一绑定 | 2026-12-18（提案） | [交互设计](../design/invite-org-preview.md) · [邀请预览契约](../../contract/org-network/invite-preview.md) · #1132 | 随契约合入，产品待实现 | 共享网页与桌面邀请入口、daemon 与组织权威 | v4 信箱提交和 v3 兑换均有写入。缺只读通路或写前复核时禁止直接加入。保留[设备准入规则](#d-org-device-admission)，不改变 CLI 与公开申请。 |
 | <a id="d-org-authorities"></a>根组织共用授权设备列表，模板决定初始策略 | 2026-12-17 | [组织授权契约](../../contract/org-network/README.md#root-authority-policy) · #866 | 分层实施 | OrgFS、组织网络、Tailcat | 保留普通组织模型、单一 v2 加入地址与成员租期上限。任职不转移组织所有权 |
 | <a id="d-ordinary-org"></a>默认个人组织采用普通组织模型 | 2026-12-14 | [设计记录](../design/tailnet-module-unification-2026-12-12.md) | 生效中 | 组织登记、不可变目录 UUID | 方案生效不代表线上切换已验收 |
 | <a id="d-proxy-v2"></a>撤销仅记录 PROXY v2 缺口的旧安排，批准实施 | 2026-10-30 | [设计记录](../design/sidecar-proxy-v2-unix-gap-2026-10-18.md) | 生效中 | Tailcat 校验 | 原报告的暂缓决定失效 |
