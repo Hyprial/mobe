@@ -36,7 +36,7 @@ import { refreshHistory } from './history-read';
 import { appendReceipt, pendingMessage } from './pending-message';
 import { documentKey, readDirectoryPages } from './directory/pages';
 import { sendSessionsFromMessages } from './send-session-selection';
-import { DirectDrafts, clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from './composer-draft';
+import { DirectDrafts, clearAcceptedDraft, type RecapDraft } from './composer-draft';
 import { mergeMessages, readDirectTargets, targetOf, type Reader, type ConnectedChatTargetRow } from './direct-targets';
 
 export const CONNECTED_CHAT_RECOVERY_PENDING_NOTICE =
@@ -109,6 +109,7 @@ export class ConnectedChatController {
   private memberRetries = 0;
   private readonly reads = new HistoryQueue(kind => this.readUpdates(kind));
   private attachTimer?: ReturnType<typeof setTimeout>;
+  private discovery?: AttachBudget;
   /** (peer, send id) → attach budget of an entry waiting for its document. */
   private attaching = new Map<string, AttachBudget>();
   private directoryRefused = false;
@@ -130,26 +131,10 @@ export class ConnectedChatController {
 
   getSnapshot = (): ConnectedChatSnapshot => this.snapshot;
 
-  getStoredDraft = (targetId: string): ComposerDrafts & { conversationId?: string; ambiguous?: boolean } => {
-    const defaultConversationId = this.conversations.get(targetId);
-    const ids = [...new Set([
-      defaultConversationId,
-      this.snapshot.entries[targetId]?.conversationId,
-      ...this.tabDrafts.savedIds(targetId),
-      ...this.tabDrafts.ids(targetId),
-    ].filter((id): id is string => Boolean(id)))].filter(id =>
-      id === defaultConversationId || this.hasListedSession(targetId, id));
-    const records = ids.flatMap(conversationId => {
-      const inMemory = this.tabDrafts.read(targetId, conversationId);
-      const stored = inMemory ?? this.port.draftStore?.read(['direct', targetId, conversationId]);
-      return stored ? [{ conversationId, stored }] : [];
-    });
-    if (records.length > 1) return { drafts: {}, recapDrafts: {}, ambiguous: true };
-    const record = records[0];
-    return record
-      ? { conversationId: record.conversationId, drafts: { [targetId]: record.stored.text }, recapDrafts: { [targetId]: record.stored.recap } }
-      : { conversationId: defaultConversationId, drafts: {}, recapDrafts: {} };
-  };
+  getStoredDraft = (targetId: string) => this.tabDrafts.storedFor(
+    targetId, this.conversations.get(targetId), this.snapshot.entries[targetId]?.conversationId,
+    id => this.hasListedSession(targetId, id), this.port.draftStore,
+  );
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -463,6 +448,7 @@ export class ConnectedChatController {
   private resetReads(): void {
     this.historyEpoch += 1;
     this.reads.clear();
+    this.discovery = undefined;
     clearTimeout(this.attachTimer);
   }
 
@@ -539,6 +525,10 @@ export class ConnectedChatController {
       historyStatus: draftId ? 'new' : this.unstartedStatus(),
       historyError: undefined, messages: [], loadingMore: false,
     });
+    if (!draftId && isCanonicalUserUri(targetId) && this.knownTarget(targetId) && !this.directoryRefused) {
+      this.discovery = { reads: 1, dueAtMs: 0 };
+      this.scheduleAttach(this.discovery);
+    }
   }
 
   private switchDraft(peer: string, id: string | null): void {
@@ -630,7 +620,13 @@ export class ConnectedChatController {
       const rereads = current.conversationId === adopted && current.historyStatus === 'error';
       this.pendingOwner = null;
       this.conversations.set(targetId, adopted);
-      if (waiting) this.attaching.set(documentKey(targetId, adopted), { reads: 0, dueAtMs: 0 });
+      if (waiting) {
+        if (this.snapshot.activeTargetId === targetId && this.discovery) {
+          clearTimeout(this.attachTimer);
+          this.discovery = undefined;
+        }
+        this.attaching.set(documentKey(targetId, adopted), { reads: 0, dueAtMs: 0 });
+      }
       this.update({ recoveryPending: false });
       this.entry(targetId, {
         ...(current.conversationId === adopted ? {} : EMPTY_HISTORY_PROGRESS),
@@ -863,7 +859,11 @@ export class ConnectedChatController {
     if (!directory || !current()) return;
     const head = directory.sessions.find(row => row.peer === targetId);
     this.applyDirectory(directory, head ? 'refresh' : 'lookup');
-    if (head) await this.loadHistory(targetId, head.conversationId);
+    if (head) {
+      clearTimeout(this.attachTimer);
+      this.discovery = undefined;
+      await this.loadHistory(targetId, head.conversationId);
+    } else if (this.discovery && ++this.discovery.reads < ATTACH_READS) this.scheduleAttach(this.discovery);
   }
 
   private isReading(targetId: string, epoch: number): boolean {

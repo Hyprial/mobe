@@ -135,6 +135,53 @@ it('discovers the first inbound message while an empty member chat is open and p
   expect(send).not.toHaveBeenCalled();
 });
 
+it('finds a first incoming member document without manual refresh and stops discovery after attachment', async () => {
+  vi.useFakeTimers();
+  const { controller, heads, history, send, caps } = directory();
+  const list = caps.messageRead!.conversations;
+  try {
+    await controller.start();
+    controller.select(PEER);
+    controller.setDraft(PEER, 'unsent');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(history).not.toHaveBeenCalled();
+    heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 4 });
+    history.mockResolvedValue({ entries: [message('first', PEER, LOCAL, 4)], nextCursor: null });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(controller.getSnapshot().entries[PEER]).toMatchObject({ documentId, messages: [{ id: 'first' }] });
+    expect(controller.getSnapshot().drafts[PEER]).toBe('unsent');
+    vi.mocked(list).mockClear();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(list).not.toHaveBeenCalled();
+    expect(history).toHaveBeenCalledExactlyOnceWith(documentId, undefined, 'tail');
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    controller.close();
+    vi.useRealTimers();
+  }
+});
+
+it('bounds empty member directory discovery and cancels it on deselection', async () => {
+  vi.useFakeTimers();
+  const { controller, history, caps } = directory();
+  const list = vi.mocked(caps.messageRead!.conversations);
+  try {
+    await controller.start();
+    list.mockClear();
+    controller.select(PEER);
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(list).toHaveBeenCalledTimes(5);
+    controller.select(PEER);
+    controller.deselect();
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(list).toHaveBeenCalledTimes(5);
+    expect(history).not.toHaveBeenCalled();
+  } finally {
+    controller.close();
+    vi.useRealTimers();
+  }
+});
+
 it('binds text and recap to the first incoming document when the tab actually persists drafts', async () => {
   const store = new TabDrafts(sessionStorage, 'first-member-chat', false);
   const { controller, heads, history, send } = directory(store);
