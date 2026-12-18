@@ -50,7 +50,7 @@ def homes(request):
 
     server = FeedChannel(a, wire, keys, read)
     client = FeedChannel(b, wire, keys, lambda peer: [])
-    server.listen()
+    server.register_feed_reader()
     yield server, client, wire, reads, b, second
     server.close()
     client.close()
