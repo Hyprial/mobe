@@ -128,6 +128,7 @@
 | <a id="d-org-authorities"></a>根组织共用授权设备列表，模板决定初始策略 | 2026-12-17 | [组织授权契约](../../contract/org-network/README.md#root-authority-policy) · #866 | 分层实施 | OrgFS、组织网络、Tailcat | 保留普通组织模型、单一 v2 加入地址与成员租期上限。任职不转移组织所有权 |
 | <a id="d-ordinary-org"></a>默认个人组织采用普通组织模型 | 2026-12-14 | [设计记录](../design/tailnet-module-unification-2026-12-12.md) | 生效中 | 组织登记、不可变目录 UUID | 方案生效不代表线上切换已验收 |
 | <a id="d-proxy-v2"></a>撤销仅记录 PROXY v2 缺口的旧安排，批准实施 | 2026-10-30 | [设计记录](../design/sidecar-proxy-v2-unix-gap-2026-10-18.md) | 生效中 | Tailcat 校验 | 原报告的暂缓决定失效 |
+| <a id="d-windows-mobile-host"></a>手机经 Tailcat 到 PC，边车到 daemon 只用本机 IPC | 2026-12-18（提案） | [Windows 移动接入设计](../design/windows-mobile-host-2026-12-18.md) · #1285 | 待实施 | 移动监听、转发边车 | Windows 用当前用户专属命名管道，Unix 保留私有 socket；监听能力与路径长度分开。保留对端身份和逐帧准入，不回退 TCP；托管与真机验收分列。 |
 | <a id="d-uuid"></a>UUID 寻址初稿的迁移安排 | 2026-10-15 | [设计记录](../design/uuid-addressing-migration-draft-v0.1-2026-10-15.md) | 已退役 | 寻址草案 | 后续稿见 [迁移路径](../design/uuid-addressing-migration-path.md)，草案不作实施授权 |
 | <a id="d-pykka"></a>保留 Pykka 作为可切换后端 | 2026-10-24 选型 | [设计记录](../design/actor-rustify-runtime-decision-2026-10-24.md) | 已退役 | actor 后端 | P8 已删，reference-abi 是独立后端 |
 | <a id="d-actor-plan"></a>早期 actor 替换线的 release 搬运安排 | 2026-11-08 | [设计记录](../design/actor-rustify-python-line-handoff-2026-11-07.md) | 已退役 | actor 集成流程 | 旧交接只记录当期分支 |
