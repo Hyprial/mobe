@@ -71,3 +71,65 @@ def test_recheck_each_membership_write(monkeypatch, tmp_path, expiry_at):
         )
     assert calls == ["root"][:expiry_at-1]
     assert len(checks) == expiry_at
+
+@pytest.mark.parametrize("change", ["epoch", "owner", "generation", "key", "peer", "expiry", "none"])
+def test_checked_invite_confined_to_current_session(monkeypatch, change):
+    from types import SimpleNamespace
+
+    from mobe.core.domain.cells.kinds.org.network.preview import session
+    from mobe.kernel import DaemonRequestError
+
+    app = SimpleNamespace(epoch="first", owner="owner", user_id="uid", _ipc_peer=SimpleNamespace(pid=1))
+    device = SimpleNamespace(owner="owner", device_id="one", device_uid="device", client_public="client",
+                             server_public="server", key_generation=1)
+    space = "42efdf96-3df5-4506-900e-d89a14211ba4"
+    link = SimpleNamespace(org="group-" + space, space_id=space, parent_org=None,
+                           tailnet={"version": 3, "expiresAtMs": 150})
+    now = [100]
+    generation = [1]
+    calls = []
+
+    def inspect(invite, digest):
+        calls.append("preview")
+        return dict(name="Studio", spaceId=space, expiresAtMs=150, proof="binding")
+
+    port = SimpleNamespace(preview_invitation=inspect, confirm_invitation=lambda: calls.append("write"))
+    service = SimpleNamespace(_home=None, _validate_join=lambda _: ((), device), _tailnet_port=lambda: port)
+    monkeypatch.setattr(session, "_now", lambda: now[0])
+    monkeypatch.setattr(session, "decode_invite", lambda _: link)
+    monkeypatch.setattr(session, "encode_invite", lambda _: "synthetic")
+    monkeypatch.setattr(session, "read_login_generation", lambda _: generation[0])
+    result = session.preview(app, service, {"link": "synthetic"})
+    assert set(result) == {"name", "spaceId", "operationId", "expiresAtMs"}
+    params = {"operationId": result["operationId"]}
+    if change == "epoch":
+        app.epoch = "second"
+    if change == "owner":
+        app.owner = "another"
+    if change == "generation":
+        generation[0] += 1
+    if change == "key":
+        device.server_public = "rotated"
+    if change == "peer":
+        app._ipc_peer.pid += 1
+    if change == "expiry":
+        now[0] = 150
+    if change == "none":
+        assert session.take(app, service, params).link is link
+    else:
+        with pytest.raises(DaemonRequestError) as error:
+            session.take(app, service, params)
+        assert error.value.code == "INVITE_INVALID"
+    with pytest.raises(DaemonRequestError):
+        session.take(app, service, params)
+    assert calls == ["preview"]
+
+
+def test_account_invitation_never_submits(monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.preview import session
+    from mobe.kernel import DaemonRequestError
+
+    monkeypatch.setattr(session, "is_account_invitation", lambda _: True)
+    with pytest.raises(DaemonRequestError) as error:
+        session.preview(object(), object(), {"link": "synthetic"})
+    assert error.value.code == "SERVICE_UNAVAILABLE"

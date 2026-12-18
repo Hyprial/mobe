@@ -103,14 +103,19 @@ def _join_attempt(
         yield attempt
 
 
-def execute_join(service: OrgNetworkService, parsed: InviteLink) -> dict[str, Any]:
+def execute_join(service: OrgNetworkService, parsed: InviteLink, *, checked=None) -> dict[str, Any]:
     steps, device = service._validate_join(parsed)
     with _join_attempt(service, parsed, device) as attempt:
+        if checked is not None and attempt.resuming:
+            from ..preview.session import _invalid
+
+            raise _invalid()
         service._join_budget = JoinBudget()
         try:
             service._attach_tailnet(
                 parsed,
                 resuming=attempt.resuming,
+                **({"checked": checked} if checked is not None else {}),
                 on_redeemed=lambda: service._join_tokens.consume(attempt.path.stem),
             )
             executed: list[dict[str, Any]] = []
