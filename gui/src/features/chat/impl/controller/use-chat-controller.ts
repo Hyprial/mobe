@@ -505,6 +505,7 @@ function useChatProjection({
 
   const panel = subject?.panel ?? null;
   const createShown = usePageAvailable('agent-create');
+  const groupAvailable = usePageAvailable('group-new');
   const client = capabilities.client;
   const blocked = groupSelected ? groupTabs.busy : state.recoveryPending || directEntry?.operation?.status === 'in-flight';
   const sessions = state.sessions.filter(row => row.peer === directSelected).reverse();
@@ -628,6 +629,9 @@ function useChatProjection({
       ? () => groupSend?.dismissUnknown(groupSelected)
       : undefined,
     onOpenPanel: panel && openPanel ? () => openPanel(panel) : undefined,
+    onNewGroup: groupAvailable && groupAdmin && directSelected && subject?.avatar.kind === 'agent'
+      ? () => navigate({ page: 'group-new' })
+      : undefined,
     onOpenReference: (ref) => navigate({ page: 'feed', shareLink: ref }),
   };
   return { model, actions };

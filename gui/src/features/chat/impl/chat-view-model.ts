@@ -109,6 +109,7 @@ export interface ChatActions extends RecapActions {
   readonly onMentionsNeeded?: () => void;
   readonly onMention?: (memberId: string) => void;
   readonly onOpenPanel?: () => void;
+  readonly onNewGroup?: () => void;
   readonly onOpenReference: (ref: string) => void;
 }
 

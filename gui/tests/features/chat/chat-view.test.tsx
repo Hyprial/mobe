@@ -619,8 +619,25 @@ describe('useChatController', () => {
     open(capabilities, { conversationId: GROUP });
     expect(await screen.findByRole('tab', { name: /项目群/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /在 项目群 新建对话/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '新建群聊' })).toBeNull();
     expect(screen.getByText('待实现')).toBeVisible();
     expect(calls.posts).toHaveLength(0);
+  });
+
+  it('lets the operator continue in the group form from a personal Agent conversation without resending or sharing the draft', async () => {
+    const { capabilities, calls } = world({ directHistory: async () => ({
+      entries: [entry('m-1', WORKER, OWNER, '没有权限执行此操作。')], nextCursor: null, recordAvailable: true,
+    }) });
+    const { navigate, rerender } = open(capabilities, { conversationId: DOCUMENT });
+    expect(await screen.findByText('没有权限执行此操作。')).toBeVisible();
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: '保留在这里' } });
+    fireEvent.click(screen.getByRole('button', { name: '新建群聊' }));
+    expect(navigate.mock.calls).toEqual([[{ page: 'group-new' }]]);
+    expect(input).toHaveValue('保留在这里');
+    expect([...calls.sent, ...calls.posts]).toHaveLength(0);
+    rerender(<Harness capabilities={{ ...capabilities, groupAdmin: undefined }} navigate={navigate} route={{ conversationId: DOCUMENT }} />);
+    expect(screen.queryByRole('button', { name: '新建群聊' })).toBeNull();
   });
 
   it('offers no object panel for a target without an agent id instead of inferring one from the address', async () => {
