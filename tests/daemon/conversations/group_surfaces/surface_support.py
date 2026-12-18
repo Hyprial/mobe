@@ -66,7 +66,7 @@ def http_server(booted: GroupDaemon) -> RequestHttpServer:
     server._view = replace(view, routes=dict(view.routes))
     server._startup_declaration = view.declaration_digest
     server._startup_http = view.http_contract_digest
-    server.refresh = lambda *, force: (server.current_view(), view.backend.phase)
+    server.refresh = lambda *, force, binding: (server.current_view(), view.backend.phase)
     return server
 
 

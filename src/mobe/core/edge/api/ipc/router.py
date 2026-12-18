@@ -322,7 +322,7 @@ class _IpcDispatchMixin:
             )
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")
 
-    def _ipc_ping(self) -> Any:
+    def _ipc_ping(self, *, catalog_only: bool = False) -> Any:
         """Report in-memory readiness while restore is still running.
 
         Pollers can run every 0.5 seconds. The projection uses resolved
@@ -331,7 +331,7 @@ class _IpcDispatchMixin:
         round advances the phase monotonically from serving to reconciled.
         """
         restore_done = self._restore_done.is_set()
-        return {
+        snapshot = {
             "running": True,
             "pid": os.getpid(),
             "epoch": self.epoch,
@@ -351,6 +351,11 @@ class _IpcDispatchMixin:
                 )
             ),
             "restorePending": not restore_done,
+        }
+        if catalog_only:
+            return snapshot
+        return {
+            **snapshot,
             "storageHealth": self._storage_health_status(),
             "zenoh": {
                 "listen": list(self.zenoh_listen),

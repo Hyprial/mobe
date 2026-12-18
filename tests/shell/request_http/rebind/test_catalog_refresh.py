@@ -2,6 +2,7 @@
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import time
 
 import httpx
@@ -9,6 +10,7 @@ import pytest
 
 from mobe.gui.host.upstream import UpstreamClient
 from mobe.gui.request.request_http.server import RequestHttpServer
+from mobe.kernel import ipc_errors
 from tests.shell.gui.host.support import host_config
 from .support import OWNER, gui_config, install_daemon, list_result, new_host, write_home
 
@@ -61,8 +63,17 @@ def test_first_request_rechecks_before_dispatch_and_coalesces_refresh(entry, cha
     else:
         daemon.readiness["inbox-service"] = False
     daemon.overrides["conversations.list"] = {"state": "not-ready", "callable": False, "reason": "SERVICE_NOT_READY"}
+    rendezvous = Barrier(4, timeout=10)
+    daemon.before["daemon.catalog"] = rendezvous.wait
+
+    def waiting_request():
+        rendezvous.wait()
+        return invoke(server)
+
     with ThreadPoolExecutor(4) as pool:
-        responses = list(pool.map(invoke, [server] * 4))
+        requests = [pool.submit(waiting_request) for _ in range(3)]
+        responses = [invoke(server), *(request.result() for request in requests)]
+    daemon.before.clear()
     assert all(r.payload.get("code") == "HTTP_NOT_READY" for r in responses)
     assert not daemon.dispatched("conversations.list")
     assert catalog_calls(daemon) == 2
@@ -97,6 +108,52 @@ def test_inconsistent_owner_or_failed_probe_cannot_dispatch(entry, change):
         daemon._ping = lambda: {**ping(), "nodeId" if change == "node" else "version": "other"}
     assert invoke(server).dispatch == "not-dispatched"
     assert not daemon.dispatched("conversations.list")
+
+
+def test_restore_gate_keeps_the_catalog_visible_but_refuses_business_dispatch(entry):
+    daemon, server = entry
+    daemon.epoch = "restarted"
+    daemon.phase = "restoring"
+    daemon.refusals["onboarding.status"] = ipc_errors.DaemonRestoringError("restore pending")
+    daemon.overrides["conversations.list"] = {"state": "not-ready", "callable": False, "reason": "RESTORE_IN_PROGRESS"}
+    ready = server._ready("test", time.monotonic())
+    assert ready.payload["code"] == "DAEMON_RESTORING"
+    assert ready.backend.phase == "restoring"
+    catalog = server._catalog("test", time.monotonic())
+    assert catalog.status == 200 and catalog.backend.phase == "restoring"
+    assert not server.current_view().routes["auth.logout"].callable
+    assert invoke(server).payload["data"] == {"reason": "RESTORE_IN_PROGRESS"}
+    assert not daemon.dispatched("conversations.list")
+    daemon.phase = "serving"
+    assert invoke(server).payload["code"] == "DAEMON_UNAVAILABLE"
+    daemon.refusals.clear()
+    daemon.overrides.clear()
+    assert invoke(server).status == 200
+    assert catalog_calls(daemon) == 3
+
+
+@pytest.mark.parametrize("endpoint", ["ready", "catalog", "invoke"])
+def test_rebind_after_admission_blocks_probes_on_the_replacement_even_at_same_epoch(entry, tmp_path, monkeypatch, endpoint):
+    daemon, server = entry
+    original_admit = server._admit
+    replacement = new_host(tmp_path)
+    old_view = server.current_view()
+
+    def switch(started):
+        binding = original_admit(started)
+        server.rebind(server.config, request_once=replacement)
+        assert catalog_calls(daemon) == 2
+        assert server.current_view() is not old_view
+        daemon.calls.clear()
+        return binding
+
+    try:
+        monkeypatch.setattr(server, "_admit", switch)
+        result = invoke(server) if endpoint == "invoke" else getattr(server, f"_{endpoint}")("test", time.monotonic())
+        assert result.payload["code"] == "DAEMON_UNAVAILABLE"
+        assert daemon.calls == []
+    finally:
+        replacement.close()
 
 
 def test_partial_readiness_cannot_be_installed(entry):

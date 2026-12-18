@@ -356,7 +356,14 @@ class GuiRuntimeHost:
                     return ping
                 budget = timeout if timeout is not None else 10
                 ping = self._serving_ping(catalog=True, timeout=budget)
-                if self._current_owner(budget) != self.owner:
+                try:
+                    owner = _status_owner(self.socket_path, budget)
+                except (_StatusPending, OnboardingGatewayError) as error:
+                    if (ping.get("phase") == "restoring" and ping.get("owner") == self.owner
+                            and isinstance(error.__cause__, ipc_errors.DaemonRestoringError)):
+                        return ping
+                    raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified") from error
+                if owner != self.owner:
                     raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
                 return ping
             if self.forwarding:

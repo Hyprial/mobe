@@ -99,7 +99,7 @@ def _server(calls: list[dict[str, Any]], *, route_override: Route | None = None)
     server._view = replace(view, routes=routes)
     server._startup_declaration = server._view.declaration_digest
     server._startup_http = server._view.http_contract_digest
-    server.refresh = lambda *, force: (server.current_view(), PING["phase"])
+    server.refresh = lambda *, force, binding: (server.current_view(), PING["phase"])
     return server
 
 

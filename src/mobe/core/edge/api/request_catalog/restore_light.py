@@ -174,13 +174,12 @@ def _handle_ping(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    """Delegate ping to the application's in-memory probe without arguments."""
+    """Keep optional runtime diagnostics out of per-request catalog checks."""
 
     del trusted_message_origin
-    result = app._ipc_ping()
     if params.get("catalogReadiness") is not True:
-        return result
-    return {**result, "catalogReadiness": {
+        return app._ipc_ping()
+    return {**app._ipc_ping(catalog_only=True), "catalogReadiness": {
         "onboarding": onboarding_host_registered(app),
         **{name: probe(app) for name, probe in READINESS_PROBES.items()},
     }}

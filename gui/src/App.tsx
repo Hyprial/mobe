@@ -43,7 +43,7 @@ import { createConnectedGuiCapabilities, GuiCapabilitiesProvider, type GuiCapabi
 import { appReducer, applyStateSeed, createEmptyState, createStateFromBaseline, type StateBaseline } from './state/appReducer';
 import type { AppAction, AppState, ChatSeed, StateSeed } from './state/types';
 import type { AgentSeed } from './state/agent-selectors';
-import { landingRoute, type GuiPage } from './state/routes';
+import { landingRoute, type GuiPage, type GuiRoute } from './state/routes';
 
 export interface AppProps {
   readonly backend?: BackendState;
@@ -56,6 +56,8 @@ export interface AppProps {
    */
   readonly initialPage?: GuiPage;
   readonly onPageChange?: (page: GuiPage) => void;
+  readonly initialRoute?: GuiRoute;
+  readonly onRouteChange?: (route: GuiRoute) => void;
   /**
    * Canonical reducer seed built by the composition root. Tests may instead
    * supply baseline data and a chat seed; the product entry supplies neither.
@@ -76,6 +78,8 @@ export function App({
   chatDrafts,
   initialPage,
   onPageChange,
+  initialRoute,
+  onRouteChange,
   initialState,
   baseline,
   chatSeed,
@@ -95,10 +99,12 @@ export function App({
           ? createStateFromBaseline(baseline, chatSeed)
           : createEmptyState()))
         : createEmptyState();
-      return initialPage === undefined ? base : appReducer(base, { type: 'navigate', ...landingRoute(initialPage) });
+      const route = initialRoute ?? (initialPage === undefined ? undefined : landingRoute(initialPage));
+      return route ? appReducer(base, { type: 'navigate', ...route }) : base;
     },
   );
   useEffect(() => { onPageChange?.(state.page); }, [onPageChange, state.page]);
+  useEffect(() => { onRouteChange?.(state.route ?? landingRoute(state.page)); }, [onRouteChange, state.page, state.route]);
 
   const effectiveState = useMemo(() => applyStateSeed(state, stateSeed), [state, stateSeed]);
 

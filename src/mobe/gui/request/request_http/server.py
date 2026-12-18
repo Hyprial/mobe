@@ -479,10 +479,12 @@ class RequestHttpServer:
                 except StartupRefusal:
                     self._catalog_stale = True
 
-    def refresh(self, *, force: bool) -> tuple[CatalogView, str]:
+    def refresh(self, *, force: bool, binding: _Binding | None = None) -> tuple[CatalogView, str]:
         """Recheck the binding before reuse. A legacy serving ping requires a full lookup."""
 
         with self._refresh_lock:
+            if binding is not None:
+                self._still(binding)
             current = self._view
             try:
                 if (current is not None and not (force or self._needs_rehandshake or self._catalog_stale)
@@ -595,7 +597,7 @@ class RequestHttpServer:
     def _ready(self, request_id: str, started: float) -> _Envelope:
         try:
             binding = self._admit(started)
-            view, phase = self.refresh(force=False)
+            view, phase = self.refresh(force=False, binding=binding)
             self._still(binding)
         except HttpFailure as failure:
             payload = {
@@ -646,7 +648,7 @@ class RequestHttpServer:
     def _catalog(self, request_id: str, started: float) -> _Envelope:
         try:
             binding = self._admit(started)
-            view, _phase = self.refresh(force=False)
+            view, _phase = self.refresh(force=False, binding=binding)
             self._still(binding)
         except HttpFailure as failure:
             return _Envelope(failure.status, self._error_payload(failure, request_id), failure.code, failure.dispatch)
@@ -687,7 +689,7 @@ class RequestHttpServer:
     ) -> _Envelope:
         try:
             admitted = self._admit(started)
-            view, _phase = self.refresh(force=False)
+            view, _phase = self.refresh(force=False, binding=admitted)
             self._still(admitted)
         except HttpFailure as failure:
             return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)

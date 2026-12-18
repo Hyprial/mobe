@@ -103,6 +103,22 @@ def test_catalog_probe_samples_the_same_live_readiness_inputs_without_changing_d
     assert not registry.invoke(app, "ping", {"catalogReadiness": True})["catalogReadiness"]["inbox-service"]
 
 
+def test_catalog_probe_does_not_read_optional_diagnostics() -> None:
+    app: Any = MinimalRestoreRouter(restoring=False, epoch="epoch-probe")
+    registry = _standalone_registry()
+    ordinary = registry.invoke(app, "ping", {})
+    assert {"storageHealth", "zenoh", "forwarding"} <= ordinary.keys()
+
+    def unexpected():
+        raise AssertionError("catalog probe requested diagnostics")
+
+    app._forwarding_status_json = app._storage_health_status = app._zenoh_session_status = unexpected
+    probe = registry.invoke(app, "ping", {"catalogReadiness": True})
+    assert probe["epoch"] == ordinary["epoch"]
+    assert probe["phase"] == ordinary["phase"]
+    assert {"storageHealth", "zenoh", "forwarding"}.isdisjoint(probe)
+
+
 def test_callbacks_preserve_call_signatures_and_shallow_copy_semantics() -> None:
     ping_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     shutdown_received: list[Any] = []
