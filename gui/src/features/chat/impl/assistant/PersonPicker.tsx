@@ -66,8 +66,9 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
       return;
     }
     const selected = chat.getSnapshot();
-    const old = selected.drafts[uri] ?? '';
-    const priorRecap = selected.recapDrafts[uri];
+    const stored = chat.getStoredDraft(uri);
+    const old = selected.drafts[uri] ?? stored.drafts[uri] ?? '';
+    const priorRecap = selected.recapDrafts[uri] ?? stored.recapDrafts[uri];
     const occupied = Boolean(old || priorRecap?.enabled || priorRecap?.tags);
     if (occupied && body && (check.appendTo !== old || check.priorRecap !== priorRecap)) {
       setResult({ conflict: choice, old, priorRecap });
