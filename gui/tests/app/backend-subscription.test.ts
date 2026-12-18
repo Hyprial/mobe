@@ -73,14 +73,24 @@ it('opens once per visible scope and stops on a mismatched opening epoch', async
 });
 
 it('does not subscribe through an absent or write-only declaration', async () => {
-  for (const methods of [[], [{ ...descriptor.methods[0], mutates: true }]]) {
+  for (const methods of [[], [{ ...descriptor.methods[0], mutates: true }],
+    [{ ...descriptor.methods[0], callable: false }], [{ ...descriptor.methods[0], mode: undefined }]]) {
     const stream = vi.fn();
     const connection = createBackendConnection({ invoke: vi.fn(), stream }, { ...descriptor, methods });
-    const notify = vi.fn();
-    connection.watchHistory!(doc, notify);
+    expect(createConnectedGuiCapabilities(connection).watchHistory).toBeUndefined();
+    expect(connection.watchHistory).toBeUndefined();
+    expect(await connection.client.daemon.subscribe({}, new AbortController().signal, vi.fn())).toBe('refused');
     await Promise.resolve();
     expect(stream).not.toHaveBeenCalled();
-    expect(notify).toHaveBeenCalledWith('interrupted');
     connection.retire();
   }
+});
+
+it('reports interruption if a negotiated stream transport is missing', async () => {
+  const connection = createBackendConnection({ invoke: vi.fn() }, descriptor);
+  const notify = vi.fn();
+  connection.watchHistory!(doc, notify);
+  await Promise.resolve();
+  expect(notify).toHaveBeenCalledWith('interrupted');
+  connection.retire();
 });

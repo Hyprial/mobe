@@ -146,6 +146,33 @@ export function createBackendConnection(
       return transport.invoke<TResult>(method, params, { ...options, catalogDigest: snapshot.catalogDigest });
     },
   });
+  const history = createHistoryWatcher(
+    client.daemon.subscribe, Boolean(streamable && transport.stream),
+    (epoch, phase) => transport.observeCatalog?.(epoch, phase), lifecycle.beginTransition,
+  );
+  return Object.freeze({
+    descriptor: snapshot,
+    watchHistory: streamable ? history.watchHistory : undefined,
+    client,
+    methods,
+    methodStatus,
+    methodAccess,
+    ...(lifecycle.beginTransition ? { beginTransition: lifecycle.beginTransition } : {}),
+    retire() {
+      retired = true;
+      history.retire();
+      lifetime.abort();
+    },
+  });
+}
+
+function createHistoryWatcher(
+  subscribe: ManagedBackendConnection['client']['daemon']['subscribe'],
+  enabled: boolean,
+  observeCatalog: (epoch: string, phase: string) => boolean | undefined,
+  beginTransition: ManagedBackendConnection['beginTransition'],
+) {
+  let retired = false;
   type Watch = NonNullable<ManagedBackendConnection['watchHistory']>;
   let selection: { documentId: string; notify: Parameters<Watch>[1] } | undefined;
   let close: (() => void) | undefined;
@@ -159,18 +186,18 @@ export function createBackendConnection(
     if (retired || !visible()) return;
     queueMicrotask(() => {
       if (current !== revision || retired || !visible()) return;
-      if (!transport.stream || !streamable) {
+      if (!enabled) {
         scope?.notify('interrupted');
         return;
       }
       const stop = watchSubscription({
         conversationId: scope?.documentId,
-        open: (signal, receive) => client.daemon.subscribe(scope ? { conversationId: scope.documentId } : {}, signal, receive),
+        open: (signal, receive) => subscribe(scope ? { conversationId: scope.documentId } : {}, signal, receive),
         notice(event) {
           if (current !== revision || retired) return;
-          const changed = transport.observeCatalog?.(event.epoch, event.phase);
+          const changed = observeCatalog(event.epoch, event.phase);
           if (changed || event.type === 'catalog') {
-            if (!changed) lifecycle.beginTransition?.('reconnect');
+            if (!changed) beginTransition?.('reconnect');
             if (current === revision) {
               revision++;
               close?.();
@@ -198,25 +225,18 @@ export function createBackendConnection(
       update();
     };
   };
-  if (typeof document !== 'undefined' && streamable && transport.stream) {
+  if (typeof document !== 'undefined' && enabled) {
     document.addEventListener('visibilitychange', update);
     update();
   }
-  return Object.freeze({
-    descriptor: snapshot,
+  return {
     watchHistory,
-    client,
-    methods,
-    methodStatus,
-    methodAccess,
-    ...(lifecycle.beginTransition ? { beginTransition: lifecycle.beginTransition } : {}),
     retire() {
       retired = true;
       revision++;
       selection = undefined;
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', update);
       close?.();
-      lifetime.abort();
     },
-  });
+  };
 }

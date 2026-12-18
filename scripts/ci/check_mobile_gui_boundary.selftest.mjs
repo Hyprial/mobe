@@ -320,6 +320,12 @@ const REVIEW_CASES = [
     "accessRefusal(access, 'avatar.set')", 'null', HIDDEN_PAGE),
   mutation('avatar-unchecked-image', 'gui/src/features/avatar/impl/data/ports.ts',
     "accessRefusal(access, 'avatar.image.upload.commit')", 'null', HIDDEN_PAGE),
+  mutation('stream-missing-access', CONNECTION, ' || !methodAccess(method, params).available',
+    '', REJECT_CLIENT, 'client'),
+  mutation('stream-mutating-method', CONNECTION, 'entry.callable && !entry.mutates',
+    'entry.callable', REJECT_CLIENT, 'client'),
+  mutation('stream-bypasses-pin', CONNECTION, '}, snapshot.catalogDigest);',
+    '});', REJECT_CLIENT, 'client'),
   mutation('review-M1-verified-writes', CONNECTION, 'if (mutates && !verifiedWrites.has(method)) {',
     'if (mutates && verifiedWrites.has(method)) {', REJECT_CLIENT, 'client'),
   mutation('review-M1-invoke-before-check', CONNECTION, '      const availability = methodAccess(method, params);',
@@ -369,8 +375,8 @@ const REVIEW_CASES = [
   mutation('review-M4-device-client-escape', DEVICE_APIS, 'checkDaemonStatus(await client.daemon.status({}, { signal }))',
     'checkDaemonStatus(await client.daemon.status({}, { signal })).map(() => unknownHelper(client))', DEVICE_METHOD),
   mutation('review-minor-bridge-method-argument', MOBILE,
-    '              descriptor.generation,\n              method,\n              params,',
-    "              descriptor.generation,\n              'message.query',\n              params,", 'mobile-shell-non-whitelisted-invoke'),
+    'bridge.invoke<TResult>(\n          targetHost,\n          descriptor.generation,\n          method,',
+    "bridge.invoke<TResult>(\n          targetHost,\n          descriptor.generation,\n          'message.query',", 'mobile-shell-non-whitelisted-invoke'),
 ];
 
 test('review-M5 wizard decision stays in the file header', () => {

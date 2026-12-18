@@ -118,6 +118,7 @@ if (descriptor.methods !== undefined) {
   }
   methods = Object.freeze(descriptor.methods.map((method) => Object.freeze({
     name: method.name, callable: method.callable, state: method.state, mutates: method.mutates,
+    ...(method.mode === 'server-stream' ? { mode: method.mode } : {}),
   })));
 }
 let verifiedWrites: ReadonlySet<string> | null = null;
@@ -179,9 +180,9 @@ return transport.invoke<TResult>(method, params, { ...options, catalogDigest: sn
 export function connectionHasCatalogBoundary(ts, sf) {
   const factory = namedFunction(ts, sf, 'createBackendConnection');
   const body = factory?.body;
-  if (!body || body.statements.length !== 11) return false;
+  if (!body || body.statements.length !== 14) return false;
   const statements = body.statements;
-  const client = constInitializer(ts, [statements[9]], 'client');
+  const client = constInitializer(ts, [statements[11]], 'client');
   const result = singleReturn(ts, body);
   if (!result || !ts.isCallExpression(result) || result.arguments.length !== 1
     || !matchesExpression(ts, result.expression, 'Object.freeze') || !ts.isObjectLiteralExpression(result.arguments[0])) return false;
@@ -205,15 +206,29 @@ export function connectionHasCatalogBoundary(ts, sf) {
       ...(methods === null ? {} : { methods }),
       ...(verifiedWrites === null ? {} : { verifiedWrites: Object.freeze([...verifiedWrites]) }),
     })`)
-    && matchesStatements(ts, [statements[8]], 'let retired = false;')
+    && matchesStatements(ts, statements.slice(8, 11), `
+      let retired = false;
+      const lifetime = new AbortController();
+      const streamable = methods?.some(entry => entry.mode === 'server-stream' && entry.callable && !entry.mutates
+        && 'stream' in (methodMetadata[entry.name as keyof typeof methodMetadata] ?? {}));`)
     && matchesExpression(ts, client, `createGeneratedClient({
+      async stream(method, params, signal, receive) {
+        if (retired || !transport.stream || !streamable || !methodAccess(method, params).available) return 'refused';
+        const combined = AbortSignal.any([signal, lifetime.signal]);
+        return transport.stream(method, params, combined, bytes => {
+          if (!combined.aborted) receive(bytes);
+        }, snapshot.catalogDigest);
+      },
       async invoke<TResult>(method: string, params: object = {}, options: RequestOptions = {}): Promise<TResult> {
         ${INVOKE}
       },
     })`)
+    && matchesExpression(ts, constInitializer(ts, [statements[12]], 'history'), `createHistoryWatcher(
+      client.daemon.subscribe, Boolean(streamable && transport.stream),
+      (epoch, phase) => transport.observeCatalog?.(epoch, phase), lifecycle.beginTransition)`)
     && matchesExpression(ts, result.arguments[0], `({
-      descriptor: snapshot, client, methods, methodStatus, methodAccess,
+      descriptor: snapshot, watchHistory: streamable ? history.watchHistory : undefined, client, methods, methodStatus, methodAccess,
       ...(lifecycle.beginTransition ? { beginTransition: lifecycle.beginTransition } : {}),
-      retire() { retired = true; },
+      retire() { retired = true; history.retire(); lifetime.abort(); },
     })`);
 }

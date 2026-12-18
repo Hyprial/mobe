@@ -42,5 +42,5 @@ export function useHistorySubscription(
       stop?.();
     };
   }, [scope]);
-  return interrupted === scope;
+  return interrupted === scope || Boolean(reader && documentId && !watchHistory);
 }

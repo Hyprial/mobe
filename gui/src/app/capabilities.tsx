@@ -145,7 +145,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     account,
     client,
     methodAccess,
-    watchHistory: connection.watchHistory,
+    ...(served('daemon.subscribe') && connection.watchHistory ? { watchHistory: connection.watchHistory } : {}),
     ...(agents === undefined ? {} : { agents }),
     ...(accessRefusal(methodAccess, 'adapter.list') === null
       ? { platformIntegrations: createPlatformIntegrationsApiFromClient({ adapter: client.adapter, management: client.management }, methodAccess) } : {}),

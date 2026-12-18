@@ -190,6 +190,7 @@ export function ChatView({ model, actions }: ChatViewProps) {
       </header>
       <h1 className="sr-only" id={headingId}>{model.subject?.title ?? '聊天'}</h1>
       {model.subject && actions.tabs && <ConversationStrip key={model.subject.id} subject={model.subject} tabs={actions.tabs} closed={Boolean(closed)} />}
+      {model.historyInterrupted && <p className="chat-view__line" role="status">实时消息更新已中断。</p>}
       {model.notice && <p className="chat-view__line" role="status">{model.notice}</p>}
       {model.staleNotice && (
         <div className="chat-view__line chat-view__line--stale">

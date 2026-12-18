@@ -64,6 +64,7 @@ export interface ChatViewModel {
   readonly error: string | null;
   readonly staleNotice: string | null;
   readonly notice: string | null;
+  readonly historyInterrupted?: boolean;
   readonly subject: ChatSubjectModel | null;
   readonly items: readonly ChatItem[];
   readonly history: { readonly canLoadOlder: boolean; readonly loadingOlder: boolean; readonly notice: string | null };
@@ -132,6 +133,7 @@ export interface ChatModelInput {
   /** Why the conversation the route names cannot be opened. */
   readonly openError?: string | null;
   readonly history?: ChatHistoryInput;
+  readonly historyInterrupted?: boolean;
   readonly composer?: 'ready' | 'readonly';
   readonly draft?: string;
   readonly recapDraft?: RecapDraft;
@@ -196,6 +198,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
   return {
     ...statusOf(input),
     notice: input.notice ?? null,
+    historyInterrupted: input.historyInterrupted,
     subject,
     items: subject && history
       ? chatItems(history.messages, {

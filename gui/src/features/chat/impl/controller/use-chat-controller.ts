@@ -507,10 +507,10 @@ function useChatProjection({
       : resolution.kind === 'error' ? '对话查找失败。'
       : state.status === 'ready' && selection.kind === 'unresolved' && foundId ? '这个对话尚未出现在目录中。'
       : missingReason,
+    historyInterrupted,
     notice: !controller
       ? '当前连接不能读取对话。'
-      : ([historyInterrupted ? '实时消息更新已中断。' : null,
-        state.recoveryPending ? null : (directEntry?.notice ?? state.notice), state.directoryNotice,
+      : ([state.recoveryPending ? null : (directEntry?.notice ?? state.notice), state.directoryNotice,
         capabilities.chatDrafts?.store.notice].filter(Boolean).join(' ') || null),
     recovery: state.recoveryPending
       ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
