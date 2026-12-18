@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -73,6 +74,7 @@ from .departure import (
 from .invite import invite_tailnet
 from .join import (
     announce_join as announce_join_impl,
+    confirm_invitation as confirm_invitation_impl,
     join_tailnet,
     retry_degraded_redemption as retry_degraded_redemption_impl,
 )
@@ -98,7 +100,36 @@ _FIELDS = {
 }
 
 
-def _page(raw: dict, tailnet_id: str, after: str) -> tuple[list[dict[str, str]], str]:
+def _decision_shape(row: dict[str, Any]) -> bool:
+    if set(row) in (_FIELDS, _FIELDS | {"boundSubject"}):
+        return all(isinstance(value, str) for value in row.values())
+    projected = _FIELDS | {"revision", "active"}
+    if (
+        set(row) not in (projected, projected | {"confirmedV1"})
+        or not all(isinstance(row[key], str) for key in _FIELDS)
+        or type(row["revision"]) is not int
+        or not 0 < row["revision"] < 2**53
+        or type(row["active"]) is not bool
+        or (row["active"] and row["state"] == "withdrawn")
+    ):
+        return False
+    if "confirmedV1" not in row:
+        return True
+    value = row["confirmedV1"]
+    return (
+        row["state"] in {"redeemed", "withdrawn"} and bool(row["deviceId"])
+        and isinstance(value, dict)
+        and set(value) == {"revision", "aclSpaceId", "inviteDigest", "expiresAtMs"}
+        and type(value["revision"]) is int and 0 < value["revision"] <= row["revision"]
+        and (not row["active"] or value["revision"] == row["revision"])
+        and isinstance(value["aclSpaceId"], str) and bool(value["aclSpaceId"])
+        and isinstance(value["inviteDigest"], str)
+        and re.fullmatch("[a-f0-9]{64}", value["inviteDigest"]) is not None
+        and type(value["expiresAtMs"]) is int and 0 < value["expiresAtMs"] < 2**53
+    )
+
+
+def _page(raw: dict, tailnet_id: str, after: str) -> tuple[list[dict[str, Any]], str]:
     decisions, cursor = raw.get("decisions"), raw.get("next")
     if (
         set(raw) != {"decisions", "next"}
@@ -109,8 +140,7 @@ def _page(raw: dict, tailnet_id: str, after: str) -> tuple[list[dict[str, str]],
     for row in decisions:
         if (
             not isinstance(row, dict)
-            or set(row) not in (_FIELDS, _FIELDS | {"boundSubject"})
-            or any(not isinstance(value, str) for value in row.values())
+            or not _decision_shape(row)
             or row["tailnetId"] != tailnet_id
             or not row["spaceId"]
             or not row["generation"]
@@ -463,9 +493,28 @@ class TailnetService:
             log=log if log is not None else self._log,
         )
 
+    def project_invitation(self, params: Mapping[str, Any], *, invalidate: bool) -> dict[str, Any]:
+        op = "invite-invalidate-v1" if invalidate else "invite-project-v1"
+        result = self._rpc.request(op, params, deadline=10.0)
+        expected = {k: params[k] for k in ("tailnetId", "spaceId", "inviteId", "generation")}
+        expected.update(revision=params["expectedRevision"] + 1, active=not invalidate)
+        if result != expected or type(result["revision"]) is not int or type(result["active"]) is not bool:
+            raise ForwardingSidecarError("Projection receipt mismatch.", code="INVALID_STATUS")
+        return result
+
+    def preview_invitation(self, invite: Mapping[str, Any], digest: str) -> dict[str, Any]:
+        return self._rpc.request(
+            "invite-preview-v1", {"invite": dict(invite), "inviteDigest": digest}, deadline=35.0,
+        )
+
+    def confirm_invitation(
+        self, target: Binding, invite: Mapping[str, Any], digest: str, proof: str, op: Op,
+    ) -> JoinReceipt:
+        return confirm_invitation_impl(self._home, target, invite, digest, proof, op, self._rpc)
+
     def invitation_decisions(
         self, tailnet_id: str, after: str = ""
-    ) -> tuple[list[dict[str, str]], str]:
+    ) -> tuple[list[dict[str, Any]], str]:
         params = {"tailnetId": tailnet_id}
         if after:
             params["after"] = after

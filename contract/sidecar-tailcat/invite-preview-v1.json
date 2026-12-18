@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "fixture": "../tailcat-admission/redeem-proof.json#positive/0",
+  "vectors": [
+    {
+      "op": "invite-preview-v1",
+      "purpose": "mobe-tailcat/invite-preview/v1",
+      "expected": "2d6445ebe1567fa4fb68054c827e04579e209b738d38dd36bd8cb3f01a871eb9"
+    },
+    {
+      "op": "invite-confirm-v1",
+      "purpose": "mobe-tailcat/invite-confirm/v1",
+      "expected": "944e4ef837ba7e01cf20336f5f4435f58ff4ae5f4932457025d12d5ffe3adf1d"
+    }
+  ],
+  "frames": [
+    {
+      "v": 8,
+      "op": "invite-project-v1",
+      "requestId": "id1",
+      "params": {
+        "operationId": "publish",
+        "tailnetId": "00000000-0000-4000-8000-000000000001",
+        "spaceId": "00000000-0000-4000-8000-000000000001",
+        "inviteId": "issued",
+        "generation": "generation",
+        "expectedRevision": 0,
+        "name": "Studio",
+        "aclSpaceId": "00000000-0000-4000-8000-000000000002",
+        "inviteDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "v": 8,
+      "op": "invite-invalidate-v1",
+      "requestId": "id2",
+      "params": {
+        "operationId": "invalidate",
+        "tailnetId": "00000000-0000-4000-8000-000000000001",
+        "spaceId": "00000000-0000-4000-8000-000000000001",
+        "inviteId": "issued",
+        "generation": "generation",
+        "expectedRevision": 1
+      }
+    }
+  ]
+}

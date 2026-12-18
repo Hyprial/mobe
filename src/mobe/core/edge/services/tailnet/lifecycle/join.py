@@ -410,6 +410,41 @@ def _resume_entry(
     )
 
 
+def confirm_invitation(
+    home: Path, target: Binding, invite: Mapping[str, Any], digest: str, proof: str,
+    op: Op, rpc: SidecarRpc,
+) -> JoinReceipt:
+    if target.tailnet_id != invite.get("tailnetId") or not proof:
+        raise ForwardingSidecarError("Invalid invitation.", code="INVITE_INVALID")
+    previous = read_receipt(home, target.tailnet_id)
+    authority = _mutable(invite["authority"])
+    if previous is not None and (
+        previous.get("state") != "complete" or previous.get("params", {}).get("authority") != authority
+    ):
+        raise ForwardingSidecarError("Invitation cannot replace a pending join.", code="INVITE_INVALID")
+    result = rpc.request(
+        "invite-confirm-v1",
+        {"invite": _mutable(invite), "inviteDigest": digest, "proof": proof, "operationId": op.operation_id},
+        deadline=op.deadline,
+    )
+    if (
+        result.get("tailnetId") != target.tailnet_id or result.get("authority") != authority
+        or not result.get("deviceId") or type(result.get("revision")) is not int
+    ):
+        raise ForwardingSidecarError("Missing confirmation receipt.", code="INVALID_STATUS")
+    pin_authority(home, target.tailnet_id, authority)
+    if previous is None:
+        durable_json_write(receipt_path(home, target.tailnet_id), {
+            "state": "complete",
+            "params": {"tailnetId": target.tailnet_id, "authority": authority},
+            "diagnostics": {"source": "invite-confirm-v1"},
+        })
+    return JoinReceipt(
+        target, op.operation_id, invite["inviteId"], True,
+        device_id=result["deviceId"], revision=result["revision"],
+    )
+
+
 def join_tailnet(
     *,
     home: Path,
