@@ -225,7 +225,7 @@ var Capabilities = []string{
 	"tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1",
 	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
-	"mobile-expose-v1",
+	"mobile-expose-v1", "invite-preview-v1",
 }
 
 func Hello(sidecar, tailcat string) Event {

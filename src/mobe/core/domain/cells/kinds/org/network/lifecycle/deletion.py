@@ -557,6 +557,9 @@ def delete_org(
     space = service._require_space(org)
     try:
         with mailbox_space_lock(service._home, space.space_id):
+            from ..preview import before_change
+
+            before_change(service, space.space_id)
             operation = org_delete(service, org, confirmed=True, operation_id=operation_id or "")
             return execute_confirmed_deletion(service, org, operation)
     except MailboxStoreError as error:

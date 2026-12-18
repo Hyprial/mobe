@@ -3,6 +3,11 @@ package membership
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -10,6 +15,8 @@ import (
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
+	"tailscale.com/types/key"
 )
 
 // ProtocolVersion is the sidecar stdio JSON-lines protocol version shared
@@ -174,6 +181,8 @@ type Invite struct {
 }
 
 type InvitationRecord struct {
+	Projection Projection    `json:"projectionV1,omitzero"`
+	Confirmed  *Confirmation `json:"confirmedV1,omitempty"`
 	Invite
 	Generation     string `json:"generation"`
 	ExistingMember bool   `json:"existingMember,omitempty"`
@@ -301,17 +310,20 @@ type WithdrawResult struct {
 }
 
 type InviteDecision struct {
-	BoundSubject string `json:"boundSubject,omitempty"`
-	InviteID     string `json:"inviteId"`
-	Generation   string `json:"generation"`
-	TailnetID    string `json:"tailnetId"`
-	SpaceID      string `json:"spaceId"`
-	State        string `json:"state"`
-	Owner        string `json:"owner"`
-	DeviceID     string `json:"deviceId"`
-	Peer         string `json:"peer"`
-	MasterPublic string `json:"masterPublic"`
-	ServerPublic string `json:"serverPublic"`
+	Revision     uint64        `json:"revision,omitempty"`
+	Active       *bool         `json:"active,omitempty"`
+	Confirmed    *Confirmation `json:"confirmedV1,omitempty"`
+	BoundSubject string        `json:"boundSubject,omitempty"`
+	InviteID     string        `json:"inviteId"`
+	Generation   string        `json:"generation"`
+	TailnetID    string        `json:"tailnetId"`
+	SpaceID      string        `json:"spaceId"`
+	State        string        `json:"state"`
+	Owner        string        `json:"owner"`
+	DeviceID     string        `json:"deviceId"`
+	Peer         string        `json:"peer"`
+	MasterPublic string        `json:"masterPublic"`
+	ServerPublic string        `json:"serverPublic"`
 }
 
 type InviteDecisionsResult struct {
@@ -406,6 +418,8 @@ type membershipFile[I any] struct {
 }
 
 type DecisionStore struct {
+	stampKey string
+	enabled  map[string]uint64
 	membershipFile[InvitationRecord]
 }
 
@@ -469,4 +483,181 @@ func (m *membershipFile[I]) Close() {
 			_ = m.unlock()
 		}
 	}
+}
+
+const (
+	previewOp    = "invite-preview-v1"
+	confirmOp    = "invite-confirm-v1"
+	projectOp    = "invite-project-v1"
+	invalidateOp = "invite-invalidate-v1"
+)
+
+func checkOp(op string) bool    { return op == previewOp || op == confirmOp }
+func exchangeOp(op string) bool { return op == "invite-redeem" || checkOp(op) }
+
+type ProjectionParams struct {
+	OperationID string `json:"operationId"`
+	TailnetID   string `json:"tailnetId"`
+	SpaceID     string `json:"spaceId"`
+	InviteID    string `json:"inviteId"`
+	Generation  string `json:"generation"`
+	Expected    uint64 `json:"expectedRevision"`
+	Name        string `json:"name,omitempty"`
+	ACL         string `json:"aclSpaceId,omitempty"`
+	Digest      string `json:"inviteDigest,omitempty"`
+}
+
+type ProjectionResult struct {
+	TailnetID  string `json:"tailnetId"`
+	SpaceID    string `json:"spaceId"`
+	InviteID   string `json:"inviteId"`
+	Generation string `json:"generation"`
+	Revision   uint64 `json:"revision"`
+	Active     bool   `json:"active"`
+}
+
+type Projection struct {
+	Name     string `json:"name"`
+	ACL      string `json:"aclSpaceId"`
+	Digest   string `json:"inviteDigest"`
+	Revision uint64 `json:"revision"`
+	Active   bool   `json:"active"`
+}
+
+type Confirmation struct {
+	Revision    uint64 `json:"revision"`
+	Digest      string `json:"inviteDigest"`
+	ACL         string `json:"aclSpaceId"`
+	ExpiresAtMs int64  `json:"expiresAtMs"`
+}
+
+type CheckParams struct {
+	OperationID          string            `json:"operationId,omitempty"`
+	Invite               InviteV3          `json:"invite"`
+	ClientPublicByServer map[string]string `json:"clientPublicByServer,omitempty"`
+	Digest               string            `json:"inviteDigest"`
+	Proof                string            `json:"proof,omitempty"`
+}
+
+func (p CheckParams) redeem() RedeemParams {
+	return RedeemParams{p.OperationID, p.Invite, p.ClientPublicByServer}
+}
+
+type PreviewResult struct {
+	Name        string `json:"name"`
+	SpaceID     string `json:"spaceId"`
+	ExpiresAtMs int64  `json:"expiresAtMs"`
+	Proof       string `json:"proof"`
+}
+
+type challengeV1 struct {
+	Nonce string `json:"nonce"`
+}
+
+func (p CheckParams) context(id, peer string, s Sender, nonce [32]byte) redeemproof.Check {
+	a := p.Invite.Authority
+	c := redeemproof.Check{RequestID: id, Peer: peer, AuthorityID: a.DeviceID, AuthorityServer: a.ServerPublic, TailnetID: p.Invite.TailnetID, InviteID: p.Invite.InviteID, Digest: p.Digest, Owner: s.Owner, DeviceID: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Challenge: nonce, OperationID: p.OperationID}
+	if p.OperationID != "" {
+		sum := sha256.Sum256([]byte(p.Proof))
+		c.ProofDigest = hex.EncodeToString(sum[:])
+	}
+	return c
+}
+
+func (m *Manager) answerCheck(conn net.Conn, r Request, pin Authority, self Sender, data json.RawMessage) error {
+	var challenge challengeV1
+	var p CheckParams
+	if DecodeFields(data, &challenge) != nil || json.Unmarshal(r.Params, &p) != nil || p.Invite.Authority != pin {
+		return fail("BAD_REQUEST")
+	}
+	nonce, ok := decodeProofBytes(challenge.Nonce)
+	if !ok {
+		return fail("BAD_REQUEST")
+	}
+	m.mu.Lock()
+	master := m.proofKeys.master
+	m.mu.Unlock()
+	mac, err := p.context(r.RequestID, p.ClientPublicByServer[pin.ServerPublic], self, nonce).Prove(master)
+	if err != nil {
+		return fail("INVITE_INVALID")
+	}
+	if json.NewEncoder(conn).Encode(proofFrame{PeerVersion, "invite-proof", r.RequestID, base64.RawURLEncoding.EncodeToString(mac[:])}) != nil {
+		return fail("AUTHORITY_UNREACHABLE")
+	}
+	return nil
+}
+
+func (m *DecisionStore) stamp(row InvitationRecord, p CheckParams, s Sender, peer string, nonce [32]byte) string {
+	if m.stampKey == "" {
+		m.stampKey = randomToken()
+	}
+	h := hmac.New(sha256.New, []byte(m.stampKey))
+	h.Write(marshal([]any{row.Projection, row.Generation, row.SpaceID, row.ExpiresAtMs, p.Invite.TailnetID, p.Invite.InviteID, p.Invite.Authority, s.Owner, s.DeviceID, s.MasterPublic, s.ServerPublic, peer, nonce}))
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nonce[:]))
+}
+
+func (m *DecisionStore) checkLocked(p CheckParams, s Sender, peer string) (InvitationRecord, error) {
+	row, err := m.admissionLocked(p.redeem(), s, peer)
+	if err != nil || row.BoundOwner != "" || row.ExistingMember || row.State != InviteStateIssued {
+		return InvitationRecord{}, fail("INVITE_INVALID")
+	}
+	if row.Projection.Revision != 0 && !row.Projection.Active {
+		return InvitationRecord{}, fail("INVITE_INVALID")
+	}
+	if !row.Projection.Active || m.enabled[row.Generation] != row.Projection.Revision {
+		return InvitationRecord{}, fail("SERVICE_UNAVAILABLE")
+	}
+	if row.Projection.Digest != p.Digest {
+		return InvitationRecord{}, fail("INVITE_INVALID")
+	}
+	return row, nil
+}
+
+func (m *DecisionStore) checkInvite(conn net.Conn, r Request, peer string, server key.NodePrivate, derive Derive, deadline time.Time) (json.RawMessage, error) {
+	var p CheckParams
+	if json.Unmarshal(r.Params, &p) != nil || r.Sender == nil || server.IsZero() || server.Public().String() != p.Invite.Authority.ServerPublic {
+		return nil, fail("INVITE_INVALID")
+	}
+	s := *r.Sender
+	m.mu.Lock()
+	issued, err := m.checkLocked(p, s, peer)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, fail("INTERNAL")
+	}
+	if json.NewEncoder(conn).Encode(Response{V: PeerVersion, Event: "invite-challenge", RequestID: r.RequestID, Op: r.Op, Data: marshal(challengeV1{base64.RawURLEncoding.EncodeToString(nonce[:])})}) != nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	frame, _, err := readControlFrame(conn)
+	if err != nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	var proof proofFrame
+	if DecodeFields(frame, &proof) != nil || proof.Op != "invite-proof" || proof.RequestID != r.RequestID || proof.V != PeerVersion {
+		return nil, fail("INVITE_INVALID")
+	}
+	mac, ok := decodeProofBytes(proof.MAC)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, err := m.checkLocked(p, s, peer)
+	if err != nil || !time.Now().Before(deadline) || row.Generation != issued.Generation || row.Projection != issued.Projection || !ok || !p.context(r.RequestID, peer, s, nonce).Verify(server, mac) {
+		return nil, fail("INVITE_INVALID")
+	}
+	tn := m.store.Tailnets[p.Invite.TailnetID]
+	if r.Op == previewOp {
+		if checkInviteAdmitPreconditions(m.store, tn, row, s, peer, m.self.ServerPublic, p.ClientPublicByServer, derive != nil) != nil || inviteClaimsConflict(tn, row, s) {
+			return nil, fail("INVITE_INVALID")
+		}
+		return bounded(PreviewResult{row.Projection.Name, row.SpaceID, row.ExpiresAtMs, m.stamp(row, p, s, peer, nonce)})
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(p.Proof)
+	if err != nil || len(raw) != 64 || !hmac.Equal([]byte(p.Proof), []byte(m.stamp(row, p, s, peer, [32]byte(raw[:32])))) {
+		return nil, fail("INVITE_INVALID")
+	}
+	row.Confirmed = &Confirmation{row.Projection.Revision, p.Digest, row.Projection.ACL, row.ExpiresAtMs}
+	return m.consumeLocked(row, p.redeem(), s, peer, derive)
 }

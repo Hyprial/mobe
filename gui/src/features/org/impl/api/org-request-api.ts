@@ -38,7 +38,7 @@
  *   deviceIds，`REMOVAL_CONFIRMATION_STALE` 映射为 `OrgRemovalStaleError`。
  * - org.remove 的预览、修订号比对与 `revision-confirmation` 分支保持原样；两者的预览
  *   状态分开保存，互不覆盖。
- * - 加入组织只用 `org.join`；`org.execute` 别名已于 2026-12-10 删除。
+ * - 邀请核对和确认分别使用 org.join.preview 与 org.join.confirm。
  *
  * 决策（组织与通讯录重做，2026-12-09）
  * - `org.create` 接受 `{name, spaceId, parent?}`，新建子组织；根组织不发送 parent。返回的摘要以
@@ -78,6 +78,7 @@ import { ORG_COPY } from '../domain/copy';
 import { decodeOrgAddressV2, isOrgSpaceId } from '../domain/validation';
 import type {
   InviteResult,
+  InvitePreview,
   JoinStep,
   AuthorityChange,
   OrgAddressView,
@@ -174,6 +175,8 @@ export interface OrgRequestApi {
   renameOrg(spaceId: string, name: string): Promise<{ readonly spaceId: string; readonly name: string }>;
   invite(org: string, verifyAccount?: boolean): Promise<InviteResult>;
   address(org: string): Promise<OrgAddressView>;
+  previewJoin(link: string): Promise<InvitePreview>;
+  confirmJoin(preview: InvitePreview): Promise<OrgJoinOutcome>;
   join(link: string): Promise<OrgJoinOutcome>;
   requestJoin(address: string): Promise<OrgJoinOutcome>;
   configureAuthorities(org: string, change: AuthorityChange): Promise<void>;
@@ -756,6 +759,20 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
     },
     async address(org) {
       return checkAddress(await client.org.address({ org }), org);
+    },
+    async previewJoin(link) {
+      const result = await client.org.join.preview({ link });
+      if (!isRecord(result) || Object.keys(result).length !== 4 ||
+          !isOrgSpaceId(result.spaceId) || typeof result.name !== 'string' ||
+          !result.name.trim() || result.name !== result.name.trim() || /\p{Cc}/u.test(result.name) ||
+          !Number.isSafeInteger(result.expiresAtMs) || result.expiresAtMs <= Date.now() ||
+          typeof result.operationId !== 'string' || !result.operationId.trim()) throw bad('preview');
+      return result;
+    },
+    async confirmJoin(preview) {
+      const result = await client.org.join.confirm({ operationId: preview.operationId });
+      if (result.spaceId !== preview.spaceId || result.org !== 'group-' + preview.spaceId) throw bad('org');
+      return checkJoin(result);
     },
     async join(link) {
       return checkJoin(await client.org.join({ link }));

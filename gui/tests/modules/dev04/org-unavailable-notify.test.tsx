@@ -106,14 +106,14 @@ describe('an unavailable result is one notification and nothing else', () => {
   });
 
   it('a join refused at dispatch gives the typed link back', async () => {
-    const { user } = renderPreview(previewSource('owner', { override: { joinByLink: unavailable } }));
+    const { user } = renderPreview(previewSource('owner', { override: { previewJoin: unavailable } }));
     const dialog = await openJoinOrCreate(user);
     await user.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
-    await user.type(within(dialog).getByRole('textbox', { name: '邀请码或邀请链接' }), 'mobe://join#v2.example-only');
-    await user.click(within(dialog).getByRole('button', { name: '加入组织' }));
+    await user.type(within(dialog).getByLabelText('邀请码或邀请链接'), 'mobe://join#v2.example-only');
+    await user.click(within(dialog).getByRole('button', { name: '核对组织' }));
 
-    await waitFor(() => expectUnavailableToast('加入组织暂不可用。'));
-    expect(within(dialog).getByRole('textbox', { name: '邀请码或邀请链接' })).toHaveValue('mobe://join#v2.example-only');
+    await waitFor(() => expectUnavailableToast('核对组织暂不可用。'));
+    expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue('mobe://join#v2.example-only');
     expect(screen.queryByText(/已加入组织/)).toBeNull();
   });
 });

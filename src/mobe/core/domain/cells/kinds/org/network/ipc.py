@@ -402,6 +402,45 @@ def _join_and_settle(app: Any, link: str) -> dict:
             actors.prune_if_unowned(org)
 
 
+def ipc_checked_invite(app, params, *, confirm):
+    from .preview.session import _invalid, _unavailable, preview, take
+
+    try:
+        service = _request_service(app)
+        if not confirm:
+            return preview(app, service, params)
+        checked = take(app, service, params)
+    except DaemonRequestError:
+        raise
+    except (KeyError, TypeError, ValueError):
+        raise _invalid() from None
+    except (OSError, RuntimeError) as error:
+        if getattr(error, "code", "") in {
+            "INVITE_INVALID", "INVITE_EXPIRED", "INVITE_CONSUMED", "MEMBER_CONFLICT",
+            "MEMBER_REVOKED", "AUTHORITY_PIN_MISMATCH", "IDENTITY_CONFLICT",
+        }:
+            raise _invalid() from None
+        raise _unavailable() from None
+    org = checked.link.org
+    actors = _org_actors(app)
+    try:
+        with actors.use_org(org) as actor:
+            result = actor.org_confirm_join(app, checked)
+        if result.get("spaceId") != checked.link.space_id or result.get("org") != org:
+            raise ValueError("Mismatched result.")
+        settled = _access_changed(app, "org-join", result, org=org)
+        org_registry_changed(app, "join", result)
+        return settled
+    except DaemonRequestError as error:
+        if error.code == "INVITE_INVALID":
+            raise _invalid() from None
+        raise _unavailable() from None
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        raise _unavailable() from None
+    finally:
+        actors.prune_if_unowned(org)
+
+
 def ipc_org_join(
     app: Any, params: JsonObject, *, declared_errors: tuple[MethodError, ...] = (),
     deadline_seconds: int | None = None,

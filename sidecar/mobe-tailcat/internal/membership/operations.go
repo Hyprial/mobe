@@ -31,7 +31,7 @@ func paramsIdentity(r Request) (id, operation string) {
 	}
 	json.Unmarshal(r.Params, &p)
 	id = p.TailnetID
-	if r.Op == "invite-redeem" {
+	if exchangeOp(r.Op) {
 		id = p.Invite.TailnetID
 	}
 	return id, p.OperationID
@@ -52,6 +52,8 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	}
 	r = parsed
 	switch r.Op {
+	case projectOp, invalidateOp:
+		return m.Project(r)
 	case "replica-allow":
 		var p replicaAllow
 		json.Unmarshal(r.Params, &p)
@@ -133,6 +135,10 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		m.mu.Unlock()
 		return m.fetchAdmissionDescription(ctx, pin, r, self)
 	}
+	if checkOp(r.Op) && tn != nil && isAuthority(tn.Authority, m.self) {
+		m.mu.Unlock()
+		return nil, fail("INVITE_INVALID")
+	}
 	if r.Op == "membership-init" || r.Op == "authority-repin" || r.Op == "tailnet-forget" || (tn != nil && isAuthority(tn.Authority, m.self)) {
 		data, err := m.localLocked(r, m.self, "", false)
 		hook := m.changed
@@ -157,7 +163,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	var pin Authority
 	if tn != nil {
 		pin = tn.Authority
-	} else if r.Op == "invite-redeem" {
+	} else if exchangeOp(r.Op) {
 		var p RedeemParams
 		json.Unmarshal(r.Params, &p)
 		pin = p.Invite.Authority
@@ -184,7 +190,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			return nil, err
 		}
 	}
-	if r.Op == "invite-redeem" {
+	if exchangeOp(r.Op) {
 		var p RedeemParams
 		json.Unmarshal(r.Params, &p)
 		if p.Invite.Authority != pin {
@@ -204,8 +210,10 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			m.mu.Unlock()
 			return nil, e
 		}
-		p.ClientPublicByServer = map[string]string{pin.ServerPublic: derived}
-		r.Params = marshal(p)
+		var params map[string]json.RawMessage
+		json.Unmarshal(r.Params, &params)
+		params["clientPublicByServer"] = marshal(map[string]string{pin.ServerPublic: derived})
+		r.Params = marshal(params)
 	}
 	self := m.self
 	var pins []Authority
@@ -220,13 +228,16 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	} else {
 		data, err = m.exchange(ctx, pin, r, self)
 	}
+	if r.Op == previewOp {
+		return data, err
+	}
 	if err != nil {
 		m.noteFailure(id, Code(err))
 		return nil, err
 	}
-	if r.Op == "roster-fetch" || r.Op == "invite-redeem" {
+	if r.Op == "roster-fetch" || r.Op == "invite-redeem" || r.Op == confirmOp {
 		snapshot := data
-		if r.Op == "invite-redeem" {
+		if exchangeOp(r.Op) {
 			// A replayed redemption receipt may contain an old roster. Never use
 			// that receipt to renew a lease; fetch the current authority snapshot.
 			start = time.Now()
@@ -241,7 +252,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			return nil, fail("BAD_REQUEST")
 		}
 		m.mu.Lock()
-		if m.store.Tailnets[id] == nil && r.Op == "invite-redeem" {
+		if m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
 			next := cloneStore(m.store)
 			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]InvitationRecord{}}
 			err = m.commit(next)
@@ -372,7 +383,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			}
 		}
 	}
-	if r.Op == "invite-redeem" {
+	if exchangeOp(r.Op) {
 		var p RedeemParams
 		json.Unmarshal(r.Params, &p)
 		if p.Invite.Version != 3 {
@@ -578,6 +589,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			current.Members[device] = member
 		}
 		for inviteID, invite := range current.Invites {
+			invite.Projection.Active = false
 			invite.State = InviteStateWithdrawn
 			current.Invites[inviteID] = invite
 		}
@@ -702,6 +714,7 @@ func (rows InvitationRecords) Withdraw(tailnetID, inviteID, generation string) (
 	if _, err := record.decision(tailnetID, inviteID); err != nil {
 		return WithdrawResult{}, err
 	}
+	record.Projection.Active = false
 	record.State = InviteStateWithdrawn
 	rows[inviteID] = record
 	return record.withdrawResult(tailnetID), nil
@@ -872,7 +885,14 @@ func (m *DecisionStore) consumeLocked(row InvitationRecord, p RedeemParams, s Se
 			return nil, fail("MEMBER_CONFLICT")
 		}
 	}
-	receipt, err := m.invitationReceiptLocked("invite-redeem", id, p.OperationID, marshal(p), s)
+	op, params := "invite-redeem", marshal(p)
+	if row.Confirmed != nil {
+		if row.State == InviteStateRedeemed {
+			return nil, fail("INVITE_CONSUMED")
+		}
+		op, params = confirmOp, marshal(confirmationReceipt{row.InviteID, row.Generation, p.OperationID, peer, *row.Confirmed})
+	}
+	receipt, err := m.invitationReceiptLocked(op, id, p.OperationID, params, s)
 	if err != nil {
 		return nil, err
 	}
@@ -903,6 +923,9 @@ func (m *DecisionStore) consumeLocked(row InvitationRecord, p RedeemParams, s Se
 	current.Invites[row.InviteID] = row
 	out := roster(current)
 	out.DeviceID = s.DeviceID
+	if row.Confirmed != nil && time.Now().UnixMilli() >= row.Confirmed.ExpiresAtMs {
+		return nil, fail("INVITE_INVALID")
+	}
 	if err := m.commitInvitationLocked(next, receipt, out); err != nil {
 		return nil, err
 	}

@@ -153,6 +153,8 @@ def test_the_two_org_read_methods_are_declared_and_bound_one_to_one() -> None:
         "org.fetch",
         "org.invite",
         "org.join",
+        "org.join.confirm",
+        "org.join.preview",
         "org.leave",
         "org.list",
         "org.network",

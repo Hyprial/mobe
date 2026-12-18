@@ -585,6 +585,25 @@ _ORG_JOIN = MethodExampleSet(
     ),
 )
 
+def _checked_examples(confirmation: bool):
+    action = "confirm" if confirmation else "preview"
+    ref = {"operationId": "example-operation"}
+    params = ref if confirmation else _ORG_JOIN.cases[0].params
+    result = _ORG_JOIN.cases[0].result if confirmation else {
+        **ref, "name": "Studio", "spaceId": _SYNTHETIC_SPACE_ID, "expiresAtMs": 4102444800000,
+    }
+    return MethodExampleSet(
+        method="org.join." + action, empty_not_applicable="a checked invitation has one target",
+        cases=(
+            MethodExample("target", "success", "one checked invitation", params, result=result),
+            MethodExample("missing", "invalid-params", "missing parameter", {},
+                          error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "Missing parameter.")),
+            MethodExample("expired", "domain-error", "the invitation is no longer active", params,
+                          error=MethodExampleError("INVITE_INVALID", "Check the invitation again.")),
+        ),
+    )
+
+
 def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
     organization = {"org": 'group-12345678-1234-4234-8234-123456789abc'}
     org_id = "12345678-1234-4234-8234-123456789abc"
@@ -676,5 +695,7 @@ ORG_REQUEST_EXAMPLES: tuple[MethodExampleSet, ...] = (
     _ORG_FETCH,
     _ORG_INVITE,
     _ORG_JOIN,
+    _checked_examples(False),
+    _checked_examples(True),
     *_mailbox_examples(),
 )

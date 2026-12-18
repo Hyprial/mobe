@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -291,5 +292,209 @@ func TestPeerClientRejectsOldVersionOrMissingChallenge(t *testing.T) {
 		} else {
 			requireCode(t, err, "BAD_REQUEST")
 		}
+	}
+}
+func TestInvitePreviewV1(t *testing.T) {
+	f := newPeerFixture(t, false)
+	digest := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	project := map[string]any{"operationId": "publish", "tailnetId": "root", "spaceId": "root", "inviteId": f.invite.InviteID, "generation": "issue", "name": "Studio", "aclSpaceId": "acl", "inviteDigest": digest, "expectedRevision": 0}
+	request := func(op string, p any) membership.Request {
+		return membership.Request{V: 8, RequestID: "req", Op: op, Params: mustJSONBytes(t, p)}
+	}
+	if _, err := os.Stat(f.path); err != nil {
+		t.Fatal("store missing")
+	}
+	local := request("invite-project-v1", project)
+	if _, err := membership.Parse(mustJSONBytes(t, local), false); err != nil {
+		t.Fatal("projection unsupported")
+	}
+	f.store.Close()
+	a, err := membership.Open(f.path, f.authority, f.derive, nil)
+	if err != nil {
+		t.Fatal("open authority")
+	}
+	defer a.Close()
+	a.SetRedemptionKeys(key.NodePrivate{}, f.server)
+	client := f.client(t, func(context.Context, membership.Authority) (net.Conn, error) {
+		l, r := net.Pipe()
+		go a.ServeControl(r, f.peer)
+		return l, nil
+	})
+	execute := func(m *membership.Manager, r membership.Request) json.RawMessage {
+		data, e := m.Execute(t.Context(), r)
+		if e != nil {
+			t.Fatalf("%s: %s", r.Op, membership.Code(e))
+		}
+		return data
+	}
+	receipt := execute(a, local)
+	if !bytes.Equal(execute(a, local), receipt) {
+		t.Fatal("projection replay changed")
+	}
+	before, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal("read authority")
+	}
+	params := map[string]any{"invite": f.invite, "inviteDigest": digest}
+	preview := func() membership.PreviewResult {
+		var out membership.PreviewResult
+		if membership.DecodeFields(execute(client, request("invite-preview-v1", params)), &out) != nil || out.Name != "Studio" || out.SpaceID != "root" || out.ExpiresAtMs != f.invite.ExpiresAtMs || out.Proof == "" {
+			t.Fatal("bad preview")
+		}
+		return out
+	}
+	first, second := preview(), preview()
+	if first.Proof == second.Proof {
+		t.Fatal("same proof")
+	}
+	wrong := map[string]any{"invite": f.invite, "inviteDigest": digest[1:] + "0"}
+	if _, err := client.Execute(t.Context(), request("invite-preview-v1", wrong)); err == nil {
+		t.Fatal("wrong digest accepted")
+	}
+	after, err := os.ReadFile(f.path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("preview wrote authority state")
+	}
+	invalidate := map[string]any{"operationId": "invalidate", "tailnetId": "root", "spaceId": "root", "inviteId": f.invite.InviteID, "generation": "issue", "expectedRevision": 1}
+	execute(a, request("invite-invalidate-v1", invalidate))
+	project["operationId"] = "republish"
+	project["expectedRevision"] = 2
+	execute(a, request("invite-project-v1", project))
+	confirm := func(p membership.PreviewResult) membership.Request {
+		return request("invite-confirm-v1", map[string]any{"invite": f.invite, "inviteDigest": digest, "operationId": "consume", "proof": p.Proof})
+	}
+	if _, err := client.Execute(t.Context(), confirm(first)); err == nil {
+		t.Fatal("stale revision accepted")
+	}
+	current := preview()
+	execute(client, confirm(current))
+	if _, err := client.Execute(t.Context(), confirm(current)); err == nil {
+		t.Fatal("duplicate consume")
+	}
+	a.Close()
+	f.store = openDecisionStore(t, f.path, f.authority)
+	data, err := f.store.Decisions("root", "")
+	var result membership.InviteDecisionsResult
+	if err != nil || membership.DecodeFields(data, &result) != nil || len(result.Decisions) != 1 {
+		t.Fatal("decision missing")
+	}
+	d := result.Decisions[0]
+	if d.Confirmed == nil || d.Confirmed.Revision != 3 || d.Confirmed.Digest != digest || d.DeviceID != f.sender.DeviceID || d.State != "redeemed" {
+		t.Fatal("confirmation not durable")
+	}
+}
+func TestProjectionUpgradeAndWithdrawal(t *testing.T) {
+	f := newPeerFixture(t, false)
+	digest := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	params := map[string]any{"operationId": "publish", "tailnetId": "root", "spaceId": "root", "inviteId": f.invite.InviteID, "generation": "issue", "name": "Studio", "aclSpaceId": "acl", "inviteDigest": digest, "expectedRevision": 0}
+	publish := membership.Request{V: 8, RequestID: "request", Op: "invite-project-v1", Params: mustJSONBytes(t, params)}
+	request := membership.Request{V: 8, RequestID: "request", Op: "invite-preview-v1", Params: mustJSONBytes(t, map[string]any{"invite": f.invite, "inviteDigest": digest})}
+	client := f.client(t, nil)
+	_, err := client.Execute(t.Context(), request)
+	requireCode(t, err, "SERVICE_UNAVAILABLE")
+	if _, err = f.store.Project(publish); err != nil {
+		t.Fatal("publish")
+	}
+	f.store.Close()
+	f.store = openDecisionStore(t, f.path, f.authority)
+	if _, err = f.store.Project(publish); err != nil {
+		t.Fatal("receipt")
+	}
+	_, err = client.Execute(t.Context(), request)
+	requireCode(t, err, "SERVICE_UNAVAILABLE")
+	if _, err = f.store.Withdraw(membership.WithdrawParams{OperationID: "withdraw", TailnetID: "root", InviteID: f.invite.InviteID, Generation: "issue"}); err != nil {
+		t.Fatal("withdraw")
+	}
+	_, err = client.Execute(t.Context(), request)
+	requireCode(t, err, "INVITE_INVALID")
+}
+
+func TestProjectionFrames(t *testing.T) {
+	var corpus struct{ Frames []json.RawMessage }
+	data, err := os.ReadFile("../../../../../contract/sidecar-tailcat/invite-preview-v1.json")
+	if err != nil || json.Unmarshal(data, &corpus) != nil || len(corpus.Frames) != 2 {
+		t.Fatal("missing projection frames")
+	}
+	for _, frame := range corpus.Frames {
+		if _, err := membership.Parse(frame, false); err != nil {
+			t.Fatal("frame rejected")
+		}
+		if _, err := membership.Parse(frame, true); err == nil {
+			t.Fatal("remote projection accepted")
+		}
+	}
+}
+
+func TestPreviewConcurrentConsumers(t *testing.T) {
+	for _, competitor := range []string{"redeem", "withdraw", "confirm"} {
+		t.Run(competitor, func(t *testing.T) {
+			f := newPeerFixture(t, false)
+			digest := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+			request := func(op string, p any) membership.Request {
+				return membership.Request{V: 8, RequestID: "req", Op: op, Params: mustJSONBytes(t, p)}
+			}
+			f.store.Close()
+			authority, err := membership.Open(f.path, f.authority, f.derive, nil)
+			if err != nil {
+				t.Fatal("open authority")
+			}
+			defer authority.Close()
+			authority.SetRedemptionKeys(key.NodePrivate{}, f.server)
+			dial := func(context.Context, membership.Authority) (net.Conn, error) {
+				l, r := net.Pipe()
+				go authority.ServeControl(r, f.peer)
+				return l, nil
+			}
+			_, err = authority.Project(request("invite-project-v1", map[string]any{
+				"operationId": "publish", "tailnetId": "root", "spaceId": "root", "inviteId": f.invite.InviteID, "generation": "issue",
+				"name": "Studio", "aclSpaceId": "acl", "inviteDigest": digest, "expectedRevision": 0,
+			}))
+			if err != nil {
+				t.Fatal("projection failed")
+			}
+			one, two := f.client(t, dial), f.client(t, dial)
+			result, err := one.Execute(t.Context(), request("invite-preview-v1", map[string]any{"invite": f.invite, "inviteDigest": digest}))
+			var out membership.PreviewResult
+			if err != nil || membership.DecodeFields(result, &out) != nil {
+				t.Fatal("check failed")
+			}
+			confirm := func(id string) membership.Request {
+				return request("invite-confirm-v1", map[string]any{"invite": f.invite, "inviteDigest": digest, "operationId": id, "proof": out.Proof})
+			}
+			first, other := confirm("primary"), confirm("secondary")
+			start := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				<-start
+				_, e := one.Execute(t.Context(), first)
+				done <- e
+			}()
+			close(start)
+			switch competitor {
+			case "redeem":
+				_, err = two.ExchangeRedemption(t.Context(), f.invite.Authority, f.request)
+			case "withdraw":
+				_, err = authority.Withdraw(membership.WithdrawParams{OperationID: "withdraw", TailnetID: "root", InviteID: f.invite.InviteID, Generation: "issue"})
+			default:
+				_, err = two.Execute(t.Context(), other)
+			}
+			confirmed := <-done == nil
+			data, e := authority.Decisions("root", "")
+			var rows membership.InviteDecisionsResult
+			if e != nil || membership.DecodeFields(data, &rows) != nil || len(rows.Decisions) != 1 {
+				t.Fatal("missing decision")
+			}
+			row := rows.Decisions[0]
+			if (competitor == "redeem" && (row.Confirmed != nil) != confirmed) || (competitor == "confirm" && row.Confirmed == nil) {
+				t.Fatal("confirmation receipt mismatch")
+			}
+			if competitor == "withdraw" {
+				if err != nil || row.State != "withdrawn" || (row.Confirmed != nil) != (row.DeviceID != "") || (confirmed && row.Confirmed == nil) || row.Active == nil || *row.Active {
+					t.Fatal("revocation did not fence consumption")
+				}
+			} else if (err == nil) == confirmed || row.State != "redeemed" {
+				t.Fatal("expected exactly one consumer")
+			}
+		})
 	}
 }

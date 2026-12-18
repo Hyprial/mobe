@@ -96,6 +96,8 @@ _IPC_STATS_METHODS = frozenset(
         "org.fetch",
         "org.invite",
         "org.join",
+        "org.join.preview",
+        "org.join.confirm",
         "org.leave",
         "org.list",
         "org.network",

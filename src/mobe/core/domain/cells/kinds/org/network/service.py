@@ -369,6 +369,7 @@ class OrgNetworkService(TailnetLifecycle):
             parent_org=sub_parent,
         )
         deep_link = invite_deep_link(link)
+        encoded = encode_invite(link)
         token_id = hashlib.sha256(token.encode("utf-8")).hexdigest()
         store_org_invite(
             self,
@@ -386,6 +387,15 @@ class OrgNetworkService(TailnetLifecycle):
                 "expiresAt": expires_at,
             },
         )
+        from .preview import publish_link
+        from .request.store import MailboxStoreError, mailbox_space_lock
+
+        if hasattr(self._tailnet, "project_invitation"):
+            try:
+                with mailbox_space_lock(self._home, space.space_id):
+                    publish_link(self, link, op.operation_id, encoded)
+            except MailboxStoreError:
+                self._log("warn", "org", "org.invite_preview_unavailable")
         self._log(
             "info", "org", "org.invite", org=org, spaceId=space.space_id
         )
@@ -396,7 +406,7 @@ class OrgNetworkService(TailnetLifecycle):
             "link": deep_link,
             "deepLink": deep_link,
             "command": f"mobe org join '{deep_link}'",
-            "invite": encode_invite(link),
+            "invite": encoded,
             "expiresAt": expires_at,
         }
 

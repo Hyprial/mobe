@@ -74,8 +74,11 @@ def rename_org(service: Any, org: str, space_id: str, name: str) -> dict[str, st
         )
     if bound is not True:
         raise _denied()
-    service._fs.update_space_meta(space_id, {"orgName": committed_name})
-    readback = service._fs.space_meta(space_id).get("orgName")
+    from ..preview import changing
+
+    with changing(service, space_id):
+        service._fs.update_space_meta(space_id, {"orgName": committed_name})
+        readback = service._fs.space_meta(space_id).get("orgName")
     if readback != committed_name:
         raise _failure(
             "unavailable",

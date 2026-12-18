@@ -3,6 +3,7 @@ package membership
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -106,7 +107,7 @@ func requireFields(data []byte, t reflect.Type, exact bool) error {
 			tag := strings.Split(f.Tag.Get("json"), ",")
 			raw, ok := obj[tag[0]]
 			if !ok {
-				if len(tag) > 1 && tag[1] == "omitempty" {
+				if len(tag) > 1 && (tag[1] == "omitempty" || tag[1] == "omitzero") {
 					continue
 				}
 				return fail("BAD_REQUEST")
@@ -360,6 +361,9 @@ func validInvitationRecords(tn *storedTailnet[InvitationRecord]) bool {
 			return false
 		}
 		seen[r.Generation] = true
+		if !r.validProjection() {
+			return false
+		}
 		if r.DeviceID != "" {
 			member, ok := tn.Members[r.DeviceID]
 			if !ok || member.Owner != r.Owner || member.MasterPublic != r.MasterPublic || member.ServerPublic != r.ServerPublic {
@@ -419,6 +423,12 @@ func validRedemptionRoster(data json.RawMessage, p RedeemParams, s Sender) bool 
 }
 
 func validDecisionReceipt(tn *storedTailnet[InvitationRecord], r Receipt) bool {
+	if r.Op == projectOp || r.Op == invalidateOp {
+		return validProjectionReceipt(tn, r)
+	}
+	if r.Op == confirmOp {
+		return validConfirmationReceipt(tn, r)
+	}
 	if r.Op != "invite-create" && r.Op != "invite-withdraw" && r.Op != "invite-redeem" {
 		return ValidateResult(r.Op, r.Result) == nil
 	}
@@ -559,7 +569,23 @@ func ValidateResult(op string, data []byte) error {
 		}{}
 	case "roster-fetch":
 		value = &Roster{}
-	case "invite-redeem":
+	case projectOp, invalidateOp:
+		var result ProjectionResult
+		if decodeFields(data, &result, true) != nil || result.Active != (op == projectOp) || result.Revision == 0 || result.Revision > MaxNumber {
+			return fail("BAD_REQUEST")
+		}
+		return nil
+	case previewOp:
+		var result PreviewResult
+		if decodeFields(data, &result, true) != nil || strings.TrimSpace(result.Name) == "" || !ID(result.SpaceID, 1024) || result.ExpiresAtMs <= 0 || result.ExpiresAtMs > MaxNumber {
+			return fail("BAD_REQUEST")
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(result.Proof)
+		if err != nil || len(raw) != 64 {
+			return fail("BAD_REQUEST")
+		}
+		return nil
+	case "invite-redeem", confirmOp:
 		value = &Roster{}
 	case "member-announce":
 		value = &announceResult{}
@@ -627,11 +653,11 @@ func ValidateResult(op string, data []byte) error {
 	default:
 		return fail("BAD_REQUEST")
 	}
-	if op == "roster-fetch" || op == "invite-redeem" {
+	if op == "roster-fetch" || (op == "invite-redeem" || op == confirmOp) {
 		var fields map[string]json.RawMessage
 		json.Unmarshal(data, &fields)
 		_, device := fields["deviceId"]
-		if device != (op == "invite-redeem") {
+		if device != (op == "invite-redeem" || op == confirmOp) {
 			return fail("BAD_REQUEST")
 		}
 	}
@@ -639,7 +665,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", admissionFetchOp, dmRosterOp:
+	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", projectOp, invalidateOp, previewOp, confirmOp, admissionFetchOp, dmRosterOp:
 		return true
 	}
 	return false
@@ -657,7 +683,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	if err := Decode(data, &r); err != nil {
 		return r, err
 	}
-	exact := (!remote && version == ProtocolVersion) || r.Op == "invite-withdraw" || r.Op == dmRosterOp
+	exact := (!remote && version == ProtocolVersion) || r.Op == "invite-withdraw" || r.Op == dmRosterOp || checkOp(r.Op)
 	if err := requireFields(data, reflect.TypeOf(Request{}), exact); err != nil {
 		return r, err
 	}
@@ -684,7 +710,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 			return r, fail("BAD_REQUEST")
 		}
 		switch r.Op {
-		case "replica-offer", "roster-fetch", "member-announce", "member-revoke", "invite-redeem", admissionFetchOp, dmRosterOp:
+		case "replica-offer", "roster-fetch", "member-announce", "member-revoke", "invite-redeem", previewOp, confirmOp, admissionFetchOp, dmRosterOp:
 		default:
 			return r, fail("AUTHORITY_REQUIRED")
 		}
@@ -721,6 +747,10 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		p = &DecisionsParams{}
 	case "invite-withdraw":
 		p = &WithdrawParams{}
+	case projectOp, invalidateOp:
+		p = &ProjectionParams{}
+	case previewOp, confirmOp:
+		p = &CheckParams{}
 	case "invite-redeem":
 		p = &RedeemParams{}
 	case "authority-repin":
@@ -749,6 +779,14 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	json.Unmarshal(r.Params, &fields)
 	if exact {
 		switch params := p.(type) {
+		case *ProjectionParams:
+			if !validProjection(*params, r.Op, fields) {
+				return r, fail("BAD_REQUEST")
+			}
+		case *CheckParams:
+			if !validCheck(*params, r.Op, fields) {
+				return r, fail("BAD_REQUEST")
+			}
 		case *CreateParams:
 			bound := fields["boundOwner"] != nil || fields["boundSubject"] != nil || fields["boundClientPublic"] != nil
 			if bound && params.BoundOwner == "" {
@@ -778,11 +816,84 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 			return r, fail("BAD_REQUEST")
 		}
 	}
-	if r.Op == "invite-redeem" {
+	if exchangeOp(r.Op) {
 		_, has := fields["clientPublicByServer"]
 		if has != remote {
 			return r, fail("BAD_REQUEST")
 		}
 	}
 	return r, nil
+}
+func validDigest(s string) bool {
+	_, err := hex.DecodeString(s)
+	return len(s) == 64 && strings.ToLower(s) == s && err == nil
+}
+
+func validProjection(p ProjectionParams, op string, fields map[string]json.RawMessage) bool {
+	if !ID(p.Generation, 128) || !ID(p.SpaceID, 1024) || !ID(p.InviteID, 128) || p.Expected >= MaxNumber {
+		return false
+	}
+	if op == projectOp {
+		return validDigest(p.Digest) && ID(p.ACL, 1024) && strings.TrimSpace(p.Name) != ""
+	}
+	return fields["name"] == nil && fields["inviteDigest"] == nil && fields["aclSpaceId"] == nil
+}
+
+func validCheck(p CheckParams, op string, fields map[string]json.RawMessage) bool {
+	if !validInviteV3(p.Invite) || !validDigest(p.Digest) {
+		return false
+	}
+	if op == previewOp {
+		return fields["proof"] == nil && fields["operationId"] == nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(p.Proof)
+	return err == nil && len(raw) == 64 && ID(p.OperationID, 128)
+}
+
+func validProjectionReceipt(tn *Tailnet, r Receipt) bool {
+	var req invitationRequest
+	var p ProjectionParams
+	var out ProjectionResult
+	if decodeParams(r.Request, &req) != nil || req.Op != r.Op || !isAuthority(tn.Authority, req.Sender) || decodeFields(req.Params, &p, true) != nil || decodeFields(r.Result, &out, true) != nil {
+		return false
+	}
+	row, ok := tn.Invites[p.InviteID]
+	var fields map[string]json.RawMessage
+	json.Unmarshal(req.Params, &fields)
+	return ok && validProjection(p, r.Op, fields) && p.OperationID == r.OperationID && p.TailnetID == tn.TailnetID && p.Generation == row.Generation && p.SpaceID == row.SpaceID && out.Revision <= row.Projection.Revision && out == (ProjectionResult{p.TailnetID, p.SpaceID, p.InviteID, p.Generation, p.Expected + 1, r.Op == projectOp})
+}
+
+type confirmationReceipt struct {
+	InviteID    string       `json:"inviteId"`
+	Generation  string       `json:"generation"`
+	OperationID string       `json:"operationId"`
+	Peer        string       `json:"peer"`
+	Confirmed   Confirmation `json:"confirmedV1"`
+}
+
+func validConfirmationReceipt(tn *Tailnet, r Receipt) bool {
+	var req invitationRequest
+	var p confirmationReceipt
+	if decodeParams(r.Request, &req) != nil || req.Op != r.Op || !validSender(req.Sender) || req.Sender.Address != "" || decodeFields(req.Params, &p, true) != nil {
+		return false
+	}
+	row, ok := tn.Invites[p.InviteID]
+	return ok && row.Confirmed != nil && *row.Confirmed == p.Confirmed && p.OperationID == r.OperationID && row.Generation == p.Generation && p.Peer == row.Peer && sameInviteClaim(row.Invite, req.Sender) && validRedemptionRoster(r.Result, RedeemParams{Invite: InviteV3{Authority: tn.Authority, TailnetID: tn.TailnetID}, ClientPublicByServer: map[string]string{tn.Authority.ServerPublic: row.Peer}}, req.Sender)
+}
+
+func (r InvitationRecord) validProjection() bool {
+	p := r.Projection
+	if p.Revision == 0 {
+		return p == (Projection{}) && r.Confirmed == nil
+	}
+	if r.BoundOwner != "" || r.ExistingMember || p.Revision > MaxNumber || (p.Active && r.State == InviteStateWithdrawn) {
+		return false
+	}
+	if (p.Active || p.Digest != "" || p.Name != "" || p.ACL != "") && (!validDigest(p.Digest) || !ID(p.ACL, 1024) || strings.TrimSpace(p.Name) == "") {
+		return false
+	}
+	if c := r.Confirmed; c != nil {
+		return r.DeviceID != "" && c.Revision > 0 && c.Revision <= p.Revision && (!p.Active || c.Revision == p.Revision) && c.ExpiresAtMs == r.ExpiresAtMs && c.Digest == p.Digest && c.ACL == p.ACL
+	}
+	return true
 }

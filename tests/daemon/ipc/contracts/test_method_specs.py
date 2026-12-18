@@ -140,7 +140,7 @@ def test_the_link_group_is_retired_and_all_declared_methods_are_bound_one_to_one
 
 def test_account_invite_pickup_is_retired_but_explicit_links_remain() -> None:
     names = set(METHOD_REGISTRY.names)
-    assert {"org.invite", "org.join"} <= names
+    assert {"org.invite", "org.join", "org.join.preview", "org.join.confirm"} <= names
     assert {"org.invites.list", "org.invites.accept"}.isdisjoint(names)
 
 
@@ -195,8 +195,8 @@ def test_registered_reads_have_no_legacy_dispatch_shadow() -> None:
 
 
 def test_agent_family_stays_partially_migrated() -> None:
-    assert len(METHOD_REGISTRY.names) == 270
-    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 173
+    assert len(METHOD_REGISTRY.names) == 272
+    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 175
     assert {"dispatch", "pac", "workflow"} <= MIGRATED_FAMILIES
     assert "agent" not in MIGRATED_FAMILIES
     assert "org" not in MIGRATED_FAMILIES

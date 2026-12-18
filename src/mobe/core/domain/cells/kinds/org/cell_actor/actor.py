@@ -437,6 +437,17 @@ class OrgCellActor:
 
         return self._dispatch(_op)
 
+    def org_confirm_join(self, app, checked):
+        from ..network.join import execute_join
+
+        def _op():
+            service = self._service_factory()
+            result = execute_join(service, checked.link, checked=(app, checked))
+            self._refresh_snapshot(retired=False)
+            return result
+
+        return self._dispatch(_op)
+
     def org_join(self, link: str) -> dict[str, Any]:
         def _op() -> dict[str, Any]:
             service = self._service_factory()

@@ -113,7 +113,10 @@ def configure(service, org: str, *, policy=None, add=None, remove=None) -> dict[
         ):
             raise OrgNetworkError("DEVICE_NOT_FOUND", "The new authority must be an active member device.")
     acl = service._require_acl_space(org)
-    return update_policy(service._fs, acl.space_id, policy=policy, add=add, remove=remove).to_dict()
+    from ..preview import changing
+
+    with changing(service, directory.space_id):
+        return update_policy(service._fs, acl.space_id, policy=policy, add=add, remove=remove).to_dict()
 
 
 def project(service, org: str) -> None:

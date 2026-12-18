@@ -24,7 +24,7 @@ import secrets
 import threading
 import time
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Literal, Protocol
 from urllib.parse import quote, unquote, urlsplit
 
@@ -124,6 +124,7 @@ class GuiSession:
     catalog_version: str
     methods: dict[str, SessionMethod]
     revoked: bool = False
+    checked_invites: dict[str, int] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)

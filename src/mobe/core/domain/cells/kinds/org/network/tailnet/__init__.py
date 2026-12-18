@@ -238,7 +238,7 @@ class TailnetLifecycle:
         except TailnetError as error:
             raise OrgNetworkError(error.code, str(error), error.details) from error
 
-    def _attach_tailnet(self, parsed, *, resuming=False, on_redeemed=None):
+    def _attach_tailnet(self, parsed, *, resuming=False, on_redeemed=None, checked=None):
         from ..service import OrgNetworkError
 
         port = self._tailnet_port()
@@ -260,7 +260,24 @@ class TailnetLifecycle:
                         deadline=self._membership_deadline("member-announce"),
                     ),
                 )
-            receipt = self._redeem_tailnet(parsed)
+            if checked is None:
+                receipt = self._redeem_tailnet(parsed)
+            else:
+                from ..preview.session import _invalid
+                import uuid
+
+                app, binding = checked
+                target = self._resolve_join_target(parsed)
+                binding.verify(app, self, actor=True)
+                try:
+                    receipt = port.confirm_invitation(
+                        target, parsed.tailnet, binding.digest, binding.proof,
+                        Op(operation_id=uuid.uuid4().hex, deadline=self._membership_deadline("invite-confirm-v1")),
+                    )
+                except TailnetError as error:
+                    if error.code in {"INVITE_INVALID", "INVITE_CONSUMED", "MEMBER_CONFLICT", "INVITE_EXPIRED"}:
+                        raise _invalid() from None
+                    raise
             if on_redeemed is not None:
                 on_redeemed()
             return port.announce_join(

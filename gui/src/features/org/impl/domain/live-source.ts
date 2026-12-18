@@ -717,6 +717,34 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return failed(error);
           }
         },
+        async previewJoin(link) {
+          try {
+            return { kind: 'ok', value: await api.previewJoin(link) };
+          } catch (error) {
+            return failed(error);
+          }
+        },
+        async confirmJoin(preview, onStep) {
+          try {
+            const outcome = await api.confirmJoin(preview);
+            for (const step of outcome.steps) onStep(step);
+            await refresh(null);
+            const listed = listedOrg(outcome.org);
+            if (listed.spaceId === preview.spaceId) {
+              return { kind: 'ok', value: { ...listed, name: preview.name } };
+            }
+            return { kind: 'failed', unknown: true, message: ORG_COPY.joinUnknown };
+          } catch (error) {
+            if (errorCode(error) === 'INVITE_INVALID' && !unknownOutcome(error)) {
+              return { kind: 'failed', code: 'INVITE_INVALID', message: '邀请已失效，请重新核对。' };
+            }
+            const read = await refresh(null);
+            const found = read.kind === 'ok' && store.get().orgs?.some((org) => org.spaceId === preview.spaceId);
+            return unknownFailure(error, found
+              ? '组织列表中已有该目录，请打开组织核对。未自动重试。'
+              : ORG_COPY.joinUnknown);
+          }
+        },
         async joinByLink(link, onStep) {
           let outcome: OrgJoinOutcome;
           try {

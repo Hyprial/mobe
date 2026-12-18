@@ -84,11 +84,20 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
 		return
 	}
-	if err == nil && r.Op == "invite-redeem" {
+	if err == nil && exchangeOp(r.Op) {
 		m.mu.Lock()
 		server := m.proofKeys.server
 		m.mu.Unlock()
-		data, err := m.redeem(conn, r, peer, server, m.derive, deadline)
+		handle := m.redeem
+		if checkOp(r.Op) {
+			handle = m.checkInvite
+		}
+		data, err := handle(conn, r, peer, server, m.derive, deadline)
+		if r.Op == previewOp {
+			r.V = PeerVersion
+			_ = json.NewEncoder(conn).Encode(response(r, data, err))
+			return
+		}
 		m.mu.Lock()
 		hook := m.changed
 		id, _ := paramsIdentity(r)
@@ -421,7 +430,9 @@ func (m *DecisionStore) ServeRedemption(conn net.Conn, peer string, server key.N
 	r, err := parseVersion(frame, true, PeerVersion)
 	var data json.RawMessage
 	if err == nil {
-		if r.Op != "invite-redeem" {
+		if checkOp(r.Op) {
+			data, err = m.checkInvite(conn, r, peer, server, derive, deadline)
+		} else if r.Op != "invite-redeem" {
 			err = fail("BAD_REQUEST")
 		} else {
 			data, err = m.redeem(conn, r, peer, server, derive, deadline)
@@ -462,11 +473,15 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	if err != nil {
 		return nil, err
 	}
-	if version == PeerVersion && r.Op == "invite-redeem" && result.Event != "error" {
+	if version == PeerVersion && exchangeOp(r.Op) && result.Event != "error" {
 		if result.Event != "invite-challenge" || result.Code != "" {
 			return nil, fail("BAD_REQUEST")
 		}
-		if err := m.answerChallenge(conn, r, pin, self, result.Data); err != nil {
+		answer := m.answerChallenge
+		if checkOp(r.Op) {
+			answer = m.answerCheck
+		}
+		if err := answer(conn, r, pin, self, result.Data); err != nil {
 			return nil, err
 		}
 		result, err = readReply(ctx, conn, r)
@@ -483,7 +498,7 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	if result.Event != "membership-result" || result.Data == nil || ValidateResult(r.Op, result.Data) != nil {
 		return nil, fail("BAD_REQUEST")
 	}
-	if version == PeerVersion && r.Op == "invite-redeem" {
+	if version == PeerVersion && (r.Op == "invite-redeem" || r.Op == confirmOp) {
 		var p RedeemParams
 		if result.Code != "" || json.Unmarshal(r.Params, &p) != nil || !validRedemptionRoster(result.Data, p, self) {
 			return nil, fail("BAD_REQUEST")

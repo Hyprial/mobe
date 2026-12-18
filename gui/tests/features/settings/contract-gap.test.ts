@@ -22,8 +22,8 @@ const ids = new Set(operations.map(operation => operation.operationId));
 const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
-const APPROVED_HTTP_COUNT = 173;
-const APPROVED_METHOD_COUNT = 270;
+const APPROVED_HTTP_COUNT = 175;
+const APPROVED_METHOD_COUNT = 272;
 
 describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
@@ -45,6 +45,10 @@ describe('daemon request HTTP projection gap', () => {
   it('keeps explicit org invite and join and retires account invite pickup', () => {
     expect(ids.has('org.invite')).toBe(true);
     expect(ids.has('org.join')).toBe(true);
+    for (const method of ['org.join.preview', 'org.join.confirm']) {
+      expect(declared.has(method), method).toBe(true);
+      expect(ids.has(method), method).toBe(true);
+    }
     for (const method of ['org.invites.list', 'org.invites.accept']) {
       expect(declared.has(method), method).toBe(false);
       expect(ids.has(method), method).toBe(false);

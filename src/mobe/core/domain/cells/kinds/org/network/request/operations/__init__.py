@@ -53,6 +53,12 @@ def authority_service_for_app(app: Any):
     return _request_service(app)
 
 
+def ipc_checked_invite(app: Any, params, *, confirm: bool) -> dict[str, Any]:
+    from ...ipc import ipc_checked_invite as checked
+
+    return checked(app, params, confirm=confirm)
+
+
 def ipc_org_authority_configure(app: Any, params: dict[str, Any]) -> dict[str, Any]:
     from ... import ipc
 
@@ -169,6 +175,7 @@ __all__ = [
     "committed_org_deletion",
     "default_create_intent",
     "ipc_org_address",
+    "ipc_checked_invite",
     "ipc_org_authority_configure",
     "ipc_org_rename",
     "ipc_org_request_policy_set",
