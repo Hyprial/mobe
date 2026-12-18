@@ -87,6 +87,10 @@ Issue: #456
   `docs/design/` 的设计 PR）豁免设计引用。以上豁免和其他非开发 PR 只填 `Issue`。
 - 按 [Git flow](.github/git-flow.json) 从本仓库 `release/*` 回流 `dev` 的发布准备 PR 两项都免填。
 
+Issue 的开发状态（看板 Todo / In progress / Done）由 PR 正文的 `Issue:` 行自动推导，不手工维护：
+开始处理 Issue 时尽早开草稿 PR 并写好 `Issue: #m`，看板即转为 In progress；PR 合入或 Issue
+关闭转为 Done；PR 未合入即关闭且该 Issue 没有其他开放 PR 时退回 Todo。规则见 #1252。
+
 ## 提交与 Pull Request
 
 1. 从目标分支的新 head 建立短分支，保持每个提交可读、可测试。
