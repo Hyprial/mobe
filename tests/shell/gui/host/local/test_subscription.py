@@ -35,28 +35,40 @@ def test_stream_is_pinned_scoped_and_released(tmp_path, monkeypatch, retire):
         scope = {"type": "http", "path": PATH, "method": "POST", "server": (origin.hostname, origin.port),
                  "headers": [(k.encode(), v.encode()) for k, v in headers.items()]}
 
+        first_frame = asyncio.Event()
+
         async def send(message):
             messages.append(message)
             if message.get("body", b"").startswith(b"event: reset"):
-                assert not peer.closed.is_set()
-                duplicate = await gateway.call(PATH, method="POST", headers=headers, body={})
-                assert duplicate.status == 429
-                ready = await gateway.call("/daemon/readyz", headers=opened.headers())
-                assert ready.status == 200
-                if retire:
-                    renewed = await gateway.call("/daemon/session", method="POST", headers=opened.headers(), body={})
-                    assert renewed.status == 200
-                else:
-                    await queue.put({"type": "http.disconnect"})
+                first_frame.set()
 
-        await asyncio.wait_for(gateway.app(scope, queue.get, send), 2)
+        stream = asyncio.create_task(gateway.app(scope, queue.get, send))
+        try:
+            await asyncio.wait_for(first_frame.wait(), 15)
+            assert not peer.closed.is_set()
+            duplicate = await gateway.call(PATH, method="POST", headers=headers, body={})
+            assert duplicate.status == 429
+            ready = await gateway.call("/daemon/readyz", headers=opened.headers())
+            assert ready.status == 200
+            assert not peer.closed.is_set()
+            if retire:
+                renewed = await gateway.call("/daemon/session", method="POST", headers=opened.headers(), body={})
+                assert renewed.status == 200
+            else:
+                await queue.put({"type": "http.disconnect"})
+            released_at = len(messages)
+            await asyncio.wait_for(stream, 2)
+        finally:
+            stream.cancel()
+            await asyncio.gather(stream, return_exceptions=True)
         assert messages[0]["status"] == 200
         response = dict(messages[0]["headers"])
         assert response[b"content-type"].startswith(b"text/event-stream")
         assert not {b"set-cookie", b"authorization", b"content-length"}.intersection(response)
         assert messages[1]["body"].startswith(b"event: reset")
         if retire:
-            assert not any(message.get("body") for message in messages[2:])
+            assert all(message.get("body") == b": ping\n\n" for message in messages[2:released_at] if message.get("body"))
+            assert not any(message.get("body") for message in messages[released_at:])
         assert peer.closed.is_set() and len(peer.sent) == 1
 
     try:

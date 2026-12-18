@@ -856,6 +856,7 @@ def test_http_exposure_is_explicit() -> None:
         "autoupdate.configure",
         "autoupdate.status",
         "daemon.status",
+        "daemon.subscribe",
         "doctor.model-catalog",
         "routine.list",
         "routine.status",

@@ -96,7 +96,7 @@ class _Reader:
         if not self.seq and packet.keys() == {"error"} and isinstance(packet["error"], dict):
             code = packet["error"].get("code")
             if isinstance(code, str) and any(item["code"] == code for item in self.admission.route.errors):
-                status = {"CONVERSATION_NOT_MEMBER": 403, "CONVERSATION_NOT_FOUND": 404}.get(code)
+                status = {ipc_errors.CONVERSATION_NOT_MEMBER: 403, ipc_errors.CONVERSATION_NOT_FOUND: 404}.get(code)
                 raise HttpFailure(code, "subscription refused", status=status, dispatch="dispatched")
             raise ValueError
         notice = packet.get("result")

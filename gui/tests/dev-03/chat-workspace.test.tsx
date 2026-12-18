@@ -383,7 +383,11 @@ describe('ChatView workspace behaviors', () => {
 
     expect(within(container.querySelector('[data-message-id="u-pending"]')!).getByText('发送中…')).toBeVisible();
     expect(within(container.querySelector('[data-message-id="u-failed"]')!).getByRole('alert')).toHaveTextContent('发送失败');
-    expect(within(container.querySelector('[data-message-id="u-unknown"]')!).getByText('结果未知')).toBeVisible();
+    const unknown = within(container).getByText('待核对');
+    expect(unknown).toBeVisible();
+    expect(unknown).toHaveAttribute('role', 'status');
+    expect(container.querySelector('[data-message-id="u-unknown"]')).toBeNull();
+    expect(within(container).queryByText('未知消息')).toBeNull();
     expect(container.querySelector('[data-message-id="u-sent"] .chat-message__delivery')).toBeNull();
     expect(container.querySelector('[data-message-id="r-reply"] .chat-message__delivery')).toBeNull();
   });

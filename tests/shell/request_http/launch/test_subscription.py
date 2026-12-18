@@ -28,7 +28,8 @@ class Peer:
     def recv(self, size):
         if self.frames:
             return self.frames.pop(0)
-        self.closed.wait(3)
+        if not self.closed.wait(20):
+            raise AssertionError("IPC peer was never closed")
         return b""
 
     def settimeout(self, timeout):
