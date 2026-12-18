@@ -439,3 +439,48 @@ def test_an_absent_session_contract_header_means_version_one() -> None:
         assert opened.reply.status == 200
 
     run_gateway(scenario)
+
+def test_checked_invite_is_consumed_once_by_its_gui_session():
+    calls = []
+
+    def method(request, body):
+        name = request.url.path.rsplit("/", 1)[-1]
+        calls.append(name)
+        payload = method_success(name)
+        if name == "org.join.preview":
+            payload["result"] = {
+                "name": "Studio",
+                "spaceId": "1efad9ca-b3f4-4ade-9a72-77ad80c3631f",
+                "expiresAtMs": 2**52,
+                "operationId": "synthetic",
+            }
+        return json_response(200, payload)
+
+    upstream = FakeUpstream(method=method, catalog=catalog_payload(methods=[
+        dict(name="org.join.preview", state="available", callable=True, mutates=False),
+        dict(name="org.join.confirm", state="available", callable=True, mutates=True),
+    ]))
+
+    async def scenario(gateway):
+        opened = await gateway.open()
+
+        async def confirm():
+            return await gateway.call(
+                "/daemon/request/org.join.confirm", method="POST",
+                body={"operationId": "synthetic"}, headers=opened.headers(),
+            )
+
+        assert (await confirm()).status == 409
+        assert not calls
+        read = await gateway.call(
+            "/daemon/request/org.join.preview", method="POST",
+            body={"link": "synthetic"}, headers=opened.headers(),
+        )
+        assert read.status == 200
+        assert read.json["result"]["expiresAtMs"] < 2**52
+        assert calls == ["org.join.preview"]
+        assert (await confirm()).status == 200
+        assert (await confirm()).status == 409
+        assert calls == ["org.join.preview", "org.join.confirm"]
+
+    run_gateway(scenario, upstream=upstream)

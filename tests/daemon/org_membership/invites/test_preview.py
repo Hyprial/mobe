@@ -36,6 +36,10 @@ def test_pending_authority_projection_blocks_stale_consumption(tmp_path):
                 raise TimeoutError
             return {"revision": params["expectedRevision"] + 1, "active": not invalidate}
 
+        def invitation_decisions(self, network, after):
+            return [{**key, "state": "issued", "active": len(calls) == 1,
+                     "revision": 1 if len(calls) == 1 else 2}], ""
+
     port = Port()
     key = dict(tailnetId="root", spaceId="root", generation="issue", inviteId="one")
     publish(tmp_path, port, key, dict(name="Studio", inviteDigest="a"*64, aclSpaceId="acl"),
@@ -133,3 +137,20 @@ def test_account_invitation_never_submits(monkeypatch):
     with pytest.raises(DaemonRequestError) as error:
         session.preview(object(), object(), {"link": "synthetic"})
     assert error.value.code == "SERVICE_UNAVAILABLE"
+
+def test_receipt_does_not_reactivate_superseded_binding(tmp_path):
+    from mobe.core.domain.cells.kinds.org.network.preview import ProjectionError, publish, read
+
+    key = dict(tailnetId="root", spaceId="root", generation="issue", inviteId="one")
+
+    class Port:
+        def project_invitation(self, params, *, invalidate):
+            return dict(revision=1, active=True)
+
+        def invitation_decisions(self, network, after):
+            return [{**key, "state": "issued", "revision": 2, "active": False}], ""
+
+    with pytest.raises(ProjectionError):
+        publish(tmp_path, Port(), key, dict(name="Studio", inviteDigest="a"*64, aclSpaceId="acl"),
+                authority=["device"], expires_at=123)
+    assert read(tmp_path, "root")["issue"]["phase"] != "active"

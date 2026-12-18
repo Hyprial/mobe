@@ -181,7 +181,7 @@ describe('ConnectedCollaborationGuide in AppShell', () => {
   it('opens org-dialog from org card and navigates to group-new from create-group card (F09, F12)', async () => {
     stubViewport(1280);
     const caps = makeChatCapabilities({
-      allowedMethods: ['conversations.list', 'conversations.create', 'org.list', 'org.create', 'org.join'],
+      allowedMethods: ['conversations.list', 'conversations.create', 'org.list', 'org.create', 'org.join.preview', 'org.join.confirm'],
       orgSource: orgSourceWith({ orgs: [] }),
     });
     const { container } = render(<ShellHarness capabilities={caps} />);

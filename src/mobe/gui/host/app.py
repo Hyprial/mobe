@@ -700,6 +700,8 @@ class HostApp:
             if name == "org.join.preview" and result.status == 200:
                 self._authenticate(request)
                 payload = json.loads(result.body)
+                if payload.get("ok") is False:
+                    return relay_reply(result.status, result.headers, result.body)
                 preview = payload["result"]
                 expires = min(preview["expiresAtMs"], session.expires_at)
                 if expires <= self.store.now:
@@ -708,7 +710,8 @@ class HostApp:
                 while len(session.checked_invites) >= 64:
                     session.checked_invites.pop(next(iter(session.checked_invites)))
                 session.checked_invites[preview["operationId"]] = expires
-                return relay_reply(result.status, result.headers, json.dumps(payload).encode("utf-8"))
+                headers = {k: v for k, v in result.headers.items() if k.lower() != "content-length"}
+                return relay_reply(result.status, headers, json.dumps(payload).encode("utf-8"))
             return relay_reply(result.status, result.headers, result.body)
         except HostFailure:
             raise

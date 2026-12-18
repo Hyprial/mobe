@@ -9,7 +9,7 @@
  * - Join progress shows the four `ORG_COPY.joinSteps`. An unknown result hides the progress. The address-request
  *   flow offers an explicit recheck; a known failure shows its reason and next step.
  */
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import {
   Button,
   Dialog,
@@ -41,7 +41,11 @@ function joinSteps(progress: OrgDialogController['progress']): readonly StepDefi
 
 export function OrgDialogView({ controller }: { readonly controller: OrgDialogController }) {
   const { modes, mode, draft, fieldError, busy, progress, outcome, pending, requestUnknown, cooldown, joined,
-    onMode, onDraft, onSubmit, onRecheck, onClose } = controller;
+    onMode, onDraft, onSubmit, onRecheck, onClose, preview, onConfirm, checking, checkUnavailable } = controller;
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (preview) title.current?.focus();
+  }, [preview]);
   const fieldId = useId();
   if (modes.length === 0) return null;
   const create = mode === 'create';
@@ -50,7 +54,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
   const waiting = (pending?.remaining ?? 0) > 0;
   const fieldLabel = create ? '组织名称' : request ? ORG_COPY.orgAddressLabel : '邀请码或邀请链接';
   const placeholder = create ? '例如 acme' : request ? 'mobe-org:v2:…' : '粘贴一次性邀请链接或邀请码';
-  const submitLabel = create ? '创建组织' : request ? ORG_COPY.requestJoin : '加入组织';
+  const submitLabel = create ? '创建组织' : request ? ORG_COPY.requestJoin : '核对组织';
   return (
     <Dialog
       open
@@ -84,17 +88,29 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
             autoComplete="off"
             spellCheck={false}
             placeholder={placeholder}
+            type={mode === 'join' ? 'password' : 'text'}
             value={draft}
             disabled={busy || joined !== null}
             onChange={(event) => onDraft(event.target.value)}
           />
         </Field>
-        {joined ? (
+        {preview ? (
+          <div className="org-dialog__preview">
+            <h3 ref={title} tabIndex={-1}>
+              核对组织 <bdi>{preview.name}</bdi>
+              <span>目录 ID <bdi dir="ltr">{preview.spaceId}</bdi></span>
+            </h3>
+            <Button type="button" variant="primary" disabled={busy} onClick={onConfirm}>确认加入</Button>
+          </div>
+        ) : joined ? (
           <Button type="button" variant="primary" onClick={onClose}>完成</Button>
-        ) : !requestUnknown && (request || !pending) ? (
-          <Button type="submit" variant="primary" loading={busy} disabled={waiting || cooldown > 0}>
+        ) : !checkUnavailable && !requestUnknown && (request || !pending) ? (
+          <Button type="submit" variant="primary" loading={busy || checking} disabled={waiting || cooldown > 0 || checking}>
             {submitLabel}
           </Button>
+        ) : null}
+        {mode === 'join' && !busy ? (
+          <Button type="button" variant="secondary" onClick={onClose}>取消</Button>
         ) : null}
       </form>
       {request && busy ? <Notice>{ORG_COPY.requestJoining}</Notice> : null}
