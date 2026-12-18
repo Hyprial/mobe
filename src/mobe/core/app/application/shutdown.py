@@ -1,11 +1,10 @@
+# Logout can spend up to 15s on the single native close before returning to bootstrap.
 # Decision notes (service grant exposing side, 2026-11-26):
 # - The service admission cadence is closed right after the forwarding
 #   reconcile cadence and before the sidecar: it pushes to that sidecar, so
 #   it must be drained while the sidecar is still up, and it must not outlive
 #   the scheduler it can be offered ticks from.
 """Daemon shutdown authority: budgeted close steps, signal handling, exit backstop and stall traces."""
-
-from __future__ import annotations
 
 from __future__ import annotations
 import os
@@ -20,7 +19,8 @@ from typing import Any, TYPE_CHECKING
 from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
 )
-from mobe.core.app.bootstrap.exit_independence  import (
+from mobe.core.app.bootstrap.exit_independence import (
+    LOGOUT_STOP_REASON,
     do_not_exit,
     exit_guards_wanted,
     finish_shutdown,
@@ -46,8 +46,7 @@ from mobe.kernel import (
 if TYPE_CHECKING:
     pass
 
-
-
+_LOGOUT_TRANSPORT_TIMEOUT = 15.0
 _CLOSE_BUDGET_SECONDS = DAEMON_CLOSE_BUDGET_SECONDS
 
 _CLOSE_STEP_BUDGETS = DAEMON_CLOSE_STEP_BUDGETS
@@ -119,10 +118,7 @@ _CLOSE_UNBUDGETED_STEPS = (
         "already in flight; not registered in the kernel aggregate",
     ),
     ("actor-runtime", "actor engine stop; its actors are daemon threads"),
-    # ⚠️ The one that is not fine. No timeout, and 5.437s in the 2026-08-31
-    # shutdown -- the largest unbudgeted contributor, and the reason this file
-    # no longer claims a guarantee.
-    ("zenoh-transport", "UNBOUNDED, observed 5.437s -- see the note above"),
+    ("zenoh-transport", "one admitted close, 15s for logout and 5s for shutdown, outside the aggregate"),
     (
         "forwarding-sidecar",
         "UNBOUNDED after protocol/terminate deadlines: final killed-process wait has no timeout",
@@ -781,7 +777,10 @@ class _ShutdownMixin:
             self._fetch_receipt_publisher = None
         if self._transport is not None:
             transport = self._transport
-            transport.close()
+            if self.stop_reason == LOGOUT_STOP_REASON:
+                transport.close(timeout=_LOGOUT_TRANSPORT_TIMEOUT)
+            else:
+                transport.close()
             self._transport = None
         if self._forwarding_supervisor is not None:
             supervisor = self._forwarding_supervisor
