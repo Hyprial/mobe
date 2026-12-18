@@ -85,6 +85,7 @@ class SessionMethod:
     callable: bool
     state: str
     timeout_seconds: int | None = None
+    stream: bool = False
 
 
 @dataclass(frozen=True)

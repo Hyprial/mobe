@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import { createBackendConnection } from '../../src/app/backend/connection';
+import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
+
+const doc = `g.${'a'.repeat(26)}`;
+const descriptor = {
+  interfaceVersion: 1, driver: 'daemon', phase: 'ready', generation: 'one', catalogDigest: 'pin',
+  methods: [{ name: 'daemon.subscribe', mode: 'server-stream', mutates: false, state: 'available', callable: true }],
+} as const;
+function fixture() {
+  const streams: { signal: AbortSignal; params: object; emit: (notice: object) => void }[] = [];
+  const observeCatalog = vi.fn((epoch: unknown) => epoch !== 'e1');
+  const connection = createBackendConnection({ invoke: vi.fn(), observeCatalog,
+    stream(method, params, signal, receive, pin) {
+      expect([method, pin]).toEqual(['daemon.subscribe', 'pin']);
+      streams.push({ signal, params, emit(notice) {
+        const data = { type: 'reset', seq: 1, reason: 'open', epoch: 'e1', phase: 'serving', ...notice };
+        if (data.type !== 'reset') Reflect.deleteProperty(data, 'reason');
+        receive(new TextEncoder().encode(`event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`));
+      } });
+      return new Promise(resolve => signal.addEventListener('abort', () => resolve('disconnected')));
+    },
+  }, descriptor);
+  return { connection, streams, observeCatalog };
+}
+afterEach(() => { vi.restoreAllMocks(); });
+
+it('replaces catalog scope with the active document and ignores frames after retirement', async () => {
+  const { connection, streams, observeCatalog } = fixture();
+  await Promise.resolve();
+  expect(streams[0].params).toEqual({});
+  const notify = vi.fn();
+  const stop = createConnectedGuiCapabilities(connection).watchHistory!(doc, notify);
+  await Promise.resolve();
+  expect(streams[0].signal.aborted).toBe(true);
+  expect(streams[1].params).toEqual({ conversationId: doc });
+  streams[0].emit({ epoch: 'old' });
+  streams[1].emit({});
+  streams[1].emit({ type: 'history', conversationId: doc, version: 'v', seq: 2 });
+  expect(notify.mock.calls).toEqual([['reset'], ['history']]);
+  expect(observeCatalog).toHaveBeenCalledTimes(2);
+  stop();
+  await Promise.resolve();
+  expect(streams[2].params).toEqual({});
+  connection.retire();
+  streams[2].emit({});
+  expect(streams.every(s => s.signal.aborted)).toBe(true);
+  expect(observeCatalog).toHaveBeenCalledTimes(2);
+});
+
+it('opens once per visible scope and stops on a mismatched opening epoch', async () => {
+  const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  const { connection, streams, observeCatalog } = fixture();
+  const notify = vi.fn();
+  const old = connection.watchHistory!(doc, notify);
+  connection.watchHistory!(doc, notify);
+  old();
+  await Promise.resolve();
+  expect(streams).toHaveLength(0);
+  for (const state of ['visible', 'hidden', 'visible'] as const) {
+    visible.mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+  }
+  expect(streams).toHaveLength(2);
+  expect(streams[0].signal.aborted).toBe(true);
+  streams[1].emit({ epoch: 'e2' });
+  expect(observeCatalog).toHaveBeenCalledWith('e2', 'serving');
+  expect(streams[1].signal.aborted).toBe(true);
+  expect(notify).not.toHaveBeenCalled();
+  connection.retire();
+});
+
+it('does not subscribe through an absent or write-only declaration', async () => {
+  for (const methods of [[], [{ ...descriptor.methods[0], mutates: true }]]) {
+    const stream = vi.fn();
+    const connection = createBackendConnection({ invoke: vi.fn(), stream }, { ...descriptor, methods });
+    const notify = vi.fn();
+    connection.watchHistory!(doc, notify);
+    await Promise.resolve();
+    expect(stream).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith('interrupted');
+    connection.retire();
+  }
+});

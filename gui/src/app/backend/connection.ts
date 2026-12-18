@@ -5,7 +5,8 @@ import {
   type MethodAvailability,
   type RequestOptions,
 } from '../../client';
-import { createGeneratedClient } from '../../client/generated';
+import { createGeneratedClient, methodMetadata } from '../../client/generated';
+import { watchSubscription } from '../../client/subscription';
 import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from './types';
 
 /**
@@ -18,7 +19,9 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * that list. A present list fails closed for every unlisted write.
  */
 export function createBackendConnection(
-  transport: Pick<HttpTransport, 'invoke'>,
+  transport: Pick<HttpTransport, 'invoke'> & Partial<Pick<HttpTransport, 'stream'>> & {
+    observeCatalog?: (epoch: string, phase: string) => boolean;
+  },
   descriptor: BackendDescriptor,
   lifecycle: Pick<ManagedBackendConnection, 'beginTransition'> = {},
 ): ManagedBackendConnection {
@@ -49,6 +52,7 @@ export function createBackendConnection(
       callable: method.callable,
       state: method.state,
       mutates: method.mutates,
+      ...(method.mode === 'server-stream' ? { mode: method.mode } : {}),
     })));
   }
   let verifiedWrites: ReadonlySet<string> | null = null;
@@ -110,7 +114,17 @@ export function createBackendConnection(
     ...(verifiedWrites === null ? {} : { verifiedWrites: Object.freeze([...verifiedWrites]) }),
   });
   let retired = false;
+  const lifetime = new AbortController();
+  const streamable = methods?.some(entry => entry.mode === 'server-stream' && entry.callable && !entry.mutates
+    && 'stream' in (methodMetadata[entry.name as keyof typeof methodMetadata] ?? {}));
   const client = createGeneratedClient({
+    async stream(method, params, signal, receive) {
+      if (retired || !transport.stream || !streamable || !methodAccess(method, params).available) return 'refused';
+      const combined = AbortSignal.any([signal, lifetime.signal]);
+      return transport.stream(method, params, combined, bytes => {
+        if (!combined.aborted) receive(bytes);
+      }, snapshot.catalogDigest);
+    },
     async invoke<TResult>(method: string, params: object = {}, options: RequestOptions = {}): Promise<TResult> {
       if (retired) {
         throw new TransportError('configuration', 'BACKEND_CONNECTION_RETIRED',
@@ -132,13 +146,77 @@ export function createBackendConnection(
       return transport.invoke<TResult>(method, params, { ...options, catalogDigest: snapshot.catalogDigest });
     },
   });
+  type Watch = NonNullable<ManagedBackendConnection['watchHistory']>;
+  let selection: { documentId: string; notify: Parameters<Watch>[1] } | undefined;
+  let close: (() => void) | undefined;
+  let revision = 0;
+  const visible = () => typeof document !== 'undefined' && document.visibilityState !== 'hidden';
+  function update() {
+    close?.();
+    close = undefined;
+    const current = ++revision;
+    const scope = selection;
+    if (retired || !visible()) return;
+    queueMicrotask(() => {
+      if (current !== revision || retired || !visible()) return;
+      if (!transport.stream || !streamable) {
+        scope?.notify('interrupted');
+        return;
+      }
+      const stop = watchSubscription({
+        conversationId: scope?.documentId,
+        open: (signal, receive) => client.daemon.subscribe(scope ? { conversationId: scope.documentId } : {}, signal, receive),
+        notice(event) {
+          if (current !== revision || retired) return;
+          const changed = transport.observeCatalog?.(event.epoch, event.phase);
+          if (changed || event.type === 'catalog') {
+            if (!changed) lifecycle.beginTransition?.('reconnect');
+            if (current === revision) {
+              revision++;
+              close?.();
+            }
+            return;
+          }
+          scope?.notify(event.type);
+        },
+        interrupted() {
+          if (current === revision && !retired) scope?.notify('interrupted');
+        },
+      });
+      if (current !== revision || retired) stop();
+      else close = stop;
+    });
+  }
+  const watchHistory: Watch = (documentId, notify) => {
+    if (retired) return () => {};
+    const scope = { documentId, notify };
+    selection = scope;
+    update();
+    return () => {
+      if (selection !== scope) return;
+      selection = undefined;
+      update();
+    };
+  };
+  if (typeof document !== 'undefined' && streamable && transport.stream) {
+    document.addEventListener('visibilitychange', update);
+    update();
+  }
   return Object.freeze({
     descriptor: snapshot,
+    watchHistory,
     client,
     methods,
     methodStatus,
     methodAccess,
     ...(lifecycle.beginTransition ? { beginTransition: lifecycle.beginTransition } : {}),
-    retire() { retired = true; },
+    retire() {
+      retired = true;
+      revision++;
+      selection = undefined;
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', update);
+      close?.();
+      lifetime.abort();
+    },
   });
 }

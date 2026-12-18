@@ -204,6 +204,7 @@
       "emits": [
         "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
         "SESSION_REQUIRED", "GENERATION_REJECTED", "METHOD_NOT_FOUND", "METHOD_NOT_CALLABLE", "CATALOG_MISMATCH", "INVITE_INVALID",
+        "INVALID_ARGUMENT", "HTTP_BUSY",
         "CSRF_REJECTED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE",
         "GUI_SESSION_CHANGED"
       ]
@@ -325,6 +326,8 @@
     "relayedResponseHeaders": ["content-type", "cache-control", "x-content-type-options", "x-mobe-request-id", "x-mobe-catalog-digest", "x-mobe-dispatch", "x-mobe-backend-epoch", "x-mobe-backend-phase"]
   },
   "errors": [
+    { "code": "INVALID_ARGUMENT", "status": [400], "dispatch": ["not-dispatched"], "when": "a stream is missing its digest or event-stream Accept header" },
+    { "code": "HTTP_BUSY", "status": [429], "dispatch": ["not-dispatched"], "when": "one active subscription per view or four per host exceeded" },
     { "code": "INVALID_REQUEST", "status": [400], "dispatch": ["not-dispatched"], "when": "malformed body, cookie encoding or request target" },
     { "code": "SESSION_REQUIRED", "status": [401], "dispatch": ["not-dispatched"], "when": "missing, expired, revoked or view-mismatched session" },
     { "code": "LAUNCH_GRANT_EXPIRED", "status": [401], "dispatch": ["not-dispatched"], "when": "the one-time grant outlived its TTL" },
@@ -419,7 +422,8 @@
             "name": { "$ref": "#/$defs/text" },
             "callable": { "type": "boolean" },
             "state": { "$ref": "#/$defs/text" },
-            "mutates": { "type": "boolean" }
+            "mutates": { "type": "boolean" },
+            "mode": { "const": "server-stream" }
           }
         },
         "catalog": {

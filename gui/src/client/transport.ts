@@ -5,6 +5,7 @@ import {
   HttpError,
   TransportError,
 } from './errors';
+import { methodMetadata } from './generated/types';
 import {
   isCatalogBackendPhase,
   type CatalogMethod,
@@ -85,7 +86,7 @@ export class HttpTransport {
     method: 'daemon.subscribe', params: object, signal: AbortSignal, receive: (chunk: Uint8Array) => void,
     catalogDigest = this.#config.expectedCatalogDigest,
   ): Promise<'disconnected' | 'refused'> {
-    if (method !== 'daemon.subscribe' || !catalogDigest || signal.aborted) return 'refused';
+    if (!methodMetadata[method]?.stream || !catalogDigest || signal.aborted) return 'refused';
     if (this.#auth.mode === 'same-origin-session' && this.#auth.mutates(method)) return 'refused';
     const headers = new Headers(await this.#resolveAuthHeaders(false));
     headers.set('content-type', 'application/json');

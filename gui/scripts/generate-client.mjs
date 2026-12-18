@@ -474,6 +474,7 @@ function renderTypes(contract, methods, digest, sourceLabel) {
     metadata[method.name] = {
       state: method.state,
       mutates: method.mutates,
+      ...(method.stream ? { stream: true } : {}),
       retry: method.retry,
       identity: method.identity,
       errors: method.errors,
@@ -491,6 +492,7 @@ function renderTypes(contract, methods, digest, sourceLabel) {
     'export interface MethodMetadata {',
     '  readonly state: string;',
     '  readonly mutates: boolean;',
+    ...(methods.some(method => method.stream) ? ['  readonly stream?: true;'] : []),
     "  readonly retry: 'never' | 'safe';",
     '  readonly identity: Readonly<Record<string, unknown>>;',
     '  readonly errors: ReadonlyArray<Readonly<Record<string, unknown>>>;',

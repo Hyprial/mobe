@@ -31,6 +31,7 @@ from contextlib import asynccontextmanager
 import json
 import re
 import secrets
+import threading
 import time
 from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable
 from uuid import uuid4
@@ -58,6 +59,7 @@ from .catalog import HTTP_CONTRACT_VERSION
 
 from .errors import HttpFailure
 from .server import _Envelope
+from .streams import StreamAdmission, StreamResponse
 
 if TYPE_CHECKING:
     from .server import RequestHttpServer
@@ -254,6 +256,7 @@ class RequestContextMiddleware:
     def __init__(self, app: ASGIApp, server: RequestHttpServer) -> None:
         self.app = app
         self.server = server
+        self.stream_slots = threading.BoundedSemaphore(4)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -272,7 +275,10 @@ class RequestContextMiddleware:
             await self._preflight(scope, receive, send, request_id, headers, origin)
             return
 
-        if not self.server.semaphore.acquire(blocking=False):
+        view = self.server._view
+        route = view.routes.get(method_name) if view and method_name else None
+        slots = self.stream_slots if route and route.mode == "server-stream" else self.server.semaphore
+        if not slots.acquire(blocking=False):
             failure = HttpFailure("HTTP_BUSY", "too many concurrent requests", status=429)
             await self._send_failure(
                 scope, receive, send, request_id, method_name, failure, origin, cors=True
@@ -303,7 +309,7 @@ class RequestContextMiddleware:
 
             await self.app(scope, receive, send_with_headers)
         finally:
-            self.server.semaphore.release()
+            slots.release()
 
     async def _send_failure(
         self,
@@ -743,7 +749,10 @@ def build_app(server: RequestHttpServer) -> FastAPI:
             envelope = await run_in_threadpool(
                 server._invoke, name, _request_id(request), _started(request), params,
                 _first_header(list(request.scope["headers"]), b"x-mobe-catalog-digest"),
+                stream=request.headers.getlist("accept") == ["text/event-stream"],
             )
+            if isinstance(envelope, StreamAdmission):
+                return StreamResponse(server, envelope)
             return _render(server, envelope, _request_id(request), name)
 
         return endpoint
@@ -812,16 +821,7 @@ def build_app(server: RequestHttpServer) -> FastAPI:
                 _request_id(request),
                 _method_name(request.url.path),
             )
-        params = await _read_params(server, request)
-        envelope = await run_in_threadpool(
-            server._invoke,
-            name,
-            _request_id(request),
-            _started(request),
-            params,
-            _first_header(list(request.scope["headers"]), b"x-mobe-catalog-digest"),
-        )
-        return _render(server, envelope, _request_id(request), name)
+        return await method_endpoint(name)(request)
 
     app.add_api_route(
         "/daemon/request/{method}",

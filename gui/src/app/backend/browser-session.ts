@@ -193,6 +193,7 @@ function parseSession(value: JsonRecord): BrowserSession {
       callable: method.callable,
       state: method.state,
       mutates: method.mutates,
+      ...(method.mode === 'server-stream' && !method.mutates ? { mode: 'server-stream' as const } : {}),
     });
   });
   const devTools = parseDevTools(value.devTools);

@@ -185,6 +185,10 @@ class Request:
         server = scope.get("server")
         self.listener_port: int | None = server[1] if server else None
 
+    async def disconnected(self) -> None:
+        while (await self._receive())["type"] != "http.disconnect":
+            pass
+
     def header(self, name: str) -> str | None:
         """The single non-empty value of a header, else ``None``."""
         values = [value for key, value in self._headers if key == name]

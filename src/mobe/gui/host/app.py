@@ -87,6 +87,7 @@ from .session import (
     session_required,
 )
 from .upstream import UpstreamClient
+from .streams import StreamReply
 from .web.devtools import ATTACH_PATH, DOCS_ASSETS_PREFIX, DOCS_PATH, SCHEMA_PATH, DevTools, is_tool_path
 from .web.launch import LaunchFiles
 from .web.live import CLOSE_POLICY, LiveUpstream
@@ -233,6 +234,7 @@ class HostApp:
         self.live = live
         self.dev_tools = dev_tools
         self.upstream = upstream
+        self.stream_views: set[str] = set()
         self.clock = clock
         self.store = SessionStore(config, clock=clock, tokens=tokens)
         self.authority = AuthorityView(config, self.store.invalidate_business_sessions, authority)
@@ -284,7 +286,11 @@ class HostApp:
         path = normalise_path(request.path)
         route = _route_of(path, request.query)
         if route is not None:
-            await send_reply(send, await self._daemon(request, route))
+            response = await self._daemon(request, route)
+            if isinstance(response, StreamReply):
+                await response.run(request, send, self.stream_views)
+            else:
+                await send_reply(send, response)
             return
         reply: Reply | None
         try:
@@ -364,7 +370,7 @@ class HostApp:
             payload.update(self.assets.health())
         return payload
 
-    async def _daemon(self, request: Request, route: _Route) -> Reply:
+    async def _daemon(self, request: Request, route: _Route) -> Reply | StreamReply:
         request_id = new_request_id()
         try:
             return await self._dispatch(request, route, request_id)
@@ -391,7 +397,7 @@ class HostApp:
                 503, "GUI_AUTHORITY_UNAVAILABLE", "the launcher authority is unavailable"
             ) from None
 
-    async def _dispatch(self, request: Request, route: _Route, request_id: str) -> Reply:
+    async def _dispatch(self, request: Request, route: _Route, request_id: str) -> Reply | StreamReply:
         self._check_origin(request, require_origin=request.method != "GET")
         config = self._read_authority()
 
@@ -478,7 +484,7 @@ class HostApp:
             "catalogVersion": authority.catalog_version,
             "methodCount": len(authority.methods),
             "methods": [
-                {"name": m.name, "callable": m.callable, "state": m.state, "mutates": m.mutates}
+                {"name": m.name, "callable": m.callable, "state": m.state, "mutates": m.mutates, **({"mode": "server-stream"} if m.stream else {})}
                 for m in authority.methods
             ],
         }
@@ -646,6 +652,7 @@ class HostApp:
                     "state": m.state,
                     "callable": m.callable,
                     "mutates": m.mutates,
+                    **({"mode": "server-stream"} if m.stream else {}),
                 }
                 for m in session.methods.values()
             ],
@@ -659,7 +666,7 @@ class HostApp:
         config: HostConfig,
         request_id: str,
         assert_current: Callable[..., None],
-    ) -> Reply:
+    ) -> Reply | StreamReply:
         name = route.method or ""
         _require_method(request, "POST", "daemon methods require POST", name)
         session = self._authenticate(request)
@@ -677,6 +684,17 @@ class HostApp:
         params, raw = await request.json_object(MAX_REQUEST_BYTES, name)
         assert_current()
         self._authenticate(request)
+        if metadata.stream:
+            if write or request.header("accept") != "text/event-stream" or not request.header("x-mobe-catalog-digest"):
+                raise HostFailure(400, ipc_errors.INVALID_ARGUMENT, "expected a pinned read-only stream")
+
+            def validate() -> None:
+                assert_current()
+                if self._authenticate(request) is not session:
+                    raise HostFailure(409, "GUI_SESSION_CHANGED", "subscription session changed")
+
+            return StreamReply(self.upstream, config, session, request_id, f"{REQUEST_PREFIX}/{name}{route.query}",
+                               name, raw, validate)
         if name == "org.join.confirm":
             operation = params.get("operationId")
             if (

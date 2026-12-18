@@ -301,6 +301,12 @@ def _assert_no_runtime_metadata(document: dict) -> None:
         "adapter.stop": ("properties", "adapter", "oneOf", 0, "properties"),
     }
     methods = {entry["name"]: entry for entry in document["x-mobe-methods"]}
+    stream = document["paths"]["/daemon/request/daemon.subscribe"]["post"]
+    frames = list(stream["responses"]["200"]["content"]["text/event-stream"]["schema"]["examples"])
+    for entry in (stream, methods["daemon.subscribe"]):
+        frames.extend(case["result"] for case in entry["x-mobe-examples"] if case["kind"] == "success")
+    for frame in frames:
+        assert frame.pop("epoch") == "example-epoch"
     for name, path in pid_schema_paths.items():
         schemas = [
             methods[name]["resultSchema"],

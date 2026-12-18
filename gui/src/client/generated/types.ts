@@ -2422,6 +2422,7 @@ export interface WorkflowListResult {
 export interface MethodMetadata {
   readonly state: string;
   readonly mutates: boolean;
+  readonly stream?: true;
   readonly retry: 'never' | 'safe';
   readonly identity: Readonly<Record<string, unknown>>;
   readonly errors: ReadonlyArray<Readonly<Record<string, unknown>>>;
@@ -12416,7 +12417,8 @@ export const methodMetadata = {
     },
     "mutates": false,
     "retry": "safe",
-    "state": "unknown"
+    "state": "unknown",
+    "stream": true
   },
   'doctor.model-catalog': {
     "errors": [
