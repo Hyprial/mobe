@@ -147,8 +147,13 @@ await withRoot('sse-', async root => {
     assert.ok(polling ? idle.reads > 0 : idle.reads === 0, `idle history reads ${idle.reads}`);
     assert.deepEqual(errors, []);
     const trace = await readFile(join(directory, 'spans.jsonl'), 'utf8');
-    const data = report(rows, trace, idle, intervals);
-    console.log(JSON.stringify({ polling, smoke, extra, backend: 'reference-abi', ...data }));
+    try {
+      const data = report(rows, trace, idle, intervals);
+      console.log(JSON.stringify({ polling, smoke, extra, backend: 'reference-abi', ...data }));
+    } catch (error) {
+      console.log(JSON.stringify({ failed: true, rows, trace, idle, intervals }));
+      throw error;
+    }
   } finally {
     if (oldPath === undefined) delete process.env.PYTHONPATH;
     else process.env.PYTHONPATH = oldPath;

@@ -11,8 +11,9 @@ function quantiles(samples) {
 
 function sample(row, spans) {
   const { method, click, dom, pending, sent, receipt, notice, start, headers, end, previous } = row;
-  const one = (stage, scope, name = null, required = true) => {
-    const matches = spans.filter(([s, m, a, b]) => s === stage && m === name && a >= scope[2] && b <= scope[3]);
+  const one = (stage, scope, name = null, required = true, thread = undefined) => {
+    const matches = spans.filter(([s, m, a, b, worker]) => s === stage && m === name && a >= scope[2] && b <= scope[3]
+      && (thread === undefined || thread === worker));
     if (!required && !matches.length) return null;
     assert.equal(matches.length, 1, `ambiguous or missing ${stage} for ${method}`);
     return matches[0];
@@ -22,11 +23,12 @@ function sample(row, spans) {
   const host = one('host', [null, null, start - 1, headers + 1], method);
   const ipc = one('ipc', host, method);
   const handler = one('handler', ipc, method);
-  const refresh = one('refresh', host);
-  const fetch = one('_fetch', refresh, null, false);
-  const snapshot = fetch && one('_snapshot', fetch, null, false);
-  const catalog = fetch && one('handler', fetch, 'daemon.catalog', false);
-  const view = fetch && one('build_view', fetch, null, false);
+  const refresh = one('refresh', [null, null, host[2], ipc[2]], null, true, ipc[4]);
+  const fetch = one('_fetch', refresh, null, false, ipc[4]);
+  const snapshot = fetch && one('_snapshot', fetch, null, false, ipc[4]);
+  const catalogIpc = fetch && one('ipc', fetch, 'daemon.catalog', false, ipc[4]);
+  const catalog = catalogIpc && one('handler', catalogIpc, 'daemon.catalog', false);
+  const view = fetch && one('build_view', fetch, null, false, ipc[4]);
   const append = one('append', handler, null, false);
   return { phase: row.phase, refetched: !!fetch, protocol: row.protocol, notices: row.notices,
     ms: { clickToPending: delta(click, pending), clickToFetch: delta(click, start),

@@ -8,6 +8,7 @@ spans and rejects ambiguous matches. No product import path installs this file.
 import json
 import os
 import sys
+import threading
 import time
 from functools import wraps
 from pathlib import Path
@@ -26,7 +27,7 @@ def install():
     def record(stage, method, start):
         end = time.time_ns()
         if method is None or method in methods:
-            row = [stage, method, start / 1e6, end / 1e6]
+            row = [stage, method, start / 1e6, end / 1e6, threading.get_ident()]
             with output.open('a', encoding='utf-8') as stream:
                 stream.write(json.dumps(row) + '\n')
 
