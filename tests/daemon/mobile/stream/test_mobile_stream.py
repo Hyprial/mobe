@@ -29,7 +29,7 @@ from mobe.core.edge.api.request_catalog.mobile.wire import (
     compute_method_revision,
     read_frame,
 )
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
+from mobe.kernel import DaemonRequestError, LocalIpcStream, canonical_user_uri, ipc_errors
 
 from ..support import (
     CLIENT_PUBLIC_A,
@@ -493,7 +493,7 @@ def test_revocation_and_socket_cancel_stop_stream_immediately(tmp_path: Path) ->
         worker = threading.Thread(
             target=serve_stream_request,
             args=(app, session2, _stream_req("daemon.subscribe", {})),
-            kwargs={"stream": server_sock},
+            kwargs={"stream": LocalIpcStream(server_sock) if action == "close" else server_sock},
             daemon=True,
         )
         worker.start()

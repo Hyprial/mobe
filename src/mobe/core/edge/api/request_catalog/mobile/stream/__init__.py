@@ -94,6 +94,9 @@ def _quota_for_app(app: Any) -> _MobileStreamQuota:
 
 
 def _peer_closed_or_sent_data(stream: Any) -> bool:
+    probe = getattr(stream, "peer_disconnected", None)
+    if callable(probe):
+        return bool(probe())
     if not hasattr(stream, "fileno"):
         return False
     try:
