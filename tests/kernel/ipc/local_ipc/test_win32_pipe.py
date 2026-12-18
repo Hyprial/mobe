@@ -473,6 +473,41 @@ def test_pipe_reports_os_client_pid_separately_from_unix_credentials(tmp_path) -
         close_pair(pair)
 
 
+@pytest.mark.parametrize("code", [109, 232, 233])
+def test_pipe_hangup_probe_preserves_pending_bytes(fake_pipe_module, monkeypatch, code):
+    from mobe.kernel import LocalIpcStream
+
+    module, _ = fake_pipe_module
+    handle = object()
+    stream = LocalIpcStream(module.PipeStream(handle))
+    calls = []
+
+    def peek(current, size):
+        calls.append((current, size))
+        if len(calls) > 1:
+            raise _FakeWinError(code)
+        return b"x", 1, 0
+
+    monkeypatch.setattr(module.win32pipe, "PeekNamedPipe", peek, raising=False)
+    assert not stream.peer_disconnected()
+    assert stream.peer_disconnected()
+    assert calls == [(handle, 1), (handle, 1)]
+
+
+@_WIN32_ONLY
+def test_native_pipe_hangup(tmp_path):
+    pair = connect_pair(tmp_path / "daemon.sock")
+    try:
+        assert not pair.stream.peer_disconnected()
+        pair.client.close()
+        deadline = time.monotonic() + 2
+        while not pair.stream.peer_disconnected():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+    finally:
+        close_pair(pair)
+
+
 def test_pipe_client_pid_fails_closed_on_unavailable_or_invalid_identity(
     fake_pipe_module, monkeypatch: pytest.MonkeyPatch
 ) -> None:
