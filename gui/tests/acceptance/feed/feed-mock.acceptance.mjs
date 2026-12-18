@@ -133,12 +133,12 @@ async function feedFlows(page, requests, label) {
   await card(page, DESIGN).getByRole('button', { name: '只看 #design 的动态', exact: true }).click();
   const clear = pageRoot(page).getByRole('button', { name: '退出筛选', exact: true });
   await clear.waitFor();
-  result.tagRequest = requests.of('feed.blocks.list').at(-1)?.tag ?? null;
+  result.tagRequest = requests.of('feed.blocks.recover').at(-1)?.tag ?? null;
   result.tagTitle = (await pageRoot(page).locator('h1').first().innerText()).includes('design');
   await snap(page, `${label}-153-tag-filter`);
   await clear.click();
   await clear.waitFor({ state: 'hidden' });
-  result.clearedRequestHasTag = Object.hasOwn(requests.of('feed.blocks.list').at(-1) ?? {}, 'tag');
+  result.clearedRequestHasTag = Object.hasOwn(requests.of('feed.blocks.recover').at(-1) ?? {}, 'tag');
 
   await card(page, RELEASE).getByRole('button', { name: /^评论/ }).click();
   const composer = card(page, RELEASE).getByLabel('续写这段对话', { exact: true });
@@ -236,7 +236,11 @@ async function runViewport(page, context, origin, requests, viewport) {
   await sidebar(page).getByRole('button', { name: '搜索', exact: true }).click();
   const search = page.getByRole('searchbox', { name: '搜索对话', exact: true });
   await search.focus();
-  const resolved = page.waitForResponse(response => response.url() === origin + '/daemon/request/feed.blocks.ref.resolve');
+  const resolved = page.waitForResponse(response => {
+    if (response.url() !== origin + '/daemon/request/feed.blocks.recover') return false;
+    const { conversationId, blockId } = response.request().postDataJSON();
+    return conversationId === GROUP_ID && blockId === RELEASE_BLOCK;
+  });
   await search.evaluate((input, ref) => {
     const clipboardData = new DataTransfer();
     clipboardData.setData('text/plain', ref);
@@ -244,10 +248,11 @@ async function runViewport(page, context, origin, requests, viewport) {
   }, RELEASE_REF);
   const resolution = await resolved;
   assert.equal(resolution.status(), 200);
-  const resolvedResult = (await resolution.json()).result;
-  assert.equal(resolvedResult.conversationId, GROUP_ID);
-  assert.equal(resolvedResult.blockId, RELEASE_BLOCK);
-  assert.deepEqual(requests.of('feed.blocks.ref.resolve').at(-1), { ref: RELEASE_REF });
+  const { result } = await resolution.json();
+  const matched = result.items.find(item => item.ref === RELEASE_REF);
+  assert.equal(matched.conversationId, GROUP_ID);
+  assert.equal(matched.blockId, RELEASE_BLOCK);
+  assert.equal(resolution.request().postDataJSON().ticket, result.ticket);
   await feedPage(page).locator(`[data-block-key="${RELEASE}"].feed-card--target`).waitFor();
   const feed = await feedFlows(page, requests, viewport.name);
   const notifications = await notificationFlows(page, viewport.name);
