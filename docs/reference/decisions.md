@@ -107,6 +107,7 @@
 | <a id="d-windows"></a>解除 Windows 不排期的旧限制 | 2026-11-21 | [负责人裁定 L33](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L33) | 生效中 | GUI 可移植性、KP-080 | 托管检查与 Windows 真机分别报告 |
 | <a id="d-git-upgrade"></a>daemon upgrade 的 Git 来源、标签和提交选择 | 2026-12-10 | [变更记录 L110](../../CHANGELOG.md#L110) | 被 [正式安装和升级使用脚本轨道及安装回执](#d-installer) 取代 | 升级命令、E2E-005 | 旧参数与 Git 回执断言待清 |
 | <a id="d-installer"></a>正式安装和升级使用脚本轨道及安装回执 | 2026-12-10 | [迁移与操作](../guides/upgrade-tracks.md) | 生效中 | 安装脚本、daemon upgrade | 开发者安装单独验证 |
+| <a id="d-launchd-entry"></a>macOS 桌面和 CLI 复用已登记的服务入口 | 2026-12-18 | [入口归属与验收](../design/macos-launchd-shared-entry-2026-12-18.md) · #1261 | 随修复合入生效 | 仅当前工具环境、同一用户及数据目录的规范 launchd 单元 | 不改变安装回执优先级或自动启动策略 |
 | <a id="d-macos"></a>macOS 原生壳与 CLI 共用脚本安装 | 2026-12-11 | [设计记录](../design/gui-single-launch-plans-2026-11-15/shell-6.md) | 生效中 | 安装回执、原生壳 | 旧内置解释器安装方案失效 |
 | <a id="d-socialware"></a>旧应用安装、manifest 命令挂载及升级 | 2026-10-03 | [设计记录](../design/design-app-manifest-commands.md) | 已退役 | 安装、GUI 内建命令 | 不恢复旧一级 install |
 

@@ -154,6 +154,7 @@ def _service_manager():
             daemon_args=daemon_args,
         ),
         platform=_service_platform(),
+        launchd_interpreter=Path(os.path.abspath(sys.executable)),
         handoff_standalone=handoff,
         await_startup=_startup_waiter(services._state_dir()),
     )
