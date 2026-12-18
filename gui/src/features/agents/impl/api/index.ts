@@ -671,11 +671,14 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
           ...(input.model !== undefined ? { model: input.model } : {}),
           ...(input.preferredHarness !== undefined ? { preferredHarness: input.preferredHarness } : {}),
         }, access);
+        if (typeof result.created !== 'boolean') {
+          throw new AgentRequestError('AGENT_RESPONSE_INVALID', '创建结果未知', 'unknown');
+        }
         const entity = rowOfAgentEntity(result.agent);
         return {
           created: result.created === true,
           actor: entity.actor,
-          entity,
+          entity: { ...entity, createdAtMs: result.agent.createdAtMs },
           providerDefault: providerDefaultOf(result.providerDefault),
         } satisfies AgentCreateOutcome;
       } catch (error) {

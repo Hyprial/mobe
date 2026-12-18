@@ -4,7 +4,7 @@
  *   `createAgentsApi`, `createAgentAdapterBindingsFromClient` and `createAdapterRoutesApi`. Each port exists only when
  *   the session may call its method (`accessRefusal` is null) and the client has the handler; otherwise it is absent and
  *   the control it backs is not rendered.
- * - A created agent is named by its `agentId` when the daemon returns one and by its actor otherwise; both resolve.
+ * - Preserve the creation receipt. Actor-only results need a fresh directory check before editing.
  * - An adapter member stores the adapter's name token (`cell.members[ref].adapter`, the name `adapter.routes.list`
  *   takes), so an adapter's id on the page is its `adapter.list` name.
  * - The same client and method access give the same ports object, so effects keyed on the ports run once per
@@ -53,8 +53,9 @@ function buildEditPorts(client: GeneratedClient, access: MethodAccess): AgentEdi
   if (create && can('agent.create')) {
     ports.create = async ({ name, cwd }) => {
       const outcome = await create({ name, cwd });
-      const { agentId, uri, cwd: directory } = outcome.entity;
-      return { agentId: agentId || outcome.actor, actor: outcome.actor, uri, cwd: directory };
+      const { agentId, uri, cwd: directory, displayName, createdAtMs } = outcome.entity;
+      return { agentId, actor: outcome.actor, uri, cwd: directory, displayName, createdAtMs,
+        created: outcome.created, orgMembership: outcome.orgMembership };
     };
   }
   if (rename && can('agent.rename')) {
