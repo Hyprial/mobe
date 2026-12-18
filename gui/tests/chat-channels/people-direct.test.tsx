@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import { TransportError } from '../../src/client';
 import { ChatView, useChatController } from '../../src/features/chat';
 import {
-  ConnectedChatController, createChatSendApi,
+  ConnectedChatController, createChatSendApi, pollHistory, TabDrafts,
   type ChatSendParams, type ConversationHead, type HistoryPage,
 } from '../../src/features/chat-channels';
 
@@ -23,7 +24,7 @@ function message(messageId: string, from: string, to: string, createdAtMs: numbe
     createdAtMs, message: messageId, origin: {} };
 }
 
-function directory() {
+function directory(draftStore?: TabDrafts, isCurrentSession?: () => boolean) {
   const agents = [{ targetKind: 'agent', actor: AGENT, targetUri: AGENT, deliverable: true, status: 'online' }];
   const users = [person(LOCAL, 'local-inbox', []), person(PEER)];
   const heads: ConversationHead[] = [];
@@ -35,7 +36,7 @@ function directory() {
     deliveries: [{ target: params.to[0], messageId: 'mine', conversationId }],
   }));
   const api = createChatSendApi({ send, keyLookup: async () => null }, { randomBytes: n => new Uint8Array(n) });
-  const controller = new ConnectedChatController({ targets, identity: LOCAL.slice(5), conversations, history, send: api });
+  const controller = new ConnectedChatController({ targets, identity: LOCAL.slice(5), conversations, history, send: api, draftStore, isCurrentSession });
   const caps: GuiCapabilities = {
     ...createWebGuiCapabilities(), chatTargets: targets, chatSession: { actor: LOCAL.slice(5), generation: 'one' },
     messageRead: { conversations, history, query: async () => [], lookup: async () => ({ status: 'unknown', reason: 'not-found' }) },
@@ -132,6 +133,124 @@ it('discovers the first inbound message while an empty member chat is open and p
   });
   expect(controller.getSnapshot().drafts[PEER]).toBe('unfinished');
   expect(send).not.toHaveBeenCalled();
+});
+
+it('binds text and recap to the first incoming document when the tab actually persists drafts', async () => {
+  const store = new TabDrafts(sessionStorage, 'first-member-chat', false);
+  const { controller, heads, history, send } = directory(store);
+  await controller.start();
+  controller.select(PEER);
+  const recap = { enabled: true, tags: 'notes' };
+  controller.setDraft(PEER, 'unfinished');
+  controller.setRecapDraft(PEER, recap);
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 3 });
+  history.mockResolvedValue({ entries: [message('inbound', PEER, LOCAL, 1)], nextCursor: null });
+  await controller.refresh();
+  expect(controller.getSnapshot().drafts[PEER]).toBe('unfinished');
+  expect(controller.getSnapshot().recapDrafts[PEER]).toEqual(recap);
+  expect(store.read(['direct', PEER, conversationId])).toEqual({ text: 'unfinished', recap });
+  expect(send).not.toHaveBeenCalled();
+  store.retire(true);
+});
+
+it('picks up a late, older inbound row without losing the forward cursor or duplicating entries', async () => {
+  const { controller, heads, history, send } = directory();
+  const recent = message('mine', LOCAL, PEER, 30);
+  const late = message('late', PEER, LOCAL, 20);
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 30 });
+  history.mockResolvedValueOnce({ entries: [recent], nextCursor: null, headCursor: 'h30', nextOlderCursor: 'older' });
+  await controller.start();
+  controller.select(PEER);
+  await waitFor(() => expect(controller.getSnapshot().entries[PEER]?.historyStatus).toBe('ready'));
+  controller.setDraft(PEER, 'keep');
+  history.mockImplementation(async (_id, cursor?: string, mode?: string) => mode === 'tail'
+    ? { entries: [late, recent], nextCursor: null, headCursor: 'h35', nextOlderCursor: 'displaced' }
+    : { entries: [], nextCursor: null, headCursor: cursor });
+  await controller.refresh();
+  await controller.refresh();
+  expect(controller.getSnapshot().entries[PEER]).toMatchObject({
+    messages: [{ text: 'late' }, { text: 'mine' }], headCursor: 'h30', nextCursor: 'older',
+  });
+  await controller.refresh();
+  expect(history).toHaveBeenLastCalledWith(documentId, 'h30', 'after');
+  expect(controller.getSnapshot().drafts[PEER]).toBe('keep');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('recovers a transient network failure of the initial member read and stops when the login retires', async () => {
+  let active = true;
+  const { controller, heads, history, send } = directory(undefined, () => active);
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 3 });
+  history.mockRejectedValueOnce(new TransportError('network', 'NETWORK_ERROR', 'offline', {
+    method: 'conversations.history', requestId: null, status: null, dispatch: 'unknown',
+    catalogDigest: null, attempts: 1, startedAt: 1, durationMs: 1,
+  })).mockResolvedValue({ entries: [message('inbound', PEER, LOCAL, 3)], nextCursor: null });
+  await controller.start();
+  controller.select(PEER);
+  await waitFor(() => expect(controller.getSnapshot().entries[PEER]?.historyStatus).toBe('error'));
+  await controller.refresh();
+  expect(controller.getSnapshot().entries[PEER]).toMatchObject({ historyStatus: 'ready', messages: [{ text: 'inbound' }] });
+  active = false;
+  await controller.refresh();
+  expect(history).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('limits recovery of a broken connection to two read-only attempts', async () => {
+  const { controller, heads, history, send } = directory();
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 3 });
+  history.mockRejectedValue(new TransportError('timeout', 'REQUEST_TIMEOUT', 'offline', {
+    method: 'conversations.history', requestId: null, status: null, dispatch: 'unknown',
+    catalogDigest: null, attempts: 1, startedAt: 1, durationMs: 1,
+  }));
+  await controller.start();
+  controller.select(PEER);
+  await waitFor(() => expect(controller.getSnapshot().entries[PEER]?.historyStatus).toBe('error'));
+  for (let tick = 0; tick < 5; tick++) await controller.refresh();
+  expect(history).toHaveBeenCalledTimes(3);
+  expect(controller.getSnapshot().entries[PEER]?.historyStatus).toBe('error');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('ignores the first history page when the login changes during the read', async () => {
+  let active = true;
+  const { controller, heads, history } = directory(undefined, () => active);
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 3 });
+  history.mockImplementationOnce(async () => {
+    active = false;
+    return { entries: [message('inbound', PEER, LOCAL, 3)], nextCursor: null };
+  });
+  await controller.start();
+  controller.select(PEER);
+  await waitFor(() => expect(active).toBe(false));
+  expect(controller.getSnapshot().entries[PEER]?.messages).toEqual([]);
+});
+
+it('resumes polling immediately once on becoming visible and detaches on unmount', () => {
+  vi.useFakeTimers();
+  const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const read = vi.fn();
+  const stop = pollHistory(read);
+  try {
+    state.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(9000);
+    expect(read).not.toHaveBeenCalled();
+    state.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(read).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(2000);
+    expect(read).toHaveBeenCalledTimes(2);
+    stop();
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(4000);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    state.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 it('renders a sendable member chat and submits exactly one UID-only intent from the composer', async () => {

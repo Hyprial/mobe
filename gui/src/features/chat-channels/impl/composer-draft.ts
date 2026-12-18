@@ -25,6 +25,21 @@ export class DirectDrafts {
     return [...(this.pending.get(peer) ?? [])];
   }
 
+  savedIds(peer: string) {
+    const prefix = JSON.stringify([peer]).replace(/]$/, ',');
+    const ids: string[] = [];
+    for (const key of this.saved.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const parsed = JSON.parse(key) as [string, unknown];
+      if (typeof parsed[1] === 'string') ids.push(parsed[1]);
+    }
+    return ids;
+  }
+
+  read(peer: string, id: string) {
+    return this.saved.get(JSON.stringify([peer, id]));
+  }
+
   clearSubmitted(peer: string, id: string, submitted: ComposerDrafts) {
     const key = JSON.stringify([peer, id]);
     const saved = this.saved.get(key);
