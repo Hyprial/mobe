@@ -673,9 +673,9 @@ class _OrgFsBridgeMixin:
                 fs.remove_member(required("spaceId"), required("user"))
                 return {"ok": True}
             if method == "orgfs.members":
-                from .direct_users import member_rows
+                from .direct_users import member_listing
 
-                return {"members": member_rows(self, fs, required("spaceId"))}
+                return member_listing(self, fs, required("spaceId"))
             if method == "orgfs.join":
                 info = fs.join(required("spaceId"))
                 from mobe.core.domain.cells.kinds.org.orgfs_migration import ORG_CONTEXT_SPACE_NAME

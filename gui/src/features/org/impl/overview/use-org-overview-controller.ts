@@ -45,6 +45,8 @@ export interface OrgOverviewController {
   readonly onOpenOrg: (orgId: string, tab?: OrgTab) => void;
   readonly onJoinOrCreate?: () => void;
   readonly onRequestJoin?: () => void;
+  readonly identityRetry: 'idle' | 'pending' | 'done';
+  readonly identityIssue?: string;
   readonly onRetry: () => void;
 }
 
@@ -57,6 +59,7 @@ export function agentAvatarKey(agentId: string): AvatarKey {
 }
 
 export interface ViewedOrgDetail {
+  readonly retryState: OrgOverviewController['identityRetry'];
   readonly viewedId: string | null;
   readonly detailError: string | null;
   readonly retry: () => void;
@@ -74,6 +77,7 @@ export function useViewedOrgDetail(
   const scope = useMemo(() => ({ gateway, viewedId, listed }), [gateway, viewedId, listed]);
   const request = useRef<{ readonly scope: typeof scope } | null>(null);
   const visit = useRef<{ scope: typeof scope; tab: typeof tab } | null>(null);
+  const [manualRead, setManualRead] = useState<{ scope: typeof scope; pending: boolean } | null>(null);
   const [failure, setFailure] = useState<{ readonly scope: typeof scope; readonly message: string } | null>(null);
 
   useEffect(() => () => {
@@ -90,15 +94,20 @@ export function useViewedOrgDetail(
     }
   }, [gateway, listed, loaded, scope, snapshot.status, tab, viewedId]);
 
-  const load = (orgId: string) => {
+  const load = (orgId: string, manual = false) => {
+    if (manual) setManualRead({ scope, pending: true });
     const attempt = { scope };
     request.current = attempt;
     setFailure(null);
-    void gateway.loadOrgDetail(orgId).then((result) => {
-      if (request.current === attempt && result.kind === 'failed') {
-        setFailure({ scope, message: result.message });
-      }
-    });
+    const finish = (message?: string) => {
+      if (request.current !== attempt) return;
+      if (manual) setManualRead({ scope, pending: false });
+      if (message) setFailure({ scope, message });
+    };
+    void gateway.loadOrgDetail(orgId).then(
+      result => finish(result.kind === 'failed' ? result.message : result.kind === 'unavailable' ? '未读到组织详情，请重新读取。' : undefined),
+      () => finish('未能读取组织详情。请稍后重试。'),
+    );
   };
   useEffect(() => {
     if (!listed || loaded || snapshot.status !== 'ready' || viewedId === null || request.current?.scope === scope) return;
@@ -107,13 +116,14 @@ export function useViewedOrgDetail(
 
   return {
     viewedId,
+    retryState: manualRead?.scope !== scope ? 'idle' : manualRead.pending ? 'pending' : 'done',
     detailError: failure?.scope === scope ? failure.message : null,
     retry: () => {
       if (snapshot.status === 'error' || !listed || viewedId === null) {
         void gateway.refresh(listed ? viewedId : null);
         return;
       }
-      load(viewedId);
+      if (manualRead?.scope !== scope || !manualRead.pending) load(viewedId, true);
     },
   };
 }
@@ -183,6 +193,8 @@ export function useOrgOverview(
     onRequestJoin: domain.gateway.requestJoin && domain.refusal('requestJoin') === null
       ? () => shell.openPopover('org-request-dialog')
       : undefined,
+    identityRetry: viewed.retryState,
+    identityIssue: detailError ?? (viewedId ? snapshot.details[viewedId]?.identityIssue : undefined),
     onRetry: retry,
   };
 }

@@ -54,6 +54,8 @@ export interface ContactsController {
   readonly onRetryAgents: () => void;
   readonly orgDirectoryPartial: boolean;
   readonly onRetryMembers: () => void;
+  readonly memberRetryState: ReturnType<typeof useViewedOrgDetail>['retryState'];
+  readonly memberIssue?: string;
   readonly localUsers: LocalUsersRead;
   readonly onReloadUsers: () => void;
   readonly addLocalUser?: AddLocalUser;
@@ -193,6 +195,8 @@ export function useContactsController(
     onRetryAgents: directory.reload,
     orgDirectoryPartial: Object.values(snapshot.orgAgentDirectoryStatus ?? {}).some((status) => status !== 'ok'),
     onRetryMembers: viewed.retry,
+    memberRetryState: viewed.retryState,
+    memberIssue: viewed.viewedId ? snapshot.details[viewed.viewedId]?.identityIssue : undefined,
     localUsers: localUsers.result,
     onReloadUsers: localUsers.reload,
     addLocalUser: sources.users?.add,

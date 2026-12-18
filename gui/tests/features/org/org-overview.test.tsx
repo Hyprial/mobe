@@ -291,6 +291,55 @@ describe('organisation overview page', () => {
     expect(harnessRoute()).toEqual({ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' });
   });
 
+  it('shows one pending read, explains the roster failure and permits a fresh retry', async () => {
+    let release: (() => void) | undefined;
+    let pause = false;
+    let verified = false;
+    const port = backend({ 'orgfs.members': async (_, params) => {
+      if (pause) await new Promise<void>(resolve => { release = resolve; });
+      return {
+        members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+          ...(verified ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
+        ...(!verified && pause ? { identityError: 'AUTHORITY_UNREACHABLE' } : {}),
+      };
+    } });
+    await openOrg(port, { page: 'org', tab: 'members' });
+    const reload = await screen.findByRole('button', { name: '重新读取成员身份' });
+    const reads = () => port.calls.filter(c => c.method === 'orgfs.members').length;
+    const before = reads();
+    pause = true;
+    fireEvent.click(reload);
+    fireEvent.click(reload);
+    expect(reload.getAttribute('aria-busy')).toBe('true');
+    expect(reload.hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText('正在读取成员身份…')).toBeTruthy();
+    await waitFor(() => expect(release).toBeDefined());
+    expect(reads()).toBe(before + 1);
+    await act(async () => release?.());
+    expect(await screen.findByText(/未能从组织管理设备获取身份名册/)).toBeTruthy();
+    expect(screen.getByText('成员身份尚未核验，暂时无法私聊')).toBeTruthy();
+    pause = false;
+    verified = true;
+    fireEvent.click(screen.getByRole('button', { name: '重新读取成员身份' }));
+    expect(await screen.findByRole('button', { name: '给 bob 发消息' })).toBeTruthy();
+    expect(screen.queryByText(/未能从组织管理设备获取身份名册/)).toBeNull();
+  });
+
+  it('reports a member request timeout without enabling an unverified chat', async () => {
+    let timeout = false;
+    const port = backend({ 'orgfs.members': (method, params) => {
+      if (timeout) throw domainError('IPC_TIMEOUT', method);
+      return { members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2' }] };
+    } });
+    await openOrg(port, { page: 'org', tab: 'members' });
+    const reload = await screen.findByRole('button', { name: '重新读取成员身份' });
+    timeout = true;
+    fireEvent.click(reload);
+    expect(await screen.findByText(/读取成员身份超时/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重新读取成员身份' }).hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByRole('button', { name: '给 bob 发消息' })).toBeNull();
+  });
+
   it.each(['overview', 'members'] as const)('rechecks a member from %s only on request', async tab => {
     let verified = false;
     const port = backend({ 'orgfs.members': (_, params) => ({

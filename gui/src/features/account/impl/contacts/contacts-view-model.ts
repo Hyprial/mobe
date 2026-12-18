@@ -145,7 +145,7 @@ function membersGroup(input: ContactsOrgInput, names: ReadonlyMap<string, string
   if (input.orgs.length === 0 || input.viewedId === null) return group('no-org');
   if (input.detailError !== null) return group('error', input.detailError);
   if (input.detail === undefined) return group('loading');
-  if (input.detail.people === null) return group('error', CONTACTS_UNKNOWN);
+  if (input.detail.people === null) return group('error', input.detail.identityIssue ?? CONTACTS_UNKNOWN);
   return group('ready', null, memberRows(input.detail, names));
 }
 

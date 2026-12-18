@@ -352,6 +352,7 @@ export interface LeavePreview {
 
 /** 一个组织的明细；各字段为 null 时表示来源未提供。 */
 export interface OrgDetail {
+  readonly identityIssue?: string;
   readonly people: readonly OrgPerson[] | null;
   readonly agents: readonly OrgAgentRecord[] | null;
   readonly machines: readonly OrgMachineRecord[] | null;
