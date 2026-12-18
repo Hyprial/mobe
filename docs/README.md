@@ -32,6 +32,7 @@ Rules for this tree:
 | Page | Use it to |
 | --- | --- |
 | [Operator guide](guides/operator-guide.md) | Install, first start, upgrade, profiles, login and device keys |
+| [Ask a colleague’s Agent](guides/ask-and-relay.md) | Bring an answer back to the original task with clear attribution |
 | [Onboarding checklist](guides/onboarding-checklist.md) | Join a new machine to an existing network |
 | [Wheel distribution](guides/wheel-distribution.md) | One-line installers, tracks and how wheels are published |
 | [Upgrade tracks](guides/upgrade-tracks.md) · [Release rules](guides/release-rules.md) | `stable` / `nightly` / `internal` and how they move |
