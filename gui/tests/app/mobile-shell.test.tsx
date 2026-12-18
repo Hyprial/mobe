@@ -19,6 +19,8 @@ import {
   type MobileShellBridge,
   type MobileShellState,
 } from '../../src/app/backend';
+import { createMobileTransport, normalizeMobileMethods } from '../../src/app/backend/mobile-shell';
+import { SubscriptionDecoder, type SubscriptionNotice } from '../../src/client/subscription';
 
 const MOBILE_METHODS = [
   { name: 'conversations.history', callable: true, state: 'available', mutates: false },
@@ -516,5 +518,245 @@ describe('mobile-shell composition root', () => {
 
     await screen.findByText('尚未连接到目标电脑');
     expect(screen.getByRole('button', { name: '重新连接' })).toBeInTheDocument();
+  });
+
+  it('streams SSE chunks through mobile transport, cancels on abort, and refuses legacy or revoked sessions', async () => {
+    const hostA = 'h.eeeeeeeeeeeeeeeeeeeeeeeeee';
+    const baseDescriptor = makeDescriptor('2:5', 'u:owner-stream');
+    const streamDescriptor: MobilePublicDescriptor = {
+      ...baseDescriptor,
+      capabilities: ['server-stream'],
+      methods: [
+        ...baseDescriptor.methods,
+        {
+          name: 'daemon.subscribe',
+          callable: true,
+          state: 'available',
+          mutates: false,
+          mode: 'server-stream',
+        },
+      ],
+    };
+    const encoder = new TextEncoder();
+    const chunks: (Uint8Array | null)[] = [
+      encoder.encode('event: reset\ndata: {"type":"reset","seq":1,"epoch":"e1","phase":"serving","reason":"open"}\n\n'),
+      encoder.encode(': ping\n\nevent: history\ndata: {"type":"history","seq":2,"epoch":"e1","phase":"serving","conversationId":"c.aaaaaaaaaaaaaaaaaaaaaaaaaa","version":"v2"}\n\n'),
+      null,
+    ];
+    const streamOpen = vi.fn(async () => 'ms_1');
+    const streamRead = vi.fn(async () => chunks.shift() ?? null);
+    const streamClose = vi.fn(async () => {});
+    const onRetire = vi.fn();
+    const onRefreshState = vi.fn();
+    const { bridge } = makeBridge({
+      status: 'connected',
+      targetHost: hostA,
+      hosts: [{ targetHost: hostA, label: 'Stream PC', port: 7449, active: true, paired: true }],
+      descriptor: streamDescriptor,
+    });
+    const streamBridge: MobileShellBridge = {
+      ...bridge,
+      streamOpen,
+      streamRead,
+      streamClose,
+    };
+
+    const transport = createMobileTransport({
+      bridge: streamBridge,
+      targetHost: hostA,
+      descriptor: streamDescriptor,
+      onRetire,
+      onRefreshState,
+      isMethodAvailable: (method) => method === 'daemon.subscribe',
+    });
+
+    const decoder = new SubscriptionDecoder('c.aaaaaaaaaaaaaaaaaaaaaaaaaa');
+    const notices: SubscriptionNotice[] = [];
+    const controller = new AbortController();
+    const outcome = await transport.stream(
+      'daemon.subscribe',
+      { conversationId: 'c.aaaaaaaaaaaaaaaaaaaaaaaaaa' },
+      controller.signal,
+      (bytes) => {
+        for (const notice of decoder.push(bytes)) {
+          if (notice) notices.push(notice);
+        }
+      },
+    );
+    expect(outcome).toBe('disconnected');
+    expect(streamOpen).toHaveBeenCalledWith(hostA, '2:5', 'daemon.subscribe', {
+      conversationId: 'c.aaaaaaaaaaaaaaaaaaaaaaaaaa',
+    });
+    expect(streamClose).toHaveBeenCalledWith('ms_1');
+    expect(notices).toEqual([
+      { type: 'reset', seq: 1, epoch: 'e1', phase: 'serving', reason: 'open' },
+      {
+        type: 'history',
+        seq: 2,
+        epoch: 'e1',
+        phase: 'serving',
+        conversationId: 'c.aaaaaaaaaaaaaaaaaaaaaaaaaa',
+        version: 'v2',
+      },
+    ]);
+
+    const legacyTransport = createMobileTransport({
+      bridge: streamBridge,
+      targetHost: hostA,
+      descriptor: { ...baseDescriptor, capabilities: [] },
+      onRetire,
+      onRefreshState,
+      isMethodAvailable: () => true,
+    });
+    expect(
+      await legacyTransport.stream('daemon.subscribe', {}, new AbortController().signal, () => {}),
+    ).toBe('refused');
+
+    streamOpen.mockRejectedValueOnce({
+      code: 'CALLER_NOT_AUTHORIZED',
+      dispatch: 'not-dispatched',
+      message: 'binding revoked',
+      revoked: true,
+    });
+    expect(
+      await transport.stream('daemon.subscribe', {}, new AbortController().signal, () => {}),
+    ).toBe('refused');
+    expect(onRetire).toHaveBeenCalledTimes(1);
+    expect(onRefreshState).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves mode server-stream only for negotiated stream methods and closes prior/suspended opens', async () => {
+    const hostA = 'h.ffffffffffffffffffffffffff';
+    const baseDescriptor = makeDescriptor('3:1', 'u:owner-mode');
+    const negotiatedState: MobileShellState = {
+      status: 'connected',
+      targetHost: hostA,
+      hosts: [{ targetHost: hostA, label: 'Mode PC', port: 7449, active: true, paired: true }],
+      descriptor: {
+        ...baseDescriptor,
+        capabilities: ['server-stream'],
+        methods: [
+          ...baseDescriptor.methods.map((m) => ({
+            ...m,
+            mode: m.name === 'daemon.status' ? ('server-stream' as const) : undefined,
+          })),
+          {
+            name: 'daemon.subscribe',
+            callable: true,
+            state: 'available',
+            mutates: false,
+            mode: 'server-stream',
+          },
+        ],
+      },
+    };
+    const { bridge } = makeBridge(negotiatedState);
+    let capturedMethods: readonly Record<string, unknown>[] = [];
+    render(
+      <MobileShellRoot
+        bridge={bridge}
+        renderConnected={({ connection }) => {
+          capturedMethods = (connection.methods ?? []) as unknown as readonly Record<string, unknown>[];
+          return <div data-testid="mode-ready">ready</div>;
+        }}
+      />,
+    );
+    await screen.findByTestId('mode-ready');
+    const subEntry = capturedMethods.find((entry) => entry.name === 'daemon.subscribe');
+    const listEntry = capturedMethods.find((entry) => entry.name === 'conversations.list');
+    expect(subEntry).toBeDefined();
+    expect(listEntry && 'mode' in listEntry).toBe(false);
+
+    const normalized = normalizeMobileMethods({
+      ...baseDescriptor,
+      capabilities: ['server-stream'],
+      methods: [
+        ...baseDescriptor.methods,
+        {
+          name: 'daemon.subscribe',
+          callable: true,
+          state: 'available',
+          mutates: false,
+          mode: 'server-stream',
+        },
+        {
+          name: 'conversations.post',
+          callable: true,
+          state: 'available',
+          mutates: true,
+          mode: 'server-stream',
+        },
+      ],
+    });
+    expect(normalized.find((m) => m.name === 'daemon.subscribe')?.mode).toBe('server-stream');
+    expect(normalized.find((m) => m.name === 'conversations.list')?.mode).toBeUndefined();
+    expect(normalized.find((m) => m.name === 'conversations.post')?.mode).toBeUndefined();
+
+    const unnegotiated = normalizeMobileMethods({
+      ...baseDescriptor,
+      capabilities: [],
+      methods: [
+        {
+          name: 'daemon.subscribe',
+          callable: true,
+          state: 'available',
+          mutates: false,
+          mode: 'server-stream',
+        },
+      ],
+    });
+    expect(unnegotiated[0].mode).toBeUndefined();
+
+    let resolveOpen: ((id: string) => void) | null = null;
+    const streamClose = vi.fn(async () => {});
+    const streamOpen = vi.fn(
+      () => new Promise<string>((resolve) => {
+        resolveOpen = resolve;
+      }),
+    );
+    const streamRead = vi.fn(async () => null);
+    const tracked = new Set<() => void>();
+    const transport = createMobileTransport({
+      bridge: { ...bridge, streamOpen, streamRead, streamClose },
+      targetHost: hostA,
+      descriptor: {
+        ...baseDescriptor,
+        capabilities: ['server-stream'],
+        methods: [
+          ...baseDescriptor.methods,
+          {
+            name: 'daemon.subscribe',
+            callable: true,
+            state: 'available',
+            mutates: false,
+            mode: 'server-stream',
+          },
+        ],
+      },
+      onRetire: vi.fn(),
+      onRefreshState: vi.fn(),
+      isMethodAvailable: () => true,
+      closePriorStreams: () => {
+        for (const close of [...tracked]) close();
+        tracked.clear();
+      },
+      trackActiveStream: (close) => {
+        tracked.add(close);
+        return () => tracked.delete(close);
+      },
+    });
+    const received: Uint8Array[] = [];
+    const pending = transport.stream(
+      'daemon.subscribe',
+      {},
+      new AbortController().signal,
+      (chunk) => received.push(chunk),
+    );
+    for (const close of [...tracked]) close();
+    tracked.clear();
+    resolveOpen!('ms_late');
+    expect(await pending).toBe('disconnected');
+    expect(streamClose).toHaveBeenCalledWith('ms_late');
+    expect(received).toHaveLength(0);
   });
 });

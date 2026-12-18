@@ -2,7 +2,8 @@
 //!
 //! Enforces WP3 <-> WP4 spec section 2: lengths must lie in `1..=16 MiB`,
 //! invalid lengths close the stream immediately without reading body bytes,
-//! partial reads loop until complete, and sticky frames are buffered cleanly.
+//! partial reads loop until complete, sticky frames are buffered cleanly, and
+//! `FramedStream::into_inner` hands off trailing bytes when upgrading to SSE.
 
 use std::time::{Duration, Instant};
 
@@ -76,6 +77,10 @@ impl<S: TunnelStream> FramedStream<S> {
 
     pub fn close(&mut self) -> Result<(), TransportError> {
         self.stream.close()
+    }
+
+    pub fn into_inner(self) -> (S, Vec<u8>) {
+        (self.stream, self.read_buf)
     }
 
     fn fill(&mut self, target: usize, deadline: Instant, mid: bool) -> Result<(), ClientError> {

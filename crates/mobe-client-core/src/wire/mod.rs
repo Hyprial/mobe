@@ -3,6 +3,8 @@
 //! All error codes adhere to the frozen daemon error registry in WP3 <-> WP4
 //! spec section 5. Protocol major-version mismatch uses `VERSION_MISMATCH` with
 //! `data.reason == "protocol-version"` carrying both `client` and `daemon`.
+//! `CAPABILITY_SERVER_STREAM` negotiates read-only SSE streams with a 45 s
+//! `DEFAULT_STREAM_READ_TIMEOUT_MS` liveness budget.
 
 use std::fmt;
 
@@ -13,15 +15,16 @@ pub mod descriptor;
 pub mod frame;
 pub mod rpc;
 pub mod session;
+pub mod stream;
 
 /// Current mobile wire protocol major version.
 pub const INTERFACE_VERSION: u32 = 1;
 /// Wire identifier string required on every frame.
 pub const WIRE_VERSION: &str = "mobe-mobile/1";
-/// Default handshake timeout per spec section 2 (30 s).
+pub const CAPABILITY_SERVER_STREAM: &str = "server-stream";
 pub const DEFAULT_HANDSHAKE_TIMEOUT_MS: u64 = 30_000;
-/// Default RPC request timeout per spec section 2 (15 s).
 pub const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 15_000;
+pub const DEFAULT_STREAM_READ_TIMEOUT_MS: u64 = 45_000;
 
 /// Dispatch certainty reported by the PC daemon on wire responses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

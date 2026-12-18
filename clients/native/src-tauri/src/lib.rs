@@ -49,6 +49,11 @@ mod mobile_entry {
     disconnectHost: () => invoke('mobile_disconnect_host', {}),
     invoke: (targetHost, generation, method, params) =>
       invoke('mobile_invoke', { targetHost, generation, method, params }),
+    streamOpen: (targetHost, generation, method, params) =>
+      invoke('mobile_stream_open', { targetHost, generation, method, params }),
+    streamRead: (streamId) => invoke('mobile_stream_read', { streamId }),
+    streamClose: (streamId) => invoke('mobile_stream_close', { streamId }),
+    suspend: () => invoke('mobile_suspend', {}),
   });
   Object.defineProperty(window, '__MOBE_MOBILE_BRIDGE__', {
     value: bridge,
@@ -212,6 +217,52 @@ mod mobile_entry {
         .await
     }
 
+    #[tauri::command]
+    async fn mobile_stream_open(
+        state: State<'_, MobileState>,
+        target_host: String,
+        generation: String,
+        method: String,
+        params: Value,
+    ) -> Result<String, BridgeError> {
+        run_blocking(Arc::clone(&state.controller), move |c| {
+            c.stream_open(&target_host, &generation, &method, params)
+        })
+        .await
+    }
+
+    #[tauri::command]
+    async fn mobile_stream_read(
+        state: State<'_, MobileState>,
+        stream_id: String,
+    ) -> Result<Option<Vec<u8>>, BridgeError> {
+        run_blocking(Arc::clone(&state.controller), move |c| {
+            c.stream_read(&stream_id)
+        })
+        .await
+    }
+
+    #[tauri::command]
+    async fn mobile_stream_close(
+        state: State<'_, MobileState>,
+        stream_id: String,
+    ) -> Result<(), BridgeError> {
+        run_blocking(Arc::clone(&state.controller), move |c| {
+            c.stream_close(&stream_id);
+            Ok(())
+        })
+        .await
+    }
+
+    #[tauri::command]
+    async fn mobile_suspend(state: State<'_, MobileState>) -> Result<(), BridgeError> {
+        run_blocking(Arc::clone(&state.controller), |c| {
+            c.suspend();
+            Ok(())
+        })
+        .await
+    }
+
     pub fn run_mobile() {
         let built = tauri::Builder::default()
             .setup(|app| {
@@ -243,6 +294,10 @@ mod mobile_entry {
                 mobile_switch_host,
                 mobile_disconnect_host,
                 mobile_invoke,
+                mobile_stream_open,
+                mobile_stream_read,
+                mobile_stream_close,
+                mobile_suspend,
             ])
             .build(tauri::generate_context!());
         match built {

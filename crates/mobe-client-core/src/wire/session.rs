@@ -22,8 +22,8 @@ use crate::wire::descriptor::{HelloOk, ValidatedDescriptor};
 use crate::wire::frame::FramedStream;
 use crate::wire::rpc::{build_read_request, build_write_request, parse_rpc_response};
 use crate::wire::{
-    parse_wire_error_object, DispatchState, WireError, DEFAULT_HANDSHAKE_TIMEOUT_MS,
-    DEFAULT_REQUEST_TIMEOUT_MS, INTERFACE_VERSION, WIRE_VERSION,
+    parse_wire_error_object, DispatchState, WireError, CAPABILITY_SERVER_STREAM,
+    DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS, INTERFACE_VERSION, WIRE_VERSION,
 };
 use crate::ClientError;
 
@@ -105,6 +105,8 @@ struct HelloReq<'a> {
     interface_version: u32,
     target_host: &'a str,
     bearer: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capabilities: Option<&'a [&'static str]>,
 }
 
 impl<T: TunnelTransport> fmt::Debug for MobileSession<T> {
@@ -162,6 +164,26 @@ impl<T: TunnelTransport> MobileSession<T> {
     /// Open a tunnel stream, complete `hello`/`hello-ok`, and validate descriptor.
     pub fn connect(&mut self) -> Result<&ValidatedDescriptor, ClientError> {
         self.disconnect();
+        let capabilities: Option<&[&str]> = Some(&[CAPABILITY_SERVER_STREAM]);
+        match self.connect_with_capabilities(capabilities) {
+            Ok(()) => Ok(&self.active.as_ref().unwrap().descriptor),
+            Err(ClientError::Wire(ref err))
+                if err.code == "INVALID_ARGUMENT"
+                    && err.dispatch == DispatchState::NotDispatched
+                    && err.data.is_none()
+                    && err.message.to_ascii_lowercase().contains("hello") =>
+            {
+                self.connect_with_capabilities(None)?;
+                Ok(&self.active.as_ref().unwrap().descriptor)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn connect_with_capabilities(
+        &mut self,
+        capabilities: Option<&[&'static str]>,
+    ) -> Result<(), ClientError> {
         let mut client = self.transport.open(&OpenParams {
             address: self.intro.address.clone(),
             master_private: self.master_private,
@@ -183,6 +205,7 @@ impl<T: TunnelTransport> MobileSession<T> {
                 interface_version: INTERFACE_VERSION,
                 target_host: &self.intro.target_host,
                 bearer: &self.bearer,
+                capabilities,
             };
             let bytes =
                 serde_json::to_vec(&req).map_err(|e| ClientError::InvalidRequest(e.to_string()))?;
@@ -210,7 +233,7 @@ impl<T: TunnelTransport> MobileSession<T> {
                     descriptor,
                     last_io: now,
                 });
-                Ok(&self.active.as_ref().unwrap().descriptor)
+                Ok(())
             }
             Err(err) => {
                 let _ = framed.close();
@@ -237,7 +260,7 @@ impl<T: TunnelTransport> MobileSession<T> {
             .descriptor
             .method(method)
             .cloned()
-            .filter(|m| !m.mutates && m.callable)
+            .filter(|m| !m.mutates && m.is_unary() && m.callable)
             .ok_or_else(|| ClientError::MethodNotFound(method.into()))?;
         let req = build_read_request(generate_request_id('r')?, &desc, params)?;
         let raw = self.send_and_recv(&req)?;

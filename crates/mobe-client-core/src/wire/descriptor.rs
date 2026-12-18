@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::keys::{canonical_json, is_valid_sha256_digest, sha256_hex};
-use crate::wire::{INTERFACE_VERSION, WIRE_VERSION};
+use crate::wire::{CAPABILITY_SERVER_STREAM, INTERFACE_VERSION, WIRE_VERSION};
 use crate::ClientError;
 
 /// Method descriptor item carried inside `HelloOk.methods`.
@@ -21,9 +21,25 @@ pub struct MethodDescriptor {
     pub callable: bool,
     pub state: String,
     pub mutates: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     pub revision: String,
     pub params_schema: Value,
     pub result_schema: Value,
+}
+
+impl MethodDescriptor {
+    pub fn effective_mode(&self) -> &str {
+        self.mode.as_deref().unwrap_or("unary")
+    }
+
+    pub fn is_unary(&self) -> bool {
+        self.effective_mode() == "unary"
+    }
+
+    pub fn is_server_stream(&self) -> bool {
+        self.effective_mode() == "server-stream"
+    }
 }
 
 /// Wire `hello-ok` frame returned by the PC daemon after a valid `hello`.
@@ -44,6 +60,8 @@ pub struct HelloOk {
     pub methods: Vec<MethodDescriptor>,
     #[serde(default)]
     pub verified_writes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 /// Diagnostic recorded when local revision recomputation disagrees with daemon.
@@ -61,6 +79,8 @@ pub struct ProjectedMethod {
     pub callable: bool,
     pub state: String,
     pub mutates: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// Session projection passed to `createBackendConnection` per spec section 4.1.
@@ -73,6 +93,8 @@ pub struct BackendConnectionProjection {
     pub catalog_digest: String,
     pub methods: Vec<ProjectedMethod>,
     pub verified_writes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 /// Validated session descriptor with runtime write-disablement tracking.
@@ -85,6 +107,8 @@ pub struct ValidatedDescriptor {
     methods: BTreeMap<String, MethodDescriptor>,
     verified_writes: BTreeSet<String>,
     disabled_writes: BTreeSet<String>,
+    disabled_streams: BTreeSet<String>,
+    capabilities: BTreeSet<String>,
     diagnostics: Vec<RevisionDiagnostic>,
 }
 
@@ -107,12 +131,22 @@ pub fn compute_catalog_digest(methods: &[MethodDescriptor]) -> Result<String, Cl
 }
 
 fn digest_obj(m: &MethodDescriptor) -> Value {
-    json!({
-        "mutates": m.mutates,
-        "name": m.name,
-        "paramsSchema": m.params_schema,
-        "resultSchema": m.result_schema,
-    })
+    if let Some(mode) = m.mode.as_deref().filter(|mode| *mode != "unary") {
+        json!({
+            "mode": mode,
+            "mutates": m.mutates,
+            "name": m.name,
+            "paramsSchema": m.params_schema,
+            "resultSchema": m.result_schema,
+        })
+    } else {
+        json!({
+            "mutates": m.mutates,
+            "name": m.name,
+            "paramsSchema": m.params_schema,
+            "resultSchema": m.result_schema,
+        })
+    }
 }
 
 impl ValidatedDescriptor {
@@ -140,8 +174,33 @@ impl ValidatedDescriptor {
         if hello.methods.is_empty() {
             return Err(ClientError::EmptyMethods);
         }
+        let mut capabilities = BTreeSet::new();
+        for cap in &hello.capabilities {
+            if cap.trim().is_empty() || !capabilities.insert(cap.clone()) {
+                return Err(ClientError::InvalidResponse(format!(
+                    "invalid capability {cap}"
+                )));
+            }
+        }
+        let supports_stream = capabilities.contains(CAPABILITY_SERVER_STREAM);
         let mut methods = BTreeMap::new();
         for m in &hello.methods {
+            match m.effective_mode() {
+                "unary" => {}
+                "server-stream" => {
+                    if m.mutates || !supports_stream {
+                        return Err(ClientError::InvalidResponse(format!(
+                            "invalid server-stream method {}",
+                            m.name
+                        )));
+                    }
+                }
+                other => {
+                    return Err(ClientError::InvalidResponse(format!(
+                        "unsupported method mode {other}"
+                    )));
+                }
+            }
             if methods.insert(m.name.clone(), m.clone()).is_some() {
                 return Err(ClientError::InvalidResponse(format!(
                     "duplicate method {}",
@@ -151,7 +210,7 @@ impl ValidatedDescriptor {
         }
         let mut verified_writes = BTreeSet::new();
         for name in &hello.verified_writes {
-            if !methods.get(name).is_some_and(|m| m.mutates)
+            if !methods.get(name).is_some_and(|m| m.mutates && m.is_unary())
                 || !verified_writes.insert(name.clone())
             {
                 return Err(ClientError::InvalidResponse(format!(
@@ -166,7 +225,8 @@ impl ValidatedDescriptor {
                 actual: hello.catalog_digest,
             });
         }
-        let (mut disabled_writes, mut diagnostics) = (BTreeSet::new(), Vec::new());
+        let (mut disabled_writes, mut disabled_streams, mut diagnostics) =
+            (BTreeSet::new(), BTreeSet::new(), Vec::new());
         for m in methods.values() {
             let (rev, _) = compute_method_revision(m)?;
             if rev != m.revision {
@@ -177,6 +237,8 @@ impl ValidatedDescriptor {
                 });
                 if m.mutates {
                     disabled_writes.insert(m.name.clone());
+                } else if m.is_server_stream() {
+                    disabled_streams.insert(m.name.clone());
                 }
             }
         }
@@ -188,6 +250,8 @@ impl ValidatedDescriptor {
             methods,
             verified_writes,
             disabled_writes,
+            disabled_streams,
+            capabilities,
             diagnostics,
         })
     }
@@ -215,16 +279,35 @@ impl ValidatedDescriptor {
     pub fn is_readable(&self, name: &str) -> bool {
         self.methods
             .get(name)
-            .is_some_and(|m| !m.mutates && m.callable)
+            .is_some_and(|m| !m.mutates && m.is_unary() && m.callable)
     }
 
     pub fn is_writable(&self, name: &str) -> bool {
         self.methods.get(name).is_some_and(|m| {
             m.mutates
+                && m.is_unary()
                 && m.callable
                 && self.verified_writes.contains(name)
                 && !self.disabled_writes.contains(name)
         })
+    }
+
+    pub fn supports_server_stream(&self) -> bool {
+        self.capabilities.contains(CAPABILITY_SERVER_STREAM)
+    }
+
+    pub fn capabilities(&self) -> &BTreeSet<String> {
+        &self.capabilities
+    }
+
+    pub fn is_streamable(&self, name: &str) -> bool {
+        self.supports_server_stream()
+            && self.methods.get(name).is_some_and(|m| {
+                !m.mutates
+                    && m.is_server_stream()
+                    && m.callable
+                    && !self.disabled_streams.contains(name)
+            })
     }
 
     pub fn disable_write(&mut self, name: &str) {
@@ -248,11 +331,14 @@ impl ValidatedDescriptor {
                     name: m.name.clone(),
                     callable: if m.mutates {
                         self.is_writable(&m.name)
+                    } else if m.is_server_stream() {
+                        self.is_streamable(&m.name)
                     } else {
                         m.callable
                     },
                     state: m.state.clone(),
                     mutates: m.mutates,
+                    mode: m.mode.clone().filter(|mode| mode != "unary"),
                 })
                 .collect(),
             verified_writes: self
@@ -261,6 +347,7 @@ impl ValidatedDescriptor {
                 .filter(|n| self.is_writable(n))
                 .cloned()
                 .collect(),
+            capabilities: self.capabilities.iter().cloned().collect(),
         }
     }
 }

@@ -40,8 +40,12 @@ pub use wire::{
         HistorySyncResult, MobileSession, ReconcileReport, SessionTimeouts, WriteOutcome,
         DEFAULT_IDLE_RECONNECT_MS,
     },
-    DispatchState, WireError, DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS,
-    INTERFACE_VERSION, WIRE_VERSION,
+    stream::{
+        build_stream_request, open_event_stream, parse_stream_open_response, MobileEventStream,
+        StreamRequest,
+    },
+    DispatchState, WireError, CAPABILITY_SERVER_STREAM, DEFAULT_HANDSHAKE_TIMEOUT_MS,
+    DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_STREAM_READ_TIMEOUT_MS, INTERFACE_VERSION, WIRE_VERSION,
 };
 
 /// Unified error type returned across pairing, framing, descriptor, RPC, store, and session APIs.

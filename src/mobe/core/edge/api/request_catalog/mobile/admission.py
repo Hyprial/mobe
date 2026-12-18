@@ -1,9 +1,9 @@
-"""Mobile whitelist catalog projection, Hello handshake, pairing and 6-step RPC admission."""
+"""Mobile whitelist catalog projection, Hello handshake, pairing, RPC, and SSE stream admission."""
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -38,11 +38,18 @@ from .wire import (
     error_frame,
     safe_request_id,
 )
+from .stream import (
+    DEFAULT_STREAM_WRITE_TIMEOUT_SECONDS as DEFAULT_STREAM_WRITE_TIMEOUT_SECONDS,
+    MAX_SSE_FRAME_BYTES as MAX_SSE_FRAME_BYTES,
+    MAX_STREAM_DURATION_SECONDS as MAX_STREAM_DURATION_SECONDS,
+    serve_stream_request as serve_stream_request,
+)
 
 if TYPE_CHECKING:
     from ..registry import MethodRegistry
 
 INVALID_RESPONSE = "INVALID_RESPONSE"
+CAPABILITY_SERVER_STREAM = "server-stream"
 MOBILE_WHITELIST: tuple[str, ...] = (
     "conversations.get",
     "conversations.history",
@@ -53,6 +60,8 @@ MOBILE_WHITELIST: tuple[str, ...] = (
     "message.send.key_lookup",
 )
 MOBILE_WHITELIST_SET = frozenset(MOBILE_WHITELIST)
+MOBILE_STREAM_WHITELIST: tuple[str, ...] = ("daemon.subscribe",)
+MOBILE_STREAM_WHITELIST_SET = frozenset(MOBILE_STREAM_WHITELIST)
 VERIFIED_WRITES: tuple[str, ...] = ("conversations.post", "message.send")
 FORBIDDEN_IDENTITY_FIELDS: frozenset[str] = frozenset(
     {"actor", "from", "onBehalfOf", "operator", "principal", "owner", "sessionRef"}
@@ -65,6 +74,7 @@ _PAIR_STATUS_KEYS = frozenset(
     {"wire", "type", "requestId", "targetHost", "secret", "clientPublic", "interfaceVersion"}
 )
 _HELLO_KEYS = frozenset({"wire", "type", "requestId", "interfaceVersion", "targetHost", "bearer"})
+_HELLO_ALLOWED_KEYS = _HELLO_KEYS | frozenset({"capabilities"})
 _RPC_REQUIRED_KEYS = frozenset({"wire", "type", "requestId", "method", "params"})
 _RPC_ALLOWED_KEYS = _RPC_REQUIRED_KEYS | frozenset({"revision", "operationKey"})
 
@@ -84,6 +94,8 @@ class HelloSession:
     binding_id: str
     owner_uid: str
     target_host: str
+    capabilities: frozenset[str] = frozenset()
+    generation: int = 0
 
 
 def _default_registry() -> MethodRegistry:
@@ -136,6 +148,8 @@ def _validator_for(cache_key: tuple[str, str], schema: Mapping[str, Any]) -> Sch
 def _mobile_method_readiness(app: Any, spec: MethodSpec) -> tuple[str, bool]:
     if not _is_restore_done(app):
         return "not-ready", False
+    if spec.mode == "server-stream" and not callable(getattr(app, "open_subscription", None)):
+        return "not-ready", False
     binding = spec.effective_http_binding
     readiness = binding.readiness if binding is not None else None
     if readiness is not None:
@@ -148,35 +162,65 @@ def _mobile_method_readiness(app: Any, spec: MethodSpec) -> tuple[str, bool]:
 def _method_projection(spec: MethodSpec) -> tuple[dict[str, Any], dict[str, Any], str]:
     params_schema = project_mobile_params_schema(spec)
     result_schema = _to_plain_json(spec.result_schema)
-    revision = compute_method_revision(spec.name, spec.mutates, params_schema, result_schema)
+    revision = compute_method_revision(spec.name, spec.mutates, params_schema, result_schema, mode=spec.mode)
     return params_schema, result_schema, revision
 
 
+def _parse_requested_capabilities(frame: Mapping[str, Any]) -> tuple[str, ...] | None:
+    if "capabilities" not in frame:
+        return ()
+    raw = frame.get("capabilities")
+    if not isinstance(raw, list):
+        return None
+    seen: set[str] = set()
+    parsed: list[str] = []
+    for item in raw:
+        if not isinstance(item, str) or not item.strip() or item in seen:
+            return None
+        seen.add(item)
+        parsed.append(item)
+    return tuple(parsed)
+
+
+def _negotiate_capabilities(requested: Collection[str], registry: MethodRegistry) -> tuple[str, ...]:
+    if CAPABILITY_SERVER_STREAM not in requested:
+        return ()
+    if all(registry.get(name) is not None for name in MOBILE_STREAM_WHITELIST):
+        return (CAPABILITY_SERVER_STREAM,)
+    return ()
+
+
 def build_mobile_catalog(
-    app: Any, *, registry: MethodRegistry | None = None
+    app: Any,
+    *,
+    registry: MethodRegistry | None = None,
+    capabilities: Collection[str] = (),
 ) -> tuple[str, list[dict[str, Any]]]:
     """Build the sorted mobile catalog and its canonical catalogDigest."""
 
     active_registry = registry or _default_registry()
+    include_streams = CAPABILITY_SERVER_STREAM in capabilities
+    names = sorted((*MOBILE_WHITELIST, *MOBILE_STREAM_WHITELIST)) if include_streams else list(MOBILE_WHITELIST)
     methods: list[dict[str, Any]] = []
-    for name in MOBILE_WHITELIST:
+    for name in names:
         bound = active_registry.get(name)
         if bound is None:
             raise DaemonRequestError(ipc_errors.DAEMON_ERROR, f"whitelisted method missing: {name}")
         spec = bound.spec
         params_schema, result_schema, revision = _method_projection(spec)
         state, is_callable = _mobile_method_readiness(app, spec)
-        methods.append(
-            {
-                "name": spec.name,
-                "callable": is_callable,
-                "state": state,
-                "mutates": bool(spec.mutates),
-                "revision": revision,
-                "paramsSchema": params_schema,
-                "resultSchema": result_schema,
-            }
-        )
+        entry: dict[str, Any] = {
+            "name": spec.name,
+            "callable": is_callable,
+            "state": state,
+            "mutates": bool(spec.mutates),
+            "revision": revision,
+            "paramsSchema": params_schema,
+            "resultSchema": result_schema,
+        }
+        if spec.mode != "unary":
+            entry["mode"] = spec.mode
+        methods.append(entry)
     return compute_catalog_digest(methods), methods
 
 
@@ -327,8 +371,12 @@ def handle_hello(
     raw_id = frame.get("requestId")
     if not isinstance(raw_id, str) or not HELLO_REQUEST_ID_RE.fullmatch(raw_id):
         return None, error_frame(request_id=req_id, code=ipc_errors.INVALID_ARGUMENT, message="invalid hello requestId")
-    if frame.get("type") != "hello" or set(frame) != _HELLO_KEYS:
+    keys = set(frame)
+    if frame.get("type") != "hello" or not _HELLO_KEYS.issubset(keys) or not keys.issubset(_HELLO_ALLOWED_KEYS):
         return None, error_frame(request_id=raw_id, code=ipc_errors.INVALID_ARGUMENT, message="invalid hello schema")
+    requested_caps = _parse_requested_capabilities(frame)
+    if requested_caps is None:
+        return None, error_frame(request_id=raw_id, code=ipc_errors.INVALID_ARGUMENT, message="invalid hello capabilities")
     target_host, bearer = frame.get("targetHost"), frame.get("bearer")
     if not isinstance(target_host, str) or not TARGET_HOST_RE.fullmatch(target_host) or not isinstance(bearer, str):
         return None, error_frame(request_id=raw_id, code=ipc_errors.INVALID_ARGUMENT, message="invalid hello fields")
@@ -346,21 +394,36 @@ def handle_hello(
             request_id=raw_id, code=ipc_errors.TARGET_NOT_FOUND,
             message="targetHost mismatch", data={"reason": "target-mismatch"},
         )
+    active_registry = registry or _default_registry()
+    negotiated_caps = _negotiate_capabilities(requested_caps, active_registry)
     try:
         binding = _store(app).authenticate_bearer(
             bearer=bearer, tunnel_public=peer_public,
             current_owner_uid=owner_uid, expected_target_host=expected_host,
         )
-        catalog_digest, methods = build_mobile_catalog(app, registry=registry)
+        catalog_digest, methods = build_mobile_catalog(
+            app, registry=active_registry, capabilities=negotiated_caps
+        )
     except (MobileAccessError, DaemonRequestError) as error:
         return None, error_frame(request_id=raw_id, code=error.code, message=str(error), data=error.data)
-    session = HelloSession(bearer, peer_public, binding.binding_id, binding.owner_uid, expected_host)
-    return session, {
+    session = HelloSession(
+        bearer,
+        peer_public,
+        binding.binding_id,
+        binding.owner_uid,
+        expected_host,
+        frozenset(negotiated_caps),
+        binding.generation,
+    )
+    reply: dict[str, Any] = {
         "wire": WIRE_PROTOCOL, "type": "hello-ok", "requestId": raw_id, "ok": True,
         "interfaceVersion": INTERFACE_VERSION, "generation": binding.generation,
         "ownerScope": binding.owner_uid, "daemonVersion": __version__,
         "catalogDigest": catalog_digest, "methods": methods, "verifiedWrites": list(VERIFIED_WRITES),
     }
+    if negotiated_caps:
+        reply["capabilities"] = list(negotiated_caps)
+    return session, reply
 
 
 def _rpc_err(
@@ -468,6 +531,13 @@ def handle_rpc_request(
     except (MobileAccessError, DaemonRequestError) as error:
         return _rpc_err(raw_id, error.code, str(error), method=rpc_name, data=error.data)
 
+    if rpc_name in MOBILE_STREAM_WHITELIST_SET:
+        if CAPABILITY_SERVER_STREAM in session.capabilities:
+            return _rpc_err(
+                raw_id, ipc_errors.INVALID_ARGUMENT, "streaming method requires a dedicated stream request",
+                method=rpc_name,
+            )
+        return _rpc_err(raw_id, ipc_errors.METHOD_NOT_FOUND, "unknown method", method=rpc_name)
     if rpc_name not in MOBILE_WHITELIST_SET:
         return _rpc_err(raw_id, ipc_errors.METHOD_NOT_FOUND, "unknown method", method=rpc_name)
 

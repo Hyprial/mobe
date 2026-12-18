@@ -114,6 +114,7 @@ fn section_7_4_method_revision_and_7_5_key_derivation_vectors() {
         callable: true,
         state: "available".into(),
         mutates: false,
+        mode: None,
         revision: String::new(),
         params_schema: json!({"additionalProperties": false, "properties": {}, "type": "object"}),
         result_schema: json!({"additionalProperties": false, "properties": {"phase": {"type": "string"}, "running": {"const": true}, "version": {"minLength": 1, "type": "string"}}, "required": ["running", "version", "phase"], "type": "object"}),

@@ -123,6 +123,8 @@ pub struct ProjectedMethodDto {
     pub callable: bool,
     pub state: String,
     pub mutates: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// Verified public session descriptor projected from `HelloOk` for the GUI.
@@ -138,6 +140,8 @@ pub struct PublicDescriptor {
     pub daemon_version: String,
     pub methods: Vec<ProjectedMethodDto>,
     pub verified_writes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 /// Non-blocking notice surfaced when one or more write revisions are skewed.
@@ -244,9 +248,11 @@ pub fn build_public_descriptor(
                 callable: m.callable,
                 state: m.state,
                 mutates: m.mutates,
+                mode: m.mode,
             })
             .collect(),
         verified_writes: projection.verified_writes,
+        capabilities: projection.capabilities,
     };
     (descriptor, skew_notice)
 }
@@ -297,6 +303,10 @@ pub fn map_client_error(err: ClientError) -> BridgeError {
         ClientError::MethodNotFound(method) => {
             BridgeError::not_dispatched("METHOD_NOT_FOUND", format!("未开放方法 {method}。"))
         }
+        ClientError::CatalogDigestMismatch { expected, actual } => BridgeError::not_dispatched(
+            "CATALOG_MISMATCH",
+            format!("目录摘要不一致（预期 {expected}，实际 {actual}）。"),
+        ),
         ClientError::WriteMethodDisabled(method) => BridgeError::not_dispatched(
             "WRITE_METHOD_UNVERIFIED",
             format!("写方法 {method} 已停用。"),

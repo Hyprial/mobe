@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from .admission import (
+    CAPABILITY_SERVER_STREAM,
     FORBIDDEN_IDENTITY_FIELDS,
+    MOBILE_STREAM_WHITELIST,
     MOBILE_WHITELIST,
     VERIFIED_WRITES,
     HelloSession,
@@ -13,6 +15,7 @@ from .admission import (
     handle_pair_status_frame,
     handle_rpc_request,
     project_mobile_params_schema,
+    serve_stream_request,
 )
 from .codec import (
     DEFAULT_MOBILE_PORT, INTRO_KIND, MAX_PAIR_ATTEMPTS, MAX_PAIR_STATUS_POLLS,
@@ -58,14 +61,14 @@ from .wire import (
 )
 
 __all__ = [
-    'BindingSummary', 'ConfirmedPairing', 'CreatedPairing', 'DEFAULT_MOBILE_PORT',
+    'BindingSummary', 'CAPABILITY_SERVER_STREAM', 'ConfirmedPairing', 'CreatedPairing', 'DEFAULT_MOBILE_PORT',
     'FORBIDDEN_IDENTITY_FIELDS', 'FORWARDING_UNAVAILABLE', 'FrameProtocolError',
     'HANDSHAKE_TIMEOUT_SECONDS', 'HelloSession', 'IDLE_TIMEOUT_SECONDS', 'INTERFACE_VERSION',
     'INTRO_KIND', 'IntroPayload', 'MAX_CONCURRENT_STREAMS', 'MAX_FRAME_BYTES',
     'MAX_PAIR_ATTEMPTS', 'MAX_PAIR_STATUS_POLLS', 'MAX_REQUEST_PARAMS_BYTES',
     'MAX_RESPONSE_RESULT_BYTES', 'MAX_STREAMS_PER_BINDING', 'MOBILE_BINDINGS',
     'MOBILE_INGRESS_RELPATH', 'MOBILE_PAIR_CONFIRM_SPEC', 'MOBILE_PAIR_CREATE_SPEC',
-    'MOBILE_PAIR_REVOKE_SPEC', 'MOBILE_PAIR_STATUS_SPEC', 'MOBILE_WHITELIST',
+    'MOBILE_PAIR_REVOKE_SPEC', 'MOBILE_PAIR_STATUS_SPEC', 'MOBILE_STREAM_WHITELIST', 'MOBILE_WHITELIST',
     'MobileAccessError', 'MobileAccessStore', 'MobileAdmissionServer', 'MobileBinding',
     'MobileStatusSnapshot', 'PAIRING_KIND', 'PAIRING_TTL_MS', 'PairRequestResult',
     'PairStatusResult', 'PairingPayload', 'PairingTombstone', 'PendingPairing',
@@ -79,5 +82,5 @@ __all__ = [
     'handle_rpc_request', 'mobile_access_store_path', 'mobile_ingress_socket_path',
     'normalize_short_code', 'parse_intro_code', 'parse_pairing_code',
     'project_mobile_params_schema', 'read_frame', 'require_serving_owner_uid',
-    'sha256_hex', 'short_code_to_secret', 'write_frame',
+    'serve_stream_request', 'sha256_hex', 'short_code_to_secret', 'write_frame',
 ]

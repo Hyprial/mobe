@@ -109,31 +109,37 @@ def compute_method_revision(
     mutates: bool,
     params_schema: Mapping[str, Any],
     result_schema: Mapping[str, Any],
+    mode: str = "unary",
 ) -> str:
     """Compute the section 7.4 sha256 revision digest for one mobile method entry."""
 
-    document = {
+    document: dict[str, Any] = {
         "mutates": bool(mutates),
         "name": name,
         "paramsSchema": params_schema,
         "resultSchema": result_schema,
     }
+    if mode != "unary":
+        document["mode"] = mode
     return "sha256:" + hashlib.sha256(canonical_json_bytes(document)).hexdigest()
 
 
 def compute_catalog_digest(entries: Iterable[Mapping[str, Any]]) -> str:
-    """Compute the section 4.1 catalogDigest over the sorted 4-field method projection."""
+    """Compute the section 4.1 catalogDigest over the sorted method projection."""
 
     ordered = sorted(entries, key=lambda item: str(item["name"]))
-    projected = [
-        {
+    projected: list[dict[str, Any]] = []
+    for entry in ordered:
+        item: dict[str, Any] = {
             "mutates": bool(entry["mutates"]),
             "name": str(entry["name"]),
             "paramsSchema": entry["paramsSchema"],
             "resultSchema": entry["resultSchema"],
         }
-        for entry in ordered
-    ]
+        mode = entry.get("mode", "unary")
+        if mode != "unary":
+            item["mode"] = str(mode)
+        projected.append(item)
     document = {"methods": projected, "schemaVersion": INTERFACE_VERSION}
     return "sha256:" + hashlib.sha256(canonical_json_bytes(document)).hexdigest()
 
