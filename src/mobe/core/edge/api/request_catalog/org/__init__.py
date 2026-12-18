@@ -818,6 +818,7 @@ ORG_INVITE_SPEC = MethodSpec(
 def _checked_method(confirmation: bool):
     operation = {"type": "string", "minLength": 1}
     action = "confirm" if confirmation else "preview"
+    retry = "never" if confirmation else "safe"
     spec = MethodSpec(
         name="org.join." + action, owner="daemon.org",
         params_schema={
@@ -838,9 +839,10 @@ def _checked_method(confirmation: bool):
             MethodError("INVITE_INVALID", description="check the invitation again"),
             MethodError(ipc_errors.SERVICE_UNAVAILABLE, description="invitation service unavailable"),
         ),
-        mode="unary", mutates=confirmation, retry="never", audience=("local-operator",),
+        mode="unary", mutates=confirmation, retry=retry,
+        audience=("local-operator",),
         http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")),
-        confirmation="none", idempotency=IdempotencySpec(mode="never", scope="org-join-" + action),
+        confirmation="none", idempotency=IdempotencySpec(mode=retry, scope="org-join-" + action),
         call_timeout_seconds=60,
     )
 

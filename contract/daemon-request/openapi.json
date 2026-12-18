@@ -67562,7 +67562,7 @@
         },
         "x-mobe-mode": "unary",
         "x-mobe-mutates": false,
-        "x-mobe-retry": "never",
+        "x-mobe-retry": "safe",
         "x-mobe-timeout-seconds": 60
       }
     },
@@ -168169,7 +168169,7 @@
       "httpExposed": true,
       "idempotency": {
         "keyField": null,
-        "mode": "never",
+        "mode": "safe",
         "scope": "org-join-preview"
       },
       "mode": "unary",
@@ -168217,7 +168217,7 @@
         ],
         "type": "object"
       },
-      "retry": "never",
+      "retry": "safe",
       "timeoutSeconds": 60,
       "x-mobe-example-gaps": {
         "empty": "a checked invitation has one target"
