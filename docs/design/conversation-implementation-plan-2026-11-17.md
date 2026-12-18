@@ -1,5 +1,7 @@
 # Conversation 收口：实施计划（2026-11-17）
 
+> 2026-12-18：下文「每 2 秒轮询」仅描述旧实现，目标改为[GUI 变更订阅](../reference/decisions.md#d-gui-sse)。
+
 > **状态**　[本机用户 Agent 收件和兜底推送](../reference/decisions.md#d-user-agent)。旧用户 Agent 作为收件路由的说明已失效。
 
 - 日期：2026-11-17

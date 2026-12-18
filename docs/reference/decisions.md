@@ -98,7 +98,9 @@
 | <a id="d-gui-scoped"></a>全局新建仅含 Agent 和群组，对话在对象内以带名称的下划线标签切换。组织列表齿轮进名册，侧栏底部进服务，服务按本机与收到的共享分栏 | 2026-12-16 | 负责人对 #996 的裁定，见[共享入口](../../gui/docs/shared-ui-entry.zh-CN.md#scoped-conversations) | 生效中 | #913、KP-463、#1023–#1033 | 仅指定群内新对话、成员私信与服务待接线动作以禁用加「待实现」说明，接入后撤下。能力仍以当次会话为准 |
 | <a id="d-gui-v4"></a>改用新版原型完整替换旧界面 | 2026-12-08 | [设计记录](../design/gui-v4-handoff-2026-12-05/rework-plan.md) | 生效中 | GUI 页面和交互 | 新建、标签、名册和服务入口由[对象内对话](#d-gui-scoped)取代。旧原型中已取消的面板只作历史 |
 | <a id="d-gui-tabs"></a>旧 Agent 列表、详情、表单和逐 Agent 凭据页签 | 2026-12-10 发布 | [变更记录 L108](../../CHANGELOG.md#L108) | 被 [改用新版原型完整替换旧界面](#d-gui-v4) 取代 | GUI 设备页、Agent 入口 | 界面退役不推导后台方法退役 |
+| <a id="d-gui-catalog"></a>GUI 方法目录按 daemon epoch 和阶段核对，静态声明与投影复用，变化经响应头和 SSE 通知 | 2026-12-18 | [目录刷新设计](../design/gui-catalog-2026-12-18.md) · #1287、#1286 | 已裁定，待实现 | daemon request、会话 host、共享客户端 | 取代 H-01 §8 的定时和无条件重取。身份、就绪、契约与逐次授权检查保留 |
 | <a id="d-request"></a>GUI 业务数据只经 daemon request | 2026-11-14 | [负责人裁定 L112](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L112) | 生效中 | GUI 传输、请求路径检查 | 例外与待删清单只减 |
+| <a id="d-gui-sse"></a>GUI 直接订阅 SSE，以变更提示触发历史补读，取代前台两秒轮询；目录代次和阶段复用同一流 | 2026-12-18 | [变更订阅设计](../design/gui-sse-2026-12-18.md) · #1286、#1287 | 已定方向，待实现 | 直聊、群聊、会话 host、Daemon Request、移动准入 | 只扩展只读流；写入仍需原请求回执。不增加等待方法、不另开业务入口。 |
 | <a id="d-mock"></a>模拟数据来自 OpenAPI 示例，复用单一引擎 | 2026-11-15 | [负责人裁定 L118](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L118) | 生效中 | gui/contract-mock、契约 | 不得添加手写业务应答 |
 | <a id="d-node-host"></a>Node GUI host 和 npm start | 2026-11-16 | [现行契约](../../contract/gui-session/README.md) | 被 [Python 会话 host 内嵌 daemon driver 的 request_http](#d-python-host) 取代 | GUI 开发与安装 | 保留 Vite 和 Contract Mock |
 | <a id="d-file-auth"></a>GUI 通过文件交接 authority 和启动配置 | 2026-11-20 | [负责人裁定 L72](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L72) | 被 [Python 会话 host 内嵌 daemon driver 的 request_http](#d-python-host) 取代 | GUI launcher、会话 host | MOBE_GUI_AUTHORITY_PATH 已删，独立运维服务另核 |
@@ -129,6 +131,7 @@
 | <a id="d-org-authorities"></a>根组织共用授权设备列表，模板决定初始策略 | 2026-12-17 | [组织授权契约](../../contract/org-network/README.md#root-authority-policy) · #866 | 分层实施 | OrgFS、组织网络、Tailcat | 保留普通组织模型、单一 v2 加入地址与成员租期上限。任职不转移组织所有权 |
 | <a id="d-ordinary-org"></a>默认个人组织采用普通组织模型 | 2026-12-14 | [设计记录](../design/tailnet-module-unification-2026-12-12.md) | 生效中 | 组织登记、不可变目录 UUID | 方案生效不代表线上切换已验收 |
 | <a id="d-proxy-v2"></a>撤销仅记录 PROXY v2 缺口的旧安排，批准实施 | 2026-10-30 | [设计记录](../design/sidecar-proxy-v2-unix-gap-2026-10-18.md) | 生效中 | Tailcat 校验 | 原报告的暂缓决定失效 |
+| <a id="d-windows-mobile-host"></a>手机经 Tailcat 到 PC，三平台移动入口共用本用户私有 `local:<nonce>` | 2026-12-18（提案） | [三平台移动接入设计](../design/windows-mobile-host-2026-12-18.md) · #1285 | 待实施 | 移动监听、转发边车 | 每次监听换名，首字节前核对父 daemon 的 PID；Windows 用命名管道，Linux 和 macOS 用私有 Unix socket。旧边车不降级，监听能力与路径预算分开，不回退 TCP。 |
 | <a id="d-uuid"></a>UUID 寻址初稿的迁移安排 | 2026-10-15 | [设计记录](../design/uuid-addressing-migration-draft-v0.1-2026-10-15.md) | 已退役 | 寻址草案 | 后续稿见 [迁移路径](../design/uuid-addressing-migration-path.md)，草案不作实施授权 |
 | <a id="d-pykka"></a>保留 Pykka 作为可切换后端 | 2026-10-24 选型 | [设计记录](../design/actor-rustify-runtime-decision-2026-10-24.md) | 已退役 | actor 后端 | P8 已删，reference-abi 是独立后端 |
 | <a id="d-actor-plan"></a>早期 actor 替换线的 release 搬运安排 | 2026-11-08 | [设计记录](../design/actor-rustify-python-line-handoff-2026-11-07.md) | 已退役 | actor 集成流程 | 旧交接只记录当期分支 |
