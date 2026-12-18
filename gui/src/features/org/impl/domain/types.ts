@@ -32,6 +32,13 @@ export type OrgLifecycle = 'active' | 'creating' | 'partial' | 'sync-problem' | 
  * 组织列表行。`null` 表示来源未提供（例如 org.list 不给所有者与本机 authority 标记），
  * 界面显示“状态未确认”，不能当作 false 或空字符串。
  */
+export interface InvitePreview {
+  readonly name: string;
+  readonly spaceId: string;
+  readonly operationId: string;
+  readonly expiresAtMs: number;
+}
+
 export interface OrgSummary {
   readonly id: string;
   readonly name: string;
@@ -506,6 +513,8 @@ export interface OrgGateway {
   deleteOrg(orgId: string, operationId: string): Promise<OrgResult>;
   createInvite(orgId: string, verifyAccount?: boolean): Promise<OrgResult<InviteResult>>;
   getOrgAddress?(orgId: string): Promise<OrgResult<OrgAddressView>>;
+  previewJoin?(link: string): Promise<OrgResult<InvitePreview>>;
+  confirmJoin?(preview: InvitePreview, onStep: (step: JoinStep) => void): Promise<OrgResult<OrgSummary>>;
   joinByLink(
     link: string,
     onStep: (step: JoinStep) => void,

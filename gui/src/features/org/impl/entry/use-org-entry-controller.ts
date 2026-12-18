@@ -7,13 +7,7 @@
  * - Actions go through the domain's reporting gateway, so a refused method notifies once, by the gateway. A mode
  *   whose method the catalogue refuses is not offered; with neither mode the join-or-create entries are absent.
  *   The gateway is labelled with the pressed control (创建组织, 加入组织), so an unavailable toast names it.
- * - A join link is a credential: it lives only in this dialog's state, is trimmed and handed to `org.join` as is,
- *   is kept as the draft after a failure so the user can correct it, and is never written to a URL, storage or a
- *   log. An `inFlight` ref blocks a second submit before React re-renders the busy button.
- * - The daemon reports join steps only after `org.join` returns; while the request is in flight every step is
- *   pending. A known failure marks the last reported step failed with the `JOIN_FAILURES` reason and next step;
- *   an unknown result hides the steps. Address requests and pending verified invites can recheck the same request.
- *   A create that did not publish is a failure.
+ * - The invitation draft and one-shot reference live only in this dialog.
  * - After a success the dialog toasts, writes the new id, closes and opens the organisation's page. If the
  *   dialog was closed meanwhile, only the toast is shown: nothing navigates under the user.
  * - Address requests accept surrounding whitespace and matching quotes at the operator boundary, then submit the
@@ -22,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOrgDomain } from '../domain/context';
 import { JOIN_FAILURES, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
-import type { JoinStep, OrgResult, OrgSummary } from '../domain/types';
+import type { InvitePreview, JoinStep, OrgResult, OrgSummary } from '../domain/types';
 import { useCountdown } from '../request/use-countdown';
 import {
   normalizeOrgAddressInput,
@@ -177,6 +171,9 @@ export interface OrgDialogController {
   readonly joined: OrgSummary | null;
   readonly onMode: (mode: OrgDialogMode) => void;
   readonly onDraft: (text: string) => void;
+  readonly preview: InvitePreview | null;
+  readonly checking: boolean;
+  readonly onConfirm: () => void;
   readonly onSubmit: () => void;
   readonly onRecheck: () => void;
   readonly onClose: () => void;
@@ -193,14 +190,15 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   const [progress, setProgress] = useState<JoinProgress | null>(null);
   const [outcome, setOutcome] = useState<OrgDialogOutcome | null>(null);
   const [continuation, setContinuation] = useState<RequestContinuation | null>(null);
-  const [inviteLimit, setInviteLimit] = useState<number | null>(null);
-  const [inviteUntil, setInviteUntil] = useState<number | null>(null);
+  const [preview, setPreview] = useState<InvitePreview | null>(null);
+  const [checking, setChecking] = useState(false);
+  const round = useRef(0);
   const pending = mode === 'request' && continuation?.kind === 'pending' ? continuation : null;
   const unknownRequest = mode === 'request' && continuation?.kind === 'unknown' ? continuation : null;
   const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
   const [joined, setJoined] = useState<OrgSummary | null>(null);
-  const pendingRemaining = useCountdown(mode === 'join' ? inviteUntil : pending?.until ?? null);
-  const cooldown = useCountdown(mode === 'join' ? inviteLimit : rateLimitUntil);
+  const pendingRemaining = useCountdown(pending?.until ?? null);
+  const cooldown = useCountdown(rateLimitUntil);
   const inFlight = useRef(false);
   const createIntent = useRef<{ readonly name: string; readonly spaceId: string } | null>(null);
   const alive = useRef(true);
@@ -210,6 +208,48 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
       alive.current = false;
     };
   }, []);
+
+  const discard = useCallback(() => {
+    round.current += 1;
+    setChecking(false);
+    setPreview(null);
+  }, []);
+  useEffect(() => {
+    discard();
+    setDraft('');
+    setOutcome(null);
+    setProgress(null);
+  }, [domain.gateway, discard]);
+  useEffect(() => {
+    if (!preview) return;
+    const timer = window.setTimeout(() => {
+      discard();
+      setOutcome({ tone: 'error', text: '核对已过期，请重新核对。' });
+    }, Math.max(0, Math.min(2 ** 31 - 1, preview.expiresAtMs - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [preview, discard]);
+
+  const check = async (link: string) => {
+    const id = ++round.current;
+    setChecking(true);
+    setOutcome(null);
+    setProgress(null);
+    const unavailable = '暂时无法核对组织，请取消或稍后重新核对。';
+    try {
+      const result = await domain.labelled('核对组织').previewJoin?.(link);
+      if (round.current !== id || !alive.current) return;
+      if (result?.kind === 'ok' && result.value.expiresAtMs > Date.now()) {
+        setPreview(result.value);
+      } else {
+        setOutcome({ tone: 'error', text: result?.kind === 'failed' && result.code === 'INVITE_INVALID'
+          ? '邀请已失效，请重新核对。' : unavailable });
+      }
+    } catch {
+      if (round.current === id && alive.current) setOutcome({ tone: 'error', text: unavailable });
+    } finally {
+      if (round.current === id && alive.current) setChecking(false);
+    }
+  };
 
   const finish = useCallback((org: OrgSummary, verb: string) => {
     if (!alive.current) return;
@@ -250,24 +290,15 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     inFlight.current = true;
     setBusy(true);
     setOutcome(null);
-    setInviteUntil(null);
+    const id = round.current;
     setProgress(joining ? { kind: 'pending' } : null);
     let lastStep: JoinStep = 'connect';
     try {
       const result = await write((step) => {
         lastStep = step;
-        if (alive.current) setProgress({ kind: 'running', step });
+        if (alive.current && round.current === id) setProgress({ kind: 'running', step });
       });
-      if (joining && result.kind === 'failed' && !result.unknown && result.code === 'REQUEST_PENDING') {
-        if (alive.current) {
-          setProgress(null);
-          setInviteUntil(Date.now() + (result.retryAfterMs ?? 5000));
-        }
-        return;
-      }
-      if (joining && alive.current && result.kind === 'failed' && result.code === 'RATE_LIMITED' && result.retryAfterMs) {
-        setInviteLimit(Date.now() + result.retryAfterMs);
-      }
+      if (joining && round.current !== id) return;
       settle(result, verb, joining ? lastStep : null);
     } catch {
       if (alive.current) {
@@ -340,7 +371,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   };
 
   const onSubmit = () => {
-    if (inFlight.current || (mode === 'join' && Math.max(inviteUntil ?? 0, inviteLimit ?? 0) > Date.now())) return;
+    if (inFlight.current || checking || preview) return;
     if (mode === 'request') {
       if (!unknownRequest) void submitRequest(draft);
       return;
@@ -356,7 +387,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
       createIntent.current = intent;
       void run('已创建组织', () => domain.labelled('创建组织').createOrg(value, undefined, intent.spaceId), false);
     } else {
-      void run('已加入组织', (onStep) => domain.labelled('加入组织').joinByLink(value, onStep), true);
+      void check(value);
     }
   };
 
@@ -368,14 +399,13 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     busy,
     progress,
     outcome: unknownRequest ? { tone: 'unknown', text: unknownRequest.text } : outcome,
-    pending: pending ? { remaining: pendingRemaining, requestId: pending.requestId }
-      : mode === 'join' && inviteUntil !== null ? { remaining: pendingRemaining } : null,
+    pending: pending ? { remaining: pendingRemaining, requestId: pending.requestId } : null,
     requestUnknown: unknownRequest !== null,
-    cooldown: mode === 'create' ? 0 : cooldown,
+    cooldown: mode === 'request' ? cooldown : 0,
     joined,
     onMode: (next) => {
       if (busy || joined || next === mode) return;
-      setInviteUntil(null);
+      discard();
       setChosen(next);
       createIntent.current = null;
       setDraft(next === 'request' ? continuation?.address ?? '' : '');
@@ -385,19 +415,35 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     },
     onDraft: (text) => {
       if (mode === 'create' && createIntent.current?.name !== text.trim()) createIntent.current = null;
-      if (mode === 'join' && text.trim() !== draft.trim()) setInviteUntil(null);
+      if (mode === 'join') {
+        discard();
+        setOutcome(null);
+      }
       setDraft(text);
       setFieldError(null);
       if (mode === 'request' && continuation && normalizeOrgAddressInput(text) !== continuation.address) {
         setContinuation(null);
       }
     },
+    preview,
+    checking,
+    onConfirm: () => {
+      if (!preview || inFlight.current || mode !== 'join') return;
+      discard();
+      const confirm = domain.labelled('确认加入').confirmJoin;
+      if (!confirm || preview.expiresAtMs <= Date.now()) {
+        setOutcome({ tone: 'error', text: '核对已失效，请重新核对。' });
+        return;
+      }
+      setDraft('');
+      void run('已加入组织', (onStep) => confirm(preview, onStep), true);
+    },
     onSubmit,
     onRecheck: () => {
       if (mode === 'request' && continuation) void submitRequest(continuation.address);
-      if (mode === 'join' && inviteUntil !== null) onSubmit();
     },
     onClose: () => {
+      discard();
       if (joined) finish(joined, '已加入组织');
       else shell.closePopover();
     },

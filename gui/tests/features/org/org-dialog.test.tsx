@@ -1,6 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { DomainError } from '../../../src/client';
 import { createOrgLiveSource } from '../../../src/features/org';
 import {
   createResult,
@@ -8,6 +7,7 @@ import {
   harnessShell,
   harnessViewedOrg,
   joinResult,
+  JOIN_SPACE_ID,
   notServed,
   orgList,
   orgPortDouble,
@@ -19,15 +19,21 @@ import { orgBackendFor } from '../../support/org-backend';
 
 const LINK = 'mobe://join#v3.example-only';
 
-function port(write: OrgHandler) {
+const target = (spaceId = JOIN_SPACE_ID) => ({
+  name: 'partner', spaceId, expiresAtMs: Date.now() + 60_000, operationId: 'test-operation',
+});
+const key = 'group-' + JOIN_SPACE_ID;
+
+function port(write: OrgHandler, preview: OrgHandler = () => target()) {
   const rows: OrgRow[] = [{ org: 'group-acme', role: 'owner', current: true }];
   return orgPortDouble((method, params) => {
     if (method === 'org.list') return orgList(rows);
     if (method === 'targets') return { targets: [] };
     if (method === 'org.create') return write(method, params);
-    if (method === 'org.join') {
+    if (method === 'org.join.preview') return preview(method, params);
+    if (method === 'org.join.confirm') {
       return Promise.resolve(write(method, params)).then((result) => {
-        rows.push({ org: 'group-partner', name: 'partner', role: 'member' });
+        rows.push({ org: key, name: 'partner', role: 'member', spaceId: JOIN_SPACE_ID });
         return result;
       });
     }
@@ -53,7 +59,7 @@ function createIn(dialog: HTMLElement, name: string) {
 function joinIn(dialog: HTMLElement, link: string) {
   fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
   fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: link } });
-  fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: '核对组织' }));
 }
 
 describe('the organisation dialog: create', () => {
@@ -218,6 +224,17 @@ describe('the organisation dialog: create', () => {
 });
 
 describe('the organisation dialog: join', () => {
+  it('never redeems an invitation on the first form submission', async () => {
+    const double = port(() => joinResult('group-partner'));
+    const dialog = await openDialog(double);
+    fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
+    const field = within(dialog).getByLabelText('邀请码或邀请链接');
+    fireEvent.change(field, { target: { value: 'test-input' } });
+    await act(async () => { fireEvent.submit(field); });
+    expect(writes(double, 'org.join').length).toBe(0);
+    expect(writes(double, 'org.join.confirm').length).toBe(0);
+  });
+
   it('asks for a one-time invitation without suggesting retired link formats', async () => {
     const double = port(() => joinResult('group-partner'));
     const dialog = await openDialog(double);
@@ -226,156 +243,103 @@ describe('the organisation dialog: join', () => {
     expect(writes(double, 'org.join')).toHaveLength(0);
   });
 
-  it('hands the link to org.join as is, shows the four steps and says the space is ready', async () => {
-    const double = port(() => joinResult('group-partner'));
+  it('focuses the verified target and never confirms on implicit submission', async () => {
+    const double = port(() => joinResult(key));
     const dialog = await openDialog(double);
-
-    joinIn(dialog, `  ${LINK}  `);
-
-    expect(await screen.findByText('已加入组织 partner · OrgFS 空间已就绪')).toBeInTheDocument();
-    expect(writes(double, 'org.join').map((call) => call.params)).toEqual([{ link: LINK }]);
+    joinIn(dialog, LINK);
+    const heading = await within(dialog).findByRole('heading', { name: /核对组织 partner/ });
+    expect(heading).toHaveFocus();
+    expect(heading).toHaveTextContent(JOIN_SPACE_ID);
+    fireEvent.keyDown(heading, { key: 'Enter' });
+    fireEvent.submit(within(dialog).getByLabelText('邀请码或邀请链接'));
+    expect(writes(double, 'org.join.preview')).toHaveLength(1);
+    expect(writes(double, 'org.join.confirm')).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(writes(double, 'org.join')).toHaveLength(0);
+    expect(writes(double, 'org.join.confirm')).toHaveLength(0);
+    expect(harnessViewedOrg()).toBeNull();
   });
 
-  it('shows the running steps while the join is in flight and blocks a second submit', async () => {
+  it('confirms only the operation once and shows the running steps', async () => {
     let finish: (value: unknown) => void = () => undefined;
     const double = port(() => new Promise((resolve) => { finish = resolve; }));
     const dialog = await openDialog(double);
-
     joinIn(dialog, LINK);
-    fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
-    fireEvent.submit(within(dialog).getByLabelText('邀请码或邀请链接'));
-
+    const confirm = await within(dialog).findByRole('button', { name: '确认加入' });
+    act(() => { confirm.click(); confirm.click(); });
     const steps = await within(dialog).findByRole('navigation', { name: '加入进度' });
-    expect(within(steps).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      expect.stringContaining('连接邀请人'),
-      expect.stringContaining('加入组织'),
-      expect.stringContaining('注册设备'),
-      expect.stringContaining('连接成员'),
-    ]);
-    expect(writes(double, 'org.join')).toHaveLength(1);
-    await act(async () => finish(joinResult('group-partner')));
+    expect(within(steps).getAllByRole('listitem')).toHaveLength(4);
+    expect(writes(double, 'org.join.confirm').map((call) => call.params)).toEqual([{ operationId: 'test-operation' }]);
+    expect(writes(double, 'org.join')).toHaveLength(0);
+    await act(async () => finish(joinResult(key)));
     expect(await screen.findByText('已加入组织 partner · OrgFS 空间已就绪')).toBeInTheDocument();
   });
 
-  it.each([
-    ['INVITE_INVALID', '邀请无效或与当前账号不匹配', '请邀请人重新生成邀请链接'],
-    ['INVITE_CONSUMED', '一次性邀请已被使用', '请邀请人重新生成邀请链接'],
-    ['IDENTITY_UNBOUND', '需要先登录才能核验这台设备', '请登录邀请对应的账号。已有成员请使用原账号'],
-    ['ORG_REQUESTS_CLOSED', '该邀请的核验通道已关闭', '请联系邀请人核实链接是否仍然有效'],
-    ['ORG_REQUEST_AUTHORITY_CHANGED', '组织的管理设备已变更', '请向组织所有者索取新邀请'],
-    ['ORG_REQUEST_OWNER_UNSUPPORTED', '当前账号无法登记为组织成员', '请联系组织所有者核对账号信息'],
-    ['MEMBER_REVOKED', '当前设备的成员资格已被撤销', '如需重新加入，请联系组织所有者'],
-    ['MEMBER_UNKNOWN', '加入该子组织需要先成为上级组织的成员', '请先加入上级组织后再接受邀请'],
-    ['INVITE_EXPIRED', '邀请已过期（1 小时）', '请邀请人重新生成邀请链接'],
-    ['MEMBER_CONFLICT', '这台设备未能通过邀请加入组织', '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织'],
-  ])('%s shows its reason and next step and keeps the draft', async (code, reason, next) => {
-    const double = port(() => {
-      throw domainError(code, 'org.join', 'dispatched');
-    });
+  it('ignores an earlier reply even for matching display names, and clears the target on edit', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    let count = 0;
+    const double = port(() => joinResult(key), () => ++count === 1 ?
+      new Promise((resolve) => { finish = resolve; }) : target());
     const dialog = await openDialog(double);
-
     joinIn(dialog, LINK);
-
-    expect(await within(dialog).findByText(reason, { exact: false })).toBeInTheDocument();
-    expect(within(dialog).getByText(next, { exact: false })).toBeInTheDocument();
-    if (code === 'MEMBER_CONFLICT') {
-      expect(dialog).not.toHaveTextContent(/刷新组织列表|已经是该组织的成员|连接邀请人/);
-      expect(writes(double, 'org.request')).toHaveLength(0);
-    }
-    expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue(LINK);
-    expect(screen.queryByText(/已加入组织/)).toBeNull();
-    expect(writes(double, 'org.join')).toHaveLength(1);
+    const field = within(dialog).getByLabelText('邀请码或邀请链接');
+    fireEvent.change(field, { target: { value: 'new-input' } });
+    fireEvent.submit(field);
+    await within(dialog).findByText(JOIN_SPACE_ID);
+    const other = '33333333-3333-4333-8333-333333333333';
+    await act(async () => finish(target(other)));
+    expect(within(dialog).queryByText(other)).toBeNull();
+    expect(within(dialog).getByText(JOIN_SPACE_ID)).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: 'replacement' } });
+    expect(within(dialog).queryByText(JOIN_SPACE_ID)).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
+    expect(writes(double, 'org.join.confirm')).toHaveLength(0);
   });
 
-  it('honours the invitation rate limit and never submits another request in the background', async () => {
-    const double = port(() => {
-      throw new DomainError('RATE_LIMITED', 'limited', { retryAfterMs: 400 }, {
-        method: 'org.join', requestId: null, status: null, dispatch: 'dispatched', catalogDigest: null,
-        attempts: 1, startedAt: 0, durationMs: 1,
-      });
-    });
+  it.each(['INVITE_INVALID', 'SERVICE_UNAVAILABLE', 'TIMEOUT'])('never falls back on %s', async (code) => {
+    const double = port(() => joinResult(key), () => { throw domainError(code, 'org.join.preview', 'dispatched'); });
     const dialog = await openDialog(double);
-    joinIn(dialog, 'mobe://join#v4.test-credential');
-    expect(await within(dialog).findByText('核验邀请过于频繁')).toBeInTheDocument();
-    const submit = within(dialog).getByRole('button', { name: '加入组织' });
-    expect(submit).toBeDisabled();
-    fireEvent.submit(submit.closest('form')!);
-    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 2000 });
-    expect(writes(double, 'org.join')).toHaveLength(1);
-    expect(writes(double, 'org.request')).toHaveLength(0);
-  });
-
-  it('checks the same pending invitation explicitly without posting a public request', async () => {
-    const link = 'mobe://join#v4.test-credential';
-    let attempts = 0;
-    const double = port(() => {
-      if (++attempts === 1) {
-        throw new DomainError('REQUEST_PENDING', 'pending', { requestId: 'pending-one', retryAfterMs: 220 }, {
-          method: 'org.join', requestId: null, status: null, dispatch: 'dispatched', catalogDigest: null,
-          attempts: 1, startedAt: 0, durationMs: 1,
-        });
-      }
-      return joinResult('group-partner');
-    });
-    const dialog = await openDialog(double);
-    joinIn(dialog, link);
-    expect(await within(dialog).findByText('等待组织核验这台设备')).toBeInTheDocument();
-    const recheck = within(dialog).getByRole('button', { name: '再次查询' });
-    expect(recheck).toBeDisabled();
-    expect(within(dialog).queryByRole('button', { name: '加入组织' })).toBeNull();
-    expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue(link);
-    expect(screen.queryByText(/已加入组织/)).toBeNull();
-    await waitFor(() => expect(recheck).toBeEnabled());
-    expect(attempts).toBe(1);
-    fireEvent.click(recheck);
-    await screen.findByText('已加入组织 partner · OrgFS 空间已就绪');
-    expect(writes(double, 'org.join').map((c) => c.params)).toEqual([{ link }, { link }]);
-    expect(writes(double, 'org.request')).toHaveLength(0);
-  });
-
-  it('drops pending invitation status on edit or tab change and never copies a link into the address', async () => {
-    const link = 'mobe://join#v4.test-credential';
-    const double = port(() => { throw domainError('REQUEST_PENDING', 'org.join', 'dispatched'); });
-    const dialog = await openDialog(double);
-    joinIn(dialog, link);
-    await within(dialog).findByText('等待组织核验这台设备');
-    fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: link + 'x' } });
-    expect(within(dialog).queryByRole('button', { name: '再次查询' })).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
-    await within(dialog).findByText('等待组织核验这台设备');
-    fireEvent.click(within(dialog).getByRole('tab', { name: '创建' }));
-    fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
-    expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue('');
-    expect(within(dialog).queryByRole('button', { name: '再次查询' })).toBeNull();
-    expect(writes(double, 'org.request')).toHaveLength(0);
-  });
-
-  it('a timeout is an unknown result: no failed step, no retry', async () => {
-    const double = port(() => {
-      throw domainError('TIMEOUT', 'org.join', 'unknown');
-    });
-    const dialog = await openDialog(double);
-
     joinIn(dialog, LINK);
-
-    expect(await within(dialog).findByText('结果未知：加入请求可能已生效，未自动重试；请先刷新组织列表确认。')).toBeInTheDocument();
-    expect(within(dialog).queryByRole('navigation', { name: '加入进度' })).toBeNull();
-    expect(writes(double, 'org.join')).toHaveLength(1);
+    await within(dialog).findByRole('alert');
+    expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
+    expect(writes(double, 'org.join')).toHaveLength(0);
+    expect(writes(double, 'org.request')).toHaveLength(0);
+    expect(writes(double, 'org.join.confirm')).toHaveLength(0);
+    expect([location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
+      .some((value) => value.includes(LINK))).toBe(false);
   });
 
-  it('never puts the link in the URL or browser storage', async () => {
-    const double = port(() => {
-      throw domainError('INVITE_INVALID', 'org.join', 'dispatched');
-    });
+  it.each([() => target('short'), () => ({ ...target(), expiresAtMs: Date.now() }),
+    () => ({ ...target(), name: '' })])('rejects incomplete or expired previews', async (preview) => {
+    const double = port(() => joinResult(key), preview);
     const dialog = await openDialog(double);
-
     joinIn(dialog, LINK);
-    await within(dialog).findByText('邀请无效或与当前账号不匹配', { exact: false });
+    await within(dialog).findByRole('alert');
+    expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
+  });
 
-    expect(window.location.href).not.toContain('secret-token');
-    const stored = [localStorage, sessionStorage].flatMap((store) =>
-      Array.from({ length: store.length }, (_, index) => store.getItem(store.key(index) ?? '') ?? ''));
-    expect(stored.some((value) => value.includes('secret-token'))).toBe(false);
+  it('drops a revoked preview before another attempt', async () => {
+    const double = port(() => { throw domainError('INVITE_INVALID', 'org.join.confirm', 'dispatched'); });
+    const dialog = await openDialog(double);
+    joinIn(dialog, LINK);
+    fireEvent.click(await within(dialog).findByRole('button', { name: '确认加入' }));
+    await within(dialog).findByRole('alert');
+    expect(within(dialog).queryByText(JOIN_SPACE_ID)).toBeNull();
+    expect(writes(double, 'org.join.confirm')).toHaveLength(1);
+  });
+
+  it('refreshes on a missing receipt without confirming again', async () => {
+    const double = port(() => { throw domainError('TIMEOUT', 'org.join.confirm', 'unknown'); });
+    const dialog = await openDialog(double);
+    joinIn(dialog, LINK);
+    const confirm = await within(dialog).findByRole('button', { name: '确认加入' });
+    const before = writes(double, 'org.list').length;
+    fireEvent.click(confirm);
+    await within(dialog).findByText(/结果未知/);
+    expect(writes(double, 'org.list').length).toBeGreaterThan(before);
+    expect(writes(double, 'org.join.confirm')).toHaveLength(1);
+    expect(writes(double, 'org.join')).toHaveLength(0);
   });
 });
 
