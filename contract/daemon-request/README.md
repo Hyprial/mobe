@@ -289,6 +289,17 @@ receipt by the destination inbox. Each participant opens history using
 the document ID from their own `conversations.list` and uses the listed
 `legacyConversationId` for a subsequent send.
 
+A registered, authenticated Agent may use `message.send` over IPC to open or
+continue a private conversation with a remote canonical UID. The caller
+must be the publishing Agent or its verified entry member. The daemon checks
+the Agent publication and both current seats in the same organization.
+An unverified author or route is refused. Use `message.reply` for an original
+pending request. Passing `replyTo` on a proactive Agent send to another user
+returns `MESSAGE_REPLY_UNAVAILABLE`. An explicit conversation ID grants no
+access. The [direct transport](../sidecar-tailcat/dm-messages.md) retains
+the Agent as author, queues the original once and makes no platform copy.
+An older or unavailable receiver may leave the send pending.
+
 Over IPC, `message.send` to this node's bound `user:u.<sub>` still records
 the canonical recipient in the durable inbox. `accepted` and `queued`
 describe local custody. A legacy user Agent cannot act as a fallback route.

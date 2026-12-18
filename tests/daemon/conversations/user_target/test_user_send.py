@@ -156,29 +156,40 @@ def test_without_a_local_user_agent_the_send_is_refused(golden_daemon, monkeypat
     assert booted.daemon.user_delivery.requests == []
 
 
-@pytest.mark.parametrize(("other", "transport", "error"), [
-    ("someone-else", True, ipc_errors.TARGET_UNRESOLVED),
-    ("u.ou_" + "c" * 32, True, None),
-    ("u.ou_" + "c" * 32, False, ipc_errors.USER_DELIVERY_UNAVAILABLE),
-])
-def test_remote_user_delivery_requires_a_supported_address(golden_daemon, monkeypatch, other, transport, error):
+@pytest.mark.parametrize("transport", [True, False])
+@pytest.mark.parametrize("other", ["someone-else", "u.ou_" + "c" * 32])
+def test_a_legacy_agent_cannot_push_instead_of_admitted_delivery(golden_daemon, monkeypatch, other, transport):
     booted = boot_with_user_agent(golden_daemon, monkeypatch)
     pin_owner(booted.app, monkeypatch)
     if not transport:
         monkeypatch.setattr(booted.app, "_user_delivery", None)
+    with pytest.raises(DaemonRequestError) as refused:
+        send(booted.app, ALPHA, "user:" + other, "other-owner")
+    assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not booted.daemon.user_delivery.requests
+    assert not booted.app._inbox.outbox_items()
+
+
+@pytest.mark.parametrize("transport", [True, False])
+def test_inbound_adapter_preserves_platform_transport(golden_daemon, monkeypatch, transport):
+    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    other = "u.ou_" + "c" * 32
     target = "user:" + other
-    if error:
+    params = {"from": "adapter:golden-lark", "to": [target], "summary": "event", "message": "other-owner"}
+    if not transport:
+        monkeypatch.setattr(booted.app, "_user_delivery", None)
         with pytest.raises(DaemonRequestError) as refused:
-            send(booted.app, ALPHA, target, "other-owner")
-        assert refused.value.code == error
+            booted.app.handle("message.send", params)
+        assert refused.value.code == ipc_errors.USER_DELIVERY_UNAVAILABLE
         assert refused.value.data["target"] == target
         assert not booted.daemon.user_delivery.requests
         return
-    answer = send(booted.app, ALPHA, target, "other-owner")
-    [delivery] = answer["deliveries"]
-    assert "pushed" not in delivery
+    answer = booted.app.handle("message.send", params)
+    delivery, = answer["deliveries"]
+    assert "pushed" not in delivery and delivery["receiverAdapter"]
     assert stored(booted.app, delivery["messageId"]) == {}
-    [request] = booted.daemon.user_delivery.requests
+    request, = booted.daemon.user_delivery.requests
     assert request.owner == other
 
 

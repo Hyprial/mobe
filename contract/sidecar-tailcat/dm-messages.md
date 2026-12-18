@@ -17,6 +17,33 @@ and recipient each keep their own private conversation document. The two
 ends derive the same default conversation from the UID pair. Their local
 record IDs can differ.
 
+## An Agent initiating a conversation
+
+An authenticated local Agent may address another account's canonical UID
+without an existing conversation or an earlier inbound message. The request
+uses the same verified organization, pinned outbox and authenticated receipt
+as a user direct message. Both daemons must find exactly one published Agent
+with that ID in the selected organization. Its canonical URI must match the
+owner and device of the sending seat. The sender also checks its live local
+registration. A retired name, ambiguous publication or missing evidence
+cannot select an external delivery target.
+
+This body begins with the ASCII bytes `mobe-agent-dm/v1` and a single LF,
+followed immediately by the canonical delivery frame. The size limit includes
+the prefix. The v8 seal still binds two different UIDs. Its sender UID is
+the holder of the sending device, while the frame's author is the verified
+Agent. The digest covers the complete prefixed body. Only durable requests
+with a summary, message, topic, optional posted block and a session or daemon
+origin are valid. The frame ID is UUIDv5 in the URL namespace over
+`mobe:dm:<author>:<operation>:<recipient>:<index>`. The recipient checks
+the target and index suffix and recomputes the ID. The sender's route pin
+and the receiver's route and body digests are local custody evidence.
+
+A plain frame continues to require literal UID address equality at both
+ends. An old peer cannot decode a prefixed body as a user message. A reply
+to an inbound question still follows the original question's return path.
+No generic status report authorizes retirement of the new outbox row.
+
 ## Transport
 
 The query key is `mobe/v1/dm/<encoded device ID>`, using the normal KeySpace
@@ -32,7 +59,7 @@ identity encoding. Query and response use the same four JSON string fields.
 Only the routing hints are visible. The application checks them against
 the current roster and passes both devices' pinned keys and the current
 versions to the sidecar. It does not accept the frame's fields as proof.
-The body is the UTF-8 encoding of the existing deterministic
+The unprefixed body is the UTF-8 encoding of the existing deterministic
 `mobe-delivery-frame/v1` message with the originating device filled in.
 The decoded body limit is 737280 bytes. A user direct message is a durable
 request or reply. The envelope's two canonical UID addresses, originating

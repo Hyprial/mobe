@@ -243,6 +243,13 @@ attempt while it waits for the binding. The recorder never interprets a legacy
 owner-addressed row as a UID row, or acknowledges a placeholder on the strength
 of an external push.
 
+For an Agent addressing someone else's UID, the [organization direct
+route](../sidecar-tailcat/dm-messages.md) checks the registered author, the
+current Agent publication and the devices of both seats. The local binding
+supplies the initiating device's UID. It never replaces the Agent's address
+in the conversation. A matching conversation or a selected push device
+cannot establish membership.
+
 When an agent replies to a question from the bound UID, `message.reply` delivers
 its reply to that same local inbox in the original conversation before it
 acknowledges the question. If the trusted binding is missing, or a historical

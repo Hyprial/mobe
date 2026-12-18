@@ -1,0 +1,191 @@
+"""A published Agent can initiate a sealed private conversation with an organization member."""
+
+from dataclasses import replace
+
+import pytest
+
+from mobe.core.domain.cells.kinds.org.network import member_agents
+from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.conversations.user_target.user_target_support import conversation_entries
+from tests.daemon.transport.inbox.test_direct_peer import people as people
+from tests.daemon.transport.inbox.test_user_direct import ALICE, BOB
+from tests.support.golden.app import SESSIONS, golden_daemon as golden_daemon
+
+pytestmark = pytest.mark.parametrize("people", [True], indirect=True)
+
+
+@pytest.fixture
+def directory(people, monkeypatch):
+    rows = []
+    for app in people:
+        route, = app._test_routes
+        route.local["owner"] = app.owner
+        app.agent_name = "alpha" if not rows else "beta"
+        agent = app.agents.require(app.agent_name)
+        rows.append({
+            "targetKind": "agent", "targetUri": agent.uri, "agentId": agent.agent_id, "actor": agent.uri,
+            "orgs": ["org"], "displayName": "same name", "deliverable": True,
+        })
+    for app in people:
+        app.publications = list(rows)
+    monkeypatch.setattr(member_agents, "chat_directory_for_app", lambda app: {"targets": app.publications})
+    return rows
+
+
+def send(app, *, recipient=BOB, key="first", message="agent question", **params):
+    actor = app.agents.require(app.agent_name).uri
+    return app.handle("message.send", {
+        "from": actor, "to": [recipient], "sessionRef": SESSIONS[app.agent_name], "idempotencyKey": key,
+        "summary": "question", "message": message, **params,
+    }, _trusted_message_origin="ipc")
+
+
+def retry(app):
+    pending, = app._inbox.outbox_items()
+    app._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+
+
+@pytest.mark.parametrize("direction", [0, 1])
+def test_agent_opens_and_continues_without_push(people, directory, direction):
+    first, second = people[direction], people[1 - direction]
+    source = first.agents.require(first.agent_name).uri
+    recipient = (BOB, ALICE)[direction]
+    sent = send(first, recipient=recipient)
+    assert sent["ok"] and sent["actingPrincipal"] == source and sent["deliveries"][0]["queued"]
+    assert not first._user_delivery.requests
+    initial, = first._inbox.outbox_items()
+    assert initial.message.direct_user and initial.message.recipient == recipient
+    assert initial.message.sender == source
+    retry(first)
+    assert not first._inbox.outbox_items()
+    assert send(first, recipient=recipient)["messageId"] == sent["messageId"]
+    follow = send(first, recipient=recipient, key="second", message="continuation", conversationId=sent["conversationId"])
+    retry(first)
+    expected = [(s["messageId"], source, recipient, t) for s, t in (
+        (sent, "agent question"), (follow, "continuation"),
+    )]
+    for app, reader in ((first, source), (second, recipient)):
+        for _ in range(2):
+            entries = conversation_entries(app, reader, sent["conversationId"], origin=None)
+            assert sorted((row["messageId"], row["from"], row["to"], row["message"]) for row in entries) == sorted(expected)
+            app._conversation_recorder.run_once()
+    assert not first._user_delivery.requests and not second._user_delivery.requests
+
+
+@pytest.mark.parametrize("case", ["no-organization", "unpublished", "other-space", "replaced", "duplicate", "wrong-owner", "reply"])
+def test_agent_cannot_bypass_admission_or_fall_back_to_a_platform(people, directory, case):
+    first, second = people
+    row = directory[0]
+    if case == "no-organization":
+        first._test_routes = ()
+    elif case == "unpublished":
+        first.publications.remove(row)
+    elif case == "other-space":
+        row["orgs"] = ["elsewhere"]
+    elif case == "replaced":
+        row["agentId"] = "a." + "b" * 26
+    elif case == "duplicate":
+        first.publications.append(dict(row))
+    elif case == "wrong-owner":
+        first._test_routes[0].local["owner"] = "unrelated"
+    with pytest.raises(DaemonRequestError) as failure:
+        send(first, **({"replyTo": "not-an-original"} if case == "reply" else {}))
+    assert failure.value.code in (ipc_errors.TARGET_UNRESOLVED, ipc_errors.MESSAGE_REPLY_UNAVAILABLE)
+    assert not first._user_delivery.requests and not first._inbox.outbox_items()
+    assert not second._inbox.pending_messages(BOB)
+
+
+def test_sender_and_receiver_recheck_the_original_route_and_author(people, directory):
+    first, second = people
+    send(first)
+    pending, = first._inbox.outbox_items()
+    msg = pending.message
+    for app in (first, second):
+        app.publications.remove(directory[0])
+        assert not first._direct_messages.deliver(msg)
+        app.publications.append(directory[0])
+    assert not first._direct_messages.deliver(replace(msg, reply_device=first._test_routes[0].pin))
+    assert not first._direct_messages.deliver(replace(msg, sender=directory[1]["actor"]))
+    assert not first._direct_messages.deliver(replace(msg, intent="reply"))
+    assert not second._inbox.pending_messages(BOB)
+    assert first._direct_messages.deliver(msg)
+    assert first._direct_messages.deliver(msg)
+    assert not first._direct_messages.deliver(replace(msg, payload=b'{"message":"replacement"}'))
+    assert len(second._inbox.pending_messages(BOB)) == 1
+    for app in people:
+        route, = app._test_routes
+        app._test_routes = (replace(route, view={**route.view, "revision": "b" * 64}),)
+    retry(first)
+    assert first._inbox.outbox_items() and not first._user_delivery.requests
+
+
+def test_agent_status_only_uses_authenticated_receipts(people, directory, monkeypatch):
+    from mobe.core.app.application.messaging.delivery import status_queries
+    from mobe.core.domain.messaging.inbox.links.pull import _mesh_records
+
+    first, second = people
+    operation = "one-remote-operation-128"
+    result = send(first, key=operation)
+    mid = result["messageId"]
+    actor = directory[0]["actor"]
+    identity = {"from": actor, "sessionRef": SESSIONS["alpha"]}
+    lookup = first.handle("message.send.key_lookup", {**identity, "operationKey": operation})
+    assert lookup["status"] == "accepted" and lookup["messageId"] == mid
+    monkeypatch.setattr(status_queries, "query_delivery_status", lambda *a, **kw: pytest.fail("unsigned status"))
+    def state():
+        return first.handle("message.status", {**identity, "messageId": mid})["state"]
+    assert state() == "pending"
+    first._inbox.retire_outbox_receipt(actor, mid)
+    assert state() == "pending"
+    retry(first)
+    assert state() == "fetched"
+    for app in people:
+        record, = app._inbox.delivery_status_records(actor, message_id=mid)
+        assert not _mesh_records([record], actor, mid)
+    with pytest.raises(DaemonRequestError) as failure:
+        send(first, key=operation, message="rewritten")
+    assert failure.value.code == ipc_errors.INVALID_ARGUMENT
+    assert len(second._inbox.pending_messages(BOB)) == 1
+
+
+@pytest.mark.parametrize("case", ["prefix", "unmarked", "author", "messageId", "intent", "replyTo", "metadata",
+                                  "expired", "origin", "payload", "oversize", "conversation"])
+def test_opened_agent_requests_must_match_their_sealed_binding(people, directory, case):
+    import base64
+    import hashlib
+    import json
+
+    from mobe.core.app.application.messaging.direct_users import peer
+    from mobe.core.domain.messaging.interface import encode_delivery_frame
+
+    first, second = people
+    send(first)
+    item, = first._inbox.outbox_items()
+    message = replace(item.message, origin_node=first.node_id)
+    route, = first._test_routes
+    raw = peer.body_bytes(message)
+    binding = peer._binding(first, message, route, hashlib.sha256(raw).hexdigest(), incoming=False)
+    if case in ("replyTo", "metadata"):
+        body = json.loads(message.payload)
+        if case == "replyTo":
+            body["replyTo"] = "forged"
+        else:
+            body["origin"]["onBehalfOf"] = ALICE
+        message = replace(message, payload=json.dumps(body).encode())
+    if case in ("expired", "origin", "author", "intent", "messageId", "conversation", "oversize"):
+        message = replace(message, **{
+            "expired": {"created_at_ms": 1}, "origin": {"origin_node": second.node_id},
+            "author": {"sender": ALICE}, "intent": {"intent": "reply"}, "messageId": {"message_id": "replacement"},
+            "conversation": {"conversation_id": "g." + "b" * 26}, "oversize": {"conversation_id": "c" * 1025},
+        }[case])
+        binding.update(messageId=message.message_id, conversationId=message.conversation_id)
+    body = ({"prefix": b"mobe-agent-dm/v0\n", "unmarked": b""}.get(case, b"mobe-agent-dm/v1\n")
+            + encode_delivery_frame(message))
+    if case != "payload":
+        binding["digest"] = hashlib.sha256(body).hexdigest()
+    else:
+        body += b" "
+    sealed = first._direct_messages._seal(route, "body", binding, body)
+    assert not list(second._direct_messages._answer("", sealed))
+    assert not second._inbox.pending_messages(BOB)
+    assert base64.urlsafe_b64encode(message.payload) not in sealed
