@@ -20,6 +20,7 @@ export * from './contract.ts';
 export * from './pattern.ts';
 export * from './respond.ts';
 export * from './schema.ts';
+export * from './stream.ts';
 
 export const defaultPresets = presetData as unknown as PresetDocument;
 

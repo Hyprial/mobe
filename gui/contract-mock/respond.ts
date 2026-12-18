@@ -36,6 +36,15 @@
  *   in `entry.echo` (`paramKey -> resultKey`) from `params` into a shallow copy
  *   of `example.result` when both `params` has `paramKey` and `example.result`
  *   has `resultKey`. Error examples and forced failure cases stay unchanged.
+ * - Decision update (#1286, 2026-12-18): stream methods (`entry.stream === true`)
+ *   surface `stream: true` in `describe()` for `/mock/contract`, and open via
+ *   `openStream(method, params)`. Pre-stream refusals return normal JSON error
+ *   envelopes. Valid streams always open with the published `reset(open)`
+ *   example, never auto-emit `catalog` in unpinned scenarios, verify every
+ *   replayed/pinned frame's declared selector fields against the request scope
+ *   (refusing mismatched document hints before 200 SSE), and support explicit
+ *   replay sequences (`Selection.streamReplay`) referencing published
+ *   success-kind examples by name with contiguous connection `seq` numbering.
  */
 
 import {
@@ -49,12 +58,15 @@ import {
 } from './contract.ts';
 import type { ContractTable, ExampleCase, MethodEntry, Scenario } from './contract.ts';
 import { assertSupportedSchema, deepEqual, firstFailingPath } from './schema.ts';
+import { closesAfterFrame, encodeSseFrame, isOpeningFrame, openingExample } from './stream.ts';
+import type { MockStreamFrame } from './stream.ts';
 
 export interface Selection {
   preset?: string;
   scenario?: Scenario;
   methodScenarios?: Record<string, Scenario>;
   cases?: Record<string, string>;
+  streamReplay?: Record<string, readonly string[]>;
 }
 
 export interface PresetDefinition {
@@ -97,9 +109,26 @@ export interface MockResponse {
   payload: Record<string, unknown>;
 }
 
+export interface MockStreamPlan {
+  kind: 'stream';
+  status: 200;
+  method: string;
+  requestId: string;
+  frames: readonly MockStreamFrame[];
+  closeAfterFrames: boolean;
+}
+
+export interface MockStreamRefusal {
+  kind: 'error';
+  response: MockResponse;
+}
+
+export type MockStreamResult = MockStreamPlan | MockStreamRefusal;
+
 export interface ContractMock {
   readonly table: ContractTable;
   handle(method: string, params: unknown): MockResponse;
+  openStream(method: string, params: unknown): MockStreamResult;
   describe(): Record<string, unknown>;
   examples(method: string): readonly ExampleCase[];
   selectedCase(method: string, params?: Record<string, unknown>): ExampleCase | null;
@@ -206,6 +235,29 @@ function checkSelection(table: ContractTable, value: PresetDefinition | Selectio
       throw new ContractError(`${where}: ${method} has no example case named "${name}"`);
     }
   }
+  if ('streamReplay' in value && value.streamReplay !== undefined) {
+    for (const [method, names] of Object.entries(value.streamReplay)) {
+      const entry = resolveMethod(table, method, where);
+      if (!entry.stream) {
+        throw new ContractError(`${where}: ${method} is not a stream method`);
+      }
+      if (value.cases !== undefined && Object.hasOwn(value.cases, method)) {
+        throw new ContractError(`${where}: ${method} cannot set both cases and streamReplay`);
+      }
+      if (!Array.isArray(names) || names.length === 0) {
+        throw new ContractError(`${where}: ${method} streamReplay must be a non-empty list of example names`);
+      }
+      for (const name of names) {
+        const example = entry.examples.find((item) => item.name === name);
+        if (example === undefined) {
+          throw new ContractError(`${where}: ${method} has no example case named "${name}"`);
+        }
+        if (!SUCCESS_KINDS.includes(example.kind) || !isObject(example.result)) {
+          throw new ContractError(`${where}: ${method}/${name} is not a streamable success example`);
+        }
+      }
+    }
+  }
 }
 
 function validatePresets(document: PresetDocument, table: ContractTable): void {
@@ -268,6 +320,7 @@ export function createContractMock(table: ContractTable, selection: Selection, o
     return state.methodScenarios?.[method] ?? state.scenario;
   };
   const caseNameFor = (method: string): string | undefined => effective().cases?.[method];
+  const replayNamesFor = (method: string): readonly string[] | undefined => selection.streamReplay?.[method];
   const selectedCase = (method: string, params?: Record<string, unknown>): ExampleCase | null =>
     selectCase(table.methods[method], scenarioFor(method), caseNameFor(method), params);
   const statusFor = (code: string): number => table.envelope.statusByCode[code] ?? table.envelope.statusDefault;
@@ -320,34 +373,54 @@ export function createContractMock(table: ContractTable, selection: Selection, o
     return errorResponse(error.code, error.message, { status, dispatch, method, data: error.data });
   };
 
-  const handle = (method: string, params: unknown): MockResponse => {
+  const advanceTransition = (method: string): void => {
+    if (current !== undefined) {
+      const row = presets.transitions.find((item) => item.preset === current && item.method === method);
+      if (row !== undefined) current = row.next;
+    }
+  };
+
+  const validateRequest = (
+    method: string,
+    params: unknown,
+  ): { ok: true; entry: MethodEntry; params: Obj } | { ok: false; response: MockResponse } => {
     const entry = table.methods[method];
     if (entry === undefined) {
-      return errorResponse('METHOD_NOT_FOUND', 'unknown daemon method', { status: 404, method });
+      return { ok: false, response: errorResponse('METHOD_NOT_FOUND', 'unknown daemon method', { status: 404, method }) };
     }
     const forced = caseNameFor(method);
     const forcedCase = forced === undefined ? undefined : entry.examples.find((item) => item.name === forced);
     const forcedInvalid = forcedCase !== undefined && forcedCase.kind === 'invalid-params';
     if (!isObject(params)) {
-      if (forcedInvalid) return declaredError(method, forcedCase, 'not-dispatched');
-      return errorResponse('INVALID_ARGUMENT', 'params must be a JSON object', { status: 400, method });
+      if (forcedInvalid) return { ok: false, response: declaredError(method, forcedCase, 'not-dispatched') };
+      return { ok: false, response: errorResponse('INVALID_ARGUMENT', 'params must be a JSON object', { status: 400, method }) };
     }
     for (const guard of presets.inputGuards) {
       if (guard.method !== method) continue;
       if (!guard.requireOneOf.some((rule) => pathMatches(params, rule.path, rule.equals))) {
-        return errorResponse(guard.refusal.code, guard.refusal.message, { method });
+        return { ok: false, response: errorResponse(guard.refusal.code, guard.refusal.message, { method }) };
       }
     }
-    if (forcedInvalid) return declaredError(method, forcedCase, 'not-dispatched');
+    if (forcedInvalid) return { ok: false, response: declaredError(method, forcedCase, 'not-dispatched') };
     const failing = firstFailingPath(entry.paramsSchema, params);
     if (failing !== null) {
-      return errorResponse(
-        'INVALID_ARGUMENT',
-        `${method} params do not match the declared schema at ${failing.join('/') || '<root>'}`,
-        { status: 400, method },
-      );
+      return {
+        ok: false,
+        response: errorResponse(
+          'INVALID_ARGUMENT',
+          `${method} params do not match the declared schema at ${failing.join('/') || '<root>'}`,
+          { status: 400, method },
+        ),
+      };
     }
-    const example = selectedCase(method, params);
+    return { ok: true, entry, params };
+  };
+
+  const handle = (method: string, params: unknown): MockResponse => {
+    const checked = validateRequest(method, params);
+    if (!checked.ok) return checked.response;
+    const { entry, params: validParams } = checked;
+    const example = selectedCase(method, validParams);
     if (example === null) return missingCase(method);
     if (example.kind === 'domain-error' || example.kind === 'semantic-param-error') {
       return declaredError(method, example, 'dispatched');
@@ -364,14 +437,108 @@ export function createContractMock(table: ContractTable, selection: Selection, o
         method,
         requestId: nextId(),
         dispatch: 'dispatched',
-        result: echoResult(entry.echo, params, example.result),
+        result: echoResult(entry.echo, validParams, example.result),
       },
     };
-    if (current !== undefined) {
-      const row = presets.transitions.find((item) => item.preset === current && item.method === method);
-      if (row !== undefined) current = row.next;
-    }
+    advanceTransition(method);
     return response;
+  };
+
+  const openStream = (method: string, params: unknown): MockStreamResult => {
+    const checked = validateRequest(method, params);
+    if (!checked.ok) return { kind: 'error', response: checked.response };
+    const { entry, params: validParams } = checked;
+    if (!entry.stream) {
+      return {
+        kind: 'error',
+        response: errorResponse('HTTP_NOT_ACCEPTABLE', 'unary methods require Accept: application/json', { status: 406, method }),
+      };
+    }
+    const replayNames = replayNamesFor(method);
+    let plannedExamples: ExampleCase[];
+    if (replayNames !== undefined) {
+      const resolved: ExampleCase[] = [];
+      for (const name of replayNames) {
+        const example = entry.examples.find((item) => item.name === name);
+        if (example === undefined || !SUCCESS_KINDS.includes(example.kind) || !isObject(example.result)) {
+          return {
+            kind: 'error',
+            response: errorResponse('MOCK_INTERNAL_ERROR', `${method}/${name}: stream replay example is unavailable`, { status: 500, method }),
+          };
+        }
+        resolved.push(example);
+      }
+      if (!isOpeningFrame(resolved[0].result)) {
+        const opening = openingExample(entry);
+        if (opening === undefined) return { kind: 'error', response: hostFault(method, resolved[0]) };
+        plannedExamples = [opening, ...resolved];
+      } else {
+        plannedExamples = resolved;
+      }
+    } else {
+      const example = selectedCase(method, validParams);
+      if (example === null) return { kind: 'error', response: missingCase(method) };
+      if (example.kind === 'domain-error' || example.kind === 'semantic-param-error') {
+        return { kind: 'error', response: declaredError(method, example, 'dispatched') };
+      }
+      if (example.kind === 'invalid-params') {
+        return { kind: 'error', response: declaredError(method, example, 'not-dispatched') };
+      }
+      if (!SUCCESS_KINDS.includes(example.kind) || !isObject(example.result)) {
+        return { kind: 'error', response: hostFault(method, example) };
+      }
+      const opening = openingExample(entry);
+      const explicitPin = caseNameFor(method) !== undefined;
+      if (isOpeningFrame(example.result)) {
+        plannedExamples = [example];
+      } else if (!explicitPin && example.result.type === 'catalog' && opening !== undefined) {
+        plannedExamples = [opening];
+      } else if (opening !== undefined) {
+        plannedExamples = [opening, example];
+      } else {
+        plannedExamples = [example];
+      }
+    }
+    const frames: MockStreamFrame[] = [];
+    for (let index = 0; index < plannedExamples.length; index += 1) {
+      const example = plannedExamples[index];
+      if (!isObject(example.result)) return { kind: 'error', response: hostFault(method, example) };
+      const echoed = echoResult(entry.echo, validParams, example.result);
+      for (const selector of entry.selectors) {
+        if (Object.hasOwn(echoed, selector)) {
+          if (!Object.hasOwn(validParams, selector) || !deepEqual(validParams[selector], echoed[selector])) {
+            return {
+              kind: 'error',
+              response: errorResponse(
+                MOCK_EXAMPLE_MISSING,
+                `${method}/${example.name} carries ${selector} outside the requested subscription scope`,
+                { status: 409, method },
+              ),
+            };
+          }
+        }
+      }
+      const payload: Obj = typeof echoed.seq === 'number' ? { ...echoed, seq: index + 1 } : { ...echoed };
+      const encoded = encodeSseFrame(payload);
+      if (encoded === null) return { kind: 'error', response: hostFault(method, example) };
+      frames.push(encoded);
+    }
+    if (frames.length === 0) {
+      return {
+        kind: 'error',
+        response: errorResponse('MOCK_INTERNAL_ERROR', `${method}: stream produced no frames`, { status: 500, method }),
+      };
+    }
+    advanceTransition(method);
+    const last = frames[frames.length - 1];
+    return {
+      kind: 'stream',
+      status: 200,
+      method,
+      requestId: nextId(),
+      frames,
+      closeAfterFrames: closesAfterFrame(last.data),
+    };
   };
 
   const unsupportedMethods = (): string[] =>
@@ -382,7 +549,13 @@ export function createContractMock(table: ContractTable, selection: Selection, o
   const describe = (): Record<string, unknown> => {
     const methods: Record<string, unknown> = {};
     for (const [name, entry] of Object.entries(table.methods)) {
-      methods[name] = { path: entry.path, mutates: entry.mutates, scenarios: availableScenarios(entry), gaps: { ...entry.gaps } };
+      methods[name] = {
+        path: entry.path,
+        mutates: entry.mutates,
+        ...(entry.stream ? { stream: true } : {}),
+        scenarios: availableScenarios(entry),
+        gaps: { ...entry.gaps },
+      };
     }
     const state = effective();
     const sortedEntries = (value: Record<string, string> | undefined) =>
@@ -406,6 +579,7 @@ export function createContractMock(table: ContractTable, selection: Selection, o
   return {
     table,
     handle,
+    openStream,
     describe,
     examples: (method) => table.methods[method]?.examples ?? [],
     selectedCase,

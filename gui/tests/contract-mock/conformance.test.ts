@@ -27,6 +27,11 @@
  *   params, every case's params, one probe per selector, a type probe and a
  *   removal probe for the first keys of a valid base, an unknown key and an
  *   unknown method.
+ * - Decision update (#1286, 2026-12-18): stream methods (`entry.stream === true`)
+ *   are probed with `Accept: text/event-stream` in direct Node conformance,
+ *   verifying SSE framing, `X-Mobe-Catalog-Digest`, opening `reset(open)` and
+ *   published frame payloads for success cases and JSON error envelopes for
+ *   refusals.
  */
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -46,6 +51,8 @@ import {
 } from '../../contract-mock/index.ts';
 import type { ContractTable, ExampleCase, MethodEntry, Scenario, Selection } from '../../contract-mock/index.ts';
 import { startContractMockServer } from '../../contract-mock/serve.ts';
+import { SubscriptionDecoder } from '../../src/client/subscription.ts';
+import type { SubscriptionNotice } from '../../src/client/subscription.ts';
 import { HOST_TEST_TIMEOUT_MS, startPythonHost } from '../support/python-host';
 import { SESSION_VOLATILE, differences, observe } from './compare.ts';
 import type { Observed } from './compare.ts';
@@ -76,13 +83,61 @@ function cleaned(message: string): string {
   return [...message.replace(/[\r\n]/g, ' ')].slice(0, 512).join('');
 }
 
-async function post(base: string, method: string, params: unknown, token = TOKEN): Promise<{ status: number; body: any }> {
+interface DirectReply {
+  status: number;
+  body: any;
+  contentType: string | null;
+  contentLength: string | null;
+  digest: string | null;
+  frames?: SubscriptionNotice[];
+}
+
+async function post(
+  base: string,
+  method: string,
+  params: unknown,
+  token = TOKEN,
+  options: { targetFrames?: number; conversationId?: string } = {},
+): Promise<DirectReply> {
+  const isStream = table.methods[method]?.stream === true;
+  const controller = new AbortController();
   const response = await fetch(`${base}/daemon/request/${method}`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      ...(isStream ? { accept: 'text/event-stream', 'x-mobe-catalog-digest': table.digest } : {}),
+    },
     body: JSON.stringify(params),
+    signal: controller.signal,
   });
-  return { status: response.status, body: await response.json() };
+  const contentType = response.headers.get('content-type');
+  const contentLength = response.headers.get('content-length');
+  const digest = response.headers.get('x-mobe-catalog-digest');
+  if (isStream && response.status === 200 && contentType?.startsWith('text/event-stream')) {
+    const decoder = new SubscriptionDecoder(options.conversationId);
+    const reader = response.body!.getReader();
+    const frames: SubscriptionNotice[] = [];
+    const target = options.targetFrames ?? 1;
+    try {
+      while (frames.length < target) {
+        const chunk = await reader.read();
+        if (chunk.done) {
+          decoder.finish();
+          break;
+        }
+        for (const item of decoder.push(chunk.value)) {
+          if (item !== null) frames.push(item);
+        }
+      }
+      await reader.cancel();
+    } finally {
+      reader.releaseLock();
+      controller.abort();
+    }
+    return { status: response.status, body: null, contentType, contentLength, digest, frames };
+  }
+  return { status: response.status, body: await response.json(), contentType, contentLength, digest };
 }
 
 function holds(value: unknown, path: readonly string[], equals: unknown): boolean {
@@ -112,7 +167,14 @@ describe('contract to JavaScript: every declared case', () => {
         port: 0,
       });
       try {
-        const reply = await post(server.endpoint, method, example.params);
+        const isStream = table.methods[method].stream === true;
+        const resultObj = (example.result ?? {}) as Record<string, unknown>;
+        const targetFrames = isStream && resultObj.type === 'reset' && resultObj.reason === 'open' ? 1 : 2;
+        const scope =
+          typeof (example.params as Record<string, unknown> | null)?.conversationId === 'string'
+            ? ((example.params as Record<string, unknown>).conversationId as string)
+            : undefined;
+        const reply = await post(server.endpoint, method, example.params, TOKEN, { targetFrames, conversationId: scope });
         const label = `${method}/${example.name}`;
         const guard = refusedByGuard(method, example.params);
         if (guard !== null) {
@@ -136,6 +198,15 @@ describe('contract to JavaScript: every declared case', () => {
           expect(reply.body.method, label).toBe(method);
           expect(reply.body.data, label).toEqual(example.error.data);
           expect(schemaErrors(envelope.$defs.error, reply.body), label).toEqual([]);
+        } else if (isStream) {
+          expect(reply.status, label).toBe(200);
+          expect(reply.contentType, label).toBe('text/event-stream; charset=utf-8');
+          expect(reply.contentLength, label).toBeNull();
+          expect(reply.digest, label).toBe(table.digest);
+          expect(reply.frames, label).toHaveLength(targetFrames);
+          expect(reply.frames![0], label).toMatchObject({ type: 'reset', seq: 1, reason: 'open' });
+          const expectedFrame = { ...resultObj, seq: targetFrames };
+          expect(reply.frames![targetFrames - 1], label).toEqual(expectedFrame);
         } else {
           expect(reply.status, label).toBe(200);
           expect(reply.body.ok, label).toBe(true);
