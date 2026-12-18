@@ -7,10 +7,61 @@
   color: var(--ui-ink-1);
   font-size: var(--ui-text-sm);
 }
-.device-tools__row {
-  padding: var(--ui-space-3);
+.device-tools__group {
+  min-width: 0;
   background: var(--ui-surface-muted);
-  border-radius: var(--ui-radius-md);
+  border-radius: var(--ui-radius-lg);
+}
+.device-tools__row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: var(--ui-space-4);
+}
+.device-tools__detail,
+.device-tools__row:has(.device-tools__actions > :nth-child(2)) > .device-tools__actions {
+  grid-column: 1 / -1;
+}
+.device-tools__row strong {
+  font-weight: var(--ui-weight-medium);
+}
+.device-tools__row p {
+  font-size: var(--ui-text-xs);
+  padding-top: var(--ui-space-1);
+}
+.ai-choices {
+  min-width: 0;
+  display: grid;
+  gap: var(--ui-space-2);
+}
+.ai-choices label {
+  position: relative;
+  max-width: 100%;
+}
+.ai-choices input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.ai-choices span {
+  display: block;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid var(--ui-border);
+}
+.ai-choices input:checked + span {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+.ai-choices input:focus-visible + span {
+  outline: 2px solid var(--ui-ink-1);
+  outline-offset: var(--ui-space-1);
+}
+.ai-choices input:disabled + span {
+  opacity: 0.6;
 }
 .device-tools p {
   margin: 0;

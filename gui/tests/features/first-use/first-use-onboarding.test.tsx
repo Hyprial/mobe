@@ -129,6 +129,39 @@ function setupTools(service: 'running' | 'stopped' = 'running', automatic = true
 }
 
 describe('device dependencies and first-use provider authorization', () => {
+  it('keeps Pi and Anthropic selected when both programs are missing and one recheck fails', async () => {
+    const { user, missing, list, beginLogin } = setupTools('running', false);
+    missing.add('magpie');
+    missing.add('pi');
+    await user.click(await screen.findByRole('radio', { name: 'Pi' }));
+    await user.click(screen.getByRole('radio', { name: '账号登录' }));
+    await user.click(screen.getByRole('button', { name: '接入 AI' }));
+    const select = await screen.findByRole('combobox', { name: '模型服务商' });
+    window.HTMLElement.prototype.scrollIntoView ??= () => {};
+    fireEvent.keyDown(select, { key: 'Enter' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: /Anthropic/ }), { key: 'Enter' });
+    expect(list).not.toHaveBeenCalled();
+    expect(screen.getAllByText('未安装')).toHaveLength(2);
+    await user.click(screen.getAllByRole('button', { name: '查看安装指引' })[1]);
+    missing.delete('magpie');
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    await waitFor(() => expect(screen.getAllByText('未安装')).toHaveLength(1));
+    expect(screen.getByText(/将 pi 加入/)).toBeVisible();
+    missing.clear();
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    expect(await screen.findByRole('button', { name: '使用 Anthropic 账号登录' })).toBeEnabled();
+    expect(screen.queryByText(/将 pi 加入/)).toBeNull();
+    expect(beginLogin).not.toHaveBeenCalled();
+  });
+
+  it('opens installed versions without registering services or reading credentials', async () => {
+    const { user, list } = setupTools();
+    await user.click(await screen.findByRole('button', { name: '第三方依赖' }));
+    await user.click(await screen.findByRole('button', { name: '查看 Magpie 版本' }));
+    expect(screen.getByText(/当前版本 · 1.3.0/)).toBeVisible();
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('defers probes and writes, rechecks missing tools, reads back enabled keys and stays on settings', async () => {
     const { user, inspect, missing, importKey, list, navigate } = setupTools();
     missing.add('pi');
@@ -150,7 +183,8 @@ describe('device dependencies and first-use provider authorization', () => {
     await user.click(screen.getByRole('button', { name: '保存 API Key' }));
     expect(field).toHaveValue('');
     expect(importKey).toHaveBeenCalledWith({ provider: 'openai', secret: 'sample-value', createOnly: true });
-    expect(await screen.findByText(/已接入.*OpenAI/)).toBeVisible();
+    expect(await screen.findByText(/OpenAI.*密钥已启用/)).toBeVisible();
+    expect(screen.queryByText(/已接入/)).toBeNull();
     expect(navigate).not.toHaveBeenCalled();
   });
 
