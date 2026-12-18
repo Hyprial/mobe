@@ -266,6 +266,11 @@ func (r InvitationRecord) decision(tailnetID, inviteID string) (InviteDecision, 
 		Owner: r.Owner, DeviceID: r.DeviceID, Peer: r.Peer,
 		MasterPublic: r.MasterPublic, ServerPublic: r.ServerPublic,
 	}
+	if r.Projection.Revision != 0 {
+		d.Revision = r.Projection.Revision
+		d.Active = &r.Projection.Active
+		d.Confirmed = r.Confirmed
+	}
 	if r.InviteID != inviteID || !ID(r.Token, 1024) || r.ExpiresAtMs <= 0 || r.ExpiresAtMs > MaxNumber ||
 		r.State == InviteStateExpired || !validInviteBinding(r.BoundOwner, r.BoundSubject, r.BoundClientPublic, r.ExistingMember) || !validInviteDecision(d) {
 		return InviteDecision{}, fail("MEMBERSHIP_STORE_INVALID")
@@ -787,4 +792,43 @@ func (m *Manager) refreshAuthorityPeers(ctx context.Context, id string) {
 		}
 		stop()
 	}
+}
+func (m *DecisionStore) Project(r Request) (json.RawMessage, error) {
+	parsed, err := Parse(marshal(r), false)
+	if err != nil || (parsed.Op != projectOp && parsed.Op != invalidateOp) {
+		return nil, fail("BAD_REQUEST")
+	}
+	var p ProjectionParams
+	json.Unmarshal(parsed.Params, &p)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	receipt, err := m.prepareLocked(parsed.Op, p.TailnetID, p.OperationID, p)
+	if err != nil || receipt.Result != nil {
+		return receipt.Result, err
+	}
+	next := cloneStore(m.store)
+	tn := next.Tailnets[p.TailnetID]
+	row, ok := tn.Invites[p.InviteID]
+	if !ok || row.SpaceID != p.SpaceID || row.Generation != p.Generation || row.BoundOwner != "" || row.ExistingMember || row.Projection.Revision != p.Expected || p.Expected >= MaxNumber {
+		return nil, fail("INVITE_INVALID")
+	}
+	if parsed.Op == projectOp {
+		if row.State != InviteStateIssued || row.Projection.Active || row.expired(time.Now().UnixMilli()) || row.Projection.Digest != "" && (row.Projection.Digest != p.Digest || row.Projection.ACL != p.ACL) {
+			return nil, fail("INVITE_INVALID")
+		}
+		row.Projection = Projection{p.Name, p.ACL, p.Digest, p.Expected + 1, true}
+	} else {
+		row.Projection.Active = false
+		row.Projection.Revision++
+	}
+	tn.Invites[p.InviteID] = row
+	out := ProjectionResult{p.TailnetID, p.SpaceID, p.InviteID, p.Generation, row.Projection.Revision, row.Projection.Active}
+	if err = m.commitInvitationLocked(next, receipt, out); err != nil {
+		return nil, err
+	}
+	if m.enabled == nil {
+		m.enabled = make(map[string]uint64)
+	}
+	m.enabled[row.Generation] = row.Projection.Revision
+	return marshal(out), nil
 }

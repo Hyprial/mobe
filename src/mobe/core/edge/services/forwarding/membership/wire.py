@@ -27,7 +27,10 @@ from mobe.kernel import ipc_errors
 
 from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membership_wait_seconds
 
-OPERATIONS = frozenset({
+PREVIEW_OPERATIONS = frozenset({
+    "invite-preview-v1", "invite-confirm-v1", "invite-project-v1", "invite-invalidate-v1",
+})
+OPERATIONS = PREVIEW_OPERATIONS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin", "authority-set", "replica-allow", "replica-offer", "org-admission-fetch",
     "tailnet-shutdown", "tailnet-forget", "invite-decisions", "invite-withdraw",
@@ -181,6 +184,8 @@ class MembershipWireMixin:
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
+        if op in PREVIEW_OPERATIONS and not getattr(self, "_invite_preview_capable", False):
+            raise ForwardingSidecarError("Invitation check unavailable.", code="SERVICE_UNAVAILABLE")
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")
         request_id = uuid.uuid4().hex

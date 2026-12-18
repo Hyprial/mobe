@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
@@ -368,5 +369,41 @@ func TestGoldenCorpus(t *testing.T) {
 				t.Fatalf("ProveDevice failed unexpectedly: %v", proveErr)
 			}
 		})
+	}
+}
+func TestInvitePreviewVectors(t *testing.T) {
+	data, err := os.ReadFile("../../../../contract/sidecar-tailcat/invite-preview-v1.json")
+	var vectors struct {
+		Vectors []struct{ Op, Expected string }
+	}
+	if err != nil || json.Unmarshal(data, &vectors) != nil || len(vectors.Vectors) != 2 {
+		t.Fatal("missing invite proof vectors")
+	}
+	var source goldenCorpus
+	data, err = os.ReadFile(goldenVectorPath)
+	if err != nil || json.Unmarshal(data, &source) != nil {
+		t.Fatal("missing fixture")
+	}
+	master, server, ctx := syntheticFixture(t)
+	c := Check{Peer: ctx.Peer, AuthorityID: ctx.AuthorityID, AuthorityServer: ctx.AuthorityServer, TailnetID: ctx.TailnetID, InviteID: ctx.InviteID, Digest: strings.Repeat("a", 64), RequestID: "request", Owner: "holder", DeviceID: "dev", MasterPublic: ctx.MasterPublic, ServerPublic: source.Fixtures.AlternateAuthorityServer, Challenge: ctx.Challenge}
+	for _, v := range vectors.Vectors {
+		if v.Op == "invite-confirm-v1" {
+			c.OperationID = "consume"
+			c.ProofDigest = strings.Repeat("b", 64)
+		}
+		mac, err := c.Prove(master)
+		if err != nil || hex.EncodeToString(mac[:]) != v.Expected || !c.Verify(server, mac) {
+			t.Fatalf("invalid vector %s", v.Op)
+		}
+		for _, change := range []func(*Check){func(x *Check) { x.Challenge[0] ^= 1 }, func(x *Check) { x.RequestID += "x" }, func(x *Check) { x.Owner += "x" }, func(x *Check) { x.DeviceID += "x" }, func(x *Check) { x.Digest = strings.Repeat("c", 64) }, func(x *Check) { x.OperationID = "other"; x.ProofDigest = strings.Repeat("d", 64) }} {
+			copy := c
+			change(&copy)
+			if copy.Verify(server, mac) {
+				t.Fatal("context substitution")
+			}
+		}
+		if Verify(server, ctx, mac) {
+			t.Fatal("cross-purpose proof")
+		}
 	}
 }
