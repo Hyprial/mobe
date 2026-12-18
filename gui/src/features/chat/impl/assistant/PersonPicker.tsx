@@ -67,6 +67,10 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
     }
     const selected = chat.getSnapshot();
     const stored = chat.getStoredDraft(uri);
+    if (stored.ambiguous) {
+      setResult({ error: '目标会话存在多个未完成草稿，请先打开目标会话后重试。' });
+      return;
+    }
     const old = stored.drafts[uri] ?? selected.drafts[uri] ?? '';
     const priorRecap = stored.recapDrafts[uri] ?? selected.recapDrafts[uri];
     const occupied = Boolean(old || priorRecap?.enabled || priorRecap?.tags);
@@ -74,7 +78,7 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
       setResult({ conflict: choice, old, priorRecap });
       return;
     }
-    chat.select(uri);
+    chat.select(uri, undefined, stored.conversationId);
     if (body) {
       chat.setDraft(uri, old ? old + '\n' + body : body);
       if (!occupied) chat.setRecapDraft(uri, recap);

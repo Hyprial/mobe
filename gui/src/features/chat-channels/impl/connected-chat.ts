@@ -219,18 +219,23 @@ export class ConnectedChatController {
 
   getSnapshot = (): ConnectedChatSnapshot => this.snapshot;
 
-  getStoredDraft = (targetId: string): ComposerDrafts => {
-    const conversationId = this.conversations.get(targetId)
-      ?? this.snapshot.entries[targetId]?.conversationId;
-    if (conversationId) {
-      const stored = this.port.draftStore?.read(['direct', targetId, conversationId]);
-      if (stored) return { drafts: { [targetId]: stored.text }, recapDrafts: { [targetId]: stored.recap } };
-    }
-    for (const draftId of this.tabDrafts.ids(targetId)) {
-      const stored = this.port.draftStore?.read(['direct', targetId, draftId]);
-      if (stored) return { drafts: { [targetId]: stored.text }, recapDrafts: { [targetId]: stored.recap } };
-    }
-    return { drafts: {}, recapDrafts: {} };
+  getStoredDraft = (targetId: string): ComposerDrafts & { conversationId?: string; ambiguous?: boolean } => {
+    const ids = [...new Set([
+      this.conversations.get(targetId),
+      this.snapshot.entries[targetId]?.conversationId,
+      ...this.tabDrafts.savedIds(targetId),
+      ...this.tabDrafts.ids(targetId),
+    ].filter((id): id is string => Boolean(id)))];
+    const records = ids.flatMap(conversationId => {
+      const inMemory = this.tabDrafts.read(targetId, conversationId);
+      const stored = inMemory ?? this.port.draftStore?.read(['direct', targetId, conversationId]);
+      return stored ? [{ conversationId, stored }] : [];
+    });
+    if (records.length > 1) return { drafts: {}, recapDrafts: {}, ambiguous: true };
+    const record = records[0];
+    return record
+      ? { conversationId: record.conversationId, drafts: { [targetId]: record.stored.text }, recapDrafts: { [targetId]: record.stored.recap } }
+      : { drafts: {}, recapDrafts: {} };
   };
 
   subscribe = (listener: () => void): (() => void) => {
