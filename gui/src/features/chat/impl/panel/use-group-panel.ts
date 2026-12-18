@@ -334,7 +334,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       && canCall('conversations.admission') ? {
         send: capabilities.groupAdmin.admission,
         label: uri => members.find(row => row.address === uri)?.displayName || uri,
-        refresh: () => { void controller?.loadMembers(id); },
+        refresh: () => { void controller?.loadMembers(id, { background: true }); },
       } : undefined,
     onSearchCandidates: setAddQuery,
     onToggle: (member, checked) => setSelected(current =>

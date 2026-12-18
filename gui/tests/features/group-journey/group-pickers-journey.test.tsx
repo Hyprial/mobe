@@ -7,7 +7,7 @@
  *   cross-owner refusal while preserving same-owner flows, and missing title/avatar edit notifications.
  * - jsdom evidence with hand-written ports and real NotificationsProvider/ToastHost only.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError, TransportError } from '../../../src/client';
@@ -610,6 +610,39 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     expect(await screen.findByText('user:lin 申请加入「周末协作」')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '预批一次（60 秒）' })).toBeEnabled();
     expect(admission).toHaveBeenCalledExactlyOnceWith({ action: 'list', conversationId: GROUP_ID });
+  });
+
+  it.each(['consumed', 'expired', 'revoked'] as const)('observes %s without repeating a grant or adding a member', async state => {
+    const row = { request: 'a'.repeat(32), applicant: 'user:lin', recipient: RESEARCH_URI,
+      title: '周末协作', expiresAt: Date.now() + 60_000 };
+    const admission = vi.fn<NonNullable<GroupAdminApi['admission']>>()
+      .mockResolvedValueOnce({ ok: true, items: [{ ...row, state: 'pending' }] })
+      .mockResolvedValueOnce({ ok: true, items: [] })
+      .mockResolvedValueOnce({ ok: true, items: [{ ...row, state: 'approved' }] })
+      .mockResolvedValue({ ok: true, items: [{ ...row, state }] });
+    const caps = makeNewCapabilities({ admission });
+    const getGroup = vi.spyOn(caps.groupAdmin!, 'getGroup')
+      .mockResolvedValueOnce(makeGroupDetail())
+      .mockResolvedValue(makeGroupDetail({ members: [...makeGroupDetail().members, makeMember('user:lin', 'user', '小林')] }));
+    renderWithNotifications(<GroupPanelHarness capabilities={caps} />);
+    fireEvent.click(await screen.findByRole('button', { name: '审批入群申请' }));
+    const approve = await screen.findByRole('button', { name: '预批一次（60 秒）' });
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.click(approve); });
+      expect(screen.getByText(/已预批/)).toHaveTextContent(/等待.*接待/);
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      if (state === 'consumed') {
+        expect(screen.getByText('已入群')).toBeVisible();
+        expect(within(screen.getByRole('list', { name: '群聊成员' })).getByText('小林')).toBeVisible();
+      } else if (state === 'expired') expect(screen.getByText(/60 秒内未完成/)).toHaveTextContent(/重新申请/);
+      else expect(screen.getByText('已撤销')).toBeVisible();
+      expect(getGroup).toHaveBeenCalledTimes(state === 'consumed' ? 2 : 1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      expect(admission.mock.calls.map(([p]) => p.action)).toEqual(['list', 'approve', 'list', 'list']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('distinguishes a failed read from an empty list and lets the manager retry', async () => {
