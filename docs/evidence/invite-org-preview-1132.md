@@ -40,3 +40,13 @@
 - 两端证明向量见 `contract/sidecar-tailcat/invite-preview-v1.json`。在 `sidecar/mobe-tailcat` 运行
   `go test ./internal/redeemproof ./internal/membership/decisiontest ./internal/membership/boundtest`。
 - 只记录次数、状态和结果。不要把邀请、设备证明或会话内引用复制到日志和报告。
+
+## 合入后的回归
+
+[原始 CI](https://github.com/Hyprial/mobe/actions/runs/50242272004) 中 GUI 的四种场景均复现确认前缺少会话检查。
+`gui/tests/contract-mock/conformance.test.ts` 逐项比较状态、应答和目录摘要，并检查成功预览后的单次确认与重放拒绝。
+`tests/daemon/org/rename/test_replication.py` 区分签发时缺少边车能力和发布后失去能力。
+前者不应产生发布意图，后者必须保留失效屏障，直到重新取得并核实回执。
+`tests/shell/http_contract/test_projection.py` 检查共享错误结构仍拒绝非法外层字段、错误码和错误数据。
+`tests/shell/gui/devtools/test_schema_size.py` 继续以实际提供的字节数检查 25% 余量。
+本轮修复的结果以新 PR 的 GitHub CI 为准。上面的双端实测属于原实现。

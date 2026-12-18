@@ -53,6 +53,7 @@ interface BrowserSessionState {
   csrf: string;
   expiresAt: number;
   controlExpiresAt: number;
+  checkedInvites: Map<string, number>;
 }
 
 const DEFAULT_PRINCIPAL: ContractMockPrincipal = { owner: 'owner', node: 'node', actor: 'user:owner' };
@@ -241,6 +242,7 @@ export function createContractMockFetch(
       csrf: token(),
       expiresAt: Math.min(at + ttl, controlExpiresAt),
       controlExpiresAt,
+      checkedInvites: new Map(),
     };
     sessions.set(view, state);
     return ok(id, sessionBody(id, state));
@@ -295,7 +297,30 @@ export function createContractMockFetch(
     }
     const params = await readObject(input, init, headers, MAX_REQUEST_BYTES, method);
     authenticate(headers);
+    if (method === 'org.join.confirm') {
+      const operation = params.operationId;
+      if (Object.keys(params).length !== 1 || typeof operation !== 'string') {
+        throw refuse(409, 'INVITE_INVALID', 'Check the invitation again.');
+      }
+      const expires = state.checkedInvites.get(operation) ?? 0;
+      state.checkedInvites.delete(operation);
+      if (expires <= now()) throw refuse(409, 'INVITE_INVALID', 'Check the invitation again.');
+    }
     const reply: MockResponse = mock.handle(method, params);
+    if (method === 'org.join.preview' && reply.status === 200 && reply.payload.ok === true) {
+      const preview = reply.payload.result;
+      if (!isObject(preview) || typeof preview.operationId !== 'string' || typeof preview.expiresAtMs !== 'number') {
+        throw refuse(500, 'HOST_INTERNAL_ERROR', 'the same-origin host could not complete the request');
+      }
+      const expiresAtMs = Math.min(preview.expiresAtMs, state.expiresAt);
+      if (expiresAtMs <= now()) throw refuse(409, 'INVITE_INVALID', 'Check the invitation again.');
+      if (state.checkedInvites.size >= 64) {
+        const oldest = state.checkedInvites.keys().next();
+        if (!oldest.done) state.checkedInvites.delete(oldest.value);
+      }
+      state.checkedInvites.set(preview.operationId, expiresAtMs);
+      reply.payload.result = { ...preview, expiresAtMs };
+    }
     const headersOut: Record<string, string> = { 'x-mobe-catalog-digest': table.digest };
     const requestId = reply.payload.requestId;
     if (typeof requestId === 'string') headersOut['x-mobe-request-id'] = requestId;

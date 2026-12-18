@@ -635,4 +635,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/tailnet/credentials/runtime/slot.py": ("resident", ("relocated from identity/impl/device/tailnet/runtime/slot.py (slice 5)",)),
     "core/edge/services/tailnet/credentials/runtime/workflow.py": ("resident", ("relocated from identity/impl/device/tailnet/runtime/workflow.py (slice 5)",)),
     "core/app/updates/staging.py": ("resident", ("new-module: stage, verify and roll back script upgrades",)),
+    "core/domain/cells/kinds/org/network/preview/__init__.py": ("resident", ("new-module: persist and invalidate invitation projections before directory changes",)),
+    "core/domain/cells/kinds/org/network/preview/session.py": ("resident", ("new-module: bind one-use invitation checks to the current principal and device",)),
 }
