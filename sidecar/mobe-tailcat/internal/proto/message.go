@@ -178,39 +178,39 @@ type ConnectionTelemetry struct {
 // Event is the common response envelope. Peers is a pointer so the key
 // is always serialized on state events, even when empty.
 type Event struct {
-	V                   int                   `json:"v"`
-	Event               string                `json:"event"`
-	Sidecar             string                `json:"sidecar,omitempty"`
-	Tailcat             string                `json:"tailcat,omitempty"`
-	Capabilities        []string              `json:"capabilities,omitempty"`
-	State               string                `json:"state,omitempty"`
-	ServerPublic        string                `json:"serverPublic,omitempty"`
-	ClientPublic        string                `json:"clientPublic,omitempty"`
-	Peers               *[]PeerMapping        `json:"peers,omitempty"`
-	Slots               []string              `json:"slots,omitempty"`
-	ConnectionTelemetry *ConnectionTelemetry  `json:"connectionTelemetry,omitempty"`
-	DERPMapURL          string                `json:"derpMapURL,omitempty"`
-	DERPMapSource       string                `json:"derpMapSource,omitempty"`
-	Code                string                `json:"code,omitempty"`
-	Message             string                `json:"message,omitempty"`
-	Peer                string                `json:"peer,omitempty"`
-	Slot                string                `json:"slot,omitempty"`
-	Port                int                   `json:"port,omitempty"`
-	Target              string                `json:"target,omitempty"`
-	ProxyProtocol       *string               `json:"proxyProtocol,omitempty"`
-	Admission           *string               `json:"admission,omitempty"`
-	KeyCount            *int                  `json:"keyCount,omitempty"`
-	Addr                string                `json:"addr,omitempty"`
-	Found               *bool                 `json:"found,omitempty"`
-	Key                 *string               `json:"key,omitempty"`
-	RequestID           string                `json:"requestId,omitempty"`
-	Service             *ServiceMapping       `json:"service,omitempty"`
-	Services            *[]ServiceMapping     `json:"services,omitempty"`
-	Name                any                   `json:"name,omitempty"`
-	Removed             *bool                 `json:"removed,omitempty"`
-	Op                  string                `json:"op,omitempty"`
-	Data                json.RawMessage       `json:"data,omitempty"`
-	Readiness           *membership.Readiness `json:"readiness,omitempty"`
+	V                     int                   `json:"v"`
+	Event                 string                `json:"event"`
+	Sidecar               string                `json:"sidecar,omitempty"`
+	Tailcat               string                `json:"tailcat,omitempty"`
+	Capabilities          []string              `json:"capabilities,omitempty"`
+	State                 string                `json:"state,omitempty"`
+	ServerPublic          string                `json:"serverPublic,omitempty"`
+	ClientPublic          string                `json:"clientPublic,omitempty"`
+	Peers                 *[]PeerMapping        `json:"peers,omitempty"`
+	Slots                 []string              `json:"slots,omitempty"`
+	ConnectionTelemetry   *ConnectionTelemetry  `json:"connectionTelemetry,omitempty"`
+	DERPMapURL            string                `json:"derpMapURL,omitempty"`
+	DERPMapSource         string                `json:"derpMapSource,omitempty"`
+	Code                  string                `json:"code,omitempty"`
+	Message               string                `json:"message,omitempty"`
+	Peer                  string                `json:"peer,omitempty"`
+	Slot                  string                `json:"slot,omitempty"`
+	Port                  int                   `json:"port,omitempty"`
+	Target                string                `json:"target,omitempty"`
+	ProxyProtocol         *string               `json:"proxyProtocol,omitempty"`
+	Admission             *string               `json:"admission,omitempty"`
+	KeyCount              *int                  `json:"keyCount,omitempty"`
+	Addr                  string                `json:"addr,omitempty"`
+	Found                 *bool                 `json:"found,omitempty"`
+	Key                   *string               `json:"key,omitempty"`
+	RequestID             string                `json:"requestId,omitempty"`
+	Service               *ServiceMapping       `json:"service,omitempty"`
+	Services              *[]ServiceMapping     `json:"services,omitempty"`
+	Name                  any                   `json:"name,omitempty"`
+	Removed               *bool                 `json:"removed,omitempty"`
+	Op                    string                `json:"op,omitempty"`
+	Data                  json.RawMessage       `json:"data,omitempty"`
+	Readiness             *membership.Readiness `json:"readiness,omitempty"`
 	TailnetID             string                `json:"tailnetId,omitempty"`
 	Revision              *uint64               `json:"revision,omitempty"`
 	AuthorityServerPublic string                `json:"authorityServerPublic,omitempty"`
@@ -225,7 +225,7 @@ var Capabilities = []string{
 	"tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1",
 	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
-	"mobile-expose-v1", "invite-preview-v1",
+	"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
 }
 
 func Hello(sidecar, tailcat string) Event {
@@ -716,10 +716,6 @@ func optionalRequestID(raw map[string]json.RawMessage) (string, error) {
 // exposureLstat is a stat seam for private-target validation tests.
 var exposureLstat = os.Lstat
 
-func validateMobileTarget(target string) error {
-	return privatefs.ProxyTarget(target, exposureLstat)
-}
-
 // ValidateExposure checks a port/target/proxyProtocol/admission tuple.
 func ValidateExposure(port int, target, proxyProtocol, admission string) error {
 	if port <= 0 || port > 65535 {
@@ -795,10 +791,10 @@ var eventFields = map[string][]string{
 	"membership-result":  {"requestId", "op", "data"},
 	"membership-changed": {"tailnetId", "revision", "code"},
 
-	"mailbox-sealed":     {"requestId", "authorityServerPublic", "ciphertext"},
-	"mailbox-opened":     {"requestId", "expiresAtMs", "payload"},
-	"readiness":          {"readiness"},
-	"exited":             {},
+	"mailbox-sealed": {"requestId", "authorityServerPublic", "ciphertext"},
+	"mailbox-opened": {"requestId", "expiresAtMs", "payload"},
+	"readiness":      {"readiness"},
+	"exited":         {},
 }
 
 // ParseEvent validates one protocol-v7 event line: version 7, a known

@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+import re
 import sys
 import threading
 from typing import Any, Protocol
@@ -45,6 +46,7 @@ __all__ = [
     "connect_local_ipc",
     "listen_local_ipc",
     "local_ipc_backend",
+    "local_ipc_listen_supported",
     "local_ipc_path_limit",
     "local_ipc_stream_server_base",
     "peer_process_id",
@@ -54,9 +56,11 @@ __all__ = [
 class LocalIpcBackend(Protocol):
     """The transport contract behind the seam's entry points."""
 
+    def listen_supported(self) -> bool: ...
+
     def listen(
         self, endpoint: Path, *, backlog: int, gui_write_sid: str | None,
-        exclusive: bool = False,
+        exclusive: bool = False, mobile: bool = False,
     ) -> LocalIpcListener: ...
 
     def connect(
@@ -66,6 +70,7 @@ class LocalIpcBackend(Protocol):
     def path_limit(self) -> int | None: ...
 
 
+_MOBILE_LOCAL_TARGET_RE = re.compile(r"local:[0-9a-f]{32}")
 _injected_backend: LocalIpcBackend | None = None
 _injection_lock = threading.Lock()
 
@@ -111,7 +116,7 @@ def local_ipc_backend(
 
 def listen_local_ipc(
     endpoint: Path, *, backlog: int = 32, gui_write_sid: str | None = None,
-    exclusive: bool = False,
+    exclusive: bool = False, mobile: bool = False,
 ) -> LocalIpcListener:
     """Listen at ``endpoint`` and replace a stale entry by default.
 
@@ -119,8 +124,19 @@ def listen_local_ipc(
     existing entries, and remove only their own endpoint on close.
     """
     backend = active_local_ipc_backend()
+    if mobile and (not exclusive or gui_write_sid is not None):
+        raise ValueError("mobile ingress requires an exclusive current-user listener")
     if exclusive:
         secure_private_directory(endpoint.parent)
+        if mobile:
+            listener = backend.listen(
+                endpoint, backlog=backlog, gui_write_sid=None, exclusive=True, mobile=True,
+            )
+            target = listener.forwarding_target
+            if not isinstance(target, str) or _MOBILE_LOCAL_TARGET_RE.fullmatch(target) is None:
+                listener.close()
+                raise ValueError("mobile ingress listener returned an invalid forwarding target")
+            return listener
         return backend.listen(
             endpoint, backlog=backlog, gui_write_sid=gui_write_sid, exclusive=True,
         )
@@ -136,6 +152,12 @@ def connect_local_ipc(
 ) -> LocalIpcStream:
     """Connect to the listener at ``endpoint`` within ``timeout``."""
     return active_local_ipc_backend().connect(endpoint, timeout, clock=clock)
+
+
+def local_ipc_listen_supported() -> bool:
+    """Ask the selected backend whether listening is available, independently of path limits."""
+    probe = getattr(active_local_ipc_backend(), "listen_supported", None)
+    return callable(probe) and probe() is True
 
 
 def local_ipc_path_limit() -> int | None:

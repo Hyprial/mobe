@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+import re
+import secrets
 import shutil
 import socket
 import stat
+import sys
 import tempfile
 import threading
 from collections.abc import Iterator
@@ -17,13 +20,19 @@ import pytest
 from tests.support.runtime._tmp import mobe_test_tmp_root
 
 from mobe.kernel import (
+    LocalIpcListener,
+    LocalIpcPeer,
+    PrivateAccessUnsupported,
     connect_local_ipc,
     listen_local_ipc,
+    local_ipc_listen_supported,
     local_ipc_path_limit,
+    mkdir_private_directory,
 )
 from mobe.kernel.impl.manysys.ipc import active_local_ipc_backend
 from mobe.kernel.impl.manysys.ipc import local_ipc_backend
 from mobe.kernel.impl.manysys.ipc import posix as local_ipc_posix
+from mobe.kernel.impl.manysys.ipc.windows import WindowsPipeBackend
 
 from .memory_backend import MemoryPipeBackend
 from .test_contract import close_pair, connect_pair, read_frame
@@ -268,3 +277,181 @@ def test_an_injection_is_served_to_threads_that_listen_or_connect() -> None:
         worker.join(2.0)
         assert not worker.is_alive()
         assert seen["limit"] is None
+
+
+def test_local_ipc_listen_supported_queries_active_backend_and_platform(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if os.name == "posix" and _HAS_AF_UNIX:
+        assert local_ipc_listen_supported() is True
+    with local_ipc_backend(SimpleNamespace(listen_supported=lambda: True, path_limit=lambda: None)):
+        assert local_ipc_listen_supported() is True
+    with local_ipc_backend(SimpleNamespace(listen_supported=lambda: False, path_limit=lambda: 100)):
+        assert local_ipc_listen_supported() is False
+    with local_ipc_backend(SimpleNamespace(path_limit=lambda: 100)):
+        assert local_ipc_listen_supported() is False
+    monkeypatch.setitem(sys.modules, "mobe.kernel.impl.manysys.ipc.windows_pipe", None)
+    with local_ipc_backend(WindowsPipeBackend()):
+        assert local_ipc_listen_supported() is False
+    if os.name == "posix" and _HAS_AF_UNIX:
+        monkeypatch.setattr(local_ipc_posix.sys, "platform", "freebsd14")
+        assert local_ipc_listen_supported() is False
+        monkeypatch.undo()
+        monkeypatch.delattr(socket, "AF_UNIX")
+        assert local_ipc_listen_supported() is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mobile ingress uses AF_UNIX directories")
+def test_mobile_posix_listener_uses_platform_root_permissions_and_cleanup(ipc_root: Path) -> None:
+    parent = ipc_root / "private-ingress"
+    mkdir_private_directory(parent, mode=0o700)
+    hint = parent / "mobile.sock"
+    listener = listen_local_ipc(hint, exclusive=True, mobile=True)
+    try:
+        target = listener.forwarding_target
+        assert target is not None and re.fullmatch(r"local:[0-9a-f]{32}", target)
+        actual = listener.endpoint
+        assert actual is not None and actual.exists()
+        expected_root = Path("/private/tmp") if sys.platform == "darwin" else Path("/tmp")
+        assert actual.parent.parent == expected_root
+        assert actual.parent.name == f"mobe-mobile-{os.geteuid()}-{target[6:]}"
+        assert actual.name == "s"
+        dir_stat = actual.parent.lstat()
+        sock_stat = actual.lstat()
+        assert stat.S_ISDIR(dir_stat.st_mode) and not stat.S_ISLNK(dir_stat.st_mode)
+        assert dir_stat.st_uid == os.geteuid() and stat.S_IMODE(dir_stat.st_mode) == 0o700
+        assert stat.S_ISSOCK(sock_stat.st_mode) and not stat.S_ISLNK(sock_stat.st_mode)
+        assert sock_stat.st_uid == os.geteuid() and stat.S_IMODE(sock_stat.st_mode) == 0o600
+        assert not hint.exists()
+    finally:
+        listener.close()
+    assert listener.forwarding_target is None
+    assert not actual.exists()
+    assert not actual.parent.exists()
+    listener.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mobile root checks apply on POSIX")
+def test_mobile_posix_listener_rejects_unsafe_roots_parents_and_targets(
+    ipc_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private_dir = ipc_root / "private"
+    mkdir_private_directory(private_dir, mode=0o700)
+    hint = private_dir / "mobile.sock"
+
+    with pytest.raises(ValueError):
+        listen_local_ipc(hint, exclusive=False, mobile=True)
+    with pytest.raises(ValueError):
+        listen_local_ipc(hint, exclusive=True, mobile=True, gui_write_sid="S-1-4-1-1")
+
+    public_dir = ipc_root / "public"
+    public_dir.mkdir(mode=0o755)
+    os.chmod(public_dir, 0o755)
+    with pytest.raises(PrivateAccessUnsupported):
+        listen_local_ipc(public_dir / "mobile.sock", exclusive=True, mobile=True)
+
+    symlink_root = ipc_root / "tmp-link"
+    symlink_root.symlink_to(Path("/private/tmp") if sys.platform == "darwin" else Path("/tmp"))
+    for bad_root in (Path("relative-tmp"), ipc_root, symlink_root):
+        monkeypatch.setattr(local_ipc_posix, "_mobile_posix_root", lambda r=bad_root: r)
+        with pytest.raises(PrivateAccessUnsupported):
+            listen_local_ipc(hint, exclusive=True, mobile=True)
+    monkeypatch.undo()
+
+    monkeypatch.setattr(local_ipc_posix.sys, "platform", "freebsd14")
+    with pytest.raises(PrivateAccessUnsupported):
+        listen_local_ipc(hint, exclusive=True, mobile=True)
+    monkeypatch.undo()
+
+    fail_nonce = secrets.token_hex(16)
+    expected_root = Path("/private/tmp") if sys.platform == "darwin" else Path("/tmp")
+    expected_dir = expected_root / f"mobe-mobile-{os.geteuid()}-{fail_nonce}"
+    monkeypatch.setattr(local_ipc_posix.secrets, "token_hex", lambda _n=16: fail_nonce)
+
+    def failing_socket(*_args: object, **_kwargs: object) -> object:
+        raise OSError("emfile")
+
+    monkeypatch.setattr(
+        local_ipc_posix,
+        "socket",
+        SimpleNamespace(
+            socket=failing_socket,
+            AF_UNIX=socket.AF_UNIX,
+            SOCK_STREAM=socket.SOCK_STREAM,
+        ),
+    )
+    with pytest.raises(OSError, match="emfile"):
+        listen_local_ipc(hint, exclusive=True, mobile=True)
+    assert not expected_dir.exists()
+    monkeypatch.undo()
+
+    closed_flag: list[bool] = []
+
+    class _DummyRawListener:
+        def close(self) -> None:
+            closed_flag.append(True)
+
+    bad_backend = SimpleNamespace(
+        listen_supported=lambda: True,
+        path_limit=lambda: None,
+        listen=lambda *_args, **_kwargs: LocalIpcListener(
+            _DummyRawListener(),
+            peer_factory=lambda _c: LocalIpcPeer(pid=None, uid=None, same_user_enforced=True),
+            forwarding_target="unix:/tmp/evil",
+        ),
+    )
+    with local_ipc_backend(bad_backend):
+        with pytest.raises(ValueError):
+            listen_local_ipc(hint, exclusive=True, mobile=True)
+    assert closed_flag == [True]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mobile collision and ownership checks apply on POSIX")
+def test_mobile_posix_collision_and_replacement_never_touch_foreign_entries(
+    ipc_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = ipc_root / "private"
+    mkdir_private_directory(parent, mode=0o700)
+    hint = parent / "mobile.sock"
+
+    fixed_nonce = secrets.token_hex(16)
+    monkeypatch.setattr(local_ipc_posix.secrets, "token_hex", lambda _n=16: fixed_nonce)
+    first = listen_local_ipc(hint, exclusive=True, mobile=True)
+    try:
+        with pytest.raises(FileExistsError):
+            listen_local_ipc(hint, exclusive=True, mobile=True)
+        assert first.endpoint is not None and first.endpoint.exists()
+    finally:
+        first.close()
+    monkeypatch.undo()
+
+    listener = listen_local_ipc(hint, exclusive=True, mobile=True)
+    actual = listener.endpoint
+    assert actual is not None
+    backup_sock = actual.parent / "moved-sock"
+    try:
+        actual.rename(backup_sock)
+        actual.write_text("foreign-socket", encoding="utf-8")
+    finally:
+        listener.close()
+    try:
+        assert actual.read_text(encoding="utf-8") == "foreign-socket"
+    finally:
+        shutil.rmtree(actual.parent, ignore_errors=True)
+
+    listener2 = listen_local_ipc(hint, exclusive=True, mobile=True)
+    actual2 = listener2.endpoint
+    assert actual2 is not None
+    orig_dir = actual2.parent
+    moved_dir = ipc_root / "moved-mobile-dir"
+    try:
+        orig_dir.rename(moved_dir)
+        orig_dir.mkdir(mode=0o700)
+        (orig_dir / "s").write_text("foreign-dir-entry", encoding="utf-8")
+    finally:
+        listener2.close()
+    try:
+        assert (orig_dir / "s").read_text(encoding="utf-8") == "foreign-dir-entry"
+    finally:
+        shutil.rmtree(orig_dir, ignore_errors=True)
+        shutil.rmtree(moved_dir, ignore_errors=True)

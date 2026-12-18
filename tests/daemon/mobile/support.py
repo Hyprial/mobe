@@ -9,7 +9,6 @@ from typing import Any
 
 from mobe.core.app.configuration.identity import bound_user_uid
 from mobe.core.edge.api.request_catalog.mobile.codec import NODEKEY_RE, TAILCAT_ADDRESS_RE
-from mobe.core.edge.api.request_catalog.mobile.listener import mobile_ingress_socket_path
 from mobe.core.edge.api.request_catalog.mobile.state import MobileAccessStore
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.identity import HomeBinding, write_settings_identity
@@ -25,6 +24,7 @@ TEST_OWNER = 'alice'
 TEST_USER_ID = '00000000-0000-4000-8000-000000000001'
 TEST_OWNER_UID = f'u.{TEST_USER_ID}'
 TEST_ISSUER = 'https://auth.example.test'
+FAKE_MOBILE_INGRESS_TARGET = 'local:' + ('0' * 32)
 
 
 class FakeClock:
@@ -124,7 +124,7 @@ class FakeDaemonApp:
         return self.restore_done
 
     def mobile_ingress_target(self) -> str | None:
-        return f'unix:{mobile_ingress_socket_path(self.mobe_home)}' if self.has_mobile_admission else None
+        return FAKE_MOBILE_INGRESS_TARGET if self.has_mobile_admission else None
 
     def mobile_expose(self, port: int, target: str, *, unexpose_previous: bool = False) -> None:
         sup = self.forwarding_supervisor

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import re
 from typing import Any
 
 from mobe.kernel import DaemonRequestError, MethodError, MethodSpec, ipc_errors as E
@@ -15,6 +16,7 @@ from .state import MobileAccessStore
 
 FORWARDING_UNAVAILABLE = 'FORWARDING_UNAVAILABLE'
 SIDECAR_EXPOSE_UNSUPPORTED = 'SIDECAR_EXPOSE_UNSUPPORTED'
+_MOBILE_LOCAL_TARGET_RE = re.compile(r'local:[0-9a-f]{32}')
 
 _TARGET_HOST = {'type': 'string', 'pattern': r'^h\.[a-z2-7]{26}$'}
 _NODEKEY = {'type': 'string', 'pattern': r'^nodekey:[0-9a-f]{64}$'}
@@ -124,7 +126,7 @@ def _mobile_ingress_target(app: Any) -> str:
     fn = getattr(app, 'mobile_ingress_target', None)
     if callable(fn):
         target = fn()
-        if isinstance(target, str) and target:
+        if isinstance(target, str) and _MOBILE_LOCAL_TARGET_RE.fullmatch(target) is not None:
             return target
         raise DaemonRequestError(FORWARDING_UNAVAILABLE, 'mobile admission listener is not running')
     raise DaemonRequestError(FORWARDING_UNAVAILABLE, 'mobile admission listener is not configured')
@@ -160,10 +162,10 @@ def _ensure_mobile_exposure(app: Any, owner_uid: str, store: MobileAccessStore, 
 
 
 def desired_mobile_exposure_for_app(app: Any) -> tuple[int, str] | None:
-    '''Return (port, unix_target) when mobile access should stay exposed.'''
+    '''Return (port, local_target) when mobile access should stay exposed.'''
     target_fn = getattr(app, 'mobile_ingress_target', None)
     target = target_fn() if callable(target_fn) else None
-    if not isinstance(target, str) or not target:
+    if not isinstance(target, str) or _MOBILE_LOCAL_TARGET_RE.fullmatch(target) is None:
         return None
     uid_fn = getattr(app, 'trusted_owner_uid', None)
     uid = uid_fn() if callable(uid_fn) else None

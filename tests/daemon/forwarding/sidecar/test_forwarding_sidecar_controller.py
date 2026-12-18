@@ -682,12 +682,12 @@ def test_mobile_expose_lifecycle_and_capability_gate(tmp_path: Path) -> None:
     controller = ForwardingSidecarController(
         (sys.executable, str(FIXTURE)),
         _up(tmp_path),
-        environ={"FAKE_FORWARD_RECEIPT": str(receipt)},
+        environ={"FAKE_FORWARD_RECEIPT": str(receipt), "FAKE_MOBILE_LOCAL": "1"},
     )
     try:
         assert controller.mobile_expose_capable is True
         assert controller.mobile_exposed_port is None
-        target = f"unix:{tmp_path / 'mobile.sock'}"
+        target = "local:" + "3d" * 16
         result = controller.mobile_expose(7449, target)
         assert result == {"port": 7449, "target": target, "proxyProtocol": "v2"}
         assert controller.mobile_exposed_port == 7449
@@ -721,3 +721,42 @@ def test_mobile_expose_lifecycle_and_capability_gate(tmp_path: Path) -> None:
         assert unsup_err.value.code == "SIDECAR_EXPOSE_UNSUPPORTED"
     finally:
         legacy.close()
+
+
+def test_mobile_local_requires_negotiation_and_exact_target(tmp_path: Path) -> None:
+    vectors = Path(__file__).resolve().parents[4] / "contract/sidecar-tailcat/mobile-local-v1.json"
+    cases = json.loads(vectors.read_text())
+    target = cases["valid"][0]
+    for enabled in (False, True):
+        receipt = tmp_path / f"local-{enabled}.jsonl"
+        controller = ForwardingSidecarController(
+            (sys.executable, str(FIXTURE)), _up(tmp_path),
+            environ={"FAKE_FORWARD_RECEIPT": str(receipt), "FAKE_MOBILE_LOCAL": str(int(enabled))},
+        )
+        try:
+            assert controller.mobile_expose_capable is enabled
+            if enabled:
+                for invalid in [*cases["invalid"], f"unix:{tmp_path / 'legacy.sock'}"]:
+                    with pytest.raises(ForwardingSidecarError, match="BAD_REQUEST"):
+                        controller.mobile_expose(7449, invalid)
+                for valid in cases["valid"]:
+                    assert controller.mobile_expose(7449, valid)["target"] == valid
+                    controller.mobile_unexpose(7449)
+            else:
+                with pytest.raises(ForwardingSidecarError) as exc:
+                    controller.mobile_expose(7449, target)
+                assert exc.value.code == "SIDECAR_EXPOSE_UNSUPPORTED"
+        finally:
+            controller.close()
+        commands = [json.loads(line) for line in receipt.read_text().splitlines()]
+        assert [c["target"] for c in commands if c["op"] == "mobile-expose"] == (cases["valid"] if enabled else [])
+
+
+def test_mobile_expose_rejects_another_listen_generation() -> None:
+    controller = object.__new__(ForwardingSidecarController)
+    controller._mobile_expose_capable = True
+    controller._mobile_exposed_port = None
+    controller._request = lambda *_: {"port": 7449, "target": "local:" + "a" * 32, "proxyProtocol": "v2"}
+    with pytest.raises(ForwardingSidecarError, match="does not match"):
+        controller.mobile_expose(7449, "local:" + "b" * 32)
+    assert controller.mobile_exposed_port is None

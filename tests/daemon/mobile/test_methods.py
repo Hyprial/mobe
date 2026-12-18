@@ -16,7 +16,7 @@ from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.api.request_catalog.mobile import (
     DEFAULT_MOBILE_PORT, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_PAIR_CREATE_SPEC,
     MOBILE_PAIR_REVOKE_SPEC, MOBILE_PAIR_STATUS_SPEC, PAIRING_TTL_MS, SIDECAR_EXPOSE_UNSUPPORTED,
-    derive_target_host, desired_mobile_exposure_for_app, mobile_ingress_socket_path,
+    derive_target_host, desired_mobile_exposure_for_app,
     parse_intro_code, parse_pairing_code,
 )
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
@@ -27,9 +27,10 @@ from tests.support.runtime._owned_applications import owned_applications as owne
 from tests.support.runtime._tmp import mobe_test_tmp_root
 
 from .support import (
-    CLIENT_PUBLIC_A as CP_A, CLIENT_PUBLIC_B as CP_B, FakeClock, FakeDaemonApp as App,
-    FakeForwardingSupervisor as Sup, TEST_ISSUER, TEST_OWNER, TEST_OWNER_UID, TEST_USER_ID,
-    VECTOR_ADDRESS as ADDR, VECTOR_SERVER_PUBLIC as PUB, bind_home_identity,
+    CLIENT_PUBLIC_A as CP_A, CLIENT_PUBLIC_B as CP_B, FAKE_MOBILE_INGRESS_TARGET, FakeClock,
+    FakeDaemonApp as App, FakeForwardingSupervisor as Sup, TEST_ISSUER, TEST_OWNER,
+    TEST_OWNER_UID, TEST_USER_ID, VECTOR_ADDRESS as ADDR, VECTOR_SERVER_PUBLIC as PUB,
+    bind_home_identity,
 )
 
 _inv = METHOD_REGISTRY.invoke
@@ -191,7 +192,7 @@ def _pair_binding(app: App, created: dict[str, object], client_public: str, name
 
 def test_pair_create_wires_mobile_expose_and_rejects_unsupported_or_busy(tmp_path: Path) -> None:
     bind_home_identity(tmp_path)
-    expected_target = f'unix:{mobile_ingress_socket_path(tmp_path)}'
+    expected_target = FAKE_MOBILE_INGRESS_TARGET
 
     for app, expected_code in (
         (App(mobe_home=tmp_path, forwarding_supervisor=Sup(address=ADDR, mobile_expose_capable=False)), SIDECAR_EXPOSE_UNSUPPORTED),
@@ -242,7 +243,6 @@ def test_restart_daemon_replays_persisted_custom_port_and_logs_unexpose_warn(
         monkeypatch.delenv(k, raising=False)
 
     bind_home_identity(home, owner=TEST_OWNER, user_id=TEST_USER_ID, issuer=TEST_ISSUER)
-    expected_target = f'unix:{mobile_ingress_socket_path(home)}'
 
     app = App(mobe_home=home, forwarding_supervisor=Sup(address=ADDR))
     created = _inv(app, 'mobile.pair.create', {'port': 7555})
@@ -258,8 +258,10 @@ def test_restart_daemon_replays_persisted_custom_port_and_logs_unexpose_warn(
     restarted._forwarding_supervisor = sup_restarted
     try:
         restarted._start_mobile_admission()
-        assert desired_mobile_exposure_for_app(restarted) == (7555, expected_target)
-        assert sup_restarted.mobile_expose_calls == [(7555, expected_target)]
+        restarted_target = restarted.mobile_ingress_target()
+        assert restarted_target is not None and restarted_target.startswith('local:') and len(restarted_target) == 38
+        assert desired_mobile_exposure_for_app(restarted) == (7555, restarted_target)
+        assert sup_restarted.mobile_expose_calls == [(7555, restarted_target)]
     finally:
         if restarted._mobile_admission_server is not None:
             restarted._mobile_admission_server.close()
@@ -275,8 +277,11 @@ def test_restart_daemon_replays_persisted_custom_port_and_logs_unexpose_warn(
     try:
         assert legacy.mobile_access_store().exposed_port() is None
         legacy._start_mobile_admission()
-        assert desired_mobile_exposure_for_app(legacy) == (DEFAULT_MOBILE_PORT, expected_target)
-        assert sup_legacy.mobile_expose_calls == [(DEFAULT_MOBILE_PORT, expected_target)]
+        legacy_target = legacy.mobile_ingress_target()
+        assert legacy_target is not None and legacy_target.startswith('local:') and len(legacy_target) == 38
+        assert legacy_target != restarted_target
+        assert desired_mobile_exposure_for_app(legacy) == (DEFAULT_MOBILE_PORT, legacy_target)
+        assert sup_legacy.mobile_expose_calls == [(DEFAULT_MOBILE_PORT, legacy_target)]
     finally:
         if legacy._mobile_admission_server is not None:
             legacy._mobile_admission_server.close()
@@ -289,3 +294,24 @@ def test_restart_daemon_replays_persisted_custom_port_and_logs_unexpose_warn(
         lvl == 'warn' and ev == 'mobile.expose.unexpose_failed' and kw.get('port') == 7555
         for lvl, _comp, ev, kw in warn_app.logs
     )
+
+
+def test_mobile_methods_reject_non_canonical_ingress_targets(tmp_path: Path) -> None:
+    bind_home_identity(tmp_path)
+    app = App(mobe_home=tmp_path, forwarding_supervisor=Sup(address=ADDR))
+    created = _inv(app, 'mobile.pair.create', {})
+    _pair_binding(app, created, CP_A, 'Phone A')
+    bad_targets = (
+        '',
+        'unix:/tmp/mobe.sock',
+        'pipe:' + ('a' * 32),
+        'tcp:127.0.0.1:7449',
+        'local:' + ('A' * 32),
+        'local:' + ('a' * 31),
+        'local:' + ('a' * 32) + '\n',
+        'local:../' + ('a' * 29),
+    )
+    for bad in bad_targets:
+        app.mobile_ingress_target = lambda value=bad: value  # type: ignore[method-assign]
+        assert desired_mobile_exposure_for_app(app) is None
+        _err(app, 'mobile.pair.create', {}, 'FORWARDING_UNAVAILABLE')

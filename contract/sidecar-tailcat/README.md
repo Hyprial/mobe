@@ -341,12 +341,14 @@ v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 
 ## mobile-expose-v1
 
-`hello.capabilities` 增加 `mobile-expose-v1`，用于将移动端专属端口（默认 `7449`，避开 `7447` `peerPort` 与 `7448` `controlPort`）转发到本机 `0700` 私有目录内的 daemon 移动接入 Unix socket（`<MOBE_HOME>/state/mobile-ingress/mobile.sock`）：
+`mobile-expose-v1` 用于将移动端专属端口（默认 `7449`）转发到本机 daemon 的私有移动入口。`mobile-local-v1` 是新增的可选 `hello.capabilities` 项，表示边车同时支持统一目标和首字节前的服务端身份核验，协议版本仍为 v8。新 daemon 仅在同时见到这两项能力时发布目标，不回退到旧边车的无核验转发。
 
-- `mobile-expose` 命令严格接受键 `v`、`op`、`requestId`、`port`（`1024..=65535`）、`target`（必须为清洁绝对 `unix:` 路径且其直接父目录经 `privatefs.ProxyTarget` 校验为本用户 `0700` 非符号链接目录；严禁 `tcp:` target）。
-- `mobile-unexpose` 命令严格接受键 `v`、`op`、`requestId`、`port`（`1024..=65535`）。
-- 响应事件为 `mobile-exposed`（携带 `v`、`event`、`requestId`、`port`、`target`、`proxyProtocol: "v2"`）与 `mobile-unexposed`（携带 `v`、`event`、`requestId`、`port`）。
-- 准入语义：允许在启用 `membership` 时独立运行；拒绝与 `peerPort`、`controlPort` 或普通 `expose` 端口冲突（返回 `PORT_IN_USE`）。对每条已完成 Tailcat PSK WireGuard 握手的入站连接，通过 `inboundPeerKey` 实测对端公钥（失败即 fail-closed 关闭连接），强制写入带 TLV `0xE0` 对端 `nodekey:` 的 PROXY v2 头再转发给本机 Unix socket，由 daemon 移动准入层执行配对与 Bearer 鉴权。`mobile-unexpose` 与 `down` 立即关闭监听及所有已建立连接对。
+- `mobile-expose` 严格接受 `v`、`op`、`requestId`、`port`（`1024..=65535`）、`target`。新目标必须整串匹配 `local:[0-9a-f]{32}`，见[共享向量](mobile-local-v1.json)。不接受 TCP（包括回环）、任意管道名或路径转义；普通 `expose` 不接受 `local:`。
+- Linux 映射到 `/tmp/mobe-mobile-<euid>-<nonce>/s`，macOS 映射到 `/private/tmp/mobe-mobile-<euid>-<nonce>/s`。边车检查系统所有的真实 sticky 根、当前用户 `0700` 真实子目录和 `0600` socket。Windows 映射到 `\\.\pipe\mobe-mobile-<nonce>`，由 daemon 独占创建、仅对当前 TokenUser 开放，并禁止远端访问。无需读取提示文件或继承临时目录的环境配置。
+- 兼容旧 daemon 时，仅 Linux 与 macOS 仍接受清洁绝对 `unix:` 路径：直接父目录须通过原 `privatefs.ProxyTarget` 校验，且拨号时核对私有 socket。旧路径也必须进行同样的服务端核验。
+- `mobile-unexpose` 严格接受 `v`、`op`、`requestId`、`port`（`1024..=65535`）。`mobile-exposed` 回显 `v`、`event`、`requestId`、`port`、`target`、`proxyProtocol: "v2"`；`mobile-unexposed` 回显 `v`、`event`、`requestId`、`port`。`mobile-exposed` 只确认已注册监听。与 `peerPort`、`controlPort` 或普通暴露冲突返回 `PORT_IN_USE`。同端口同目标重复暴露幂等，不同目标冲突。
+- 启用 `membership` 时仍可独立运行。对每条入站连接，先通过 `inboundPeerKey` 获取经 Tailcat 认证的非零对端公钥，再对已连接的本机端点读取内核提供的服务端 PID（POSIX 同时核对 UID）。它必须是仍然存活、由操作系统在启动时确定的父 daemon；校验失败关闭，发出零字节。校验通过后才完整写入带有对端 `nodekey:` 的 PROXY v2 `0xE0` TLV 并双向转发，配对与 Bearer 鉴权仍由 daemon 移动准入层执行。
+- `mobile-unexpose`、`down` 和父控制通道关闭取消拨号、关闭监听和连接（包括正在写头的连接）并回收转发任务；失效的暴露不交付迟到的流。
 
 ## 首次副本同步
 

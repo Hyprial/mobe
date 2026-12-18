@@ -33,6 +33,7 @@ import pytest
 
 from mobe.kernel import (
     LocalIpcPeer,
+    connect_local_ipc,
     listen_local_ipc,
     local_ipc_path_limit,
     mkdir_private_directory,
@@ -126,15 +127,19 @@ class _FakeToken:
 
 
 class _FakeAcl:
-    def AddAccessAllowedAce(self, _rev: int, _access: int, _sid: object) -> None:
-        return None
+    def __init__(self) -> None:
+        self.aces: list[tuple[int, int, object]] = []
+
+    def AddAccessAllowedAce(self, rev: int, access: int, sid: object) -> None:
+        self.aces.append((rev, access, sid))
 
 
 class _FakeSecurityDescriptor:
-    def SetSecurityDescriptorDacl(
-        self, _present: bool, _dacl: object, _defaulted: bool
-    ) -> None:
-        return None
+    def __init__(self) -> None:
+        self.dacl: Any = None
+
+    def SetSecurityDescriptorDacl(self, _present: bool, dacl: object, _defaulted: bool) -> None:
+        self.dacl = dacl
 
 
 class _FakeSecurityAttributes:
@@ -146,6 +151,7 @@ class _FakePipeWin32:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self.handles: list[_FakeHandle] = []
+        self.create_calls: list[tuple[Any, ...]] = []
         self.operations: list[_FakeOverlapped] = []
         self.events: list[_FakeEvent] = []
         self.violations: list[str] = []
@@ -195,9 +201,10 @@ class _FakePipeWin32:
             self.operations.append(operation)
         return operation
 
-    def create_named_pipe(self, *_args: object) -> _FakeHandle:
+    def create_named_pipe(self, *args: object) -> _FakeHandle:
         handle = _FakeHandle(self)
         with self._lock:
+            self.create_calls.append(args)
             self.handles.append(handle)
         return handle
 
@@ -833,3 +840,158 @@ def test_fake_pipe_module_restores_sys_modules_before_tmp_path(
         assert real is not module.win32security
         assert hasattr(real, "PROTECTED_DACL_SECURITY_INFORMATION")
         assert hasattr(real.ACL(), "AddAccessAllowedAceEx")
+
+
+def test_mobile_pipe_has_distinct_rotating_target_and_private_hint(
+    fake_pipe_module, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobe.kernel.impl.manysys.ipc import local_ipc_backend, local_ipc_listen_supported, windows as ipc_windows
+
+    module, io = fake_pipe_module
+    monkeypatch.setitem(sys.modules, "mobe.kernel.impl.manysys.ipc.windows_pipe", module)
+    directory = tmp_path / "ingress"
+    mkdir_private_directory(directory)
+    endpoint = directory / "mobile.sock"
+    endpoint.write_text("stale-fixed-hint", encoding="utf-8")
+    stale_old = directory / ("mobile-" + ("0" * 32) + ".hint")
+    stale_old.write_text("stale-crashed-hint", encoding="utf-8")
+    targets = set()
+    with local_ipc_backend(WindowsPipeBackend()):
+        assert local_ipc_listen_supported() is True
+        for _ in range(2):
+            listener = listen_local_ipc(endpoint, exclusive=True, mobile=True)
+            try:
+                target = listener.forwarding_target
+                actual = listener.endpoint
+                assert target is not None and target.startswith("local:") and len(target) == 38
+                assert actual is not None and actual.parent == directory and actual != endpoint and target[6:] in actual.name
+                doc = json.loads(actual.read_text(encoding="utf-8"))
+                assert doc == {"transport": "windows-mobile-pipe-v1", "pipe": r"\\.\pipe\mobe-mobile-" + target[6:]}
+                assert private_metadata_violation(actual, actual.lstat(), mode=0o600) is None
+                pipe_name, open_mode, pipe_mode, *_rest, security = io.create_calls[-1]
+                assert pipe_name == doc["pipe"] and (open_mode & 0x00080000) and (pipe_mode & 8)
+                assert security.SECURITY_DESCRIPTOR.dacl.aces == [(2, 0x10000000, "S-1-5-21-fake")]
+                with monkeypatch.context() as mp:
+                    mp.setattr(ipc_windows.secrets, "token_hex", lambda _n=16, n=target[6:]: n)
+                    with pytest.raises(FileExistsError):
+                        listen_local_ipc(endpoint, exclusive=True, mobile=True)
+                targets.add(target)
+            finally:
+                listener.close()
+            assert listener.forwarding_target is None and not actual.exists()
+        assert endpoint.read_text(encoding="utf-8") == "stale-fixed-hint"
+        assert stale_old.read_text(encoding="utf-8") == "stale-crashed-hint" and len(targets) == 2
+        with pytest.raises(ValueError):
+            listen_local_ipc(endpoint, exclusive=False, mobile=True)
+        with pytest.raises(ValueError):
+            listen_local_ipc(endpoint, exclusive=True, mobile=True, gui_write_sid="S-1-4-1-1")
+
+        listener = listen_local_ipc(endpoint, exclusive=True, mobile=True)
+        actual = listener.endpoint
+        assert actual is not None
+        try:
+            actual.rename(directory / "moved-mobile.hint")
+            actual.write_text("foreign-hint", encoding="utf-8")
+        finally:
+            listener.close()
+        assert actual.read_text(encoding="utf-8") == "foreign-hint"
+
+        dialed: list[str] = []
+        monkeypatch.setattr(module.win32file, "CreateFile", lambda name, *_a: (dialed.append(name), _FakeHandle(io))[1], raising=False)
+        regular_pipe = r"\\.\pipe\mobe-" + ("b" * 32)
+        mobile_pipe = r"\\.\pipe\mobe-mobile-" + ("c" * 32)
+        endpoint.write_text(json.dumps({"transport": "windows-pipe-v1", "pipe": regular_pipe}), encoding="utf-8")
+        module.connect(endpoint, 0.1).close()
+        custom_mobile = directory / "custom.hint"
+        custom_mobile.write_text(json.dumps({"transport": "windows-mobile-pipe-v1", "pipe": mobile_pipe}), encoding="utf-8")
+        module.connect(custom_mobile, 0.1).close()
+        assert dialed == [regular_pipe, mobile_pipe]
+        for bad_doc in (
+            {"transport": "windows-mobile-pipe-v1", "pipe": regular_pipe},
+            {"transport": "windows-pipe-v1", "pipe": mobile_pipe},
+            {"transport": "unknown-v1", "pipe": mobile_pipe},
+        ):
+            bad_hint = directory / "bad.hint"
+            bad_hint.write_text(json.dumps(bad_doc), encoding="utf-8")
+            with pytest.raises(OSError, match="invalid local Windows IPC endpoint"):
+                module.connect(bad_hint, 0.1)
+
+
+def test_mobile_pipe_reject_remote_clients_flag_and_negative_control(
+    fake_pipe_module, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobe.kernel.impl.manysys.ipc import local_ipc_backend
+
+    module, io = fake_pipe_module
+    monkeypatch.setitem(sys.modules, "mobe.kernel.impl.manysys.ipc.windows_pipe", module)
+    directory = tmp_path / "ingress"
+    mkdir_private_directory(directory)
+    seen_modes: list[tuple[int, int]] = []
+    real_create = io.create_named_pipe
+
+    def require_reject_remote(name: object, open_mode: int, pipe_mode: int, *rest: object):
+        seen_modes.append((open_mode, pipe_mode))
+        if not (pipe_mode & 8):
+            raise _FakeWinError(87)
+        return real_create(name, open_mode, pipe_mode, *rest)
+
+    monkeypatch.setattr(module.win32pipe, "CreateNamedPipe", require_reject_remote)
+    with pytest.raises(_FakeWinError):
+        require_reject_remote(r"\\.\pipe\mobe-mobile-" + ("0" * 32), 0x00080000, 0)
+    seen_modes.clear()
+    with local_ipc_backend(WindowsPipeBackend()):
+        listener = listen_local_ipc(directory / "mobile.sock", exclusive=True, mobile=True)
+        try:
+            io.complete_connect(io.operations[0])
+            stream, _peer = listener.accept()
+            stream.close()
+        finally:
+            listener.close()
+    assert len(seen_modes) == 2
+    assert (seen_modes[0][0] & 0x00080000) != 0 and (seen_modes[0][1] & 8) == 8
+    assert (seen_modes[1][0] & 0x00080000) == 0 and (seen_modes[1][1] & 8) == 8
+    monkeypatch.setattr(module.win32pipe, "CreateNamedPipe", lambda *_a: (_ for _ in ()).throw(_FakeWinError(5)))
+    with local_ipc_backend(WindowsPipeBackend()):
+        with pytest.raises(_FakeWinError):
+            listen_local_ipc(directory / "mobile.sock", exclusive=True, mobile=True)
+
+
+@_WIN32_ONLY
+def test_win32_mobile_pipe_live_dacl_grants_only_current_token_user(tmp_path: Path) -> None:
+    import win32api
+    import win32con
+    import win32security
+
+    directory = tmp_path / "ingress"
+    mkdir_private_directory(directory)
+    stale = directory / "mobile.sock"
+    stale.write_text("stale", encoding="utf-8")
+    listener = listen_local_ipc(stale, exclusive=True, mobile=True)
+    try:
+        actual = listener.endpoint
+        assert actual is not None and actual != stale and actual.parent == directory
+        token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+        try:
+            current_sid = win32security.ConvertSidToStringSid(win32security.GetTokenInformation(token, win32security.TokenUser)[0])
+        finally:
+            token.Close()
+        dacl = win32security.GetSecurityInfo(
+            listener._listener.handle, win32security.SE_KERNEL_OBJECT, win32security.DACL_SECURITY_INFORMATION,
+        ).GetSecurityDescriptorDacl()
+        assert dacl is not None and dacl.GetAceCount() == 1
+        ace = dacl.GetAce(0)
+        (ace_type, _flags), mask, sid = ace if len(ace) == 3 and isinstance(ace[0], tuple) else ((ace[0], ace[1]), ace[2], ace[3])
+        assert ace_type == win32security.ACCESS_ALLOWED_ACE_TYPE
+        assert win32security.ConvertSidToStringSid(sid) == current_sid and bool(mask & (0x1 | win32con.GENERIC_ALL))
+        accepted: dict[str, Any] = {}
+        worker = threading.Thread(target=lambda: accepted.setdefault("pair", listener.accept()), daemon=True)
+        worker.start()
+        with connect_local_ipc(actual, 2.0) as client:
+            worker.join(2.0)
+            assert not worker.is_alive()
+            with accepted["pair"][0] as server_stream:
+                client.sendall(b"ping")
+                assert server_stream.recv(4) == b"ping"
+    finally:
+        listener.close()
+    assert not actual.exists() and stale.read_text(encoding="utf-8") == "stale"

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import secrets
 from typing import Any
 
 from mobe.kernel.impl.manysys.fs.private_access import write_private_file_atomic
@@ -37,16 +38,31 @@ def _pipe_peer(connection: Any) -> LocalIpcPeer:
 class WindowsPipeBackend:
     """The current-user named pipe behind the local IPC seam."""
 
+    def listen_supported(self) -> bool:
+        try:
+            from mobe.kernel.impl.manysys.ipc.windows_pipe import PipeListener
+        except (ImportError, OSError):
+            return False
+        return callable(PipeListener)
+
     def listen(
         self, endpoint: Path, *, backlog: int, gui_write_sid: str | None,
-        exclusive: bool = False,
+        exclusive: bool = False, mobile: bool = False,
     ) -> LocalIpcListener:
         from mobe.kernel.impl.manysys.ipc.windows_pipe import PipeListener
 
+        if mobile and (not exclusive or gui_write_sid is not None):
+            raise ValueError("mobile ingress requires an exclusive current-user listener")
         if not exclusive:
             listener = PipeListener(endpoint, gui_write_sid=gui_write_sid)
-            return LocalIpcListener(listener, peer_factory=_pipe_peer)
+            return LocalIpcListener(listener, peer_factory=_pipe_peer, endpoint=Path(endpoint))
 
+        nonce = secrets.token_hex(16) if mobile else None
+        actual_endpoint = (
+            Path(endpoint).parent / f"mobile-{nonce}.hint"
+            if mobile
+            else Path(endpoint)
+        )
         identity: os.stat_result | None = None
 
         def record_identity(metadata: os.stat_result) -> None:
@@ -55,20 +71,30 @@ class WindowsPipeBackend:
 
         def publish(hint: bytes) -> None:
             write_private_file_atomic(
-                endpoint, hint, exclusive=True, create_parent=False,
+                actual_endpoint, hint, exclusive=True, create_parent=False,
                 before_publish=record_identity,
             )
 
         def remove_hint() -> None:
             if identity is not None:
-                unlink_owned_endpoint(endpoint, identity)
+                unlink_owned_endpoint(actual_endpoint, identity)
 
         try:
-            listener = PipeListener(endpoint, gui_write_sid=gui_write_sid, publish_hint=publish)
+            listener = PipeListener(
+                actual_endpoint,
+                gui_write_sid=gui_write_sid,
+                publish_hint=publish,
+                mobile=mobile,
+                nonce=nonce,
+            )
         except BaseException:
             remove_hint()
             raise
-        return LocalIpcListener(listener, peer_factory=_pipe_peer, remove_endpoint=remove_hint)
+        return LocalIpcListener(
+            listener, peer_factory=_pipe_peer, remove_endpoint=remove_hint,
+            forwarding_target=listener.forwarding_target,
+            endpoint=actual_endpoint,
+        )
 
     def connect(
         self, endpoint: Path, timeout: float, *, clock: Any | None = None

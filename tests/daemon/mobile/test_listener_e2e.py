@@ -204,7 +204,7 @@ def _ready_server(tmp_path: Path) -> tuple[_RpcCapableFakeApp, MobileAdmissionSe
     sock_path = mobile_ingress_socket_path(tmp_path)
     server = MobileAdmissionServer(app, socket_path=sock_path, handshake_timeout=2.0, idle_timeout=5.0)
     assert server.start() is True
-    return app, server, sock_path, derive_target_host(owner_uid, VECTOR_SERVER_PUBLIC)
+    return app, server, server.socket_path, derive_target_host(owner_uid, VECTOR_SERVER_PUBLIC)
 
 
 @pytest.fixture
@@ -387,6 +387,43 @@ def test_authenticated_rpc_stream_all_methods_security_and_live_revoke(short_tmp
         server.close()
 
 
+@pytest.mark.parametrize("available", [False, True])
+def test_stream_request_handoff_owns_authenticated_stream_until_return(
+    short_tmp: Path, monkeypatch: pytest.MonkeyPatch, available: bool,
+) -> None:
+    from mobe.core.edge.api.request_catalog import mobile
+
+    app, server, path, host = _ready_server(short_tmp)
+    calls = []
+
+    def serve(app_arg, session, frame, *, stream, stop_event, registry, expected_target_host_resolver):
+        calls.append((app_arg, session.binding_id, frame, stop_event, registry, expected_target_host_resolver))
+        write_frame(stream, {"type": "test-handoff"})
+
+    monkeypatch.setattr(mobile, "serve_stream_request", serve if available else None, raising=False)
+    try:
+        bearer = _pair_over_wire(app, path, host)
+        frame = {"wire": WIRE_PROTOCOL, "type": "stream-request", "requestId": _req_id("s", 3)}
+        with _dial(path) as conn:
+            write_frame(conn, _hello_msg(2, host, bearer))
+            hello = read_frame(conn)
+            assert hello is not None and hello["ok"] is True
+            write_frame(conn, frame)
+            reply = read_frame(conn)
+            assert reply is not None
+            if available:
+                assert reply == {"type": "test-handoff"}
+                assert len(calls) == 1 and calls[0][1]
+                assert calls[0] == (app, calls[0][1], frame, server._stop_event, None, None)
+            else:
+                assert reply["code"] == ipc_errors.INVALID_ARGUMENT
+                assert not calls
+            _assert_closed_without_frame(conn)
+    finally:
+        server.close()
+    assert not server._binding_streams
+
+
 def test_close_wakes_idle_worker_immediately_with_zero_thread_leaks(short_tmp: Path) -> None:
     owner_uid = bind_home_identity(short_tmp)
     app = _RpcCapableFakeApp(
@@ -399,6 +436,7 @@ def test_close_wakes_idle_worker_immediately_with_zero_thread_leaks(short_tmp: P
     target_host = derive_target_host(owner_uid, VECTOR_SERVER_PUBLIC)
     server = MobileAdmissionServer(app, socket_path=sock_path, handshake_timeout=2.0, idle_timeout=10.0)
     assert server.start() is True
+    sock_path = server.socket_path
     conn = None
     try:
         bearer = _pair_over_wire(app, sock_path, target_host, tag_base=70)
@@ -432,6 +470,7 @@ def test_handshake_total_deadline_stops_slow_drip_peer(short_tmp: Path) -> None:
     sock_path = mobile_ingress_socket_path(short_tmp)
     server = MobileAdmissionServer(app, socket_path=sock_path, handshake_timeout=0.4, idle_timeout=5.0)
     assert server.start() is True
+    sock_path = server.socket_path
     try:
         with _dial(sock_path, CLIENT_PUBLIC_A) as conn:
             started = time.monotonic()
@@ -488,10 +527,114 @@ def test_daemon_application_starts_and_closes_mobile_admission_cleanly(
     before_threads = {t.name for t in threading.enumerate() if t.name.startswith("mobile-admission")}
     try:
         app._start_mobile_admission()
-        sock_path = mobile_ingress_socket_path(home)
+        sock_path = app._mobile_admission_server.socket_path
         assert sock_path.exists()
     finally:
         app._close()
     assert not sock_path.exists()
     after_threads = {t.name for t in threading.enumerate() if t.name.startswith("mobile-admission")}
     assert after_threads == before_threads
+
+
+def test_unbounded_backend_can_listen_and_publishes_only_its_live_target(short_tmp: Path) -> None:
+    from mobe.kernel.impl.manysys.ipc import active_local_ipc_backend, local_ipc_backend
+
+    inner = active_local_ipc_backend()
+    backend = SimpleNamespace(listen_supported=lambda: True, path_limit=lambda: None, listen=inner.listen)
+    app = SimpleNamespace(mobe_home=short_tmp)
+    server = MobileAdmissionServer(app)
+    app._mobile_admission_server = server
+    with local_ipc_backend(backend):
+        try:
+            assert server.start()
+            target = DaemonApplication.mobile_ingress_target(app)
+            assert target is not None and target.startswith("local:") and len(target) == 38
+            actual = server.socket_path
+            assert actual.exists()
+            if os.name == "posix":
+                assert actual.parent.name.endswith(target[6:])
+                assert stat.S_IMODE(actual.stat().st_mode) == 0o600
+            assert server.start() and server.forwarding_target == target
+        finally:
+            server.close()
+        assert DaemonApplication.mobile_ingress_target(app) is None
+        assert not actual.exists()
+        if os.name == "posix":
+            assert not actual.parent.exists()
+        try:
+            assert server.start() and server.forwarding_target != target
+        finally:
+            server.close()
+
+
+def test_unsupported_listener_does_not_bind_even_with_path_budget(short_tmp: Path) -> None:
+    from mobe.kernel.impl.manysys.ipc import local_ipc_backend
+
+    backend = SimpleNamespace(listen_supported=lambda: False, path_limit=lambda: 100)
+    server = MobileAdmissionServer(SimpleNamespace(mobe_home=short_tmp))
+    with local_ipc_backend(backend):
+        assert not server.start()
+    assert not server.socket_path.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode and symlink checks apply on POSIX")
+def test_mobile_admission_rejects_unsafe_parent_and_preserves_foreign_file(short_tmp: Path) -> None:
+    bad_home = short_tmp / "bad-mode-home"
+    bad_dir = mobile_ingress_socket_path(bad_home).parent
+    bad_dir.mkdir(parents=True, mode=0o755)
+    os.chmod(bad_dir, 0o755)
+    bad_server = MobileAdmissionServer(SimpleNamespace(mobe_home=bad_home))
+    with pytest.raises(OSError, match="unsafe mobile ingress endpoint"):
+        bad_server.start()
+    assert bad_server.forwarding_target is None
+
+    link_home = short_tmp / "link-home"
+    real_target = short_tmp / "real-target"
+    real_target.mkdir(mode=0o700)
+    link_dir = mobile_ingress_socket_path(link_home).parent
+    link_dir.parent.mkdir(parents=True, mode=0o700)
+    link_dir.symlink_to(real_target)
+    link_server = MobileAdmissionServer(SimpleNamespace(mobe_home=link_home))
+    with pytest.raises(OSError, match="unsafe mobile ingress endpoint"):
+        link_server.start()
+    assert link_server.forwarding_target is None
+
+    sentinel_home = short_tmp / "sentinel-home"
+    sentinel_path = mobile_ingress_socket_path(sentinel_home)
+    sentinel_path.parent.mkdir(parents=True, mode=0o700)
+    os.chmod(sentinel_path.parent, 0o700)
+    sentinel_path.write_text("do-not-unlink", encoding="utf-8")
+    sentinel_server = MobileAdmissionServer(SimpleNamespace(mobe_home=sentinel_home))
+    try:
+        assert sentinel_server.start() is True
+        assert sentinel_path.read_text(encoding="utf-8") == "do-not-unlink"
+    finally:
+        sentinel_server.close()
+    assert sentinel_path.read_text(encoding="utf-8") == "do-not-unlink"
+
+
+def test_two_homes_coexist_with_distinct_targets_and_isolated_cleanup(short_tmp: Path) -> None:
+    home_a = short_tmp / "home-a"
+    home_b = short_tmp / "home-b"
+    server_a = MobileAdmissionServer(SimpleNamespace(mobe_home=home_a))
+    server_b = MobileAdmissionServer(SimpleNamespace(mobe_home=home_b))
+    try:
+        assert server_a.start() is True
+        assert server_b.start() is True
+        target_a = server_a.forwarding_target
+        target_b = server_b.forwarding_target
+        path_a = server_a.socket_path
+        path_b = server_b.socket_path
+        assert target_a is not None and target_b is not None and target_a != target_b
+        assert path_a != path_b and path_a.exists() and path_b.exists()
+        server_a.close()
+        assert server_a.forwarding_target is None
+        assert not path_a.exists()
+        assert server_b.forwarding_target == target_b
+        assert path_b.exists()
+        with connect_local_ipc(path_b, timeout=2.0) as conn:
+            assert conn is not None
+    finally:
+        server_a.close()
+        server_b.close()
+    assert not path_b.exists()

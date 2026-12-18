@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
-	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/mobileipc"
 )
 
 var serviceIdentifier = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -299,8 +300,13 @@ func parseMobileExpose(line []byte, raw map[string]json.RawMessage) (Command, er
 	if wire.Port < 1024 || wire.Port > 65535 {
 		return Command{}, ProtocolError("port must be an unprivileged TCP port")
 	}
-	if err := validateMobileTarget(wire.Target); err != nil {
-		return Command{}, ProtocolError(err.Error())
+	if !mobileipc.ValidSyntax(wire.Target) {
+		return Command{}, ProtocolError("invalid mobile IPC target")
+	}
+	if strings.HasPrefix(wire.Target, "unix:") {
+		if err := mobileipc.Validate(wire.Target); err != nil {
+			return Command{}, ProtocolError(err.Error())
+		}
 	}
 	return Command{
 		Op: "mobile-expose", RequestID: wire.RequestID,
@@ -338,12 +344,8 @@ func validateMobileEvent(event Event) error {
 		return ProtocolError("mobile event port is invalid")
 	}
 	if event.Event == "mobile-exposed" {
-		if !strings.HasPrefix(event.Target, "unix:") {
-			return ProtocolError("mobile-exposed target must be unix:")
-		}
-		path := strings.TrimPrefix(event.Target, "unix:")
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-			return ProtocolError("mobile-exposed target must be a clean absolute unix path")
+		if !mobileipc.ValidSyntax(event.Target) {
+			return ProtocolError("invalid mobile-exposed target")
 		}
 		if event.ProxyProtocol == nil || *event.ProxyProtocol != "v2" {
 			return ProtocolError("mobile-exposed proxyProtocol must be v2")

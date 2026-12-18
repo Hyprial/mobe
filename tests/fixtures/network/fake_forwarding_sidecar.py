@@ -231,6 +231,7 @@ if os.environ.get("FAKE_FORWARD_NO_MOBILE_EXPOSE") != "1":
             "connection-telemetry-v1",
             "client-key-derivation-v1",
             "mobile-expose-v1",
+            *(["mobile-local-v1"] if os.getenv("FAKE_MOBILE_LOCAL") == "1" else []),
             "derive",
         ],
     )
@@ -470,8 +471,8 @@ for raw in sys.stdin:
             type(port) is not int
             or not 1024 <= port <= 65535
             or not isinstance(target, str)
-            or not target.startswith("unix:")
-            or not os.path.isabs(target[5:])
+            or os.getenv("FAKE_MOBILE_LOCAL") != "1"
+            or not re.fullmatch(r"local:[0-9a-f]{32}", target)
         ):
             emit(
                 command,

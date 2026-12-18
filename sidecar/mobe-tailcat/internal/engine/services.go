@@ -20,15 +20,19 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/exposuregate"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/mobileipc"
+	"tailscale.com/types/key"
 )
 
 var serviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -359,6 +363,9 @@ func (e *Engine) handleServiceConnection(ctx context.Context, service *mappedSer
 // and proxyProtocol updates its admission gate in place and closes any
 // established connections no longer admitted by the new gate.
 func (e *Engine) Expose(ctx context.Context, exposure Exposure) (Exposure, error) {
+	if strings.HasPrefix(exposure.Target, "local:") {
+		return Exposure{}, ErrBadInput
+	}
 	mode := exposure.Admission
 	if mode == "" {
 		mode = exposuregate.ModeAllow
@@ -641,6 +648,26 @@ type MobileExposure struct {
 	ProxyProtocol string
 }
 
+type mobileExposure struct {
+	exposure MobileExposure
+	listener net.Listener
+	cancel   context.CancelFunc
+	done     chan struct{}
+	streams  map[net.Conn]*connPair
+}
+
+func (m *mobileExposure) close() {
+	m.cancel()
+	_ = m.listener.Close()
+	for remote, pair := range m.streams {
+		if pair == nil {
+			_ = remote.Close()
+		} else {
+			pair.close()
+		}
+	}
+}
+
 func (e *Engine) mobilePortConflictLocked(port int) bool {
 	return port == e.peerPort || (e.control != nil && port == e.controlPort) || e.exposed[port] != nil
 }
@@ -649,7 +676,7 @@ func (e *Engine) MobileExpose(ctx context.Context, port int, target string) (Mob
 	if port < 1024 || port > 65535 {
 		return MobileExposure{}, fmt.Errorf("%w: mobile port must be 1024..65535", ErrBadInput)
 	}
-	if err := validatePrivateProxyTarget(target); err != nil {
+	if err := mobileipc.Validate(target); err != nil {
 		return MobileExposure{}, fmt.Errorf("%w: %s", ErrBadInput, err.Error())
 	}
 	e.mu.Lock()
@@ -682,8 +709,8 @@ func (e *Engine) MobileExpose(ctx context.Context, port int, target string) (Mob
 		return MobileExposure{}, fmt.Errorf("listen on mobile port %d: %w", port, err)
 	}
 	e.mu.Lock()
-	if !e.up || e.mobilePortConflictLocked(port) {
-		notUp := !e.up
+	if !e.up || e.server != server || e.mobilePortConflictLocked(port) {
+		notUp := !e.up || e.server != server
 		e.mu.Unlock()
 		_ = listener.Close()
 		if notUp {
@@ -701,9 +728,9 @@ func (e *Engine) MobileExpose(ctx context.Context, port int, target string) (Mob
 		return MobileExposure{}, ErrPortInUse
 	}
 	acceptCtx, acceptCancel := context.WithCancel(e.ctx)
-	exposed := &exposedPort{
-		exposure: Exposure{Port: port, Target: target, ProxyProtocol: "v2"},
-		listener: listener, cancel: acceptCancel, pairs: make(map[*connPair]struct{}),
+	exposed := &mobileExposure{
+		exposure: MobileExposure{Port: port, Target: target, ProxyProtocol: "v2"},
+		listener: listener, cancel: acceptCancel, done: make(chan struct{}), streams: make(map[net.Conn]*connPair),
 	}
 	e.mobileExposed[port] = exposed
 	e.wg.Add(1)
@@ -714,25 +741,27 @@ func (e *Engine) MobileExpose(ctx context.Context, port int, target string) (Mob
 
 func (e *Engine) MobileUnexpose(port int) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if !e.up {
+		e.mu.Unlock()
 		return ErrNotUp
 	}
 	exposed := e.mobileExposed[port]
 	if exposed == nil {
+		e.mu.Unlock()
 		return ErrPortInUse
 	}
 	delete(e.mobileExposed, port)
-	exposed.cancel()
-	_ = exposed.listener.Close()
-	for pair := range exposed.pairs {
-		pair.close()
-	}
+	exposed.close()
+	e.mu.Unlock()
+	<-exposed.done
 	return nil
 }
 
-func (e *Engine) acceptMobileExposure(ctx context.Context, exposed *exposedPort) {
+func (e *Engine) acceptMobileExposure(ctx context.Context, exposed *mobileExposure) {
 	defer e.wg.Done()
+	defer close(exposed.done)
+	var workers sync.WaitGroup
+	defer workers.Wait()
 	for {
 		remote, err := exposed.listener.Accept()
 		if err != nil {
@@ -744,64 +773,57 @@ func (e *Engine) acceptMobileExposure(ctx context.Context, exposed *exposedPort)
 			_ = remote.Close()
 			return
 		}
-		e.wg.Add(1)
+		exposed.streams[remote] = nil
 		e.mu.Unlock()
-		go func(conn net.Conn) {
-			defer e.wg.Done()
-			e.handleMobileExposure(ctx, exposed, conn)
-		}(remote)
+		workers.Go(func() { e.handleMobileExposure(ctx, exposed, remote) })
 	}
 }
 
-func (e *Engine) handleMobileExposure(ctx context.Context, exposed *exposedPort, remote net.Conn) {
-	e.mu.Lock()
-	if !e.up || e.mobileExposed[exposed.exposure.Port] != exposed {
-		e.mu.Unlock()
+func (e *Engine) handleMobileExposure(ctx context.Context, exposed *mobileExposure, remote net.Conn) {
+	defer func() {
 		_ = remote.Close()
-		return
-	}
-	port, target := exposed.exposure.Port, exposed.exposure.Target
-	e.mu.Unlock()
-
+		e.mu.Lock()
+		delete(exposed.streams, remote)
+		e.mu.Unlock()
+	}()
 	pub, havePub := e.inboundPeerKey(remote)
 	if !havePub || pub.IsZero() {
 		e.deniedCount.Add(1)
-		_ = remote.Close()
 		return
 	}
-	if validatePrivateProxyTarget(target) != nil {
-		_ = remote.Close()
-		return
-	}
-	network, address := splitTarget(target)
-	local, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, network, address)
-	if err != nil {
-		_ = remote.Close()
-		return
-	}
+	e.forwardMobileExposure(ctx, exposed, remote, pub, mobileipc.Dial)
+}
+
+func (e *Engine) forwardMobileExposure(ctx context.Context, exposed *mobileExposure, remote net.Conn, pub key.NodePublic, dial func(context.Context, string) (net.Conn, error)) {
+	port := exposed.exposure.Port
 	header, err := buildProxyV2Header(remote.RemoteAddr(), remote.LocalAddr(), port, pub.String())
 	if err != nil {
-		_ = remote.Close()
-		_ = local.Close()
 		return
 	}
-	if _, err := local.Write(header); err != nil {
-		_ = remote.Close()
-		_ = local.Close()
+	local, err := dial(ctx, exposed.exposure.Target)
+	if err != nil {
 		return
 	}
 	pair := &connPair{left: remote, right: local, peerKey: pub}
+	defer pair.close()
 	e.mu.Lock()
-	if !e.up || e.mobileExposed[port] != exposed {
+	if ctx.Err() != nil || !e.up || e.mobileExposed[port] != exposed {
 		e.mu.Unlock()
-		pair.close()
 		return
 	}
-	exposed.pairs[pair] = struct{}{}
+	exposed.streams[remote] = pair
 	e.mu.Unlock()
-	e.splice(pair, func(_ spliceResult) {
-		e.mu.Lock()
-		delete(exposed.pairs, pair)
-		e.mu.Unlock()
-	})
+
+	if !writeMobileHeader(local, header) || ctx.Err() != nil {
+		return
+	}
+	collectSplice(pair, io.Copy)
+}
+
+func writeMobileHeader(local net.Conn, header []byte) bool {
+	if err := local.SetWriteDeadline(time.Now().Add(dialTimeout)); err != nil {
+		return false
+	}
+	n, err := local.Write(header)
+	return err == nil && n == len(header) && local.SetWriteDeadline(time.Time{}) == nil
 }

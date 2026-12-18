@@ -288,7 +288,7 @@ class DaemonApplication(
 
     def mobile_ingress_target(self) -> str | None:
         server = self._mobile_admission_server
-        return None if server is None else f"unix:{server.socket_path}"
+        return None if server is None else server.forwarding_target
 
     def trusted_owner_uid(self) -> str | None:
         if not self.owner:

@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import errno
 import os
+import secrets
 import socket
+import stat
 from functools import partial
 import struct
 import sys
@@ -31,10 +33,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from mobe.kernel.impl.manysys.fs.private_access import PrivateAccessUnsupported
 from mobe.kernel.impl.manysys.ipc.streams import (
     LocalIpcListener,
     LocalIpcPeer,
     LocalIpcStream,
+    rmdir_owned_directory,
+    same_owned_entry,
     unlink_owned_endpoint,
 )
 
@@ -139,13 +144,147 @@ def af_unix_path_limit() -> int | None:
     return None
 
 
+def _is_supported_posix_platform() -> bool:
+    return sys.platform == "darwin" or sys.platform.startswith("linux")
+
+
+def _mobile_posix_root() -> Path:
+    if sys.platform == "darwin":
+        return Path("/private/tmp")
+    if sys.platform.startswith("linux"):
+        return Path("/tmp")
+    raise PrivateAccessUnsupported("unsupported-mobile-platform")
+
+
+def _validate_mobile_posix_root(root: Path) -> None:
+    if not root.is_absolute():
+        raise PrivateAccessUnsupported("unsafe-mobile-root")
+    for ancestor in root.parents:
+        meta = ancestor.lstat()
+        if (
+            not stat.S_ISDIR(meta.st_mode)
+            or stat.S_ISLNK(meta.st_mode)
+            or meta.st_uid != 0
+            or ((meta.st_mode & 0o022) and not (meta.st_mode & stat.S_ISVTX))
+        ):
+            raise PrivateAccessUnsupported("unsafe-mobile-root")
+    meta = root.lstat()
+    if (
+        not stat.S_ISDIR(meta.st_mode)
+        or stat.S_ISLNK(meta.st_mode)
+        or meta.st_uid != 0
+        or not (meta.st_mode & stat.S_ISVTX)
+    ):
+        raise PrivateAccessUnsupported("unsafe-mobile-root")
+
+
+def _create_mobile_posix_dir(root: Path, euid: int, nonce: str) -> tuple[Path, os.stat_result]:
+    mobile_dir = root / f"mobe-mobile-{euid}-{nonce}"
+    os.mkdir(mobile_dir, 0o700)
+    dir_stat: os.stat_result | None = None
+    try:
+        dir_fd = os.open(
+            mobile_dir,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+        try:
+            opened = os.fstat(dir_fd)
+            if not stat.S_ISDIR(opened.st_mode) or opened.st_uid != euid:
+                raise PrivateAccessUnsupported("unsafe-mobile-directory")
+            dir_stat = opened
+            os.fchmod(dir_fd, 0o700)
+            hardened = os.fstat(dir_fd)
+        finally:
+            os.close(dir_fd)
+        current = mobile_dir.lstat()
+        if (
+            not stat.S_ISDIR(current.st_mode)
+            or stat.S_ISLNK(current.st_mode)
+            or current.st_uid != euid
+            or stat.S_IMODE(hardened.st_mode) != 0o700
+            or stat.S_IMODE(current.st_mode) != 0o700
+            or not os.path.samestat(hardened, current)
+        ):
+            raise PrivateAccessUnsupported("unsafe-mobile-directory")
+        return mobile_dir, current
+    except BaseException:
+        if dir_stat is not None:
+            rmdir_owned_directory(mobile_dir, dir_stat)
+        raise
+
+
 class PosixUnixBackend:
     """AF_UNIX sockets behind the local IPC seam."""
 
+    def listen_supported(self) -> bool:
+        return (
+            os.name == "posix"
+            and _is_supported_posix_platform()
+            and hasattr(socket, "AF_UNIX")
+        )
+
+    def _listen_mobile(self, *, backlog: int) -> LocalIpcListener:
+        root = _mobile_posix_root()
+        _validate_mobile_posix_root(root)
+        nonce = secrets.token_hex(16)
+        euid = os.geteuid()
+        mobile_dir, dir_stat = _create_mobile_posix_dir(root, euid, nonce)
+        actual_endpoint = mobile_dir / "s"
+        sock_stat: os.stat_result | None = None
+
+        def remove_mobile_endpoint() -> None:
+            if sock_stat is not None and same_owned_entry(mobile_dir, dir_stat):
+                unlink_owned_endpoint(actual_endpoint, sock_stat)
+            rmdir_owned_directory(mobile_dir, dir_stat)
+
+        server: socket.socket | None = None
+        try:
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(actual_endpoint))
+            bound = actual_endpoint.lstat()
+            if (
+                not stat.S_ISSOCK(bound.st_mode)
+                or stat.S_ISLNK(bound.st_mode)
+                or bound.st_uid != euid
+            ):
+                raise PrivateAccessUnsupported("unsafe-mobile-endpoint")
+            sock_stat = bound
+            os.chmod(actual_endpoint, 0o600)
+            verified = actual_endpoint.lstat()
+            if (
+                not stat.S_ISSOCK(verified.st_mode)
+                or stat.S_ISLNK(verified.st_mode)
+                or verified.st_uid != euid
+                or stat.S_IMODE(verified.st_mode) != 0o600
+                or not os.path.samestat(bound, verified)
+                or not same_owned_entry(mobile_dir, dir_stat)
+            ):
+                raise PrivateAccessUnsupported("unsafe-mobile-endpoint")
+            sock_stat = verified
+            server.listen(backlog)
+        except BaseException:
+            try:
+                remove_mobile_endpoint()
+            finally:
+                if server is not None:
+                    server.close()
+            raise
+        return LocalIpcListener(
+            server,
+            peer_factory=_peer,
+            remove_endpoint=remove_mobile_endpoint,
+            forwarding_target=f"local:{nonce}",
+            endpoint=actual_endpoint,
+        )
+
     def listen(
         self, endpoint: Path, *, backlog: int, gui_write_sid: str | None,
-        exclusive: bool = False,
+        exclusive: bool = False, mobile: bool = False,
     ) -> LocalIpcListener:
+        if mobile:
+            if not exclusive or gui_write_sid is not None:
+                raise ValueError("mobile ingress requires an exclusive current-user listener")
+            return self._listen_mobile(backlog=backlog)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         remove_endpoint = None
         try:
@@ -161,7 +300,10 @@ class PosixUnixBackend:
             finally:
                 server.close()
             raise
-        return LocalIpcListener(server, peer_factory=_peer, remove_endpoint=remove_endpoint)
+        return LocalIpcListener(
+            server, peer_factory=_peer, remove_endpoint=remove_endpoint,
+            endpoint=Path(endpoint),
+        )
 
     def connect(
         self, endpoint: Path, timeout: float, *, clock: Any | None = None

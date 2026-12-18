@@ -164,8 +164,12 @@ class MemoryPipeBackend:
         with self._lock:
             self._pending.pop(key, None)
 
+    def listen_supported(self) -> bool:
+        return True
+
     def listen(
-        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None
+        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None,
+        exclusive: bool = False, mobile: bool = False,
     ) -> LocalIpcListener:
         key = str(endpoint)
         with self._lock:

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import os
+import re
 
 from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
 
 
 class MobileExposeMixin:
-    """Protocol-v7 ``mobile-expose`` / ``mobile-unexpose`` controller operations."""
+    """Protocol-v8 ``mobile-expose`` / ``mobile-unexpose`` controller operations."""
 
     _mobile_expose_capable: bool
     _mobile_exposed_port: int | None
@@ -26,12 +26,12 @@ class MobileExposeMixin:
         if not self._mobile_expose_capable:
             raise ForwardingSidecarError(
                 "SIDECAR_EXPOSE_UNSUPPORTED: forwarding sidecar does not advertise "
-                "mobile-expose-v1; install a sidecar with mobile exposure support",
+                "the required mobile-expose-v1 and mobile-local-v1 capabilities",
                 code="SIDECAR_EXPOSE_UNSUPPORTED",
             )
 
     def mobile_expose(self, port: int, target: str) -> dict[str, object]:
-        """Expose a mobile-ingress Unix socket over PROXY v2 on a Tailcat port."""
+        """Expose a private mobile IPC endpoint over PROXY v2 on a Tailcat port."""
 
         self._require_mobile_expose_capability()
         if type(port) is not int or not 1024 <= port <= 65535:
@@ -39,13 +39,9 @@ class MobileExposeMixin:
                 "BAD_REQUEST: mobile port must be between 1024 and 65535",
                 code="BAD_REQUEST",
             )
-        if (
-            not isinstance(target, str)
-            or not target.startswith("unix:")
-            or not os.path.isabs(target[5:])
-        ):
+        if not isinstance(target, str) or not re.fullmatch(r"local:[0-9a-f]{32}", target):
             raise ForwardingSidecarError(
-                "BAD_REQUEST: mobile target must be an absolute unix: path",
+                "BAD_REQUEST: invalid mobile IPC target",
                 code="BAD_REQUEST",
             )
         event = self._request(
