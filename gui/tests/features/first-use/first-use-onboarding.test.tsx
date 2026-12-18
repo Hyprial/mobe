@@ -27,11 +27,13 @@ interface MountOptions {
   readonly hasProviders?: boolean;
   readonly providerApi?: ProviderAccountsApi;
   readonly route?: SettingsRoute;
+  readonly agentPorts?: unknown;
 }
 
 function mountSettings({
   accountActions,
   authenticated,
+  agentPorts,
   hasDeviceRead = true,
   hasProviders = true,
   providerApi,
@@ -69,7 +71,7 @@ function mountSettings({
       toast: vi.fn(),
     },
     capabilities: { account: accountActions },
-    ports: { device, providers, platforms: {}, profile: {}, avatar: {} },
+    ports: { device, providers, agentPorts, platforms: {}, profile: {}, avatar: {} },
     canCall: () => false,
     authenticated,
     route,
@@ -120,7 +122,7 @@ function setupTools(service: 'running' | 'stopped' = 'running', automatic = true
     }),
   };
   const { navigate } = mountSettings({
-    authenticated: true, providerApi,
+    authenticated: true, providerApi, agentPorts: { edit: { list: async () => [] }, model: {} },
     accountActions: {
       getAccountState: async () => snapshotOf({ status: 'authenticated', owner: 'alice' }, { status: 'ready' }),
     },
@@ -129,6 +131,58 @@ function setupTools(service: 'running' | 'stopped' = 'running', automatic = true
 }
 
 describe('device dependencies and first-use provider authorization', () => {
+  it('enters AI and tools independently from current device and preserves the return path', async () => {
+    const { user, inspect, missing, list, navigate } = setupTools('running', false);
+    const group = await screen.findByRole('region', { name: '当前设备' });
+    expect(inspect).not.toHaveBeenCalled();
+    await user.click(within(group).getByRole('button', { name: /接入 AI/ }));
+    expect(await screen.findByText('还没有接入 AI 引擎')).toBeVisible();
+    expect(inspect).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '添加' }));
+    expect(await screen.findByRole('heading', { name: '添加 AI 引擎' })).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: 'Pi' }));
+    await user.click(screen.getByRole('radio', { name: '账号登录' }));
+    await user.click(await screen.findByRole('radio', { name: 'Anthropic' }));
+    expect(await screen.findByRole('button', { name: '使用 Anthropic 账号登录' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '返回接入 AI' }));
+    await user.click(screen.getByRole('button', { name: '返回用户设置' }));
+    missing.add('pi');
+    list.mockClear();
+    await user.click(screen.getByRole('button', { name: /第三方依赖.*按需检测/ }));
+    expect(await screen.findByText('未安装')).toBeVisible();
+    expect(screen.getByRole('heading', { name: '模型网关' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '返回用户设置' }));
+    expect(screen.getByRole('button', { name: /第三方依赖.*4 项已安装/ })).toBeVisible();
+    expect(list).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('shows only confirmed member bindings and distinguishes partial reads from an empty list', async () => {
+    const inspect = vi.fn();
+    const accountActions: AccountActions = {
+      getAccountState: async () => snapshotOf({ status: 'authenticated', owner: 'alice' }, { status: 'ready' }),
+    };
+    const list = vi.fn(async () => [{ agentId: 'local', displayName: 'Code' }]);
+    const readMember = vi.fn(async ({ member }) => ({
+      agentId: 'local', member, cell: { intentMatches: member !== 'stale', revision: 7 },
+      binding: { configuration: { harness: member === 'stale' ? 'claude' : 'pi', model: 'example' } },
+    }));
+    mountSettings({ authenticated: true, accountActions, providerApi: { list: vi.fn(), tools: { inspect } },
+      agentPorts: { edit: { list, cellGet: async () => ({ cell: { revision: 7, members: [
+        { role: 'harness', ref: 'worker' }, { role: 'harness', ref: 'stale' }, { role: 'adapter', ref: 'other' },
+      ] } }) }, model: { readMember } },
+    });
+    const group = await screen.findByRole('region', { name: '当前设备' });
+    await userEvent.click(within(group).getByRole('button', { name: /接入 AI/ }));
+    expect(await screen.findByText(/部分绑定尚未确认/)).toBeVisible();
+    expect(screen.queryByText('Claude Code')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /Pi/ }));
+    expect(screen.getByText(/Code.*worker/)).toBeVisible();
+    expect(screen.getByText('example')).toBeVisible();
+    expect(readMember).toHaveBeenCalledTimes(2);
+    expect(inspect).not.toHaveBeenCalled();
+  });
+
   it('keeps Pi and Anthropic selected when both programs are missing and one recheck fails', async () => {
     const { user, missing, list, beginLogin } = setupTools('running', false);
     missing.add('magpie');

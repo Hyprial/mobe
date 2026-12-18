@@ -35,7 +35,8 @@ async function personalAgents(chat: ConnectedChatController, list: () => Promise
   return choices;
 }
 
-export function QuestionPicker({ draft, recap, onBack, onOpen }: {
+export function QuestionPicker({ draft, recap, onBack, onOpen, onSetup }: {
+  readonly onSetup?: () => void;
   readonly draft: string;
   readonly recap: RecapDraft;
   readonly onBack: () => void;
@@ -102,6 +103,8 @@ export function QuestionPicker({ draft, recap, onBack, onOpen }: {
       </>}
     <div className="question-actions">
       <Button variant="secondary" onClick={onBack}>返回修改</Button>
+      {onSetup && result && 'choices' in result && !result.choices.length &&
+        <Button onClick={onSetup}>配置 AI 引擎</Button>}
       {contacts && <Button variant="ghost" onClick={() => onOpen({ page: 'contacts' })}>去通讯录</Button>}
       {create && result && 'choices' in result && !result.choices.length && <Button variant="ghost" onClick={() => onOpen({ page: 'agent-create' })}>创建 Agent</Button>}
     </div>

@@ -41,6 +41,7 @@ import {
   type ConversationPorts,
 } from '../../features/chat';
 import { SearchView, useSearchController } from '../../features/chat-search';
+import { createProviderAccountsApi, EngineSetup, type ProviderAccountsApi } from '../../features/model';
 import { useJoinOrCreate } from '../../features/org';
 import { useCallback } from 'react';
 import { unavailableNotice } from '../../components/notifications';
@@ -48,7 +49,8 @@ import type { ChatRoute, GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type AvailabilityContext, type RouteContext } from './types';
 
-type Ctx = RouteContext<ConversationPorts>;
+type ChatPorts = ConversationPorts & { readonly providers?: ProviderAccountsApi };
+type Ctx = RouteContext<ChatPorts>;
 
 function useConversationNavigation({ shell: { navigate, notify }, canCall }: Ctx) {
   return useCallback((next: GuiRoute) => {
@@ -140,9 +142,9 @@ function useChatEntryAvailable({ capabilities }: AvailabilityContext<Conversatio
   return capabilities.chatTargets !== undefined || capabilities.messageRead !== undefined;
 }
 
-export const conversationsModule = defineRouteModule<ConversationPorts>({
+export const conversationsModule = defineRouteModule<ChatPorts>({
   id: 'conversations',
-  createPorts: (input) => createConversationPorts(input),
+  createPorts: (input) => ({ ...createConversationPorts(input), providers: createProviderAccountsApi(input) }),
   pages: {
     chat: (ctx) => <ChatRoutePage ctx={ctx} route={ctx.route} />,
     'chat-new': (ctx) => <ChatNewRoute ctx={ctx} />,
@@ -168,7 +170,8 @@ export const conversationsModule = defineRouteModule<ConversationPorts>({
   },
 
   sidebar: {
-    mobeCard: (ctx) => <MobeCard navigate={ctx.shell.navigate} />,
+    mobeCard: (ctx) => <MobeCard navigate={ctx.shell.navigate}
+      setup={ctx.authenticated && ctx.ports?.providers?.tools && <EngineSetup api={ctx.ports.providers} />} />,
     recents: (ctx) => <Recents ctx={ctx} />,
   },
 });

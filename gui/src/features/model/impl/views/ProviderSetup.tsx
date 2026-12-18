@@ -4,7 +4,6 @@ import type { ProviderAccountsApi } from '../provider-accounts-api';
 import { useProviderKeysController } from '../use-provider-keys-controller';
 import { SubscriptionLoginDialog } from './SubscriptionLoginDialog';
 import { canChooseTarget } from './provider-screen/provider-capabilities';
-
 import { SetupChoice, preferences, providerId, type Engine, type Method } from './SetupChoices';
 
 export function ProviderSetup({ api, engine, method, ready, initial, compact }: {

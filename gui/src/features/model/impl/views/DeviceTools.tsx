@@ -101,7 +101,6 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
   return <div className="device-tools">
     {checking && <p role="status">正在检测本机工具…</p>}
     {revision > 0 || !checking ? <>
-
       {engine ? <>
         {engine === 'agy' && <>
           <p>Antigravity 本机运行使用原生 Google 登录或 Agent 自有的 GEMINI_API_KEY，无需 Magpie。网关授权不改变本机登录。<Guide tool="agy" /></p>
