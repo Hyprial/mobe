@@ -70,7 +70,10 @@ class _WiringServicesMixin:
     def _owner_pairing(self, action, params):
         from mobe.core.app.composition.cell_delivery.approval import owner_pairing
 
-        return owner_pairing(self, action, params)
+        result = owner_pairing(self, action, params)
+        if action in ("join", "confirm") and (endpoint := getattr(self, "_owner_device_endpoint", None)):
+            endpoint.restore_feed()
+        return result
 
     def _owner_receiver(self, action, params):
         from mobe.core.app.composition.cell_delivery.receiver.selection import owner_receiver

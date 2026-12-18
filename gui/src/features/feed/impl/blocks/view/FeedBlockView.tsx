@@ -158,7 +158,20 @@ export function FeedBlockView({ model, actions }: FeedBlockViewProps) {
             ) : null}
           </div>
         ) : null}
-        {model.status === 'empty' ? (
+        {model.recovery && model.recovery !== 'complete' ? (
+          <div className="feed-notice" role="status">
+            <p className="feed-notice__text">{model.recovery === 'syncing' ? '正在同步动态…'
+              : model.recovery === 'partial' ? '部分动态尚未同步'
+              : '当前仅显示本机动态。要找回其他设备上的动态，请先完成本人设备配对。'}</p>
+            {model.recovery !== 'syncing' && actions.onRetry ? (
+              <Button variant="secondary" size="sm" onClick={actions.onRetry}>{FEED_COPY.retry}</Button>
+            ) : null}
+          </div>
+        ) : null}
+        {model.status === 'empty' && model.recovery === 'complete' && !model.header.filtered ? (
+          <EmptyState title="暂无动态" />
+        ) : null}
+        {model.status === 'empty' && (!model.recovery || (model.recovery === 'complete' && model.header.filtered)) ? (
           model.header.filtered ? (
             <EmptyState
               title={FEED_COPY.emptyFiltered}

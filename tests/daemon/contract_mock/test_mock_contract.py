@@ -305,6 +305,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "conversations.members.publish.set",
         "feed.blocks.publish",
         "feed.blocks.list",
+        "feed.blocks.recover",
         "feed.blocks.get",
         "feed.blocks.like.set",
         "feed.blocks.save.set",
