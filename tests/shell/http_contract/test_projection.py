@@ -335,7 +335,17 @@ def test_shared_status_text_defers_dispatch_to_the_envelope() -> None:
         "dispatch": "dispatched",
         "data": {"field": "agent"},
     }
-    Draft202012Validator(declared).validate(business_failure)
+    validator = Draft202012Validator(declared)
+    validator.validate(business_failure)
+    for invalid in (
+        {**business_failure, "dispatch": "unexpected"},
+        {**business_failure, "ok": True},
+        {**business_failure, "extra": True},
+        {**business_failure, "code": "UNKNOWN_ERROR"},
+        {**business_failure, "data": {"field": 7}},
+        {key: value for key, value in business_failure.items() if key != "code"},
+    ):
+        assert not validator.is_valid(invalid)
     structural_failure = {
         "schemaVersion": 1,
         "ok": False,

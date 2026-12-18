@@ -232,6 +232,8 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "org.fetch",
         "org.invite",
         "org.join",
+        "org.join.confirm",
+        "org.join.preview",
         "org.list",
         "org.address",
         "org.authority.configure",

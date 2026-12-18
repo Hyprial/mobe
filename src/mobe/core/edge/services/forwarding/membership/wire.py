@@ -111,6 +111,10 @@ def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 class MembershipWireMixin:
+    @property
+    def invite_preview_capable(self) -> bool:
+        return getattr(self, "_invite_preview_capable", False) is True
+
     def _validate_running_membership(self, event):
         readiness = event.get('readiness')
         if (event.get('requestId') != self._up['requestId']
@@ -184,8 +188,8 @@ class MembershipWireMixin:
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
-        if op in PREVIEW_OPERATIONS and not getattr(self, "_invite_preview_capable", False):
-            raise ForwardingSidecarError("Invitation check unavailable.", code="SERVICE_UNAVAILABLE")
+        if op in PREVIEW_OPERATIONS and not self.invite_preview_capable:
+            raise ForwardingSidecarError("Invitation check unavailable.", code=ipc_errors.SERVICE_UNAVAILABLE)
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")
         request_id = uuid.uuid4().hex

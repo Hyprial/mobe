@@ -92,7 +92,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
     void read();
     return () => { stale = true; };
   }, [engine, port, revision, native, onCount]);
-  if (!port) return <p>当前连接不支持检测本机工具。</p>;
+  if (!port) return null;
   const ready = (tool: Tool) => rows[tool]?.state === 'installed' && rows[tool]?.compatibility !== 'unsupported';
   const blocked = required.filter(t => !ready(t));
   const render = (tool: Tool) =>
