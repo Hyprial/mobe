@@ -344,7 +344,7 @@ describe('Recap in the connected chat', () => {
     expect(within(card).queryByRole('button', { name: '编辑' })).toBeNull();
   });
 
-  it('allows only the recap author to edit body and tags via conversations.block.edit', async () => {
+  it.each([false, true])('shows the edit impact only for published recaps (published=%s) and edits the same block', async published => {
     const editBlock = vi.fn(async (params: { conversationId: string; blockId: string; message?: string; tags?: readonly string[] }) => ({
       conversationId: params.conversationId,
       blockId: params.blockId,
@@ -355,7 +355,7 @@ describe('Recap in the connected chat', () => {
     }));
     const { capabilities } = world({
       groupHistory: async () => ({
-        entries: [recapEntry({ from: OWNER, author: OWNER })],
+        entries: [recapEntry({ from: OWNER, author: OWNER, published })],
         nextCursor: null,
       }),
     });
@@ -363,6 +363,13 @@ describe('Recap in the connected chat', () => {
       recap={{ editBlock } as unknown as Parameters<typeof useChatController>[0]['recap']} />);
     const card = await screen.findByRole('article', { name: 'Recap' });
     fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
+    const impact = '保存后，动态中的正文和标签会同步更新，已有引用仍指向这条小结。';
+    if (published) {
+      expect(within(card).getByLabelText('小结正文')).toHaveAccessibleDescription(impact);
+      expect(within(card).getByLabelText('标签')).toHaveAccessibleDescription(impact);
+    } else {
+      expect(within(card).queryByText(impact)).toBeNull();
+    }
     fireEvent.change(within(card).getByLabelText('小结正文'), { target: { value: '更新后的会议要点' } });
     fireEvent.change(within(card).getByLabelText('标签'), { target: { value: '会议, 待办' } });
     fireEvent.click(within(card).getByRole('button', { name: '保存' }));
@@ -374,6 +381,8 @@ describe('Recap in the connected chat', () => {
     }));
     expect(await within(card).findByText('更新后的会议要点')).toBeInTheDocument();
     expect(within(card).getByText('#待办')).toBeInTheDocument();
+    expect(within(card).queryByText(impact)).toBeNull();
+    expect(editBlock).toHaveBeenCalledTimes(1);
   });
 
   it.each(['settled', 'pending'])('uses fresh group history after leaving a %s publication', async phase => {
