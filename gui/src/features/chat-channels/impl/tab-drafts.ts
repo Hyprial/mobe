@@ -26,6 +26,7 @@ export class TabDrafts {
   private allowed = new Set<string>();
   private pending = new Map<string, symbol>();
   private active = true;
+  private removals = new Set<(address?: Address) => void>();
   notice?: string;
 
   constructor(private storage: Vault, private scope: string, resume: boolean) {
@@ -50,15 +51,23 @@ export class TabDrafts {
     }
   }
 
+  onDiscard(listener: (address?: Address) => void): void {
+    if (this.active) this.removals.add(listener);
+  }
+
   allow(
     sessions: readonly { peer: string; conversationId: string }[],
     groups: readonly { conversationId: string }[],
   ): void {
     if (!this.active) return;
+    const previous = this.allowed;
     this.allowed = new Set([
       ...sessions.map(s => JSON.stringify(['direct', s.peer, s.conversationId])),
       ...groups.map(g => JSON.stringify(['group', g.conversationId])),
     ]);
+    for (const id of previous) {
+      if (!this.allowed.has(id)) this.removals.forEach(notify => notify(JSON.parse(id)));
+    }
     for (const id of this.pending.keys()) if (!this.allowed.has(id)) this.pending.delete(id);
     const size = this.records.size;
     for (const id of this.records.keys()) if (!this.allowed.has(id)) this.records.delete(id);
@@ -103,7 +112,11 @@ export class TabDrafts {
     this.records.clear();
     this.pending.clear();
     this.allowed.clear();
-    if (clear) this.erase();
+    if (clear) {
+      this.erase();
+      this.removals.forEach(notify => notify());
+    }
+    this.removals.clear();
   }
 
   private erase(): void {
