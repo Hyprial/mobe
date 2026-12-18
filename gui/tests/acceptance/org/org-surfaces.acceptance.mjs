@@ -9,9 +9,8 @@
  *   成员 with the owner and member, 子组织 with the sub-organisation led by me, 机器 empty, and 文件 without 新建.
  * - The manage page's roster opens the member sheet; 移出组织 sends one `org.remove` preview, shows its typed
  *   failure, keeps 确认移除 disabled and never sends a confirm.
- * - Join from the switcher with a link that is not an invitation sends one `org.join`, says the invitation is
- *   invalid, joins nothing, and leaves the link out of the URL, storage and cookies; `org.join` bodies are not
- *   kept in evidence.
+ * - An invalid invitation triggers one `org.join.preview` from the switcher. The page reports the refusal,
+ *   sends no confirmation and keeps the link out of URLs, storage, cookies and recorded request bodies.
  * - The invite tab is not checked here yet: the userless invitation (owner 2026-12-09) replaces the account
  *   field, and its case is written against that contract once it reaches this branch.
  * - The old workspace's file move, machines and settings segments, `org.fetch` sync and `org.leave` are gone
@@ -133,11 +132,13 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     const dialog = await openOrgDialog(page);
     await dialog.getByRole('tab', { name: '用邀请链接加入' }).click();
     await dialog.getByLabel('邀请码或邀请链接').fill(link);
-    await dialog.getByRole('button', { name: '加入组织', exact: true }).click();
-    await dialog.getByText(/邀请无效或格式错误/).waitFor();
-    await waitFor(async () => app.answered('org.join').length === 1, 'org.join answered', 15_000);
-    assert.equal(app.answered('org.join')[0].body.ok, false);
-    assert.equal(app.sent('org.join').length, 1, 'org.join once, no retry');
+    await dialog.getByRole('button', { name: '核对组织', exact: true }).click();
+    await dialog.getByText('邀请已失效，请重新核对。', { exact: true }).waitFor();
+    await waitFor(async () => app.answered('org.join.preview').length === 1, 'org.join.preview answered', 15_000);
+    assert.equal(app.answered('org.join.preview')[0].body.ok, false);
+    assert.equal(app.sent('org.join.preview').length, 1, 'one preview, no retry');
+    assert.equal(app.sent('org.join.preview')[0].params, null);
+    assert.equal(app.sent('org.join.confirm').length + app.sent('org.join').length, 0, 'no join after refusal');
     assert.equal(await page.getByText(/已加入组织/).count(), 0, 'no joined state');
     const orgsAfter = (await ipcCall(daemon.socketPath, 'org.list', {})).orgs.map((row) => row.org).sort();
     assert.deepEqual(orgsAfter, orgsBefore, 'nothing joined');
@@ -151,17 +152,21 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
       const method = new URL(request.url()).pathname.split('/').at(-1);
       if (method === 'message.send' || method === 'conversations.post') writes.push(method);
     });
-    await open.click();
-    const unavailable = main.getByText('当前无法给这位成员发私信。', { exact: true });
+    const unavailable = people.getByText('成员身份尚未核验，暂时无法私聊', { exact: true });
     await unavailable.waitFor({ timeout: 10_000 });
+    assert.equal(await open.count(), 0);
     assert.equal(await main.locator('textarea:visible').count(), 0);
     const [retry] = await Promise.all([
-      page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/targets')),
-      main.getByRole('button', { name: '重试', exact: true }).click(),
+      page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/orgfs.members')
+        && response.request().postDataJSON().spaceId === rootSpaceId),
+      people.getByRole('button', { name: '重新读取成员身份', exact: true }).click(),
     ]);
     assert.equal(retry.status(), 200);
-    assert.equal(retry.request().postDataJSON().kind, 'agent');
+    assert.deepEqual((await retry.json()).result.members, roster.members);
+    await people.getByRole('button', { name: '重新读取成员身份', exact: true }).waitFor();
+    await people.getByText(account, { exact: true }).waitFor();
     await unavailable.waitFor({ timeout: 10_000 });
+    assert.equal(await open.count(), 0);
     assert.equal(await main.locator('textarea:visible').count(), 0);
     assert.deepEqual(writes, []);
     await assertNoCredentialLeak(app, [gui.grant, ...gui.secrets, 'not-a-credential']);
@@ -171,7 +176,7 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
       org,
       filesText,
       remove: { status: removeAnswer.status, code: removeAnswer.body?.code ?? removeAnswer.body?.error?.code ?? null },
-      join: app.answered('org.join'),
+      joinPreview: app.answered('org.join.preview'),
     })}\n`);
     process.stdout.write('PASS org-surfaces daemon: tabs read back, removal preview refused without confirm, invalid join refused\n');
   });
