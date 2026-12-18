@@ -48,6 +48,7 @@ import { landingRoute, type GuiPage } from './state/routes';
 export interface AppProps {
   readonly backend?: BackendState;
   readonly capabilities?: GuiCapabilities;
+  readonly chatDrafts?: GuiCapabilities['chatDrafts'];
   /**
    * Composition-only initial route: seeds `state.page` before any user
    * navigation. It never seeds business data, so a connected backend keeps
@@ -72,6 +73,7 @@ export interface AppProps {
 export function App({
   backend,
   capabilities,
+  chatDrafts,
   initialPage,
   onPageChange,
   initialState,
@@ -100,10 +102,12 @@ export function App({
 
   const effectiveState = useMemo(() => applyStateSeed(state, stateSeed), [state, stateSeed]);
 
-  const connectedCapabilities = useMemo(
-    () => backend?.status === 'connected' ? createConnectedGuiCapabilities(backend.connection) : undefined,
-    [backend],
-  );
+  const connectedCapabilities = useMemo(() => {
+    if (backend?.status !== 'connected') return undefined;
+    const ports = createConnectedGuiCapabilities(backend.connection);
+    return chatDrafts && ports.chatSession && backend.connection.descriptor.driver === 'daemon'
+      ? { ...ports, chatDrafts } : ports;
+  }, [backend, chatDrafts]);
   const effectiveCapabilities = useMemo<GuiCapabilities | undefined>(() => (
     connectedCapabilities === undefined
       ? capabilities

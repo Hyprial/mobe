@@ -130,6 +130,7 @@ import { type ConversationHead, type ConversationKind, type ConversationPage, ty
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, nextHistoryQuery, TAIL_HISTORY_QUERY, type HistoryProgress } from './history-progress';
 import { documentKey, readDirectoryPages } from './directory/pages';
 import { sendSessionsFromMessages } from './send-session-selection';
+import type { TabDrafts } from './tab-drafts';
 import { DirectDrafts, clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from './composer-draft';
 import { mergeMessages, readDirectTargets, targetOf, type Reader, type ConnectedChatTargetRow, type ReadChatTargets } from './direct-targets';
 
@@ -140,6 +141,7 @@ export const CONNECTED_CHAT_ABANDONED_NOTICE =
 
 
 export interface ConnectedChatPort {
+  readonly draftStore?: TabDrafts;
   readonly targets?: ReadChatTargets;
   readonly query?: (view: 'inbox' | 'outbox') => Promise<readonly QueryEntry[]>;
   readonly conversations?: (cursor?: string, kinds?: readonly ConversationKind[]) => Promise<ConversationPage>;
@@ -260,7 +262,20 @@ export class ConnectedChatController {
   private attaching = new Map<string, AttachBudget>();
   private directoryRefused = false;
 
-  constructor(private readonly port: ConnectedChatPort) {}
+  constructor(private readonly port: ConnectedChatPort) {
+    port.draftStore?.onDiscard(address => {
+      if (!address) {
+        this.tabDrafts.forget();
+        this.update({ drafts: {}, recapDrafts: {} });
+      } else if (address[0] === 'direct') {
+        const [, peer, id] = address;
+        this.tabDrafts.forget(peer, id);
+        if (this.snapshot.entries[peer]?.conversationId === id) {
+          this.update(clearAcceptedDraft(this.snapshot, this.snapshot, peer));
+        }
+      }
+    });
+  }
 
   getSnapshot = (): ConnectedChatSnapshot => this.snapshot;
 
@@ -401,6 +416,9 @@ export class ConnectedChatController {
 
   private applyDirectory(dir: Directory, source: 'startup' | 'refresh' | 'lookup'): void {
     const partial = dir.groupsUnknown && source !== 'startup';
+    if (!dir.groupsUnknown && this.port.isCurrentSession?.() !== false) {
+      this.port.draftStore?.allow(dir.sessions, dir.groups);
+    }
     const selected = new Set<string>();
     for (const session of dir.sessions) {
       this.documents.set(documentKey(session.peer, session.conversationId), session.documentId);
@@ -630,10 +648,18 @@ export class ConnectedChatController {
 
   private switchDraft(peer: string, id: string | null): void {
     const old = this.snapshot.entries[peer];
-    if ((old?.conversationId ?? null) === id || !isCanonicalAgentUri(peer)) return;
-    if (!old && !this.tabDrafts.ids(peer).includes(id ?? '')) return;
-    this.update(this.tabDrafts.switchTo(this.snapshot, peer, old?.conversationId ?? null, id));
-    this.entry(peer, { notice: undefined, operation: undefined });
+    if ((old?.conversationId ?? null) === id) return;
+    if (!isCanonicalAgentUri(peer) && !(this.port.draftStore && this.hasListedSession(peer))) return;
+    if (old || this.tabDrafts.ids(peer).includes(id ?? '')) {
+      this.update(this.tabDrafts.switchTo(this.snapshot, peer, old?.conversationId ?? null, id));
+      this.entry(peer, { notice: undefined, operation: undefined });
+    }
+    if (!id || this.snapshot.drafts[peer] || this.snapshot.recapDrafts[peer]) return;
+    const restored = this.port.draftStore?.read(['direct', peer, id]);
+    if (restored) this.update({
+      drafts: { ...this.snapshot.drafts, [peer]: restored.text },
+      recapDrafts: { ...this.snapshot.recapDrafts, [peer]: restored.recap },
+    });
   }
 
   selectConversation(targetId: string, conversationId: string): void {
@@ -645,10 +671,14 @@ export class ConnectedChatController {
   }
 
   setRecapDraft = (targetId: string, value: RecapDraft): void => {
+    const id = this.snapshot.entries[targetId]?.conversationId;
+    if (id) this.port.draftStore?.save(['direct', targetId, id], this.snapshot.drafts[targetId] ?? '', value);
     this.update({ recapDrafts: { ...this.snapshot.recapDrafts, [targetId]: value } });
   };
 
   setDraft = (targetId: string, value: string): void => {
+    const id = this.snapshot.entries[targetId]?.conversationId;
+    if (id) this.port.draftStore?.save(['direct', targetId, id], value, this.snapshot.recapDrafts[targetId]);
     this.update({ drafts: { ...this.snapshot.drafts, [targetId]: value } });
   };
 
@@ -666,13 +696,18 @@ export class ConnectedChatController {
     const tags = options?.tags && options.tags.length > 0 ? [...options.tags] : undefined;
     const previousStatus = entry.operation?.status;
     this.entry(targetId, { operation: { targetId, requestId: '', status: 'in-flight', canRetry: false }, notice: undefined });
+    const settleDraft = conversationId ? this.port.draftStore?.sending(['direct', targetId, conversationId]) : undefined;
     const outcome = await send.send({
       to: [targetId], message: text,
       ...(conversationId === null ? {} : { conversationId }), ...(kind ? { kind } : {}), ...(tags ? { tags } : {}),
     });
+    settleDraft?.(outcome.status);
     if (this.port.isCurrentSession?.() === false) return;
     if (this.port.targets && !this.knownTarget(targetId)) return;
-    if ((this.snapshot.entries[targetId]?.conversationId ?? null) !== conversationId) return;
+    if ((this.snapshot.entries[targetId]?.conversationId ?? null) !== conversationId) {
+      if (conversationId && outcome.status === 'accepted') this.tabDrafts.clearSubmitted(targetId, conversationId, submitted);
+      return;
+    }
     if (outcome.status === 'accepted') {
       const adopted = outcome.conversationId;
       const current = this.snapshot.entries[targetId] ?? EMPTY_ENTRY;

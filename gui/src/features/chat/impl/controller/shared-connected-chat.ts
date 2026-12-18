@@ -57,6 +57,7 @@ function entryFor(capabilities: GuiCapabilities): SharedEntry | null {
     conversations: (cursor, kinds) => messageRead.conversations(cursor, kinds),
     includeGroups: capabilities.groupChatRead !== undefined,
     history: (documentId, cursor, mode) => messageRead.history(documentId, cursor, mode),
+    draftStore: capabilities.chatDrafts?.store,
     send: capabilities.chatSend,
     identity: capabilities.chatSession?.actor,
     isCurrentSession: () => scope.current !== undefined && scope.current === activeSession,

@@ -23,6 +23,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-chat-tab-draft"></a>已确认的会话只在同一标签页刷新后恢复未发文字和小结标签，关闭、退出、换号或失权后不再恢复 | 2026-12-18 | [草稿恢复设计](../design/chat-tab-draft-reload-2026-12-18.md)（#1246） | 生效中 | GUI 单聊、群聊输入框 | 不恢复附件，不重放发送请求，不跨设备同步 |
 | <a id="d-send-link"></a>发送许可、首发 hold 与窗口指标 | 2026-11-19 | [迁移与操作](../guides/send-link-and-thread-removal.md) | 已退役 | inbox、top、E2E | 已由 #994 清理单机前置与计数，另查 hosted |
 | <a id="d-link-api"></a>agent link、link.* 请求及事件 | 2026-11-22 | [变更记录 L180](../../CHANGELOG.md#L180) | 已退役 | CLI、请求目录、hooks | 不移除网络层 link |
 | <a id="d-thread"></a>thread 作为独立会话层与公开查询入口 | 2026-11-17 | [术语表 L127](../../GLOSSARY.md#L127) | 被 [消息归属与记录统一称 conversation](#d-conversation) 取代 | message thread、threads.* | 保留持久化归属戳和外部协议标识 |
