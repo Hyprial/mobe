@@ -9,6 +9,7 @@
  */
 import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
+import type { FeedBlocksRecoverParams, FeedBlocksRecoverResult } from '../../../../client/generated/types';
 import type { FeedBlockRef } from '../../../../state/routes';
 import type { FeedItem, FeedParty, FeedRelatedEvent, FeedReply } from './feed-blocks-view-model';
 import { readFailure, writeFailure, type FeedReadOutcome, type FeedWriteOutcome } from './feed-blocks-outcomes';
@@ -97,7 +98,18 @@ export interface FeedPublishAnswer {
   readonly publishedAtMs: number | null;
 }
 
+export type RecoveryState = FeedBlocksRecoverResult['state'];
+
+export interface RecoveryPage {
+  readonly items: readonly FeedItem[];
+  readonly nextCursor: string | null;
+  readonly total: number | null;
+  readonly state: RecoveryState;
+  readonly ticket: string;
+}
+
 export interface FeedBlocksApi {
+  readonly recover?: (params: FeedBlocksRecoverParams) => Promise<FeedReadOutcome<RecoveryPage>>;
   readonly list: (params: FeedListQuery) => Promise<FeedReadOutcome<FeedListPage>>;
   readonly get: (block: FeedBlockRef, org: string | null) => Promise<FeedReadOutcome<FeedGetAnswer>>;
   readonly setLiked: (block: FeedBlockRef, liked: boolean) => Promise<FeedWriteOutcome<FeedLikeAnswer>>;
@@ -148,7 +160,28 @@ export function createFeedBlocksApiFromClient(client: FeedClient, options: FeedB
     }
   }
 
+  const canRecover = typeof client.feed?.blocks.recover === 'function'
+    && options.access?.('feed.blocks.recover', {})?.available === true;
+
   return {
+    ...(canRecover ? {
+      recover: (params: FeedBlocksRecoverParams) => read<RecoveryPage>('feed.blocks.recover', params, async (feed) => {
+        const page = await feed.recover(params);
+        return {
+          ...page,
+          items: page.items.map((item) => ({
+            ...item,
+            canReply: !item.remoteOnly && item.canReply,
+            canUnpublish: !item.remoteOnly && item.canUnpublish,
+            unread: !item.remoteOnly && Boolean(item.unread),
+            liked: Boolean(item.liked),
+            saved: Boolean(item.saved),
+            likeCount: item.likeCount ?? 0,
+            replyCount: item.replyCount ?? 0,
+          })),
+        };
+      }),
+    } : {}),
     list: (params) => read('feed.blocks.list', params, (feed) => feed.list(params)),
     get: (block, org) => {
       const params = { conversationId: block.conversationId, blockId: block.blockId, ...orgParam(org) };

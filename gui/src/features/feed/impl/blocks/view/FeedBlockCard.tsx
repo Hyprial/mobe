@@ -27,7 +27,8 @@ function stopAnd(callback: () => void) {
   };
 }
 
-export function FeedBlockCard({ card, copied, actions }: FeedBlockCardProps) {
+export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCardProps) {
+  const actions: FeedActions = card.remoteOnly ? { onTag: available.onTag } : available;
   const bodyRef = useRef<HTMLDivElement>(null);
   const handleVisible = useCallback(
     (visible: boolean) => {
@@ -167,6 +168,7 @@ export function FeedBlockCard({ card, copied, actions }: FeedBlockCardProps) {
           ))}
         </p>
 
+        {card.remoteOnly ? <p className="feed-card__time-text">请在原设备上操作</p> : null}
         {hasActions ? (
           <div className="feed-card__actions">
             {actions.onToggleReplies ? (

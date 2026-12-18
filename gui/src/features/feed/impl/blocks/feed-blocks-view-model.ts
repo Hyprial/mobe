@@ -34,6 +34,7 @@ export interface FeedItem {
   readonly publishedAtMs: number;
   readonly canReply: boolean;
   readonly canUnpublish: boolean;
+  readonly remoteOnly?: boolean;
   readonly likeCount: number;
   readonly liked: boolean;
   readonly saved: boolean;
@@ -111,6 +112,7 @@ export interface FeedCardViewModel {
   readonly tags: readonly string[];
   readonly unread: boolean;
   readonly canUnpublish: boolean;
+  readonly remoteOnly?: boolean;
   readonly likeCount: number;
   readonly liked: boolean;
   readonly saved: boolean;
@@ -136,6 +138,7 @@ export interface FeedRelatedItemViewModel {
 
 export interface FeedViewModel {
   readonly status: FeedStatus;
+  readonly recovery?: 'syncing' | 'partial' | 'complete' | 'unpaired';
   readonly header: FeedHeader;
   readonly cards: readonly FeedCardViewModel[];
   readonly related: readonly FeedRelatedItemViewModel[];
@@ -260,6 +263,7 @@ export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardV
     tags: item.tags,
     unread: item.unread,
     canUnpublish: item.canUnpublish,
+    ...(item.remoteOnly ? { remoteOnly: true } : {}),
     likeCount: item.likeCount,
     liked: item.liked,
     saved: item.saved,
@@ -267,7 +271,7 @@ export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardV
     pending: context.pending ?? NO_PENDING,
     asLink: context.list === 'liked' || context.list === 'saved',
     targeted: context.targeted ?? false,
-    replies: context.replies ?? null,
+    replies: item.remoteOnly ? null : context.replies ?? null,
   };
 }
 
