@@ -845,7 +845,7 @@ def _checked_method(confirmation: bool):
     )
 
     def invoke(app, params, *, trusted_message_origin=None):
-        from mobe.core.domain.cells.kinds.org.network.ipc import ipc_checked_invite
+        from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_checked_invite
 
         return ipc_checked_invite(app, params, confirm=confirmation)
 

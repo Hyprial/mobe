@@ -837,3 +837,40 @@ def test_unrestricted_replay_and_withdrawal_require_matching_journal_generation(
     decision.update(generation="generation-a")
     reconcile(app)
     assert all("user:bob" not in _active_modes(fs, space) for space in (root, acl))
+
+def test_checked_device_commits_directory_and_acl_once(authority):
+    from time import time_ns
+
+    from mobe.core.domain.cells.kinds.org.network.authorities import install_policy, read_policy
+    from mobe.core.domain.cells.kinds.org.network.preview import publish
+
+    app, fs, root, acl, row = authority
+    sidecar = app._forwarding_supervisor
+    local = sidecar.local
+    install_policy(fs, acl, "ordinary", local["deviceId"])
+    fs.update_space_meta(root, {"orgName": "Studio"})
+    _, version = read_policy(fs, acl)
+    stamp = [local[k] for k in ("deviceId", "owner", "masterPublic", "serverPublic")]
+    deadline = time_ns() // 1_000_000 + 300_000
+    row.pop("boundSubject")
+    row.update(generation="device-only", revision=1, active=True)
+    target = dict(name="Studio", aclSpaceId=acl, inviteDigest="a"*64)
+    binding = {k: row[k] for k in ("inviteId", "generation", "tailnetId", "spaceId")}
+
+    class Published:
+        def project_invitation(self, params, *, invalidate):
+            return dict(revision=1, active=True)
+
+        def invitation_decisions(self, network, cursor):
+            return [{**binding, "revision": 1, "active": True, "state": "issued"}], ""
+
+    publish(app.mobe_home, Published(), binding, target, authority=[*stamp, version], expires_at=deadline)
+    assert all("user:bob" not in _active_modes(fs, space) for space in (root, acl))
+    row["confirmedV1"] = dict(revision=1, aclSpaceId=acl, inviteDigest="a"*64, expiresAtMs=deadline)
+    reconcile(app)
+    assert _active_modes(fs, root)["user:bob"] == "rw"
+    assert _active_modes(fs, acl)["user:bob"] == "ro"
+    first = [_row(fs, space, "user:bob") for space in (root, acl)]
+    fs.update_space_meta(root, {"orgName": "Renamed"})
+    reconcile(app)
+    assert first == [_row(fs, space, "user:bob") for space in (root, acl)]

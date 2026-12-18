@@ -53,6 +53,9 @@ def _transition(home, port, space, rows, row):
     }, invalidate=closing)
     if result["revision"] != row["revision"] + 1 or result["active"] is not (not closing):
         raise ProjectionError("Projection did not commit.")
+    current = decision(port, row["key"])
+    if current.get("revision") != result["revision"] or current.get("active") is not result["active"]:
+        raise ProjectionError("Superseded projection receipt.")
     row.update(phase="closed" if closing else "active", revision=result["revision"])
     _save(home, space, rows)
 
@@ -60,7 +63,10 @@ def _transition(home, port, space, rows, row):
 def publish(home, port, key, target, *, authority, expires_at):
     space = key["spaceId"]
     rows = read(home, space)
-    if key["generation"] in rows or any(r["phase"] in {"publishing", "closing"} for r in rows.values()):
+    if any(r["phase"] in {"publishing", "closing"} for r in rows.values()):
+        invalidate(home, port, space, interrupted_only=True)
+        rows = read(home, space)
+    if key["generation"] in rows:
         raise ProjectionError("Unfinished projection.")
     row = rows[key["generation"]] = {
         "key": key, "phase": "publishing", "target": target, "authority": authority,
@@ -70,9 +76,10 @@ def publish(home, port, key, target, *, authority, expires_at):
     _transition(home, port, space, rows, row)
 
 
-def invalidate(home, port, space):
+def invalidate(home, port, space, *, interrupted_only=False):
     rows = read(home, space)
-    pending = [row for row in rows.values() if row["phase"] != "closed"]
+    phases = {"publishing", "closing"} if interrupted_only else {"active", "publishing", "closing"}
+    pending = [row for row in rows.values() if row["phase"] in phases]
     if not pending:
         return
     for row in pending:
