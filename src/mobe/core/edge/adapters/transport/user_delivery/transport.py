@@ -111,7 +111,7 @@ class ZenohUserDeliveryEndpoint:
                 return None
         except ValueError:
             return None
-        if not self._authority.owns(owner):
+        if not self._authority.status_owns(owner):
             return None
         result = self._authority.receipt_for_key(operation, sender=sender)
         if result is None:

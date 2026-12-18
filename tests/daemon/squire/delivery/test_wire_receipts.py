@@ -173,3 +173,20 @@ def test_non_owner_does_not_report_absent_legacy_status(actor_host, tmp_path):
         assert status(KeySpace().user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key)) is None
     finally:
         endpoint.close()
+
+
+def test_bound_owner_without_push_selection_reports_absent_status(actor_host, tmp_path):
+    receiver = ReceiverUserDelivery(
+        node_id="receiver", owns=lambda _owner: False,
+        status_owns=lambda owner: owner == REQUEST.owner,
+        ledger=UserDeliveryLedger(tmp_path / "deliveries.json"),
+    )
+    actor = UserDeliveryActor(receiver, actor_host=actor_host)
+    session = Mock()
+    endpoint = ZenohUserDeliveryEndpoint(session, actor, keys=KeySpace())
+    status = session.declare_queryable.call_args_list[0].args[1]
+    try:
+        payload = status(KeySpace().user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key))
+        assert decode_user_result(payload).code == LEGACY_USER_DELIVERY_ABSENT
+    finally:
+        endpoint.close()

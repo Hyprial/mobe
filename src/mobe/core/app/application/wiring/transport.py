@@ -816,6 +816,7 @@ class _WiringTransportMixin:
             owner_push=self._push_owner_copy,
             owner_receipt=self._original_owner_copy,
             owns=self._accepts_owner_copy,
+            status_owns=lambda owner: self._bound_inbox_uid() == owner,
             logger=lambda level, event, **fields: self._log(
                 level, "user-delivery", event, **fields
             ),

@@ -112,6 +112,9 @@ class UserDeliveryActor:
     def owns(self, owner: str) -> bool:
         return self._receiver.owns(owner)
 
+    def status_owns(self, owner: str) -> bool:
+        return self._receiver.status_owns(owner)
+
     def admit(self, request: UserDeliveryRequest) -> AdmissionResult:
         fingerprint = request.fingerprint
         with self._guard:
