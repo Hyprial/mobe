@@ -67,23 +67,10 @@ _RELEASABLE_BUSINESS_CODES = {
     "MEMBER_CONFLICT": "NO_WRITE_MEMBER_CONFLICT",
     "ORG_ACTION_NOT_AUTHORIZED": "NO_WRITE_ORG_ACTION_NOT_AUTHORIZED",
 }
-_RECORD_KEYS = frozenset(
-    {
-        "version",
-        "tailnetId",
-        "spaceId",
-        "aclSpaceId",
-        "inviteId",
-        "peer",
-        "deviceId",
-        "uid",
-        "dirExpected",
-        "dirAddedAt",
-        "aclExpected",
-        "aclAddedAt",
-        "state",
-    }
-)
+_RECORD_KEYS = frozenset({
+    "version", "tailnetId", "spaceId", "aclSpaceId", "inviteId", "peer", "deviceId", "uid",
+    "dirExpected", "dirAddedAt", "aclExpected", "aclAddedAt", "state",
+})
 _MEMBER_KEYS = frozenset({"principal", "mode", "addedBy", "addedAt", "removedAt"})
 
 _LOCK_TABLE_GUARD = threading.Lock()
@@ -441,6 +428,8 @@ def read_redemption_record(
     except (OSError, ValueError) as error:
         raise _AdmitFailure("AUTHORITY_UNREACHABLE") from error
     keys = _RECORD_KEYS | {"generation", "boundSubject"} if decision else _RECORD_KEYS
+    if decision and isinstance(raw, dict) and isinstance(raw.get("confirmedV1"), dict):
+        keys = keys | {"confirmedV1"}
     states = ("pending", "completed", "withdrawn") if decision else ("pending", "completed")
     if (
         not isinstance(raw, dict)
@@ -777,6 +766,7 @@ def _apply_redemption_writes(
     *,
     principal: str,
     targets: tuple[tuple[str, str, str, SpaceMember | None, bool, SpaceMember | None, str], ...],
+    guard=None,
 ) -> None:
     pending_writes: list[tuple[str, str, SpaceMember | None, str]] = []
     for space_id, mode, space_owner, current_row, is_active, expected, added_at in targets:
@@ -796,6 +786,8 @@ def _apply_redemption_writes(
         pending_writes.append((space_id, mode, expected, added_at))
 
     for space_id, mode, expected, added_at in pending_writes:
+        if guard is not None and not guard():
+            raise _AdmitFailure("INVITE_BINDING_CHANGED")
         _cas_invite(fs, space_id, principal, mode, expected=expected, added_at=added_at)
 
     if record["state"] != "completed":
@@ -875,7 +867,7 @@ def _notification_org_name(fs: Any, space_id: str) -> str | None:
 
 def admit_org_member(
     app: Any, *, tailnet_id: str, space_id: str, invite_id: str, owner: str, device_id: str, peer: str,
-    generation: str | None = None, bound_subject: str = "",
+    generation: str | None = None, bound_subject: str = "", confirmed=None, guard=None,
 ) -> str:
     """Admit an authenticated invite redeemer into the target directory and ACL."""
     claim_releasable = False
@@ -902,6 +894,10 @@ def admit_org_member(
             existing = read_redemption_record(
                 record_path, space_id=space_id, invite_id=invite_id, decision=decision,
             )
+            if existing is not None and existing.get("confirmedV1") != confirmed:
+                raise _AdmitFailure("MEMBER_CONFLICT")
+            if confirmed is not None and (guard is None or not decision):
+                raise _AdmitFailure("AUTHORITY_UNREACHABLE")
             claim_releasable = existing is None
             target, acl_space, target_cell = _verify_scope_and_parent_chain(
                 app, fs, home, tailnet_id=tailnet_id, space_id=space_id, bare_uid=bare_uid,
@@ -938,6 +934,8 @@ def admit_org_member(
                 }
                 if decision:
                     record.update(version=_DECISION_VERSION, generation=generation, boundSubject=bound_subject)
+                if confirmed is not None:
+                    record["confirmedV1"] = confirmed
                 claim_releasable = False
                 write_redemption_record(record_path, record)
             else:
@@ -971,7 +969,7 @@ def admit_org_member(
                 fs,
                 record_path,
                 record,
-                principal=principal,
+                principal=principal, guard=guard,
                 targets=(
                     (space_id, _DIRECTORY_MODE, target.owner, dir_row, dir_active, dir_expected, dir_added_at),
                     (acl_space_id, _ACL_MODE, acl_space.owner, acl_row, acl_active, acl_expected, acl_added_at),
