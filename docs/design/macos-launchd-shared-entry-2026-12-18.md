@@ -1,10 +1,10 @@
 # macOS 桌面与命令行复用同一安装的 launchd 入口
 
-讨论见 [#1257](https://github.com/Hyprial/mobe/issues/1257)。沿用[桌面安装约定](../../packaging/clients/README.md#launch-install-and-initialization-contract)和[按 home 隔离服务](z8-per-home-service-implementation-plan-2026-11-15.md)的边界。
+讨论见 本仓库 Issue #1257。沿用[桌面安装约定](../../packaging/clients/README.md#launch-install-and-initialization-contract)和[按 home 隔离服务](z8-per-home-service-implementation-plan-2026-11-15.md)的边界。
 
 ## 两个独立阶段
 
-Gatekeeper 在应用执行前评估下载的应用。反馈中的 internal 构建使用临时签名。对照构建 [191ee78](https://github.com/Hyprial/mobe/actions/runs/50010022109) 的 ARM64 DMG 与发布的 SHA-256 一致，应用通过 `codesign --verify --deep --strict` 和 `spctl --assess --type execute`，结果为 Notarized Developer ID。此结论只覆盖该对照包。保留签名、公证、装订和系统检查。
+Gatekeeper 在应用执行前评估下载的应用。反馈中的 internal 构建使用临时签名。对照构建 191ee78（Actions 运行 50010022109） 的 ARM64 DMG 与发布的 SHA-256 一致，应用通过 `codesign --verify --deep --strict` 和 `spctl --assess --type execute`，结果为 Notarized Developer ID。此结论只覆盖该对照包。保留签名、公证、装订和系统检查。
 
 通过系统检查后，桌面壳按安装回执选择解释器并运行 `init --service --json`。返回码为 0、顶层成功而 `service.ok=false` 且原因为 `service-install-failed` 时，壳显示 `SERVICE_INSTALL_FAILED`。服务错误有多种原因，原反馈没有保留具体原因。另案 #1235 的服务接管超时仍待单独排查。
 
