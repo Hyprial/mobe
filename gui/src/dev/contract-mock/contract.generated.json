@@ -3,6 +3,10 @@
   "openapiVersion": "3.1.0",
   "contractVersion": "1",
   "envelope": {
+    "sessionInvite": {
+      "preview": "org.join.preview",
+      "confirm": "org.join.confirm"
+    },
     "statusByCode": {
       "INVALID_ARGUMENT": 400,
       "INVALID_REQUEST": 400,

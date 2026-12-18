@@ -87,6 +87,7 @@ def scenario(root, child):
                 reconcile_invitations(apps[0])
             return result
 
+        rpc.invite_preview_capable = True
         adapter = SimpleNamespace(local=row, membership_request=rpc)
         duid = uuid.uuid4().hex
         app = _OrgApp(

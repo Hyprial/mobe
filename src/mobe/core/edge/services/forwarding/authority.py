@@ -248,6 +248,10 @@ class ForwardingControllerAuthority:
         return getattr(self._controller, "supports_service_connect", False) is True
 
     @property
+    def invite_preview_capable(self) -> bool:
+        return getattr(self._controller, "invite_preview_capable", False) is True
+
+    @property
     def mobile_expose_capable(self) -> bool:
         return getattr(self._controller, "mobile_expose_capable", False) is True
 

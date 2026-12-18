@@ -12,7 +12,7 @@ function summary(result: Inventory | null | undefined) {
   if (result === undefined) return '查看已配置引擎';
   if (!result || result.partial) return '绑定待核对';
   const count = new Set(result.rows.map(row => row.engine)).size;
-  return count ? `${count} 个引擎` : '尚未接入';
+  return `${count} 个引擎`;
 }
 
 function BindingList({ inventory, retry, open }: {

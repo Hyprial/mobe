@@ -281,8 +281,14 @@ async function nodeSide(selection: Selection, served: ContractTable = table): Pr
   };
 }
 
-async function browserSide(selection: Selection, served: ContractTable = table): Promise<Side> {
-  const answer = createContractMockFetch(createContractMock(served, selection, served === table ? undefined : { presets: EMPTY_PRESETS }), { principal: PRINCIPAL });
+async function browserSide(selection: Selection, served: ContractTable = table, expiresAt?: number): Promise<Side> {
+  const openedAt = Date.now();
+  let opening = true;
+  const answer = createContractMockFetch(createContractMock(served, selection, served === table ? undefined : { presets: EMPTY_PRESETS }), {
+    principal: PRINCIPAL,
+    now: () => opening ? openedAt : Date.now(),
+    ...(expiresAt === undefined ? {} : { sessionTtlMs: expiresAt - openedAt }),
+  });
   const call: Side['call'] = (path, init = {}) =>
     answer(`${MOCK_ORIGIN}${path}`, { method: init.method ?? 'GET', headers: init.headers, body: init.body });
   const opened = await call('/daemon/session', {
@@ -291,6 +297,7 @@ async function browserSide(selection: Selection, served: ContractTable = table):
     body: JSON.stringify({ grant: GRANT }),
   });
   const session = await opened.json();
+  opening = false;
   return {
     call,
     session,
@@ -364,10 +371,28 @@ describe('the two forms agree', () => {
 
   async function pair(selection: Selection): Promise<[Side, Side]> {
     const left = await nodeSide(selection);
-    const right = await browserSide(selection);
+    const right = await browserSide(selection, table, left.session.expiresAt);
     live.push(left, right);
     return [left, right];
   }
+
+  it('requires a live preview and consumes it exactly once in both sessions', async () => {
+    const sides = await pair({ scenario: 'success' });
+    const previewCase = casesFor(table.methods['org.join.preview'], 'success')[0];
+    for (const side of sides) {
+      const preview = await viaMethod(side, 'org.join.preview', JSON.stringify(previewCase.params));
+      expect(preview.status).toBe(200);
+      const { operationId, expiresAtMs } = (preview.envelope as Obj).result;
+      expect(expiresAtMs).toBe(Math.min((previewCase.result as Obj).expiresAtMs, side.session.expiresAt));
+      const confirm = () => viaMethod(side, 'org.join.confirm', JSON.stringify({ operationId }));
+      expect((await confirm()).status).toBe(200);
+      expect(await confirm()).toMatchObject({
+        status: 409,
+        digest: null,
+        envelope: { ok: false, code: 'INVITE_INVALID', dispatch: 'not-dispatched' },
+      });
+    }
+  });
 
   it.each(SCENARIOS)('answer every probe alike in the %s scenario', async (scenario) => {
     const [left, right] = await pair({ scenario });
