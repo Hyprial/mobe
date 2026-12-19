@@ -259,7 +259,7 @@
 .chat-message--highlight .chat-message__bubble,
 .chat-message--highlight .chat-recap {
   background: var(--ui-highlight);
-  transition: background 0.4s ease;
+  transition: background var(--ui-motion-locate) var(--ui-ease-default);
 }
 
 .chat-recap {

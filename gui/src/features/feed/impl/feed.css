@@ -618,7 +618,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .feed-card--target {
-    animation: feed-card-target-pulse 1500ms var(--ui-ease-standard);
+    animation: feed-card-target-pulse var(--ui-motion-pulse) var(--ui-ease-standard);
   }
 }
 

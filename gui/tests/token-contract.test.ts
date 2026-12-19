@@ -62,6 +62,21 @@ function referencedUiTokens(css: string): Set<string> {
   );
 }
 
+describe('reading and motion tokens', () => {
+  it('defines the reading roles without changing the base typography or control scale', () => {
+    for (const [key, value] of Object.entries({
+      'text-reading': '15px', 'text-section': '18px', 'text-lg': '16px', 'leading-reading': '1.6',
+      'reading-pad': '10px', 'row-gap': '2px', 'radius-row': '18px', 'radius-bubble': '22px',
+      'control-height-form': '44px', 'control-height-md': '48px', 'focus-width': '3px',
+      'shadow-control': 'var(--shadow-control)', 'badge-danger': 'var(--badge-danger)',
+      'motion-fast': '120ms', 'motion-base': '180ms', 'motion-slow': '260ms',
+      'ease-enter': 'cubic-bezier(0.16, 1, 0.3, 1)',
+    })) expect(tokens).toContain(`--ui-${key}: ${value};`);
+    expect(primitivesCss).toContain('background: var(--ui-badge-danger)');
+    expect(primitivesCss).not.toContain('120ms');
+  });
+});
+
 describe('S1 token contract', () => {
   it('reads the real source files, not empty transformed output', () => {
     expect(tokens.length).toBeGreaterThan(1_000);

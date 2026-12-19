@@ -78,6 +78,8 @@ def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
     assert commands == [
         'uv sync --locked --python "${PYTHON_VERSION}" --extra test',
         "npm --prefix gui ci",
+        "node --test scripts/ci/check_gui_motion.selftest.mjs",
+        "node scripts/ci/check_gui_motion.mjs",
         "npm --prefix gui run build",
         "npm --prefix gui run test:unit",
         'MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" npm --prefix gui run test:long-text',

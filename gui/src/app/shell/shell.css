@@ -180,7 +180,7 @@
   height: 16px;
   border-radius: var(--ui-radius-pill);
   padding: 0 var(--ui-space-1);
-  background: var(--ui-danger);
+  background: var(--ui-badge-danger);
   color: var(--ui-on-danger);
   font-size: var(--ui-text-xs);
   line-height: var(--ui-leading-tight);
