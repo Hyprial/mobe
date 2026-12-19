@@ -1,0 +1,290 @@
+# Temporary probe workflow (branch probe/stream only, deleted after use):
+# build the Android x86_64 APK and iOS simulator app from the pinned toolchains of
+# mobile-guard.yml, then pair each with one isolated PC daemon home on the same
+# hosted runner and drive launch, connect and chat through the packaged UI.
+# .github/probe-mobile/reuse-run-id may name an earlier run of this workflow whose
+# packages are reused instead of rebuilding.
+name: probe-mobile-stream
+
+on:
+  push:
+    branches: [probe/stream]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: probe-mobile-stream
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.11.7"
+  RUSTUP_TOOLCHAIN: "1.93.1"
+  MAESTRO_CLI_NO_ANALYTICS: "1"
+  MAESTRO_VERSION: "2.14.0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      reuse: ${{ steps.r.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: r
+        run: echo "reuse=$(tr -dc 0-9 < .github/probe-mobile/reuse-run-id 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+
+  build-android:
+    needs: plan
+    if: needs.plan.outputs.reuse == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Build Android x86_64 APK (up to 3 attempts)
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" x86_64-linux-android
+          npm --prefix gui ci
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [[ -z "$ndk_root" || ! -d "$ndk_root" ]]; then
+            ndk_root="$(find "$sdk_root/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          if [[ ! -f "$sdk_root/platforms/android-34/android.jar" ]]; then
+            set +o pipefail
+            yes | "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+            set -o pipefail
+          fi
+          export ANDROID_SDK_ROOT="$sdk_root" ANDROID_NDK_ROOT="$ndk_root" JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/cargo" GOMODCACHE="$RUNNER_TEMP/gomod" GOCACHE="$RUNNER_TEMP/gocache"
+          export MOBE_ANDROID_OUT="$RUNNER_TEMP/android-out"
+          mkdir -p "$RUNNER_TEMP/ev"
+          for attempt in 1 2 3; do
+            if bash scripts/build/package-android-apk.sh x86_64 2>&1 | tee "$RUNNER_TEMP/ev/android-build-attempt-$attempt.log"; then
+              echo "attempt=$attempt result=success" >> "$RUNNER_TEMP/ev/android-build-attempts.txt"; break
+            fi
+            echo "attempt=$attempt result=failure" >> "$RUNNER_TEMP/ev/android-build-attempts.txt"
+            grep -E "FAILURE|could not resolve|Could not find|Could not GET|Received status code" "$RUNNER_TEMP/ev/android-build-attempt-$attempt.log" | sort -u | head -20 || true
+            [[ $attempt -lt 3 ]] && sleep 30
+          done
+          cat "$RUNNER_TEMP/ev/android-build-attempts.txt"
+          test -f "$MOBE_ANDROID_OUT/mobe-mobile-x86_64.apk"
+          cp "$MOBE_ANDROID_OUT/mobe-mobile-x86_64.apk" "$MOBE_ANDROID_OUT/manifest.json" "$RUNNER_TEMP/ev/"
+          sha256sum "$RUNNER_TEMP/ev/mobe-mobile-x86_64.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: android-package
+          path: |
+            ${{ runner.temp }}/ev/mobe-mobile-x86_64.apk
+            ${{ runner.temp }}/ev/manifest.json
+            ${{ runner.temp }}/ev/android-build-attempts.txt
+          retention-days: 5
+          if-no-files-found: ignore
+
+  build-ios:
+    needs: plan
+    if: false
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Build iOS simulator app
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
+          npm --prefix gui ci
+          npm --prefix gui run build
+          export MOBE_IOS_OUT="$RUNNER_TEMP/ios-out" MOBE_SKIP_GUI_BUILD=1
+          bash scripts/build/package-ios-app.sh simulator
+          mkdir -p "$RUNNER_TEMP/ev"
+          tar -C "$MOBE_IOS_OUT" -czf "$RUNNER_TEMP/ev/Mobe.app.tgz" Mobe.app
+          cp "$MOBE_IOS_OUT/manifest.json" "$RUNNER_TEMP/ev/"
+          shasum -a 256 "$RUNNER_TEMP/ev/Mobe.app.tgz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: ios-package
+          path: |
+            ${{ runner.temp }}/ev/Mobe.app.tgz
+            ${{ runner.temp }}/ev/manifest.json
+          retention-days: 5
+          if-no-files-found: ignore
+
+  drive-android:
+    needs: [plan, build-android]
+    if: always() && needs.plan.result == 'success' && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.plan.outputs.reuse == ''
+        with:
+          name: android-package
+          path: ${{ runner.temp }}/pkg
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.plan.outputs.reuse != ''
+        with:
+          name: android-package
+          path: ${{ runner.temp }}/pkg
+          run-id: ${{ needs.plan.outputs.reuse }}
+          github-token: ${{ github.token }}
+      - name: PC side (isolated home, lab relay, agent, seeded conversation)
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          uv sync --locked --python 3.12
+          bash scripts/build/build_native_engine.sh
+          bash .github/probe-mobile/pc.sh up "$RUNNER_TEMP/p"
+      - name: Boot emulator, install APK, install Maestro
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          bash .github/probe-mobile/android-emu.sh "$RUNNER_TEMP/pkg/mobe-mobile-x86_64.apk" "$RUNNER_TEMP/emu" > "$RUNNER_TEMP/emu-setup.log" 2>&1 || { tail -n 50 "$RUNNER_TEMP/emu-setup.log"; exit 1; }
+          cp "$RUNNER_TEMP/emu/serial" "$RUNNER_TEMP/serial"
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          source "$RUNNER_TEMP/p/pc.env"
+          "$ANDROID_HOME/platform-tools/adb" -s "$(cat "$RUNNER_TEMP/serial")" reverse "tcp:$PROBE_DERP_PORT" "tcp:$PROBE_DERP_PORT"
+      - name: Drive launch, pair/connect, chat
+        run: |
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          maestro --version || true
+          serial="$(cat "$RUNNER_TEMP/serial")"
+          adb -s "$serial" logcat -c
+          bash .github/probe-mobile/drive.sh android "$serial" "$RUNNER_TEMP/out" "$RUNNER_TEMP/p"
+          adb -s "$serial" logcat -d 2>/dev/null | grep -E "MobeMobileShell|app\.mobe\.mobile|AndroidRuntime|FATAL|probe-stream|chromium|Console" > "$RUNNER_TEMP/out/logcat.txt" || true
+          cat "$RUNNER_TEMP/out/steps.tsv"
+      - name: Collect PC evidence
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/out/pc"
+          cp "$RUNNER_TEMP/pkg/manifest.json" "$RUNNER_TEMP/out/package-manifest.json" 2>/dev/null || true
+          cp "$RUNNER_TEMP/pkg/android-build-attempts.txt" "$RUNNER_TEMP/out/" 2>/dev/null || true
+          sha256sum "$RUNNER_TEMP/pkg/mobe-mobile-x86_64.apk" > "$RUNNER_TEMP/out/apk.sha256" 2>/dev/null || true
+          grep -E '"level":"(warn|error)"' "$RUNNER_TEMP/p/pc-home/state/logs/daemon.jsonl" | grep -viE "address|host\b" | tail -n 200 > "$RUNNER_TEMP/out/pc/daemon-warn.jsonl" || true
+          tail -n 300 "$RUNNER_TEMP/p/pc-home/state/logs/daemon.jsonl" | grep -viE '"(address|host|hostname)"' > "$RUNNER_TEMP/out/pc/daemon-tail.jsonl" || true
+          tail -n 200 "$RUNNER_TEMP/p/logs/daemon.log" > "$RUNNER_TEMP/out/pc/daemon-stdout.log" 2>/dev/null || true
+          cp "$RUNNER_TEMP/p/status.json" "$RUNNER_TEMP/out/pc/last-status.json" 2>/dev/null || true
+          grep -E 'mobile' "$RUNNER_TEMP/p/pc-home/state/logs/daemon.jsonl" | tail -n 200 > "$RUNNER_TEMP/out/pc/daemon-mobile.jsonl" || true
+          echo "$GITHUB_SHA" > "$RUNNER_TEMP/out/sha.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: android-evidence
+          path: ${{ runner.temp }}/out
+          retention-days: 5
+          if-no-files-found: ignore
+
+  drive-ios:
+    needs: [plan, build-ios]
+    if: false
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.plan.outputs.reuse == ''
+        with:
+          name: ios-package
+          path: ${{ runner.temp }}/pkg
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.plan.outputs.reuse != ''
+        with:
+          name: ios-package
+          path: ${{ runner.temp }}/pkg
+          run-id: ${{ needs.plan.outputs.reuse }}
+          github-token: ${{ github.token }}
+      - name: PC side (isolated home, lab relay, agent, seeded conversation)
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          uv sync --locked --python 3.12
+          bash scripts/build/build_native_engine.sh
+          bash .github/probe-mobile/pc.sh up "$RUNNER_TEMP/p"
+      - name: Boot simulator, install app, install Maestro
+        run: |
+          set -euo pipefail
+          tar -C "$RUNNER_TEMP/pkg" -xzf "$RUNNER_TEMP/pkg/Mobe.app.tgz"
+          bash .github/probe-mobile/ios-sim.sh "$RUNNER_TEMP/pkg/Mobe.app" "$RUNNER_TEMP/out"
+          cp "$RUNNER_TEMP/out/udid" "$RUNNER_TEMP/udid"
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Drive launch, pair/connect, chat
+        run: |
+          export JAVA_HOME="${JAVA_HOME_17_arm64:-$JAVA_HOME}"
+          maestro --version || true
+          bash .github/probe-mobile/drive.sh ios "$(cat "$RUNNER_TEMP/udid")" "$RUNNER_TEMP/out" "$RUNNER_TEMP/p"
+          cat "$RUNNER_TEMP/out/steps.tsv"
+      - name: Collect PC evidence
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/out/pc"
+          cp "$RUNNER_TEMP/pkg/manifest.json" "$RUNNER_TEMP/out/package-manifest.json" 2>/dev/null || true
+          shasum -a 256 "$RUNNER_TEMP/pkg/Mobe.app.tgz" > "$RUNNER_TEMP/out/app.sha256" 2>/dev/null || true
+          grep -E '"level":"(warn|error)"' "$RUNNER_TEMP/p/pc-home/state/logs/daemon.jsonl" | grep -viE "address|host\b" | tail -n 200 > "$RUNNER_TEMP/out/pc/daemon-warn.jsonl" || true
+          tail -n 300 "$RUNNER_TEMP/p/pc-home/state/logs/daemon.jsonl" | grep -viE '"(address|host|hostname)"' > "$RUNNER_TEMP/out/pc/daemon-tail.jsonl" || true
+          tail -n 200 "$RUNNER_TEMP/p/logs/daemon.log" > "$RUNNER_TEMP/out/pc/daemon-stdout.log" 2>/dev/null || true
+          cp "$RUNNER_TEMP/p/status.json" "$RUNNER_TEMP/out/pc/last-status.json" 2>/dev/null || true
+          grep -E 'mobile' "$RUNNER_TEMP/p/pc-home/state/logs/daemon.jsonl" | tail -n 200 > "$RUNNER_TEMP/out/pc/daemon-mobile.jsonl" || true
+          echo "$GITHUB_SHA" > "$RUNNER_TEMP/out/sha.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: ios-evidence
+          path: ${{ runner.temp }}/out
+          retention-days: 5
+          if-no-files-found: ignore

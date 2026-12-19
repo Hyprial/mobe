@@ -391,9 +391,13 @@ export function createMobileTransport({
         return 'refused';
       }
       if (!isMethodAvailable(method, params)) {
+        console.warn('[probe-stream] method unavailable', method);
         return 'refused';
       }
       closePriorStreams?.();
+      const probeT0 = Date.now();
+      let probeChunks = 0;
+      console.warn('[probe-stream] open start', method, JSON.stringify(params));
       let streamId: string | null = null;
       let locallyClosed = false;
       const closeStream = () => {
@@ -417,9 +421,14 @@ export function createMobileTransport({
           return 'disconnected';
         }
         streamId = openedId;
+        console.warn('[probe-stream] opened', openedId, Date.now() - probeT0, 'ms');
         while (!locallyClosed && !signal.aborted && streamId !== null) {
           const chunk = await bridge.streamRead(streamId);
-          if (chunk === null || locallyClosed || signal.aborted) break;
+          if (chunk === null || locallyClosed || signal.aborted) {
+            console.warn('[probe-stream] read end', chunk === null ? 'null' : 'chunk', locallyClosed, signal.aborted, probeChunks, Date.now() - probeT0, 'ms');
+            break;
+          }
+          probeChunks++;
           const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
           if (bytes.length === 0) break;
           receive(bytes);
@@ -427,6 +436,7 @@ export function createMobileTransport({
         return 'disconnected';
       } catch (rawError) {
         const bridgeError = normalizeBridgeError(rawError);
+        console.warn('[probe-stream] error', bridgeError.code, bridgeError.dispatch, JSON.stringify(rawError).slice(0, 300), Date.now() - probeT0, 'ms');
         if (
           bridgeError.revoked
           || bridgeError.code === 'CALLER_NOT_AUTHORIZED'

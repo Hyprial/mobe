@@ -1,0 +1,8 @@
+appId: app.mobe.mobile
+---
+- tapOn: "发消息.*"
+- inputText: ${MARK}
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: ".*${MARK}.*"
+    timeout: 30000

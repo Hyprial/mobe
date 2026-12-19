@@ -1,0 +1,7 @@
+appId: app.mobe.mobile
+---
+- hideKeyboard
+- tapOn: "刷新消息"
+- extendedWaitUntil:
+    visible: ".*${MARK}.*"
+    timeout: 30000

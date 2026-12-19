@@ -16,6 +16,7 @@ export function useHistorySubscription(
   useEffect(() => {
     const { reader, documentId, watchHistory } = scope;
     if (!reader) return;
+    console.warn('[probe-stream] hook', Boolean(documentId), Boolean(watchHistory));
     let active = true;
     let hidden = document.visibilityState === 'hidden';
     const foreground = () => {
@@ -26,6 +27,7 @@ export function useHistorySubscription(
     document.addEventListener('visibilitychange', foreground);
     const stop = documentId && watchHistory ? watchHistory(documentId, kind => {
       if (!active || document.visibilityState === 'hidden') return;
+      console.warn('[probe-stream] notify', kind);
       if (kind === 'interrupted') {
         setInterrupted(scope);
         void reader.reconcile();

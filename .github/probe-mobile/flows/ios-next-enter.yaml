@@ -1,0 +1,23 @@
+appId: app.mobe.mobile
+---
+- runFlow:
+    when:
+      visible: "Next"
+    commands:
+      - tapOn: "Next"
+- runFlow:
+    when:
+      visible: "Next Field"
+    commands:
+      - tapOn: "Next Field"
+- runFlow:
+    when:
+      visible: "下一项"
+    commands:
+      - tapOn: "下一项"
+- runFlow:
+    when:
+      visible: "Next Item"
+    commands:
+      - tapOn: "Next Item"
+- pressKey: Enter

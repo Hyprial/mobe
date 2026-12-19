@@ -1,0 +1,7 @@
+appId: app.mobe.mobile
+---
+- inputText: ${SHORT}
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "等待目标电脑确认"
+    timeout: 60000
