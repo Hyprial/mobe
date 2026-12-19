@@ -269,7 +269,10 @@ input:focus-visible {
   --ui-menu-subtle: var(--ui-ink-3);
   --ui-menu-danger: var(--ui-danger-ink);
   --ui-menu-hover: var(--ui-surface-hover);
-  --ui-menu-text: var(--ui-text-sm);
+  --ui-menu-text: var(--ui-text-reading);
+  --ui-menu-leading: var(--ui-leading-snug);
+  --ui-menu-item-height: var(--ui-control-height-sm);
+  --ui-menu-touch-height: var(--ui-control-height-form);
   --ui-menu-caption: var(--ui-text-xs);
   --ui-menu-focus: var(--ui-focus);
   --ui-menu-focus-width: var(--ui-focus-width);

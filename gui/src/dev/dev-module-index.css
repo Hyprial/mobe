@@ -21,8 +21,9 @@
  * - GUI rework F (2026-12-08): on a phone the product shows its popovers as sheets fixed to the
  *   bottom edge, across the full width. While one is open the layer steps aside instead of covering
  *   it; the sheet closes on a press outside, so the tools stay one step away. The selectors come
- *   from the shell's stylesheet (`app-anchored__layer`). Where `:has()` is unsupported the layer
- *   simply overlaps as before. Checked in a browser by the F evidence run, not by jsdom.
+ *   from the shell's stylesheet (`app-anchored__layer`). A closing sheet is inert during its fade and
+ *   no longer counts (GUI refresh batch 2, 2026-12-20), so the ball returns as soon as the sheet closes.
+ *   Where `:has()` is unsupported the layer simply overlaps as before. Checked in a browser by the F evidence run, not by jsdom.
  */
 .dev-tools-layer {
   position: fixed;
@@ -245,7 +246,7 @@
 }
 
 @media (max-width: 820px) {
-  body:has(.app-anchored__layer) .dev-tools-layer {
+  body:has(.app-anchored__layer:not([inert])) .dev-tools-layer {
     display: none;
   }
 }

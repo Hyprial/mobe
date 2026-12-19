@@ -226,8 +226,9 @@
 .ui-field__label {
   color: var(--ui-ink-2);
   font-size: var(--ui-text-sm);
-  font-weight: 500;
+  font-weight: var(--ui-weight-medium);
   line-height: var(--ui-leading-normal);
+  overflow-wrap: anywhere;
 }
 
 .ui-field__required {
@@ -292,6 +293,7 @@ textarea.ui-native-control {
   margin: 0;
   font-size: var(--ui-text-sm);
   line-height: var(--ui-leading-normal);
+  overflow-wrap: anywhere;
 }
 
 .ui-field__hint {
@@ -828,6 +830,12 @@ textarea.ui-native-control {
 }
 
 /* Dialog */
+.ui-dialog-layer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-dialog);
+}
+
 .ui-dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -1361,9 +1369,11 @@ button.ui-list-row:hover {
   border-radius: var(--ui-menu-standalone-radius);
   padding: var(--ui-menu-gap);
   background: transparent;
+  min-height: var(--ui-menu-item-height);
   color: var(--ui-menu-ink);
   font: inherit;
   font-size: var(--ui-menu-text);
+  line-height: var(--ui-menu-leading);
   text-align: left;
   cursor: pointer;
 }

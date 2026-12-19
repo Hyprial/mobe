@@ -292,7 +292,7 @@ describe('floating tools css contract', () => {
 
   it('steps aside while the product shows a sheet fixed to the bottom edge on a phone', () => {
     const phone = css.slice(css.search(/@media\s*\(max-width:\s*820px\)/));
-    expect(phone).toMatch(/body:has\(\.app-anchored__layer\)\s+\.dev-tools-layer\s*\{\s*display:\s*none;/s);
+    expect(phone).toMatch(/body:has\(\.app-anchored__layer:not\(\[inert\]\)\)\s+\.dev-tools-layer\s*\{\s*display:\s*none;/s);
     expect(css).not.toMatch(/bottom\s*:\s*calc\(56px/);
     const small = css.slice(css.search(/@media\s*\(max-width:\s*640px\)/));
     expect(small).toMatch(/\.dev-tools-panel\s*\{[^}]*max-height/s);

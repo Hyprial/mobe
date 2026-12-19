@@ -150,3 +150,20 @@
 .notifications-popover .notifications-row {
   border-radius: var(--ui-menu-item-radius);
 }
+
+.notifications-popover__header .ui-button.ui-button--compact {
+  min-height: var(--ui-menu-item-height);
+  padding-inline: var(--ui-menu-gap);
+  border-radius: var(--ui-menu-item-radius);
+}
+
+.notifications-popover__header .ui-button.ui-button--compact:hover:enabled {
+  background: var(--ui-menu-hover);
+  text-decoration: none;
+}
+
+@media (max-width: 820px) {
+  .notifications-popover__header .ui-button.ui-button--compact {
+    min-height: var(--ui-menu-touch-height);
+  }
+}

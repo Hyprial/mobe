@@ -271,6 +271,23 @@
   flex: none;
 }
 
+.app-account-menu__head .ui-button.app-account-menu__settings {
+  min-height: var(--ui-menu-item-height);
+  padding-inline: var(--ui-menu-padding);
+  border-radius: var(--ui-menu-item-radius);
+}
+
+.app-account-menu__settings .ui-button__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-menu-padding);
+}
+
+.app-account-menu__head .ui-button.app-account-menu__settings:hover:enabled {
+  background: var(--ui-menu-hover);
+  text-decoration: none;
+}
+
 .app-account-menu__settings:focus-visible {
   outline: var(--ui-menu-focus-width) solid var(--ui-menu-focus);
   outline-offset: var(--ui-menu-focus-width);
@@ -345,6 +362,11 @@
     min-width: 0;
     max-width: none;
     border-radius: var(--ui-popover-radius) var(--ui-popover-radius) 0 0;
+  }
+
+  .app-popover .ui-menu__item,
+  .app-account-menu__head .ui-button.app-account-menu__settings {
+    min-height: var(--ui-menu-touch-height);
   }
 
   .mobile-shell .app-anchored__layer {

@@ -1,3 +1,7 @@
+/**
+ * Mobile footer acceptance. The account sheet is measured after its own entry animation ends
+ * (GUI refresh batch 2, 2026-12-20): it rises 8px and fades in, so its box and opacity settle then.
+ */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'vite';
@@ -59,6 +63,7 @@ test('connected mobile shell keeps footer and Back reachable without scrolling',
         await tap(page, '我的账号');
         const menu = page.locator('.app-anchored__layer').filter({ has: page.getByRole('menu', { name: '账号' }) });
         await menu.waitFor();
+        await menu.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
         const bounds = await menu.boundingBox();
         assert.ok(bounds.y + bounds.height <= available - insets.bottom);
         assert.equal(await menu.evaluate(el => {
