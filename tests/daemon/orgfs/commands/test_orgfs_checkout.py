@@ -120,18 +120,25 @@ def test_apply_events_converges_with_atomic_replace(
     node = facade.write_bytes(space_id, "large.bin", original)
     checkout.materialize()
     target = checkout.root / "large.bin"
-    observed: list[bytes] = []
+    seen: set[bytes] = set()
+    unexpected_sizes: list[int] = []
+    first_read = threading.Event()
     stop = threading.Event()
 
     def read_repeatedly() -> None:
         while not stop.is_set():
             try:
-                observed.append(target.read_bytes())
+                data = target.read_bytes()
             except FileNotFoundError:
-                pass
+                continue
+            if data not in (original, replacement):
+                unexpected_sizes.append(len(data))
+                first_read.set()
+                return
+            seen.add(data)
+            first_read.set()
 
     reader = threading.Thread(target=read_repeatedly)
-    reader.start()
     real_replace = os.replace
     target_replacements = 0
 
@@ -143,15 +150,20 @@ def test_apply_events_converges_with_atomic_replace(
             target_replacements += 1
         real_replace(source, destination)
 
-    monkeypatch.setattr('mobe.core.edge.adapters.storage.replicated_spaces.projection.checkout.os.replace', replace)
-    facade.write_bytes(space_id, f"id:{node.node_id}", replacement)
-    checkout.apply(_latest(facade, space_id))
-    stop.set()
-    reader.join(2)
+    reader.start()
+    try:
+        assert first_read.wait(10)
+        monkeypatch.setattr('mobe.core.edge.adapters.storage.replicated_spaces.projection.checkout.os.replace', replace)
+        facade.write_bytes(space_id, f"id:{node.node_id}", replacement)
+        checkout.apply(_latest(facade, space_id))
+    finally:
+        stop.set()
+        reader.join(5)
 
+    assert not reader.is_alive()
+    assert unexpected_sizes == []
+    assert seen
     assert target_replacements == 1
-    assert observed
-    assert set(observed) <= {original, replacement}
     assert target.read_bytes() == replacement
 
     facade.mkdir(space_id, "archive")
