@@ -392,7 +392,7 @@ if TYPE_CHECKING:
     )
     from mobe.core.domain.cells.kinds.agent.runtime.context import preflight_codex_credential as preflight_codex_credential
     from mobe.core.domain.cells.kinds.org.org_directory import role_grants_from_document as role_grants_from_document
-    from mobe.core.app.pac.principal import (
+    from mobe.core.domain.pac import (
         parse_principal as parse_principal, principal_kind as principal_kind, principal_matches_local_actor as principal_matches_local_actor,
     )
     from mobe.core.domain.cells.kinds.user.device import (

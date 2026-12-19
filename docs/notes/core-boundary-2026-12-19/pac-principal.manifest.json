@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "5367951a2857bb18ab41340125e3d3d98338ade6",
+  "rules": [
+    {
+      "rule_id": "core-boundary.pac-principal.layout",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "The PAC principal grammar is domain.pac vocabulary; it leaves core/app (#1324 slice 1). Importers take it from the domain.pac public face.",
+      "moves": [
+        {
+          "from": "src/mobe/core/app/pac/principal.py",
+          "to": "src/mobe/core/domain/pac/principal.py",
+          "from_sha256": "247f4c41805fc551968e6f222596b94f13ee5164f6412f304ac344a1ae521afe"
+        }
+      ]
+    }
+  ]
+}
