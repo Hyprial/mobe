@@ -402,7 +402,7 @@ def test_daemon_routes_user_target_outside_agent_inbox(tmp_path: Path) -> None:
     result = app.handle(
         "message.send",
         {
-            "from": app.agents.get("worker").uri,
+            "from": "lark-adapter",
             "to": [BOB_TARGET],
             "summary": "hello",
             "message": "hello",
@@ -428,7 +428,7 @@ def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(
     worker = bring_member_online(app, "worker", "worker-session", cwd=tmp_path)
     identity = (
         {"from": "user:alice", "onBehalfOf": worker}
-        if operator else {"from": worker, "sessionRef": "worker-session"}
+        if operator else {"from": "lark-adapter"}
     )
     frame = json.dumps(
         {
@@ -452,7 +452,7 @@ def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(
         assert not delivery.requests
         return
     assert "error" not in first and "error" not in repeated
-    assert all(request.sender == worker for request in delivery.requests)
+    assert all(request.sender == "lark-adapter" for request in delivery.requests)
     assert [request.idempotency_key for request in delivery.requests] == [
         f"mcp-mutation-request-1:{BOB_TARGET}",
         f"mcp-mutation-request-1:{BOB_TARGET}",

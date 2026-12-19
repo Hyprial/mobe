@@ -111,6 +111,7 @@ def isolation(request: pytest.FixtureRequest) -> Isolation:
             "MOBE_OWNER": OWNER,
             "MOBE_USER_ID": UNIT_USER_ID,
             "MOBE_NODE_ID": NODE,
+            "MOBE_SENDER_AUTH_MODE": "observe",
             "NO_PROXY": "127.0.0.1,localhost,::1",
             "no_proxy": "127.0.0.1,localhost,::1",
         }

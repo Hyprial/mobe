@@ -54,6 +54,7 @@ def _environment(root: Path) -> dict[str, str]:
             "MOBE_PEER_DISCOVERY": "0",
             "MOBE_NODE_ID": NODE,
             "MOBE_LINKS_BYPASS": "0",
+            "MOBE_SENDER_AUTH_MODE": "observe",
         }
     )
     env.pop("HARNESS_SOCKET_PATH", None)

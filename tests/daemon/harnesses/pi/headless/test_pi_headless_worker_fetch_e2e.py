@@ -176,7 +176,7 @@ async def test_pi_headless_worker_fetch_path_is_not_rejected(
     with pytest.raises(AssertionError) as rejected:
         harness.ipc(
             "message.pending.list",
-            {"actor": worker_uri, "fetched": True},
+            {"actor": worker_uri, "sessionRef": f"{worker_ref}-stale", "fetched": True},
         )
     assert "STALE_SESSION" in str(rejected.value)
 
