@@ -244,8 +244,10 @@ class FacadeContent:
             raise OrgFsError(
                 "stale-write", {"expected": expect_version, "actual": existing.version}
             )
+        self._check_row_write(space, existing)
         current_doc = self._content_doc(space, existing.doc_id or "")
-        if blocks != current_doc.is_block_map:
+        migrating_to_blocks = blocks and not current_doc.is_block_map
+        if blocks != current_doc.is_block_map and not migrating_to_blocks:
             raise OrgFsError("invalid-argument", {"message": "document kind mismatch"})
         if blocks and (base_version is not None or expect_version is None):
             raise OrgFsError("invalid-argument", {"message": "block updates require expect_version"})

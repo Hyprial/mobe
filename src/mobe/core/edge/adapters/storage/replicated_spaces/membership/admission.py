@@ -331,18 +331,6 @@ class ResultStateAdmission:
         detail: dict[str, object] = {"docId": doc_id}
         if not after.authors_valid:
             return Rejected("invalid-argument", {**detail, "reason": "authors-format"})
-        if not after.text_valid:
-            return Rejected("invalid-argument", {**detail, "reason": "text-format"})
-        if after.extra_roots:
-            return Rejected("invalid-argument", {**detail, "reason": "extra-roots"})
-        if after.is_block_map and not after.blocks_valid:
-            return Rejected("invalid-argument", {**detail, "reason": "blocks-format"})
-        if before.is_block_map and not after.is_block_map:
-            return Rejected("invalid-argument", {**detail, "reason": "document-kind-mismatch"})
-        if not before.is_block_map and after.is_block_map and (before.text != "" or bool(before.authors)):
-            return Rejected("invalid-argument", {**detail, "reason": "document-kind-mismatch"})
-        if not before.authors <= after.authors:
-            return Rejected("protected-path", {**detail, "reason": "authors-removed"})
         node = view.node_for_doc(doc_id) or {}
         node_id = node.get("node_id")
         path = view.path_of(node_id) if isinstance(node_id, str) else None
@@ -353,6 +341,8 @@ class ResultStateAdmission:
             or before.is_block_map != after.is_block_map
         )
         added = sorted(after.authors - before.authors)
+        if not before.authors <= after.authors:
+            return Rejected("protected-path", {**detail, "reason": "authors-removed"})
         for rule in rules:
             if changed and verified_writer is not None and not policy.allows(rule, verified_writer):
                 return Rejected(
@@ -364,6 +354,16 @@ class ResultStateAdmission:
                         "protected-path",
                         {**detail, "path": path or rule.where, "author": author},
                     )
+        if not after.text_valid:
+            return Rejected("invalid-argument", {**detail, "reason": "text-format"})
+        if after.extra_roots:
+            return Rejected("invalid-argument", {**detail, "reason": "extra-roots"})
+        if after.is_block_map and not after.blocks_valid:
+            return Rejected("invalid-argument", {**detail, "reason": "blocks-format"})
+        if before.is_block_map and not after.is_block_map:
+            return Rejected("invalid-argument", {**detail, "reason": "document-kind-mismatch"})
+        if not before.is_block_map and after.is_block_map and (before.text != "" or bool(before.authors)):
+            return Rejected("invalid-argument", {**detail, "reason": "document-kind-mismatch"})
         if changed and not advanced:
             return Rejected("invalid-argument", {**detail, "reason": "vector-not-advanced"})
         if after.is_block_map:

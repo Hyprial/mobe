@@ -6,9 +6,12 @@ import json
 
 from pycrdt import Doc, Map
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import (
+    OrgFsError,
+)
 
 ROOT = "blocks"
+ATOMIC_JSON_KEY = "__mobe_atomic_json__"
 
 
 def entry_bytes(key: str, value: str) -> int:
@@ -60,7 +63,10 @@ def inspect_doc(doc: Doc) -> tuple[dict[str, str] | None, int]:
 
 
 def materialize(doc: Doc) -> str:
-    return encode(doc.get(ROOT, type=Map).to_py())
+    values = doc.get(ROOT, type=Map).to_py()
+    if set(values) == {ATOMIC_JSON_KEY}:
+        return values[ATOMIC_JSON_KEY]
+    return encode(values)
 
 
 def replace_blocks(doc: Doc, content: str) -> None:
