@@ -97,6 +97,7 @@
 | <a id="d-shell"></a>第一版原生壳和配套打包线 | 2026-11-14 | [设计记录](../design/core-power-pack-architecture-2026-10-19.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | clients/native、packaging/clients | 后续最小壳复用目录，不恢复旧实现 |
 | <a id="d-single-gui"></a>共享网页 UI 配合最小原生壳 | 2026-11-15 | [设计记录](../design/gui-single-launch-2026-11-14.md) | 生效中 | gui、clients/native | 核对共享页面入口与启动记录 |
 | <a id="d-gui-scoped"></a>全局新建仅含 Agent 和群组，对话在对象内以带名称的下划线标签切换。组织列表齿轮进名册，侧栏底部进服务，服务按本机与收到的共享分栏 | 2026-12-16 | 负责人对 #996 的裁定，见[共享入口](../../gui/docs/shared-ui-entry.zh-CN.md#scoped-conversations) | 生效中 | #913、KP-463、#1023–#1033 | 仅指定群内新对话、成员私信与服务待接线动作以禁用加「待实现」说明，接入后撤下。能力仍以当次会话为准 |
+| <a id="d-gui-refresh"></a>522 原型的阅读排版、共享控件和页面留白 | 2026-12-19（提案） | [视觉对照与分批方案](../design/gui-refresh-1316.md) · #1316 | 待审，未实施 | 共享 GUI 展示层 | 保留[对象内对话及入口](#d-gui-scoped)，不改变 #1265 旅程和数据路径 |
 | <a id="d-gui-v4"></a>改用新版原型完整替换旧界面 | 2026-12-08 | [设计记录](../design/gui-v4-handoff-2026-12-05/rework-plan.md) | 生效中 | GUI 页面和交互 | 新建、标签、名册和服务入口由[对象内对话](#d-gui-scoped)取代。旧原型中已取消的面板只作历史 |
 | <a id="d-gui-tabs"></a>旧 Agent 列表、详情、表单和逐 Agent 凭据页签 | 2026-12-10 发布 | [变更记录 L108](../../CHANGELOG.md#L108) | 被 [改用新版原型完整替换旧界面](#d-gui-v4) 取代 | GUI 设备页、Agent 入口 | 界面退役不推导后台方法退役 |
 | <a id="d-gui-catalog"></a>GUI 方法目录按 daemon epoch 和阶段核对，静态声明与投影复用，变化经响应头和 SSE 通知 | 2026-12-18 | [目录刷新设计](../design/gui-catalog-2026-12-18.md) · #1287、#1286 | 已实现派发前核对和响应头，流通知由 #1286 接线 | daemon request、会话 host、共享客户端 | 取代 H-01 §8 的定时和无条件重取。会话握手两次读取间若同一 epoch 从 serving 进入 reconciled，重读两项一次并核对一致，不重放业务请求。身份、就绪、契约与逐次授权检查保留 |
