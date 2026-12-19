@@ -4350,6 +4350,7 @@
 - 本地根因与对照。使用 BetterAuth `dev` 提交 `2ddbbfba5f918b969ed66d52e0e41f8df609dd6b`、Wrangler 4.106.0、应用 `0001`–`0008` 的本地 D1 和合成会话，真实 mobe 客户端的 `GET /api/auth/mobe/org-registry/orgs` 返回空列表（200），合法 UUID4 的 `POST` 返回 500。`src/org-registry-store.ts:76` 中 `claimOrg` 向 `org` 插入记录时，D1 对迁移 `0008_org_registry.sql` 中 251 字符的 UUID `GLOB` 报 `LIKE or GLOB pattern too complex`。本地 D1 绑定单独复现了该错误，直接用 SQLite 执行同一合法插入成功。待运维核对 staging Worker 日志以确认同一根因。
 - 原验收前提。BetterAuth PR #36 的 `0009_org_registry_uuid_check.sql` 保留小写 UUID4 和 `mobe-org:v2:` 约束，以及现有组织、成员、索引和级联删除。真实客户端在应用 `0001`–`0009` 的本地 D1 上通过 6 项检查，包括合法申领 201、地址写入 200、并发申领一条 201 和一条 409，最终仅有一条默认组织记录。迁移上线后以真实 staging S1 `PASS` 为关闭条件。
 - 关闭依据（2026-12-14）。#887 合入提交 `77c7fb2b62a2530f133d4cdc67566de799345550` 的受保护 staging 运行 `49335874012`（作业 `151817424649`，脱敏产物 `16783982805`）记录 E2E-034 S1 `PASS`。同账号的第二台设备加入根组织和继承网络的子组织后，两处均保留一个账号席位和两台活跃设备，原角色和 `addedAt` 均不变。该次运行的 S2 也通过；S3–S9 为 `FAIL`，S10 为 `BLOCKED`。整体 E2E-034 验收为 `FAIL`。
+- 2026-12-19 复核。V13.2 internal `0.5.6.3+gbf5f3e4` 的同账号第二台设备场景仍未关闭。第一台设备用 CLI v3 加入后，第二台用全新 v4 邀请先返回 `REQUEST_PENDING`，重试同一组织约 12 秒后返回 `MEMBER_CONFLICT`，组织列表仍为空；另一已有组织的 v4 对照可成功。该结果说明隔离 CLI/GUI 验收尚未覆盖稳定的同账号第二台设备路径，不能把 2026-12-17 的隔离成功样本当作 V13.2 通过。#1136 保持 OPEN，待修复等待请求的续查、同账号设备识别和网页核对/确认路径后重新验收。
 
 ## KP-366 一次性组织邀请携带服务端长期传输 PSK
 

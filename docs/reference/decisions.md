@@ -43,7 +43,7 @@
 | <a id="d-display"></a>按显示名构造收件人 | 2026-12-08 合入 | [现行契约](../../contract/identity/user-cell.md) | 被 [本机收件使用已绑定的 `user:u.<sub>`](#d-uid) 取代 | message.send、routine、PAC | 查操作指南和技能，保留历史发送身份 |
 | <a id="d-uid"></a>本机收件使用已绑定的 `user:u.<sub>` | 2026-12-08 合入 | [现行契约](../../contract/identity/user-cell.md) | 生效中 | User Cell、本机 inbox | 队列受理、外部推送和已读取分别核实 |
 | <a id="d-feed-device-recovery"></a>同一账号在获准设备上自动找回当前有权读取的已发布单聊与群聊小结 | 2026-12-18 | [动态跨设备读取](../design/feed-device-recovery-2026-12-18.md) · #1141 | 已定方向，待实现 | 补充动态视图和[本人设备历史](#d-agent-user-delivery) | 不自动授予组织准入，不复制整段对话。区分正在同步、部分可用和已确认的空列表。 |
-| <a id="d-agent-user-delivery"></a>同组织 Agent 主动私信走站内收件，本人原件回信和获准设备的历史同步分别核验 | 2026-12-18 | [设计与验收](../design/agent-user-delivery-2026-12-18.md) · #1254 | 已定方向，待实现 | 补充[本机收件](#d-uid)和 User Cell 设计第 5 节 | 保留原作者、组织席位和设备权限。外部推送回执不能结清站内消息，组织准入不授予私人空间读权。 |
+| <a id="d-agent-user-delivery"></a>同组织 Agent 主动私信走站内收件，本人原件回信和获准设备的历史同步分别核验 | 2026-12-18 | [设计与验收](../design/agent-user-delivery-2026-12-18.md) · #1254 · #1300 | 实现已集成，待真实验收 | 补充[本机收件](#d-uid)和 User Cell 设计第 5 节 | 保留原作者、组织席位和设备权限。外部推送回执不能结清站内消息，组织准入不授予私人空间读权。真实双机、浏览器、安装包和生产组织验收仍单独记录为 UNKNOWN。 |
 | <a id="d-pin-dm"></a>由固定机器人决定用户私信路径 | 2026-10-27 | [设计记录](../design/design-agent-bot-dm-2026-10-08.md) | 已退役 | 外部副本投递 | 核对实际回执，不推断固定路径 |
 | <a id="d-adapter-twin"></a>adapter.route-config.* 孪生请求 | 2026-11-23 | [迁移与操作](../guides/migration-adapter-route-config-retired.md) | 已退役 | adapter route | adapter.routes.* 有效，保留拒绝测试 |
 | <a id="d-route"></a>route: 地址和 channel_route 目标 | 2026-11-24 | [迁移与操作](../guides/migration-route-uri-retired.md) | 已退役 | 端点分类、消息发送 | 保留 adapter 命名路由 |

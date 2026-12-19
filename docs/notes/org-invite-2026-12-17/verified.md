@@ -56,3 +56,7 @@
 - 集成 CI 运行 `49879938943` 的第 3 分片中，`tests/shell/cli/surface/test_cli_surface_snapshot.py::test_cli_surface_matches_committed_snapshot` 失败。帮助清单已收录新选项，独立的命令契约仍缺失该选项。用 `uv run --no-sync pytest -q tests/shell/cli/surface/test_cli_surface_snapshot.py::test_cli_surface_matches_committed_snapshot` 复现 1 项失败。
 - 执行 `uv run --no-sync --python 3.12 python scripts/verify/update_cli_surface_snapshot.py`，并用 `--output` 再生成到独立文件。两份文件逐字节相同。逐项比较 287 条路径，只有 `mobe org invite` 和别名 `mobe org group invite` 增加可选的 `--verify-account`，默认关闭。原失败项转为通过，`check_cli_help_inventory.py` 核对 286 个帮助节点通过。命令快照、帮助、组织 CLI 和引用清单的 17 个文件按两次收集结果核对，共 206 项通过。
 - 架构检查运行 `49884499352` 要求补充契约与原生模块证据。上述集成运行的静态任务 `153712502949` 已通过生成物复核和模块边界检查。原生清单 `tests/integration/native_harnesses/resident_metadata/native_origins_b_h.py` 第 494–498 行将邀请接口、登记、轮询、编解码和签发操作分别登记为 `resident`。用 `uv run --no-sync pytest -q` 复核同目录上一级的 `test_native_resident_inventory.py`、`test_native_resident_tripwires.py` 与 `test_native_binding_tripwires.py`，888 项通过。
+
+## 2026-12-19 V13.2 反馈复核
+
+反馈人使用 internal `0.5.6.3+gbf5f3e4`、macOS arm64、同机隔离环境和两种设备身份。第一台设备用默认 CLI v3 加入新组织后，第二台执行 `mobe org join - --json`，全新 v4 邀请先返回 `REQUEST_PENDING`，约 12 秒后再次使用全新 v4 返回 `MEMBER_CONFLICT`，组织列表仍为空。另一已有组织的 v4 对照成功。此轮没有通过网页和 CLI 的同账号第二台设备验收，继续跟踪 #1136。该记录不推翻前面隔离环境的成功样本，二者使用的组织状态和邀请路径不同。
