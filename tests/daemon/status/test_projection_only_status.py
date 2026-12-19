@@ -4,6 +4,19 @@ S9 layer F (2026-12-09) deleted both cleanup paths the removed
 ``test_status_reads_do_not_cleanup_or_mutate_routes`` guarded
 (``_clean_dead_interactive_sessions`` and ``_expire_stale_channel_routes``);
 with no such method left, the guard could only pass vacuously.
+
+Decision (2026-12-19, #1360, KP-198): the black-holed transport case proves
+"status reads do not wait for the network" by order, not by wall time.  The
+old case required the four status calls to finish within 0.5 seconds; CI
+exceeded that twice (0.769 s on #284, 0.98 s on #1356) and the cause of
+either run is unknown.  The case now starts the refresh
+with ``hosts``, waits until the background ``session_health`` has been
+entered on a refresh thread, and only then issues ``ping``, ``ps`` and
+``targets`` while that probe is still held.  Each status call must return
+before the probe is released.  The probe records how its wait ended because
+the refresh lane swallows sample exceptions; after release the operation must
+settle without an error.  The watchdog only keeps a broken case from
+deadlocking: a probe that waits it out fails the case.
 """
 
 from __future__ import annotations
@@ -55,14 +68,21 @@ class _ChangingTransport:
         return dict(self.status)
 
 
+_WATCHDOG_SECONDS = 30.0
+_REFRESH_FIELDS = {"accepted", "queued", "operationId", "coalesced"}
+
+
 class _BlackHoledTransport:
     def __init__(self) -> None:
         self.entered = threading.Event()
         self.release = threading.Event()
+        self.entered_thread: int | None = None
+        self.released_in_time: bool | None = None
 
     def session_health(self) -> dict[str, object]:
+        self.entered_thread = threading.get_ident()
         self.entered.set()
-        assert self.release.wait(2.0)
+        self.released_in_time = self.release.wait(_WATCHDOG_SECONDS)
         return {"state": "open"}
 
 
@@ -214,6 +234,16 @@ def test_later_refresh_does_not_hide_earlier_operation_settlement() -> None:
         assert authority.close()
 
 
+def _settled(app: DaemonApplication, operation_id: str) -> dict[str, object]:
+    deadline = time.monotonic() + _WATCHDOG_SECONDS
+    while time.monotonic() < deadline:
+        fields = app._status_refresh_fields(operation_id)
+        if fields["refreshState"] != "queued":
+            return fields
+        time.sleep(0.01)
+    raise AssertionError(f"status refresh {operation_id} did not settle")
+
+
 def test_black_holed_transport_cannot_delay_or_enter_status_ipc_owner(
     tmp_path,
 ) -> None:
@@ -229,20 +259,26 @@ def test_black_holed_transport_cannot_delay_or_enter_status_ipc_owner(
         ),
     )
 
-    started = time.monotonic()
     try:
         with tracer.installed():
-            ping = app.handle("ping", {})
             hosts = app.handle("hosts", {"refresh": True})
+            assert transport.released_in_time is None
+            assert transport.entered.wait(_WATCHDOG_SECONDS)
+            assert transport.entered_thread != threading.get_ident()
+            ping = app.handle("ping", {})
             ps = app.handle("ps", {"refresh": True})
             targets = app.handle("targets", {})
+            assert transport.released_in_time is None
     finally:
         transport.release.set()
 
-    assert time.monotonic() - started < 0.5
-    assert ping["running"] is True
     host_refresh = hosts["refresh"]
     ps_refresh = ps["refresh"]
+    settlement = _settled(app, host_refresh["operationId"])
+    assert transport.released_in_time is True
+    assert settlement["refreshState"] == "settled"
+    assert settlement["lastError"] is None
+    assert ping["running"] is True
     assert isinstance(host_refresh["operationId"], str)
     assert host_refresh["accepted"] is True
     assert host_refresh["queued"] is True
@@ -252,6 +288,6 @@ def test_black_holed_transport_cannot_delay_or_enter_status_ipc_owner(
     assert ps_refresh["coalesced"] is True
     assert ps_refresh["accepted"] is True
     assert ps_refresh["queued"] is True
-    assert not {"accepted", "queued", "operationId", "coalesced"}.intersection(hosts)
-    assert not {"accepted", "queued", "operationId", "coalesced"}.intersection(ps)
+    assert not _REFRESH_FIELDS.intersection(hosts)
+    assert not _REFRESH_FIELDS.intersection(ps)
     assert "targets" in targets
