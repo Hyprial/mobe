@@ -67,29 +67,59 @@ CI planner 实际读取它。参见 [dev-first PR 规则](docs/guides/dev-source
 
 ## 设计先行
 
-开发前先开 GitHub Issue 讨论方案，在 Issue 中链接单独的设计 PR。设计 PR 在
-`docs/design/` 新增或更新设计文档，合入 `dev` 后再开始实现。按依赖顺序分层开发
-（stacked PR），多层改动通过 `intg/<line>` 集成，按上表在节点开 PR 进 `dev`。
+需要设计时，先开一个父 Issue 讨论整个需求。在 GitHub 的 **Sub-issues** 中先挂齐本仓的
+设计和实现子议题，各至少一个。每个子议题只选 `design`、`impl` 中的一个标签，可加其他分类标签。
+不要用任务列表、正文链接或标签代替原生父子关系。在 `design` 子议题里链接单独的设计 PR，
+等它合入 `dev` 再实现。多层改动按依赖顺序通过 `intg/<line>` 集成，按上表在节点开 PR 进 `dev`。
 
-最终合入 `dev` 的开发 PR 在正文末尾各写一行，换成本仓库的实际编号：
+### PR 正文怎么写
+
+进 `dev` 的每个 PR 只推进一个目标，不能直接填父议题。正文末尾写 `Issue: #n`，另起一行写
+`Part-of: #n`（还有后续交付）或 `Closes: #n`（最后一次交付），二选一，编号必须相同。
+不要在正文或提交中另加自动关闭关键字。引用用本仓实际编号，不要放在引文、注释或代码块里。
+
+例如父议题 #1313 下，设计 PR #1317 只完成 `design` 子议题 #1314：
 
 ```text
-Design-PR: #123
-Issue: #456
+Issue: #1314
+Closes: #1314
 ```
 
-`contributing-rules` 在开 PR、推送、重开或编辑标题和正文时核验引用。设计 PR 须已合入
-`dev` 且改过 `docs/design/` 下的文档。Issue 可已关闭，不能用 PR 编号代替。
+若 `impl` 子议题 #1315 分两次交付，第一次写：
+
+```text
+Design-PR: #1317
+Issue: #1315
+Part-of: #1315
+```
+
+最后一次保留前两行，把第三行换成 `Closes: #1315`。尽早开草稿 PR，写清目标。
+
+### 校验与豁免
+
+`contributing-rules` 在开 PR、推送、重开或编辑标题和正文时核验引用，不判断工作是否拆得合适。
+Issue 可已关闭，不能用 PR 编号代替。只改文档且在 `docs/design/` 新增或更新设计文档的是设计 PR，
+必须引用 `design` 子议题。其余 PR 对应 `impl`，包括实现时顺带更新设计文档。
 
 - 标题类型为 `feat`、`refactor`、`design-implementation`，或改动 `src/`、`gui/src/`、
-  `sidecar/`、`clients/`、`contract/` 的 PR，两项都要填。
-- 纯修复（`fix:`）、测试（`test:`）、CI（`ci:`）、杂务（`chore:`）和纯文档（含只改
-  `docs/design/` 的设计 PR）豁免设计引用。以上豁免和其他非开发 PR 只填 `Issue`。
-- 按 [Git flow](.github/git-flow.json) 从本仓库 `release/*` 回流 `dev` 的发布准备 PR 两项都免填。
+  `sidecar/`、`clients/`、`contract/` 的开发 PR 必填 `Design-PR:`，指向已合入 `dev`
+  且在 `docs/design/` 新增或更新文档的 PR。
+- 纯修复（`fix:`）、测试（`test:`）、CI（`ci:`）、杂务（`chore:`）、纯文档和其他非开发 PR
+  免填 `Design-PR:`。免填且未引用设计的非设计 PR（如小修复）可用 `impl` 子议题，也可直接指向
+  没有父、没有子、没有这两种标签的普通 Issue；仍须写 `Issue:` 和一行交付声明。
+- 按 [Git flow](.github/git-flow.json) 从本仓库 `release/*` 回流 `dev` 的发布准备 PR 全部免填。
 
-Issue 的开发状态（看板 Todo / In progress / Done）由 PR 正文的 `Issue:` 行自动推导，不手工维护：
-开始处理 Issue 时尽早开草稿 PR 并写好 `Issue: #m`，看板即转为 In progress；PR 合入或 Issue
-关闭转为 Done；PR 未合入即关闭且该 Issue 没有其他开放 PR 时退回 Todo。规则见 #1252。
+**过渡规则**：以 #1320 在 GitHub 的实际合入时间为界。之后创建的 PR 强制执行交付声明、
+关闭关键字和子议题规则。此前或同一秒创建的 PR 即使推送、编辑或重开，违反这些新增规则也只警告，
+仍须满足原有 `Issue:` 与 `Design-PR:` 要求。仅靠过渡规则放行时，本仓工作流不自动关闭议题；
+GitHub 原生关闭关键字仍可能生效。不批量迁移旧议题。
+
+### 合入和进度
+
+`Part-of` 合入不关议题，`Closes` 合入关闭指定目标。所有直接子议题关闭后才关闭父议题，
+重开子议题也重开父议题。看板同步按[汇总契约](docs/design/sub-issue-rollup-2026-12-19.md#同步端契约)
+判断：全部关闭为 Done；部分已关或有开放 PR（含草稿）为 In progress；否则为 Todo。
+这是同步端的约定，本仓自动化只写 GitHub Issue，不直接写看板。
 
 ## 提交与 Pull Request
 

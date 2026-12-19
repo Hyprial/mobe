@@ -37,8 +37,9 @@ the whole point of the container — see "Gates belong to the container" below.
 
 ## 1. Open the container
 
-Before implementation, link the separate design PR in its discussion issue and wait for
-the design to land in `dev`. Follow [设计先行](../../../CONTRIBUTING.md#设计先行) for exemptions.
+Create the parent discussion and attach native `design` and `impl` sub-issues before merging
+any design. Link the separate design PR in its `design` sub-issue and wait for it to land in
+`dev` before implementation. Follow [设计先行](../../../CONTRIBUTING.md#设计先行) for exemptions.
 
 ```bash
 git fetch origin dev
@@ -113,7 +114,10 @@ A node PR `intg/<line>` → `dev` opens only when one of these holds:
 - another line depends on this work;
 - it is a release cut.
 
-End the implementation PR body with `Design-PR: #<n>` and `Issue: #<m>` on separate lines.
+For an implementation PR, put `Design-PR: #<n>` and `Issue: #<m>` on separate lines, where
+`m` is the `impl` sub-issue, not the parent or the design issue. Add exactly one matching line:
+`Part-of: #<m>` for an intermediate node or `Closes: #<m>` for the final delivery of that item.
+A design PR uses the same issue/action pair with its own `design` sub-issue.
 The node PR runs the full CI, then is reported to the coordinator, who merges it. Its body carries
 the `## Architecture` section (five keys, see the PR template; `contributing-rules` checks it); over the
 architecture review budget the review runs against that section and no longer requires a split.

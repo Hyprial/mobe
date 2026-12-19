@@ -10,7 +10,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 REPO = "org/project"
-ISSUE = "Issue: #23"
+ISSUE = "Issue: #23\nCloses: #23"
+URL = f"https://api.github.com/repos/{REPO}"
+PARENT = f"{URL}/issues/22"
 BOTH = f"Design-PR: #14\n{ISSUE}"
 PRODUCT = [{"filename": "src/tool.py", "status": "modified"}]
 DESIGN = {"filename": "docs/design/plan.md", "status": "added"}
@@ -33,7 +35,8 @@ def pull(title="feat: new tool", body=BOTH, *, base="dev", head="intg/tool", rep
 @pytest.fixture
 def responses():
     return {
-        "issues/23": {"number": 23, "state": "closed", "repository_url": f"https://api.github.com/repos/{REPO}"},
+        "issues/23": {"number": 23, "state": "closed", "repository_url": URL, "parent_issue_url": PARENT,
+                      "labels": [{"name": "impl"}], "sub_issues_summary": {"total": 0}},
         "pulls/14": {"number": 14, "merged": True, "base": {"ref": "dev"}, "changed_files": 2},
         "pulls/14/files?per_page=100": [[{"filename": "README.md"}], [DESIGN]],
     }
@@ -88,6 +91,8 @@ def test_rename_out_of_product_tree_still_requires_design(gate):
 def test_issue_only_still_checks_issue(gate, responses, title, path):
     api = Mock(side_effect=responses.__getitem__)
     files = [{"filename": path}]
+    if path.startswith("docs/design/"):
+        responses["issues/23"]["labels"] = [{"name": "design"}]
     gate.check(pull(title, ISSUE), files, REPO, api)
     assert api.call_args_list == [call("issues/23")]
     with pytest.raises(ValueError, match="Issue"):
@@ -140,6 +145,92 @@ def test_design_must_add_or_update_a_document(gate, responses, file):
     responses["pulls/14/files?per_page=100"][1] = [file]
     with pytest.raises(ValueError, match="docs/design/"):
         gate.check(pull(), PRODUCT, REPO, responses.__getitem__)
+
+
+@pytest.mark.parametrize("action", [
+    "", "Part-of: #24", "Closes: #24", "Part-of: #23\nCloses: #23", "Closes: #23\nCloses: #23",
+    "Part-of: #23\nPart-of: #23", "Closes: #0", "Closes: #23 trailing", "Closes: #23\nPart-of: bad",
+    "<!-- Closes: #23 -->", "```\nPart-of: #23\n```", "> Closes: #23", "Part-of: #23\nFixes #22",
+    "Part-of: #23\nCloses: #22 <!-- second -->", "Closes: #23\nPart-of #23",
+    "Part-of: #23\nResolves https://github.com/org/project/issues/22",
+])
+def test_exactly_one_matching_action_before_lookup(gate, action):
+    api = Mock()
+    with pytest.raises(ValueError, match="Closes|Part-of"):
+        gate.check(pull(body=f"Design-PR: #14\nIssue: #23\n{action}"), PRODUCT, REPO, api)
+    api.assert_not_called()
+
+
+@pytest.mark.parametrize("labels,parent,total", [
+    ([], PARENT, 0), (["impl", "design"], PARENT, 0), (["design"], PARENT, 0),
+    (["impl"], None, 0), ([], None, 0), (["impl"], PARENT.replace(REPO, "other/repo"), 0),
+    (["impl"], PARENT, 1),
+])
+def test_implementation_requires_a_local_impl_leaf(gate, responses, labels, parent, total):
+    responses["issues/23"].update(labels=[{"name": name} for name in labels], parent_issue_url=parent,
+                                  sub_issues_summary={"total": total})
+    with pytest.raises(ValueError, match="impl|子议题"):
+        gate.check(pull(), PRODUCT, REPO, responses.__getitem__)
+
+
+def test_design_is_classified_by_changed_files_not_title(gate, responses):
+    files = [DESIGN, {"filename": "GLOSSARY.md"}]
+    pr = {**pull("docs: plan", ISSUE), "changed_files": 2}
+    with pytest.raises(ValueError, match="design"):
+        gate.check(pr, files, REPO, responses.__getitem__)
+    responses["issues/23"]["labels"] = [{"name": "design"}, {"name": "documentation"}]
+    gate.check(pr, files, REPO, responses.__getitem__)
+    with pytest.raises(ValueError, match="impl"):
+        gate.check({**pr, "body": BOTH}, [DESIGN, *PRODUCT], REPO, responses.__getitem__)
+    responses["issues/23"].update(labels=[], parent_issue_url=None)
+    with pytest.raises(ValueError, match="design"):
+        gate.check(pr, files, REPO, responses.__getitem__)
+
+
+def test_only_exempt_work_may_use_a_plain_issue_not_a_parent(gate, responses):
+    issue = responses["issues/23"]
+    issue.pop("parent_issue_url")
+    issue["labels"] = [{"name": "bug"}]
+    pr = pull("fix: repair", "Issue: #23\nPart-of: #23\n<!--\nCloses: #23\n-->")
+    gate.check(pr, PRODUCT, REPO, responses.__getitem__)
+    with pytest.raises(ValueError, match="impl"):
+        gate.check({**pr, "body": BOTH}, PRODUCT, REPO, responses.__getitem__)
+    issue["sub_issues_summary"] = {"total": 2}
+    with pytest.raises(ValueError, match="子议题"):
+        gate.check(pr, PRODUCT, REPO, responses.__getitem__)
+
+
+@pytest.mark.parametrize("body", ["Issue: #23", "Fixes #22\nIssue: #23", "Issue: #23\nCloses: #22", ISSUE])
+@pytest.mark.parametrize("second,legacy", [(9, True), (10, True), (11, False)])
+def test_only_prs_created_after_the_rule_merge_require_delivery(gate, responses, capsys, body, second, legacy):
+    responses["pulls/1320"] = {"merged_at": "2026-12-19T14:00:10Z"}
+    responses["issues/23"].update(parent_issue_url=None, labels=[])
+    pr = {**pull("docs: plan", body), "created_at": f"2026-12-19T14:00:{second:02}Z",
+          "updated_at": "2026-12-20T00:00:00Z"}
+    if legacy:
+        assert gate.check(pr, [DESIGN], REPO, responses.__getitem__) is None
+        assert "::warning::" in capsys.readouterr().out
+    else:
+        with pytest.raises(ValueError, match="Closes|design"):
+            gate.check(pr, [DESIGN], REPO, responses.__getitem__)
+        assert "::warning::" not in capsys.readouterr().out
+
+
+def test_transition_keeps_original_checks_and_does_not_guess_a_cutoff(gate, responses):
+    pr = {**pull(body="Issue: #23"), "created_at": "2026-12-19T14:00:09Z"}
+    responses["pulls/1320"] = {"merged_at": "2026-12-19T14:00:10Z"}
+    with pytest.raises(ValueError, match="Design-PR"):
+        gate.check(pr, PRODUCT, REPO, responses.__getitem__)
+    pr["body"] = "Design-PR: #14\nIssue: #23"
+    responses["pulls/14"]["merged"] = False
+    with pytest.raises(ValueError, match="Design-PR"):
+        gate.check(pr, PRODUCT, REPO, responses.__getitem__)
+    responses["issues/23"]["pull_request"] = {}
+    with pytest.raises(ValueError, match="Issue"):
+        gate.check(pr, PRODUCT, REPO, responses.__getitem__)
+    responses["pulls/1320"]["merged_at"] = None
+    with pytest.raises(ValueError, match="Closes"):
+        gate.check(pr, PRODUCT, REPO, responses.__getitem__)
 
 
 def test_new_step_uses_checked_live_metadata_and_read_only_token():

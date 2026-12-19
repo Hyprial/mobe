@@ -62,8 +62,11 @@ its PASS/FAIL/BLOCKED/NOT_RUN result, and exact pass/skip counts. -->
       or replaced (`unlink`/`os.replace`) while a child process may still have it open (W017, checklist);
       a spawned process is identified by a launch nonce, never by `Popen.pid` (W018, checklist).
 
-<!-- For dev, add these lines below with the actual numbers. See CONTRIBUTING.md#设计先行
-     for issue-only changes and the release preparation exemption.
+<!-- For dev, copy the lines below OUTSIDE this comment with real numbers.
+     Target one design or impl sub-issue, never its parent. Replace Part-of with
+     Closes only on the final PR for that same issue. Omit Design-PR when exempt.
+     See CONTRIBUTING.md#设计先行 for plain issues and release preparation.
      Design-PR: #<n>
      Issue: #<m>
+     Part-of: #<m>
 -->
