@@ -75,6 +75,7 @@ def harness() -> Iterator[IsolatedHarness]:
     value = IsolatedHarness(root, membership=True)
     value.environment.update(
         {
+            "MOBE_SENDER_AUTH_MODE": "observe",
             # The daemon must carry these: the worker process inherits its
             # environment, and the fake pi double reads them at spawn.
             "FAKE_PI_MODE": "settled",
