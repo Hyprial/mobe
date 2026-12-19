@@ -2,6 +2,10 @@
 
 讨论见 #1250，私聊打开后的收件刷新见 #1271。范围为[唯一的对话界面](../../gui/docs/shared-ui-entry.zh-CN.md)，保留个人 Agent 和[建群入口](group-delivery-and-creation-2026-12-17.md)。
 
+## 当前状态
+
+#1273 设计和 #1298 实现已经合入，但 #1250 的真实验收仍未通过。2026-12-19 internal 复测在选择接收人后仍进入「选择接收问题的 Agent」，没有真人收件人确认或发送确认。单元测试和 Contract Mock 不替代真实 GUI、双账号和双机验收，后续修复前保持 BLOCKED。
+
 ## 问题与复现
 
 在 `326673044` 上，[首页卡片](../../gui/src/features/chat/impl/recents/MobeCard.tsx)只会把问题交给[个人 Agent 选择器](../../gui/src/features/chat/impl/assistant/QuestionPicker.tsx)。选择器需要本机 Agent 目录，并且排除所有真人。用户已经明确给哪位同事写什么，还得另找 Agent 代办，可能泄露原文。真人私聊原本就由本机登录用户从通讯录发起，不需要给 Agent 提升权限。
