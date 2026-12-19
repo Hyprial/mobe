@@ -450,7 +450,7 @@ def org_network(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_network
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_network
 
     return ipc_org_network(app, dict(params))
 
@@ -461,7 +461,7 @@ def org_repair(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_repair
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_repair
 
     return ipc_org_repair(app, dict(params))
 

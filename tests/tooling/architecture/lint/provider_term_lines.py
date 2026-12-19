@@ -47,9 +47,8 @@ PROVIDER_KEY_IMPORT_LINES = (
     ('core/app/application/netendpoints/endpoints.py', f'    from {_PROVIDER_KEY_MODULE}.launch import launch_resolver'),
     ('core/domain/cells/kinds/org/membership/owner_store.py', f'from {_PROVIDER_KEY_MODULE}.storage.local import ('),
     ('core/domain/cells/kinds/org/membership/owner_store.py', f'from {_PROVIDER_KEY_MODULE}.storage.port import StaleWrite'),
-    ('core/edge/api/request_catalog/model/__init__.py', f'    from {_PROVIDER_KEY_MODULE}.ipc import preauthorize'),
-    ('core/edge/api/request_catalog/registry.py', f'    from {_PROVIDER_KEY_MODULE}.ipc import ('),
+    ('core/edge/api/request_catalog/model/__init__.py', f'    from {_PROVIDER_KEY_MODULE}.interface import preauthorize'),
+    ('core/edge/api/request_catalog/registry.py', f'    from {_PROVIDER_KEY_MODULE}.interface import ('),
     ('core/edge/api/request_catalog/registry.py', f'    from {_PROVIDER_KEY_MODULE}.examples import EXAMPLES as PROVIDER_KEY_EXAMPLES'),
-    ('core/edge/api/request_catalog/setup/__init__.py', f'    from {_PROVIDER_KEY_MODULE}.ipc import preauthorize'),
-    ('core/edge/api/request_catalog/setup/__init__.py', f'    from {_PROVIDER_KEY_MODULE}.legacy import _gate_closed'),
+    ('core/edge/api/request_catalog/setup/__init__.py', f'    from {_PROVIDER_KEY_MODULE}.interface import ('),
 )

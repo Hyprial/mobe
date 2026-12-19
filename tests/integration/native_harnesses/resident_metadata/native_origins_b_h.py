@@ -670,4 +670,6 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/inbox_watch/__init__.py": ("resident", ("new-module: I/O-free inbox watch state machine owned by runtime ports (#1332)",)),
     "core/runtime/ports/actor_custody/__init__.py": ("resident", ("new-module: actor-host custody contract owned by runtime ports (#1332)",)),
     "core/runtime/ports/session_ports/__init__.py": ("resident", ("new-module: pure session command dataclasses owned by runtime ports (#1332)",)),
+    "core/edge/adapters/provider/provider_key_management/interface/__init__.py": ("resident", ("new-module: provider key management public face for request-catalog consumers (#1333)",)),
+    "core/edge/services/interface.py": ("resident", ("new-module: edge services public face for forwarding and service-connect (#1333)",)),
 }

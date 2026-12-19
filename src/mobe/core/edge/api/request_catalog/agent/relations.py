@@ -852,7 +852,7 @@ def workflow_list(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.pac.workflows.runtime import WorkflowServiceError
+    from mobe.core.domain.pac.interface import WorkflowServiceError
 
     selector = params.get("agent")
     caller = _selector_claims_caller(app, params, selector)

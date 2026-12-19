@@ -13,9 +13,13 @@ Decisions pinned here:
   (declarations only cover the local node, so this is defensive).
 - ``bind_staging_receiver(session, receiver, *, local_node, key_space=None)``
   declares the handler(s) and returns an object with ``close()``.
-- The Teleport engine package has three external consumers in production:
-  the daemon service wiring and two source-side request catalog modules.
-  Its only public request method is ``teleport.run`` (slice 5).
+- The Teleport engine package has two external consumers in production:
+  the daemon service wiring and the engine public face
+  ``mobe.core.engine.interface``.  The face is consumed only by the two
+  source-side request catalog modules (core boundary slice 2, #1333: the
+  catalog reaches the engine through its public face instead of teleport
+  internals), so the set of production modules that can reach Teleport is
+  unchanged.  Its only public request method is ``teleport.run`` (slice 5).
 """
 
 from __future__ import annotations
@@ -186,6 +190,16 @@ def test_only_daemon_composition_imports_the_package() -> None:
     }
     assert consumers == {
         "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/engine/interface.py",
+    }
+    face = "mobe.core.engine.interface"
+    face_consumers = {
+        module.path.relative_to(root).as_posix()
+        for module in modules.values()
+        if module.name != face
+        and any(target == face or target.startswith(face + ".") for target in raw_imports(module))
+    }
+    assert face_consumers == {
         "src/mobe/core/edge/api/request_catalog/teleport/__init__.py",
         "src/mobe/core/edge/api/request_catalog/teleport/errors.py",
     }

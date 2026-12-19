@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from mobe.core.engine.teleport.errors import TELEPORT_ERROR_CODES
+from mobe.core.engine.interface import TELEPORT_ERROR_CODES
 from mobe.kernel import MethodError, ipc_errors
 
 _STRING = {"type": "string", "minLength": 1}

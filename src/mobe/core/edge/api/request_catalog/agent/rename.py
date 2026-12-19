@@ -130,7 +130,7 @@ def agent_rename(
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
-    from mobe.core.domain.cells.user_agent.naming import (
+    from mobe.core.domain.cells.interface import (
         refuse_user_agent_name,
         refuse_user_agent_target,
     )

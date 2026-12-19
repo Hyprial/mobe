@@ -275,7 +275,7 @@ class MethodRegistry:
                 raise
         if binding.spec.ipc_param_validation == "schema":
             self._refuse_params(binding, params)
-        from mobe.core.domain.cells.user_agent.admin import refuse_user_agent_method
+        from mobe.core.domain.cells.interface import refuse_user_agent_method
 
         try:
             refuse_user_agent_method(app, binding.spec, params)
@@ -438,7 +438,7 @@ def _build_registry() -> MethodRegistry:
     from .agent.library import BINDINGS as AGENT_LIBRARY_BINDINGS
 
     from .user_key import USER_KEY_BINDINGS, preauthorize
-    from mobe.core.edge.adapters.provider.provider_key_management.ipc import (
+    from mobe.core.edge.adapters.provider.provider_key_management.interface import (
         preauthorize as pk_preauthorize,
     )
 

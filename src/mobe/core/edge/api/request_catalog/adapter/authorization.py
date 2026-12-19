@@ -8,7 +8,7 @@ HTTP socket operations have a two-second timeout; this is not a total deadline.
 from collections.abc import Mapping
 from typing import Any
 from mobe.kernel import ipc_errors
-from mobe.core.edge.adapters.platform.lark.credentials.scopes import CAPABILITY_IDS
+from mobe.core.edge.adapters.platform.lark.interface import CAPABILITY_IDS
 
 from mobe.kernel import (
     HttpBinding, IdentityBinding, MethodError, MethodExample, MethodExampleError,

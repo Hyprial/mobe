@@ -11,7 +11,7 @@ from mobe import __version__
 from mobe.core.runtime.ports import verified_local_gateway
 from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors, process_parent_pid
 from mobe.kernel import DEFAULT_PEER_PORT
-from mobe.core.edge.services.forwarding  import (
+from mobe.core.edge.services.interface import (
     ADMISSION_KEYS,
     ForwardingSidecarError,
     validate_exposure_target,

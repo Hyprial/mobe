@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.core.edge.adapters.platform.lark.contracts.lifecycle import ADAPTER_START_TIMEOUT
+from mobe.core.edge.adapters.platform.lark.interface import ADAPTER_START_TIMEOUT
 from mobe.kernel import HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
 from . import _ADAPTER, _ERRORS, _STRING

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import ORGFS_ERROR_CODES
+from mobe.core.edge.adapters.storage.replicated_spaces.interface import ORGFS_ERROR_CODES
 from mobe.kernel import MethodError, ipc_errors
 
 String = {"type": "string"}

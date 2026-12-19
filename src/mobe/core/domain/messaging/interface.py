@@ -51,6 +51,7 @@ from .conversations import (
 from .conversations.groups.log import FeedReplyUnavailable
 from .conversations.ids import default_conversation_id, endpoint_key
 from .conversations.read import row_conversation
+from .dispatch.runtime.diagnostics import DispatchDiagnostics
 from .feed import PersonalState, ViewerState
 from .inbox import (
     ConsumptionState,
@@ -89,6 +90,7 @@ __all__ = [
     "ConsumptionState",
     "DEFAULT_HOLD_TTL_MS",
     "DeliveryLifecycle",
+    "DispatchDiagnostics",
     "InboxAuthorityUnavailable",
     "InboxMessage",
     "InboxPort",

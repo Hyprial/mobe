@@ -8,8 +8,8 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
-from mobe.core.edge.adapters.platform.spec import is_adapter_platform
-from mobe.core.domain.cells.user_agent.naming import refuse_user_agent_target
+from mobe.core.domain.cells.interface import refuse_user_agent_target
+from mobe.core.runtime.ports import is_adapter_platform
 from mobe.identity import AgentError, normalize_harness_args
 from mobe.kernel import (
     DaemonRequestError,
