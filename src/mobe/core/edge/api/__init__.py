@@ -32,7 +32,7 @@ def create_mobile_admission_server(app, *, socket_path=None, log=None):
 
 
 def desired_mobile_exposure_for_app(app):
-    """Return ``(port, unix_target)`` when mobile access should be exposed on startup."""
+    """Return ``(port, local_target)`` when mobile access should be exposed on startup."""
     from .request_catalog.mobile.methods import (
         desired_mobile_exposure_for_app as _desired_mobile_exposure,
     )

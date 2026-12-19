@@ -21,12 +21,19 @@ class RecordingBackend:
         self.connects: list[Path] = []
         self.listens: list[tuple[Path, int]] = []
 
+    def listen_supported(self) -> bool:
+        return self._inner.listen_supported()
+
     def listen(
         self, endpoint: Path, *, backlog: int, gui_write_sid: str | None,
-        exclusive: bool = False,
+        exclusive: bool = False, mobile: bool = False,
     ) -> Any:
         self.listens.append((Path(endpoint), backlog))
-        options = {"exclusive": True} if exclusive else {}
+        options: dict[str, Any] = {}
+        if exclusive:
+            options["exclusive"] = True
+        if mobile:
+            options["mobile"] = True
         return self._inner.listen(
             endpoint, backlog=backlog, gui_write_sid=gui_write_sid, **options,
         )

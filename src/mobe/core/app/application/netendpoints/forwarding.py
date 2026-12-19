@@ -300,7 +300,7 @@ class _ForwardingOpsMixin:
             )
         if getattr(sup, "mobile_expose_capable", False) is not True:
             raise ForwardingSidecarError(
-                "forwarding sidecar does not advertise mobile-expose-v1",
+                "forwarding sidecar lacks required mobile-expose-v1 or mobile-local-v1",
                 code="SIDECAR_EXPOSE_UNSUPPORTED",
             )
         previous_port = getattr(sup, "mobile_exposed_port", None)

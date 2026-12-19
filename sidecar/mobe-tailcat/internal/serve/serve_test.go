@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/exposuregate"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/mobilefixture"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/proto"
 )
 
@@ -359,26 +361,14 @@ func TestMobileExposeThroughServe(t *testing.T) {
 	if _, err := keys.Generate(keyFile, false); err != nil {
 		t.Fatal(err)
 	}
-	ingressDir := filepath.Join(dir, "mobile-ingress")
-	if err := os.MkdirAll(ingressDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(ingressDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	target := "unix:" + filepath.Join(ingressDir, "mobile.sock")
+	target, _ := mobilefixture.Listen(t)
 
 	s := startSession(t)
 	hello := s.expect(t, "hello")
-	foundCap := false
-	for _, cap := range hello.Capabilities {
-		if cap == "mobile-expose-v1" {
-			foundCap = true
-			break
+	for _, capability := range []string{"mobile-expose-v1", "mobile-local-v1"} {
+		if !slices.Contains(hello.Capabilities, capability) {
+			t.Fatalf("hello capabilities missing %s: %v", capability, hello.Capabilities)
 		}
-	}
-	if !foundCap {
-		t.Fatalf("hello capabilities missing mobile-expose-v1: %v", hello.Capabilities)
 	}
 
 	derp := relay.Config()

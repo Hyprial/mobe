@@ -131,9 +131,10 @@ func TestGoldenPinsMobileExposeCapabilityAndEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(events, []byte(`"mobile-expose-v1"`)) ||
+		!bytes.Contains(events, []byte(`"mobile-local-v1"`)) ||
 		!bytes.Contains(events, []byte(`"event":"mobile-exposed"`)) ||
 		!bytes.Contains(events, []byte(`"event":"mobile-unexposed"`)) {
-		t.Fatal("golden events do not pin mobile-expose-v1 capability and events")
+		t.Fatal("golden events do not pin mobile capabilities and events")
 	}
 }
 

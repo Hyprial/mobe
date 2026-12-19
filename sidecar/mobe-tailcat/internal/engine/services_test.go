@@ -5,9 +5,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"tailscale.com/types/key"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/mobilefixture"
 )
 
 type temporaryAcceptError struct{}
@@ -477,6 +480,12 @@ func TestMembershipUpRejectsUnsafeInboundBeforeDeviceFiles(t *testing.T) {
 }
 
 func TestMobileExposeWithMembershipDeliversProxyV2AndEnforcesGuards(t *testing.T) {
+	target := os.Getenv("TEST_TAILCAT_MOBILE_TARGET")
+	if target == "" {
+		tryMobileExposureChild(t)
+		return
+	}
+	otherTarget := os.Getenv("TEST_TAILCAT_MOBILE_OTHER_TARGET")
 	relay := labrelay.Start(t)
 	dir := t.TempDir()
 	keyFile, serverMat := writeKeyFile(t, dir, "server.key")
@@ -492,114 +501,37 @@ func TestMobileExposeWithMembershipDeliversProxyV2AndEnforcesGuards(t *testing.T
 	}
 	defer srv.Down()
 
-	ingressDir, err := os.MkdirTemp("/tmp", "mob-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(ingressDir) })
-	_ = os.Chmod(ingressDir, 0700)
-	sockPath := filepath.Join(ingressDir, "m.sock")
-	backend, err := net.Listen("unix", sockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer backend.Close()
-
-	if _, err := srv.MobileExpose(context.Background(), 7449, "tcp:127.0.0.1:8080"); !errors.Is(err, ErrBadInput) {
+	if _, err := srv.MobileExpose(t.Context(), 7449, "tcp:127.0.0.1:8080"); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("tcp target = %v, want ErrBadInput", err)
 	}
+	if _, err := srv.Expose(t.Context(), Exposure{Port: 7450, Target: target, Admission: "allow"}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("ordinary exposure of mobile target = %v, want ErrBadInput", err)
+	}
 	for _, port := range []int{7447, 7448} {
-		if _, err := srv.MobileExpose(context.Background(), port, "unix:"+sockPath); !errors.Is(err, ErrPortInUse) {
+		if _, err := srv.MobileExpose(t.Context(), port, target); !errors.Is(err, ErrPortInUse) {
 			t.Fatalf("port %d collision = %v, want ErrPortInUse", port, err)
 		}
 	}
-	got, err := srv.MobileExpose(context.Background(), 7449, "unix:"+sockPath)
-	if err != nil || got.Port != 7449 || got.Target != "unix:"+sockPath || got.ProxyProtocol != "v2" {
+	got, err := srv.MobileExpose(t.Context(), 7449, target)
+	if err != nil || got.Port != 7449 || got.Target != target || got.ProxyProtocol != "v2" {
 		t.Fatalf("MobileExpose(7449) = %+v, %v", got, err)
 	}
-	if _, err := srv.MobileExpose(context.Background(), 7449, "unix:"+sockPath); err != nil {
+	if _, err := srv.MobileExpose(t.Context(), 7449, target); err != nil {
 		t.Fatalf("idempotent MobileExpose: %v", err)
 	}
-	if _, err := srv.MobileExpose(context.Background(), 7449, "unix:"+filepath.Join(ingressDir, "other.sock")); !errors.Is(err, ErrPortInUse) {
+	if _, err := srv.MobileExpose(t.Context(), 7449, otherTarget); !errors.Is(err, ErrPortInUse) {
 		t.Fatalf("different target = %v, want ErrPortInUse", err)
 	}
-	if _, err := srv.Expose(context.Background(), Exposure{Port: 7449, Target: "tcp:" + echo, Admission: "allow"}); !errors.Is(err, ErrPortInUse) {
+	if _, err := srv.Expose(t.Context(), Exposure{Port: 7449, Target: "tcp:" + echo, Admission: "allow"}); !errors.Is(err, ErrPortInUse) {
 		t.Fatalf("Expose on mobile port = %v, want ErrPortInUse", err)
 	}
-
-	type acceptedConn struct {
-		tlv  string
-		conn net.Conn
-		err  error
-	}
-	acceptedCh := make(chan acceptedConn, 4)
-	go func() {
-		for {
-			c, aerr := backend.Accept()
-			if aerr != nil {
-				return
-			}
-			go func(conn net.Conn) {
-				pre := make([]byte, 16)
-				if _, rerr := io.ReadFull(conn, pre); rerr != nil {
-					_ = conn.Close()
-					acceptedCh <- acceptedConn{err: rerr}
-					return
-				}
-				pay := make([]byte, int(binary.BigEndian.Uint16(pre[14:16])))
-				if _, rerr := io.ReadFull(conn, pay); rerr != nil {
-					_ = conn.Close()
-					acceptedCh <- acceptedConn{err: rerr}
-					return
-				}
-				if string(pre[:12]) != string(proxyV2Signature[:]) || pre[12] != 0x21 || pre[13] != 0x21 || len(pay) < 39 || pay[36] != 0xe0 {
-					_ = conn.Close()
-					acceptedCh <- acceptedConn{err: errors.New("bad proxy v2 header")}
-					return
-				}
-				tlvLen := int(binary.BigEndian.Uint16(pay[37:39]))
-				acceptedCh <- acceptedConn{tlv: string(pay[39 : 39+tlvLen]), conn: conn}
-			}(c)
-		}
-	}()
 
 	addrText := readAddress(t, filepath.Join(dir, "server.addr"))
 	derivedPriv := derivedClientPrivateForTest(t, mobileMat, serverMat)
 	mobileClient := &tailcat.Client{Key: derivedPriv, Server: tailcat.Addr(addrText), Logf: func(string, ...any) {}}
 	defer mobileClient.Close()
-	dialCtx, dialCancel := context.WithTimeout(context.Background(), 20*time.Second)
-	stream, err := mobileClient.DialTCPPort(dialCtx, 7449)
-	dialCancel()
-	if err != nil {
-		t.Fatalf("mobile dial 7449: %v", err)
-	}
+	stream := openMobileTestStream(t, mobileClient, derivedPriv.Public().String())
 	defer stream.Close()
-	if _, err := stream.Write([]byte("ping-mobile")); err != nil {
-		t.Fatal(err)
-	}
-
-	var accepted acceptedConn
-	select {
-	case accepted = <-acceptedCh:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for backend unix accept")
-	}
-	if accepted.err != nil {
-		t.Fatalf("PROXY v2 read: %v", accepted.err)
-	}
-	defer accepted.conn.Close()
-	if accepted.tlv != derivedPriv.Public().String() {
-		t.Fatalf("TLV 0xE0 = %q, want %q", accepted.tlv, derivedPriv.Public().String())
-	}
-	buf := make([]byte, len("ping-mobile"))
-	if _, err := io.ReadFull(accepted.conn, buf); err != nil || string(buf) != "ping-mobile" {
-		t.Fatalf("payload = %q, %v", string(buf), err)
-	}
-	_, _ = accepted.conn.Write([]byte("pong-mobile"))
-	reply := make([]byte, len("pong-mobile"))
-	if _, err := io.ReadFull(stream, reply); err != nil || string(reply) != "pong-mobile" {
-		t.Fatalf("reply = %q, %v", string(reply), err)
-	}
 
 	info, err := parseClientAddress(addrText)
 	if err != nil {
@@ -619,9 +551,217 @@ func TestMobileExposeWithMembershipDeliversProxyV2AndEnforcesGuards(t *testing.T
 	if err := srv.MobileUnexpose(7449); err != nil {
 		t.Fatalf("MobileUnexpose(7449): %v", err)
 	}
+	assertMobileStreamClosed(t, stream)
+	if _, err := srv.MobileExpose(t.Context(), 7449, target); err != nil {
+		t.Fatalf("re-expose after withdrawal: %v", err)
+	}
+	second := openMobileTestStream(t, mobileClient, derivedPriv.Public().String())
+	defer second.Close()
+	srv.Down()
+	assertMobileStreamClosed(t, second)
+}
+
+func tryMobileExposureChild(t *testing.T) {
+	t.Helper()
+	target, listener := mobilefixture.Listen(t)
+	otherTarget, _ := mobilefixture.Listen(t)
+	result := make(chan error, 1)
+	go func() {
+		for range 2 {
+			if err := serveMobileTestStream(listener); err != nil {
+				result <- err
+				return
+			}
+		}
+		result <- nil
+	}()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, exe, "-test.run=^TestMobileExposeWithMembershipDeliversProxyV2AndEnforcesGuards$")
+	child.Env = append(os.Environ(), "TEST_TAILCAT_MOBILE_TARGET="+target, "TEST_TAILCAT_MOBILE_OTHER_TARGET="+otherTarget)
+	if output, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("Tailcat child failed: %v\n%s", err, output)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("parent did not receive both forwarded streams")
+	}
+}
+
+func serveMobileTestStream(listener net.Listener) error {
+	conn, err := listener.Accept()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		return err
+	}
+	var pre [16]byte
+	if _, err := io.ReadFull(conn, pre[:]); err != nil {
+		return err
+	}
+	pay := make([]byte, int(binary.BigEndian.Uint16(pre[14:16])))
+	if _, err := io.ReadFull(conn, pay); err != nil {
+		return err
+	}
+	if string(pre[:12]) != string(proxyV2Signature[:]) || pre[12] != 0x21 || pre[13] != 0x21 || len(pay) < 39 || pay[36] != 0xe0 || int(binary.BigEndian.Uint16(pay[37:39])) != len(pay)-39 {
+		return errors.New("bad PROXY v2 header")
+	}
+	buf := make([]byte, len("ping-mobile"))
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "ping-mobile" {
+		return fmt.Errorf("parent payload = %q, %v", buf, err)
+	}
+	if _, err := conn.Write(append([]byte("pong-mobile"), pay[39:]...)); err != nil {
+		return err
+	}
+	if n, err := conn.Read(buf[:1]); n != 0 || !errors.Is(err, io.EOF) {
+		return fmt.Errorf("parent expected stream close: n=%d, err=%v", n, err)
+	}
+	return nil
+}
+
+func openMobileTestStream(t *testing.T, client *tailcat.Client, peer string) net.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	stream, err := client.DialTCPPort(ctx, 7449)
+	if err != nil {
+		t.Fatalf("mobile dial: %v", err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+	_ = stream.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := stream.Write([]byte("ping-mobile")); err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, len("pong-mobile")+len(peer))
+	if _, err := io.ReadFull(stream, reply); err != nil || string(reply) != "pong-mobile"+peer {
+		t.Fatalf("reply and TLV 0xE0 = %q, %v", reply, err)
+	}
+	return stream
+}
+
+func assertMobileStreamClosed(t *testing.T, stream net.Conn) {
+	t.Helper()
 	_ = stream.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if n, rerr := stream.Read(make([]byte, 1)); rerr == nil || n != 0 {
-		t.Fatalf("stream survived MobileUnexpose: n=%d err=%v", n, rerr)
+	n, err := stream.Read(make([]byte, 1))
+	var netErr net.Error
+	if n != 0 || err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
+		t.Fatalf("stream did not close promptly: n=%d err=%v", n, err)
+	}
+}
+
+type mobileTestRemote struct{ net.Conn }
+
+func (remote *mobileTestRemote) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv6loopback, Port: 10000}
+}
+
+func (remote *mobileTestRemote) LocalAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv6loopback, Port: 7449}
+}
+
+type blockedMobileHeader struct {
+	net.Conn
+	started chan struct{}
+}
+
+func (c *blockedMobileHeader) Write(data []byte) (int, error) {
+	close(c.started)
+	return c.Conn.Write(data)
+}
+
+type cancelBeforeHeader struct {
+	net.Conn
+	cancel context.CancelFunc
+	wrote  bool
+}
+
+func (c *cancelBeforeHeader) SetWriteDeadline(time.Time) error {
+	c.cancel()
+	return nil
+}
+
+func (c *cancelBeforeHeader) Write(data []byte) (int, error) {
+	c.wrote = true
+	return 0, io.ErrClosedPipe
+}
+
+func TestMobileCanceledBeforeFirstWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	local, peer := net.Pipe()
+	defer peer.Close()
+	remote, client := net.Pipe()
+	defer client.Close()
+	probe := &cancelBeforeHeader{Conn: local, cancel: cancel}
+	exposure := &mobileExposure{exposure: MobileExposure{Port: 7449}, streams: make(map[net.Conn]*connPair)}
+	engine := &Engine{up: true, mobileExposed: map[int]*mobileExposure{7449: exposure}}
+	engine.forwardMobileExposure(ctx, exposure, &mobileTestRemote{remote}, key.NewNode().Public(), func(context.Context, string) (net.Conn, error) {
+		return probe, nil
+	})
+	if ctx.Err() == nil || probe.wrote {
+		t.Fatal("cancellation at deadline setup must prevent the first header write")
+	}
+}
+
+func TestMobileUnexposeCancelsDialAndHeader(t *testing.T) {
+	for _, phase := range []string{"dial", "header"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			local, localProbe := net.Pipe()
+			defer local.Close()
+			defer localProbe.Close()
+			remote, remoteProbe := net.Pipe()
+			defer remote.Close()
+			defer remoteProbe.Close()
+			source := &mobileTestRemote{remote}
+			listener := newScriptedServiceListener(0)
+			exposure := &mobileExposure{
+				exposure: MobileExposure{Port: 7449}, listener: listener, cancel: cancel,
+				done: make(chan struct{}), streams: map[net.Conn]*connPair{source: nil},
+			}
+			engine := &Engine{up: true, mobileExposed: map[int]*mobileExposure{7449: exposure}}
+			started := make(chan struct{})
+			dial := func(ctx context.Context, _ string) (net.Conn, error) {
+				if phase == "dial" {
+					close(started)
+					<-ctx.Done()
+					return local, nil
+				}
+				return &blockedMobileHeader{Conn: local, started: started}, nil
+			}
+			go func() {
+				defer close(exposure.done)
+				engine.forwardMobileExposure(ctx, exposure, source, key.NewNode().Public(), dial)
+			}()
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("%s did not start", phase)
+			}
+			closed := make(chan error, 1)
+			go func() { closed <- engine.MobileUnexpose(7449) }()
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("mobile unexpose did not cancel %s promptly", phase)
+			}
+			assertMobileStreamClosed(t, remoteProbe)
+			assertMobileStreamClosed(t, localProbe)
+		})
 	}
 }
 

@@ -3,10 +3,12 @@ module github.com/Hyprial/mobe/sidecar/mobe-tailcat
 go 1.27.4
 
 require (
+	github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55
 	github.com/tailscale/tailcat v0.7.1-0.20260929145319-b4dc28e8aa89
 	github.com/tailscale/wireguard-go v0.0.0-20261205212735-fa9c992be7d8
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745
 	golang.org/x/net v0.62.0
+	golang.org/x/sys v0.50.0
 	tailscale.com v1.107.0-pre.0.20261206151203-1daa21f553de
 )
 
@@ -41,7 +43,6 @@ require (
 	github.com/safchain/ethtool v0.7.0 // indirect
 	github.com/tailscale/certstore v0.1.1-0.20260409135935-3638fb84b77d // indirect
 	github.com/tailscale/gliderssh v0.3.4-0.20261026144310-31f7cf365d3a // indirect
-	github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55 // indirect
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f // indirect
 	github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc // indirect
 	github.com/tailscale/web-client-prebuilt v0.0.0-20260917222731-e0ed2d0d0fea // indirect
@@ -51,7 +52,6 @@ require (
 	golang.org/x/crypto v0.59.1-0.20261204172400-d9f41beb107f // indirect
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect

@@ -427,6 +427,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._expose_capable = {"expose", "unexpose", "peer-key"} <= capability_set
         self._mobile_expose_capable = {
             "mobile-expose-v1",
+            "mobile-local-v1",
             "forwarding-request-id-v1",
         } <= capability_set
         self._invite_preview_capable = "invite-preview-v1" in capability_set

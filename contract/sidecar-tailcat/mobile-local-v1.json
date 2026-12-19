@@ -1,0 +1,26 @@
+{
+  "valid": [
+    "local:0123456789abcdef0123456789abcdef",
+    "local:00000000000000000000000000000000",
+    "local:ffffffffffffffffffffffffffffffff"
+  ],
+  "invalid": [
+    "tcp:127.0.0.1:7449",
+    "pipe:0123456789abcdef0123456789abcdef",
+    "LOCAL:0123456789abcdef0123456789abcdef",
+    " local:0123456789abcdef0123456789abcdef",
+    "local:/0123456789abcdef0123456789abcdef",
+    "local:%30123456789abcdef0123456789abcdef",
+    "local:0123456789abcdef0123456789abcdef/",
+    "local:0123456789abcdef0123456789abcdef\r\n",
+    "local:",
+    "local:0123456789abcdef0123456789abcde",
+    "local:0123456789abcdef0123456789abcdef0",
+    "local:0123456789abcdef0123456789abcdeF",
+    "local:0123456789abcdef0123456789abcdef\n",
+    "local:../0123456789abcdef0123456789abcdef",
+    "local:\\\\.\\pipe\\mobe-0123456789abcdef0123456789abcdef",
+    "local:\\\\remote\\pipe\\mobe-mobile-0123456789abcdef0123456789abcdef",
+    "local:0123456789abcdef0123456789abcde\u0000"
+  ]
+}

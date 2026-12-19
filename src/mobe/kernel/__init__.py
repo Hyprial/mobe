@@ -193,6 +193,7 @@ from mobe.kernel.interface import (
     LifecycleMutationCompleted as LifecycleMutationCompleted,
     LifecycleMutationRequest as LifecycleMutationRequest,
     listen_local_ipc as listen_local_ipc,
+    local_ipc_listen_supported as local_ipc_listen_supported,
     local_ipc_path_limit as local_ipc_path_limit,
     local_ipc_peer_pid as local_ipc_peer_pid,
     local_ipc_stream_server_base as local_ipc_stream_server_base,

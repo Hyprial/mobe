@@ -16,7 +16,14 @@ from mobe.core.edge.services.orgfs_web.webserver.interface import (
     ProxyProtocolError,
     read_proxy_v2_header,
 )
-from mobe.kernel import ipc_errors, listen_local_ipc, local_ipc_path_limit
+from mobe.kernel import (
+    PrivateAccessUnsupported,
+    ipc_errors,
+    listen_local_ipc,
+    local_ipc_listen_supported,
+    mkdir_private_directory,
+    secure_private_directory,
+)
 
 from .admission import (
     TargetHostResolver,
@@ -48,7 +55,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def mobile_ingress_socket_path(mobe_home: Path) -> Path:
-    """Return the fixed 0700-directory socket path for mobile ingress."""
+    """Return the private mobile socket or pipe hint path."""
 
     return Path(mobe_home) / MOBILE_INGRESS_RELPATH
 
@@ -121,7 +128,14 @@ class MobileAdmissionServer:
 
     @property
     def socket_path(self) -> Path:
-        return self._socket_path
+        with self._lock:
+            endpoint = None if self._listener is None else getattr(self._listener, "endpoint", None)
+        return endpoint if isinstance(endpoint, Path) else self._socket_path
+
+    @property
+    def forwarding_target(self) -> str | None:
+        with self._lock:
+            return None if self._listener is None else self._listener.forwarding_target
 
     def _warn(self, event: str, **fields: Any) -> None:
         if callable(self._log):
@@ -135,27 +149,42 @@ class MobileAdmissionServer:
     def start(self) -> bool:
         """Bind the local IPC listener and launch its accept thread."""
 
-        if local_ipc_path_limit() is None:
-            self._warn("mobile.admission.skipped", reason="unix-socket-unsupported")
+        if not local_ipc_listen_supported():
+            self._warn("mobile.admission.skipped", reason="local-ipc-unsupported")
             return False
         with self._lock:
             if self._listener is not None:
                 return True
             self._stop_event.clear()
-            listener = listen_local_ipc(self._socket_path, backlog=32)
-            listener.settimeout(0.2)
-            self._listener = listener
-            thread = threading.Thread(
-                target=self._accept_loop,
-                name="mobile-admission-accept",
-                daemon=True,
-            )
-            self._accept_thread = thread
-            thread.start()
+            try:
+                directory = self._socket_path.parent
+                mkdir_private_directory(directory, parents=True, exist_ok=True)
+                secure_private_directory(directory)
+                listener = listen_local_ipc(self._socket_path, backlog=32, exclusive=True, mobile=True)
+            except PrivateAccessUnsupported as error:
+                raise OSError("unsafe mobile ingress endpoint") from error
+            try:
+                listener.settimeout(0.2)
+                self._listener = listener
+                thread = threading.Thread(
+                    target=self._accept_loop,
+                    name="mobile-admission-accept",
+                    daemon=True,
+                )
+                self._accept_thread = thread
+                thread.start()
+            except BaseException:
+                self._listener = None
+                self._accept_thread = None
+                try:
+                    listener.close()
+                except OSError:
+                    pass
+                raise
             return True
 
     def close(self, timeout: float = 2.0) -> None:
-        """Stop accepting, close active streams, join threads, and unlink mobile.sock."""
+        """Stop accepting, close active streams, join threads, and release the live endpoint."""
 
         self._stop_event.set()
         with self._lock:
@@ -186,10 +215,6 @@ class MobileAdmissionServer:
                 stream.close()
             except OSError:
                 pass
-        try:
-            self._socket_path.unlink(missing_ok=True)
-        except OSError:
-            pass
 
     def _accept_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -201,8 +226,16 @@ class MobileAdmissionServer:
             except TimeoutError:
                 continue
             except OSError as error:
-                if self._stop_event.is_set() or error.errno in {errno.EBADF, errno.EINVAL}:
+                if self._stop_event.is_set():
                     break
+                if error.errno in {errno.EBADF, errno.EINVAL}:
+                    with self._lock:
+                        if self._listener is not listener:
+                            return
+                        self._listener = None
+                    self._warn("mobile.admission.listener_lost", reason=type(error).__name__)
+                    listener.close()
+                    return
                 self._warn("mobile.admission.accept_failed", reason=type(error).__name__)
                 continue
             with self._lock:
@@ -325,6 +358,16 @@ class MobileAdmissionServer:
             frame = read_frame(stream)
             if frame is None:
                 return
+            if frame.get("type") == "stream-request":
+                from .. import mobile
+
+                serve = getattr(mobile, "serve_stream_request", None)
+                if callable(serve):
+                    serve(
+                        self._app, session, frame, stream=stream, stop_event=self._stop_event,
+                        registry=self._registry, expected_target_host_resolver=self._target_host_resolver,
+                    )
+                    return
             if frame.get("type") != "request":
                 req_id = safe_request_id(frame)
                 ver_err = check_protocol_version(frame, require_interface_version=False)

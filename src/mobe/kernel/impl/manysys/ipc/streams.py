@@ -31,21 +31,40 @@ from typing import Any
 from ..fs.private_access import path_is_reparse
 
 
+def same_owned_entry(path: Path, expected: os.stat_result) -> bool:
+    """Return whether ``path`` still refers to the same non-link filesystem entry."""
+    try:
+        current = path.lstat()
+    except FileNotFoundError:
+        return False
+    return bool(
+        expected.st_ino
+        and stat.S_IFMT(expected.st_mode) == stat.S_IFMT(current.st_mode)
+        and not stat.S_ISLNK(current.st_mode)
+        and not path_is_reparse(current)
+        and os.path.samestat(expected, current)
+        and getattr(expected, "st_birthtime_ns", None)
+        == getattr(current, "st_birthtime_ns", None)
+    )
+
+
 def unlink_owned_endpoint(path: Path, expected: os.stat_result) -> None:
     """Remove the recorded entry in the listener's private directory."""
     try:
-        current = path.lstat()
-        if (
-            expected.st_ino
-            and stat.S_IFMT(expected.st_mode) == stat.S_IFMT(current.st_mode)
-            and not stat.S_ISLNK(current.st_mode)
-            and not path_is_reparse(current)
-            and os.path.samestat(expected, current)
-            and getattr(expected, "st_birthtime_ns", None)
-            == getattr(current, "st_birthtime_ns", None)
-        ):
+        if same_owned_entry(path, expected):
             path.unlink()
     except FileNotFoundError:
+        pass
+
+
+def rmdir_owned_directory(path: Path, expected: os.stat_result) -> None:
+    """Remove the recorded directory only when its identity still matches and it is empty."""
+    if not stat.S_ISDIR(expected.st_mode):
+        return
+    try:
+        if same_owned_entry(path, expected):
+            path.rmdir()
+    except OSError:
         pass
 
 
@@ -173,10 +192,14 @@ class LocalIpcListener:
     def __init__(
         self, listener: Any, peer_factory: Callable[[Any], LocalIpcPeer], *,
         remove_endpoint: Callable[[], None] | None = None,
+        forwarding_target: str | None = None,
+        endpoint: Path | None = None,
     ) -> None:
         self._listener = listener
         self._peer_factory = peer_factory
         self._remove_endpoint = remove_endpoint
+        self.forwarding_target = forwarding_target
+        self.endpoint = endpoint
         self._close_lock = threading.Lock()
 
     def accept(self) -> tuple[LocalIpcStream, LocalIpcPeer]:
@@ -193,6 +216,7 @@ class LocalIpcListener:
 
     def close(self) -> None:
         with self._close_lock:
+            self.forwarding_target = None
             try:
                 if self._remove_endpoint is not None:
                     self._remove_endpoint()

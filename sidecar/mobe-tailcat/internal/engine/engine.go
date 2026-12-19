@@ -167,7 +167,7 @@ type Engine struct {
 	disconnected atomic.Int64
 	wg           sync.WaitGroup
 
-	mobileExposed map[int]*exposedPort
+	mobileExposed map[int]*mobileExposure
 	peerPort      int
 	controlPort   int
 
@@ -312,7 +312,7 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 	e.clients = make(map[string]*pooledClient)
 	e.regionHints.Clear()
 	e.exposed = make(map[int]*exposedPort)
-	e.mobileExposed = make(map[int]*exposedPort)
+	e.mobileExposed = make(map[int]*mobileExposure)
 	e.peerPort = cfg.PeerPort
 	e.controlPort = cfg.ControlPort
 	e.mu.Unlock()
@@ -661,11 +661,7 @@ func (e *Engine) Down() {
 	}
 	for port, exposed := range e.mobileExposed {
 		delete(e.mobileExposed, port)
-		exposed.cancel()
-		_ = exposed.listener.Close()
-		for pair := range exposed.pairs {
-			pair.close()
-		}
+		exposed.close()
 	}
 	e.peerPort = 0
 	e.controlPort = 0

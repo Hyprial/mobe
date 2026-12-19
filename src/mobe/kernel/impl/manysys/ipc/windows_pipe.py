@@ -48,10 +48,10 @@ from ctypes import wintypes
 import errno
 import json
 import re
+import secrets
 import threading
 import time
 from pathlib import Path
-from uuid import uuid4
 
 import pywintypes
 import win32api
@@ -319,8 +319,27 @@ def _dispose_pending(handle, operation, settled):
 
 
 class PipeListener:
-    def __init__(self, endpoint: Path, *, gui_write_sid: str | None = None, publish_hint=None):
-        self.name = rf"\\.\pipe\mobe-{uuid4().hex}"
+    def __init__(
+        self,
+        endpoint: Path,
+        *,
+        gui_write_sid: str | None = None,
+        publish_hint=None,
+        mobile=False,
+        nonce: str | None = None,
+    ):
+        if mobile and (gui_write_sid is not None or publish_hint is None):
+            raise ValueError("mobile pipe requires private publication and a user-only DACL")
+        resolved_nonce = secrets.token_hex(16) if nonce is None else nonce
+        if (
+            not isinstance(resolved_nonce, str)
+            or len(resolved_nonce) != 32
+            or any(c not in "0123456789abcdef" for c in resolved_nonce)
+        ):
+            raise ValueError("invalid pipe nonce")
+        self.forwarding_target = f"local:{resolved_nonce}" if mobile else None
+        prefix = "mobe-mobile-" if mobile else "mobe-"
+        self.name = rf"\\.\pipe\{prefix}{resolved_nonce}"
         self.timeout = 0.25
         self._cond = threading.Condition()
         self._closed = False
@@ -356,7 +375,8 @@ class PipeListener:
         self.security.SECURITY_DESCRIPTOR = descriptor
         try:
             self._prepare(first=True)
-            hint = json.dumps({"transport": "windows-pipe-v1", "pipe": self.name})
+            transport = "windows-mobile-pipe-v1" if mobile else "windows-pipe-v1"
+            hint = json.dumps({"transport": transport, "pipe": self.name})
             if publish_hint is None:
                 endpoint.write_text(hint, encoding="utf-8")
             else:
@@ -513,7 +533,17 @@ class PipeListener:
             accepted = PipeStream(handle)
             handle = None
             try:
-                next_handle, next_operation, next_connected = self._create_pending()
+                try:
+                    next_handle, next_operation, next_connected = self._create_pending()
+                except (pywintypes.error, OSError):
+                    if self.forwarding_target is None:
+                        raise
+                    next_handle, next_operation, next_connected = self._create_pending()
+            except (pywintypes.error, OSError) as error:
+                accepted.close()
+                if self.forwarding_target is not None:
+                    raise OSError(errno.EBADF, "mobile pipe rearm failed") from error
+                raise
             except BaseException:
                 accepted.close()
                 raise
@@ -601,10 +631,16 @@ def connect(endpoint: Path, timeout: float) -> PipeStream:
         raise OSError("invalid local Windows IPC endpoint") from error
     if not isinstance(document, dict):
         raise OSError("invalid local Windows IPC endpoint")
+    transport = document.get("transport")
     name = document.get("pipe", "")
-    prefix = "\\\\.\\pipe\\mobe-"
+    if transport == "windows-pipe-v1":
+        prefix = "\\\\.\\pipe\\mobe-"
+    elif transport == "windows-mobile-pipe-v1":
+        prefix = "\\\\.\\pipe\\mobe-mobile-"
+    else:
+        raise OSError("invalid local Windows IPC endpoint")
     suffix = name.removeprefix(prefix) if isinstance(name, str) else ""
-    if (document.get("transport") != "windows-pipe-v1" or not isinstance(name, str) or not name.startswith(prefix)
+    if (not isinstance(name, str) or not name.startswith(prefix)
             or len(suffix) != 32 or any(c not in "0123456789abcdef" for c in suffix)):
         raise OSError("invalid local Windows IPC endpoint")
     deadline = time.monotonic() + timeout

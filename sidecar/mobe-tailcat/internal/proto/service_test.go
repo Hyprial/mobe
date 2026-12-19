@@ -102,15 +102,11 @@ func TestMobileExposeProtocolContract(t *testing.T) {
 	if !slices.Contains(Capabilities, "mobile-expose-v1") {
 		t.Fatalf("Capabilities missing mobile-expose-v1: %v", Capabilities)
 	}
-	dir, wideDir := t.TempDir(), t.TempDir()
-	_ = os.Chmod(dir, 0700)
-	_ = os.Chmod(wideDir, 0755)
-	sockStr := "unix:" + filepath.Join(dir, "mobile.sock")
-	sockJSON, _ := json.Marshal(sockStr)
-	wideJSON, _ := json.Marshal("unix:" + filepath.Join(wideDir, "mobile.sock"))
+	target := "local:0123456789abcdef0123456789abcdef"
+	targetJSON, _ := json.Marshal(target)
 
-	cmd, err := ParseCommand([]byte(vFrame(`"op":"mobile-expose","requestId":"m1","port":7449,"target":` + string(sockJSON))))
-	if err != nil || cmd.Op != "mobile-expose" || cmd.RequestID != "m1" || cmd.Port != 7449 || cmd.Target != sockStr {
+	cmd, err := ParseCommand([]byte(vFrame(`"op":"mobile-expose","requestId":"m1","port":7449,"target":` + string(targetJSON))))
+	if err != nil || cmd.Op != "mobile-expose" || cmd.RequestID != "m1" || cmd.Port != 7449 || cmd.Target != target {
 		t.Fatalf("mobile-expose parse = %+v, %v", cmd, err)
 	}
 	cmd, err = ParseCommand([]byte(vFrame(`"op":"mobile-unexpose","requestId":"m2","port":7449`)))
@@ -118,14 +114,14 @@ func TestMobileExposeProtocolContract(t *testing.T) {
 		t.Fatalf("mobile-unexpose parse = %+v, %v", cmd, err)
 	}
 	for _, line := range []string{
-		vFrame(`"op":"mobile-expose","port":7449,"target":` + string(sockJSON)),
-		vFrame(`"op":"mobile-expose","requestId":"","port":7449,"target":` + string(sockJSON)),
-		vFrame(`"op":"mobile-expose","requestId":"r","port":1023,"target":` + string(sockJSON)),
-		vFrame(`"op":"mobile-expose","requestId":"r","port":65536,"target":` + string(sockJSON)),
+		vFrame(`"op":"mobile-expose","port":7449,"target":` + string(targetJSON)),
+		vFrame(`"op":"mobile-expose","requestId":"","port":7449,"target":` + string(targetJSON)),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":1023,"target":` + string(targetJSON)),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":65536,"target":` + string(targetJSON)),
 		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080"`),
 		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":"unix:relative.sock"`),
-		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":` + string(wideJSON)),
-		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":` + string(sockJSON) + `,"extra":1`),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":"local:0123456789abcdef0123456789abcdeF"`),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":` + string(targetJSON) + `,"extra":1`),
 		vFrame(`"op":"mobile-unexpose","port":7449`),
 		vFrame(`"op":"mobile-unexpose","requestId":"r","port":80`),
 		vFrame(`"op":"mobile-unexpose","requestId":"r","port":7449,"extra":1`),
@@ -134,7 +130,7 @@ func TestMobileExposeProtocolContract(t *testing.T) {
 			t.Fatalf("accepted invalid mobile command %s: %v", line, err)
 		}
 	}
-	e1 := MobileExposed(7449, sockStr)
+	e1 := MobileExposed(7449, target)
 	e1.RequestID = "m1"
 	b1, _ := json.Marshal(e1)
 	if p1, err := ParseEvent(b1); err != nil || p1.Port != 7449 || p1.ProxyProtocol == nil || *p1.ProxyProtocol != "v2" {
@@ -147,10 +143,10 @@ func TestMobileExposeProtocolContract(t *testing.T) {
 		t.Fatalf("ParseEvent(mobile-unexposed) = %+v, %v", p2, err)
 	}
 	for _, line := range []string{
-		vFrame(`"event":"mobile-exposed","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":"v2"`),
+		vFrame(`"event":"mobile-exposed","port":7449,"target":` + string(targetJSON) + `,"proxyProtocol":"v2"`),
 		vFrame(`"event":"mobile-exposed","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080","proxyProtocol":"v2"`),
-		vFrame(`"event":"mobile-exposed","requestId":"r","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":""`),
-		vFrame(`"event":"mobile-exposed","requestId":"r","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":"v2","admission":"any"`),
+		vFrame(`"event":"mobile-exposed","requestId":"r","port":7449,"target":` + string(targetJSON) + `,"proxyProtocol":""`),
+		vFrame(`"event":"mobile-exposed","requestId":"r","port":7449,"target":` + string(targetJSON) + `,"proxyProtocol":"v2","admission":"any"`),
 		vFrame(`"event":"mobile-unexposed","port":7449`),
 		vFrame(`"event":"mobile-unexposed","requestId":"r","port":80`),
 	} {
@@ -232,5 +228,25 @@ func TestServiceDeviceIDCrossLanguageSamples(t *testing.T) {
 		if _, err := ParseEvent([]byte(evLine)); err == nil || !IsProtocolError(err) {
 			t.Errorf("service-mapped accepted invalid service name %q: %v", badName, err)
 		}
+	}
+}
+
+func TestMobileLocalIsPrivateToMobile(t *testing.T) {
+	if !slices.Contains(Hello("test", "test").Capabilities, "mobile-local-v1") {
+		t.Fatal("missing mobile-local-v1")
+	}
+	target := "local:0123456789abcdef0123456789abcdef"
+	if err := ValidateExposure(7449, target, "v2", AdmissionAllow); err == nil {
+		t.Fatal("ordinary exposure accepted a mobile target")
+	}
+	line := vFrame(`"op":"mobile-expose","requestId":"m","port":7449,"target":"` + target + `"`)
+	if cmd, err := ParseCommand([]byte(line)); err != nil || cmd.Target != target {
+		t.Fatalf("local command: %v", err)
+	}
+	event := MobileExposed(7449, target)
+	event.RequestID = "m"
+	data, _ := json.Marshal(event)
+	if got, err := ParseEvent(data); err != nil || got.Target != target {
+		t.Fatalf("local event: %v", err)
 	}
 }

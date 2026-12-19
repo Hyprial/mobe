@@ -182,6 +182,10 @@ def _fault(op: str, port: int | None = None) -> dict[str, object] | None:
 
 
 def emit(command: dict[str, object] | None = None, **event: object) -> None:
+    if event.get("event") == "hello" and os.getenv("FAKE_MOBILE_LOCAL") == "0":
+        capabilities = event["capabilities"]
+        assert isinstance(capabilities, list)
+        event["capabilities"] = [item for item in capabilities if item != "mobile-local-v1"]
     request_id = command.get("requestId") if command is not None else None
     if isinstance(request_id, str) and request_id:
         event["requestId"] = request_id
@@ -231,6 +235,7 @@ if os.environ.get("FAKE_FORWARD_NO_MOBILE_EXPOSE") != "1":
             "connection-telemetry-v1",
             "client-key-derivation-v1",
             "mobile-expose-v1",
+            "mobile-local-v1",
             "derive",
         ],
     )
@@ -470,8 +475,8 @@ for raw in sys.stdin:
             type(port) is not int
             or not 1024 <= port <= 65535
             or not isinstance(target, str)
-            or not target.startswith("unix:")
-            or not os.path.isabs(target[5:])
+            or os.getenv("FAKE_MOBILE_LOCAL") == "0"
+            or not re.fullmatch(r"local:[0-9a-f]{32}", target)
         ):
             emit(
                 command,
