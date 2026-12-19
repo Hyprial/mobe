@@ -104,6 +104,16 @@ _LAZY_EXPORTS_BY_MODULE = {
         "usage_refreshed_payload",
         "worker_cleanup_complete_event_payload",
     ),
+    "mobe.kernel.impl.configuration.identity_transaction": (
+        "EXPECTED_IDENTITY_GENERATION_ENV",
+        "IDENTITY_TRANSACTION_LOCK",
+        "IdentityTransactionBusy",
+        "IdentityTransactionLock",
+    ),
+    "mobe.kernel.impl.configuration.ownership": (
+        "DaemonStateOwnershipFence",
+        "wait_for_state_ownership",
+    ),
     "mobe.kernel.impl.contracts.daemon.request_declarations": (
         "daemon_request_declarations",
         "daemon_request_examples",

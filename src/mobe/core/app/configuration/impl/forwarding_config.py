@@ -56,11 +56,21 @@ def daemon_forwarding_environment(
 
     if not environ.get(FORWARDING_TARGET_ENV, "").strip():
         return {}
+    from mobe.core.edge.adapters.transport.network.interface import (
+        TailcatSidecarError,
+        locate_tailcat_sidecar,
+    )
     from mobe.core.edge.services.tailnet import (
         daemon_forwarding_environment as _build_forwarding_environment,
     )
 
-    return _build_forwarding_environment(mobe_home, environ, node_id=node_id)
+    return _build_forwarding_environment(
+        mobe_home,
+        environ,
+        node_id=node_id,
+        locate_sidecar=locate_tailcat_sidecar,
+        sidecar_error=TailcatSidecarError,
+    )
 
 
 @dataclass(frozen=True, slots=True)

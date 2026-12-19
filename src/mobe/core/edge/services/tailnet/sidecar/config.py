@@ -5,6 +5,10 @@
 #   mobe.core.edge.services.tailnet public face so
 #   core/edge/services/forwarding/membership/maintenance.py no longer imports
 #   core/app.
+# - The tailcat binary locator and its error type are parameters, passed by
+#   the core/app wrapper and by offline re-pin.  The tailnet face is reachable
+#   from the agent-SDK launch policy chain, and importing the network adapter
+#   here would pull its route delivery and the lark adapter into that chain.
 # - Slot wire (stable-zenoh-session-slots §4): the sidecar listens on every
 #   slot at ``up``, in hold mode.  The fixed pool is the only way forwarding
 #   dials; a later ``map-peer`` naming a slot beyond this list implies a
@@ -14,7 +18,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from mobe.kernel import (
@@ -57,6 +61,8 @@ def daemon_forwarding_environment(
     environ: Mapping[str, str],
     *,
     node_id: str,
+    locate_sidecar: Callable[[Path, Mapping[str, str]], Path],
+    sidecar_error: type[Exception],
 ) -> dict[str, str]:
     """Return managed v7 sidecar launch variables, or none when not configured.
 
@@ -69,10 +75,6 @@ def daemon_forwarding_environment(
     raw_target = environ.get(FORWARDING_TARGET_ENV, "").strip()
     if not raw_target:
         return {}
-    from mobe.core.edge.adapters.transport.network.interface import (
-        TailcatSidecarError,
-        locate_tailcat_sidecar,
-    )
     from mobe.core.edge.services.forwarding.policy import (
         FORWARD_PROTOCOL_VERSION,
         ForwardingSidecarError,
@@ -90,8 +92,8 @@ def daemon_forwarding_environment(
 
     home = Path(mobe_home)
     try:
-        binary = locate_tailcat_sidecar(home, environ)
-    except TailcatSidecarError as error:
+        binary = locate_sidecar(home, environ)
+    except sidecar_error as error:
         raise ForwardingConfigurationError(
             "FORWARDING_SIDECAR_MISSING", str(error)
         ) from error
