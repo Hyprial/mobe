@@ -40,7 +40,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from mobe.core.app.state_db  import StateDatabase
+from mobe.kernel import StateDatabase
 from .settlements import HARNESS_SETTLEMENT_SCHEMA
 from .bindings import schema as binding_schema
 from mobe.kernel import DECLARED_HARNESSES, Logger

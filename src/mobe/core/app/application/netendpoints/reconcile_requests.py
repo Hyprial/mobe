@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from mobe.core.app.correlation.bounded_cadence import CadenceCompleted
+from mobe.core.runtime.ports import CadenceCompleted
 
 _Log = Callable[..., None]
 

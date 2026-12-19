@@ -299,7 +299,7 @@ import json, sys
 from pathlib import Path
 try:
     from mobe.core.runtime.agent.desired_state.sqlite import DesiredStateSqliteShadow
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
 except ModuleNotFoundError as error:
     if error.name != "mobe.core.app":
         raise

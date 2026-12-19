@@ -5,7 +5,7 @@ import time
 
 from mobe.kernel import ActorCell, AdmissionResult
 from mobe.core.engine.effects import EffectCompleted
-from mobe.core.app.correlation.bounded_cadence import BoundedCadence
+from mobe.core.runtime.ports import BoundedCadence
 
 
 def test_blocked_effect_coalesces_ticks_and_keeps_actor_responsive(actor_host) -> None:

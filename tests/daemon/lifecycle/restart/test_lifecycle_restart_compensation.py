@@ -34,9 +34,7 @@ from mobe.core.app.lifecycle_manager import (
     LifecycleSpec,
     LifecycleState,
 )
-from mobe.core.app.lifecycle.lifecycle_receipts import (
-    MutationProvenance,
-)
+from mobe.kernel import MutationProvenance
 from mobe.kernel import LifecycleMutationRequest
 from mobe.core.edge.adapters.transport.network.route_ports import RouteSpec
 

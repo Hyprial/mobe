@@ -589,7 +589,7 @@ class _ProcessEventsBehavior:
         detail: str,
         owns_resource: bool,
     ) -> object:
-        from mobe.core.app.lifecycle.lifecycle_receipts  import LifecycleMutationFailed
+        from mobe.core.runtime.ports import LifecycleMutationFailed
         from mobe.kernel  import MutationProvenance
         from mobe.kernel import LifecycleMutationRequest
 
@@ -661,7 +661,7 @@ class _ProcessEventsBehavior:
         detail: str,
         rolled_back: bool,
     ) -> object:
-        from mobe.core.app.lifecycle.lifecycle_receipts  import (
+        from mobe.core.runtime.ports import (
             LifecycleMutationFailed,
             )
         from mobe.kernel  import (
@@ -802,7 +802,7 @@ class _ProcessEventsBehavior:
         code: str,
         detail: str,
     ) -> None:
-        from mobe.core.app.lifecycle.lifecycle_receipts  import (
+        from mobe.core.runtime.ports import (
             FailHarnessLifecycleCommand,
             )
         from mobe.kernel import LifecycleMutationRequest
@@ -818,7 +818,7 @@ class _ProcessEventsBehavior:
 
 
     def _on_fail_lifecycle(self, command: object) -> None:
-        from mobe.core.app.lifecycle.lifecycle_receipts  import (
+        from mobe.core.runtime.ports import (
             FailHarnessLifecycleCommand, HarnessLifecycleFailureSettled,
             )
         from mobe.kernel import LifecycleMutationCompleted

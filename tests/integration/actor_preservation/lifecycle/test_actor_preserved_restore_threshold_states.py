@@ -19,7 +19,7 @@ from mobe.kernel.impl.contracts.ports import PortAdmission
 from mobe.core.app.application import DaemonApplication
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.lifecycle_manager import LifecycleState
-from mobe.core.app.correlation.bounded_cadence import BoundedCadence
+from mobe.core.runtime.ports import BoundedCadence
 from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from mobe.cli.commands.common import support as _cli_support

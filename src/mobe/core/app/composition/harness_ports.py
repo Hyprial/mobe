@@ -22,8 +22,8 @@ from mobe.kernel import PortAdmission
 from mobe.kernel import ReadinessReport
 from mobe.core.runtime.ports import HarnessResult
 from mobe.kernel import AdmissionResult
-from mobe.core.app.correlation.bounded_cadence  import BoundedCadence, CadenceCompleted
-from mobe.core.app.lifecycle.lifecycle_receipts  import (
+from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
+from mobe.core.runtime.ports import (
     LifecycleMutationFailed,
     ConfirmLifecycleReceiptCommand,
     LifecycleReceiptCompleted,
@@ -202,7 +202,7 @@ class HarnessPortClient:
     def fail_lifecycle(
         self, request: LifecycleMutationRequest, code: str, detail: str, timeout: float,
     ) -> LifecycleMutationCompleted | LifecycleMutationFailed:
-        from mobe.core.app.lifecycle.lifecycle_receipts import (
+        from mobe.core.runtime.ports import (
             FailHarnessLifecycleCommand, HarnessLifecycleFailureSettled,
         )
 

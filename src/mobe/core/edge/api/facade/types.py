@@ -146,7 +146,7 @@ if TYPE_CHECKING:
     from mobe.core.app.autoupdate import SCHEDULE as SCHEDULE
     from mobe.core.app.configuration.network_profile import SECRETS_DIRNAME as SECRETS_DIRNAME
     from mobe.core.edge.adapters.platform.lark.credentials.scopes import SENSITIVE_CAPABILITY_NOTES as SENSITIVE_CAPABILITY_NOTES
-    from mobe.core.app.correlation.readiness_budget import (
+    from mobe.kernel import (
         START_ADMISSION_WIDTH_DEFAULT as START_ADMISSION_WIDTH_DEFAULT, START_TIMEOUT_SECONDS_DEFAULT as START_TIMEOUT_SECONDS_DEFAULT,
     )
     from mobe.core.engine.transfer.archive.session_files import SessionFileError as SessionFileError
@@ -266,7 +266,7 @@ if TYPE_CHECKING:
     from mobe.kernel import resolve_node_owner as resolve_node_owner
     from mobe.core.app.configuration.network_profile import resolve_profile as resolve_profile
     from mobe.core.app.autoupdate.alert import restart_failure_detail as restart_failure_detail
-    from mobe.core.app.correlation.readiness_budget import restore_followup_budget_seconds as restore_followup_budget_seconds
+    from mobe.kernel import restore_followup_budget_seconds as restore_followup_budget_seconds
     from mobe.kernel import SettleHint as SettleHint
     from mobe.core.app.autoupdate.alert import run_self_check as run_self_check
     from mobe.core.edge.api.mcp.entry import main as run_mcp_entry

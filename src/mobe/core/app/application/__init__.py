@@ -30,7 +30,7 @@ from mobe.core.app.composition.actors import ActorHostRegistry, create_generatio
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
 from mobe.core.app.terminals import private_core_hosts_peer
-from mobe.core.app.correlation.bounded_cadence  import BoundedCadence
+from mobe.core.runtime.ports import BoundedCadence
 from mobe.core.edge.services.service_connect  import CatalogEntry
 from mobe.core.app.state_persistence  import StatePersistenceAuthority
 from mobe.core.edge.api.ipc.ipc_request_owner  import IpcRequestOwner
@@ -107,7 +107,7 @@ from mobe.core.app.lifecycle.duplicate_actor  import DuplicateInstanceAuthority 
 from mobe.core.app.lifecycle.maintenance_watchdog import ActorMaintenanceWatchdog as MaintenanceWatchdog
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.domain.messaging.inbox.links.io import InboxDeliveryIoAdapter
-from mobe.core.app.state_db  import StateDatabase
+from mobe.kernel import StateDatabase
 from mobe.core.runtime.agent.desired_state  import (
     DesiredState,
     DesiredStateStore,

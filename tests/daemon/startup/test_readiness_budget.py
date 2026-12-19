@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
-from mobe.core.app.correlation.readiness_budget import (
+from mobe.kernel import (
     FOLLOWUP_MARGIN,
     START_ADMISSION_WIDTH_DEFAULT,
     START_TIMEOUT_SECONDS_DEFAULT,

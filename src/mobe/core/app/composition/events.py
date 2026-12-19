@@ -11,7 +11,7 @@ from typing import TypeVar, cast
 from mobe.error.domain import DomainCommandError as DomainCommandError
 from mobe.kernel import PortCommandRejected
 from mobe.kernel import ipc_errors
-from mobe.core.app.lifecycle.lifecycle_receipts  import (
+from mobe.core.runtime.ports import (
     LifecycleReceiptCompleted,
 )
 

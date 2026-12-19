@@ -69,7 +69,7 @@ def downgrade_adapter_state(state_dir: Path) -> dict[str, object]:
     from mobe.kernel import DaemonStateOwnershipFence
     from mobe.core.runtime.agent.desired_state.documents import DesiredState
     from mobe.core.runtime.agent.desired_state.sqlite import DesiredStateSqliteShadow
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
 
     try:
         state_dir = state_dir.resolve(strict=True)

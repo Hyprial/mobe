@@ -27,7 +27,7 @@ from typing import Any
 from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
 
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 from tests.daemon.channels.mcp.lifecycle.test_mcp_channel_owner_migration_e2e import IsolatedHarness
 
 

@@ -27,7 +27,7 @@ def test_remove_never_falls_back_offline_after_execute_connection_loss(monkeypat
 
 def test_offline_delete_preserves_pending_durable_removal(monkeypatch: Any, tmp_path: Path) -> None:
     from mobe.core.app.operations.adapter_removal.journal import AdapterRemovalJournal
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
     from tests.daemon.management.removal.test_journal import intent
 
     home = _isolate(monkeypatch, tmp_path)

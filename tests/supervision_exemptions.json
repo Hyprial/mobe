@@ -436,7 +436,7 @@
       "reason": "卡 3c116ad2:F1 派生公式的共享纯模块(harness_actor 与 CLI 共调)——不是自建 start timer,只做 ceil(rows/width) 轮次算术,取值即 actor 构造器默认常量本身;迁移归宿是 #332 监督合并线(F1 把 actor 的预算也迁入 actor_runtime 时一并消失)。"
     },
     {
-      "path": "src/mobe/core/app/correlation/readiness_budget.py",
+      "path": "src/mobe/kernel/impl/contracts/execution/readiness_budget.py",
       "symbol": "START_TIMEOUT_SECONDS_DEFAULT",
       "kind": "module constant",
       "owner": "mobe-developer",
@@ -444,7 +444,7 @@
       "reason": "卡 3c116ad2:F1 派生公式的共享纯模块(harness_actor 与 CLI 共调)——不是自建 start timer,只做 ceil(rows/width) 轮次算术,取值即 actor 构造器默认常量本身;迁移归宿是 #332 监督合并线(F1 把 actor 的预算也迁入 actor_runtime 时一并消失)。"
     },
     {
-      "path": "src/mobe/core/app/correlation/readiness_budget.py",
+      "path": "src/mobe/kernel/impl/contracts/execution/readiness_budget.py",
       "symbol": "start_timeout_seconds",
       "kind": "parameter",
       "owner": "mobe-developer",

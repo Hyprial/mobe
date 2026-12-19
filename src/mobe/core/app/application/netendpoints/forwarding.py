@@ -45,7 +45,7 @@ import time
 from typing import TYPE_CHECKING, Any
 from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, MEMBERSHIP_BUDGETS, ipc_errors
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
-from mobe.core.app.correlation.bounded_cadence import BoundedCadence, CadenceCompleted
+from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
 from mobe.core.app.application.netendpoints.reconcile_requests import (
     ForwardingReconcileRequests,
     ReconcileWaiter,

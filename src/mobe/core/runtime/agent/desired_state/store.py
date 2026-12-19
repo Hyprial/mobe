@@ -23,11 +23,11 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from mobe.core.runtime.agent.desired_state.sqlite  import DesiredStateSqliteShadow
-from mobe.core.app.state_db  import StateDatabase
+from mobe.kernel import StateDatabase
 from mobe.kernel  import (
     MutationProvenance,
     )
-from mobe.core.app.lifecycle.lifecycle_receipts  import (
+from mobe.core.runtime.ports import (
     StoredLifecycleReceipt,
 )
 from mobe.kernel import DomainEffectClaim

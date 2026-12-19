@@ -44,7 +44,7 @@ def seed(tmp_path):
 @pytest.mark.parametrize("version", [1, 2])
 @pytest.mark.parametrize("source", ["sqlite", "v1"])
 def test_restore_matches_actual_base_golden_without_git_history(tmp_path, version, source):
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
     from mobe.core.runtime.agent.desired_state.sqlite import DesiredStateSqliteShadow
 
     golden = golden_documents()
@@ -108,7 +108,7 @@ def test_restore_refuses_drift_and_bad_backup(tmp_path):
 
 
 def test_actual_base_sqlite_migrates_atomically_and_preserves_the_agent_registry(tmp_path, monkeypatch):
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
 
     old, old_shadow = base_reader(monkeypatch)
     database = StateDatabase(tmp_path / "lifecycle-operations.sqlite3")
@@ -127,7 +127,7 @@ def test_actual_base_sqlite_migrates_atomically_and_preserves_the_agent_registry
 
 def test_migration_write_failure_rolls_back_and_retry_succeeds(tmp_path, monkeypatch):
     from mobe.core.edge.adapters.platform import storage
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
     from mobe.core.runtime.agent.desired_state.sqlite import DesiredStateSqliteShadow
     database = StateDatabase(tmp_path / "lifecycle-operations.sqlite3")
     original = golden_documents()["schema2"]

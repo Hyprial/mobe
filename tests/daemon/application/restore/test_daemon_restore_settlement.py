@@ -41,7 +41,7 @@ from typing import Any, Iterator
 
 import pytest
 
-from mobe.core.app.lifecycle.lifecycle_receipts import StoredLifecycleReceipt
+from mobe.core.runtime.ports import StoredLifecycleReceipt
 from mobe.core.app.state_persistence.impl.desired_state_io import (
     DesiredStateOperation,
 )

@@ -55,7 +55,7 @@ from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.capabilities import support
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 from mobe.core.domain.cells.kinds.agent import Agent
 from tests.daemon.cells.runtime.cell_runtime_support import authority_for
 from mobe.kernel import (
