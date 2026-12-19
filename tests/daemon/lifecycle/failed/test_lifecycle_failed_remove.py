@@ -4,6 +4,7 @@ Only the process and network edges are injected. Domain events, receipts,
 manager, desired store and application down handler are real.
 """
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import subprocess
 import sys
@@ -106,7 +107,7 @@ class RemoveRig:
             self.launcher, desired_state=self.app.desired_state,
             event_sink=self.events, lifecycle_retry_base_seconds=0.01,
             restart_backoff_seconds=0.0,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         self.actor.subscribe_events(self.observed.append)
         self.client = HarnessPortClient(self.actor, self.events)
         self.app._start_lifecycle_manager(

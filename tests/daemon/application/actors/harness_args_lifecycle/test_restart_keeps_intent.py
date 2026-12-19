@@ -7,6 +7,7 @@ relaunches.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import shutil
 import threading
@@ -161,7 +162,7 @@ def _boot(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, _Launcher, 
     app._expire_previous_generation_lifecycle_state()
     launcher = _Launcher(app)
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state, actor_host_fallback=standalone_actor_host_registry)
     client = HarnessPortClient(actor, events)
     app._harnesses = client  # type: ignore[assignment]
     app._lifecycle_manager = None  # type: ignore[assignment]

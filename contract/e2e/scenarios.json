@@ -316,6 +316,8 @@
         "src/mobe/core/app/application/messaging/visibility.py",
         "src/mobe/core/app/application/messaging/status/views.py",
         "src/mobe/core/app/operations/session_ports.py",
+        "src/mobe/core/runtime/ports/session_ports/**",
+        "src/mobe/core/runtime/ports/actor_custody/**",
         "src/mobe/core/edge/api/mcp/channel/**",
         "src/mobe/core/edge/api/mcp/server.py",
         "src/mobe/core/app/inbox_watch.py",

@@ -26,7 +26,8 @@ from uuid import uuid4
 import yaml
 
 from mobe.kernel import ActorSpec, AdmissionResult
-from mobe.daemon import ActorHostCustody, AlarmResult
+from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
+from mobe.daemon import AlarmResult
 from mobe.kernel import PortAdmission, PortCommandRejected
 from mobe.kernel import Logger
 
@@ -156,6 +157,7 @@ class RoutineFacade:
         logger: Logger | None = None,
         binding_key: Callable[[str], Hashable] | None = None,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
     ) -> None:
         self._pac = pac
         self._load_authored = load_authored
@@ -201,7 +203,7 @@ class RoutineFacade:
         self._close_lock = threading.Lock()
         self._projection_closed = False
         self._writer_closed = False
-        self._hosts = ActorHostCustody(actor_host, owner="routine-service")
+        self._hosts = ActorHostCustody(actor_host, owner="routine-service", fallback=actor_host_fallback)
 
         def handler_factory() -> RoutineRegistry:
             generation = self._generation + 1

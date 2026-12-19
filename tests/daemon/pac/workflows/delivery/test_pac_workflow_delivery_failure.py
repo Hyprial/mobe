@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import sqlite3
 from tests.support.pac.migrations import strip_tick_v19
@@ -406,8 +407,8 @@ def test_actorized_drain_routes_permanent_failure_through_the_graph_writer(
 
     state_dir = tmp_path / "state"
     authority = PacGraphAuthority(
-        default_database_path(state_dir), sender, logger=writer_logger
-    )
+        default_database_path(state_dir), sender, logger=writer_logger, 
+    actor_host_fallback=standalone_actor_host_registry)
     service = GraphWorkflowService(
         state_dir=state_dir,
         owner="creator",

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import ast
 import threading
@@ -117,7 +118,7 @@ def test_reconcile_joins_exact_native_ref_before_durable_reply(
     store.upsert_harness(HarnessLaunchSpec("pi", "worker", True))
     events = CorrelatedDomainEvents()
     launcher = _SessionLauncher()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(actor, events)
     harnesses.restore(store.load().harnesses)
     launcher.processes[0].session_ref = "fresh-native-ref"
@@ -188,7 +189,7 @@ def test_timed_out_session_ref_edge_keeps_native_custody_without_late_write(
     store = DesiredStateStore(tmp_path / "desired.json")
     store.upsert_harness(HarnessLaunchSpec("pi", "worker", True))
     launcher = _SessionLauncher()
-    actor = HarnessRuntimeActor(launcher, desired_state=store)
+    actor = HarnessRuntimeActor(launcher, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
     facade = HarnessRuntimeFacade(actor, reply_timeout=0.03)
     facade.restore(store.load().harnesses)
     launcher.processes[0].session_ref = "late-ref"
@@ -226,7 +227,7 @@ def test_concurrent_ref_reconcile_cannot_resurrect_ref_across_restart(
     store.upsert_harness(initial)
     events = CorrelatedDomainEvents()
     launcher = _SessionLauncher()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(actor, events)
     harnesses.restore(store.load().harnesses)
     launcher.processes[0].session_ref = "stale-native-ref"
@@ -291,7 +292,7 @@ def test_concurrent_ref_reconcile_cannot_resurrect_ref_across_restart(
         restarted_launcher,
         event_sink=restarted_events,
         desired_state=store,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     restarted = HarnessPortClient(restarted_actor, restarted_events)
     restarted.restore(store.load().harnesses)
     [restored] = restarted_launcher.specs
@@ -304,7 +305,7 @@ def test_ref_observation_captured_before_remove_settles_after_process_closes(tmp
     store = DesiredStateStore(tmp_path / "desired.json")
     store.upsert_harness(HarnessLaunchSpec("pi", "worker", True))
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(_SessionLauncher(), event_sink=events, desired_state=store)
+    actor = HarnessRuntimeActor(_SessionLauncher(), event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(actor, events)
     harnesses.restore(store.load().harnesses)
     entered, release = threading.Event(), threading.Event()
@@ -355,7 +356,7 @@ def test_ref_reobservation_during_remove_keeps_its_completion(
     store.upsert_harness(HarnessLaunchSpec("pi", "worker", True))
     events = CorrelatedDomainEvents()
     launcher = _SessionLauncher()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(actor, events, timeout=2)
     harnesses.restore(store.load().harnesses)
     facade = HarnessRuntimeFacade(actor, reply_timeout=2)
@@ -454,7 +455,7 @@ def test_ref_native_failure_rejects_the_public_call(tmp_path, monkeypatch):
     store = DesiredStateStore(tmp_path / "desired.json")
     store.upsert_harness(HarnessLaunchSpec("pi", "worker", True))
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(_SessionLauncher(), event_sink=events, desired_state=store)
+    actor = HarnessRuntimeActor(_SessionLauncher(), event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(actor, events, timeout=2)
     harnesses.restore(store.load().harnesses)
 

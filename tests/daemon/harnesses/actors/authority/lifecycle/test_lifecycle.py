@@ -9,6 +9,7 @@
 # content assertions are unchanged: code, detail path, no process launched,
 # cwd never created.
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import os
 import subprocess
@@ -46,7 +47,7 @@ def test_missing_cwd_is_rejected_before_facade_submission(
     tmp_path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     missing = (tmp_path / "missing-worktree").resolve()
-    actor = HarnessRuntimeActor(_Launcher())
+    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry)
     facade = HarnessRuntimeFacade(actor, reply_timeout=0.05)
     submitted: list[object] = []
     monkeypatch.setattr(actor, "submit", submitted.append)
@@ -99,7 +100,7 @@ def test_missing_cwd_lifecycle_fails_fast_with_code_and_path(tmp_path) -> None:
         desired_state=DesiredStateStore(tmp_path / "desired.json"),
         event_sink=events.append,
         failure_budget=1,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     request = LifecycleMutationRequest(
         "cwd-fast-fail",
         "cwd-fast-fail:forward:0",
@@ -317,7 +318,7 @@ def test_async_pi_start_precondition_is_terminal_without_spending_budget(
                 launch_spec,
                 client_factory=client_factory,
                 reconnect_delay_seconds=0.001,
-            )
+            actor_host_fallback=standalone_actor_host_registry)
             self.processes.append(process)
             return process
 
@@ -632,7 +633,7 @@ def test_stop_has_bounded_drain_when_process_stop_hangs() -> None:
 def test_close_retains_handle_and_dependents_until_actor_stop_confirms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    actor = HarnessRuntimeActor(_Launcher())
+    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry)
     handle = actor._handle
     actor._register_call(
         "pending-close-call", actor.generation, operation="test-close"

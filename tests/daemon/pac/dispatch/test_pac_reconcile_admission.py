@@ -1,6 +1,7 @@
 """Isolated mailbox mechanism controls; no actor process is attached or started."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 import time
@@ -53,7 +54,7 @@ def make_authority(tmp_path):
         mailbox_capacity=CAPACITY,
         completion_capacity=16,
         call_timeout=3.0,
-    ), graph
+    actor_host_fallback=standalone_actor_host_registry), graph
 
 
 def invoke(target, results, errors):

@@ -10,13 +10,21 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.runtime.ports import ActorHostCustody
+from mobe.core.edge.adapters.transport.transport.session_actor import (
+    TransportSessionAuthority,
+)
 
 
 class _Registry:
     def __init__(self, *results: bool) -> None:
         self._results = list(results)
         self.calls = 0
+        self.owners: list[str] = []
+
+    def host_for(self, owner: str) -> object:
+        self.owners.append(owner)
+        return object()
 
     def shutdown(self, timeout: float) -> bool:
         del timeout
@@ -25,7 +33,7 @@ class _Registry:
 
 
 def _owned(registry: object) -> ActorHostCustody:
-    custody = ActorHostCustody(owner="test")
+    custody = ActorHostCustody(owner="test", fallback=lambda: registry)  # type: ignore[arg-type,return-value]
     custody._registry = registry  # type: ignore[assignment]
     custody._host = object()  # type: ignore[assignment]
     return custody
@@ -54,3 +62,37 @@ def test_raising_shutdown_keeps_the_registry_reachable() -> None:
     with pytest.raises(RuntimeError, match="registry shutdown failed"):
         custody.shutdown(0.1)
     assert custody.owned is True
+
+
+def test_missing_host_and_fallback_raises_at_construction() -> None:
+    with pytest.raises(ValueError, match="requires an actor_host or a fallback"):
+        ActorHostCustody(owner="test")
+
+
+def test_fallback_factory_is_lazy_and_owned() -> None:
+    built: list[_Registry] = []
+
+    def factory() -> _Registry:
+        registry = _Registry(True)
+        built.append(registry)
+        return registry
+
+    custody = ActorHostCustody(owner="lazy-owner", fallback=factory)  # type: ignore[arg-type]
+    assert built == []
+    assert custody.owned is False
+    host = custody.host
+    assert host is not None
+    assert len(built) == 1
+    assert built[0].owners == ["lazy-owner"]
+    assert custody.owned is True
+    assert custody.shutdown(0.1) is True
+    assert built[0].calls == 1
+    assert custody.owned is False
+
+
+def test_transport_session_authority_requires_scheduler_or_factory() -> None:
+    class _Native:
+        config = object()
+
+    with pytest.raises(ValueError, match="requires a scheduler or scheduler_factory"):
+        TransportSessionAuthority(_Native(), actor_host=object())  # type: ignore[arg-type]

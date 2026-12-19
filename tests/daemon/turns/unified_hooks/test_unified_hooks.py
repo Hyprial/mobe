@@ -13,6 +13,7 @@ CI run 43915(shard4)上 ``test_no_hooks_config_preserves_turn_result_record_reso
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import os
@@ -305,7 +306,7 @@ def test_streaming_post_admission_bookkeeping_preserves_existing_tool_names(
         client_factory=lambda: held,
         thread_name="hooks-admission-bookkeeping",
         on_turn_completed=lambda *_args, turn_id, **_kwargs: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     delivery = HarnessDelivery(
         "delivery-1", "conversation-1", "sender", RECIPIENT, "body"
     )
@@ -383,7 +384,7 @@ def _run_turn(observer):  # type: ignore[no-untyped-def]
         client_factory=_Client,
         thread_name="unified-hook-turn",
         on_turn_completed=combined,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     delivery = _delivery()
     try:
         assert process.wait_ready(timeout=1.0)

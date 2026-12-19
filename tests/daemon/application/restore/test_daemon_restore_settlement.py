@@ -32,6 +32,7 @@ enforced by the ``elapsed < 5.0`` assertion.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from collections.abc import Mapping
 import inspect
@@ -280,7 +281,7 @@ def test_a_batch_of_only_deferred_targets_still_completes() -> None:
     """
 
     events: list[object] = []
-    actor = HarnessRuntimeActor(_GateLauncher(gated="none"), event_sink=events.append)
+    actor = HarnessRuntimeActor(_GateLauncher(gated="none"), event_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
     try:
         actor._lifecycle_effect_resources.update({"fake:c00", "fake:c01"})
         assert (

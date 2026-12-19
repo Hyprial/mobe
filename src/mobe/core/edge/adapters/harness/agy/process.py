@@ -56,6 +56,7 @@ class AgyAcpProcess(StreamingTurnProcess):
             Callable[[AgentRuntimeContext], AbstractContextManager[None]] | None
         ) = None,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], object] | None = None,
         request_timeout_seconds: float = ACP_REQUEST_TIMEOUT_SECONDS_DEFAULT,
         cancel_timeout_seconds: float = ACP_CANCEL_TIMEOUT_SECONDS_DEFAULT,
         strict_resume: bool = True,
@@ -154,6 +155,7 @@ class AgyAcpProcess(StreamingTurnProcess):
             on_turn_failure=adapted_observer,
             on_turn_completed=on_turn_completed,
             actor_host=actor_host,
+            actor_host_fallback=actor_host_fallback,
         )
 
     @property

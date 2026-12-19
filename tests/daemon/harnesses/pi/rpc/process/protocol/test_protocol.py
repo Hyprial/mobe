@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import json
@@ -126,7 +127,7 @@ def test_colon_session_ref_passes_pi_charset_gate_end_to_end() -> None:
             },
             startup_timeout_seconds=10.0,
         ),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         assert process.enqueue(delivery("delivery-1", "valid charset"))
@@ -141,10 +142,10 @@ def test_colon_session_ref_passes_pi_charset_gate_end_to_end() -> None:
 def test_process_requires_a_managed_headless_pi_spec() -> None:
     interactive = HarnessLaunchSpec(harness="pi", name="tui", headless=False)
     with pytest.raises(ValueError, match="managed headless"):
-        PiRpcProcess(interactive)
+        PiRpcProcess(interactive, actor_host_fallback=standalone_actor_host_registry)
     claude = HarnessLaunchSpec(harness="claude", name="cc", headless=True)
     with pytest.raises(ValueError, match="managed headless"):
-        PiRpcProcess(claude)
+        PiRpcProcess(claude, actor_host_fallback=standalone_actor_host_registry)
 
 
 def test_session_ref_is_stable_across_client_reconnects() -> None:
@@ -154,7 +155,7 @@ def test_session_ref_is_stable_across_client_reconnects() -> None:
         client_factory=lambda: PiRpcClient(
             launch, "pinned-ref", command=(sys.executable, str(FAKE_PI))
         ),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.session_ref == "pinned-ref"
         assert isinstance(process, StreamingHarnessProcess)
@@ -377,7 +378,7 @@ def test_idle_child_exit_converges_process_health_and_writes_worker_log(
         ),
         worker_channel=channel,
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     item = delivery("delivery-1", "finish then exit")
     now_ms = time.time_ns() // 1_000_000
     inbox = InboxService(state_dir / "inbox.sqlite3", MemoryDeliveryTransport())

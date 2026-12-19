@@ -12,6 +12,7 @@ this host exceeds it.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from tests.support.identity.cell_runtime import registry_cell_runtime
 from tests.support.runtime._tmp import mobe_test_tmp_root
@@ -499,7 +500,7 @@ def test_routine_remove_bypasses_external_io_and_cannot_be_resurrected() -> None
         clock_ms=lambda: clock["now"],
         source_query=blocked_source,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     routine_service.add(yaml_text=_ROUTINE_YAML, owner="agent:o:n:duty")
     clock["now"] = 60_001
     app._routine_service = routine_service

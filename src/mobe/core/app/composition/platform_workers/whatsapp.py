@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import sys
 
-from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.edge.adapters.platform.whatsapp.interface import create_driver
 from mobe.core.edge.adapters.platform.worker.interface import run
 
@@ -28,7 +28,9 @@ def main(argv: list[str] | None = None) -> int:
     return run(
         argv,
         factory=create_driver,
-        hosts=ActorHostCustody(None, owner="adapter-worker-entry"),
+        hosts=ActorHostCustody(
+            None, owner="adapter-worker-entry", fallback=standalone_actor_host_registry
+        ),
     )
 
 

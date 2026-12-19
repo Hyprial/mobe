@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 import lark_oapi as lark
-from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 from mobe.core.edge.adapters.platform.lark import (
     ActorTarget,
@@ -111,7 +111,9 @@ def gateway_child(
     state = LarkStateStore(Path(arguments.state))
     harness = ChildHarness(evidence, arguments.nonce)
     sdk_gateway = LarkSdkGateway.from_credentials(app_id, app_secret)
-    hosts =ActorHostCustody(None, owner="lark-e2e-gateway")
+    hosts = ActorHostCustody(
+        None, owner="lark-e2e-gateway", fallback=standalone_actor_host_registry
+    )
     adapter = LarkAdapter(
         state=state,
         lark=sdk_gateway,

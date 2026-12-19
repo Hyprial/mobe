@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
 from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import EffectCompleted, EffectRequest
 
@@ -183,7 +183,7 @@ class _CallbackPool:
         outstanding: int,
         per_token: int,
         workers: int,
-        actor_host=None,
+        actor_host=None, actor_host_fallback=None,
     ) -> None:
         self._invoke = invoke
         self._invalidate = invalidate
@@ -199,7 +199,7 @@ class _CallbackPool:
         # Every accepted item owns a reservation, including a queued item.
         # The lane capacity therefore covers all coordinator credits, and a
         # token's next head cannot be refused after its predecessor ACK.
-        self._hosts = ActorHostCustody(actor_host, owner="transport")
+        self._hosts = ActorHostCustody(actor_host, owner="transport", fallback=actor_host_fallback)
         self._lane = self._hosts.host.effect_lane(
             name="transport-callback",
             execute=self._execute,
@@ -359,7 +359,9 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         callback_outstanding_capacity=DEFAULT_CALLBACK_OUTSTANDING_CAPACITY,
         callback_workers=DEFAULT_CALLBACK_WORKERS,
         scheduler: GenerationScheduler | None = None,
+        scheduler_factory: Callable[[], GenerationScheduler] | None = None,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
     ):
         if min(
             capacity, callback_capacity, declaration_capacity,
@@ -401,17 +403,15 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         self._generation_rejected = False
         self._native_overflow_seen = 0
         self._recover_after = 0.0
-        if scheduler is None:
-            from mobe.core.app.composition.actors import (
-                create_generation_scheduler,
-            )
-
-            self._recovery_scheduler = create_generation_scheduler()
-            self._owns_scheduler = True
-        else:
+        if scheduler is not None:
             self._recovery_scheduler = scheduler
             self._owns_scheduler = False
-        self._hosts = ActorHostCustody(actor_host, owner="transport")
+        elif scheduler_factory is not None:
+            self._recovery_scheduler = scheduler_factory()
+            self._owns_scheduler = True
+        else:
+            raise ValueError("TransportSessionAuthority requires a scheduler or scheduler_factory")
+        self._hosts = ActorHostCustody(actor_host, owner="transport", fallback=actor_host_fallback)
         host = self._hosts.host
         handle = None
         data = None

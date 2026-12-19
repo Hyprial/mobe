@@ -1,6 +1,7 @@
 """Isolated lifecycle and graph failures through the routine coordinator journal."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -380,7 +381,7 @@ def test_real_coordinator_remove_closes_graph_or_restores_routine(
         target=actor,
         started_at_ms=1,
     )
-    authority = PacGraphAuthority(graph_db, NullSender())
+    authority = PacGraphAuthority(graph_db, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     calls = []
     pending = []
     failures = []

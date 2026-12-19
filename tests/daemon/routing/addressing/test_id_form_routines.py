@@ -11,6 +11,7 @@ address.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -248,7 +249,7 @@ def _real_routine_service(app, state_dir: Path, produces: str) -> None:
         state_dir=state_dir, source_query=lambda _filter: [],
         binding_key=app._routine_binding_key,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     _routable(app)
     app._routine_service = RoutineServiceAdapter(service)
     service.add(

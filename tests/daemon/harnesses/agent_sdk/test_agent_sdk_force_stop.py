@@ -9,6 +9,7 @@ this card reproduces).
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import subprocess
@@ -60,7 +61,7 @@ def _spec() -> HarnessLaunchSpec:
 
 
 def test_claude_wrapper_wires_force_stop_to_its_process_group() -> None:
-    proc = ClaudeAgentSdkProcess(_spec(), client_factory=_IdleClient)
+    proc = ClaudeAgentSdkProcess(_spec(), client_factory=_IdleClient, actor_host_fallback=standalone_actor_host_registry)
     try:
         assert isinstance(proc._process_group, OwnedProcessGroup)
         assert proc._process_group._label == "Claude SDK"

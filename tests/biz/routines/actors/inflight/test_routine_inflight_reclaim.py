@@ -12,6 +12,7 @@ Two facts must hold together:
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 from dataclasses import replace
@@ -228,7 +229,7 @@ def _dispatched(tmp_path: Path, pac: FakePac) -> tuple[RoutineService, str]:
         clock_ms=lambda: clock.now_ms,
         source_query=lambda _filter: [],
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     service.add(yaml_text=SCHEDULED, owner="agent:o:n:duty")
     clock.now_ms += 120_000
     service.submit_timer()
@@ -272,7 +273,7 @@ def test_proven_absence_after_restart_reclaims_too(tmp_path: Path) -> None:
         clock_ms=lambda: Clock.now_ms,
         source_query=lambda _filter: [],
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         updated = restarted.set(
             name="cli-dev-duty",
@@ -386,7 +387,7 @@ def test_mixed_rows_only_reclaim_the_proven_ones(tmp_path: Path) -> None:
         clock_ms=lambda: clock.now_ms,
         source_query=lambda _filter: [],
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         busy_code: str | None = None
         try:
@@ -428,7 +429,7 @@ def test_unconfirmed_status_is_not_a_circuit_breaker_sample(tmp_path: Path) -> N
         clock_ms=lambda: clock.now_ms,
         source_query=lambda _filter: [],
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         service.add(yaml_text=SCHEDULED, owner="agent:o:n:duty")
         clock.now_ms += 120_000
@@ -645,7 +646,7 @@ def test_timer_recovers_effectless_cycle_after_proven_absence(tmp_path: Path) ->
         clock_ms=lambda: clock.now_ms,
         source_query=lambda _filter: [],
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         service.submit_timer()
         wait_for(lambda: service._projection.cycle_for_routine("cli-dev-duty") is None)

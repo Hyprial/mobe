@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -71,7 +72,7 @@ def workers():
     )
     launcher = _Launcher()
     identity = AgentIdentityProjectionView(SimpleNamespace(agent=directory))
-    actor = HarnessRuntimeActor(launcher, agent_identity=identity, restart_backoff_seconds=0)
+    actor = HarnessRuntimeActor(launcher, agent_identity=identity, restart_backoff_seconds=0, actor_host_fallback=standalone_actor_host_registry)
     runtime = HarnessRuntimeFacade(actor, reply_timeout=5.0)
     try:
         for backend, name, member in (

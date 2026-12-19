@@ -22,6 +22,7 @@ forbidden on the event path stays forbidden.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 from pathlib import Path
@@ -139,7 +140,7 @@ def test_event_reconciles_actor_without_any_maintenance_tick(
     state = _state(tmp_path, monkeypatch)
     _write_launch(tmp_path)
     store = PacGraphStore(default_database_path(state))
-    authority = PacGraphAuthority(default_database_path(state), NullSender())
+    authority = PacGraphAuthority(default_database_path(state), NullSender(), actor_host_fallback=standalone_actor_host_registry)
     runtime = _FakeRuntime()
     service: PacActorService | None = None
     swept: list[int] = []
@@ -398,7 +399,7 @@ def test_dropped_event_signal_never_raises_into_a_graph_write(
 
     state = _state(tmp_path, monkeypatch)
     store = PacGraphStore(default_database_path(state))
-    authority = PacGraphAuthority(default_database_path(state), NullSender())
+    authority = PacGraphAuthority(default_database_path(state), NullSender(), actor_host_fallback=standalone_actor_host_registry)
 
     def broken_wake(graph_id: str, node_id: str | None = None) -> int:
         raise RuntimeError("injected wake failure")

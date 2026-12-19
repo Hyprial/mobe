@@ -19,6 +19,7 @@ The three spec tests, plus the pre-U0b-database migration:
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import sqlite3
@@ -82,8 +83,8 @@ def test_start_leaves_no_desired_row_while_the_process_is_starting(
     store = DesiredStateStore(tmp_path / "desired-state.json")
     events = _Events()
     actor = HarnessRuntimeActor(
-        _BlockingLauncher(), event_sink=events, desired_state=store
-    )
+        _BlockingLauncher(), event_sink=events, desired_state=store, 
+    actor_host_fallback=standalone_actor_host_registry)
     request = _request(
         "u0b-midflight",
         0,
@@ -125,7 +126,7 @@ def test_ready_pi_members_keep_native_sessions_before_first_reconcile(tmp_path: 
 
     path = tmp_path / "desired-state.json"
     events = _Events()
-    actor = HarnessRuntimeActor(Launcher(), event_sink=events, desired_state=DesiredStateStore(path))
+    actor = HarnessRuntimeActor(Launcher(), event_sink=events, desired_state=DesiredStateStore(path), actor_host_fallback=standalone_actor_host_registry)
     try:
         for member in ("worker", "helper"):
             request = _request(
@@ -249,8 +250,8 @@ def test_restore_failure_persists_failed_and_never_retries(
     launcher = _Launcher(start_failures=1)
     events = _Events()
     actor = HarnessRuntimeActor(
-        launcher, event_sink=events, desired_state=store, failure_budget=3
-    )
+        launcher, event_sink=events, desired_state=store, failure_budget=3, 
+    actor_host_fallback=standalone_actor_host_registry)
     facade = HarnessRuntimeFacade(actor)
 
     summary = facade.restore(

@@ -14,6 +14,7 @@ from mobe.biz import (
 from mobe.daemon import RoutineRuntime, RoutineRuntimeDeps, RoutineSchemaPortError
 from mobe.kernel import ipc_errors
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.application.workflows import _exact_tier_launches
 
 from .routine_coordinator import RoutineCoordinatorAdapter
@@ -68,11 +69,15 @@ def routine_runtime_factory(deps: RoutineRuntimeDeps):
         resolve_routine_target=deps.resolve_routine_target,
     )
     load_authored = partial(load_routine_text, tier_launches=_exact_tier_launches())
+    actor_host_fallback = (
+        standalone_actor_host_registry if deps.actor_host is None else None
+    )
     service = RoutineService(
         pac=dispatch, alarm=deps.alarm, state_dir=deps.state_dir,
         clock_ms=deps.clock_ms, migrate_address=deps.migrate_address,
         logger=deps.logger, binding_key=deps.binding_key,
-        actor_host=deps.actor_host, load_authored=load_authored,
+        actor_host=deps.actor_host, actor_host_fallback=actor_host_fallback,
+        load_authored=load_authored,
     )
     try:
         coordinator = None if deps.graph_authority is None else RoutineCoordinator(
@@ -83,6 +88,7 @@ def routine_runtime_factory(deps: RoutineRuntimeDeps):
             retire_coordinator=deps.retire_coordinator, close_graph=deps.close_graph,
             compensate_agent=deps.compensate_agent, clock_ms=deps.clock_ms,
             binding_key=deps.binding_key, actor_host=deps.actor_host,
+            actor_host_fallback=actor_host_fallback,
             load_authored=load_authored,
         )
     except BaseException:

@@ -11,6 +11,7 @@ the side effects, so each layer is pinned here, and so is their agreement.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 from collections.abc import Callable
@@ -95,7 +96,7 @@ def _run_until_abandoned(error: str, max_attempts: int) -> tuple[list, object]:
                 (retry, attempt)
             )
         ),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     runtime.submit(
         EnqueueTurnCommand(
             correlation_id="correlation-one",

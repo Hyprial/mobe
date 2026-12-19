@@ -1,6 +1,7 @@
 """Final outbox attempt and recipient-online wake regressions."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 import threading
@@ -263,7 +264,7 @@ def _retry_due_yielding_stale_rounds(
 
 def test_late_presence_binding_replays_once_and_reset_fences_old_generation() -> None:
     session = _PresenceSession()
-    directory = LivelinessDirectory(session)  # type: ignore[arg-type]
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)  # type: ignore[arg-type]
     transitions: list[ActorOnlineTransition] = []
     try:
         session.actor_event(RECIPIENT)
@@ -542,7 +543,7 @@ class _BlockedRecipientPages(_RecipientPages):
 
 def test_stalled_wake_does_not_block_unrelated_presence_and_joins_late() -> None:
     session = _PresenceSession()
-    directory = LivelinessDirectory(session)  # type: ignore[arg-type]
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)  # type: ignore[arg-type]
     router = CorrelatedInboxEventRouter()
     sink = _WakeSink(router)
     coordinator = RecipientWakeCoordinator(
@@ -824,7 +825,7 @@ def test_production_presence_progresses_while_inbox_wake_is_stalled(
     inbox_coordinator = DeliveryCustodyCoordinator(database, transport, events, actor_host=new_actor_host())
     inbox = DeliveryCustodyFacade(inbox_coordinator, database)
     session = _PresenceSession()
-    directory = LivelinessDirectory(session)  # type: ignore[arg-type]
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)  # type: ignore[arg-type]
     wakes = RecipientWakeCoordinator(
         inbox_coordinator,
         events,
@@ -867,7 +868,7 @@ def test_online_transition_wake_delivers_on_next_pump(tmp_path: Path) -> None:
     inbox_coordinator = DeliveryCustodyCoordinator(database, transport, events, actor_host=new_actor_host())
     inbox = DeliveryCustodyFacade(inbox_coordinator, database)
     session = _PresenceSession()
-    directory = LivelinessDirectory(session)  # type: ignore[arg-type]
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)  # type: ignore[arg-type]
     wakes = RecipientWakeCoordinator(
         inbox_coordinator,
         events,
@@ -906,7 +907,7 @@ def test_online_transition_wake_delivers_on_next_pump(tmp_path: Path) -> None:
 
 def test_presence_observer_exception_does_not_kill_presence_owner() -> None:
     session = _PresenceSession()
-    directory = LivelinessDirectory(session)  # type: ignore[arg-type]
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)  # type: ignore[arg-type]
 
     def fail(_transition: ActorOnlineTransition) -> None:
         raise RuntimeError("injected observer failure")

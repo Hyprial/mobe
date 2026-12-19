@@ -33,7 +33,7 @@ def _probe(monkeypatch: Any, tmp_path: Path) -> tuple[Any, dict[str, object], No
     monkeypatch.setattr(
         transport_owner,
         "TransportSessionAuthority",
-        lambda session, *, actor_host=None: session,
+        lambda session, *, actor_host=None, **_kwargs: session,
     )
     monkeypatch.setattr(wiring, "LivelinessDirectory", probe._CompositionDirectory)
     monkeypatch.setattr(

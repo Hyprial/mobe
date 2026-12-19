@@ -10,6 +10,7 @@ process for the ready-frame check, and acknowledges like the Agent SDK worker
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import shutil
 import threading
@@ -96,7 +97,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, 
     app = application(tmp_path)
     launcher = _Launcher(app)
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state, actor_host_fallback=standalone_actor_host_registry)
     app._harnesses = HarnessPortClient(actor, events)  # type: ignore[assignment]
     workspace = tmp_path / "work"
     workspace.mkdir()

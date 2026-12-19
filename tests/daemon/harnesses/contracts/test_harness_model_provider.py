@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import shutil
@@ -424,7 +425,7 @@ def test_make_agy_process_enforces_canonical_provider_and_effort_authority(
     from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    launcher = HarnessLauncher(env={})
+    launcher = HarnessLauncher(env={}, actor_host_fallback=standalone_actor_host_registry)
 
     invalid_effort_spec = HarnessLaunchSpec(
         "agy",

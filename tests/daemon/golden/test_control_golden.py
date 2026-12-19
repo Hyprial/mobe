@@ -16,6 +16,7 @@ The routine service is the real ``RoutineService`` behind its shell adapter
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from collections.abc import Callable
 from functools import partial
@@ -81,7 +82,7 @@ def _enable_routines(daemon: GoldenDaemon) -> None:
     service = RoutineService(
         pac=_RoutinePac(), alarm=object(), state_dir=daemon.app.state_dir,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     daemon.app._routine_service = RoutineServiceAdapter(service)
 
 

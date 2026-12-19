@@ -1,4 +1,5 @@
 """Routine removal tolerates an absent graph without hiding other close failures."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from mobe.core.domain.pac.storage.store import default_database_path
 def test_removal_joins_graph_owner_and_only_ignores_absence(
     tmp_path, monkeypatch, entry, failure,
 ):
-    authority = PacGraphAuthority(default_database_path(tmp_path), NullSender())
+    authority = PacGraphAuthority(default_database_path(tmp_path), NullSender(), actor_host_fallback=standalone_actor_host_registry)
     removed, cancelled, retired = [], [], []
     routine = {"owner": "user:test", "enabled": False, "inFlight": [{"runId": "missing"}]}
     service = SimpleNamespace(

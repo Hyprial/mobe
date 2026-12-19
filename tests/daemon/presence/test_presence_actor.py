@@ -1,3 +1,4 @@
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 import threading
 import time
 
@@ -24,7 +25,7 @@ def test_rebuild_fences_already_admitted_presence(monkeypatch):
         original(self, command)
 
     monkeypatch.setattr(PresenceAuthority, "_receive", stalled)
-    owner = PresenceAuthority()
+    owner = PresenceAuthority(actor_host_fallback=standalone_actor_host_registry)
     try:
         owner.change("actor", "old", True)
         assert entered.wait(1)
@@ -48,7 +49,7 @@ def test_lost_delete_invalidates_generation_instead_of_retaining_phantom(monkeyp
         original(self, command)
 
     monkeypatch.setattr(PresenceAuthority, "_receive", stalled)
-    owner = PresenceAuthority(capacity=1)
+    owner = PresenceAuthority(capacity=1, actor_host_fallback=standalone_actor_host_registry)
     try:
         owner.change("actor", "present", True)
         _wait(lambda: "present" in owner.projection().actors)
@@ -66,7 +67,7 @@ def test_lost_delete_invalidates_generation_instead_of_retaining_phantom(monkeyp
 
 
 def test_callback_that_started_before_reset_cannot_adopt_new_generation():
-    owner = PresenceAuthority()
+    owner = PresenceAuthority(actor_host_fallback=standalone_actor_host_registry)
     old = owner.projection().generation
     try:
         owner.reset()
@@ -79,7 +80,7 @@ def test_callback_that_started_before_reset_cannot_adopt_new_generation():
 
 
 def test_independent_online_observers_are_bounded_and_retired_separately():
-    owner = PresenceAuthority()
+    owner = PresenceAuthority(actor_host_fallback=standalone_actor_host_registry)
     first, second, legacy = [], [], []
     stops = []
     try:

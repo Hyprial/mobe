@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 import time
@@ -57,7 +58,7 @@ def test_harness_ensure_failure_control_waits_for_late_process_stop(
         event_sink=events,
         desired_state=store,
         start_timeout_seconds=PER_STEP_WAIT_SECONDS / 10,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     client = HarnessPortClient(actor, events)
     request = _request(
         "fenced-start",
@@ -138,7 +139,7 @@ def test_harness_ensure_late_ready_wins_before_failure_control(
         event_sink=events,
         desired_state=store,
         start_timeout_seconds=0,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     client = HarnessPortClient(actor, events)
     request = _request(
         "late-ready-wins",
@@ -193,7 +194,7 @@ def test_harness_terminal_rollback_cannot_clobber_external_replacement(
         event_sink=events,
         desired_state=store,
         failure_budget=1,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     spec = HarnessLaunchProjection("codex", "replacement", True)
     ensure = _request(
         "replacement",
@@ -228,7 +229,7 @@ def test_harness_close_keeps_removed_spec_absent_and_preserves_replacement(
         desired_state=store,
         failure_budget=3,
         lifecycle_retry_base_seconds=1.0,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     HarnessRuntimeFacade(actor).restore((original,))
     remove = _request(
         "remove-close",
@@ -265,7 +266,7 @@ def test_harness_close_keeps_removed_spec_absent_and_preserves_replacement(
         desired_state=replacement_store,
         failure_budget=3,
         lifecycle_retry_base_seconds=1.0,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     ensure = _request(
         "close-replacement",
         0,
@@ -311,7 +312,7 @@ def test_fresh_close_uses_persisted_arbitrary_correlation_and_is_idempotent(
     provenance, replayed = store.apply_harness_lifecycle(request)
     assert provenance.changed and not replayed
     events = _Events()
-    actor = HarnessRuntimeActor(_Launcher(), event_sink=events, desired_state=store)
+    actor = HarnessRuntimeActor(_Launcher(), event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
     assert actor.close_runtime(TERMINAL_WAIT_SECONDS)
     failed = events.wait_failed(request.correlation_id)
     assert failed.attempt_token == request.attempt_token
@@ -359,7 +360,7 @@ def test_paused_retry_callback_after_close_cannot_rewrite_or_start(
         desired_state=store,
         failure_budget=3,
         lifecycle_retry_base_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     request = _request(
         "paused-close",
         0,

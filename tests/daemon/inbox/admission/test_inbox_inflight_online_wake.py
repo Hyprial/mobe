@@ -1,4 +1,6 @@
 """Online recovery wakes must survive settlement of older failed sends."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
 
 import json
 import threading
@@ -118,9 +120,9 @@ def test_online_wake_survives_inflight_failed_receipt(
         with socket.socket() as port:
             port.bind(("127.0.0.1", 0))
             address = f"tcp/127.0.0.1:{port.getsockname()[1]}"
-        b = TransportSessionAuthority(ZenohTransport(ZenohConfig(listen=(address,))))
-        a = TransportSessionAuthority(ZenohTransport(ZenohConfig(connect=(address,))))
-        directory = LivelinessDirectory(a)
+        b = TransportSessionAuthority(ZenohTransport(ZenohConfig(listen=(address,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+        a = TransportSessionAuthority(ZenohTransport(ZenohConfig(connect=(address,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+        directory = LivelinessDirectory(a, actor_host_fallback=standalone_actor_host_registry)
         wire = SessionProbe(a)
         wire.drop_frame = True
         transport = ZenohDeliveryTransport(
@@ -140,7 +142,7 @@ def test_online_wake_survives_inflight_failed_receipt(
     inbox = DeliveryCustodyFacade(owner, path)
     if not native:
         session = _PresenceSession()
-        directory = LivelinessDirectory(session)
+        directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     wakes = RecipientWakeCoordinator(
         owner, router, inbox, directory.presence_projection, clock_ms=lambda: clock[0]
     )

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import socket
 import time
@@ -235,8 +236,8 @@ def test_assembled_application_wires_one_state_database_to_both_stores(
     request.addfinalizer(lambda: _close_application(app))
     harness_events = CorrelatedDomainEvents()
     harness_actor = HarnessRuntimeActor(
-        _Launcher(), event_sink=harness_events, desired_state=app.desired_state
-    )
+        _Launcher(), event_sink=harness_events, desired_state=app.desired_state, 
+    actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(harness_actor, harness_events)
     app._harnesses = harnesses
     app._start_lifecycle_manager(
@@ -292,8 +293,8 @@ def test_production_lifecycle_composition_runs_all_four_domain_ports(
     transport = _Transport()
     harness_events = CorrelatedDomainEvents()
     harness_actor = HarnessRuntimeActor(
-        _Launcher(), event_sink=harness_events, desired_state=app.desired_state
-    )
+        _Launcher(), event_sink=harness_events, desired_state=app.desired_state, 
+    actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(harness_actor, harness_events)
     app._harnesses = harnesses
     local_delivery = _LocalDelivery()
@@ -393,7 +394,7 @@ def test_explicit_lifecycle_start_retires_same_entity_restore_aba(
         desired_state=app.desired_state,
         agent_identity=AgentIdentityProjectionView(app._agent_session_domains),
         restart_backoff_seconds=0,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(harness_actor, harness_events)
     app._harnesses = harnesses
     app._inbox = _Inbox()  # type: ignore[assignment]
@@ -478,8 +479,8 @@ def test_production_route_factory_retains_partial_compound_rollback(
     local_delivery = _LocalDelivery()
     harness_events = CorrelatedDomainEvents()
     harness_actor = HarnessRuntimeActor(
-        _Launcher(), event_sink=harness_events, desired_state=app.desired_state
-    )
+        _Launcher(), event_sink=harness_events, desired_state=app.desired_state, 
+    actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(harness_actor, harness_events)
     app._harnesses = harnesses
     endpoint_calls = 0

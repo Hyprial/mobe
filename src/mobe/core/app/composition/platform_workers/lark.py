@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from mobe.kernel import Logger
 
-from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.edge.adapters.platform.lark.interface import run
 
 if TYPE_CHECKING:
@@ -65,7 +65,9 @@ def main(argv: list[str] | None = None) -> int:
 
     return run(
         argv,
-        hosts=ActorHostCustody(None, owner="lark-worker-entry"),
+        hosts=ActorHostCustody(
+            None, owner="lark-worker-entry", fallback=standalone_actor_host_registry
+        ),
         alarms=LARK_WORKER_ALARMS,
         summarize=summary_from_text,
     )

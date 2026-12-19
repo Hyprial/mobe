@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import pytest
 
@@ -20,7 +21,7 @@ def test_pause_keeps_accepted_start_but_discards_queued_dispatch(tmp_path, resum
         pac=pac, alarm=Alarm(), state_dir=tmp_path, clock_ms=lambda: clock.now_ms,
         load_authored=load_authored_routine,
         source_query=lambda _: tasks,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         service.add(yaml_text=VALID, owner="agent:o:n:duty")
         clock.now_ms = 60_000
@@ -64,7 +65,7 @@ def test_paused_running_graph_reconciles_at_bounded_intervals_across_restart(tmp
             pac=pac, alarm=Alarm(), state_dir=tmp_path, clock_ms=lambda: clock.now_ms,
             load_authored=load_authored_routine,
             event_sink=lambda event: ticks.append(event) if isinstance(event, RoutineTimerCompleted) else None,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
 
     def tick():
         count = len(ticks)

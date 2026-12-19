@@ -662,4 +662,6 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/process/protocols.py": ("resident", ("relocated from core/app/api.py: harness-neutral process Protocols and kernel re-exports",)),
     "core/edge/api/request_catalog/user_key/__init__.py": ("resident", ("new-module: userKey IPC method specifications and app-delegating handlers (#1332)",)),
     "core/runtime/ports/inbox_watch/__init__.py": ("resident", ("new-module: I/O-free inbox watch state machine owned by runtime ports (#1332)",)),
+    "core/runtime/ports/actor_custody/__init__.py": ("resident", ("new-module: actor-host custody contract owned by runtime ports (#1332)",)),
+    "core/runtime/ports/session_ports/__init__.py": ("resident", ("new-module: pure session command dataclasses owned by runtime ports (#1332)",)),
 }

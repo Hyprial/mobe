@@ -9,6 +9,7 @@ runs only after ``wait()``) instead of relying on load.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import os
@@ -156,7 +157,7 @@ def test_failed_process_start_reclaims_its_threads_after_stop(
             startup_timeout_seconds=2.0,
         ),
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     process.stop()
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
@@ -186,7 +187,7 @@ def test_definite_model_start_failure_stops_reconnects(tmp_path, marker):
         return PiRpcClient(launch, "invalid-model", command=(sys.executable, "-c", child),
                            startup_timeout_seconds=1, settle_grace_seconds=0.01)
 
-    process = PiRpcProcess(launch, client_factory=client, reconnect_delay_seconds=0.01)
+    process = PiRpcProcess(launch, client_factory=client, reconnect_delay_seconds=0.01, actor_host_fallback=standalone_actor_host_registry)
     try:
         assert not process.wait_ready(timeout=0.5)
         if marker:

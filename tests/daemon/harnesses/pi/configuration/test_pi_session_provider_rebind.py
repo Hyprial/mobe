@@ -13,6 +13,7 @@ exercise the real restore path rather than a mock of it.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import json
@@ -347,7 +348,7 @@ def test_a_live_worker_logs_the_rebind_warning_while_it_runs(tmp_path: Path) -> 
     log = channel.state_dir / "logs" / "workers" / "pi-worker.jsonl"
 
     async def scenario() -> None:
-        carrier = PiRpcProcess(spec, worker_channel=channel, complete_launch=complete)
+        carrier = PiRpcProcess(spec, worker_channel=channel, complete_launch=complete, actor_host_fallback=standalone_actor_host_registry)
         try:
             assert await asyncio.to_thread(
                 carrier.wait_ready, timeout=60

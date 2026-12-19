@@ -7,6 +7,7 @@ without entering the prompt-dispatch path.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import json
@@ -82,7 +83,7 @@ class _Launcher:
             label="scripted progress worker",
             client_factory=_ScriptedClient,
             thread_name="test-route-c-e2e",
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         return self.process
 
 
@@ -381,7 +382,7 @@ def test_application_composition_wires_progress_only_on_the_node_endpoint(
     monkeypatch.setattr(
         transport_owner,
         "TransportSessionAuthority",
-        lambda session, *, actor_host=None: session,
+        lambda session, *, actor_host=None, **_kwargs: session,
     )
     monkeypatch.setattr(daemon_application, "LivelinessDirectory", _CompositionDirectory)
     # The composition builds its network transport through the inbox factory

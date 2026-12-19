@@ -1,4 +1,5 @@
 """A managed Pi may request one explicit connection for this turn only."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from dataclasses import replace
 import sys
@@ -28,7 +29,7 @@ def run_turn(tmp_path, mode, *, managed=True, **changes):
             startup_timeout_seconds=5,
         ),
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5)
         assert process.enqueue(replace(delivery("delivery-1", "test"), **changes))

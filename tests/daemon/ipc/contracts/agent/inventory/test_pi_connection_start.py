@@ -1,4 +1,5 @@
 """An actual Pi reservation refusal crosses lifecycle, registry and AF_UNIX."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from types import SimpleNamespace
 
@@ -31,7 +32,7 @@ def test_real_pi_busy_reaches_the_start_wire(app, actor_host, tmp_path):
 
     events = CorrelatedDomainEvents()
     actor = HarnessRuntimeActor(Launcher(), event_sink=events, desired_state=app.desired_state,
-                                agent_identity=AgentIdentityProjectionView(app._agent_session_domains))
+                                agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(actor, events)
     app._harnesses = harnesses
     app._inbox = SimpleNamespace(receive=lambda _: None, has_received=lambda _: False, has_fetched=lambda _: False)

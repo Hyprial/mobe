@@ -6,6 +6,7 @@
 # keep their behaviour unchanged; whether they are skipped on Windows is not
 # decided here.
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import contextlib
@@ -517,7 +518,7 @@ def test_repeated_process_stop_finishes_an_incomplete_forced_cleanup() -> None:
         force_stop=force_stop,
         force_stopped=lambda: force_calls >= 2,
         force_stop_join_seconds=0.1,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert entered.wait(2.0)
         with pytest.raises(RuntimeError, match="did not stop"):

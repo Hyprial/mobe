@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 
@@ -34,7 +35,7 @@ def test_same_resource_stays_fifo_while_unrelated_session_progresses() -> None:
             unrelated_done.set()
         return kind.value
 
-    owner = SessionRouteCoordinator(apply, capacity=4)
+    owner = SessionRouteCoordinator(apply, capacity=4, actor_host_fallback=standalone_actor_host_registry)
     with pytest.raises(TimeoutError, match="accepted but still pending"):
         owner.call(
             SessionRouteKind.HEARTBEAT,
@@ -77,7 +78,7 @@ def test_effect_lane_overload_reports_failure_for_accepted_request() -> None:
         assert release.wait(2)
         return "ok"
 
-    owner = SessionRouteCoordinator(apply, capacity=1)
+    owner = SessionRouteCoordinator(apply, capacity=1, actor_host_fallback=standalone_actor_host_registry)
     admission, _id = owner.request(SessionRouteKind.ENSURE, actor="agent-a")
     assert admission is AdmissionResult.ACCEPTED
     assert entered.wait(1)

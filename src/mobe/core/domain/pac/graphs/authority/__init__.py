@@ -32,7 +32,7 @@ from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import HookEventPublisher
 from mobe.kernel import PAC_WORKTREE_GIT_TIMEOUT_SECONDS
 from mobe.daemon import summary_from_text
-from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost
@@ -107,6 +107,7 @@ class PacGraphAuthority:
         hook_publisher: HookEventPublisher | None = None,
         agent_reader: AgentReader | None = None,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
     ) -> None:
         if mailbox_capacity < 1 or completion_capacity < mailbox_capacity:
             raise ValueError("invalid PAC graph authority capacity")
@@ -155,7 +156,7 @@ class PacGraphAuthority:
             str, tuple[threading.Event, list[Any]]
         ] = {}
         self._wake = threading.Event()
-        self._hosts = ActorHostCustody(actor_host, owner="pac-graph-authority")
+        self._hosts = ActorHostCustody(actor_host, owner="pac-graph-authority", fallback=actor_host_fallback)
         self._refresh_restore_facts()
 
         def factory() -> _Generation:

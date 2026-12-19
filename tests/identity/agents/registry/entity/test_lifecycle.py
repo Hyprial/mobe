@@ -9,6 +9,7 @@ deleted with their methods.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from tests.support.agent_destroy import destroy_agent
 import threading
@@ -194,7 +195,7 @@ def test_default_routine_timeout_late_failure_cas_compensates_original(
         close_graph=lambda _graph, _actor: None,
         compensate_agent=app._compensate_default_agent_incarnation,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     app._routine_coordinator = RoutineCoordinatorAdapter(coordinator)
     settled_wait = coordinator.wait
     try:
@@ -265,7 +266,7 @@ def test_default_routine_compensation_joins_accepted_destroy_after_home_timeout(
         close_graph=lambda _graph, _actor: None,
         compensate_agent=app._compensate_default_agent_incarnation,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     app._routine_coordinator = RoutineCoordinatorAdapter(coordinator)
     settled_wait = coordinator.wait
     try:

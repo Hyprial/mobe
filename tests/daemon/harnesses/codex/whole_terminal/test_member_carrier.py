@@ -1,4 +1,5 @@
 """The daemon may leave a native thread running and rebind its two authorities."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 from contextlib import contextmanager
@@ -63,7 +64,7 @@ def test_member_requires_bound_submission_port(tmp_path):
     binding = MemberCarrierBinding(ACTOR, 'primary', 'launch-a', THREAD_ID, 4242, 'birth')
     with pytest.raises(ValueError, match='submission port'):
         adapter.create_member_carrier(SimpleNamespace(cwd=tmp_path), binding=binding, report_request=None,
-                                      worker_request=None, state_path=tmp_path / 'db', submission_port=None)
+                                      worker_request=None, state_path=tmp_path / 'db', submission_port=None, actor_host_fallback=standalone_actor_host_registry)
 
 
 @pytest.mark.parametrize('other_member', [False, True], ids=['cache-only-unknown', 'other-member-unknown'])
@@ -102,7 +103,7 @@ def test_new_work_never_hidden_by_local_or_neighboring_record(tmp_path, socket_r
             reports = MemberCarrierReports(binding, 'epoch', new_run_ledger(), inbox=inbox, drain_member_turns=lambda: None)
             server = carrier_app_server(native.socket_path, cwd=tmp_path, external=True)
             carrier = adapter.create_member_carrier(server, binding=binding, worker_request=scoped,
-                report_request=lambda m,p: invoke_member_report(reports, m, p), submission_port=port, state_path=cache, poll_seconds=0.01)
+                report_request=lambda m,p: invoke_member_report(reports, m, p), submission_port=port, state_path=cache, poll_seconds=0.01, actor_host_fallback=standalone_actor_host_registry)
             carrier.start()
             try:
                 assert worker.wait_for(lambda: len(port.confirmations) == 1)
@@ -135,7 +136,7 @@ def test_only_current_confirmed_attempt_can_settle(tmp_path, socket_root, confir
                     native.on_turn_start = advance
                 carrier = adapter.create_member_carrier(server, binding=binding, worker_request=worker.request,
                     report_request=lambda m,p: invoke_member_report(reports, m, p), submission_port=port,
-                    state_path=tmp_path / epoch / 'empty.db', poll_seconds=0.01)
+                    state_path=tmp_path / epoch / 'empty.db', poll_seconds=0.01, actor_host_fallback=standalone_actor_host_registry)
                 carrier.start()
                 try:
                     if epoch == 'first':
@@ -238,7 +239,7 @@ def test_member_rebind_keeps_receipts_and_refreshes_live_native_turns(tmp_path, 
         carrier = adapter.create_member_carrier(
             server, binding=binding, report_request=report, worker_request=scoped, submission_port=submissions,
             state_path=tmp_path / "launch" / "carrier.sqlite3", poll_seconds=0.02,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         carrier.start()
         try:
             assert server.pid is None and carrier.running
@@ -351,7 +352,7 @@ def test_lost_turn_start_receipt_does_not_reinject_on_rebind(tmp_path, socket_ro
                     server, binding=binding, report_request=lambda m, p: invoke_member_report(reports, m, p),
                     worker_request=scoped, submission_port=submissions,
                     state_path=tmp_path / "launch" / "carrier.sqlite3", poll_seconds=0.02,
-                )
+                actor_host_fallback=standalone_actor_host_registry)
                 carrier.start()
                 try:
                     if epoch == "first":
@@ -406,7 +407,7 @@ def test_explicit_retry_restores_original_batch_only(tmp_path, socket_root, befo
         if fail:
             server.start_turn = crash
         carrier = adapter.create_member_carrier(server, binding=binding, report_request=lambda m, p: invoke_member_report(reports, m, p),
-            worker_request=scoped, submission_port=submissions, state_path=cache, poll_seconds=0.01)
+            worker_request=scoped, submission_port=submissions, state_path=cache, poll_seconds=0.01, actor_host_fallback=standalone_actor_host_registry)
         carrier.start()
         try:
             yield carrier

@@ -14,6 +14,7 @@ The mutation that moves the hook back to the exception-only branch makes
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import sys
 import threading
@@ -96,7 +97,7 @@ def test_pi_stop_reason_error_triggers_observer(tmp_path: Path) -> None:
         ),
         on_turn_failure_for_spec=coordinator.handle_turn_failure,
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery("delivery-1", "do the work"))
         wait_until(lambda: len(runner.calls) == 1, what="one helper round")
@@ -168,7 +169,7 @@ def test_claude_is_error_triggers_observer(tmp_path: Path) -> None:
         on_turn_failure=adapt,
         reconnect_delay_seconds=0.01,
         reconnect_delay_max_seconds=0.05,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery("delivery-claude", "busy work"))
         wait_until(lambda: len(notifier.texts()) == 1, what="one claude alert")
@@ -215,7 +216,7 @@ def test_managed_codex_failed_result_preserves_spec_and_runtime_context(
         ),
         on_turn_failure_for_spec=observer,
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery("codex-auth", "synthetic"))
         assert _drain_until(process)
@@ -275,7 +276,7 @@ def test_managed_claude_contexts_stay_route_scoped_without_global_marks(
             ),
             on_turn_failure_for_spec=coordinator.handle_turn_failure,
             reconnect_delay_seconds=0.01,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         for index in (1, 2)
     ]
     try:
@@ -340,7 +341,7 @@ def test_model_output_does_not_trigger_observer(tmp_path: Path) -> None:
         on_turn_failure=adapt,
         reconnect_delay_seconds=0.01,
         reconnect_delay_max_seconds=0.05,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery("delivery-echo", "echo the phrase"))
         _drain_until(process)  # the COMPLETED result arrived
@@ -375,7 +376,7 @@ def test_blocked_observer_does_not_stall_turn_completion() -> None:
         on_turn_failure=blocking_observer,
         reconnect_delay_seconds=0.01,
         reconnect_delay_max_seconds=0.05,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery("delivery-blocked", "busy work"))
         results = _drain_until(process)  # completes while the observer blocks
@@ -407,7 +408,7 @@ def test_auth_overload_retains_observation_without_blocking_turn_result():
         thread_name="test-auth-admission-retry",
         on_turn_failure=observer,
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery("retry-observation", "synthetic"))
         assert overloaded.wait(1)
@@ -485,7 +486,7 @@ def test_production_auth_overload_settles_before_shutdown_closes_owner(
         thread_name="test-production-auth-shutdown",
         on_turn_failure=observe,
         stop_timeout_seconds=1.0,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     process._dispatch_turn_failure(second_failure)
     wait_until(
         lambda: AdmissionResult.OVERLOADED in admissions,
@@ -559,7 +560,7 @@ def test_full_observer_queue_drains_and_exits_after_process_stop(monkeypatch):
         client_factory=_ClaudeAuthErrorClient,
         thread_name="test-observer-shutdown",
         on_turn_failure=observer,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         process._dispatch_turn_failure("first")
         assert entered.wait(1)

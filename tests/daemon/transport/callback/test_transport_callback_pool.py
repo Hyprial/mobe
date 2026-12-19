@@ -1,5 +1,7 @@
 """Production-shaped route callback admission and bounded worker custody."""
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
 
 from types import SimpleNamespace
 import threading
@@ -60,7 +62,7 @@ def test_320_production_route_pairs_fit_fixed_callback_workers(monkeypatch) -> N
 
     monkeypatch.setattr(ActorHost, "spawn", counting_spawn)
     native = _Native()
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     startup = []
     routes: list[tuple[_Registration | object, ZenohInboxEndpoint]] = []
     try:
@@ -111,7 +113,7 @@ def test_supported_route_history_fits_one_callback_registration() -> None:
             return registration
 
     native = HistoryNative()
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     entered, release = threading.Event(), threading.Event()
     seen = []
     registration = None
@@ -150,7 +152,7 @@ def test_supported_route_history_fits_one_callback_registration() -> None:
 def test_history_above_default_share_is_explicitly_incomplete(monkeypatch) -> None:
     native = _Native()
     native.observe_liveliness = lambda key, callback, **_kw: native.subscribe(key, callback)
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     entered, release = threading.Event(), threading.Event()
     recovery_requested = []
     # Hold recovery scheduling so the rejection projection can be inspected
@@ -191,8 +193,8 @@ def _wait_for(predicate, timeout: float = 2.0) -> None:
 def test_held_callback_retains_native_session_and_registration_credit() -> None:
     native = _Native()
     owner = TransportSessionAuthority(
-        native, callback_registration_capacity=1, callback_outstanding_capacity=2
-    )
+        native, callback_registration_capacity=1, callback_outstanding_capacity=2, 
+    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     entered = threading.Event()
     release = threading.Event()
     calls: list[str] = []
@@ -226,7 +228,7 @@ def test_held_callback_retains_native_session_and_registration_credit() -> None:
 
 def test_same_token_fifo_allows_other_token_progress() -> None:
     native = _Native()
-    owner = TransportSessionAuthority(native, callback_registration_capacity=2)
+    owner = TransportSessionAuthority(native, callback_registration_capacity=2, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     entered = threading.Event()
     release = threading.Event()
     other_done = threading.Event()
@@ -262,7 +264,7 @@ def test_per_token_and_global_admission_credit_is_exact() -> None:
     owner = TransportSessionAuthority(
         native, callback_registration_capacity=2,
         callback_capacity=2, callback_outstanding_capacity=3,
-    )
+    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     entered = threading.Event()
     release = threading.Event()
 
@@ -298,7 +300,7 @@ def test_per_token_and_global_admission_credit_is_exact() -> None:
 
 def test_callback_registration_capacity_releases_only_after_retirement() -> None:
     native = _Native()
-    owner = TransportSessionAuthority(native, callback_registration_capacity=2)
+    owner = TransportSessionAuthority(native, callback_registration_capacity=2, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     one = owner.subscribe("sample/one", lambda _sample: None)
     two = owner.subscribe("sample/two", lambda _sample: None)
     try:
@@ -317,8 +319,8 @@ def test_callback_registration_capacity_releases_only_after_retirement() -> None
 def test_native_callback_overflow_invalidates_history_projection() -> None:
     native = _Native()
     owner = TransportSessionAuthority(
-        native, callback_capacity=1, callback_outstanding_capacity=2
-    )
+        native, callback_capacity=1, callback_outstanding_capacity=2, 
+    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     entered = threading.Event()
     release = threading.Event()
 
@@ -343,7 +345,7 @@ def test_native_callback_overflow_invalidates_history_projection() -> None:
 
 def test_rebuild_fences_old_generation_callbacks_without_losing_new_history() -> None:
     native = _Native()
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     seen: list[bytes] = []
     registration = owner.subscribe("sample/rebuild", lambda sample: seen.append(sample.payload))
     try:
@@ -370,7 +372,7 @@ def test_close_waits_for_callback_already_inside_native_io() -> None:
         assert release.wait(5)
 
     native.put = held_put  # type: ignore[attr-defined]
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
 
     def callback(_sample: TransportSample) -> None:
         owner.put("sample/out", b"x")
@@ -396,7 +398,7 @@ def test_late_callback_pool_admission_after_terminal_fence_is_not_overflow(
     monkeypatch: pytest.MonkeyPatch, terminal: str,
 ) -> None:
     native = _Native()
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     registration = owner.subscribe("sample/race", lambda _sample: None)
     entered = threading.Event()
     release = threading.Event()

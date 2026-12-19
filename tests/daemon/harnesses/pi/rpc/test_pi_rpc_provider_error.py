@@ -17,6 +17,7 @@ that fields riding on that message were never read.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import sys
@@ -85,7 +86,7 @@ def _provider_error_process(mode: str, state_dir: Path | None = None) -> PiRpcPr
         ),
         worker_channel=channel,
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
 
 def _single_result(process: PiRpcProcess) -> Any:
@@ -300,7 +301,7 @@ def _runtime_with_recorder(
                 decisions.append((retry, attempt))
             )
         ),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     return runtime, decisions, started
 
 
@@ -494,7 +495,7 @@ def _streaming_process(client_factory: Any, recorder: _Recorder) -> StreamingTur
         reconnect_delay_seconds=0.01,
         reconnect_delay_max_seconds=0.05,
         max_delivery_attempts=3,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
 
 def test_result_failure_without_provider_error_omits_the_fields() -> None:

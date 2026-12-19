@@ -99,6 +99,7 @@ class SequentialTurnProcess(
             on_turn_failure: Callable[[str], AdmissionResult | None] | None = None,
             on_turn_completed: TurnCompletedObserver | None = None,
             actor_host: ActorHost | None = None,
+            actor_host_fallback: Callable[[], object] | None = None,
         ) -> None:
             if reconnect_delay_seconds < 0:
                 raise ValueError("reconnect delay must not be negative")
@@ -217,6 +218,7 @@ class SequentialTurnProcess(
                 capacity=_TURN_DELIVERY_MAX,
                 # P7: the daemon's one host; standalone callers keep the fallback.
                 actor_host=actor_host,
+                actor_host_fallback=actor_host_fallback,
             )
             self._turn_runtime_drained = threading.Event()
             self._thread = threading.Thread(

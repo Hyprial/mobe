@@ -36,7 +36,7 @@ if TYPE_CHECKING:
         leave_interpreter_after_loop as leave_interpreter_after_loop,
     )
     from mobe.core.app.user_key import UserKey as UserKey
-    from mobe.core.app.actor_custody import ActorHostCustody as ActorHostCustody
+    from mobe.core.runtime.ports.interface import ActorHostCustody as ActorHostCustody
     from mobe.core.domain.cells.kinds.org.membership.owner_store import (
         OWNER_SCOPE_LOCAL as OWNER_SCOPE_LOCAL,
         LocalOwnerStore as LocalOwnerStore,

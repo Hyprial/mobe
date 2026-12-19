@@ -1,4 +1,5 @@
 """Planner completion binds one immutable child through the production writer."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import time
@@ -30,7 +31,7 @@ def test_workflow_start_persists_daemon_injected_policy_snapshot(tmp_path):
     home, _work_root = policy_home(tmp_path, repo)
     state = tmp_path / "state"
     database = state / "pac-graph.sqlite3"
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     service = GraphWorkflowService(
         state_dir=state,
         owner="test",
@@ -103,7 +104,7 @@ def test_preflight_and_writer_publish_one_child_with_two_distinct_worktrees(tmp_
     assert len({plan["path"] for plan in context.worktrees}) == 2
     assert all(str(work_root) in plan["path"] for plan in context.worktrees)
 
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         result = authority.set_flag(
             graph_id,
@@ -330,7 +331,7 @@ def test_local_expansion_rejects_incompatible_selection(
     database = store.path
     store.close()
     app = _PreviewApplication(database, home, None)
-    authority = PacGraphAuthority(database, NullSender()) if use_authority else None
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry) if use_authority else None
     app._pac_graph_authority = authority
     app._workflow_service = SimpleNamespace(submit_timer=lambda _at: None)
     app._transport = None

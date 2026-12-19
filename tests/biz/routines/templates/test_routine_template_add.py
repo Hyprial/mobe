@@ -3,6 +3,7 @@
 Only the CLI IPC transport is replaced. Responses come from the production
 facade, not invented response dictionaries; no source or PAC graphs here.
 """
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -27,7 +28,7 @@ OWNER = "agent:test:isolated:coordinator"
 @pytest.fixture
 def registration(monkeypatch, tmp_path):
     # No cadence is submitted. Any accidental PAC/alarm IO fails loudly.
-    service = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine)
+    service = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine, actor_host_fallback=standalone_actor_host_registry)
     calls = []
 
     def request(method, params, **_kwargs):
@@ -155,14 +156,14 @@ def test_concurrent_same_name_admission_has_one_winner(registration):
 
 def test_same_name_refused_after_registry_restart(tmp_path):
     text = render_template("selfdrive", owner=OWNER, escalate_to="user:test", tier_launches=TIER_LAUNCHES)
-    first = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine)
+    first = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine, actor_host_fallback=standalone_actor_host_registry)
     try:
         first.add(yaml_text=text, owner=OWNER)
         first.pause(name="selfdrive")
         before = first.status(name="selfdrive")
     finally:
         first.close()
-    second = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine)
+    second = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine, actor_host_fallback=standalone_actor_host_registry)
     try:
         with pytest.raises(RoutineServiceError) as raised:
             second.add(yaml_text=text, owner="agent:test:isolated:other")

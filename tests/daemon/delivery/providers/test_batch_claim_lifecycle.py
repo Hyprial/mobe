@@ -1,4 +1,5 @@
 """Batch claims must not outlive delivery ownership or connector generations."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from dataclasses import replace
 import time
@@ -104,7 +105,7 @@ def test_running_turn_queued_batch_steer_then_successor(
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda *args: None,
         event_sink=events.append,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     original_dispatch = harnesses.dispatch
     steered: list[object] = []
 

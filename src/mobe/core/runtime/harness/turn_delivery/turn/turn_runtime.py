@@ -38,8 +38,7 @@ from mobe.kernel import (
     ExpectedActorError,
 )
 from mobe.kernel import PortAdmission, PortCommandRejected
-from mobe.core.app.actor_custody import ActorHostCustody
-from mobe.core.runtime.ports import classify_harness_failure
+from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort, classify_harness_failure
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost
@@ -744,6 +743,7 @@ class TurnRuntime:
         event_sink: TurnEventSink | None = None,
         capacity: int = 128,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
     ) -> None:
         if capacity < 1:
             raise ValueError("turn runtime capacity must be at least 1")
@@ -756,7 +756,7 @@ class TurnRuntime:
         self._generation = 0
         self._recovery_lock = threading.RLock()
         self._recovery_ready: tuple[int, str | None] | None = None
-        self._hosts = ActorHostCustody(actor_host, owner="turn-runtime")
+        self._hosts = ActorHostCustody(actor_host, owner="turn-runtime", fallback=actor_host_fallback)
 
         def factory() -> _TurnShard:
             self._generation += 1

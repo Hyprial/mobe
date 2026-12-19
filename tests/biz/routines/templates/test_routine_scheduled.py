@@ -1,3 +1,4 @@
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 import time
 
 import pytest
@@ -75,7 +76,7 @@ def service(state, clock, plane):
         clock_ms=clock,
         source_query=forbidden_query,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
 
 def graphs(state):
@@ -234,7 +235,7 @@ def test_production_routine_bridge_uses_fenced_workflow_requests(tmp_path):
         state_dir=tmp_path,
         clock_ms=clock,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         routine.add(yaml_text=definition(), owner=OWNER)
         clock.now = 61000

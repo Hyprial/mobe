@@ -1,6 +1,7 @@
 "U3 acceptance: a routine task IS a PAC graph -- against real PAC.\n\n``tests/biz/routines/contracts/test_routine.py`` drives the registry through a fake dispatch seam,\nwhich proves the routine's duty cycle and nothing about PAC.  The mapping\nnote (``docs/notes/pac/u3-routine-to-pac-mapping-2026-09-17.md`` §4) requires the\nopposite: ⛔ no mocked PAC.  So every test here opens a real\n``PacGraphStore``, builds real nodes through the real write boundary, and\ncompletes a task through the real ``PacReactor``.  The only fake is the\nmessage plane (``Plane``), which is not PAC: it is the daemon's inbox, and\nwhat it must reproduce is that inbox's idempotency, not its transport.\n\nWhat each test pins, and what deleting the guarantee breaks:\n\n* the structure -- one graph per durable key, ``work`` owned by the target,\n  ``deadline`` a clock guarded by ``work`` (drop ``operation_key`` ⇒ the\n  replay test mints a second graph; drop ``guarded_by_node_id`` ⇒ the\n  flagged task still reports overdue);\n* completion is the OWNER FLAGGING the node (ruling 1 of 2026-09-13) -- no\n  text matcher exists to fool, and a non-owner cannot complete it;\n* the deadline is FIXED (ruling D): a replay never moves it, and a task\n  past it reports ``escalated`` exactly once;\n* a settled task is reported, never re-dispatched and never re-counted\n  (Allen, 2026-09-17: 「超时上报后，这个任务直接标记为失败，由被上报的\n  人/agent决定是否重排」);\n* the half-built graph a crash leaves behind converges instead of wedging.\n"
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import ast
 import inspect
@@ -570,7 +571,7 @@ def make_service(tmp_path: Path, tasks: list[SourceTask]):
         clock_ms=clock,
         source_query=lambda _filter: tasks,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     service.add(yaml_text=ROUTINE_YAML, owner=OWNER)
     # ``add`` sets next_due one interval out, so a tick at the same instant
     # is correctly a no-op; every test here wants the FIRST cycle to run.
@@ -766,7 +767,7 @@ def test_what_the_migration_dropped_reaches_a_log_line(tmp_path: Path) -> None:
     finally:
         db.close()
 
-    service = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine)
+    service = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine, actor_host_fallback=standalone_actor_host_registry)
     try:
         assert service.migrated_u3["inFlight"] == ("hq-selfdrive:legacy:run-abc123",)
     finally:

@@ -31,6 +31,7 @@ Decisions:
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import os
@@ -91,7 +92,7 @@ def interactive_address(harness, launcher, monkeypatch, tmp_path) -> str:
     runtime = HarnessRuntimeActor(
         launcher, event_sink=events, desired_state=app.desired_state,
         agent_identity=AgentIdentityProjectionView(app._agent_session_domains),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     (tmp_path / "workspace").mkdir()
     app._harnesses = HarnessPortClient(runtime, events)
     app._start_lifecycle_manager(

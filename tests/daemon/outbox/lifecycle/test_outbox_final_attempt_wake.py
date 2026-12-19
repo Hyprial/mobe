@@ -1,6 +1,7 @@
 """Final outbox attempt and recipient-online wake regressions."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 import time
@@ -245,7 +246,7 @@ def test_online_callback_does_not_wait_on_inbox_authority_and_close_completes(
     facade = DeliveryCustodyFacade(coordinator, database)
     application = _wake_application(facade)
     presence = _PresenceSession()
-    directory = LivelinessDirectory(presence)  # type: ignore[arg-type]
+    directory = LivelinessDirectory(presence, actor_host_fallback=standalone_actor_host_registry)  # type: ignore[arg-type]
     application._bind_outbox_recipient_wake(directory, facade)
 
     def announce_online() -> None:
@@ -298,7 +299,7 @@ def test_online_callback_wake_is_applied_and_delivered_by_next_pump(
     facade = DeliveryCustodyFacade(coordinator, database)
     application = _wake_application(facade)
     presence = _PresenceSession()
-    directory = LivelinessDirectory(presence)  # type: ignore[arg-type]
+    directory = LivelinessDirectory(presence, actor_host_fallback=standalone_actor_host_registry)  # type: ignore[arg-type]
     try:
         application._bind_outbox_recipient_wake(directory, facade)
         facade.submit(_message("deferred-wake"), now_ms=0, defer_direct=True)
@@ -343,7 +344,7 @@ def test_online_transition_wakes_only_that_recipients_unexpired_rows(
         directory = LivelinessDirectory(  # type: ignore[arg-type,call-arg]
             presence,
             on_actor_online=wake,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         facade.submit(_message("target"), now_ms=0, defer_direct=True)
         facade.submit(
             _message("target-expired", expires_at_ms=200),
@@ -394,7 +395,7 @@ def test_online_transition_wakes_only_that_recipients_unexpired_rows(
 
 def test_late_callback_binding_replays_online_actor_once() -> None:
     presence = _PresenceSession()
-    directory = LivelinessDirectory(presence)  # type: ignore[arg-type]
+    directory = LivelinessDirectory(presence, actor_host_fallback=standalone_actor_host_registry)  # type: ignore[arg-type]
     wakes: list[str] = []
     try:
         presence.actor_event(RECIPIENT)

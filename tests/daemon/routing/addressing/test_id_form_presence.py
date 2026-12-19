@@ -14,6 +14,7 @@ method; no request mints an agent from an interactive registration any more.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from dataclasses import replace
 from pathlib import Path
@@ -112,7 +113,7 @@ def started(tmp_path: Path, request, id_form):
         event_sink=events,
         desired_state=app.desired_state,
         agent_identity=AgentIdentityProjectionView(app._agent_session_domains),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(harness_actor, events)
     app._harnesses = harnesses
     app._inbox = _Inbox()  # type: ignore[assignment]

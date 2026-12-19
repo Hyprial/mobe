@@ -34,6 +34,8 @@ from mobe.core.edge.adapters.transport.transport import (
     ZenohTransport,
     zenoh_environment_flag,
 )
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.kernel import HarnessLaunchSpec
 from mobe.kernel import (
@@ -299,7 +301,14 @@ def _open_transport(
         # Actor construction is a separate acquisition and keeps its error.
         try:
             return (
-                TransportSessionAuthority(native, actor_host=actor_host),
+                TransportSessionAuthority(
+                    native,
+                    actor_host=actor_host,
+                    actor_host_fallback=(
+                        standalone_actor_host_registry if actor_host is None else None
+                    ),
+                    scheduler_factory=create_generation_scheduler,
+                ),
                 forwarding_listen,
                 derived_error,
             )

@@ -1,6 +1,7 @@
 """Real upper composition and precise business-to-daemon error translations."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import ast
 import json
@@ -261,7 +262,7 @@ def test_real_coordinator_uses_underlying_service_with_real_pac_authority(tmp_pa
     from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
     from mobe.core.app.daemon_wiring.routines import routine_runtime_factory
 
-    authority = PacGraphAuthority(default_database_path(tmp_path), SimpleNamespace(send=lambda notice: True))
+    authority = PacGraphAuthority(default_database_path(tmp_path), SimpleNamespace(send=lambda notice: True), actor_host_fallback=standalone_actor_host_registry)
     workflow = None
     runtime = None
     try:

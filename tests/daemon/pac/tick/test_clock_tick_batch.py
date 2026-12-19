@@ -20,6 +20,7 @@ second; it does not once the tick is batched. If the handler cannot reach
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from pathlib import Path
 import sqlite3
@@ -57,7 +58,7 @@ def _graphs(tmp_path: Path, count: int) -> tuple[Path, list[str]]:
 
 def test_one_clock_tick_call_covers_every_graph_within_the_budget(tmp_path: Path) -> None:
     database, graph_ids = _graphs(tmp_path, 29)
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     calls: list[object] = []
     real_call = authority._call
 
@@ -94,7 +95,7 @@ def test_a_failing_command_rolls_back_only_itself(tmp_path: Path) -> None:
 
     database, graph_ids = _graphs(tmp_path, 5)
     ordered = [graph_ids[0], graph_ids[1], "wf-does-not-exist", graph_ids[3], graph_ids[4]]
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         result = authority.clock_tick_many(ordered, stop_on_error=True)
     finally:
@@ -119,7 +120,7 @@ def test_the_two_savings_are_independently_attributable(
     """
 
     database, graph_ids = _graphs(tmp_path, 5)
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     opens: list[str] = []
     real_init = PacGraphStore.__init__
 
@@ -161,7 +162,7 @@ def test_the_production_default_isolates_a_bad_graph_and_continues(tmp_path: Pat
 
     database, graph_ids = _graphs(tmp_path, 4)
     ordered = [graph_ids[0], "wf-does-not-exist", graph_ids[2], graph_ids[3]]
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         result = authority.clock_tick_many(ordered)
     finally:
@@ -202,7 +203,7 @@ def test_any_failure_is_isolated_to_its_own_graph(
         return real_tick(self, graph_id)
 
     monkeypatch.setattr(PacReactor, "tick_clocks", flaky_tick)
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         result = authority.clock_tick_many(graph_ids)
     finally:
@@ -257,7 +258,7 @@ def test_committed_work_survives_a_later_graph_failing(
         return rows
 
     monkeypatch.setattr(PacReactor, "_insert_notifications", insert_then_fail)
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         result = authority.clock_tick_many([*healthy, broken])
     finally:
@@ -343,7 +344,7 @@ def test_repeated_per_graph_failures_do_not_abort_the_batch(
 
     monkeypatch.setattr(PacReactor, "tick_clocks", failing_tick)
     ordered = [healthy_first, *broken, healthy_last]
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         result = authority.clock_tick_many(ordered)
     finally:
@@ -393,7 +394,7 @@ def test_constraint_failures_are_per_graph_not_systemic(
 
     monkeypatch.setattr(PacReactor, "tick_clocks", failing_tick)
     ordered = [healthy_first, *rejected, healthy_last]
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         result = authority.clock_tick_many(ordered)
     finally:
@@ -433,7 +434,7 @@ def test_a_systemic_failure_stops_the_batch_and_reports_the_remainder(
         return real_tick(self, graph_id)  # pragma: no cover - unreachable
 
     monkeypatch.setattr(PacReactor, "tick_clocks", failing_tick)
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         result = authority.clock_tick_many(graph_ids)
     finally:

@@ -1,4 +1,5 @@
 """An unordered DELETE is checked against current tokens, not guessed old/new."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import queue
 import socket
@@ -85,7 +86,7 @@ def drain(directory):
 @pytest.mark.parametrize("identity", [HOST, DRIVER])
 def test_stale_delete_preserves_current_live_token(identity):
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, identity)
         drain(directory)
@@ -105,7 +106,7 @@ def test_stale_delete_preserves_current_live_token(identity):
 
 def test_real_delete_accepts_offline_and_new_put_recovers():
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, DRIVER)
         drain(directory)
@@ -123,7 +124,7 @@ def test_real_delete_accepts_offline_and_new_put_recovers():
 @pytest.mark.parametrize("failure", [TimeoutError("query deadline"), OSError("query failed")])
 def test_query_failure_accepts_offline(failure):
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, DRIVER)
         drain(directory)
@@ -137,7 +138,7 @@ def test_query_failure_accepts_offline(failure):
 
 def test_query_overload_accepts_offline(monkeypatch):
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, DRIVER)
         drain(directory)
@@ -153,7 +154,7 @@ def test_query_overload_accepts_offline(monkeypatch):
 @pytest.mark.parametrize("old_result", ["empty", "timeout"])
 def test_new_put_fences_inflight_negative_query_and_mailbox_keeps_progressing(old_result):
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     transitions = []
     stop = directory.bind_actor_online(transitions.append)
     try:
@@ -180,7 +181,7 @@ def test_new_put_fences_inflight_negative_query_and_mailbox_keeps_progressing(ol
 
 def test_mailbox_delete_uses_the_mailbox_key_and_accepts_real_departure():
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     key = KeySpace().mailbox_liveliness(HOST)
     try:
         session.live.add(key)
@@ -200,7 +201,7 @@ def test_mailbox_delete_uses_the_mailbox_key_and_accepts_real_departure():
 
 def test_rebuild_fences_inflight_positive_query():
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, DRIVER)
         drain(directory)
@@ -221,7 +222,7 @@ def test_rebuild_fences_inflight_positive_query():
 
 def test_cross_generation_old_delete_is_ignored_without_query():
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, DRIVER)
         drain(directory)
@@ -239,7 +240,7 @@ def test_cross_generation_old_delete_is_ignored_without_query():
 
 def test_close_keeps_accepted_query_owned_until_settled():
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, DRIVER)
         drain(directory)
@@ -258,7 +259,7 @@ def test_close_keeps_accepted_query_owned_until_settled():
 
 def test_directory_close_retry_does_not_unregister_successful_cleanup_twice(monkeypatch):
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     original = directory._authority.close
     attempts = []
 
@@ -295,7 +296,7 @@ def test_query_custody_uses_the_existing_mailbox_plus_handler_bound(monkeypatch)
         return False
 
     monkeypatch.setattr(PresenceAuthority, "_receive", held_receive)
-    owner = PresenceAuthority(capacity=1, confirm_present=blocked_query)
+    owner = PresenceAuthority(capacity=1, confirm_present=blocked_query, actor_host_fallback=standalone_actor_host_registry)
     try:
         assert owner.change("actor", DRIVER, False) is AdmissionResult.ACCEPTED
         assert entered.wait(1)
@@ -317,7 +318,7 @@ def test_late_positive_and_expired_queued_query_both_accept_offline(monkeypatch)
     clock = [0.0]
     monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, HOST)
         session.put(directory, DRIVER)
@@ -347,7 +348,7 @@ def test_confirmed_live_token_wakes_durable_outbox_without_another_put(tmp_path)
     from tests.integration.actor_preservation.delivery.test_actor_preserved_outbox_final_attempt_wake import _message
 
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
 
     class Delivery(MemoryDeliveryTransport):
         offline = False
@@ -422,7 +423,7 @@ def test_directory_constructor_failure_retires_query_worker(monkeypatch):
 
     monkeypatch.setattr(module, "PresenceAuthority", track)
     with pytest.raises(OSError, match="injected declaration"):
-        LivelinessDirectory(BrokenSession())
+        LivelinessDirectory(BrokenSession(), actor_host_fallback=standalone_actor_host_registry)
     assert cleanup == ["hook", "registration"]
     assert len(owners) == 1
     assert owners[0]._delete_effects.close(0)
@@ -471,7 +472,7 @@ def test_failed_constructor_stops_owner_after_accepted_query_settles(monkeypatch
     monkeypatch.setattr(module, "PresenceAuthority", track)
     try:
         with pytest.raises(OSError, match="second declaration"):
-            LivelinessDirectory(session)
+            LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
         assert len(owners) == 1
         cell = owners[0]._cell
         assert cell.snapshot().state is not ActorState.STOPPED
@@ -509,7 +510,7 @@ def test_native_live_query_reconciles_reordered_delete_and_real_departure(identi
         def get_liveliness(self, key, *, timeout=1.0):
             return observer.get_liveliness(key, timeout=timeout)
 
-    directory = LivelinessDirectory(CaptureSession())
+    directory = LivelinessDirectory(CaptureSession(), actor_host_fallback=standalone_actor_host_registry)
     old = new = None
     try:
         key = KeySpace().actor_liveliness(identity)
@@ -550,7 +551,7 @@ def test_native_live_query_reconciles_reordered_delete_and_real_departure(identi
 
 def test_non_draining_close_stops_owner_after_late_query_without_retry():
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     cell = directory._authority._cell
     try:
         assert cell.snapshot().state is not ActorState.STOPPED
@@ -576,7 +577,7 @@ def test_directory_native_undeclare_precedes_separate_owner_drain_budget(monkeyp
 
     entered, release, completed = threading.Event(), threading.Event(), threading.Event()
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     drain_budgets = []
     errors = []
     real_close = directory._authority.close

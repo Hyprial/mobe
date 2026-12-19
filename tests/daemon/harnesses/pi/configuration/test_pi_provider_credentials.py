@@ -15,6 +15,7 @@ Every credential is a fixed test sentinel; no real key is read or written.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import os
@@ -296,7 +297,7 @@ def test_pi_rpc_process_refuses_a_config_default_launch_without_a_credential(
                 replace(_deepseek_spec(cwd), model_provider=None, model=None),
                 worker_channel=channel,
                 complete_launch=complete,
-            )
+            actor_host_fallback=standalone_actor_host_registry)
     finally:
         registry.close()
 
@@ -336,7 +337,7 @@ def test_pi_rpc_process_carries_the_local_provider_endpoint_into_p2_loader(
             _deepseek_spec(cwd),
             worker_channel=channel,
             complete_launch=complete,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
 
         assert process._provider_environment["MOBE_OPENAI_BASE_URL"] == (
             "http://127.0.0.1:54321/v1"

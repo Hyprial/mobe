@@ -1,3 +1,5 @@
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
 import threading
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -63,7 +65,7 @@ def test_liveliness_query_uses_the_data_lane_and_keeps_late_custody():
         return [TransportSample(key, b"")]
 
     native.get_liveliness = blocked
-    owner = TransportSessionAuthority(native, timeout=0.03)
+    owner = TransportSessionAuthority(native, timeout=0.03, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     try:
         with pytest.raises(TimeoutError):
             owner.get_liveliness("peer", timeout=1.0)
@@ -82,7 +84,7 @@ def test_liveliness_query_uses_the_data_lane_and_keeps_late_custody():
 
 def test_rebuild_fences_callbacks_already_queued_in_native_adapter():
     native = Native()
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     received = []
     ready = threading.Event()
 
@@ -108,7 +110,7 @@ def test_rebuild_fences_callbacks_already_queued_in_native_adapter():
 
 def test_rebuild_completion_hook_observes_callbacks_complete_once():
     native = Native()
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     observed = []
     stop = owner.on_rebuild_complete(
         lambda: observed.append(owner.projection().callbacks_complete)
@@ -134,7 +136,7 @@ def test_put_timeout_retains_custody_and_rebuild_waits_for_it():
         native.events.append(key)
 
     native.put = blocked
-    owner = TransportSessionAuthority(native, timeout=0.03)
+    owner = TransportSessionAuthority(native, timeout=0.03, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     try:
         with pytest.raises(TimeoutError, match="remains accepted"):
             owner.put("blocked", b"payload")
@@ -163,7 +165,7 @@ def test_rebuild_failure_rolls_forward_callback_generation():
         raise OSError("native rolled back")
 
     native.reconfigure_connect = fail
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     event = threading.Event()
     completed = []
     try:
@@ -185,7 +187,7 @@ def test_callback_exception_invalidates_history_without_losing_next_sample():
     import time
 
     native = Native()
-    owner = TransportSessionAuthority(native, callback_capacity=2)
+    owner = TransportSessionAuthority(native, callback_capacity=2, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     received = []
     settled = threading.Event()
 
@@ -226,7 +228,7 @@ def test_query_preserves_all_replies_and_errors():
         return [TransportSample(key, b"one"), TransportSample(key, b"two")]
 
     native.query = query
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     try:
         errors = []
         replies = owner.query("key", b"question", errors=errors, all_replies=True)
@@ -244,9 +246,9 @@ def test_real_loopback_query_and_liveliness_survive_rebuild():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         endpoint = f"tcp/127.0.0.1:{sock.getsockname()[1]}"
-    first = TransportSessionAuthority(ZenohTransport(ZenohConfig(listen=(endpoint,))))
-    second = TransportSessionAuthority(ZenohTransport(ZenohConfig(connect=(endpoint,))))
-    directory = LivelinessDirectory(second)
+    first = TransportSessionAuthority(ZenohTransport(ZenohConfig(listen=(endpoint,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    second = TransportSessionAuthority(ZenohTransport(ZenohConfig(connect=(endpoint,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    directory = LivelinessDirectory(second, actor_host_fallback=standalone_actor_host_registry)
     registration = first.declare_query_handler(
         "actor-test/query", lambda selector, payload: [(selector, payload or b"empty")]
     )
@@ -285,11 +287,11 @@ def test_orgfs_query_handler_survives_responder_authority_rebuild():
         sock.bind(("127.0.0.1", 0))
         endpoint = f"tcp/127.0.0.1:{sock.getsockname()[1]}"
     responder = TransportSessionAuthority(
-        ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    )
+        ZenohTransport(ZenohConfig(listen=(endpoint,))), 
+    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     requester = TransportSessionAuthority(
-        ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    )
+        ZenohTransport(ZenohConfig(connect=(endpoint,))), 
+    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     key = KeySpace().orgfs3_sync("space-large", "node-responder")
     registration = responder.declare_query_handler(
         key, lambda selector, _payload: [(selector, b"sync-page")]
@@ -320,7 +322,7 @@ def test_failed_native_close_can_retry_without_reopening_admission():
             raise OSError("transient close error")
 
     native.close = close
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     try:
         with pytest.raises(OSError, match="transient"):
             owner.close()
@@ -342,8 +344,8 @@ def test_callback_overflow_invalidates_presence_until_history_rebuild(automatic)
     native.observe_liveliness = lambda key, callback, **kw: native.subscribe(
         key, callback
     )
-    owner = TransportSessionAuthority(native, callback_capacity=1)
-    directory = LivelinessDirectory(owner)
+    owner = TransportSessionAuthority(native, callback_capacity=1, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    directory = LivelinessDirectory(owner, actor_host_fallback=standalone_actor_host_registry)
     entered, release = threading.Event(), threading.Event()
     original = directory._update
 
@@ -410,8 +412,8 @@ def test_presence_admission_loss_recovers_through_transport_history(monkeypatch)
         return registration
 
     native.observe_liveliness = observe
-    owner = TransportSessionAuthority(native)
-    directory = LivelinessDirectory(owner)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    directory = LivelinessDirectory(owner, actor_host_fallback=standalone_actor_host_registry)
     old_generation = owner.projection().generation
     # ``ActorCell`` is slotted, so the rejection is installed on its class.
     cell_type = type(directory._authority._cell)
@@ -457,8 +459,8 @@ def test_native_handoff_drop_invalidates_cached_presence_and_recovers():
     native.observe_liveliness = lambda key, callback, **kw: native.subscribe(
         key, callback
     )
-    owner = TransportSessionAuthority(native)
-    directory = LivelinessDirectory(owner)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    directory = LivelinessDirectory(owner, actor_host_fallback=standalone_actor_host_registry)
     try:
         native.callbacks[1](TransportSample("mobe/v1/liveliness/mailbox/old", b""))
         deadline = time.monotonic() + 1
@@ -483,7 +485,7 @@ def test_a_failed_reconfigure_reports_the_native_cause():
     """The actor is a courier for the native error: ``redial_failed`` logs it."""
 
     native = Native()
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     cause = RuntimeError(
         "session rebuild failed (requested open: TimeoutError: dial timed out)"
     )
@@ -509,7 +511,7 @@ def test_callback_recovery_does_not_spin_while_the_session_is_closed(monkeypatch
     """
 
     native = Native()
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     scheduled = []
     monkeypatch.setattr(
         owner._recovery_scheduler, "schedule", lambda *args: scheduled.append(args)
@@ -539,7 +541,7 @@ def test_query_with_a_longer_timeout_of_its_own_outlives_the_authority_budget():
         return [TransportSample(key, b"late")]
 
     native.query = slow
-    owner = TransportSessionAuthority(native, timeout=0.05)
+    owner = TransportSessionAuthority(native, timeout=0.05, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     try:
         replies = owner.query("key", b"question", timeout=1.0)
         assert [sample.payload for sample in replies] == [b"late"]

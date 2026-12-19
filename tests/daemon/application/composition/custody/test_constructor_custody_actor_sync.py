@@ -129,18 +129,14 @@ def test_transport_authority_constructor_rolls_back_each_allocation_stage(
             return lane(**kwargs)
 
     host = _Host()
-    # Self-built scheduler: the rollback must shut it down.  The factory lives
-    # in the composition root and is imported lazily by the constructor.
-    monkeypatch.setattr(
-        "mobe.core.app.composition.actors.create_generation_scheduler",
-        lambda: scheduler,
-    )
     native = SimpleNamespace(config=object())
 
     with pytest.raises(
         RuntimeError, match=f"injected {failed_lane} allocation failure"
     ):
-        session_actor.TransportSessionAuthority(native, actor_host=host)
+        session_actor.TransportSessionAuthority(
+            native, actor_host=host, scheduler_factory=lambda: scheduler
+        )
 
     assert len(host.cells) == 1
     assert len(host.cells[0].drains) == 1
@@ -186,7 +182,7 @@ def test_wrapper_failure_closes_native_without_derived_fallback() -> None:
         def close(self) -> None:
             self.closed = True
 
-    def fail_owner(_native, *, actor_host=None):  # type: ignore[no-untyped-def]
+    def fail_owner(_native, *, actor_host=None, **_kwargs):  # type: ignore[no-untyped-def]
         raise error
 
     endpoint = "tcp/100.64.20.1:7447"
@@ -198,6 +194,8 @@ def test_wrapper_failure_closes_native_without_derived_fallback() -> None:
         EXTERNAL_IO="external-io",
         replace=replace,
         _reserve_loopback_endpoint=lambda: "tcp/127.0.0.1:9000",
+        standalone_actor_host_registry=lambda: None,
+        create_generation_scheduler=lambda: None,
     )
 
     with pytest.raises(RuntimeError) as caught:
@@ -222,12 +220,14 @@ def test_native_bind_failure_still_drops_only_derived_listener() -> None:
 
     open_transport = _open_transport_from_isolated_source(
         ZenohConfig=_Config,
-        TransportSessionAuthority=lambda native, *, actor_host=None: native,
+        TransportSessionAuthority=lambda native, *, actor_host=None, **_kwargs: native,
         ZenohTransport=Native,
         DEFAULT_POLICIES={"external-io": SimpleNamespace(max_restarts=2)},
         EXTERNAL_IO="external-io",
         replace=replace,
         _reserve_loopback_endpoint=lambda: "tcp/127.0.0.1:9000",
+        standalone_actor_host_registry=lambda: None,
+        create_generation_scheduler=lambda: None,
     )
     owner, forwarding, detail = open_transport(
         _Config((endpoint,)), (), derived_listen=endpoint
@@ -327,7 +327,7 @@ def test_session_route_constructor_failure_stops_its_actor() -> None:
     shutdowns: list[float] = []
 
     class _Custody:
-        def __init__(self, _host: object = None, *, owner: str) -> None:
+        def __init__(self, _host: object = None, *, owner: str, fallback: object = None) -> None:
             assert owner == "network"
             self.host = host
 

@@ -16,10 +16,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, get_args
 from mobe.kernel import ActorHandle, ActorSpec, AdmissionResult
 from mobe.kernel import EffectCompleted
-from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.core.runtime.ports import (
+    ActorHostCustody,
     HarnessLauncher,
-    )
+)
 from mobe.kernel  import (
     ManagedHarnessProcess,
 )
@@ -111,6 +111,7 @@ class HarnessRuntimeActor(
         launcher: HarnessLauncher,
         *,
         actor_host=None,
+        actor_host_fallback=None,
         projection: HarnessProjection | None = None,
         clock: Callable[[], float] = time.monotonic,
         restart_backoff_seconds: float = 0.0,
@@ -142,7 +143,7 @@ class HarnessRuntimeActor(
         self._runtime_facts_authority = (
             runtime_facts_authority or RuntimeFactsAuthority()
         )
-        self._host_custody = ActorHostCustody(actor_host, owner="harness-runtime")
+        self._host_custody = ActorHostCustody(actor_host, owner="harness-runtime", fallback=actor_host_fallback)
         self._host = self._host_custody.host
         self._projection = projection or HarnessProjection()
         self._clock = clock

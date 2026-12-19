@@ -25,6 +25,7 @@ reviewer evidence 647c820f76, base #2270 @ 95ed848f0e)
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import ast
 import tempfile
@@ -148,7 +149,7 @@ def app() -> Iterator[DaemonApplication]:
             state_dir=Path(directory) / "routine-state",
             logger=None,
             load_authored=load_authored_routine,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         workflows = GraphWorkflowService(
             state_dir=Path(directory) / "wf-state",
             owner=OWNER,

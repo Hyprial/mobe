@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from typing import TYPE_CHECKING
-from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
 from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import EffectCompleted, EffectRequest
 
@@ -54,6 +54,7 @@ class PresenceAuthority:
         confirm_present: Callable[[str, str, float], bool] | None = None,
         reconcile_timeout: float = 1.0,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
     ):
         if not math.isfinite(reconcile_timeout) or reconcile_timeout <= 0:
             raise ValueError("presence reconcile timeout must be positive")
@@ -79,7 +80,7 @@ class PresenceAuthority:
         self._actors: set[str] = set()
         self._mailboxes: set[str] = set()
         self._projection = PresenceProjection(1)
-        self._hosts = ActorHostCustody(actor_host, owner="transport")
+        self._hosts = ActorHostCustody(actor_host, owner="transport", fallback=actor_host_fallback)
         host = self._hosts.host
         self._cell = host.spawn(
             ActorSpec(

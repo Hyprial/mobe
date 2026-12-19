@@ -9,6 +9,7 @@ failure, never a direct-RPC start.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import shutil
 import sys
@@ -52,7 +53,7 @@ def test_a_command_without_an_adjacent_sdk_fails_the_ready_gate(
             worker_channel=channel,
             complete_launch=complete,
             reconnect_delay_seconds=0.01,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         try:
             assert process.wait_ready(timeout=10.0) is False
             error = process.last_error or ""

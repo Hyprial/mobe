@@ -10,6 +10,7 @@ not throttled.  The sweep runs on the real PacActorService over SQLite.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 from pathlib import Path
@@ -216,7 +217,7 @@ def test_a_persistently_failing_reconcile_backs_off_and_frees_the_cap(
     from tests.daemon.pac.actors.test_pac_worker_reclaim import _Runtime, _wait_for
 
     state = tmp_path / "state"
-    authority = PacGraphAuthority(default_database_path(state), NullSender())
+    authority = PacGraphAuthority(default_database_path(state), NullSender(), actor_host_fallback=standalone_actor_host_registry)
     authority.attach_reconciler(_Runtime(), tmp_path, "epoch")
     service = GraphWorkflowService(
         state_dir=state, owner="test", machine="machine", sender=NullSender(),
@@ -312,7 +313,7 @@ def test_a_reconcile_that_raises_before_any_effect_is_counted(
     from tests.daemon.pac.actors.test_pac_worker_reclaim import _Runtime, _wait_for
 
     state = tmp_path / "state"
-    authority = PacGraphAuthority(default_database_path(state), NullSender())
+    authority = PacGraphAuthority(default_database_path(state), NullSender(), actor_host_fallback=standalone_actor_host_registry)
     authority.attach_reconciler(_Runtime(), tmp_path, "epoch")
     service = GraphWorkflowService(
         state_dir=state, owner="test", machine="machine", sender=NullSender(),
@@ -391,7 +392,7 @@ def test_the_cap_counts_retries_running_inside_the_graph_authority(
 
     state = tmp_path / "state"
     runtime = _BlockingObserve()
-    authority = PacGraphAuthority(default_database_path(state), NullSender())
+    authority = PacGraphAuthority(default_database_path(state), NullSender(), actor_host_fallback=standalone_actor_host_registry)
     service = GraphWorkflowService(
         state_dir=state, owner="test", machine="machine", sender=NullSender(),
         graph_authority=authority, start_thread=True,

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import inspect
@@ -191,7 +192,7 @@ def test_ready_codex_process_publishes_startup_warnings_to_process_owner(actor_h
         spec(), client_factory=lambda: Client(
             spec(), command=(sys.executable, str(FAKE_CODEX)),
         ),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     owner = ProcessOwner(process, actor_host=actor_host)
     try:
         assert owner.wait_ready(timeout=3)
@@ -205,10 +206,10 @@ def test_ready_codex_process_publishes_startup_warnings_to_process_owner(actor_h
 def test_process_requires_a_managed_headless_codex_spec() -> None:
     interactive = HarnessLaunchSpec(harness="codex", name="tui", headless=False)
     with pytest.raises(ValueError, match="managed headless"):
-        CodexAppServerProcess(interactive)
+        CodexAppServerProcess(interactive, actor_host_fallback=standalone_actor_host_registry)
     pi = HarnessLaunchSpec(harness="pi", name="pi", headless=True)
     with pytest.raises(ValueError, match="managed headless"):
-        CodexAppServerProcess(pi)
+        CodexAppServerProcess(pi, actor_host_fallback=standalone_actor_host_registry)
 
 
 def test_register_identity_failure_cleans_group_not_only_leader(
@@ -377,7 +378,7 @@ def test_worker_channel_injects_harness_mcp_server_into_thread_start(
         command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_LOG": str(log_path)},
         worker_channel=channel,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         start = next(
@@ -412,7 +413,7 @@ def test_empty_cwd_thread_start_grants_future_git_without_worker_channel(
         spec(cwd=str(plain)),
         command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_LOG": str(log_path)},
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         start = next(
@@ -488,7 +489,7 @@ def test_thread_start_grants_git_write_under_workspace_write(
         spec(args=("-a", "on-request", "-s", "workspace-write"), cwd=str(repo)),
         command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_LOG": str(log_path)},
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         start = next(
@@ -513,7 +514,7 @@ def test_thread_start_does_not_grant_git_write_under_read_only(
         spec(args=("-a", "on-request", "-s", "read-only"), cwd=str(repo)),
         command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_LOG": str(log_path)},
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         start = next(
@@ -533,7 +534,7 @@ def test_model_argument_is_translated_to_thread_start(tmp_path: Path) -> None:
         launch,
         command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_LOG": str(log_path)},
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         start = next(
@@ -563,7 +564,7 @@ def test_app_server_translates_codex_execution_policy_arguments(
         spec(args=args),
         command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_LOG": str(log_path)},
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         start = next(
@@ -606,7 +607,7 @@ def test_unsupported_server_request_is_answered_logged_and_does_not_stall(
             "FAKE_CODEX_LOG": str(log_path),
         },
         worker_channel=channel,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     item = delivery("delivery-unsupported", "probe")
     now_ms = time.time_ns() // 1_000_000
     inbox = InboxService(
@@ -667,7 +668,7 @@ def test_app_server_rejects_unsupported_or_ambiguous_cli_arguments(
     process = CodexAppServerProcess(
         spec(args=args),
         command=(sys.executable, str(FAKE_CODEX)),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert not process.wait_ready(timeout=0.5)
         assert process.last_error is not None
@@ -690,8 +691,8 @@ def test_default_launcher_gives_headless_codex_an_app_server_process() -> None:
 
     process = FakeAppServerProcess()
     launcher = HarnessLauncher(
-        codex_app_server_factory=lambda launch: launched.append(launch) or process
-    )
+        codex_app_server_factory=lambda launch: launched.append(launch) or process, 
+    actor_host_fallback=standalone_actor_host_registry)
     launch = spec(args=("--model", "gpt-5.6-codex"))
 
     assert is_streaming_spec(launch)
@@ -737,7 +738,7 @@ def test_launcher_fails_loudly_when_app_server_never_becomes_ready() -> None:
     launcher = HarnessLauncher(
         codex_app_server_factory=lambda _launch: process,
         codex_startup_timeout_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
     with pytest.raises(Exception, match="authentication failed"):
         launcher.start(spec())
@@ -782,7 +783,7 @@ def test_codex_client_configuration_error_fails_start_once_and_is_logged(
         thread_name="codex-permanent-start-test",
         logger=logger,  # type: ignore[arg-type]
         reconnect_delay_seconds=0.25,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert not process.wait_ready(timeout=0.5)
         assert attempts == 1
@@ -836,7 +837,7 @@ def test_transient_client_construction_error_is_still_retried(
         client_factory=recovering_factory,
         thread_name="codex-transient-start-test",
         reconnect_delay_seconds=0.25,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=0.5)
         assert attempts == 2

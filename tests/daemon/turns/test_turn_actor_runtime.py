@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import time
@@ -64,7 +65,7 @@ def test_steer_folds_a_queued_delivery_into_the_running_turn() -> None:
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda *args: None,
         event_sink=events.append,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert runtime.submit(_enqueue("one")) is PortAdmission.ACCEPTED
         _wait_until(lambda: started == ["one"])
@@ -126,7 +127,7 @@ def test_advanced_steer_keeps_the_delivery_queued_for_the_next_turn() -> None:
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda *args: None,
         event_sink=events.append,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert runtime.submit(_enqueue("one")) is PortAdmission.ACCEPTED
         _wait_until(lambda: started == ["one"])
@@ -169,7 +170,7 @@ def test_steer_of_the_running_delivery_is_not_a_queued_steer() -> None:
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda *args: None,
         event_sink=events.append,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert runtime.submit(_enqueue("one")) is PortAdmission.ACCEPTED
         assert runtime.submit(
@@ -200,7 +201,7 @@ def test_steer_with_no_delivery_at_all_is_not_in_flight() -> None:
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda *args: None,
         event_sink=events.append,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert runtime.submit(
             SteerTurnCommand("steer-none", "ghost")
@@ -229,7 +230,7 @@ def test_turn_actor_owns_bounded_fifo_and_terminal_projection() -> None:
         io_close=lambda generation, version, correlation: None,
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda generation, version, delivery, retry, attempt, error: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
     assert runtime.submit(_enqueue("one")) is PortAdmission.ACCEPTED
     assert runtime.submit(_enqueue("two")) is PortAdmission.ACCEPTED
@@ -270,7 +271,7 @@ def test_bounded_result_drain_preserves_fifo_and_unclaimed_admission() -> None:
         io_close=lambda *args: None,
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda *args: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert runtime.submit(_enqueue("one")) is PortAdmission.ACCEPTED
         assert runtime.submit(_enqueue("two")) is PortAdmission.ACCEPTED
@@ -308,7 +309,7 @@ def test_completion_relay_retries_backend_overload_without_losing_final() -> Non
         io_close=lambda generation, version, correlation: None,
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda generation, version, delivery, retry, attempt, error: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     runtime.submit(_enqueue("one"))
     _wait_until(lambda: bool(started))
 
@@ -367,7 +368,7 @@ def test_actor_crash_aborts_generation_and_never_restarts_same_turn() -> None:
         io_close=lambda generation, version, correlation: None,
         io_abort=abort,
         io_failure_decision=lambda generation, version, delivery, retry, attempt, error: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     assert runtime.submit(_enqueue("first")) is PortAdmission.ACCEPTED
     assert runtime.submit(_enqueue("second")) is PortAdmission.ACCEPTED
 
@@ -411,7 +412,7 @@ def test_actor_owns_retry_budget_and_terminal_abandonment() -> None:
                 (retry, attempt)
             )
         ),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     runtime.submit(_enqueue("one"))
     _wait_until(lambda: bool(started))
     generation, version = started[0]
@@ -495,7 +496,7 @@ def test_query_hang_abort_has_deadline_and_forces_reconnect() -> None:
         force_stop=force_stop,
         force_stopped=lambda: True,
         force_stop_join_seconds=0.2,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(
             HarnessDelivery("delivery", "conversation", "sender", "recipient", "prompt")
@@ -536,7 +537,7 @@ def test_turn_failure_decision_wait_has_hard_timeout() -> None:
         client_factory=IdleClient,
         thread_name="failure-timeout-test",
         stop_timeout_seconds=0.05,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     original = process._turn_runtime.fail_io
     process._turn_runtime.fail_io = (  # type: ignore[method-assign]
         lambda **kwargs: PortAdmission.ACCEPTED
@@ -581,7 +582,7 @@ def test_new_message_never_steers_a_running_workflow_turn() -> None:
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda *args: None,
         event_sink=events.append,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         first = _enqueue("ordinary")
         first = replace(
@@ -638,7 +639,7 @@ def test_unbound_workflow_prefix_is_not_classified_as_workflow() -> None:
         io_abort=lambda generation, ready: ready(),
         io_failure_decision=lambda *args: None,
         event_sink=lambda _event: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert runtime.submit(_enqueue("workflow-ordinary")) is PortAdmission.ACCEPTED
         assert runtime.submit(_enqueue("two")) is PortAdmission.ACCEPTED

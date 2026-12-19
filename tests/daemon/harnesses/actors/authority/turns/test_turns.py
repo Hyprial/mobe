@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import pytest
 
@@ -87,7 +88,7 @@ def test_restore_owner_rejects_queued_old_entity_after_recreate() -> None:
         launcher,
         agent_identity=identity,
         restart_backoff_seconds=0,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     spec = HarnessLaunchProjection("codex", "worker", True)
     assert actor.submit(EnsureHarnessCommand("start-old", spec)) is PortAdmission.ACCEPTED
     _wait_for(lambda: (row := actor.read_harness("codex:worker")) is not None and row.running)
@@ -365,7 +366,7 @@ def test_a_uri_member_resolves_through_the_agent_identity_projection() -> None:
     identity = _ResolvingIdentity()
     actor = HarnessRuntimeActor(
         launcher, agent_identity=identity, restart_backoff_seconds=0,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     facade = HarnessRuntimeFacade(actor, reply_timeout=5.0)
     try:
         assert actor.submit(
@@ -496,7 +497,7 @@ def test_an_unresolvable_uri_member_is_refused_while_a_bare_name_matches() -> No
     identity = _SelectiveIdentity()
     actor = HarnessRuntimeActor(
         launcher, agent_identity=identity, restart_backoff_seconds=0,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     facade = HarnessRuntimeFacade(actor, reply_timeout=5.0)
     try:
         assert actor.submit(

@@ -1,6 +1,7 @@
 """Harness argument validation is permanent and budget-free."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import pytest
 
@@ -77,7 +78,7 @@ def test_lifecycle_invalid_args_skip_retry_counter(
     actor = HarnessRuntimeActor(
         _Launcher(), desired_state=store, event_sink=events.append,
         failure_budget=3,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     request = LifecycleMutationRequest(
         "invalid-lifecycle",
         "invalid-lifecycle:attempt",

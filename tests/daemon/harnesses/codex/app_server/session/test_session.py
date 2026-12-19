@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import subprocess
@@ -73,7 +74,7 @@ def test_resume_accepts_a_thread_already_loaded_without_a_rollout() -> None:
         spec(session_ref="codex-thread-1"),
         command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_MODE": "loaded-fallback"},
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         assert process.session_ref == "codex-thread-1"
@@ -91,7 +92,7 @@ def test_worker_channel_config_rides_thread_resume_on_reconnect(
         command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_LOG": str(log_path)},
         worker_channel=channel,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         resume = next(
@@ -180,7 +181,7 @@ def test_thread_resume_regrants_git_write_on_reconnect(tmp_path: Path) -> None:
         ),
         command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_LOG": str(log_path)},
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         resume = next(
