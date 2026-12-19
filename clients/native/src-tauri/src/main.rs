@@ -29,8 +29,8 @@
 //! - #1301: the injected script also defines `window.mobeNativeShell` with
 //!   `openAuthorization(url)`, the shared GUI's native authorization opener.
 //!   Requests use the refused `mobe-shell.invalid` navigation channel
-//!   (`launcher/src/origin.rs`); an authorization target is checked against
-//!   `hyprial.ai` and the home's `profile.json` issuer, opened with
+//!   (`launcher/src/origin.rs`); an authorization target must be `https`
+//!   without userinfo and not the record origin, then opens with
 //!   `open::that_detached`, and the real outcome is settled back into the page
 //!   with `eval`. Channel requests are honoured only once the record origin is
 //!   known.
@@ -53,8 +53,8 @@ use mobe_shell_launcher::resolve_bundled_command;
 #[cfg(not(mobile))]
 use mobe_shell_launcher::{
     allowed_main_frame, app_environment, authorization_answer, authorization_target,
-    ensure_app_home, external_target, profile_issuer, shell_request, spawn, start, status_page_url,
-    ChildProcess, LauncherError, ShellRequest, StopBudget, APP_HOME_DIR, STARTUP_TIMEOUT,
+    ensure_app_home, external_target, shell_request, spawn, start, status_page_url, ChildProcess,
+    LauncherError, ShellRequest, StopBudget, STARTUP_TIMEOUT,
 };
 #[cfg(all(not(mobile), target_os = "macos"))]
 use mobe_shell_launcher::{prepare_gui, BootstrapConfig, TerminationSignals};
@@ -104,19 +104,6 @@ fn status_page() -> Url {
 }
 
 #[cfg(not(mobile))]
-fn selected_home(app: &AppHandle) -> Option<PathBuf> {
-    std::env::var_os("MOBE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            app.path()
-                .home_dir()
-                .ok()
-                .map(|home| home.join(APP_HOME_DIR))
-        })
-}
-
-#[cfg(not(mobile))]
 fn answer_shell_request(app: &AppHandle, request: ShellRequest, origin: Option<&Url>) {
     match request {
         ShellRequest::Link(target) => {
@@ -125,8 +112,7 @@ fn answer_shell_request(app: &AppHandle, request: ShellRequest, origin: Option<&
             }
         }
         ShellRequest::Authorize { id, target } => {
-            let issuer = selected_home(app).and_then(|home| profile_issuer(&home));
-            let target = authorization_target(&target, issuer.as_ref());
+            let target = authorization_target(&target, origin);
             let opened = target
                 .as_ref()
                 .is_some_and(|target| open::that_detached(target.as_str()).is_ok());

@@ -16,8 +16,8 @@ import { withNativeAuthorization, type AccountActions, type AccountProgress } fr
 import { createEmptyState } from '../../../src/state/appReducer';
 import { nativeAuthorizationOpener, type AuthOpenResult } from '../../../src/platform/auth';
 
-const URL_A = 'https://auth.hyprial.ai/device?user_code=ABCD';
-const URL_B = 'https://auth.hyprial.ai/device?user_code=EFGH';
+const URL_A = 'https://auth.example.test/device?user_code=ABCD';
+const URL_B = 'https://auth.example.test/device?user_code=EFGH';
 const DESCRIPTOR = {
   interfaceVersion: 1, driver: 'contract-mock', phase: 'ready', generation: 'generation-1', catalogDigest: 'sha256:catalog',
 } as const;

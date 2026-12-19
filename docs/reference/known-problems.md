@@ -1062,7 +1062,7 @@
   需要有屏幕的会话里人工点击一次。
 - #1301（2026-12-19）：原生壳在 macOS、Windows、Linux 都注入 `window.mobeNativeShell`，
   其 `openAuthorization(url)` 经被拒绝的 `http://mobe-shell.invalid/` 导航通道交给壳，
-  壳只放行 `https` 的 `hyprial.ai` 及其子域名或所选 home 的 `profile.json` issuer 同源地址，
+  壳只放行 `https`、无 userinfo、非记录同源的地址（不设域名白名单），
   用系统浏览器打开并把真实结果回写页面；共享 GUI 据此组合 `openAuthorization`，登录时不再预开
   `about:blank`，每个授权自动打开一次，「打开授权页」改为原生按钮（重启后恢复的登录也可用）。点击外链的交接同一通道，
   不再只限 macOS。普通浏览器保持原样。实测见 PR：macOS 原生壳隔离探针页 PASS（授权打开、拒绝、

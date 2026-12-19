@@ -114,7 +114,7 @@
 | <a id="d-installer"></a>正式安装和升级使用脚本轨道及安装回执 | 2026-12-10 | [迁移与操作](../guides/upgrade-tracks.md) | 生效中 | 安装脚本、daemon upgrade | 开发者安装单独验证 |
 | <a id="d-launchd-entry"></a>macOS 桌面和 CLI 复用已登记的服务入口 | 2026-12-18 | [入口归属与验收](../design/macos-launchd-shared-entry-2026-12-18.md) · #1261 | 随修复合入生效 | 仅当前工具环境、同一用户及数据目录的规范 launchd 单元 | 不改变安装回执优先级或自动启动策略 |
 | <a id="d-macos"></a>macOS 原生壳与 CLI 共用脚本安装 | 2026-12-11 | [设计记录](../design/gui-single-launch-plans-2026-11-15/shell-6.md) | 生效中 | 安装回执、原生壳 | 旧内置解释器安装方案失效 |
-| <a id="d-native-auth-open"></a>原生壳经被拒绝的 `mobe-shell.invalid` 导航通道向页面提供系统浏览器打开能力（授权页与外链），不加 Tauri IPC 命令或 capability | 2026-12-19 | #1301（协调者按负责人要求定向）、`clients/native/launcher/src/origin.rs` 文件头 | 随修复合入生效 | 原生壳三平台、共享 GUI 账号能力 | 授权地址仅 `https` 的 `hyprial.ai` 及子域名或 home `profile.json` issuer 同源；普通浏览器仍走空白弹窗与链接回退 |
+| <a id="d-native-auth-open"></a>原生壳经被拒绝的 `mobe-shell.invalid` 导航通道向页面提供系统浏览器打开能力（授权页与外链），不加 Tauri IPC 命令或 capability | 2026-12-19 | #1301（协调者按负责人要求定向）、`clients/native/launcher/src/origin.rs` 文件头 | 随修复合入生效 | 原生壳三平台、共享 GUI 账号能力 | 授权地址须为 `https`、无 userinfo、非记录同源，不设域名白名单（协调者裁定 A：外链通道已放行任意异源 http(s)，验证地址来自 daemon 运行时数据）；普通浏览器仍走空白弹窗与链接回退 |
 | <a id="d-socialware"></a>旧应用安装、manifest 命令挂载及升级 | 2026-10-03 | [设计记录](../design/design-app-manifest-commands.md) | 已退役 | 安装、GUI 内建命令 | 不恢复旧一级 install |
 
 ## 网络、存储和模块
