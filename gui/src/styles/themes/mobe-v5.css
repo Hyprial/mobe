@@ -58,6 +58,7 @@
   --accent-wash: #eef6d6;
   --accent-foreground: #37401c;
   --destructive: #e5484d;
+  --badge-danger: #ce2c31;
   --destructive-contrast: #ffffff;
   --destructive-foreground: #ce2c31;
   --destructive-wash: #feebec;
@@ -103,7 +104,8 @@
   --radius: 20px;
   --edge: 0 0 0 1px rgba(0, 0, 0, 0.04);
   --shadow-float-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -12px rgba(0, 0, 0, 0.14);
-  --shadow-float: 0 12px 32px -12px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.05);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 0 0 1px rgba(5, 0, 29, 0.15);
+  --shadow-float: 0 20px 40px rgba(33, 31, 38, 0.1), inset 0 0 0 1px rgba(0, 0, 0, 0.05);
   --shadow-dialog: 0 24px 60px -20px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.05);
   --sidebar: #f8faf8;
   --sidebar-foreground: #65636d;
@@ -150,6 +152,7 @@
   --accent-wash: #1b2015;
   --accent-foreground: #e3f7ba;
   --destructive: #e5484d;
+  --badge-danger: #ce2c31;
   --destructive-contrast: #ffffff;
   --destructive-foreground: #ff9592;
   --destructive-wash: #3b1219;
@@ -194,7 +197,8 @@
   --mobe-eye: #ffffff;
   --edge: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-float-sm: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 10px 26px -12px rgba(0, 0, 0, 0.6);
-  --shadow-float: 0 20px 40px -16px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+  --shadow-float: 0 20px 40px -8px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-dialog: inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 26px 60px -20px rgba(0, 0, 0, 0.72);
   --sidebar: #181917;
   --sidebar-foreground: #b5b2bc;

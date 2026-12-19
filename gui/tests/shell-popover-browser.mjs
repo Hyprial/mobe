@@ -1,11 +1,93 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { withOrgApp } from './acceptance/org/org-page.mjs';
 import { withContractMockView } from './support/contract-mock-gui.mjs';
 import { browserExecutable } from './support/browser.mjs';
 import { openParityPage, parityUrl, startParityServers } from './support/dev-parity-browser.mjs';
 import { inspectPopover, inspectSidebar } from './support/popover-browser.mjs';
+
+test('notification contrast, keyboard focus and feedback motion follow the theme and OS preference', async t => {
+  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  t.after(() => browser.close());
+  const contract = JSON.parse(readFileSync(new URL('../../contract/daemon-request/openapi.json', import.meta.url), 'utf8'));
+  const link = contract.paths['/daemon/request/org.join.preview'].post['x-mobe-examples'].find(e => e.name === 'target').params.link;
+  const cases = {
+    'onboarding.status': 'first-run-recorded', 'notifications.list': 'three-kinds',
+    'org.list': 'multi-org-with-sub-org', 'org.join.preview': 'target', 'org.join': 'all-steps-executed',
+  };
+  for (const [colorScheme, reducedMotion] of [['light', 'no-preference'], ['dark', 'reduce']]) {
+    await withContractMockView({ cases }, async view => {
+      const page = await browser.newPage({ colorScheme, reducedMotion, viewport: { width: 1440, height: 900 } });
+      page.setDefaultTimeout(8000);
+      const button = name => page.getByRole('button', { name, exact: true });
+      await page.goto(view.launchUrl());
+      const bell = page.getByRole('button', { name: /^通知，/ }).first();
+      await bell.focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      const metrics = await bell.evaluate(el => {
+        const blend = (color, base) => {
+          const [r, g, b, alpha = 1] = color.match(/[\d.]+/g).map(Number);
+          return [r, g, b].map((c, i) => alpha * c + (1 - alpha) * base[i]);
+        };
+        const luminance = rgb => {
+          const [r, g, b] = rgb.map(c => c / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const contrast = (color, base) => {
+          const a = luminance(blend(color, base)), b = luminance(base);
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        };
+        const background = node => node ? blend(getComputedStyle(node).backgroundColor, background(node.parentElement)) : [255, 255, 255];
+        const badge = el.querySelector('.ui-icon-button__badge');
+        const css = getComputedStyle(el);
+        const { left, top, width, height } = el.getBoundingClientRect();
+        return {
+          theme: document.documentElement.dataset.theme,
+          contrast: contrast(getComputedStyle(badge).color, background(badge)),
+          ring: contrast(css.outlineColor, background(el.parentElement)),
+          focused: el.matches(':focus-visible') && css.outlineWidth === '3px' && css.outlineStyle === 'solid',
+          target: width >= 24 && height >= 24 && [2, width / 2, width - 2].every(x => el.contains(document.elementFromPoint(left + x, top + height / 2))),
+        };
+      });
+      assert.equal(metrics.theme, colorScheme);
+      assert.ok(metrics.contrast >= 4.5 && metrics.ring >= 3 && metrics.focused && metrics.target, JSON.stringify(metrics));
+      await button('当前组织，点击切换').click();
+      await button('加入或创建组织').click();
+      await page.getByRole('tab', { name: '用邀请链接加入' }).click();
+      await page.locator('input[type=password]').fill(link);
+      await button('核对组织').click();
+      await page.locator('.org-dialog__preview').waitFor();
+      await page.evaluate(() => {
+        window.toastAnimations = [];
+        const observer = new MutationObserver(() => {
+          const toast = document.querySelector('.toast');
+          if (!toast) return;
+          for (const animation of toast.getAnimations()) {
+            const { duration } = animation.effect.getTiming();
+            window.toastAnimations.push(duration);
+            animation.pause();
+            animation.currentTime = duration / 2;
+          }
+          window.midpoint = Number(getComputedStyle(toast).opacity);
+          observer.disconnect();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+      await button('确认加入').click();
+      await page.locator('.toast').first().waitFor();
+      assert.deepEqual(await page.evaluate(() => window.toastAnimations), reducedMotion === 'reduce' ? [] : [120]);
+      const opacity = await page.evaluate(() => window.midpoint);
+      assert.ok(reducedMotion === 'reduce' ? opacity === 1 : opacity > 0 && opacity < 1, `midpoint opacity ${opacity}`);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.waitForFunction(() => [...document.querySelectorAll('.toast')].every(el => !el.getAnimations().length));
+      assert.equal(await page.locator('.toast').first().evaluate(el => getComputedStyle(el).opacity), '1');
+      await page.close();
+    });
+  }
+});
 
 for (const mode of ['dev', 'normal']) {
   test('all sidebar popovers on the ' + mode + ' entry', { timeout: 240_000 }, async () => {

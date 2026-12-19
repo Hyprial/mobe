@@ -211,7 +211,7 @@
   border: 2px solid currentColor;
   border-right-color: transparent;
   border-radius: var(--ui-radius-pill);
-  animation: ui-spin var(--ui-motion-slow) linear infinite;
+  animation: ui-spin var(--ui-motion-slow) var(--ui-ease-linear) infinite;
 }
 
 /* Field */
@@ -475,7 +475,7 @@ textarea.ui-native-control {
 }
 
 .ui-status-card__icon[data-state="running"] .ui-icon {
-  animation: ui-spin var(--ui-motion-slow) linear infinite;
+  animation: ui-spin var(--ui-motion-slow) var(--ui-ease-linear) infinite;
 }
 
 .ui-status-card__icon[data-state="done"] {
@@ -1143,7 +1143,7 @@ textarea.ui-native-control {
 
 .ui-icon-button__badge {
   position: absolute;
-  background: var(--ui-danger);
+  background: var(--ui-badge-danger);
   color: var(--ui-on-danger);
   top: 1px;
   right: 1px;
@@ -1175,7 +1175,7 @@ textarea.ui-native-control {
   height: 18px;
   border-radius: var(--ui-radius-pill);
   background: var(--ui-border-strong);
-  transition: background-color 120ms var(--ui-ease-standard);
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-standard);
 }
 
 .ui-switch__thumb {
@@ -1187,7 +1187,7 @@ textarea.ui-native-control {
   border-radius: var(--ui-radius-pill);
   background: var(--ui-surface);
   box-shadow: var(--ui-shadow-xs);
-  transition: transform 120ms var(--ui-ease-standard);
+  transition: transform var(--ui-motion-fast) var(--ui-ease-standard);
 }
 
 .ui-switch[aria-checked="true"] .ui-switch__track {

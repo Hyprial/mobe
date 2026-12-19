@@ -15,6 +15,7 @@
 import { useCallback, useEffect } from 'react';
 import type { Dispatch } from 'react';
 import type { AppAction, NoticeItem } from '../state/types';
+import { MotionItem } from './motion';
 import { Button } from './primitives';
 import { Icon, type IconName } from './primitives/Icon';
 
@@ -53,7 +54,7 @@ function Toast({
   }, [auto, onDismiss, notice.id]);
 
   return (
-    <div className={`toast toast-${notice.tone}`}>
+    <MotionItem preset="feedback" animate className={`toast toast-${notice.tone}`}>
       <span className="toast-tone" aria-hidden="true">
         <Icon name={TONE_ICONS[notice.tone]} size="sm" />
         {TONE_LABELS[notice.tone]}
@@ -72,7 +73,7 @@ function Toast({
       >
         <Icon name="x" size="sm" />
       </button>
-    </div>
+    </MotionItem>
   );
 }
 

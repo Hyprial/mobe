@@ -37,6 +37,7 @@
   only the capabilities, through the one chat view, in every composition.
  */
 import { useEffect, useMemo, useReducer } from 'react';
+import { MotionProvider } from './components/motion';
 import { AppShell } from './app/AppShell';
 import { BackendProvider, type BackendState } from './app/backend';
 import { createConnectedGuiCapabilities, GuiCapabilitiesProvider, type GuiCapabilities } from './app/capabilities';
@@ -122,13 +123,15 @@ export function App({
   const backendState: BackendState = backend ?? { status: 'unavailable' };
   return (
     <BackendProvider value={backendState}>
-    <GuiCapabilitiesProvider value={effectiveCapabilities}>
-    <AppShell
-      state={effectiveState}
-      dispatch={dispatch}
-      agentSeed={agentSeed}
-    />
-    </GuiCapabilitiesProvider>
+      <GuiCapabilitiesProvider value={effectiveCapabilities}>
+        <MotionProvider>
+          <AppShell
+            state={effectiveState}
+            dispatch={dispatch}
+            agentSeed={agentSeed}
+          />
+        </MotionProvider>
+      </GuiCapabilitiesProvider>
     </BackendProvider>
   );
 }
