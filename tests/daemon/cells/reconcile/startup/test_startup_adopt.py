@@ -50,7 +50,7 @@ from mobe.core.app.lifecycle_manager.steps import (
     cell_member_effect_operation_id,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 from mobe.identity import org_space_name
 from mobe.core.domain.cells.kinds.agent import Agent
 from mobe.kernel import HarnessLaunchSpec

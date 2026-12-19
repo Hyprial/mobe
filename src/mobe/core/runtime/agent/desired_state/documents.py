@@ -16,7 +16,7 @@ import uuid
 import logging
 from dataclasses import dataclass
 from typing import Any, Self
-from mobe.core.app.lifecycle.lifecycle_receipts  import (
+from mobe.core.runtime.ports import (
     StoredLifecycleReceipt,
     StoredLifecycleResource,
 )

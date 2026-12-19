@@ -49,7 +49,7 @@ from mobe.core.domain.messaging.dispatch.runtime.state  import (
 from mobe.core.domain.messaging.dispatch.runtime.offers  import DispatchOfferCoordinator, DispatchOfferProjection
 from mobe.core.domain.messaging.dispatch.runtime.holds  import HoldRefreshCoordinator, HoldRefreshProjection
 from mobe.core.domain.messaging.dispatch.runtime.progress  import ProgressPublishCoordinator, ProgressPublishProjection
-from mobe.core.app.correlation.bounded_cadence  import BoundedCadence, CadenceCompleted
+from mobe.core.engine import BoundedCadence, CadenceCompleted
 from mobe.core.app.processes.result_settlement  import ResultSettlementCoordinator, SettlementProjection
 from mobe.core.runtime.harness import HarnessFailureNotice
 from mobe.core.runtime.harness.runtime.ports import HarnessResultsClaimed

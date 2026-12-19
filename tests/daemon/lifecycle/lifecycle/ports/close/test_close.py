@@ -11,7 +11,7 @@ from mobe.core.app.composition import CorrelatedDomainEvents, HarnessPortClient
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection, RemoveHarnessCommand
-from mobe.core.app.lifecycle.lifecycle_receipts import LifecycleMutationFailed
+from mobe.core.runtime.ports import LifecycleMutationFailed
 from mobe.kernel import LifecycleMutationCompleted
 from mobe.kernel import LifecycleMutationRequest
 

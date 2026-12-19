@@ -232,7 +232,7 @@ class _LifecycleBehavior:
     def _replay_lifecycle_completion(
         self, request: object, receipt: object
     ) -> None:
-        from mobe.core.app.lifecycle.lifecycle_receipts  import (
+        from mobe.core.runtime.ports import (
             StoredLifecycleReceipt,
         )
         from mobe.kernel import LifecycleMutationCompleted
@@ -392,7 +392,7 @@ class _LifecycleBehavior:
     def _close_lifecycle_in_actor(
         self, deadline: float
     ) -> Literal["settled", "pending", "closed"]:
-        from mobe.core.app.lifecycle.lifecycle_receipts  import (
+        from mobe.core.runtime.ports import (
             TerminalizeHarnessLifecycleCommand, HarnessLifecycleTerminalized,
         )
 
@@ -428,7 +428,7 @@ class _LifecycleBehavior:
 
     def _terminalize_incomplete_lifecycle(self, command: object) -> None:
         if self._desired_state is None:
-            from mobe.core.app.lifecycle.lifecycle_receipts  import HarnessLifecycleTerminalized
+            from mobe.core.runtime.ports import HarnessLifecycleTerminalized
 
             self._publish_event(HarnessLifecycleTerminalized(command.correlation_id))
             return
@@ -453,7 +453,7 @@ class _LifecycleBehavior:
         receipts: tuple[object, ...],
         requests: tuple[tuple[str, object, object], ...],
     ) -> None:
-        from mobe.core.app.lifecycle.lifecycle_receipts  import HarnessLifecycleTerminalized
+        from mobe.core.runtime.ports import HarnessLifecycleTerminalized
 
         if not receipts:
             self._publish()

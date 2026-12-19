@@ -20,7 +20,7 @@ from mobe.core.app.composition import (
     HarnessPortClient,
 )
 from mobe.core.app.lifecycle_manager import LifecycleProcessManager
-from mobe.core.app.lifecycle.lifecycle_receipts import (
+from mobe.core.runtime.ports import (
     LifecycleMutationFailed,
     )
 from mobe.kernel import LifecycleMutationCompleted

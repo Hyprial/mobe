@@ -23,7 +23,7 @@ from mobe.core.app.composition import CorrelatedDomainEvents, HarnessPortClient
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 from mobe.core.app.lifecycle_manager import LifecycleOperation
-from mobe.core.app.lifecycle.lifecycle_receipts import (
+from mobe.core.runtime.ports import (
     LifecycleMutationFailed,
     )
 from mobe.kernel import LifecycleMutationCompleted
@@ -543,7 +543,7 @@ def test_success_wins_before_deadline_control(tmp_path):
 
 
 def test_mailbox_overload_retries_control_without_waiting_for_stop(hanging_remove, monkeypatch):
-    from mobe.core.app.lifecycle.lifecycle_receipts import FailHarnessLifecycleCommand
+    from mobe.core.runtime.ports import FailHarnessLifecycleCommand
 
     rig, request = hanging_remove
     admit = rig.actor._admit
@@ -647,7 +647,7 @@ def test_manager_journals_success_that_wins_deadline_race(tmp_path, monkeypatch)
 
 
 def test_permanent_mailbox_overload_is_bounded_and_does_not_fake_settlement(hanging_remove, monkeypatch):
-    from mobe.core.app.lifecycle.lifecycle_receipts import FailHarnessLifecycleCommand
+    from mobe.core.runtime.ports import FailHarnessLifecycleCommand
 
     rig, request = hanging_remove
     admit = rig.actor._admit

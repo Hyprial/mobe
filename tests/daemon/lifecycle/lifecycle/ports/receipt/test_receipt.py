@@ -187,7 +187,7 @@ def test_legacy_agent_resource_key_migrates_with_receipt_fence(tmp_path: Path) -
 def test_harness_actor_commits_desired_resource_and_receipt_together(
     tmp_path: Path,
 ) -> None:
-    from mobe.core.app.lifecycle.lifecycle_receipts import (
+    from mobe.core.runtime.ports import (
         ConfirmLifecycleReceiptCommand, LifecycleReceiptCompleted,
         RetireLifecycleReceiptCommand,
     )

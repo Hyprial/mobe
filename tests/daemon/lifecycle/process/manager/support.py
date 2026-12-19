@@ -19,10 +19,8 @@ from mobe.core.runtime.harness.runtime.ports import (
     HarnessLaunchProjection,
     HarnessMutationCompleted,
 )
-from mobe.core.app.lifecycle.lifecycle_receipts import (
-    LifecycleMutationFailed,
-    MutationProvenance,
-)
+from mobe.core.runtime.ports import LifecycleMutationFailed
+from mobe.kernel import MutationProvenance
 from mobe.kernel import LifecycleMutationCompleted
 from mobe.kernel import LifecycleMutationRequest
 from mobe.core.app.lifecycle_manager import (

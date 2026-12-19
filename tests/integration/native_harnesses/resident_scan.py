@@ -249,6 +249,10 @@ _FILE_OVERRIDES = {
     "daemon/impl/cells/runtime/cache.py": "core/domain/cells/persistence/cache.py",
     "daemon/impl/cells/runtime/cache_identity.py": "core/domain/cells/persistence/cache_identity.py",
     "daemon/impl/correlation/alarm.py": "core/domain/messaging/alarm.py",
+    "daemon/impl/state_db.py": "kernel/impl/configuration/state_db.py",
+    "daemon/impl/correlation/readiness_budget.py": "kernel/impl/contracts/execution/readiness_budget.py",
+    "daemon/impl/correlation/bounded_cadence.py": "core/engine/bounded_cadence.py",
+    "daemon/impl/lifecycle/lifecycle_receipts.py": "core/runtime/ports/lifecycle/receipts.py",
     "daemon/impl/ipc/wire.py": "core/app/golden/wire.py",
 }
 _LEGACY_OVERRIDES = {new: old for old, new in _FILE_OVERRIDES.items()}

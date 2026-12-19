@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Iterable
-from mobe.core.app.state_db  import StateDatabase
+from mobe.kernel import StateDatabase
 from mobe.kernel  import (
     MutationProvenance,
 )

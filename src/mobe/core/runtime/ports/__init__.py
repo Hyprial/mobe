@@ -1,6 +1,20 @@
 """Public runtime ports."""
 
 from .interface import (
+    AgentLifecycleMutationPort,
+    AtomicLifecycleMutationPort,
+    ConfirmLifecycleReceiptCommand,
+    FailHarnessLifecycleCommand,
+    HarnessLifecycleFailureSettled,
+    HarnessLifecycleMutationPort,
+    HarnessLifecycleTerminalized,
+    LifecycleMutationFailed,
+    LifecycleReceiptCompleted,
+    RetireLifecycleReceiptCommand,
+    RouteLifecycleMutationPort,
+    StoredLifecycleReceipt,
+    StoredLifecycleResource,
+    TerminalizeHarnessLifecycleCommand,
     ADAPTER_PROVIDERS,
     Action,
     BACKOFF_CAP_MS,
@@ -216,6 +230,20 @@ from .interface import (
 )
 
 __all__ = [
+    "AgentLifecycleMutationPort",
+    "AtomicLifecycleMutationPort",
+    "ConfirmLifecycleReceiptCommand",
+    "FailHarnessLifecycleCommand",
+    "HarnessLifecycleFailureSettled",
+    "HarnessLifecycleMutationPort",
+    "HarnessLifecycleTerminalized",
+    "LifecycleMutationFailed",
+    "LifecycleReceiptCompleted",
+    "RetireLifecycleReceiptCommand",
+    "RouteLifecycleMutationPort",
+    "StoredLifecycleReceipt",
+    "StoredLifecycleResource",
+    "TerminalizeHarnessLifecycleCommand",
     "ADAPTER_PROVIDERS",
     "Action",
     "BACKOFF_CAP_MS",

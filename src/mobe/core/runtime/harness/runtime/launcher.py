@@ -21,7 +21,7 @@ from mobe.core.edge.adapters.harness.agent_sdk  import ClaudeAgentSdkProcess
 from mobe.core.edge.adapters.harness.agy import AgyAcpProcess
 from mobe.core.edge.adapters.harness.agy.protocol import ACP_REQUEST_TIMEOUT_SECONDS_DEFAULT
 from mobe.core.runtime.harness.model_provider import agy_provider_environment
-from mobe.core.app.correlation.readiness_budget import START_TIMEOUT_SECONDS_DEFAULT
+from mobe.kernel import START_TIMEOUT_SECONDS_DEFAULT
 from mobe.core.runtime.harness.capabilities  import CapabilitySupport, support
 from mobe.kernel import SupportLevel
 from mobe.kernel import Capability
