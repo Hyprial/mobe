@@ -75,6 +75,13 @@ def _as(runtime: OrgFsRuntime, owner: str):
         runtime.facade.author = previous
 
 
+def _write_plain_document(
+    runtime: OrgFsRuntime, space_id: str, path: str, content: str
+) -> None:
+    runtime.facade.remove(space_id, path, permanent=True)
+    runtime.facade.write_text(space_id, path, content)
+
+
 @pytest.fixture
 def state_runtime(tmp_path: Path) -> OrgFsRuntime:
     runtime = OrgFsRuntime(
@@ -171,7 +178,8 @@ def test_reader_skips_prefixed_row_when_path_record_and_authors_disagree(
         space.space_id, "directory/devices/owner@example/random-device.json"
     )
     poisoned = replace(valid, owner="bob@example")
-    runtime.facade.write_text(
+    _write_plain_document(
+        runtime,
         space.space_id,
         f"id:{info.node_id}",
         json.dumps(poisoned.as_record(), sort_keys=True, separators=(",", ":")),
@@ -259,7 +267,8 @@ def test_malformed_device_rows_warn_and_do_not_hide_other_peers(
             ("broken-record", '{"deviceId":"broken-record"}'),
         ):
             store.put_device("group-acme", _device(device_id, owner="bob@example"))
-            runtime.facade.write_text(
+            _write_plain_document(
+                runtime,
                 space.space_id,
                 f"directory/devices/bob@example/{device_id}.json",
                 payload,
@@ -336,7 +345,8 @@ def test_a_changed_device_row_reports_again(
     store.ensure_org_directory_roots("group-acme")
     with _as(runtime, "bob@example"):
         store.put_device("group-acme", _device("flapping", owner="bob@example"))
-        runtime.facade.write_text(
+        _write_plain_document(
+            runtime,
             space.space_id,
             "directory/devices/bob@example/flapping.json",
             "not json at all",
@@ -356,7 +366,8 @@ def test_a_changed_device_row_reports_again(
     ) == 1
 
     with _as(runtime, "bob@example"):
-        runtime.facade.write_text(
+        _write_plain_document(
+            runtime,
             space.space_id,
             "directory/devices/bob@example/flapping.json",
             "different bytes, still not json",
@@ -385,7 +396,7 @@ def test_shared_quarantine_is_safe_during_a_concurrent_repair(
     setup.put_device("group-acme", repaired)
     setup.put_device("group-acme", valid)
     path = "directory/devices/owner@example/node-a.json"
-    runtime.facade.write_text(space.space_id, path, "not json")
+    _write_plain_document(runtime, space.space_id, path, "not json")
 
     quarantine = InvalidDeviceQuarantine()
     first = OrgFsDirectoryStore(runtime.facade, invalid_devices=quarantine)
@@ -512,7 +523,8 @@ def test_the_quiet_window_is_per_space_not_per_path(
         store.ensure_org_directory_roots(org)
         with _as(runtime, "bob@example"):
             store.put_device(org, _device("node-x", owner="bob@example"))
-            runtime.facade.write_text(
+            _write_plain_document(
+                runtime,
                 space.space_id,
                 "directory/devices/bob@example/node-x.json",
                 "identical bad bytes in both orgs",
