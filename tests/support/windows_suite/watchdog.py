@@ -54,6 +54,8 @@ Exits
 - L2, worker does not exit after the session (``MOBE_TEST_LEAK_SECONDS``,
   default 120): exit code 97 on the primary path, 1 on the fallback path.
 - L3, controller (``MOBE_TEST_STACK_SECONDS``, default 60): never exits.
+  It dumps every thread periodically from a Python daemon thread (see the
+  2026-12-19 decision below).
 
 Decision (2026-11-26): primary path plus faulthandler fallback.
 ``faulthandler.dump_traceback_later(T, exit=True)`` cannot be combined with a
@@ -88,12 +90,34 @@ its shutdown watchdog armed throughout. A ``leak`` event shows live non-daemon
 threads at one checkpoint. A shutdown timeout also occurs with no such threads.
 
 Decision (2026-11-26): only one faulthandler timer exists per
-process.  L1 and L2 use it in workers, L3 in the controller, never both in one
-process.  pytest's faulthandler plugin cancels that timer in
-``pytest_exception_interact`` (every failing test or collection error), so L3
-re-arms itself from the same hook.  pytest's own ``faulthandler_timeout`` must
-stay 0 (``run_waves.py`` passes ``-o faulthandler_timeout=0``), otherwise its
-per-test cancel would also stop L3 in a ``-n 0`` run.
+process, and only workers arm it (the L1 and L2 fallbacks).  pytest's own
+``faulthandler_timeout`` must stay 0 (``run_waves.py`` passes ``-o
+faulthandler_timeout=0``), otherwise its per-test cancel would also stop a
+worker fallback.
+
+Decision (2026-12-19, #927): L3 no longer uses
+``faulthandler.dump_traceback_later(repeat=True)``.  That timer's C thread
+walks every other thread's frames without holding the GIL while those threads
+keep running.  Observed: in all five controller access violations (0xC0000005)
+of the hosted Windows nightly suite between 2026-12-13 and 2026-12-18,
+faulthandler named no current thread and ``stacks-controller.txt`` ends inside
+a frame line of a timer dump, while none of the 146 controller stack files of
+attempts that did not crash in the same runs is cut short.  Reproduced on
+macOS with a synthetic load and the repeat timer at one second: the timer's C
+thread spun inside ``dump_frame`` with the dump cut short and the controller
+never exited, and without the timer the same load always finished.  Inferred,
+not measured: the Windows fault is the same unlocked walk reaching an invalid
+frame pointer; the faulting module and address were not recorded.  L3 is
+therefore a Python daemon thread that, every ``MOBE_TEST_STACK_SECONDS``,
+writes faulthandler's ``Timeout (H:MM:SS)!`` header and calls
+``faulthandler.dump_traceback(all_threads=True)`` while it holds the GIL, the
+same way the worker primary path already dumps.  Because it is not a
+faulthandler timer, pytest's cancel in ``pytest_exception_interact`` no longer
+touches it and the old re-arm hook is gone.  What this gives up: a controller
+that holds the GIL inside one long native call gets no periodic stacks until
+the call returns; ``run_waves.py`` still takes its own hang snapshot of the
+process tree in that case.  The worker fallbacks are unchanged and keep the
+one-shot C timer; this decision says nothing about them.
 
 Decision (2026-11-26): ``hang-gwN.txt`` and
 ``stacks-controller.txt`` must exist while a timer is armed, because the
@@ -106,6 +130,7 @@ exit the presence of a hang file means a watchdog fired.  ``atexit`` runs after
 from __future__ import annotations
 
 import atexit
+import datetime
 import faulthandler
 import json
 import os
@@ -417,20 +442,24 @@ class ControllerStacks:
         self._dump = dump
         self._seconds = seconds
         self._shutdown = shutdown
-        self._active = True
         self._gateway_lock = threading.Lock()
         self._joining = False
-        self._arm()
-
-    def _arm(self) -> None:
-        faulthandler.dump_traceback_later(
-            self._seconds, repeat=True, exit=False, file=self._dump.stream
+        self._stopped = threading.Event()
+        self._dumper = threading.Thread(
+            target=self._dump_periodically, name="windows-suite-controller-stacks", daemon=True
         )
+        self._dumper.start()
 
-    @pytest.hookimpl(trylast=True)
-    def pytest_exception_interact(self) -> None:
-        if self._active:
-            self._arm()
+    def _dump_periodically(self) -> None:
+        header = f"Timeout ({datetime.timedelta(seconds=self._seconds)})!"
+        while not self._stopped.wait(self._seconds):
+            self._dump.header(header)
+            faulthandler.dump_traceback(file=self._dump.stream, all_threads=True)
+
+    def stop(self) -> None:
+        self._stopped.set()
+        if self._dumper is not threading.current_thread():
+            self._dumper.join()
 
     @pytest.hookimpl(optionalhook=True, tryfirst=True)
     def pytest_testnodedown(self, node: Any, error: object | None) -> None:
@@ -469,8 +498,7 @@ class ControllerStacks:
         return result
 
     def pytest_unconfigure(self) -> None:
-        self._active = False
-        faulthandler.cancel_dump_traceback_later()
+        self.stop()
 
 
 def _env_seconds(name: str) -> int | None:
@@ -523,6 +551,7 @@ def configure(config: pytest.Config) -> None:
         shutdown = Ledger(shutdown_dir / f"{worker}.jsonl", worker)
     dumps: list[DumpFile] = []
     recorder: RunRecorder | None = None
+    controller_stacks: ControllerStacks | None = None
     if workerinput is not None:
         assert shutdown is not None
         hang = DumpFile(ledger_dir / f"hang-{worker}.txt")
@@ -542,12 +571,13 @@ def configure(config: pytest.Config) -> None:
         stacks = DumpFile(ledger_dir / f"stacks-{worker}.txt")
         dumps.append(stacks)
         seconds = _env_seconds(STACK_ENV) or DEFAULT_STACK_SECONDS
-        config.pluginmanager.register(
-            ControllerStacks(stacks, seconds, shutdown=shutdown), STACKS_PLUGIN
-        )
+        controller_stacks = ControllerStacks(stacks, seconds, shutdown=shutdown)
+        config.pluginmanager.register(controller_stacks, STACKS_PLUGIN)
         if not xdist_controller:
             recorder = RunRecorder(ledger)
     atexit.register(_release, dumps)
+    if controller_stacks is not None:
+        atexit.register(controller_stacks.stop)
     if recorder is not None:
         inherited = os.environ.pop(LEDGER_ENV)
         config.add_cleanup(lambda: os.environ.setdefault(LEDGER_ENV, inherited))

@@ -742,3 +742,51 @@ def test_nested_pytest_cannot_report_cases_to_the_parent_wave(tmp_path: Path) ->
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(_of(_events(ledger, "gw0"), "end", "test_outer")) == 1
     assert not (ledger / "controller.jsonl").exists()
+
+
+def test_controller_stacks_dump_from_a_python_thread_not_a_faulthandler_timer(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger"
+    timers = tmp_path / "controller-repeat-timers.jsonl"
+    result = _probe(
+        tmp_path,
+        {
+            "conftest.py": """
+            import faulthandler
+            import json
+            import os
+
+            _original = faulthandler.dump_traceback_later
+
+
+            def _recording(timeout, repeat=False, file=None, exit=False):
+                if repeat and "PYTEST_XDIST_WORKER" not in os.environ:
+                    with open(os.environ["PROBE_TIMER_FILE"], "a", encoding="utf-8") as stream:
+                        stream.write(json.dumps({"timeout": timeout, "exit": exit}) + "\\n")
+                return _original(timeout, repeat=repeat, file=file, exit=exit)
+
+
+            faulthandler.dump_traceback_later = _recording
+            """,
+            "test_probe.py": """
+            import time
+
+
+            def test_fails_first():
+                assert False
+
+
+            def test_outlives_two_intervals():
+                time.sleep(2.5)
+            """,
+        },
+        workers=1,
+        env=_ledger_env(ledger, **{watchdog.STACK_ENV: "1", "PROBE_TIMER_FILE": str(timers)}),
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "1 failed, 1 passed" in result.stdout
+    assert not timers.exists(), timers.read_text(encoding="utf-8")
+    stacks = (ledger / "stacks-controller.txt").read_text(encoding="utf-8")
+    assert stacks.count("Timeout (0:00:01)!\n") >= 2
+    assert "Current thread 0x" in stacks
+    assert stacks.endswith("\n")
