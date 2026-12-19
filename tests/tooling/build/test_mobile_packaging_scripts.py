@@ -123,6 +123,16 @@ def test_android_packaging_rejects_home_out_missing_keystore_and_validates_sdk_n
     assert list(home.iterdir()) == []
 
 
+def test_android_manifest_resizes_the_window_for_the_soft_keyboard() -> None:
+    """The keyboard must shrink the WebView so the pairing form can scroll above it (#1354)."""
+
+    text = ANDROID_SCRIPT.read_text(encoding="utf-8")
+    start = text.index('cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF\n')
+    manifest = text[start : text.index("\nEOF\n", start)]
+    activity = next(line for line in manifest.splitlines() if 'android:name=".MainActivity"' in line)
+    assert 'android:windowSoftInputMode="adjustResize"' in activity
+
+
 def test_ios_packaging_script_help_and_fail_closed_env(tmp_path: Path) -> None:
     """iOS packaging script prints usage and rejects missing/unsafe MOBE_IOS_OUT, bad mode or a keychain identity.
 
