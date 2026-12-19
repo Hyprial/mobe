@@ -378,9 +378,8 @@ def _method_contract(name: str, path: str, operation: MappingLike) -> MethodCont
     _require(isinstance(operation, dict), f"{name}: operation is not an object")
     request = operation.get("requestBody", {}).get("content", {}).get("application/json", {})
     params_schema = request.get("schema")
-    result = operation.get("responses", {}).get("200", {}).get("content", {}).get(
-        "application/json", {}
-    ).get("schema")
+    media = "text/event-stream" if operation.get("x-mobe-mode") == "server-stream" else "application/json"
+    result = operation.get("responses", {}).get("200", {}).get("content", {}).get(media, {}).get("schema")
     _require(isinstance(params_schema, dict), f"{name}: params schema is missing")
     _require(isinstance(result, dict), f"{name}: result schema is missing")
     errors = operation.get("x-mobe-errors")

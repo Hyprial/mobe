@@ -53,7 +53,7 @@ async function runSettingsBrowser(handoffPath, launchUrl, origin, secrets = []) 
       if (url.origin !== origin || url.pathname !== '/daemon/session') return;
       sessionBodies.push(response.json().catch(() => null));
     });
-    await page.goto(launchUrl, { waitUntil: 'networkidle' });
+    await page.goto(launchUrl, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
     await page.getByRole('button', { name: '我的账号' }).click();

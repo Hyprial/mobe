@@ -9,7 +9,15 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { launchBrowser, openChatPage, chatPage, openFromPlus, openTargetChat, recentConversation } from '../support/browser.mjs';
+import {
+  chatPage,
+  isEventStreamResponse,
+  launchBrowser,
+  openChatPage,
+  openFromPlus,
+  openTargetChat,
+  recentConversation,
+} from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -58,6 +66,7 @@ function attachRecorder(page, origin) {
   page.on('response', (response) => {
     const url = new URL(response.url());
     if (url.origin !== origin || !url.pathname.startsWith('/daemon/request/')) return;
+    if (isEventStreamResponse(response)) return;
     receipts.push(
       response.json().then((body) => ({
         atMs: Date.now(),
@@ -85,7 +94,7 @@ async function waitForReceipt(net, fromIndex, method, predicate, label, timeoutM
 }
 
 async function openChatApp(page, handoffPath, launchUrl) {
-  await page.goto(launchUrl, { waitUntil: 'networkidle' });
+  await page.goto(launchUrl, { waitUntil: 'domcontentloaded' });
   await page.locator(CONNECTED_READY).waitFor();
   await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
   await openChatPage(page);
@@ -184,7 +193,7 @@ test('real-daemon group chat recovers dropped conversations.post answer without 
 
       await waitFor(
         async () => (await page.locator('li.chat-message', { hasText: lostText }).count()) >= 1,
-        'G6 poll brings persisted message into history',
+        'G6 subscription brings persisted message into history',
         12_000,
       );
       assert.equal(await page.locator('li.chat-message', { hasText: lostText }).count(), 1);
@@ -217,7 +226,7 @@ test('real-daemon group chat recovers dropped conversations.post answer without 
       assert.equal(await unknownNotice.count(), 0);
       assert.equal(await page.getByRole('button', { name: '发送', exact: true }).isEnabled(), true);
 
-      await page.reload({ waitUntil: 'networkidle' });
+      await page.reload({ waitUntil: 'domcontentloaded' });
       await page.locator(CONNECTED_READY).waitFor();
       await openChatPage(page);
       await chatPage(page).waitFor();

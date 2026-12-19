@@ -72,6 +72,9 @@ impl FakeStream {
             tx,
         )
     }
+    pub fn push_read_action(&self, action: ReadAction) {
+        self.reads.lock().unwrap().push_back(action);
+    }
 }
 
 impl TunnelStream for FakeStream {
@@ -289,6 +292,7 @@ pub fn whitelist_methods() -> Vec<MethodDescriptor> {
                 callable: true,
                 state: "available".into(),
                 mutates,
+                mode: None,
                 revision: String::new(),
                 params_schema,
                 result_schema,

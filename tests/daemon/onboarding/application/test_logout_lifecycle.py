@@ -37,6 +37,7 @@ from mobe.core.edge.api.request_catalog.onboarding import (
     Surface,
 )
 from mobe.identity import (
+    IdentityRecordError,
     IdentitySnapshot,
     inspect_logout_artifacts,
     remove_logout_artifacts,
@@ -217,6 +218,24 @@ def test_empty_home_completes_without_any_side_effect(tmp_path: Path) -> None:
     assert harness.calls == ["inspect"]
     assert _journal_states(harness.root) == {result["operationId"]: "completed"}
     assert harness.stop_requests == []
+
+
+def test_changed_identity_after_logout_acceptance_drains_sealed_daemon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = Harness(tmp_path)
+    monkeypatch.setattr(harness.gateway, "_on_logout_accepted", lambda: harness.calls.append("seal"))
+
+    def fail_removal(_home: Path):
+        assert harness.calls == ["inspect", "seal"]
+        raise IdentityRecordError(ipc_errors.IDENTITY_SOURCE_UNAVAILABLE, "identity changed")
+
+    monkeypatch.setattr(harness.artifacts, "remove", fail_removal)
+    with pytest.raises(OnboardingGatewayError) as caught:
+        harness.logout()
+    assert caught.value.code == ipc_errors.IDENTITY_SOURCE_UNAVAILABLE
+    assert list(_journal_states(harness.root).values()) == ["failed"]
+    assert harness.stop_requests == ["auth-logout"]
 
 
 def test_unreadable_settings_refuse_before_any_receipt(tmp_path: Path) -> None:

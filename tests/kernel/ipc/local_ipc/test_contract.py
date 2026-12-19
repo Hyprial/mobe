@@ -227,8 +227,7 @@ def test_peer_disconnected_tracks_the_live_peer_then_the_hangup(
     The daemon's existing hangup tests feed raw sockets to the server's
     fallback; this exercises LocalIpcStream.peer_disconnected itself: a live
     peer reports connected, a closed client reports hung up on the socket
-    backend, and a pipe-like transport without an OS-level peek stays False
-    (the Windows named-pipe contract).
+    backend, and the memory transport has no OS-level hangup probe.
     """
     pair = connect_pair(ipc_root / "daemon.sock")
     try:

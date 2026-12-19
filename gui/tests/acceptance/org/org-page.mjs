@@ -4,20 +4,20 @@
  *   App on a real daemon, record every `org.*` / `orgfs.*` request the page makes, and reach the page through
  *   the sidebar organisation pill or the ＋ menu.
  * - The page's requests are read from the browser, so a count means what the product sent, not what a
- *   proxy saw. `org.invite` and `org.join` carry credentials: their bodies are never kept, only that they were
- *   sent, and their responses are kept only as status and error code.
+ *   proxy saw. Invite and join operations including preview and confirmation keep only request counts,
+ *   response status and error codes. Their payloads may carry credentials.
  * - Selectors are the accessible names measured on the daemon driver on 2026-12-09 (P3-report, 真 daemon 探查).
  * - `withOrgApp` takes a Contract Mock `scenario` for the preview entry: the same `mobe gui` launcher with the
  *   `contract-mock` driver and no daemon, so both entries run the same page and the same recording.
  */
 
 import assert from 'node:assert/strict';
-import { launchBrowser } from '../support/browser.mjs';
+import { isEventStreamResponse, launchBrowser } from '../support/browser.mjs';
 import { startActualGui, stopChild, terminateGuiAndCheck } from '../support/cli.mjs';
 import { startRealDaemon } from '../support/daemon.mjs';
 import { CONNECTED_READY, exists, prepareRoot, waitFor, withRoot } from '../support/home.mjs';
 
-const CREDENTIAL_METHODS = new Set(['org.invite', 'org.join']);
+const CREDENTIAL_METHODS = new Set(['org.invite', 'org.join', 'org.join.preview', 'org.join.confirm']);
 
 function methodOf(url, origin) {
   const parsed = new URL(url);
@@ -75,7 +75,7 @@ async function openApp(browser, gui) {
   });
   page.on('response', async (response) => {
     const method = methodOf(response.url(), gui.origin);
-    if (method === null) return;
+    if (method === null || isEventStreamResponse(response)) return;
     const body = await response.json().catch(() => null);
     const kept = CREDENTIAL_METHODS.has(method) ? { ok: body?.ok ?? null, code: body?.code ?? null } : body;
     responses.push({ method, status: response.status(), body: kept });

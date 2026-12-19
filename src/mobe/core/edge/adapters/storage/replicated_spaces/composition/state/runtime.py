@@ -104,6 +104,7 @@ class OrgFsRuntime(
         announce_instrumentation_enabled: bool = False,
         actor_host: ActorHost | None = None,
         device_owner_hint: Callable[[str], str | None] | None = None,
+        on_remote_document: Callable[[str], None] | None = None,
     ) -> None:
         self.state_dir = Path(state_dir)
         self.node_id = node_id
@@ -131,6 +132,7 @@ class OrgFsRuntime(
             store_discard=self._discard_space_directory,
             actor_host=self._actor_hosts.host,
             logger=logger,
+            on_remote_document=on_remote_document,
         )
         self.facade.mesh = self
         self._resource_lock = RLock()

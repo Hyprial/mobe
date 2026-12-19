@@ -67,6 +67,7 @@ export interface GuiCapabilities {
   readonly agentAdapterBindings?: AgentAdapterBindingsApi;
   readonly messageRead?: MessageReadApi;
   readonly groupChatRead?: GroupChatReadApi;
+  readonly watchHistory?: (documentId: string, notify: (kind: 'history' | 'reset' | 'interrupted') => void) => () => void;
   readonly groupAdmin?: GroupAdminApi;
   readonly groupPost?: GroupPostApi;
   readonly chatSend?: ChatSendApi;
@@ -144,6 +145,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     account,
     client,
     methodAccess,
+    ...(served('daemon.subscribe') && connection.watchHistory ? { watchHistory: connection.watchHistory } : {}),
     ...(agents === undefined ? {} : { agents }),
     ...(accessRefusal(methodAccess, 'adapter.list') === null
       ? { platformIntegrations: createPlatformIntegrationsApiFromClient({ adapter: client.adapter, management: client.management }, methodAccess) } : {}),

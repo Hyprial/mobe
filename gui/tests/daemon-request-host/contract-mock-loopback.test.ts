@@ -6,6 +6,8 @@ import { startContractMockServer } from '../../contract-mock/serve.ts';
 import { connectBrowserBackend } from '../../src/app/backend';
 import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
 import { DomainError } from '../../src/client';
+import { SubscriptionDecoder } from '../../src/client/subscription';
+import type { SubscriptionNotice } from '../../src/client/subscription';
 import { HOST_TEST_TIMEOUT_MS, startPythonHost, type PythonHostOptions } from '../support/python-host';
 
 vi.setConfig({ testTimeout: HOST_TEST_TIMEOUT_MS });
@@ -210,5 +212,237 @@ describe('real Contract Mock loopback', () => {
     expect(transport.authorizationHeaders.every((value) => value === null)).toBe(true);
     expect(JSON.stringify([...storage])).not.toContain(TOKEN);
     expect(JSON.stringify(bootstrap.session)).not.toContain(TOKEN);
+  }, 30_000);
+
+  it('surfaces stream metadata, enforces digest pin and Accept, and streams SSE on the Contract Mock loopback', async () => {
+    const server = await startContractMockServer({ scenario: 'success', token: TOKEN, port: 0, heartbeatMs: 20 });
+    cleanups.push(() => server.close());
+
+    const metadata = await fetch(`${server.endpoint}/mock/contract`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    expect(metadata.status).toBe(200);
+    expect(metadata.headers.get('x-mobe-catalog-digest')).toBe(server.digest);
+    const metaBody = (await metadata.json()) as { methods: Record<string, Record<string, unknown>> };
+    expect(metaBody.methods['daemon.subscribe'].stream).toBe(true);
+    expect('stream' in metaBody.methods['agent.list']).toBe(false);
+
+    const mismatched = await fetch(`${server.endpoint}/daemon/request/daemon.subscribe`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        'x-mobe-catalog-digest': 'sha256:other',
+      },
+      body: '{}',
+    });
+    expect(mismatched.status).toBe(409);
+    expect(await mismatched.json()).toMatchObject({
+      ok: false,
+      code: 'CATALOG_MISMATCH',
+      method: 'daemon.subscribe',
+      dispatch: 'not-dispatched',
+    });
+
+    const controller = new AbortController();
+    const sse = await fetch(`${server.endpoint}/daemon/request/daemon.subscribe`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        'x-mobe-catalog-digest': server.digest,
+      },
+      body: '{}',
+      signal: controller.signal,
+    });
+    expect(sse.status).toBe(200);
+    expect(sse.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+    expect(sse.headers.get('x-mobe-catalog-digest')).toBe(server.digest);
+    const decoder = new SubscriptionDecoder();
+    const reader = sse.body!.getReader();
+    const events: SubscriptionNotice[] = [];
+    let heartbeats = 0;
+    try {
+      while (events.length < 1 || heartbeats < 1) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        for (const item of decoder.push(chunk.value)) {
+          if (item === null) heartbeats += 1;
+          else events.push(item);
+        }
+      }
+      await reader.cancel();
+    } finally {
+      reader.releaseLock();
+      controller.abort();
+    }
+    expect(events).toEqual([
+      { type: 'reset', seq: 1, epoch: 'example-epoch', phase: 'serving', reason: 'open' },
+    ]);
+    expect(heartbeats).toBeGreaterThanOrEqual(1);
+
+    const origin = await startHost({
+      driver: 'contract-mock',
+      principal: PRINCIPAL,
+      endpoint: server.endpoint,
+      upstreamToken: TOKEN,
+      launchGrant: GRANT,
+      launchTtlMs: 60_000,
+      sessionTtlMs: 60_000,
+      maxSessions: 8,
+    });
+    const opened = await call(origin, '/daemon/session', 'POST', { grant: GRANT });
+    expect(opened.status).toBe(200);
+    const sessionHeaders = {
+      cookie: cookiesFrom(opened.headers),
+      'x-mobe-view': String(opened.json.view),
+      'x-mobe-generation': String(opened.json.generation),
+    };
+    const unaryAttempt = await call(origin, '/daemon/request/daemon.subscribe', 'POST', {}, sessionHeaders);
+    expect(unaryAttempt.status).toBe(400);
+    expect(unaryAttempt.json).toMatchObject({
+      ok: false,
+      code: 'INVALID_ARGUMENT',
+      method: 'daemon.subscribe',
+      dispatch: 'not-dispatched',
+    });
+
+    const missingPin = await call(origin, '/daemon/request/daemon.subscribe', 'POST', {}, {
+      ...sessionHeaders,
+      accept: 'text/event-stream',
+    });
+    expect(missingPin.status).toBe(400);
+    expect(missingPin.json).toMatchObject({
+      ok: false,
+      code: 'INVALID_ARGUMENT',
+      method: 'daemon.subscribe',
+      dispatch: 'not-dispatched',
+    });
+
+    const stalePin = await call(origin, '/daemon/request/daemon.subscribe', 'POST', {}, {
+      ...sessionHeaders,
+      accept: 'text/event-stream',
+      'x-mobe-catalog-digest': 'sha256:stale',
+    });
+    expect(stalePin.status).toBe(409);
+    expect(stalePin.json).toMatchObject({
+      ok: false,
+      code: 'CATALOG_MISMATCH',
+      method: 'daemon.subscribe',
+      dispatch: 'not-dispatched',
+    });
+
+    const hostController = new AbortController();
+    const hostSse = await fetch(`${origin}/daemon/request/daemon.subscribe`, {
+      method: 'POST',
+      headers: {
+        origin,
+        cookie: sessionHeaders.cookie,
+        'x-mobe-view': sessionHeaders['x-mobe-view'],
+        'x-mobe-generation': sessionHeaders['x-mobe-generation'],
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        'x-mobe-catalog-digest': server.digest,
+      },
+      body: '{}',
+      signal: hostController.signal,
+    });
+    expect(hostSse.status).toBe(200);
+    expect(hostSse.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+    expect(hostSse.headers.get('cache-control')).toBe('no-store');
+    expect(hostSse.headers.get('x-mobe-catalog-digest')).toBe(server.digest);
+    const hostDecoder = new SubscriptionDecoder();
+    const hostReader = hostSse.body!.getReader();
+    const hostEvents: SubscriptionNotice[] = [];
+    let hostHeartbeats = 0;
+    try {
+      while (hostEvents.length < 1 || hostHeartbeats < 1) {
+        const chunk = await hostReader.read();
+        if (chunk.done) break;
+        for (const item of hostDecoder.push(chunk.value)) {
+          if (item === null) hostHeartbeats += 1;
+          else hostEvents.push(item);
+        }
+      }
+      await hostReader.cancel();
+    } finally {
+      hostReader.releaseLock();
+      hostController.abort();
+    }
+    expect(hostEvents).toEqual([
+      { type: 'reset', seq: 1, epoch: 'example-epoch', phase: 'serving', reason: 'open' },
+    ]);
+    expect(hostHeartbeats).toBeGreaterThanOrEqual(1);
+  }, 30_000);
+
+  it('streams explicit replay frames through the Python session host into SubscriptionDecoder', async () => {
+    const conversationId = 'c.conversationoneaaaaaaaaaaa';
+    const server = await startContractMockServer({
+      scenario: 'success',
+      streamReplay: { 'daemon.subscribe': ['open', 'history', 'catalog'] },
+      token: TOKEN,
+      port: 0,
+    });
+    cleanups.push(() => server.close());
+    const origin = await startHost({
+      driver: 'contract-mock',
+      principal: PRINCIPAL,
+      endpoint: server.endpoint,
+      upstreamToken: TOKEN,
+      launchGrant: GRANT,
+      launchTtlMs: 60_000,
+      sessionTtlMs: 60_000,
+      maxSessions: 8,
+    });
+    const opened = await call(origin, '/daemon/session', 'POST', { grant: GRANT });
+    expect(opened.status).toBe(200);
+    const cookies = cookiesFrom(opened.headers);
+    const response = await fetch(`${origin}/daemon/request/daemon.subscribe`, {
+      method: 'POST',
+      headers: {
+        origin,
+        cookie: cookies,
+        'x-mobe-view': String(opened.json.view),
+        'x-mobe-generation': String(opened.json.generation),
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        'x-mobe-catalog-digest': server.digest,
+      },
+      body: JSON.stringify({ conversationId }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+    expect(response.headers.get('x-mobe-catalog-digest')).toBe(server.digest);
+    const decoder = new SubscriptionDecoder(conversationId);
+    const reader = response.body!.getReader();
+    const events: SubscriptionNotice[] = [];
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) {
+          decoder.finish();
+          break;
+        }
+        for (const item of decoder.push(chunk.value)) {
+          if (item !== null) events.push(item);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    expect(events).toEqual([
+      { type: 'reset', seq: 1, epoch: 'example-epoch', phase: 'serving', reason: 'open' },
+      {
+        type: 'history',
+        seq: 2,
+        epoch: 'example-epoch',
+        phase: 'serving',
+        conversationId,
+        version: 'v2',
+      },
+      { type: 'catalog', seq: 3, epoch: 'example-epoch', phase: 'reconciled' },
+    ]);
   }, 30_000);
 });

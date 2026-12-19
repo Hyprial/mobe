@@ -336,6 +336,7 @@ class ServingOnboardingGateway:
         clock: Callable[[], float] = time.time,
         logout_artifacts: LogoutArtifactPort | None = None,
         request_stop: Callable[[], None] | None = None,
+        on_logout_accepted: Callable[[], None] | None = None,
         provisioner: Any | None = None,
         user_key: Callable[[Path, Path, str, Any], Any] | None = None,
     ) -> None:
@@ -373,11 +374,10 @@ class ServingOnboardingGateway:
         self._identity_factory = identity_factory
         self._credential = "unverified"
         self._logout_artifacts: LogoutArtifactPort = (
-            logout_artifacts
-            if logout_artifacts is not None
-            else _IdentityLogoutArtifacts()
+            logout_artifacts if logout_artifacts is not None else _IdentityLogoutArtifacts()
         )
         self._request_stop = request_stop
+        self._on_logout_accepted = on_logout_accepted
         self._clock = clock
         self._verification_by_id: dict[str, dict[str, Any]] = {}
         self._relogin = ServingRelogin(
@@ -627,12 +627,12 @@ class ServingOnboardingGateway:
             )
         if accepted.operation_id != operation_id:
             return _logout_result(accepted)
+        if self._on_logout_accepted is not None:
+            self._on_logout_accepted()
         if not preview.present:
             # Nothing login-owned is left: complete without stopping or removing.
             with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
-                completed = self._operations.mark_logout(
-                    effective, accepted.operation_id, "completed", ()
-                )
+                completed = self._operations.mark_logout(effective, accepted.operation_id, "completed", ())
             return _logout_result(completed)
         revocation = logout_issuer_revocation(
             self._identity_factory,
@@ -657,6 +657,7 @@ class ServingOnboardingGateway:
         except IdentityRecordError as error:
             with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
                 self._operations.mark_logout(effective, accepted.operation_id, "failed", ())
+            self._request_daemon_stop()
             raise OnboardingGatewayError(error.code, str(error), error.data) from error
         except LogoutError:
             with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):

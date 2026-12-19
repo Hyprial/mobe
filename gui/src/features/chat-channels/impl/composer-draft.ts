@@ -1,3 +1,5 @@
+import type { TabDrafts } from './tab-drafts';
+
 export interface RecapDraft {
   readonly enabled: boolean;
   readonly tags: string;
@@ -38,6 +40,22 @@ export class DirectDrafts {
 
   read(peer: string, id: string) {
     return this.saved.get(JSON.stringify([peer, id]));
+  }
+
+  storedFor(
+    peer: string, defaultId: string | undefined, currentId: string | null | undefined,
+    listed: (id: string) => boolean, store?: TabDrafts,
+  ): ComposerDrafts & { conversationId?: string; ambiguous?: boolean } {
+    const ids = new Set([defaultId, currentId, ...this.savedIds(peer), ...this.ids(peer)]);
+    let found: (ComposerDrafts & { conversationId: string }) | undefined;
+    for (const id of ids) {
+      if (!id || (id !== defaultId && !listed(id))) continue;
+      const draft = this.read(peer, id) ?? store?.read(['direct', peer, id]);
+      if (!draft) continue;
+      if (found) return { drafts: {}, recapDrafts: {}, ambiguous: true };
+      found = { conversationId: id, drafts: { [peer]: draft.text }, recapDrafts: { [peer]: draft.recap } };
+    }
+    return found ?? { conversationId: defaultId, drafts: {}, recapDrafts: {} };
   }
 
   clearSubmitted(peer: string, id: string, submitted: ComposerDrafts) {

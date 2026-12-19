@@ -113,6 +113,8 @@ class _App(orgfs_bridge._OrgFsBridgeMixin):  # noqa: SLF001 - the bridge mixin u
         self._tailnet_service = build_tailnet_service(self)
         self._orgfs_runtime = None
         self._actor_hosts = SimpleNamespace(host_for=lambda _name: None)
+        self.documents: list[str] = []
+        self._notify_replicated_history = self.documents.append
 
     def _log(self, *_args: Any, **_fields: Any) -> None:
         return None
@@ -122,8 +124,11 @@ def test_the_bridge_binds_the_hint_on_the_runtime(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
     monkeypatch.setattr(orgfs_bridge, "OrgFsRuntime", _StateLike)
-    runtime = _App(tmp_path)._require_orgfs_runtime()
-
+    app = _App(tmp_path)
+    runtime = app._require_orgfs_runtime()
+    assert isinstance(runtime, _StateLike)
+    runtime.kwargs["on_remote_document"]("history")
+    assert app.documents == ["history"]
     assert "device_owner_hint" not in runtime.kwargs
     assert isinstance(runtime.hint, TailnetDeviceOwners)
     assert runtime.hint("node-owner") is None

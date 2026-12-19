@@ -227,6 +227,7 @@ fn whitelist_methods(corrupt_send_revision: bool) -> (Vec<MethodDescriptor>, Str
                 callable: true,
                 state: "available".into(),
                 mutates,
+                mode: None,
                 revision: String::new(),
                 params_schema: json!({"type": "object"}),
                 result_schema: json!({"type": "object"}),

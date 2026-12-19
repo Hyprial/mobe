@@ -8,8 +8,23 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 | A successful invocation leaves its session closed | `HOST_BRIDGE_TRANSPORT_ERROR` | `not-dispatched` | The controller retires the session generation and records the error in disconnected `shellState`. The command returns the successful result. |
 | A write loses its response and the outcome is unknown | `IPC_TIMEOUT` | `unknown` | The GUI retires the connection and refreshes `shellState`. Reconciliation follows the existing write path. |
 | The PC daemon returns a wire error | Daemon `code` | Daemon `dispatch` | The bridge carries through `code`, `dispatch`, `message` and `data`. The daemon request catalog defines method error declarations. |
+| The stream catalog pin disagrees with the active session | `CATALOG_MISMATCH` | `not-dispatched` | Stream startup fails closed without opening SSE delivery, and the GUI refreshes `shellState`. |
+| Suspend or teardown interrupts an in-flight `mobile_stream_open` | `STREAM_CANCELLED` | `not-dispatched` | The newly dialed stream is closed immediately without being registered so stale handles never survive suspend. |
+| Mobile SSE stream quota is exhausted | `DAEMON_UNAVAILABLE` | `not-dispatched` | Enforces one active stream per binding/generation and bounded in-flight opens while reserving capacity for unary writes. |
 
 The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
+
+## Server-stream subscriptions (`daemon.subscribe`)
+
+Foreground mobile clients may negotiate the optional `"server-stream"` capability in the `hello` handshake.
+
+- Legacy clients that omit `capabilities` receive the unchanged 7-method unary `MOBILE_WHITELIST` without `capabilities` or method `mode` fields, preserving existing `revision` and `catalogDigest` values.
+- Clients advertising `capabilities: ["server-stream"]` receive `capabilities: ["server-stream"]` in `hello-ok` together with read-only `daemon.subscribe` (`mode: "server-stream"`). Both `revision` and `catalogDigest` bind non-unary `mode`.
+- Unary `request` frames reject `daemon.subscribe` (`METHOD_NOT_FOUND` without negotiation, `INVALID_ARGUMENT` after negotiation).
+- A `stream-request` may include the method `revision` from the negotiated catalog. The listener rejects a non-string value with `INVALID_ARGUMENT` and a stale revision with `VERSION_MISMATCH` before opening a subscription.
+- Each subscription opens an isolated Tailcat connection with its own `hello` handshake and sends one `type: "stream-request"` frame. After the PC confirms `type: "stream-open"` (`mediaType: "text/event-stream"`), the connection carries only raw UTF-8 SSE bytes (`event:` / `data:` frames capped at 4 KiB and `: ping` heartbeats) and never accepts another command.
+- The native bridge exposes pull-based `mobile_stream_open`, `mobile_stream_read`, `mobile_stream_close`, and `mobile_suspend` commands so SSE reads never block serial write RPCs and at most one chunk is in flight.
+- Switching PC, disconnecting, suspending/backgrounding, or revoking authorization immediately cancels active streams and closes their underlying connections. Background APNs/FCM wakes may only trigger foreground revalidation, resubscription, and history catch-up; payloads never carry message bodies or conversation IDs.
 
 Android and iOS packages ship the bridge and the GUI from the same release checkout. The installed WebView loads bundled `index.html`. Update the app as a unit. For local packaging with a prebuilt `gui/dist`, build those assets from the same source commit as the bridge.
 

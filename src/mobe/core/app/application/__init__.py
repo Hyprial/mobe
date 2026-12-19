@@ -182,6 +182,7 @@ from mobe.core.app.application.messaging.operator_alarm import OperatorAlarmDeli
 from mobe.core.app.application.messaging.inbox_surface.history import _MessageHistoryMixin
 from mobe.core.app.application.messaging.feed import _FeedMixin
 from mobe.core.app.application.messaging.notifications import _NotificationsMixin
+from mobe.core.app.application.messaging.subscription import SubscriptionHub, _SubscriptionMixin
 from mobe.core.app.application.messaging.inbox_surface.queries import (
     _MessageQueriesMixin,
     new_message_wait_slots,
@@ -190,7 +191,7 @@ from mobe.core.app.application.messaging.status.views import _StatusViewsMixin
 from mobe.core.app.application.messaging.status.snapshots import _WorkerSnapshotMixin
 from mobe.core.app.application.messaging.status.refresh import CoalescedRefreshAuthority
 from mobe.core.app.application.messaging.orgfs_bridge import _OrgFsBridgeMixin
-from mobe.core.app.application.messaging.visibility import _VisibilityMixin
+from mobe.core.app.application.messaging.visibility import _VisibilityMixin, _message_origin as _message_origin
 from mobe.core.app.application.messaging.maintenance import _MaintenanceMixin
 from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
 from mobe.core.edge.api.ipc.server import _IpcServerMixin
@@ -198,9 +199,6 @@ from mobe.core.app.application.netendpoints.endpoints import (
     _lock_wait_timeout as _lock_wait_timeout,
     _zenoh_endpoints as _zenoh_endpoints,
     compose_daemon_worker_launch as compose_daemon_worker_launch,
-)
-from mobe.core.app.application.messaging.visibility import (
-    _message_origin as _message_origin,
 )
 from mobe.core.app.application.messaging.delivery.sends import (
     _undeliverable_outbox_recipient as _undeliverable_outbox_recipient,
@@ -228,7 +226,6 @@ from mobe.core.edge.api.ipc.server import _IPC_MAX_CLIENTS, _IpcListener, _IpcSt
 
 if TYPE_CHECKING:
     from mobe.core.app.session_plugins import ConversationBlockPort, RecapGenerator, SessionPluginHost
-
 
 class DaemonApplication(
     _OnboardingAssemblyMixin,
@@ -261,6 +258,7 @@ class DaemonApplication(
     _MessageReplyMixin,
     _MessageQueriesMixin,
     _MessageHistoryMixin,
+    _SubscriptionMixin,
     _FeedMixin,
     _NotificationsMixin,
     _StatusViewsMixin,
@@ -455,6 +453,7 @@ class DaemonApplication(
         self.persistent_config = PersistentConfigStore(self.mobe_home, self.state_dir)
         self._restore_policy_refresh_due = 0.0
         self.stop_event = threading.Event()
+        self._subscriptions = SubscriptionHub()
         self.device_tools = build_device_tools(self.stop_event)
         from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies
 

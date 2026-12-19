@@ -129,6 +129,7 @@ class UpstreamClient:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        self.embedded = transport.app if isinstance(transport, httpx.ASGITransport) else None
         self._client = httpx.AsyncClient(
             trust_env=False,
             follow_redirects=False,
@@ -225,7 +226,7 @@ class UpstreamClient:
             method = _record(raw)
             if method is None or not isinstance(method.get("scenarios"), list):
                 raise _mismatch("a Contract Mock method is incomplete")
-            methods.append(SessionMethod(name, _mock_mutates(method), True, "available"))
+            methods.append(SessionMethod(name, _mock_mutates(method), True, "available", stream=method.get("stream") is True))
         return SessionAuthority(
             driver="contract-mock",
             phase="ready",
@@ -527,5 +528,6 @@ def _catalog_methods(raw: Any) -> tuple[SessionMethod, ...]:
         deadline = method.get("timeoutSeconds")
         if "timeoutSeconds" in method and (type(deadline) is not int or not 1 <= deadline <= 120):
             raise _mismatch("a daemon catalog method declares an invalid timeoutSeconds")
-        methods.append(SessionMethod(method["name"], method["mutates"], method["callable"], method["state"], deadline))
+        methods.append(SessionMethod(method["name"], method["mutates"], method["callable"], method["state"],
+                                     deadline, method.get("mode") == "server-stream"))
     return tuple(methods)

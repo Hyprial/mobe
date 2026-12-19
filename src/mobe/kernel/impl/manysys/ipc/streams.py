@@ -164,7 +164,8 @@ class LocalIpcStream:
         zero-byte peek is the kernel's hangup report.
         """
         if not isinstance(self._transport, socket.socket):
-            return False
+            probe = getattr(self._transport, "peer_disconnected", None)
+            return probe() if probe is not None else False
         try:
             readable, _, _ = select.select((self._transport,), (), (), 0)
             if not readable:

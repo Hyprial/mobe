@@ -83,6 +83,7 @@ fn successful_call_with_closed_session_publishes_bridge_transport_error() {
             daemon_version: "0.5.6".into(),
             methods: vec![],
             verified_writes: vec![],
+            capabilities: vec![],
         },
         skew_notice: None,
         last_reconcile: None,

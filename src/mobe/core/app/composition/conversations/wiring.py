@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.core.domain.cells.params import DELIVERY_BODY_RETENTION_MS, resolve_param
+from mobe.core.app.application.messaging.subscription import notify_history
 from mobe.core.app.composition.cells import cell_params
 from mobe.core.app.composition.conversations.group_delivery import (
     close_group_catch_up,
@@ -175,6 +176,7 @@ def compose_conversation_recorder(
             blocks = BlockStore(
                 fs=placement.fs,
                 space_for=placement.write_space,
+                on_commit=lambda document: notify_history(app, document, reset=True),
             )
             inbox.bind_body_retention(resolver=ConversationBodies(blocks))
         except Exception as error:  # noqa: BLE001 - composition never breaks startup

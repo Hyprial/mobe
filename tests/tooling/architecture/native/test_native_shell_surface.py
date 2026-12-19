@@ -58,6 +58,10 @@ MOBILE_COMMANDS = (
     "mobile_switch_host",
     "mobile_disconnect_host",
     "mobile_invoke",
+    "mobile_stream_open",
+    "mobile_stream_read",
+    "mobile_stream_close",
+    "mobile_suspend",
 )
 
 
@@ -656,7 +660,7 @@ BRIDGE_LEAKS = {
         "    mobile_entry::run_mobile();\n}\n\nfn later() {\n    let _ = tauri::Builder::default();\n}",
     ),
     "a command dropped": ("    async fn mobile_invoke(", "    async fn renamed_invoke("),
-    "a ninth command": (
+    "an undeclared command": (
         BRIDGE_RUN_MOBILE,
         "    #[tauri::command]\n    async fn mobile_open_url() {}\n\n" + BRIDGE_RUN_MOBILE,
     ),

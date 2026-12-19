@@ -13,6 +13,7 @@ export interface BackendMethod {
   readonly callable: boolean;
   readonly state: string;
   readonly mutates: boolean;
+  readonly mode?: 'server-stream';
 }
 
 /** Internal injection contract v1; not a new HTTP or daemon wire schema. */
@@ -37,6 +38,7 @@ export interface BackendConnection {
   readonly methods: readonly BackendMethod[] | null;
   readonly methodStatus: (method: string) => MethodAvailability;
   readonly methodAccess: MethodAccess;
+  readonly watchHistory?: (documentId: string, notify: (kind: 'history' | 'reset' | 'interrupted') => void) => () => void;
   readonly beginTransition?: (reason: BackendTransition) => void;
 }
 

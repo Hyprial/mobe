@@ -5,6 +5,7 @@ import {
   HttpError,
   TransportError,
 } from './errors';
+import { methodMetadata } from './generated/types';
 import {
   isCatalogBackendPhase,
   type CatalogMethod,
@@ -79,6 +80,48 @@ export class HttpTransport {
   /** Diagnostics of the most recent invocation (success or failure). */
   get lastDiagnostics(): RequestDiagnostics | null {
     return this.#lastDiagnostics;
+  }
+
+  async stream(
+    method: 'daemon.subscribe', params: object, signal: AbortSignal, receive: (chunk: Uint8Array) => void,
+    catalogDigest = this.#config.expectedCatalogDigest,
+  ): Promise<'disconnected' | 'refused'> {
+    if (!methodMetadata[method]?.stream || !catalogDigest || signal.aborted) return 'refused';
+    if (this.#auth.mode === 'same-origin-session' && this.#auth.mutates(method)) return 'refused';
+    const headers = new Headers(await this.#resolveAuthHeaders(false));
+    headers.set('content-type', 'application/json');
+    headers.set('accept', 'text/event-stream');
+    headers.set('x-mobe-catalog-digest', catalogDigest);
+    const body = JSON.stringify(params);
+    if (signal.aborted) return 'refused';
+    try {
+      const response = await this.#resolveFetch()(`${this.#baseUrl}/daemon/request/${method}`, {
+        method: 'POST', headers, body, signal, credentials: this.#credentials(), redirect: 'error', cache: 'no-store',
+      });
+      const media = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+      if (response.status !== 200 || media !== 'text/event-stream' || !response.body
+        || response.headers.get('x-mobe-catalog-digest') !== catalogDigest) {
+        await response.body?.cancel().catch(() => {});
+        return response.status === 429 || response.status >= 500 ? 'disconnected' : 'refused';
+      }
+      const reader = response.body.getReader();
+      const cancel = () => { void reader.cancel().catch(() => {}); };
+      signal.addEventListener('abort', cancel, { once: true });
+      try {
+        while (!signal.aborted) {
+          const chunk = await reader.read();
+          if (chunk.done || signal.aborted) break;
+          receive(chunk.value);
+        }
+      } finally {
+        signal.removeEventListener('abort', cancel);
+        cancel();
+        reader.releaseLock();
+      }
+    } catch {
+      return 'disconnected';
+    }
+    return 'disconnected';
   }
 
   /**

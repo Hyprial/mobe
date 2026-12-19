@@ -388,6 +388,7 @@ def _build_registry() -> MethodRegistry:
     from .agent.rename import AGENT_RENAME_BINDINGS
     from .agent.destroy import BINDINGS as AGENT_DESTROY_BINDINGS, admit as destroy_admit
     from .daemon.catalog import CATALOG_BINDINGS
+    from .daemon.subscription import SUBSCRIPTION_BINDING
     from .daemon_proxy import (
         BINDINGS as DAEMON_PROXY_BINDINGS,
         preauthorize as daemon_proxy_preauthorize,
@@ -455,7 +456,7 @@ def _build_registry() -> MethodRegistry:
     from .worker_relay import build_worker_relay_binding
 
     base_bindings = (
-        *CATALOG_BINDINGS, *ADAPTER_BINDINGS, *ADAPTER_LIFECYCLE_BINDINGS,
+        *CATALOG_BINDINGS, SUBSCRIPTION_BINDING, *ADAPTER_BINDINGS, *ADAPTER_LIFECYCLE_BINDINGS,
         *ADAPTER_IDENTITY_BINDINGS, *ADAPTER_REGISTRATION_BINDINGS,
         *ADAPTER_AUTHORIZATION_BINDINGS,
         *(BoundMethod(spec, handler) for spec, handler in ADAPTER_REMOVAL_BINDINGS),
@@ -595,10 +596,12 @@ def daemon_openapi() -> JsonObject:
     from .avatar.examples import EXAMPLES as AVATAR_EXAMPLES
     from .agent.library.examples import EXAMPLES as AGENT_LIBRARY_EXAMPLES
     from .daemon_proxy.examples import EXAMPLES as DAEMON_PROXY_EXAMPLES
+    from .daemon.subscription import SUBSCRIPTION_EXAMPLES
 
     return export_openapi(
         METHOD_REGISTRY.specs,
         example_sets=(
+            SUBSCRIPTION_EXAMPLES,
             *REQUEST_EXAMPLES, *GRANT_SIMULATION_EXAMPLES, *ADAPTER_EXAMPLES, *CELL_EXAMPLES, *ADAPTER_IDENTITY_EXAMPLES,
             *ADAPTER_REGISTRATION_EXAMPLES, *ADAPTER_REMOVAL_EXAMPLES,
             *ADAPTER_AUTHORIZATION_EXAMPLES,

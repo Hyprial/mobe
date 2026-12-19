@@ -50,7 +50,7 @@ __all__ = [
     "validate_method_specs",
 ]
 
-MethodMode = Literal["unary", "cursor-poll"]
+MethodMode = Literal["unary", "cursor-poll", "server-stream"]
 Confirmation = Literal["none", "preview", "execute"]
 RetryMode = Literal["safe", "idempotency-key", "never"]
 HttpIdentityMode = Literal[
@@ -698,6 +698,9 @@ def validate_method_spec(spec: MethodSpec, *, metaschema: bool = True) -> None:
     if spec.mode == "unary":
         if spec.stream is not None:
             raise MethodSpecError(f"{spec.name}: unary method cannot declare a stream")
+    elif spec.mode == "server-stream":
+        if spec.mutates or spec.retry != "safe" or spec.confirmation != "none" or spec.stream is not None:
+            raise MethodSpecError(f"{spec.name}: server-stream requires a safe read without polling metadata")
     elif spec.mode == "cursor-poll":
         stream = spec.stream
         if stream is None or not stream.cursor_field or stream.max_batch < 1:
@@ -963,7 +966,7 @@ def export_openapi(
             "200": {
                 "description": f"{spec.name} result",
                 "content": {
-                    "application/json": {
+                    ("text/event-stream" if spec.mode == "server-stream" else "application/json"): {
                         "schema": result_schema,
                     }
                 },

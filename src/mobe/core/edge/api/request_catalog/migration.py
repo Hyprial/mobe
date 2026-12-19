@@ -130,6 +130,7 @@ MIGRATED_METHODS = frozenset(
         'daemon.proxy.test',
         'daemon.restart',
         'daemon.status',
+        'daemon.subscribe',
         'hosts',
         'identity.whoami',
         'identity.users.add',

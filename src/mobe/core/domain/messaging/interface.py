@@ -36,6 +36,7 @@ from .conversations import (
     update_blocks,
 )
 from .conversations.groups.log import FeedReplyUnavailable
+from .conversations.read import row_conversation
 from .feed import PersonalState, ViewerState
 from .inbox import (
     DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, decode_delivery_frame, encode_delivery_frame,
@@ -87,6 +88,7 @@ __all__ = [
     "block_path",
     "conversation_orgs",
     "direct_metadata",
+    "row_conversation",
     "edit_key",
     "effective_can_publish",
     "merge_overlays",

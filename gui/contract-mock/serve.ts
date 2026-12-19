@@ -40,6 +40,19 @@
  *   handle, so tests drive it with an injected port sequence: tests may not
  *   create sockets themselves (`check_gui_request_paths.mjs`), and the
  *   development host's ephemeral range never yields a refused port.
+ *
+ * Decision update (#1286, 2026-12-18)
+ * - Stream methods (`entry.stream === true`) require `Accept: text/event-stream`
+ *   and `X-Mobe-Catalog-Digest` (400 `INVALID_ARGUMENT` if either is missing,
+ *   409 `CATALOG_MISMATCH` if the digest differs), matching `request_http`.
+ *   Valid streams serve UTF-8 SSE frames from `mock.openStream` with 200,
+ *   `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-store`,
+ *   `X-Mobe-Request-Id`, `X-Mobe-Catalog-Digest` and no `Content-Length`.
+ *   `createNodeStreamWriter` honors `response.write() === false` backpressure,
+ *   caps pending frames at `MAX_PENDING_STREAM_FRAMES`, skips heartbeats while
+ *   waiting for `drain`, and destroys stalled slow readers after `writeTimeoutMs`.
+ * - `/mock/contract` and `/daemon/request/<method>` responses emit
+ *   `X-Mobe-Catalog-Digest: <table.digest>`.
  */
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -52,7 +65,16 @@ import { ContractError, SCENARIOS, availableScenarios, projectContract, withDige
 import type { ContractTable, Scenario } from './contract.ts';
 import { createContractMock } from './index.ts';
 import { schemaErrors } from './schema.ts';
-import type { ContractMock, MockResponse, PresetDocument, Selection } from './respond.ts';
+import type { ContractMock, MockResponse, MockStreamPlan, PresetDocument, Selection } from './respond.ts';
+import {
+  DEFAULT_STREAM_HEARTBEAT_MS,
+  DEFAULT_STREAM_WRITE_TIMEOUT_MS,
+  MAX_PENDING_STREAM_FRAMES,
+  SSE_CONTENT_TYPE,
+  SSE_HEARTBEAT_COMMENT,
+  acceptsEventStream,
+  acceptsJson,
+} from './stream.ts';
 
 export interface ContractMockServerOptions extends Selection {
   openapiPath?: string;
@@ -63,6 +85,133 @@ export interface ContractMockServerOptions extends Selection {
   host?: string;
   port?: number;
   allowOrigins?: readonly string[];
+  heartbeatMs?: number;
+  streamFrameDelayMs?: number;
+  writeTimeoutMs?: number;
+}
+
+export interface NodeStreamWriter {
+  write(chunk: string, kind: 'frame' | 'heartbeat'): boolean;
+  end(): void;
+  close(destroy?: boolean): void;
+  readonly closed: boolean;
+}
+
+export function createNodeStreamWriter(
+  response: ServerResponse,
+  options: { writeTimeoutMs?: number; maxPending?: number; onClose?: () => void } = {},
+): NodeStreamWriter {
+  const writeTimeoutMs = options.writeTimeoutMs ?? DEFAULT_STREAM_WRITE_TIMEOUT_MS;
+  const maxPending = options.maxPending ?? MAX_PENDING_STREAM_FRAMES;
+  let closed = false;
+  let draining = false;
+  let endWhenDrained = false;
+  const pending: string[] = [];
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearStallTimer = () => {
+    if (stallTimer !== null) {
+      clearTimeout(stallTimer);
+      stallTimer = null;
+    }
+  };
+
+  const armStallTimer = () => {
+    if (stallTimer !== null || closed) return;
+    stallTimer = setTimeout(() => {
+      stallTimer = null;
+      close(true);
+    }, writeTimeoutMs);
+    stallTimer.unref?.();
+  };
+
+  const onDrain = () => {
+    if (closed) return;
+    clearStallTimer();
+    draining = false;
+    while (pending.length > 0) {
+      const next = pending.shift()!;
+      if (response.writableEnded || response.destroyed) {
+        close(false);
+        return;
+      }
+      let ok: boolean;
+      try {
+        ok = response.write(next, 'utf8');
+      } catch {
+        close(true);
+        return;
+      }
+      if (!ok) {
+        draining = true;
+        armStallTimer();
+        response.once('drain', onDrain);
+        return;
+      }
+    }
+    if (endWhenDrained) close(false);
+  };
+
+  const close = (destroy = false) => {
+    if (closed) return;
+    closed = true;
+    clearStallTimer();
+    pending.length = 0;
+    response.off('drain', onDrain);
+    if (destroy) {
+      if (!response.destroyed) response.destroy();
+    } else if (!response.writableEnded && !response.destroyed) {
+      response.end();
+    }
+    options.onClose?.();
+  };
+
+  const write = (chunk: string, kind: 'frame' | 'heartbeat'): boolean => {
+    if (closed || response.writableEnded || response.destroyed) {
+      close(false);
+      return false;
+    }
+    if (draining) {
+      if (kind === 'heartbeat') return true;
+      if (pending.length >= maxPending) {
+        close(true);
+        return false;
+      }
+      pending.push(chunk);
+      return true;
+    }
+    let ok: boolean;
+    try {
+      ok = response.write(chunk, 'utf8');
+    } catch {
+      close(true);
+      return false;
+    }
+    if (!ok) {
+      draining = true;
+      armStallTimer();
+      response.once('drain', onDrain);
+    }
+    return true;
+  };
+
+  const end = () => {
+    if (closed) return;
+    if (draining || pending.length > 0) {
+      endWhenDrained = true;
+      return;
+    }
+    close(false);
+  };
+
+  return {
+    write,
+    end,
+    close,
+    get closed() {
+      return closed;
+    },
+  };
 }
 
 export interface ContractMockServer {
@@ -197,6 +346,18 @@ export async function startContractMockServer(options: ContractMockServerOptions
   const table = options.table ?? loadTable(options.openapiPath, options.envelopePath);
   const token = options.token ?? `mock-not-a-credential-${randomBytes(8).toString('hex')}`;
   if (token === '') throw new ContractError('the mock token must be a non-empty string');
+  const heartbeatMs = options.heartbeatMs ?? DEFAULT_STREAM_HEARTBEAT_MS;
+  if (!Number.isFinite(heartbeatMs) || heartbeatMs <= 0) {
+    throw new ContractError('heartbeatMs must be a positive finite number');
+  }
+  const streamFrameDelayMs = options.streamFrameDelayMs ?? 0;
+  if (!Number.isFinite(streamFrameDelayMs) || streamFrameDelayMs < 0) {
+    throw new ContractError('streamFrameDelayMs must be a non-negative finite number');
+  }
+  const writeTimeoutMs = options.writeTimeoutMs ?? DEFAULT_STREAM_WRITE_TIMEOUT_MS;
+  if (!Number.isFinite(writeTimeoutMs) || writeTimeoutMs <= 0) {
+    throw new ContractError('writeTimeoutMs must be a positive finite number');
+  }
   const origins = options.allowOrigins !== undefined && options.allowOrigins.length > 0 ? [...options.allowOrigins] : [...DEFAULT_ORIGINS];
   const allowedOrigins = new Set(origins);
   const allowedHosts = new Set(['127.0.0.1', 'localhost', '[::1]', host]);
@@ -207,9 +368,12 @@ export async function startContractMockServer(options: ContractMockServerOptions
       scenario: options.scenario,
       methodScenarios: options.methodScenarios,
       cases: options.cases,
+      streamReplay: options.streamReplay,
     },
     { presets: options.presets },
   );
+  const activeStreams = new Set<(destroy?: boolean) => void>();
+  const digestHeader = { 'X-Mobe-Catalog-Digest': table.digest };
 
   const send = (response: ServerResponse, origin: string | undefined, reply: MockResponse, extra: Record<string, string> = {}) => {
     const body = Buffer.from(JSON.stringify(reply.payload), 'utf8');
@@ -222,12 +386,86 @@ export async function startContractMockServer(options: ContractMockServerOptions
     for (const [name, value] of Object.entries({ ...corsHeaders(origin), ...extra })) response.setHeader(name, value);
     response.end(body);
   };
+  const sendStream = (request: IncomingMessage, response: ServerResponse, origin: string | undefined, plan: MockStreamPlan) => {
+    response.statusCode = 200;
+    response.setHeader('Content-Type', SSE_CONTENT_TYPE);
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Connection', 'close');
+    response.setHeader('X-Mobe-Request-Id', plan.requestId);
+    response.setHeader('X-Mobe-Catalog-Digest', table.digest);
+    for (const [name, value] of Object.entries(corsHeaders(origin))) response.setHeader(name, value);
+    response.flushHeaders();
+
+    let cleaned = false;
+    const frameTimers: Array<ReturnType<typeof setTimeout>> = [];
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      for (const timer of frameTimers) clearTimeout(timer);
+      frameTimers.length = 0;
+      if (heartbeatTimer !== null) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      activeStreams.delete(stop);
+      response.off('close', onDisconnect);
+      response.off('error', onDisconnect);
+      request.off('aborted', onDisconnect);
+    };
+
+    const writer = createNodeStreamWriter(response, { writeTimeoutMs, onClose: cleanup });
+    const stop = (destroy = false) => writer.close(destroy);
+    const onDisconnect = () => writer.close(false);
+
+    activeStreams.add(stop);
+    response.on('close', onDisconnect);
+    response.on('error', onDisconnect);
+    request.on('aborted', onDisconnect);
+
+    const afterFrames = () => {
+      if (writer.closed) return;
+      if (plan.closeAfterFrames) {
+        writer.end();
+        return;
+      }
+      heartbeatTimer = setInterval(() => {
+        writer.write(SSE_HEARTBEAT_COMMENT, 'heartbeat');
+      }, heartbeatMs);
+      heartbeatTimer.unref?.();
+    };
+
+    if (!writer.write(plan.frames[0].encoded, 'frame')) return;
+    if (plan.frames.length === 1) {
+      afterFrames();
+      return;
+    }
+    if (streamFrameDelayMs <= 0) {
+      for (let index = 1; index < plan.frames.length; index += 1) {
+        if (!writer.write(plan.frames[index].encoded, 'frame')) return;
+      }
+      afterFrames();
+      return;
+    }
+    for (let index = 1; index < plan.frames.length; index += 1) {
+      const frame = plan.frames[index];
+      const last = index === plan.frames.length - 1;
+      const timer = setTimeout(() => {
+        if (!writer.write(frame.encoded, 'frame')) return;
+        if (last) afterFrames();
+      }, streamFrameDelayMs * index);
+      timer.unref?.();
+      frameTimers.push(timer);
+    }
+  };
   const corsHeaders = (origin: string | undefined): Record<string, string> =>
     origin !== undefined && allowedOrigins.has(origin)
       ? {
           'Access-Control-Allow-Origin': origin,
           Vary: 'Origin',
-          'Access-Control-Expose-Headers': 'X-Mobe-Request-Id',
+          'Access-Control-Expose-Headers': 'X-Mobe-Request-Id, X-Mobe-Catalog-Digest',
         }
       : {};
   const fail = (response: ServerResponse, origin: string | undefined, status: number, code: string, message: string) =>
@@ -267,7 +505,7 @@ export async function startContractMockServer(options: ContractMockServerOptions
       if (url === '/healthz') return send(response, origin, { status: 200, payload: { ok: true } });
       if (url === '/mock/contract') {
         if (!sameToken(authorization, token)) return unauthorized(response, origin);
-        return send(response, origin, { status: 200, payload: mock.describe() });
+        return send(response, origin, { status: 200, payload: mock.describe() }, digestHeader);
       }
       if (url.startsWith(PREFIX)) return fail(response, origin, 405, 'HTTP_METHOD_NOT_ALLOWED', 'method is not allowed');
       return fail(response, origin, 404, 'METHOD_NOT_FOUND', 'unknown path');
@@ -288,6 +526,19 @@ export async function startContractMockServer(options: ContractMockServerOptions
     const length = Number(rawLength);
     if (length < 0) return fail(response, origin, 400, 'INVALID_REQUEST', 'Content-Length is negative');
     if (length > MAX_BODY_BYTES) return fail(response, origin, 413, 'HTTP_BODY_TOO_LARGE', 'request body is too large');
+    const entry = table.methods[method];
+    const pinnedDigest = header(request, 'x-mobe-catalog-digest');
+    if (entry !== undefined && pinnedDigest !== undefined && pinnedDigest !== table.digest) {
+      return send(
+        response,
+        origin,
+        mock.errorResponse('CATALOG_MISMATCH', 'the request catalog digest differs from the mock contract digest', {
+          status: 409,
+          method,
+        }),
+        digestHeader,
+      );
+    }
     const body = await readBody(request, length);
     if (body === null) return fail(response, origin, 400, 'INVALID_REQUEST', 'request body is truncated');
     let params: unknown;
@@ -296,7 +547,37 @@ export async function startContractMockServer(options: ContractMockServerOptions
     } catch {
       return fail(response, origin, 400, 'INVALID_REQUEST', 'request body must be a JSON object');
     }
-    return send(response, origin, mock.handle(method, params));
+    if (entry === undefined) return send(response, origin, mock.handle(method, params), digestHeader);
+    const accept = header(request, 'accept');
+    if (entry.stream) {
+      if (!acceptsEventStream(accept) || !pinnedDigest) {
+        return send(
+          response,
+          origin,
+          mock.errorResponse('INVALID_ARGUMENT', 'stream requires Accept and catalog pin', {
+            status: 400,
+            method,
+          }),
+          digestHeader,
+        );
+      }
+      const opened = mock.openStream(method, params);
+      if (opened.kind === 'error') return send(response, origin, opened.response, digestHeader);
+      sendStream(request, response, origin, opened);
+      return;
+    }
+    if (!acceptsJson(accept)) {
+      return send(
+        response,
+        origin,
+        mock.errorResponse('HTTP_NOT_ACCEPTABLE', 'unary methods require Accept: application/json', {
+          status: 406,
+          method,
+        }),
+        digestHeader,
+      );
+    }
+    return send(response, origin, mock.handle(method, params), digestHeader);
   };
   const unauthorized = (response: ServerResponse, origin: string | undefined) =>
     fail(response, origin, 401, 'HTTP_UNAUTHORIZED', 'a mock bearer token is required');
@@ -321,6 +602,7 @@ export async function startContractMockServer(options: ContractMockServerOptions
     origins,
     close: () =>
       new Promise<void>((resolve) => {
+        for (const stop of [...activeStreams]) stop(true);
         server.close(() => resolve());
         server.closeAllConnections();
       }),
@@ -332,6 +614,7 @@ interface CliArguments {
   preset?: string;
   methodScenarios: Record<string, string>;
   cases: Record<string, string>;
+  streamReplay?: Record<string, string[]>;
   token?: string;
   host: string;
   port: number;
@@ -350,7 +633,20 @@ function pair(value: string, label: string): [string, string] {
 
 export function parseArguments(argv: readonly string[]): CliArguments {
   const parsed: CliArguments = { methodScenarios: {}, cases: {}, host: '127.0.0.1', port: 8770, allowOrigins: [], check: false };
-  const valued = ['--scenario', '--preset', '--method-scenario', '--case', '--token', '--host', '--port', '--allow-origin', '--openapi', '--envelope', '--presets'];
+  const valued = [
+    '--scenario',
+    '--preset',
+    '--method-scenario',
+    '--case',
+    '--stream-replay',
+    '--token',
+    '--host',
+    '--port',
+    '--allow-origin',
+    '--openapi',
+    '--envelope',
+    '--presets',
+  ];
   for (let index = 0; index < argv.length; index += 1) {
     let name = argv[index];
     let value: string | undefined;
@@ -383,6 +679,17 @@ export function parseArguments(argv: readonly string[]): CliArguments {
         const target = name === '--case' ? parsed.cases : parsed.methodScenarios;
         if (method in target) throw new ContractError(`${name} repeats method '${method}'`);
         target[method] = item;
+        break;
+      }
+      case '--stream-replay': {
+        const [method, rawList] = pair(value, name);
+        parsed.streamReplay ??= {};
+        if (method in parsed.streamReplay) throw new ContractError(`${name} repeats method '${method}'`);
+        const items = rawList.split(',').map((entry) => entry.trim());
+        if (items.length === 0 || items.some((entry) => entry === '')) {
+          throw new ContractError(`${name} must be METHOD=CASE1,CASE2`);
+        }
+        parsed.streamReplay[method] = items;
         break;
       }
       case '--token':
@@ -431,6 +738,15 @@ function checkLines(mock: ContractMock): { out: string[]; err: string[] } {
     if (reply.payload.ok === true && !['success', 'empty', 'unconfigured'].includes(example.kind)) {
       err.push(`${name}/${example.name}: answered ok:true for an example of kind ${example.kind}`);
     }
+    if (table.methods[name].stream) {
+      const opened = mock.openStream(name, example.params);
+      const expectsSuccess = ['success', 'empty', 'unconfigured'].includes(example.kind);
+      if (expectsSuccess && opened.kind !== 'stream') {
+        err.push(`${name}/${example.name}: stream method refused a declared ${example.kind} example`);
+      } else if (!expectsSuccess && opened.kind === 'stream') {
+        err.push(`${name}/${example.name}: stream method answered ok:true for an example of kind ${example.kind}`);
+      }
+    }
     if (example.kind === 'invalid-params') {
       const entry = table.methods[name];
       const valid = entry.examples.find((other) => other.kind !== 'invalid-params' && schemaErrors(entry.paramsSchema, other.params).length === 0);
@@ -459,6 +775,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       scenario: args.scenario as Scenario | undefined,
       methodScenarios: args.methodScenarios as Record<string, Scenario>,
       cases: args.cases,
+      streamReplay: args.streamReplay,
       openapiPath: args.openapiPath,
       envelopePath: args.envelopePath,
       presets: args.presetsPath === undefined ? undefined : (readJson(args.presetsPath, 'preset document') as PresetDocument),

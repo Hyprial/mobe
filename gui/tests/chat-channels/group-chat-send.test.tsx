@@ -250,8 +250,7 @@ describe('ChatView group send and reply', () => {
     vi.useRealTimers();
   });
 
-  it('handles in-flight (one click one request), accepted optimistic row, and id-based replacement on refresh', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  it('shows a sending bubble and replaces it by receipt ID even if history arrives first', async () => {
     let resolvePost!: (value: unknown) => void;
     let historyPhase = 0;
     const historySpy = vi.fn(async (_id: string, _cursor?: string, mode?: string) => {
@@ -268,12 +267,14 @@ describe('ChatView group send and reply', () => {
         origin: {},
         messageClass: 'interaction',
       };
-      if (historyPhase >= 2) {
-        return {
-          entries: mode === 'after' ? [sentEntry] : [...baseEntries, sentEntry],
-          nextCursor: null,
-          headCursor: 'h-2',
-        };
+      if (historyPhase === 3 && mode === 'after') {
+        throw Object.assign(new Error('cursor expired'), { code: 'INVALID_ARGUMENT' });
+      }
+      if (historyPhase > 2) {
+        return { entries: mode === 'after' ? [] : baseEntries, nextCursor: null, headCursor: 'h-3' };
+      }
+      if (historyPhase === 2) {
+        return { entries: [sentEntry], nextCursor: null, headCursor: 'h-2' };
       }
       return { entries: baseEntries, nextCursor: null, headCursor: 'h-1' };
     });
@@ -283,7 +284,11 @@ describe('ChatView group send and reply', () => {
       postInvoke: () => new Promise((resolve) => { resolvePost = resolve; }),
     });
 
-    render(<ChatShell capabilities={capabilities} />);
+    let notify!: (kind: 'history' | 'reset' | 'interrupted') => void;
+    render(<ChatShell capabilities={{ ...capabilities, watchHistory: (_id, callback) => {
+      notify = callback;
+      return vi.fn();
+    } }} />);
     const list = await screen.findByRole('list', { name: '消息' });
     await within(list).findByText('ready to tag release');
 
@@ -297,9 +302,14 @@ describe('ChatView group send and reply', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(postCalls).toHaveLength(1);
-    expect(screen.getByText('发送中…')).toHaveAttribute('role', 'status');
+    expect(within(list).getByText('发送中…')).toHaveAttribute('role', 'status');
+    expect(within(list).getByText('ship v1.0')).toBeVisible();
+    expect(within(list).queryByRole('button', { name: '回复：ship v1.0' })).toBeNull();
     expect(historySpy).toHaveBeenCalledTimes(1);
 
+    await act(async () => { notify('history'); });
+    expect(list.querySelector('[data-message-id="m-sent-1"]')).toBeInTheDocument();
+    expect(within(list).getByText('发送中…')).toBeVisible();
     await act(async () => {
       resolvePost({
         ok: true,
@@ -311,15 +321,18 @@ describe('ChatView group send and reply', () => {
       });
     });
 
-    expect(await within(list).findByText('ship v1.0')).toBeVisible();
     expect(input).toHaveValue('');
-    expect(historySpy).toHaveBeenCalledTimes(1);
+    expect(historySpy).toHaveBeenCalledTimes(2);
+    expect(within(list).getAllByText('ship v1.0')).toHaveLength(1);
+    expect(within(list).queryByText('发送中…')).toBeNull();
 
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-    });
-    await waitFor(() => expect(historySpy).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(within(list).getAllByText('ship v1.0')).toHaveLength(1));
+    await act(async () => { notify('interrupted'); });
+    expect(screen.getByText('实时消息更新已中断。')).toBeVisible();
+    expect(screen.getByText('ready to tag release')).toBeVisible();
+    expect(screen.queryByText('ship v1.0')).toBeNull();
+    await act(async () => { notify('reset'); });
+    expect(screen.queryByText('实时消息更新已中断。')).toBeNull();
+    expect(postCalls).toHaveLength(1);
   });
 
   it('supports replying only to ordinary messages and sends replyTo in conversations.post', async () => {
@@ -400,21 +413,33 @@ describe('ChatView group send and reply', () => {
   });
 
   it('shows unknown notice without retry button, preserves draft, allows dismissing, and keeps 1:1 send working', async () => {
+    const history = vi.fn<GroupChatReadApi['history']>()
+      .mockResolvedValueOnce({ entries: baseEntries, nextCursor: null, headCursor: 'h-1' })
+      .mockResolvedValue({ entries: [], nextCursor: null, headCursor: 'h-1' });
     const { capabilities, postCalls, directCalls } = makeCapabilities({
+      groupHistory: history,
       postInvoke: async () => { throw new Error('socket closed'); },
     });
 
-    render(<ChatShell capabilities={capabilities} withRecents />);
+    const route = render(<ChatShell capabilities={capabilities} withRecents />);
     const groupInput = await screen.findByRole('textbox', { name: '发消息' });
     fireEvent.change(groupInput, { target: { value: 'ambiguous group msg' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     expect(await screen.findByText(GROUP_POST_UNKNOWN_NOTICE)).toBeVisible();
+    expect(screen.getByText('待核对')).toBeVisible();
+    expect(document.querySelector('li[data-message-id^="local:send:"] .chat-message__bubble')).toBeNull();
+    await waitFor(() => expect(history).toHaveBeenCalledWith(GROUP_ID, 'h-1', 'after'));
+    expect(postCalls).toHaveLength(1);
     expect(groupInput).toHaveValue('ambiguous group msg');
     expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     expect(postCalls).toHaveLength(1);
 
+    route.unmount();
+    render(<ChatShell capabilities={capabilities} withRecents />);
+    expect(await screen.findByText(GROUP_POST_UNKNOWN_NOTICE)).toBeVisible();
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
     const nav = screen.getByRole('navigation', { name: '最近对话' });
     fireEvent.click(within(nav).getByRole('button', { name: /worker/ }));
     const directInput = await screen.findByRole('textbox', { name: '发消息' });

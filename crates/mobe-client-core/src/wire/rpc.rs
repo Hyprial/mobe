@@ -21,6 +21,7 @@ pub const FORBIDDEN_IDENTITY_FIELDS: &[&str] = &[
     "operator",
     "principal",
     "owner",
+    "sessionRef",
 ];
 
 /// Wire RPC request envelope sent from mobile client to PC daemon.
@@ -44,8 +45,8 @@ pub fn build_read_request(
     method: &MethodDescriptor,
     params: Value,
 ) -> Result<RpcRequest, ClientError> {
-    if method.mutates {
-        return Err(ClientError::InvalidRequest("expected read method".into()));
+    if method.mutates || !method.is_unary() {
+        return Err(ClientError::InvalidRequest("expected unary read method".into()));
     }
     validate_req(&request_id, &params)?;
     Ok(RpcRequest {
@@ -66,7 +67,7 @@ pub fn build_write_request(
     params: Value,
     operation_key: String,
 ) -> Result<RpcRequest, ClientError> {
-    if !method.mutates {
+    if !method.mutates || !method.is_unary() {
         return Err(ClientError::InvalidRequest("expected write method".into()));
     }
     validate_req(&request_id, &params)?;

@@ -33,7 +33,7 @@ async function checkDrafts(width) {
         const method = request.url().split('/').pop();
         if (method === 'message.send' || method === 'conversations.post') writes.push(method);
       });
-      await page.goto(gui.launchUrl, { waitUntil: 'networkidle' });
+      await page.goto(gui.launchUrl, { waitUntil: 'domcontentloaded' });
       await page.locator('.app-frame').waitFor();
       if (width > 390) await openChatPage(page);
       const chat = chatPage(page);

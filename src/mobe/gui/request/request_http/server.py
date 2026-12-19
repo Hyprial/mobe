@@ -25,17 +25,11 @@ stamped in between authenticate with the old bearer and be admitted by the new
 object.  A request the transport stamped (``started``, before it checks the
 bearer) at or before the open stamp is refused ``DAEMON_UNAVAILABLE``, not
 dispatched, because it may have been authenticated with the previous bearer.
-The stamp is taken after the swap, never before: a stamp taken before it would
-let a request stamped in between pass with the old bearer.  The new bearer is
-published only afterwards, so a request carrying it is stamped later and is
-admitted at once; it waits only on ``_refresh_lock`` for a ``rebind`` still
-writing the file.  If the write fails the binding is closed for good, so every
-waiter is refused, none dispatches, and the server stops.  The caller
-closes the previous daemon handle before it calls ``rebind``: a request already
-inside it completes under the principal it was admitted with, a later one is
-refused by the closed handle.  A refusal before the install leaves the previous
-binding in place.  The endpoint, the process and the listener never change; the
-bearer is not logged, and ``server.json`` is replaced atomically with mode 0600.
+Publish the bearer after the swap by atomic 0600 replacement of ``server.json``.
+Publication failure closes admission and stops the server. The caller retires
+the old handle before rebind. In-flight unary calls retain their principal,
+streams recheck the binding before forwarding each frame. Refusal before the
+swap leaves the previous binding installed. Never log the bearer.
 
 Decision: embedded-request-http-listen-false-20261119 (2822, B1).  A server built
 with ``listen=False`` is the same dispatch without a listener: ``start`` runs the
@@ -114,6 +108,7 @@ from .errors import HttpFailure, status_for
 
 if TYPE_CHECKING:
     import uvicorn
+    from .streams import StreamAdmission
 
 
 class StartupRefusal(Exception):
@@ -686,20 +681,21 @@ class RequestHttpServer:
         started: float,
         params: dict[str, Any],
         expected_digest: str | None,
-    ) -> _Envelope:
+        stream: bool = False,
+    ) -> _Envelope | StreamAdmission:
         try:
             admitted = self._admit(started)
             view, _phase = self.refresh(force=False, binding=admitted)
             self._still(admitted)
         except HttpFailure as failure:
             return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
-        result = self._dispatch(admitted, view, name, request_id, started, params, expected_digest)
-        return replace(result, backend=view.backend)
+        result = self._dispatch(admitted, view, name, request_id, started, params, expected_digest, stream)
+        return replace(result, backend=view.backend) if isinstance(result, _Envelope) else result
 
     def _dispatch(
         self, admitted: _Binding, view: CatalogView, name: str, request_id: str, started: float,
-        params: dict[str, Any], expected_digest: str | None,
-    ) -> _Envelope:
+        params: dict[str, Any], expected_digest: str | None, stream: bool,
+    ) -> _Envelope | StreamAdmission:
         if expected_digest is not None and expected_digest != view.http_contract_digest:
             failure = HttpFailure(
                 "CATALOG_MISMATCH",
@@ -719,10 +715,9 @@ class RequestHttpServer:
             )
             return _Envelope(503, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
 
-        # MCP adds the daemon-verified ``actor``/``sessionRef`` pair after the
-        # tool's own params.  The daemon schema must admit that envelope so
-        # the session fence can run, but a browser is not an MCP session and
-        # must never be allowed to self-report either field over HTTP.
+        if route.mode == "server-stream" and (not stream or not expected_digest):
+            failure = HttpFailure(ipc_errors.INVALID_ARGUMENT, "stream requires Accept and catalog pin", status=400)
+            return _Envelope(400, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
         forbidden = sorted(field for field in route.http_forbidden if field in params)
         if forbidden:
             failure = HttpFailure(
@@ -739,7 +734,10 @@ class RequestHttpServer:
         selector_forbidden = False
         selector_in_body = False
         expected_selector: str | None = None
-        if mode in {"local-owner-selector", "local-owner-user-selector"}:
+        if route.mode == "server-stream" and admitted.config.owner is None:
+            if params:
+                raise HttpFailure(ipc_errors.SENDER_NOT_AUTHENTICATED, "bootstrap only admits catalog", status=403)
+        elif mode in {"local-owner-selector", "local-owner-user-selector"}:
             expected_selector = canonical_user_uri(admitted.config.owner)
         if expected_selector is not None:
             param = str(binding["param"])
@@ -801,6 +799,9 @@ class RequestHttpServer:
                 status=408,
             )
             return _Envelope(408, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
+        if route.mode == "server-stream":
+            from .streams import StreamAdmission
+            return StreamAdmission(admitted, route, request_id, params, started + min(15, request_budget), view.http_contract_digest)
         try:
             result = admitted.request_once(
                 name, params, socket_path=admitted.config.socket_path, timeout=timeout

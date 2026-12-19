@@ -20,9 +20,31 @@
  *   no credential exists to leak into the page.
  * - Host refusals use the host's envelope, codes and messages and carry the
  *   method name on method routes, as the host does.
+ *
+ * Decision update (#1286, 2026-12-18)
+ * - Stream methods (`entry.stream === true`) align with the Python session host:
+ *   missing `Accept: text/event-stream` or missing `x-mobe-catalog-digest` pin
+ *   is refused with 400 `INVALID_ARGUMENT` (`expected a pinned read-only stream`).
+ *   Valid streams return a `ReadableStream<Uint8Array>` `Response` with 200,
+ *   `content-type: text/event-stream; charset=utf-8`, `cache-control: no-store`,
+ *   `x-mobe-request-id`, `x-mobe-catalog-digest` and no `content-length`.
+ * - Backpressure is bounded by `MAX_PENDING_STREAM_FRAMES` (`highWaterMark`) and
+ *   `writeTimeoutMs`: heartbeats never enqueue while `desiredSize <= 0`, and
+ *   stalled readers that do not pull are closed cleanly after `writeTimeoutMs`.
+ *   Streams also clean up on `AbortSignal` abort, `reader.cancel()`, session
+ *   expiry, refresh, or logout.
  */
 
-import type { ContractMock, MockResponse } from './respond.ts';
+import type { ContractMock, MockResponse, MockStreamPlan } from './respond.ts';
+import {
+  DEFAULT_STREAM_HEARTBEAT_MS,
+  DEFAULT_STREAM_WRITE_TIMEOUT_MS,
+  MAX_PENDING_STREAM_FRAMES,
+  SSE_CONTENT_TYPE,
+  SSE_HEARTBEAT_COMMENT,
+  SSE_MEDIA_TYPE,
+  acceptsJson,
+} from './stream.ts';
 
 export const MOCK_ORIGIN = 'http://contract-mock.invalid';
 
@@ -38,6 +60,9 @@ export interface ContractMockFetchOptions {
   principal?: ContractMockPrincipal;
   sessionTtlMs?: number;
   random?: () => string;
+  heartbeatMs?: number;
+  streamFrameDelayMs?: number;
+  writeTimeoutMs?: number;
 }
 
 interface Refusal {
@@ -54,6 +79,7 @@ interface BrowserSessionState {
   expiresAt: number;
   controlExpiresAt: number;
   checkedInvites: Map<string, number>;
+  activeStreams: Set<() => void>;
 }
 
 const DEFAULT_PRINCIPAL: ContractMockPrincipal = { owner: 'owner', node: 'node', actor: 'user:owner' };
@@ -168,6 +194,9 @@ export function createContractMockFetch(
   const principal = options.principal ?? DEFAULT_PRINCIPAL;
   const ttl = options.sessionTtlMs ?? DEFAULT_TTL_MS;
   const token = options.random ?? randomToken;
+  const heartbeatMs = options.heartbeatMs ?? DEFAULT_STREAM_HEARTBEAT_MS;
+  const streamFrameDelayMs = options.streamFrameDelayMs ?? 0;
+  const writeTimeoutMs = options.writeTimeoutMs ?? DEFAULT_STREAM_WRITE_TIMEOUT_MS;
   const table = mock.table;
   const names = Object.keys(table.methods);
   const sessions = new Map<string, BrowserSessionState>();
@@ -179,6 +208,7 @@ export function createContractMockFetch(
       callable: true,
       state: 'available',
       mutates: table.methods[name].mutates,
+      ...(table.methods[name].stream ? { mode: 'server-stream' } : {}),
     }));
   const principalView = { kind: 'serving', owner: principal.owner, node: principal.node, actor: principal.actor };
 
@@ -210,6 +240,7 @@ export function createContractMockFetch(
     const state = sessions.get(view);
     if (state === undefined) return null;
     if (state.controlExpiresAt <= now()) {
+      for (const close of [...state.activeStreams]) close();
       sessions.delete(view);
       return null;
     }
@@ -235,6 +266,10 @@ export function createContractMockFetch(
   };
 
   const mint = (id: string, view: string, controlExpiresAt: number): Response => {
+    const previous = sessions.get(view);
+    if (previous !== undefined) {
+      for (const close of [...previous.activeStreams]) close();
+    }
     const at = now();
     const state: BrowserSessionState = {
       view,
@@ -243,6 +278,7 @@ export function createContractMockFetch(
       expiresAt: Math.min(at + ttl, controlExpiresAt),
       controlExpiresAt,
       checkedInvites: new Map(),
+      activeStreams: new Set(),
     };
     sessions.set(view, state);
     return ok(id, sessionBody(id, state));
@@ -278,6 +314,176 @@ export function createContractMockFetch(
     return mint(id, view, control.controlExpiresAt);
   };
 
+  const methodEnvelopeResponse = (reply: MockResponse): Response => {
+    const headersOut: Record<string, string> = { 'x-mobe-catalog-digest': table.digest };
+    const requestId = reply.payload.requestId;
+    if (typeof requestId === 'string') headersOut['x-mobe-request-id'] = requestId;
+    if (typeof reply.payload.dispatch === 'string') headersOut['x-mobe-dispatch'] = reply.payload.dispatch;
+    return respond(reply.status, reply.payload, headersOut);
+  };
+
+  const streamResponse = (
+    state: BrowserSessionState,
+    plan: MockStreamPlan,
+    signal: AbortSignal | null | undefined,
+  ): Response => {
+    if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+    const encoder = new TextEncoder();
+    let closed = false;
+    let endWhenDrained = false;
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const pending: Uint8Array[] = [];
+    const frameTimers: Array<ReturnType<typeof setTimeout>> = [];
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearStallTimer = () => {
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+
+    const armStallTimer = () => {
+      if (stallTimer !== null || closed) return;
+      stallTimer = setTimeout(() => {
+        stallTimer = null;
+        closeStream();
+      }, writeTimeoutMs);
+    };
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearStallTimer();
+      pending.length = 0;
+      for (const timer of frameTimers) clearTimeout(timer);
+      frameTimers.length = 0;
+      if (heartbeatTimer !== null) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      state.activeStreams.delete(closeStream);
+      signal?.removeEventListener('abort', closeStream);
+    };
+
+    const closeStream = () => {
+      if (closed) return;
+      cleanup();
+      try {
+        streamController?.close();
+      } catch {
+        return;
+      }
+    };
+
+    const enqueueText = (text: string, kind: 'frame' | 'heartbeat'): boolean => {
+      if (closed || streamController === null) return false;
+      const desired = streamController.desiredSize ?? 0;
+      if (desired <= 0) {
+        armStallTimer();
+        if (kind === 'heartbeat') return true;
+        if (pending.length >= MAX_PENDING_STREAM_FRAMES) {
+          closeStream();
+          return false;
+        }
+        pending.push(encoder.encode(text));
+        return true;
+      }
+      try {
+        streamController.enqueue(encoder.encode(text));
+      } catch {
+        cleanup();
+        return false;
+      }
+      if ((streamController.desiredSize ?? 0) <= 0) armStallTimer();
+      return true;
+    };
+
+    const afterFrames = () => {
+      if (closed) return;
+      if (plan.closeAfterFrames) {
+        if (pending.length > 0) {
+          endWhenDrained = true;
+          armStallTimer();
+        } else {
+          closeStream();
+        }
+        return;
+      }
+      heartbeatTimer = setInterval(() => {
+        if (live(state.view) !== state || state.expiresAt <= now()) {
+          closeStream();
+          return;
+        }
+        enqueueText(SSE_HEARTBEAT_COMMENT, 'heartbeat');
+      }, heartbeatMs);
+    };
+
+    const body = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          streamController = controller;
+          state.activeStreams.add(closeStream);
+          if (signal?.aborted) {
+            closeStream();
+            return;
+          }
+          signal?.addEventListener('abort', closeStream, { once: true });
+          if (!enqueueText(plan.frames[0].encoded, 'frame')) return;
+          if (plan.frames.length === 1) {
+            afterFrames();
+            return;
+          }
+          if (streamFrameDelayMs <= 0) {
+            for (let index = 1; index < plan.frames.length; index += 1) {
+              if (!enqueueText(plan.frames[index].encoded, 'frame')) return;
+            }
+            afterFrames();
+            return;
+          }
+          for (let index = 1; index < plan.frames.length; index += 1) {
+            const frame = plan.frames[index];
+            const last = index === plan.frames.length - 1;
+            const timer = setTimeout(() => {
+              if (!enqueueText(frame.encoded, 'frame')) return;
+              if (last) afterFrames();
+            }, streamFrameDelayMs * index);
+            frameTimers.push(timer);
+          }
+        },
+        pull(controller) {
+          clearStallTimer();
+          while (pending.length > 0 && (controller.desiredSize ?? 0) > 0) {
+            const next = pending.shift()!;
+            try {
+              controller.enqueue(next);
+            } catch {
+              cleanup();
+              return;
+            }
+          }
+          if (pending.length === 0 && endWhenDrained) closeStream();
+        },
+        cancel() {
+          cleanup();
+        },
+      },
+      { highWaterMark: MAX_PENDING_STREAM_FRAMES },
+    );
+
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'content-type': SSE_CONTENT_TYPE,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'x-mobe-request-id': plan.requestId,
+        'x-mobe-catalog-digest': table.digest,
+      },
+    });
+  };
+
   const callMethod = async (
     method: string,
     command: string,
@@ -297,6 +503,24 @@ export function createContractMockFetch(
     }
     const params = await readObject(input, init, headers, MAX_REQUEST_BYTES, method);
     authenticate(headers);
+    const accept = headers.get('accept');
+    if (entry.stream) {
+      if (entry.mutates || accept !== SSE_MEDIA_TYPE || !headers.get('x-mobe-catalog-digest')) {
+        throw refuse(400, 'INVALID_ARGUMENT', 'expected a pinned read-only stream', method);
+      }
+      const opened = mock.openStream(method, params);
+      if (opened.kind === 'error') return methodEnvelopeResponse(opened.response);
+      const signal = init?.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
+      return streamResponse(state, opened, signal);
+    }
+    if (!acceptsJson(accept)) {
+      return methodEnvelopeResponse(
+        mock.errorResponse('HTTP_NOT_ACCEPTABLE', 'unary methods require Accept: application/json', {
+          status: 406,
+          method,
+        }),
+      );
+    }
     if (method === table.envelope.sessionInvite.confirm) {
       const operation = params.operationId;
       if (Object.keys(params).length !== 1 || typeof operation !== 'string') {
@@ -321,11 +545,7 @@ export function createContractMockFetch(
       state.checkedInvites.set(preview.operationId, expiresAtMs);
       reply.payload.result = { ...preview, expiresAtMs };
     }
-    const headersOut: Record<string, string> = { 'x-mobe-catalog-digest': table.digest };
-    const requestId = reply.payload.requestId;
-    if (typeof requestId === 'string') headersOut['x-mobe-request-id'] = requestId;
-    if (typeof reply.payload.dispatch === 'string') headersOut['x-mobe-dispatch'] = reply.payload.dispatch;
-    return respond(reply.status, reply.payload, headersOut);
+    return methodEnvelopeResponse(reply);
   };
 
   const route = async (input: RequestInfo | URL, init: RequestInit | undefined, id: string): Promise<Response> => {
@@ -353,6 +573,7 @@ export function createContractMockFetch(
       if (!sameText(state.csrf, headers.get('x-mobe-csrf'))) {
         throw refuse(403, 'CSRF_REJECTED', 'the mutation CSRF value is missing or no longer current');
       }
+      for (const close of [...state.activeStreams]) close();
       sessions.delete(state.view);
       return ok(id, { revoked: true });
     }
@@ -395,6 +616,7 @@ export function createContractMockFetch(
             state: 'available',
             callable: true,
             mutates: table.methods[name].mutates,
+            ...(table.methods[name].stream ? { mode: 'server-stream' } : {}),
           })),
         },
         { 'x-mobe-request-id': id, 'x-mobe-catalog-digest': table.digest },

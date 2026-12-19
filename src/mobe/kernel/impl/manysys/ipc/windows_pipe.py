@@ -173,6 +173,14 @@ class PipeStream:
             if self._close_requested:
                 self._finish_requested_close()
 
+    def peer_disconnected(self) -> bool:
+        try:
+            with self._owned_io():
+                win32pipe.PeekNamedPipe(self.handle, 1)
+        except (OSError, pywintypes.error):
+            return True
+        return False
+
     def client_pid(self) -> int | None:
         """Read only the connected server handle, never a caller's declared PID."""
         try:

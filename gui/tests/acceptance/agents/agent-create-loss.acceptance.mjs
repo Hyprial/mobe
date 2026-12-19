@@ -27,7 +27,7 @@ async function runCreateUnknownBrowser(gui, proxy, unique) {
     page.on('request', (request) => {
       if (requestFor(request, gui.origin, 'agent.create')) creates.push(request.postDataJSON());
     });
-    await page.goto(gui.launchUrl, { waitUntil: 'networkidle' });
+    await page.goto(gui.launchUrl, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(gui.handoffPath)), 'consumed handoff removal', 10_000);
 
@@ -73,7 +73,7 @@ async function runCreateUnknownBrowser(gui, proxy, unique) {
     assert.equal(await name.inputValue(), '');
     assert.equal(await submit.isDisabled(), true);
 
-    await page.reload({ waitUntil: 'networkidle' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await checkDirectory(() => openContacts(page));
     assert.deepEqual(creates.map((request) => request.name), [unique]);

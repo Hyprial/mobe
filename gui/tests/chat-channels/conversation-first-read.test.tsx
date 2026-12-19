@@ -316,6 +316,7 @@ it('preserves loaded older pages and retries their original cursors independentl
     conversations: async () => ({ entries: [head()], nextCursor: null }),
     history: async (documentId, cursor, mode) => {
       calls.push([documentId, cursor, mode]);
+      if (mode === 'after') return { entries: [], nextCursor: null, headCursor: 'h-4', pageCompleteness: 'complete' };
       if (mode === 'tail') return {
         entries: released ? [row('m3', 3000), row('m4', 4000)] : [row('m4', 4000)],
         nextCursor: 'tail-older', headCursor: 'h-4', pageCompleteness: released ? 'complete' : 'syncing',
@@ -340,45 +341,48 @@ it('preserves loaded older pages and retries their original cursors independentl
   await controller.loadMore(TARGET);
   expect(calls).toEqual([
     [DOCUMENT, undefined, 'tail'], [DOCUMENT, 'tail-older', 'older'], [DOCUMENT, undefined, 'tail'],
-    [DOCUMENT, 'tail-older', 'older'], [DOCUMENT, 'updated-older', 'older'],
+    [DOCUMENT, 'tail-older', 'older'], [DOCUMENT, 'h-4', 'after'], [DOCUMENT, 'updated-older', 'older'],
   ]);
   expect(targetIds(controller)).toEqual(['m0', 'm1', 'm2', 'm3', 'm4']);
 });
 
-it('keeps a late direct re-read out of the selected group and polls the group independently', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-  try {
-    let resolveDirect!: (page: HistoryPage) => void;
-    const lateDirect = new Promise<HistoryPage>(resolve => { resolveDirect = resolve; });
-    const direct = vi.fn<MessageReadApi['history']>()
-      .mockResolvedValueOnce({ entries: [row('direct', 1000)], nextCursor: null, pageCompleteness: 'syncing' })
-      .mockReturnValue(lateDirect);
-    const group = vi.fn<GroupChatReadApi['history']>()
-      .mockResolvedValueOnce({ entries: [], nextCursor: null, pageCompleteness: 'syncing' })
-      .mockResolvedValue({ entries: [groupRow('group', 2000)], nextCursor: null, pageCompleteness: 'complete' });
-    const base = capabilities();
-    const caps: GuiCapabilities = {
-      ...base,
-      messageRead: { ...base.messageRead!, history: direct },
-      groupChatRead: { history: group },
-    };
-    const view = render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(direct).toHaveBeenCalledTimes(2);
-    view.rerender(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    await act(() => vi.advanceTimersByTimeAsync(2000));
-    const list = screen.getByRole('list', { name: '消息' });
-    expect(within(list).getByText('text-group')).toBeInTheDocument();
-    expect(group.mock.calls).toEqual([[GROUP_ID, undefined, 'tail'], [GROUP_ID, undefined, 'tail']]);
-    await act(async () => resolveDirect({ entries: [row('late-direct', 3000)], nextCursor: null, pageCompleteness: 'syncing' }));
-    expect(within(list).queryByText('text-late-direct')).not.toBeInTheDocument();
-    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(direct).toHaveBeenCalledTimes(2);
-  } finally {
-    vi.useRealTimers();
-  }
+it('subscribes only to the selected document and fences a late direct read and callback after switching to group', async () => {
+  let resolveDirect!: (page: HistoryPage) => void;
+  const lateDirect = new Promise<HistoryPage>(resolve => { resolveDirect = resolve; });
+  const direct = vi.fn<MessageReadApi['history']>()
+    .mockResolvedValueOnce({ entries: [row('direct', 1000)], nextCursor: null })
+    .mockReturnValue(lateDirect);
+  const group = vi.fn<GroupChatReadApi['history']>()
+    .mockResolvedValueOnce({ entries: [], nextCursor: null, pageCompleteness: 'complete' })
+    .mockResolvedValue({ entries: [groupRow('group', 2000)], nextCursor: null, pageCompleteness: 'complete' });
+  const base = capabilities();
+  const stops = new Map<string, ReturnType<typeof vi.fn>>();
+  const callbacks = new Map<string, Parameters<NonNullable<GuiCapabilities['watchHistory']>>[1]>();
+  const watchHistory: NonNullable<GuiCapabilities['watchHistory']> = (id, notify) => {
+    callbacks.set(id, notify);
+    const stop = vi.fn();
+    stops.set(id, stop);
+    return stop;
+  };
+  const caps: GuiCapabilities = { ...base, watchHistory,
+    messageRead: { ...base.messageRead!, history: direct }, groupChatRead: { history: group } };
+  const view = render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+  expect(await screen.findByText('text-direct')).toBeVisible();
+  await act(async () => { callbacks.get(DOCUMENT)?.('history'); });
+  expect(direct).toHaveBeenCalledTimes(2);
+  view.rerender(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
+  await waitFor(() => expect(callbacks.has(GROUP_ID)).toBe(true));
+  expect(stops.get(DOCUMENT)).toHaveBeenCalledOnce();
+  expect([...callbacks.keys()]).toEqual([DOCUMENT, GROUP_ID]);
+  await act(async () => { callbacks.get(GROUP_ID)?.('reset'); });
+  expect(await screen.findByText('text-group')).toBeInTheDocument();
+  expect(group.mock.calls).toEqual([[GROUP_ID, undefined, 'tail'], [GROUP_ID, undefined, 'tail']]);
+  await act(async () => {
+    callbacks.get(DOCUMENT)?.('reset');
+    resolveDirect({ entries: [row('late-direct', 3000)], nextCursor: null });
+  });
+  expect(screen.queryByText('text-late-direct')).not.toBeInTheDocument();
+  expect(direct).toHaveBeenCalledTimes(2);
 });
 
 describe.each(['direct', 'group', 'read-only'] as const)('%s first read with no visible rows', mode => {
@@ -496,7 +500,7 @@ describe('ChatView presents the first read of a 1:1 conversation', () => {
     expect(container.textContent).not.toMatch(/text-/);
   });
 
-  it('keeps a syncing page polling the same page on the page timer', async () => {
+  it('retries a syncing page at its original cursor with backoff', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
       const calls: HistoryCall[] = [];
@@ -510,7 +514,7 @@ describe('ChatView presents the first read of a 1:1 conversation', () => {
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(calls).toHaveLength(1);
       await act(() => vi.advanceTimersByTimeAsync(2_000));
-      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
       expect(calls.map(call => [call[1], call[2]])).toEqual([[undefined, 'tail'], [undefined, 'tail'], [undefined, 'tail']]);
     } finally {
       vi.useRealTimers();
@@ -617,7 +621,7 @@ describe('ChatView presents the first read of a group conversation', () => {
     for (const text of [SYNCING, EMPTY_VIEW, QUEUE_ONLY]) expect(screen.queryByText(text)).not.toBeInTheDocument();
   });
 
-  it('keeps a syncing group page polling the same page on the page timer', async () => {
+  it('retries a syncing group page at its original cursor with backoff', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
       const calls: HistoryCall[] = [];
@@ -629,7 +633,7 @@ describe('ChatView presents the first read of a group conversation', () => {
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(calls).toHaveLength(1);
       await act(() => vi.advanceTimersByTimeAsync(2_000));
-      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
       expect(calls.map(call => [call[1], call[2]])).toEqual([[undefined, 'tail'], [undefined, 'tail'], [undefined, 'tail']]);
     } finally {
       vi.useRealTimers();
@@ -655,7 +659,7 @@ describe('Read-only ChatView presents the first read without a composer', () => 
     };
   }
 
-  it('polls only the selected conversation and discards a late response from the other conversation', async () => {
+  it('retries syncing only for the selected conversation and discards a late response from the other conversation', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
       let resolveFirst!: (page: HistoryPage) => void;

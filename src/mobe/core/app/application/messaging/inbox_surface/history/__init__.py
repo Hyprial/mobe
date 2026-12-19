@@ -858,10 +858,15 @@ def _after_page(
         entry=entry,
         conversation_id=conversation_id,
         entries=page,
-        head_cursor=_head_cursor(
-            read,
-            participant=participant,
-            conversation_id=conversation_id,
+        head_cursor=(
+            _head_cursor(read, participant=participant, conversation_id=conversation_id)
+            if has_more
+            else _encode_cursor_position_v2(
+                (page[-1].created_at_ms, page[-1].message_id) if page else position,
+                conversation_id=conversation_id,
+                participant=participant,
+                kind=_HISTORY_KIND_AFTER,
+            )
         ),
         next_cursor=(
             _encode_history_cursor_v2(
@@ -953,12 +958,23 @@ def _encode_history_cursor_v2(
     participant: str,
     kind: str,
 ) -> str:
+    return _encode_cursor_position_v2(
+        (message.created_at_ms, message.message_id),
+        conversation_id=conversation_id,
+        participant=participant,
+        kind=kind,
+    )
+
+
+def _encode_cursor_position_v2(
+    position: tuple[int, str], *, conversation_id: str, participant: str, kind: str,
+) -> str:
     payload = {
         "v": _HISTORY_CURSOR_VERSION_V2,
         "conversationId": conversation_id,
         "participant": participant,
-        "createdAtMs": message.created_at_ms,
-        "messageId": message.message_id,
+        "createdAtMs": position[0],
+        "messageId": position[1],
         "kind": kind,
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")

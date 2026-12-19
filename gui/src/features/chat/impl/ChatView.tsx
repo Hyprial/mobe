@@ -180,15 +180,21 @@ export function ChatView({ model, actions }: ChatViewProps) {
       <header className="chat-view__head">
         <ShellBackButton />
         <SubjectPill model={model} onOpenPanel={actions.onOpenPanel} />
-        {actions.onNewGroup && (
-          <Button size="sm" variant="ghost" className="chat-view__new-group" onClick={actions.onNewGroup}
-            title="如果 Agent 无法代办，你可以自己选择成员并确认建群">
-            新建群聊
-          </Button>
+        {(actions.onRefreshHistory || actions.onNewGroup) && (
+          <div className="chat-view__actions">
+            {actions.onRefreshHistory && <IconButton icon="arrow-clockwise" label="刷新消息" onClick={actions.onRefreshHistory} />}
+            {actions.onNewGroup && (
+              <Button size="sm" variant="ghost" className="chat-view__new-group" onClick={actions.onNewGroup}
+                title="如果 Agent 无法代办，你可以自己选择成员并确认建群">
+                新建群聊
+              </Button>
+            )}
+          </div>
         )}
       </header>
       <h1 className="sr-only" id={headingId}>{model.subject?.title ?? '聊天'}</h1>
       {model.subject && actions.tabs && <ConversationStrip key={model.subject.id} subject={model.subject} tabs={actions.tabs} closed={Boolean(closed)} />}
+      {model.historyInterrupted && <p className="chat-view__line" role="status">实时消息更新已中断。</p>}
       {model.notice && <p className="chat-view__line" role="status">{model.notice}</p>}
       {model.staleNotice && (
         <div className="chat-view__line chat-view__line--stale">

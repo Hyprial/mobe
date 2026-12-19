@@ -64,6 +64,7 @@ export interface ChatViewModel {
   readonly error: string | null;
   readonly staleNotice: string | null;
   readonly notice: string | null;
+  readonly historyInterrupted?: boolean;
   readonly subject: ChatSubjectModel | null;
   readonly items: readonly ChatItem[];
   readonly history: { readonly canLoadOlder: boolean; readonly loadingOlder: boolean; readonly notice: string | null };
@@ -101,6 +102,7 @@ export interface ChatActions extends RecapActions {
   readonly onLoadOlder?: () => void;
   readonly onLatestVisible?: () => void;
   readonly onRetryRead?: () => void;
+  readonly onRefreshHistory?: () => void;
   readonly onLookupUnknown?: () => void;
   readonly onAbandonUnknown?: () => void;
   readonly onDismissUnknown?: () => void;
@@ -131,6 +133,7 @@ export interface ChatModelInput {
   /** Why the conversation the route names cannot be opened. */
   readonly openError?: string | null;
   readonly history?: ChatHistoryInput;
+  readonly historyInterrupted?: boolean;
   readonly composer?: 'ready' | 'readonly';
   readonly draft?: string;
   readonly recapDraft?: RecapDraft;
@@ -172,8 +175,8 @@ function statusOf(input: ChatModelInput): { status: ChatStatus; error: string | 
     if (input.openError) return { status: 'error', error: input.openError, staleNotice: null };
     return { status: input.opening ? 'loading' : 'landing', error: null, staleNotice: null };
   }
-  if (!history || history.status === 'loading') return { status: 'loading', error: null, staleNotice: null };
-  const hasRows = history.messages.length > 0;
+  const hasRows = Boolean(history?.messages.length);
+  if (!history || (history.status === 'loading' && !hasRows)) return { status: 'loading', error: null, staleNotice: null };
   if (history.status === 'error') {
     return hasRows
       ? { status: 'ready', error: null, staleNotice: history.error ?? '最新消息暂时读不到。' }
@@ -195,6 +198,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
   return {
     ...statusOf(input),
     notice: input.notice ?? null,
+    historyInterrupted: input.historyInterrupted,
     subject,
     items: subject && history
       ? chatItems(history.messages, {
@@ -226,7 +230,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
       mentionCandidates: capability === 'ready' && subject?.kind === 'group' ? input.mentionCandidates ?? null : null,
     },
     membership,
-    outgoing,
+    outgoing: outgoing?.status === 'pending' && history?.messages.some(row => row.delivery === 'pending') ? null : outgoing,
     recovery: input.recovery ?? null,
     focusMessageId: subject ? input.focusMessageId ?? null : null,
     suggestions: capability === 'ready' && subject?.kind === 'direct' && subject.avatar.kind === 'agent' && history?.status === 'new'

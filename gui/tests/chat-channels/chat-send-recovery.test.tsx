@@ -163,6 +163,7 @@ it('recovers after a refresh with only the stored key and opens the recorded con
   });
   render(<Harness capabilities={caps} route={{ targetUri: TARGET.uri }} navigate={navigate} />);
   expect(await screen.findByText('该操作键已有持久发送记录；不表示对方收到，也不能证明原文与丢失输入完全一致。')).toBeInTheDocument();
+  expect(await screen.findByText('实时消息更新已中断。')).toBeVisible();
   expect(calls).toEqual([{ method: 'message.send.key_lookup', params: { operationKey: 'k'.repeat(43) } }]);
   expect(calls.some(call => call.method === 'message.send')).toBe(false);
   expect(values.has(CHAT_SEND_OPERATION_KEY_NAME)).toBe(false);

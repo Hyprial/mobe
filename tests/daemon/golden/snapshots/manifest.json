@@ -473,6 +473,10 @@
    "covered": false,
    "reason": "Daemon status read added by release/v0.5.5.4 (gui-live); not touched by phase A."
   },
+  "daemon.subscribe": {
+   "covered": false,
+   "reason": "Streaming frames have no unary result snapshot. tests/daemon/ipc/subscription covers admission, ordered notices and disconnects."
+  },
   "dispatch.matrix.resolve": {
    "covered": false,
    "reason": "Dispatch matrix resolution; not touched by S2-S7."

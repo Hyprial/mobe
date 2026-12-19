@@ -68,12 +68,14 @@ def _view(entries: list[dict] | None = None, *, local: list[dict] | None = None)
     )
 
 
-def test_only_eligible_unary_operator_routes_become_routes() -> None:
+def test_only_eligible_operator_routes_become_routes() -> None:
     view = _view()
+    assert {name for name, route in view.routes.items() if route.mode != "unary"} == {"daemon.subscribe"}
     assert view.routes["adapter.list"].http_binding["identity"] == {"mode": "none", "param": None}
     assert view.routes["message.send.lookup"].http_binding["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
     assert view.routes["message.query"].http_binding["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
     assert set(view.routes) == {
+        "daemon.subscribe",
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
         "doctor.model-catalog",
         "onboarding.status", "auth.login.begin", "auth.operation.get",

@@ -116,7 +116,10 @@ class HttpMethod:
                  f"{self.name}: unsupported state {self.state!r}")
         _require(type(self.callable) is bool, f"{self.name}: callable must be a bool")
         _require(self.reason is None or isinstance(self.reason, str), f"{self.name}: invalid reason")
-        _require(self.mode == "unary", f"{self.name}: HTTP profile requires unary mode")
+        _require(
+            self.mode == "unary" or (self.mode == "server-stream" and not self.mutates and self.confirmation == "none"),
+            f"{self.name}: HTTP profile requires unary mode or a read-only server stream",
+        )
         _require(type(self.mutates) is bool, f"{self.name}: mutates must be a bool")
         try:
             confirmation_fields(
@@ -320,6 +323,11 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
             },
         }
     }
+    if method.mode == "server-stream":
+        responses["200"] = {
+            "description": "Server-sent events, one validated result per data field",
+            "content": {"text/event-stream": {"schema": thaw_json(method.result_schema)}},
+        }
     for status in ERROR_STATUSES:
         responses[str(status)] = {
             "description": STATUS_DESCRIPTIONS[status],
@@ -525,7 +533,8 @@ def project_catalog(
             continue
         operation = result["paths"][method.path]["post"]
         request = operation["requestBody"]["content"]["application/json"]
-        success = operation["responses"]["200"]["content"]["application/json"]
+        media = "text/event-stream" if method.mode == "server-stream" else "application/json"
+        success = operation["responses"]["200"]["content"][media]
         request_examples: dict[str, Any] = {}
         success_examples: dict[str, Any] = {}
         for case in cases:
@@ -537,7 +546,7 @@ def project_catalog(
             if case["kind"] in ("success", "empty", "unconfigured"):
                 success_examples[name] = {
                     "summary": case["description"],
-                    "value": {
+                    "value": thaw_json(case["result"]) if method.mode == "server-stream" else {
                         "schemaVersion": ENVELOPE_SCHEMA_VERSION,
                         "ok": True,
                         "method": method.name,

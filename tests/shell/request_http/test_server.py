@@ -570,15 +570,11 @@ def _drift_issues(
         )
         if body != method["paramsSchema"]:
             issues.append(f"{path}: params schema drift")
-        success = _resolve_schema(
-            document,
-            operation.get("responses", {})
-            .get("200", {})
-            .get("content", {})
-            .get("application/json", {})
-            .get("schema"),
-        )
-        result = (
+        stream = method["mode"] == "server-stream"
+        media = "text/event-stream" if stream else "application/json"
+        content = operation.get("responses", {}).get("200", {}).get("content", {})
+        success = _resolve_schema(document, content.get(media, {}).get("schema"))
+        result = success if stream else (
             _resolve_schema(document, success.get("properties", {}).get("result"))
             if isinstance(success, dict)
             else None

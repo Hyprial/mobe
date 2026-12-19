@@ -14,6 +14,11 @@
  *   from the daemon-verified `HelloOk.ownerScope` (no local login/logout write
  *   actions) so unmodified `gui/dist` pages render chat/history/send/status
  *   without touching `gui/src/features/**`.
+ * - Negotiated `server-stream` methods retain literal `mode: 'server-stream'`
+ *   only when the connected descriptor advertises `server-stream`; unary and
+ *   unnegotiated methods omit `mode`. `createMobileTransport` enforces at most
+ *   one active stream per generation and cancels active streams on retire or
+ *   page visibility hide.
  */
 
 import {
@@ -61,6 +66,10 @@ export interface MobileHostSummary {
   readonly lastConnectedMs?: number;
 }
 
+export interface MobileBackendMethod extends BackendMethod {
+  readonly mode?: 'server-stream';
+}
+
 export interface MobilePublicDescriptor {
   readonly interfaceVersion: 1;
   readonly driver: 'daemon';
@@ -69,8 +78,9 @@ export interface MobilePublicDescriptor {
   readonly catalogDigest: string;
   readonly ownerScope: string;
   readonly daemonVersion: string;
-  readonly methods: readonly BackendMethod[];
+  readonly methods: readonly MobileBackendMethod[];
   readonly verifiedWrites: readonly string[];
+  readonly capabilities?: readonly string[];
 }
 
 export interface MobileSkewNotice {
@@ -134,6 +144,37 @@ export interface MobileShellBridge {
     method: string,
     params: object,
   ): Promise<TResult>;
+  streamOpen?(
+    targetHost: string,
+    generation: string,
+    method: string,
+    params: object,
+  ): Promise<string>;
+  streamRead?(streamId: string): Promise<Uint8Array | readonly number[] | null>;
+  streamClose?(streamId: string): Promise<void>;
+  suspend?(): Promise<void>;
+}
+
+export interface MobileTransportOptions {
+  readonly bridge: MobileShellBridge;
+  readonly targetHost: string;
+  readonly descriptor: MobilePublicDescriptor;
+  readonly onRetire: () => void;
+  readonly onRefreshState: () => void;
+  readonly isMethodAvailable: (method: string, params?: object) => boolean;
+  readonly closePriorStreams?: () => void;
+  readonly trackActiveStream?: (close: () => void) => () => void;
+}
+
+export interface MobileStreamTransport {
+  invoke<TResult>(method: string, params?: object): Promise<TResult>;
+  stream(
+    method: 'daemon.subscribe',
+    params: object,
+    signal: AbortSignal,
+    receive: (chunk: Uint8Array) => void,
+    catalogDigest?: string,
+  ): Promise<'disconnected' | 'refused'>;
 }
 
 export interface MobileCapabilitiesProjection {
@@ -242,6 +283,175 @@ function versionUpgradeHint(info: MobileVersionMismatchInfo): string {
     : '请升级目标电脑上的 mobe 服务端后再重新连接。';
 }
 
+const STREAM_REFUSED_CODES: ReadonlySet<string> = new Set([
+  'VERSION_MISMATCH',
+  'CATALOG_MISMATCH',
+  'INVALID_ARGUMENT',
+  'METHOD_NOT_FOUND',
+  'METHOD_NOT_CALLABLE',
+  'CONVERSATION_NOT_FOUND',
+  'CONVERSATION_NOT_MEMBER',
+  'SENDER_NOT_AUTHENTICATED',
+  'PAIRING_REQUIRED',
+  'INTRO_REQUIRED',
+]);
+
+export function normalizeMobileMethods(
+  descriptor: MobilePublicDescriptor,
+): readonly MobileBackendMethod[] {
+  const allowsStream = descriptor.capabilities?.includes('server-stream') === true;
+  return descriptor.methods.map((method) => {
+    const base: MobileBackendMethod = {
+      name: method.name,
+      callable: method.callable,
+      state: method.state,
+      mutates: method.mutates,
+    };
+    if (allowsStream && !method.mutates && method.mode === 'server-stream') {
+      return { ...base, mode: 'server-stream' as const };
+    }
+    return base;
+  });
+}
+
+function normalizeShellState(next: MobileShellState): MobileShellState {
+  if (next.status !== 'connected') return next;
+  return {
+    ...next,
+    descriptor: {
+      ...next.descriptor,
+      methods: normalizeMobileMethods(next.descriptor),
+    },
+  };
+}
+
+export function createMobileTransport({
+  bridge,
+  targetHost,
+  descriptor,
+  onRetire,
+  onRefreshState,
+  isMethodAvailable,
+  closePriorStreams,
+  trackActiveStream,
+}: MobileTransportOptions): MobileStreamTransport {
+  return {
+    async invoke<TResult>(method: string, params: object = {}): Promise<TResult> {
+      const startedAt = Date.now();
+      try {
+        return await bridge.invoke<TResult>(
+          targetHost,
+          descriptor.generation,
+          method,
+          params,
+        );
+      } catch (rawError) {
+        const bridgeError = normalizeBridgeError(rawError);
+        const bridgeTransportFailure = bridgeError.code === 'HOST_BRIDGE_TRANSPORT_ERROR'
+          && bridgeError.dispatch === 'not-dispatched';
+        if (
+          bridgeError.revoked
+          || bridgeError.code === 'CALLER_NOT_AUTHORIZED'
+          || bridgeError.code === 'BACKEND_CONNECTION_RETIRED'
+          || bridgeTransportFailure
+          || bridgeError.code === 'IPC_TIMEOUT'
+          || bridgeError.dispatch === 'unknown'
+        ) {
+          onRetire();
+          onRefreshState();
+        } else if (bridgeError.code === 'VERSION_MISMATCH') {
+          onRefreshState();
+        }
+        throw toClientFailure(bridgeError, method, descriptor.catalogDigest, startedAt);
+      }
+    },
+    async stream(
+      method: 'daemon.subscribe',
+      params: object,
+      signal: AbortSignal,
+      receive: (chunk: Uint8Array) => void,
+      catalogDigest = descriptor.catalogDigest,
+    ): Promise<'disconnected' | 'refused'> {
+      if (
+        typeof method !== 'string'
+        || !method.trim()
+        || !catalogDigest
+        || catalogDigest !== descriptor.catalogDigest
+        || signal.aborted
+        || typeof bridge.streamOpen !== 'function'
+        || typeof bridge.streamRead !== 'function'
+        || typeof bridge.streamClose !== 'function'
+      ) {
+        return 'refused';
+      }
+      if (
+        descriptor.capabilities !== undefined
+        && !descriptor.capabilities.includes('server-stream')
+      ) {
+        return 'refused';
+      }
+      if (!isMethodAvailable(method, params)) {
+        return 'refused';
+      }
+      closePriorStreams?.();
+      let streamId: string | null = null;
+      let locallyClosed = false;
+      const closeStream = () => {
+        locallyClosed = true;
+        if (streamId === null) return;
+        const closingId = streamId;
+        streamId = null;
+        void bridge.streamClose?.(closingId).catch(() => {});
+      };
+      const untrack = trackActiveStream?.(closeStream);
+      signal.addEventListener('abort', closeStream, { once: true });
+      try {
+        const openedId = await bridge.streamOpen(
+          targetHost,
+          descriptor.generation,
+          method,
+          params,
+        );
+        if (locallyClosed || signal.aborted) {
+          void bridge.streamClose(openedId).catch(() => {});
+          return 'disconnected';
+        }
+        streamId = openedId;
+        while (!locallyClosed && !signal.aborted && streamId !== null) {
+          const chunk = await bridge.streamRead(streamId);
+          if (chunk === null || locallyClosed || signal.aborted) break;
+          const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+          if (bytes.length === 0) break;
+          receive(bytes);
+        }
+        return 'disconnected';
+      } catch (rawError) {
+        const bridgeError = normalizeBridgeError(rawError);
+        if (
+          bridgeError.revoked
+          || bridgeError.code === 'CALLER_NOT_AUTHORIZED'
+          || bridgeError.code === 'BACKEND_CONNECTION_RETIRED'
+        ) {
+          onRetire();
+          onRefreshState();
+          return 'refused';
+        }
+        if (STREAM_REFUSED_CODES.has(bridgeError.code)) {
+          if (bridgeError.code === 'VERSION_MISMATCH' || bridgeError.code === 'CATALOG_MISMATCH') {
+            onRefreshState();
+          }
+          return 'refused';
+        }
+        return 'disconnected';
+      } finally {
+        signal.removeEventListener('abort', closeStream);
+        untrack?.();
+        closeStream();
+      }
+    },
+  };
+}
+
 export function MobileShellRoot({
   bridge,
   brandMark,
@@ -259,16 +469,26 @@ export function MobileShellRoot({
   const [installName, setInstallName] = useState('My Phone');
   const lastPageRef = useRef<GuiPage>('chat');
   const activeConnectionRef = useRef<ManagedBackendConnection | null>(null);
+  const activeStreamsRef = useRef<Set<() => void>>(new Set());
+
+  const closeActiveStreams = useCallback(() => {
+    for (const close of [...activeStreamsRef.current]) {
+      close();
+    }
+    activeStreamsRef.current.clear();
+  }, []);
 
   const retireActiveConnection = useCallback(() => {
+    closeActiveStreams();
     if (activeConnectionRef.current) {
       activeConnectionRef.current.retire();
       activeConnectionRef.current = null;
     }
-  }, []);
+  }, [closeActiveStreams]);
 
   const applyShellState = useCallback(
-    (next: MobileShellState) => {
+    (rawNext: MobileShellState) => {
+      const next = normalizeShellState(rawNext);
       setState(next);
       if (next.status !== 'connected') {
         retireActiveConnection();
@@ -305,6 +525,24 @@ export function MobileShellRoot({
   }, [refreshState, retireActiveConnection]);
 
   useEffect(() => {
+    const onHide = () => {
+      closeActiveStreams();
+      void bridge.suspend?.().catch(() => {});
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        onHide();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    globalThis.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      globalThis.removeEventListener('pagehide', onHide);
+    };
+  }, [bridge, closeActiveStreams]);
+
+  useEffect(() => {
     if (state?.status !== 'pairing_pending') return;
     let cancelled = false;
     const tick = async () => {
@@ -333,37 +571,26 @@ export function MobileShellRoot({
     if (state?.status !== 'connected') return null;
     const { targetHost, descriptor } = state;
     const connection = createBackendConnection(
-      {
-        async invoke<TResult>(method: string, params: object = {}): Promise<TResult> {
-          const startedAt = Date.now();
-          try {
-            return await bridge.invoke<TResult>(
-              targetHost,
-              descriptor.generation,
-              method,
-              params,
-            );
-          } catch (rawError) {
-            const bridgeError = normalizeBridgeError(rawError);
-            const bridgeTransportFailure = bridgeError.code === 'HOST_BRIDGE_TRANSPORT_ERROR'
-              && bridgeError.dispatch === 'not-dispatched';
-            if (
-              bridgeError.revoked
-              || bridgeError.code === 'CALLER_NOT_AUTHORIZED'
-              || bridgeError.code === 'BACKEND_CONNECTION_RETIRED'
-              || bridgeTransportFailure
-              || bridgeError.code === 'IPC_TIMEOUT'
-              || bridgeError.dispatch === 'unknown'
-            ) {
-              connection.retire();
-              void refreshState();
-            } else if (bridgeError.code === 'VERSION_MISMATCH') {
-              void refreshState();
-            }
-            throw toClientFailure(bridgeError, method, descriptor.catalogDigest, startedAt);
-          }
+      createMobileTransport({
+        bridge,
+        targetHost,
+        descriptor,
+        onRetire: () => {
+          closeActiveStreams();
+          connection.retire();
         },
-      },
+        onRefreshState: () => {
+          void refreshState();
+        },
+        isMethodAvailable: (method, params) => connection.methodAccess(method, params).available,
+        closePriorStreams: closeActiveStreams,
+        trackActiveStream: (close) => {
+          activeStreamsRef.current.add(close);
+          return () => {
+            activeStreamsRef.current.delete(close);
+          };
+        },
+      }),
       {
         interfaceVersion: descriptor.interfaceVersion,
         driver: descriptor.driver,
@@ -381,7 +608,7 @@ export function MobileShellRoot({
       connection,
       capabilities,
     };
-  }, [bridge, refreshState, state]);
+  }, [bridge, closeActiveStreams, refreshState, state]);
 
   useEffect(() => {
     const previous = activeConnectionRef.current;

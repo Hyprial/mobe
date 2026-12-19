@@ -129,7 +129,7 @@ _METHOD = {
         },
         "callable": {"type": "boolean"},
         "reason": {"type": ["string", "null"]},
-        "mode": {"type": "string", "enum": ["unary", "cursor-poll"]},
+        "mode": {"type": "string", "enum": ["unary", "cursor-poll", "server-stream"]},
         "mutates": {"type": "boolean"},
         "retry": {
             "type": "string",

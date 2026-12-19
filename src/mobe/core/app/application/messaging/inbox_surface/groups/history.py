@@ -162,16 +162,22 @@ def _entry_json(
     return document
 
 
+def group_history_member(app: Any, subject: str, group_id: str) -> tuple[Any, str]:
+    read, state = _existing_read(group_log(app), group_id)
+    reader = member_id_of(app, subject)
+    if reader is None or state.member(reader, pending=read.pending) is None:
+        raise _not_member(group_id)
+    return read, reader
+
+
 def group_history(app: Any, method: str, params: dict[str, Any],
                   trusted_origin: str | None) -> dict[str, Any]:
     """``conversations.history`` for the group *params* names."""
 
     caller = app._history_caller(method, params, trusted_origin)
     group_id = str(params["conversationId"])
-    read, state = _existing_read(group_log(app), group_id)
-    reader = member_id_of(app, str(caller.subject))
-    if reader is None or state.member(reader, pending=read.pending) is None:
-        raise _not_member(group_id)
+    read, reader = group_history_member(app, str(caller.subject), group_id)
+    state = read.state
     visible = read.for_member(reader).entries
     rows = tuple(_Row(entry) for entry in visible)
     names = _names(read.root_entries or read.entries)

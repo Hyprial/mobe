@@ -373,8 +373,9 @@ class _ShutdownMixin:
         the only way a blocking close can be seen from outside.
         """
 
+        if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
+            subscriptions.seal()
         errors: list[BaseException] = []
-
         # Armed before the first step, because the backstop covers *this*
         # function hanging, and anything armed later would sit behind the very
         # hang it exists to explain.  It complements the per-resource trace

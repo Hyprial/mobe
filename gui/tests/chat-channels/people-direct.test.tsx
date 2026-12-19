@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { TransportError } from '../../src/client';
 import { ChatView, useChatController } from '../../src/features/chat';
 import {
-  ConnectedChatController, createChatSendApi, pollHistory, TabDrafts,
+  ConnectedChatController, createChatSendApi, TabDrafts, useHistorySubscription,
   type ChatSendParams, type ConversationHead, type HistoryPage,
 } from '../../src/features/chat-channels';
 
@@ -135,6 +135,53 @@ it('discovers the first inbound message while an empty member chat is open and p
   expect(send).not.toHaveBeenCalled();
 });
 
+it('finds a first incoming member document without manual refresh and stops discovery after attachment', async () => {
+  vi.useFakeTimers();
+  const { controller, heads, history, send, caps } = directory();
+  const list = caps.messageRead!.conversations;
+  try {
+    await controller.start();
+    controller.select(PEER);
+    controller.setDraft(PEER, 'unsent');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(history).not.toHaveBeenCalled();
+    heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 4 });
+    history.mockResolvedValue({ entries: [message('first', PEER, LOCAL, 4)], nextCursor: null });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(controller.getSnapshot().entries[PEER]).toMatchObject({ documentId, messages: [{ id: 'first' }] });
+    expect(controller.getSnapshot().drafts[PEER]).toBe('unsent');
+    vi.mocked(list).mockClear();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(list).not.toHaveBeenCalled();
+    expect(history).toHaveBeenCalledExactlyOnceWith(documentId, undefined, 'tail');
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    controller.close();
+    vi.useRealTimers();
+  }
+});
+
+it('bounds empty member directory discovery and cancels it on deselection', async () => {
+  vi.useFakeTimers();
+  const { controller, history, caps } = directory();
+  const list = vi.mocked(caps.messageRead!.conversations);
+  try {
+    await controller.start();
+    list.mockClear();
+    controller.select(PEER);
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(list).toHaveBeenCalledTimes(5);
+    controller.select(PEER);
+    controller.deselect();
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(list).toHaveBeenCalledTimes(5);
+    expect(history).not.toHaveBeenCalled();
+  } finally {
+    controller.close();
+    vi.useRealTimers();
+  }
+});
+
 it('binds text and recap to the first incoming document when the tab actually persists drafts', async () => {
   const store = new TabDrafts(sessionStorage, 'first-member-chat', false);
   const { controller, heads, history, send } = directory(store);
@@ -167,12 +214,17 @@ it('picks up a late, older inbound row without losing the forward cursor or dupl
     ? { entries: [late, recent], nextCursor: null, headCursor: 'h35', nextOlderCursor: 'displaced' }
     : { entries: [], nextCursor: null, headCursor: cursor });
   await controller.refresh();
-  await controller.refresh();
+  expect(history).toHaveBeenNthCalledWith(2, documentId, 'h30', 'after');
+  expect(history).toHaveBeenNthCalledWith(3, documentId, undefined, 'tail');
   expect(controller.getSnapshot().entries[PEER]).toMatchObject({
     messages: [{ text: 'late' }, { text: 'mine' }], headCursor: 'h30', nextCursor: 'older',
   });
+  history.mockResolvedValueOnce({ entries: [message('next', PEER, LOCAL, 35)], nextCursor: null, headCursor: 'h35' });
   await controller.refresh();
   expect(history).toHaveBeenLastCalledWith(documentId, 'h30', 'after');
+  expect(controller.getSnapshot().entries[PEER]).toMatchObject({
+    messages: [{ text: 'late' }, { text: 'mine' }, { text: 'next' }], headCursor: 'h35', nextCursor: 'older',
+  });
   expect(controller.getSnapshot().drafts[PEER]).toBe('keep');
   expect(send).not.toHaveBeenCalled();
 });
@@ -226,28 +278,33 @@ it('ignores the first history page when the login changes during the read', asyn
   expect(controller.getSnapshot().entries[PEER]?.messages).toEqual([]);
 });
 
-it('resumes polling immediately once on becoming visible and detaches on unmount', () => {
+it('refreshes once on foreground resume, stays idle and detaches the member subscription on unmount', () => {
   vi.useFakeTimers();
   const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  const read = vi.fn();
-  const stop = pollHistory(read);
+  const reader = { refresh: vi.fn(async () => {}), reconcile: vi.fn(async () => {}) };
+  const stop = vi.fn();
+  const watch = vi.fn(() => stop);
+  const view = renderHook(() => useHistorySubscription(reader, documentId, watch));
+  const visibility = (value: DocumentVisibilityState) => {
+    state.mockReturnValue(value);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
   try {
-    state.mockReturnValue('hidden');
-    document.dispatchEvent(new Event('visibilitychange'));
+    expect(watch).toHaveBeenCalledExactlyOnceWith(documentId, expect.any(Function));
+    visibility('hidden');
     vi.advanceTimersByTime(9000);
-    expect(read).not.toHaveBeenCalled();
-    state.mockReturnValue('visible');
-    document.dispatchEvent(new Event('visibilitychange'));
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(read).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(2000);
-    expect(read).toHaveBeenCalledTimes(2);
-    stop();
-    document.dispatchEvent(new Event('visibilitychange'));
-    vi.advanceTimersByTime(4000);
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(reader.refresh).not.toHaveBeenCalled();
+    visibility('visible');
+    visibility('visible');
+    expect(reader.refresh).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    expect(reader.refresh).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(stop).toHaveBeenCalledTimes(1);
+    visibility('hidden');
+    visibility('visible');
+    expect(reader.refresh).toHaveBeenCalledTimes(1);
   } finally {
-    stop();
     state.mockRestore();
     vi.useRealTimers();
   }

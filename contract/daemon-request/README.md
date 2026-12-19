@@ -78,8 +78,18 @@ HTTP identity mode/selector parameter and the readiness probe key. A declaration
 with `http_exposed=true` but no explicit binding is still eligible for the
 projection and receives the default no-selector binding (`identity.mode=none`);
 that never infers a caller from a business parameter. Runtime routing additionally
-requires the audience/unary/safe profile in the HTTP entry, and the actual
-session/domain authorization stays in the daemon. Error responses are a typed
+requires an admitted audience and mode. The daemon checks session and domain authorization.
+
+`daemon.subscribe` is a read-only `server-stream` method. POST a JSON object with an optional
+`conversationId` (the history document), the current catalog digest and `Accept: text/event-stream`.
+The host injects the principal. A dedicated local IPC request sets `serverStream` to `true` and
+receives newline-delimited envelopes with the same ID and version. Each carries one `result`
+or `heartbeat: true`. Before admission the ordinary error envelope applies. The HTTP 200
+schema describes one event. The first event is `reset` with `reason=open` and `seq=1`.
+Subsequent `history`, `catalog` and `reset` notices have consecutive sequence numbers and
+carry the daemon epoch and phase. `: ping` comments have no sequence number. Read history
+again after reconnect. A notice never confirms a write. See the [wire and lifecycle rules](../../docs/design/gui-sse-2026-12-18.md).
+ Error responses are a typed
 `oneOf` over the method's declared domain codes and their `data` schemas.
 Error declarations accept uppercase underscore codes and the shipped OrgFS
 lower-kebab convention. Migration preserves their wire spelling; mixed-case,

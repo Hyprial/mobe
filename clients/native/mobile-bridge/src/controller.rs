@@ -16,13 +16,13 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use mobe_client_core::{
     generate_operation_key, parse_intro_carrier, poll_pair_status, submit_pair_request,
     AtomicJsonStore, ClientError, CursorKey, CursorStore, DispatchState, MobileSession,
     PairStatusOutcome, PairingCarrier, PairingTimeouts, SessionTimeouts, StoreBackend,
-    TunnelTransport, WriteLedger, WriteOutcome,
+    TunnelClient, TunnelTransport, WriteLedger, WriteOutcome,
 };
 use serde_json::Value;
 
@@ -38,8 +38,11 @@ const KNOWN_HOSTS_FILE: &str = "known-hosts.json";
 const WRITE_LEDGER_FILE: &str = "write-ledger.json";
 const HISTORY_CURSORS_FILE: &str = "history-cursors.json";
 
+mod streams;
 #[cfg(test)]
 mod tests;
+
+use self::streams::StreamRegistry;
 
 /// Timeout configuration passed to `MobileController`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -82,6 +85,7 @@ struct ControllerState<T: TunnelTransport, B: StoreBackend> {
     cursors: CursorStore<B>,
     bridge_generation: u64,
     phase: RuntimePhase<T>,
+    streams: Arc<Mutex<StreamRegistry<T::Client, <T::Client as TunnelClient>::Stream>>>,
 }
 
 /// Thread-safe mobile bridge controller exposing the 8 narrow shell commands.
@@ -90,6 +94,7 @@ pub struct MobileController<T: TunnelTransport + Clone, V: SecretVault, B: Store
     vault: V,
     config: MobileControllerConfig,
     state: Mutex<ControllerState<T, B>>,
+    streams: Arc<Mutex<StreamRegistry<T::Client, <T::Client as TunnelClient>::Stream>>>,
 }
 
 impl<T: TunnelTransport + Clone, V: SecretVault> MobileController<T, V, AtomicJsonStore> {
@@ -127,6 +132,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         let hosts = load_known_hosts(&hosts_store)?;
         let ledger = WriteLedger::open(ledger_store).map_err(map_client_error)?;
         let cursors = CursorStore::open(cursor_store).map_err(map_client_error)?;
+        let streams = Arc::new(Mutex::new(StreamRegistry::default()));
         Ok(Self {
             transport,
             vault,
@@ -141,7 +147,9 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                     notice: None,
                     last_error: None,
                 },
+                streams: Arc::clone(&streams),
             }),
+            streams,
         })
     }
 
@@ -370,7 +378,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             ));
         }
 
-        let (mutates, owner_scope, daemon_generation) = {
+                    let (mutates, owner_scope, daemon_generation) = {
             let missing_desc = matches!(
                 &guard.phase,
                 RuntimePhase::Connected { session, .. } if session.descriptor().is_none()
@@ -392,6 +400,12 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                             format!("method {method} is not in the mobile whitelist"),
                         )
                     })?;
+                    if !meta.is_unary() {
+                        return Err(BridgeError::not_dispatched(
+                            "INVALID_ARGUMENT",
+                            format!("method {method} requires dedicated stream command"),
+                        ));
+                    }
                     (
                         meta.mutates,
                         desc.owner_scope().to_string(),
@@ -675,12 +689,25 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+
+    fn lock_streams(
+        &self,
+    ) -> std::sync::MutexGuard<'_, StreamRegistry<T::Client, <T::Client as TunnelClient>::Stream>> {
+        self.streams
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 fn teardown_active_session<T: TunnelTransport, B: StoreBackend>(guard: &mut ControllerState<T, B>) {
     if let RuntimePhase::Connected { session, .. } = &mut guard.phase {
         session.disconnect();
     }
+    guard
+        .streams
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .cancel_all();
     guard.bridge_generation += 1;
 }
 

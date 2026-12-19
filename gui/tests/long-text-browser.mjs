@@ -120,6 +120,14 @@ test('long text stays inside the shell and page actions remain reachable', { tim
       const counts = { views: 0, consoleErrors: 0, pageErrors: 0, failed: 0, external: 0, sameOrigin: 0 };
       page.on('pageerror', () => counts.pageErrors++);
       page.on('console', message => { if (message.type() === 'error') counts.consoleErrors++; });
+      const subscription = view.origin + '/daemon/request/daemon.subscribe';
+      let catalogStream;
+      let catalogCancelled = false;
+      page.on('response', response => {
+        if (response.url() === subscription && response.status() === 200
+          && response.headers()['content-type']?.startsWith('text/event-stream')
+          && response.request().postData() === '{}') catalogStream = response.request();
+      });
       const failureDetails = request => {
         const url = new URL(request.url());
         return {
@@ -131,6 +139,11 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         };
       };
       page.on('requestfailed', request => {
+        if (request === catalogStream && currentView === 'chat' && !catalogCancelled
+          && request.failure()?.errorText === 'net::ERR_ABORTED') {
+          catalogCancelled = true;
+          return;
+        }
         failures.push(failureDetails(request));
         counts.failed++;
       });
@@ -259,9 +272,21 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await check();
         await button('筛选').click({ trial: true });
         await back();
-        await open('chat', page.locator('.recents .ui-list-row').first());
+        const [selectedStream] = await Promise.all([
+          page.waitForResponse(response => response.url() === subscription && response.request().postDataJSON().conversationId),
+          open('chat', page.locator('.recents .ui-list-row').first()),
+        ]);
+        assert.equal(selectedStream.status(), 200);
+        assert.match(selectedStream.headers()['content-type'], /^text\/event-stream\b/);
         await page.locator('.chat-view__subject-name').waitFor();
         await page.locator('.chat-message__bubble').filter({ hasText: token }).first().waitFor();
+        const refresh = button('刷新消息');
+        await refresh.click({ trial: true });
+        const action = await refresh.boundingBox();
+        const subject = await page.locator('.chat-view__subject').boundingBox();
+        assert.ok(action && subject && action.x >= subject.x + subject.width - 1);
+        assert.ok(Math.abs(action.y + action.height / 2 - subject.y - subject.height / 2) <= 1,
+          `refresh and subject must share a row at ${width}px`);
         await check();
         await open('members', button('打开对象面板'));
         await page.locator('.chat-panel__member-row').filter({ hasText: mixed }).first().waitFor();

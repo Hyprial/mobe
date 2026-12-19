@@ -70,6 +70,7 @@ class InboxServiceCoreMixin:
         notice_recipient_resolver: Callable[[str], str | None] | None = None,
         human_wake_gate: HumanWakeGate | None = None,
         recipient_claimed: Callable[[str], bool] | None = None,
+        on_history_commit: Callable[[InboxMessage], None] | None = None,
         _serialized_by_actor: bool = False,
     ) -> None:
         database.parent.mkdir(parents=True, exist_ok=True)
@@ -108,6 +109,7 @@ class InboxServiceCoreMixin:
             message_class_of, log=self._logger.log
         )
         self._recipient_claimed = recipient_claimed
+        self._on_history_commit = on_history_commit
         self._initialize_system_notices()
         self._alarm = AlarmEmitter(
             self._logger,
@@ -679,7 +681,7 @@ class InboxServiceCoreMixin:
             if message.expires_at_ms is not None
             else now_ms + self.durable_ttl_ms
         )
-        self._db.execute(
+        inserted = self._db.execute(
             f"""INSERT OR IGNORE INTO outbox (
                    rowid, message_id, conversation_id, sender, recipient, payload, intent,
                    lifecycle, idempotency_key, created_at_ms,
@@ -745,7 +747,13 @@ class InboxServiceCoreMixin:
                 ),
             )
         self._db.commit()
+        if inserted.rowcount:
+            self._history_committed(message)
         self._enforce_hold_capacity("outbox", now_ms)
+
+    def _history_committed(self, message: InboxMessage) -> None:
+        if self._on_history_commit is not None and message_class_of(message).value == "interaction":
+            self._on_history_commit(message)
 
     def _ack_received(self, message: InboxMessage) -> bool:
         if message.direct_user:

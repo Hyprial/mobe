@@ -9,8 +9,15 @@
  *   `crypto` are available where component tests and the dev preview run.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DomainError } from '../../src/client';
+import { createGeneratedClient } from '../../src/client/generated';
+import { SubscriptionDecoder } from '../../src/client/subscription';
+import type { SubscriptionNotice } from '../../src/client/subscription';
+import { HttpTransport } from '../../src/client/transport';
+import { MOCK_ORIGIN, createContractMock, createContractMockFetch, projectContract, withDigest } from '../../contract-mock/index.ts';
 import { connectContractMock, contractExamples } from '../../src/dev/contract-mock';
 
 describe('connectContractMock', () => {
@@ -44,6 +51,65 @@ describe('connectContractMock', () => {
 
   it('rejects an unknown preset before any request', async () => {
     await expect(connectContractMock({ preset: 'no-such-preset' })).rejects.toThrow(/unknown preset/);
+  });
+
+  it('streams daemon.subscribe through HttpTransport and the generated client in jsdom', async () => {
+    const openapi = JSON.parse(readFileSync(resolve(process.cwd(), '../contract/daemon-request/openapi.json'), 'utf8'));
+    const envelope = JSON.parse(
+      readFileSync(resolve(process.cwd(), '../contract/daemon-request/http-envelope.schema.json'), 'utf8'),
+    );
+    const table = withDigest(projectContract(openapi, envelope));
+    const mock = createContractMock(table, {
+      scenario: 'success',
+      streamReplay: { 'daemon.subscribe': ['open', 'history', 'catalog'] },
+    });
+    const mockFetch = createContractMockFetch(mock);
+    const opened = await mockFetch(`${MOCK_ORIGIN}/daemon/session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ grant: 'jsdom-stream-grant' }),
+    });
+    const session = (await opened.json()) as { view: string; generation: string; csrf: string; catalog: { digest: string } };
+    const transport = new HttpTransport({
+      baseUrl: MOCK_ORIGIN,
+      fetch: mockFetch,
+      expectedCatalogDigest: session.catalog.digest,
+      auth: {
+        mode: 'same-origin-session',
+        view: session.view,
+        generation: session.generation,
+        csrf: session.csrf,
+        mutates: () => false,
+      },
+    });
+    const client = createGeneratedClient(transport);
+    const conversationId = 'c.conversationoneaaaaaaaaaaa';
+    const decoder = new SubscriptionDecoder(conversationId);
+    const received: SubscriptionNotice[] = [];
+    const controller = new AbortController();
+    const outcome = await client.daemon.subscribe(
+      { conversationId },
+      controller.signal,
+      (chunk) => {
+        for (const item of decoder.push(chunk)) {
+          if (item !== null) received.push(item);
+        }
+      },
+    );
+    decoder.finish();
+    expect(outcome).toBe('disconnected');
+    expect(received).toEqual([
+      { type: 'reset', seq: 1, epoch: 'example-epoch', phase: 'serving', reason: 'open' },
+      {
+        type: 'history',
+        seq: 2,
+        epoch: 'example-epoch',
+        phase: 'serving',
+        conversationId,
+        version: 'v2',
+      },
+      { type: 'catalog', seq: 3, epoch: 'example-epoch', phase: 'reconciled' },
+    ]);
   });
 });
 

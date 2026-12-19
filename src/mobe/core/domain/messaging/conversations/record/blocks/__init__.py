@@ -267,9 +267,11 @@ class BlockStore:
 
     def __init__(
         self, *, fs: Callable[[], Any], space_for: Callable[[str], str | None],
+        on_commit: Callable[[str], None] | None = None,
     ) -> None:
         self._fs = fs
         self._space_for = space_for
+        self._on_commit = on_commit
         self._lock = threading.Lock()
         self._cache: OrderedDict[tuple[str, str], tuple[str, dict[str, RecordEntry]]] = OrderedDict()
 
@@ -281,7 +283,11 @@ class BlockStore:
             if not space:
                 raise RecordUnavailable("no-owner-home-space")
 
+            added = False
+
             def record(values: BlockMap) -> None:
+                nonlocal added
+                added = any(entry.message_id not in values for entry in entries)
                 for entry in entries:
                     if entry.cell_id != cell_id:
                         raise ValueError("wrong conversation")
@@ -294,6 +300,8 @@ class BlockStore:
                 if block is None or block.cell_id != cell_id or block.message_id != entry.message_id:
                     raise RecordUnavailable("invalid-message-block")
                 result[entry.key] = (RecordRef(space, block_path(cell_id), block.key), block)
+            if added and self._on_commit is not None:
+                self._on_commit(cell_id)
             return result
         except (OSError, StorageError, ValueError, KeyError) as error:
             raise RecordUnavailable(str(getattr(error, "code", type(error).__name__))) from error

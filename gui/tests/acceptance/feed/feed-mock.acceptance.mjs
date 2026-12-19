@@ -230,7 +230,7 @@ async function shareFlows(page, context, origin, label) {
 
 async function runViewport(page, context, origin, requests, viewport) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
-  await page.reload({ waitUntil: 'networkidle' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await page.locator(CONNECTED_READY).waitFor();
   await toSidebar(page);
   await sidebar(page).getByRole('button', { name: '搜索', exact: true }).click();
@@ -269,7 +269,7 @@ async function runFeedBrowser(handoffPath, launchUrl, origin) {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const requests = watchRequests(page, origin);
-    await page.goto(launchUrl, { waitUntil: 'networkidle' });
+    await page.goto(launchUrl, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
     const results = {};

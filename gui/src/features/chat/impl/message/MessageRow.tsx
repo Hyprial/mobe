@@ -17,7 +17,7 @@ import { TaskHint, type TaskHintProps } from '../assistant/TaskHint';
 import { RecapCard } from './RecapCard';
 import type { RecapActions } from './recap-model';
 
-const DELIVERY_COPY = { pending: '发送中…', failed: '发送失败', unknown: '结果未知' } as const;
+const DELIVERY_COPY = { pending: '发送中…', failed: '发送失败', unknown: '待核对' } as const;
 
 function renderText(segments: readonly TextSegment[], onOpenReference: (ref: string) => void) {
   return segments.map((segment, index) => {
@@ -48,6 +48,13 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
   const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
   const additionalMentions = [...new Set(item.mentions)].filter(name => name && !inlineMentions.has(name));
   const className = `chat-message chat-message--${item.author}${highlighted ? ' chat-message--highlight' : ''}`;
+  if (item.delivery === 'unknown') {
+    return (
+      <li className={className}>
+        <span className="chat-message__delivery chat-message__delivery--unknown" role="status">{DELIVERY_COPY.unknown}</span>
+      </li>
+    );
+  }
   return (
     <li className={className} data-message-id={item.id} data-author={item.author}>
       {!mine && (
@@ -86,11 +93,11 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
           <div className="chat-message__meta">
             {item.delivery && (
               <span className={`chat-message__delivery chat-message__delivery--${item.delivery}`}
-                role={item.delivery === 'failed' ? 'alert' : undefined}>
+                role={item.delivery === 'failed' ? 'alert' : 'status'}>
                 {DELIVERY_COPY[item.delivery]}
               </span>
             )}
-            {onQuote && !item.bodyNotRecorded && (
+            {onQuote && !item.delivery && !item.bodyNotRecorded && (
               <Button variant="text" size="sm" className="chat-message__reply" aria-label={item.replyLabel}
                 leadingIcon={<Icon name="reply" size="sm" />} onClick={() => onQuote(item.id)}>
                 回复

@@ -75,6 +75,36 @@ function makeTransport(
 }
 
 describe('HttpTransport', () => {
+  it('streams only pinned read subscriptions and aborts without consuming the rest of the body', async () => {
+    const controller = new AbortController();
+    const chunks: string[] = [];
+    const response = new Response('first', { headers: {
+      'content-type': 'text/event-stream; charset=utf-8', 'x-mobe-catalog-digest': 'pin',
+    } });
+    const { transport, calls } = makeTransport(async () => response, { expectedCatalogDigest: 'pin' });
+    const result = await transport.stream('daemon.subscribe', {}, controller.signal, bytes => {
+      chunks.push(new TextDecoder().decode(bytes));
+      controller.abort();
+    });
+    expect(result).toBe('disconnected');
+    expect(chunks).toEqual(['first']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].init.method).toBe('POST');
+    const headers = new Headers(calls[0].init.headers);
+    expect(headers.get('accept')).toBe('text/event-stream');
+    expect(headers.get('x-mobe-catalog-digest')).toBe('pin');
+    expect(response.body?.locked).toBe(false);
+  });
+
+  it.each([401, 403, 409, 200])('refuses a bad stream response (%d) without forwarding any data', async status => {
+    const { transport } = makeTransport(async () => new Response('hidden', { status, headers: {
+      'content-type': 'text/event-stream', 'x-mobe-catalog-digest': 'wrong',
+    } }), { expectedCatalogDigest: 'pin' });
+    const chunks: Uint8Array[] = [];
+    expect(await transport.stream('daemon.subscribe', {}, new AbortController().signal, b => chunks.push(b))).toBe('refused');
+    expect(chunks).toHaveLength(0);
+  });
+
   it('compares catalog hints against the handshake and notifies once per transport', () => {
     const notifications: string[] = [];
     const { transport, calls } = makeTransport(async () => new Response(), {

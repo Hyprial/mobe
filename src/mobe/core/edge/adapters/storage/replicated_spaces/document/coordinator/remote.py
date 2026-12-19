@@ -50,9 +50,11 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Mapping
+from collections.abc import Callable, Mapping
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from pycrdt import Map
+
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OWNER_HOME_KIND, OWNER_HOME_NAME, OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.host import AdmissionViewOf, state_command
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import EMPTY_VECTOR, DocRegistry
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Node, _Space
@@ -85,7 +87,23 @@ class StateRemote:
     """``apply_remote`` and its tree, content and frontier consequences."""
 
     _admission: ResultStateAdmission
+    _on_remote_document: Callable[[str], None] | None
     _remote_writer_verifier: RemoteWriterVerifier | None
+
+    def _remote_document_observer(self, space: _Space) -> Callable[[str], None] | None:
+        observer = self._on_remote_document
+        if observer is None or space.info.owner != self.author or space.info.name != OWNER_HOME_NAME:
+            return None
+        if set(space.members) != {self.author} or space.meta.get("space", type=Map).get("kind") != OWNER_HOME_KIND:
+            return None
+        return observer
+
+    def _notify_remote_documents(self, space: _Space, observer: Callable[[str], None], paths: set[str]) -> None:
+        for path in sorted(paths):
+            try:
+                observer(path)
+            except Exception as exc:
+                self._log("warn", "orgfs.document.observer-failed", spaceId=space.info.space_id, error=str(exc))
 
     @state_command
     def apply_remote(
@@ -246,6 +264,12 @@ class StateRemote:
         old_paths: Mapping[str, str | None],
         rows_before: Mapping[str, dict],
     ) -> None:
+        observer = self._remote_document_observer(space)
+        previous_documents = {
+            node_id: path for node_id, path in old_paths.items()
+            if path and previous[node_id][2] == "doc" and not previous[node_id][4]
+            and not self._remote_birth_content_pending(space, space.nodes[node_id])
+        } if observer is not None else {}
         _added, vanished = self._sync_nodes(space, registry)
         digests = {space.nodes[node_id].blob_hash for node_id in vanished}
         live = [node_id for node_id in vanished if not space.nodes[node_id].deleted]
@@ -276,6 +300,24 @@ class StateRemote:
         ]
         repairs = self._recheck(space, registry, [doc_id for doc_id in frontier_docs if doc_id])
         self._repair_frontiers(space, registry, repairs)
+        if observer is not None:
+            self._notify_remote_tree_documents(space, observer, previous_documents, set(changed))
+
+    def _notify_remote_tree_documents(
+        self, space: _Space, observer: Callable[[str], None], previous: dict[str, str], changed: set[str],
+    ) -> None:
+        paths = {path for node_id, path in previous.items() if node_id not in space.nodes}
+        for node in space.nodes.values():
+            if node.kind != "doc":
+                continue
+            old_path = previous.get(node.node_id)
+            path = None if node.deleted else self._path(space, node.node_id)
+            if old_path and old_path != path:
+                paths.add(old_path)
+            if path and (path != old_path or node.node_id in changed):
+                if not self._remote_birth_content_pending(space, node):
+                    paths.add(path)
+        self._notify_remote_documents(space, observer, paths)
 
     def _project_remote_content(self, space: _Space, registry: DocRegistry, doc_id: str) -> None:
         repairs = self._recheck(space, registry, [doc_id])
@@ -293,6 +335,13 @@ class StateRemote:
             self._finish(space, born, "created")
         if progressed:
             self._finish(space, progressed, "content")
+        observer = self._remote_document_observer(space)
+        if observer is not None:
+            paths = {
+                self._path(space, node_id) for node_id in born + progressed
+                if not self._remote_birth_content_pending(space, space.nodes[node_id])
+            }
+            self._notify_remote_documents(space, observer, paths)
 
     @state_command
     def blob_arrived(self, space_id: str, digest: str) -> int:

@@ -233,6 +233,7 @@ class _OnboardingAssemblyMixin:
             home=self.mobe_home,
             state_dir=self.state_dir,
             request_stop=lambda: self._request_stop("auth-logout"),
+            on_logout_accepted=getattr(getattr(self, "_subscriptions", None), "seal", None),
             profile_resolver=default_profile_resolver,
             identity_factory=IdentityCredentialService,
             transport=transport,

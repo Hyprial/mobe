@@ -52,6 +52,7 @@ def install_serving_port(
         complete_initialize=completed,
         promotion_operation_id=runtime.claimed_operation_id,
         request_stop=lambda: application._request_stop("auth-logout"),
+        on_logout_accepted=getattr(getattr(application, "_subscriptions", None), "seal", None),
         profile_resolver=default_profile_resolver,
         identity_factory=IdentityCredentialService,
         transport=transport,
