@@ -1,9 +1,9 @@
 /**
  * Decision record (#1354, 2026-12-20)
  * - The unpaired mobile page is longer than a phone screen, so its lower form must be reachable by the user's own
- *   touch scrolling. Scrolling uses CDP `Input.synthesizeScrollGesture` with a touch source, never
- *   `scrollIntoView`/`locator.click`, because a programmatic scroll moves even an `overflow: hidden` box and would
- *   hide the defect.
+ *   scrolling. The test scrolls with real wheel input at the pointer, never `scrollIntoView` or
+ *   `locator.click`, because a programmatic scroll moves even an `overflow: hidden` box and would hide the defect.
+ *   CDP touch scroll gestures were tried first but do not scroll in headless Chrome on the Linux CI host.
  * - Each phone size is checked at full height and with 260 px taken by an on-screen keyboard. The submit control
  *   must end inside the safe area, be the topmost element at its centre, and a tap on it must reach the bridge.
  * - The bridge is a layout stub on `window.__MOBE_MOBILE_BRIDGE__`, as in `mobile-footer.acceptance.mjs`; no
@@ -35,17 +35,16 @@ function inside(rect, width, height) {
     && rect.x >= insets.left && rect.x + rect.width <= width - insets.right;
 }
 
-async function swipeUntilVisible(page, session, locator) {
+async function wheelUntilVisible(page, locator) {
   const { width, height } = page.viewportSize();
   for (let attempt = 0; attempt < 12; attempt += 1) {
     if (inside(await locator.boundingBox(), width, height)) return attempt;
-    await session.send('Input.synthesizeScrollGesture', {
-      x: Math.round(width / 2), y: Math.round(height * 0.7), yDistance: -Math.round(height * 0.4),
-      gestureSourceType: 'touch', speed: 3000,
-    });
+    await page.mouse.move(Math.round(width / 2), Math.round(height * 0.6));
+    await page.mouse.wheel(0, Math.round(height * 0.4));
+    await page.waitForTimeout(150);
   }
   const rect = await locator.boundingBox();
-  assert.fail(`not reachable by touch scrolling at ${width}×${height}: ${JSON.stringify(rect)}`);
+  assert.fail(`not reachable by scrolling at ${width}×${height}: ${JSON.stringify(rect)}`);
 }
 
 async function tapCentre(page, locator) {
@@ -78,12 +77,12 @@ test('unpaired mobile page scrolls its pairing form into reach at phone sizes', 
         await page.setViewportSize({ width, height: available });
 
         const code = page.getByRole('textbox', { name: '8 位配对短码或配对码 JSON' });
-        await swipeUntilVisible(page, session, code);
+        await wheelUntilVisible(page, code);
         await tapCentre(page, code);
         await page.keyboard.type('48213057');
 
         const submit = page.getByRole('button', { name: '发起配对', exact: true });
-        await swipeUntilVisible(page, session, submit);
+        await wheelUntilVisible(page, submit);
         await tapCentre(page, submit);
         await page.waitForFunction(() => window.__pairCalls.length === 1);
         assert.deepEqual(await page.evaluate(() => window.__pairCalls[0]),
