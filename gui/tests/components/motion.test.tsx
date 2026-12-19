@@ -1,6 +1,6 @@
 import { act, render } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
-import { MotionItem, MotionProvider, Presence } from '../../src/components/motion';
+import { MotionItem, MotionProvider, Presence, useHeightPresence } from '../../src/components/motion';
 
 const tokens = {
   '--ui-motion-fast': '120ms', '--ui-motion-base': '180ms', '--ui-motion-slow': '260ms',
@@ -130,4 +130,66 @@ it('keeps unknown preferences, invalid tokens and non-live arrivals static', () 
   view.rerender(<MotionProvider><MotionItem preset="messageArrival" animate={false}>history</MotionItem></MotionProvider>);
   expect(view.getByText('history')).toBeVisible();
   expect(play).not.toHaveBeenCalled();
+});
+
+function Row({ open }: { open: boolean }) {
+  const presence = useHeightPresence<HTMLLIElement>(open);
+  return <ul><li ref={presence.ref} hidden={presence.hidden} inert={presence.inert}><button>Child</button></li></ul>;
+}
+
+function rows(open: boolean) {
+  return <MotionProvider><Row open={open} /></MotionProvider>;
+}
+
+describe('useHeightPresence', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: 48 } as DOMRect);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('does not animate initial rows and renders hidden rows hidden', () => {
+    expect(render(rows(true)).getByRole('listitem')).toBeVisible();
+    expect(render(rows(false)).container.querySelector('li')).not.toBeVisible();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('collapses through height with an inert row, hides it on completion and expands back to its height', async () => {
+    const view = render(rows(true));
+    const row = view.container.querySelector('li')!;
+    view.rerender(rows(false));
+    expect(play).toHaveBeenLastCalledWith(row, { height: ['48px', '0px'], opacity: [1, 0] }, { duration: 0.12, ease: [0.2, 0.8, 0.2, 1] });
+    expect(row).toBeVisible();
+    expect(row).toHaveAttribute('inert');
+    await act(async () => play.mock.results.at(-1)!.value.finish());
+    expect(row).not.toBeVisible();
+    expect(row.style.height + row.style.opacity + row.style.overflow).toBe('');
+    view.rerender(rows(true));
+    expect(row).toBeVisible();
+    expect(row).not.toHaveAttribute('inert');
+    expect(play).toHaveBeenLastCalledWith(row, { height: ['0px', '48px'], opacity: [0, 1] }, { duration: 0.18, ease: [0.2, 0.8, 0.2, 1] });
+    await act(async () => play.mock.results.at(-1)!.value.finish());
+    expect(play.mock.results.at(-1)!.value.cancel).toHaveBeenCalled();
+    expect(row.style.height + row.style.opacity + row.style.overflow).toBe('');
+  });
+
+  it('renders the final state directly under reduced motion and drops a stalled collapse', () => {
+    enabled = false;
+    const view = render(rows(true));
+    view.rerender(rows(false));
+    expect(view.container.querySelector('li')).not.toBeVisible();
+    view.rerender(rows(true));
+    expect(view.getByRole('listitem')).toBeVisible();
+    expect(play).not.toHaveBeenCalled();
+    enabled = true;
+    act(() => media.dispatchEvent(new Event('change')));
+    vi.useFakeTimers();
+    try {
+      view.rerender(rows(false));
+      expect(play).toHaveBeenCalledTimes(1);
+      act(() => vi.runAllTimers());
+      expect(view.container.querySelector('li')).not.toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

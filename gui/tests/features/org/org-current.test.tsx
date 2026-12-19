@@ -138,6 +138,36 @@ describe('the organisation switcher', () => {
     expect(port.calls.slice(before)).toEqual([]);
   });
 
+  it('marks each level for indent and draws guides that continue past deeper rows to later siblings', async () => {
+    const { port } = listing([
+      { org: 'group-acme', role: 'owner', current: true },
+      { org: 'group-acme-design', role: 'member', parent: 'group-acme' },
+      { org: 'group-acme-design-web', role: 'member', parent: 'group-acme-design' },
+      { org: 'group-acme-ops', role: 'member', parent: 'group-acme' },
+      { org: 'group-beta', role: null },
+    ]);
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+    const shape = (orgId: string) => {
+      const row = rowOf(switcher, orgId);
+      return {
+        depth: row.style.getPropertyValue('--org-depth'),
+        first: row.classList.contains('org-switcher__row--first-child'),
+        elbow: row.querySelectorAll('.org-switcher__guide--elbow').length,
+        rails: [...row.querySelectorAll<HTMLElement>('.org-switcher__guide--rail')].map((rail) => rail.style.getPropertyValue('--org-guide-level')),
+        hidden: [...row.querySelectorAll('.org-switcher__guide')].every((guide) => guide.getAttribute('aria-hidden') === 'true'),
+      };
+    };
+
+    expect(shape('group-acme')).toEqual({ depth: '0', first: false, elbow: 0, rails: [], hidden: true });
+    expect(shape('group-acme-design')).toEqual({ depth: '1', first: true, elbow: 1, rails: ['1'], hidden: true });
+    expect(shape('group-acme-design-web')).toEqual({ depth: '2', first: true, elbow: 1, rails: ['1'], hidden: true });
+    expect(shape('group-acme-ops')).toEqual({ depth: '1', first: false, elbow: 1, rails: [], hidden: true });
+    expect(shape('group-beta')).toEqual({ depth: '0', first: false, elbow: 0, rails: [], hidden: true });
+    expect(within(rowOf(switcher, 'group-acme-design')).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
+      .toEqual(['acme-design 的子组织', 'acme-design', '组织名册 · acme-design']);
+  });
+
   it('selecting a row writes the shell organisation and closes, with no daemon request', async () => {
     const { port } = listing(TREE);
     await renderOrgShell(port);

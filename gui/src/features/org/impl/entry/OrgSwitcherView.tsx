@@ -11,11 +11,16 @@
  *   the open/closed set is local presentation state, derived from the flat rows' depth, never written anywhere.
  *   A collapsed ancestor hides all its descendants, including the viewed row. A list without sub-organisations
  *   keeps the earlier row DOM and columns: no chevron column and no placeholder.
- * - Hierarchy is drawn by weight, muted ink and the chevron column, not by indenting: every row keeps the same
- *   avatar, title, roster and manage columns. A child's description adds 「<父组织> 的子组织」 for assistive tech.
+ * - Owner review (#1342 batch 1b follow-up, 2026-12-20): hierarchy is drawn by position and guide geometry, never by
+ *   muted or lighter names. Each level indents the avatar by one `--ui-space-6` step inside the select column, so
+ *   roster and manage stay in shared columns. A child draws an elbow guide from its parent's avatar axis; rails
+ *   continue an ancestor's guide past deeper rows while that ancestor has later siblings. Top-level rows share one
+ *   avatar axis. Rows open and close through the shared `useHeightPresence` Motion primitive, which renders the
+ *   final state directly under reduced motion. A child's description adds 「<父组织> 的子组织」 for assistive tech.
  */
-import { useId, useState } from 'react';
+import { useId, useState, type CSSProperties } from 'react';
 import { Avatar } from '../../../../components/avatar';
+import { useHeightPresence } from '../../../../components/motion';
 import { Button, IconButton, TruncatedText } from '../../../../components/primitives';
 import { PopoverFrame } from '../../../../components/shell';
 import type { OrgSwitcherRow } from './org-entry-view-model';
@@ -27,10 +32,22 @@ interface TreeRow {
   readonly descendants: readonly string[];
   readonly parentName: string | null;
   readonly hidden: boolean;
+  readonly firstChild: boolean;
+  readonly rails: readonly number[];
+}
+
+function hasLaterSibling(rows: readonly OrgSwitcherRow[], index: number): boolean {
+  const { depth } = rows[index];
+  for (const next of rows.slice(index + 1)) {
+    if (next.depth < depth) return false;
+    if (next.depth === depth) return true;
+  }
+  return false;
 }
 
 function treeRows(rows: readonly OrgSwitcherRow[], collapsed: ReadonlySet<string>): readonly TreeRow[] {
   let hideBelow: number | null = null;
+  const continuing: boolean[] = [];
   return rows.map((row, index) => {
     const descendants: string[] = [];
     for (const next of rows.slice(index + 1)) {
@@ -40,7 +57,16 @@ function treeRows(rows: readonly OrgSwitcherRow[], collapsed: ReadonlySet<string
     const parent = rows.slice(0, index).reverse().find((before) => before.depth < row.depth);
     const hidden = hideBelow !== null && row.depth > hideBelow;
     if (!hidden) hideBelow = collapsed.has(row.id) && descendants.length > 0 ? row.depth : null;
-    return { row, descendants, parentName: row.depth > 0 && parent ? parent.name : null, hidden };
+    continuing[row.depth] = hasLaterSibling(rows, index);
+    const rails = continuing.slice(1, row.depth + 1).flatMap((more, at) => (more ? [at + 1] : []));
+    return {
+      row,
+      descendants,
+      parentName: row.depth > 0 && parent ? parent.name : null,
+      hidden,
+      firstChild: row.depth > 0 && rows[index - 1]?.depth < row.depth,
+      rails,
+    };
   });
 }
 
@@ -54,16 +80,23 @@ function SwitcherRow({ item, tree, rowId, expanded, onToggle, onSelect, onRoster
   readonly onSelect: (orgId: string) => void;
   readonly onManage?: (orgId: string) => void;
 }) {
-  const { row, descendants, parentName, hidden } = item;
+  const { row, descendants, parentName, firstChild, rails } = item;
   const subtitleId = useId();
   const parentHintId = useId();
+  const presence = useHeightPresence<HTMLLIElement>(!item.hidden);
+  const classes = ['org-switcher__row'];
+  if (row.current) classes.push('org-switcher__row--current');
+  if (firstChild) classes.push('org-switcher__row--first-child');
   return (
     <li
+      ref={presence.ref}
       id={rowId(row.id)}
-      className={row.current ? 'org-switcher__row org-switcher__row--current' : 'org-switcher__row'}
+      className={classes.join(' ')}
       data-org={row.id}
       data-depth={row.depth}
-      hidden={hidden}
+      hidden={presence.hidden}
+      inert={presence.inert}
+      style={tree ? { '--org-depth': row.depth } as CSSProperties : undefined}
     >
       {descendants.length > 0 ? (
         <IconButton
@@ -102,6 +135,15 @@ function SwitcherRow({ item, tree, rowId, expanded, onToggle, onSelect, onRoster
           管理
         </Button>
       ) : null}
+      {row.depth > 0 && <span className="org-switcher__guide org-switcher__guide--elbow" aria-hidden="true" />}
+      {rails.map((level) => (
+        <span
+          key={level}
+          className="org-switcher__guide org-switcher__guide--rail"
+          style={{ '--org-guide-level': level } as CSSProperties}
+          aria-hidden="true"
+        />
+      ))}
     </li>
   );
 }

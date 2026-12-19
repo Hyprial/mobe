@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, usePresence } from 'motion/react';
 import { useAnimate } from 'motion/react-mini';
-import { resolveMotion, type MotionPreset } from './presets';
+import { resolveHeight, resolveMotion, type MotionPreset } from './presets';
 
 const Enabled = createContext(false);
 
@@ -87,4 +87,54 @@ function Layer(props: ItemProps) {
 
 export function Presence({ present, id, ...props }: Omit<ItemProps, 'animate'> & { present: boolean; id: string }) {
   return <AnimatePresence initial={false}>{present && <Layer key={id} {...props} />}</AnimatePresence>;
+}
+
+export function useHeightPresence<T extends HTMLElement>(present: boolean) {
+  const enabled = useContext(Enabled);
+  const [scope, play] = useAnimate<T>();
+  const [shown, setShown] = useState(present);
+  const settled = useRef(present);
+  useLayoutEffect(() => {
+    if (present && !shown) {
+      setShown(true);
+      return;
+    }
+    if (settled.current === present) {
+      if (!present && shown) setShown(false);
+      return;
+    }
+    settled.current = present;
+    const node = scope.current;
+    const motion = enabled && node && resolveHeight(node, present);
+    if (!motion) {
+      if (!present) setShown(false);
+      return;
+    }
+    let controls: ReturnType<typeof play>;
+    try {
+      controls = play(node, motion.keyframes, motion.options);
+    } catch {
+      if (!present) setShown(false);
+      return;
+    }
+    node.style.setProperty('overflow', 'hidden');
+    let running = true;
+    const stop = () => {
+      if (!running) return;
+      running = false;
+      window.clearTimeout(timeout);
+      controls.cancel();
+      for (const name of ['overflow', 'height', 'opacity']) node.style.removeProperty(name);
+    };
+    const finish = () => {
+      if (!running) return;
+      if (!present) node.hidden = true;
+      stop();
+      if (!present) setShown(false);
+    };
+    const timeout = window.setTimeout(finish, motion.options.duration * 2000);
+    controls.finished.then(finish, finish);
+    return stop;
+  }, [scope, play, present, shown, enabled]);
+  return { ref: scope, hidden: !shown, inert: !present && shown };
 }

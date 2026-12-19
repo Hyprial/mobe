@@ -112,6 +112,13 @@ async function switcherColumns(list) {
   return Array.from(list.children).filter(row => row.getBoundingClientRect().height > 0).map(row => {
     const bounds = row.getBoundingClientRect();
     const avatar = row.querySelector('.ui-avatar').getBoundingClientRect();
+    const elbow = row.querySelector('.org-switcher__guide--elbow');
+    const guide = elbow && (() => {
+      const box = elbow.getBoundingClientRect();
+      const css = getComputedStyle(elbow);
+      return { left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+        width: parseFloat(css.borderInlineStartWidth), color: css.borderInlineStartColor };
+    })();
     const name = row.querySelector('.org-switcher__name');
     const title = text(name);
     const role = text(row.querySelector('.org-switcher__role'));
@@ -125,6 +132,7 @@ async function switcherColumns(list) {
     const toggleBox = toggle?.getBoundingClientRect();
     return {
       org: row.dataset.org, depth: row.dataset.depth, avatar: avatar.left, title: title.left, role: role.left,
+      avatarBox: { top: avatar.top, bottom: avatar.bottom, center: avatar.left + avatar.width / 2 }, guide,
       gear: gear.left, manage: label?.left, endInset: label && bounds.right - label.right,
       weight: Number(getComputedStyle(name).fontWeight), color: getComputedStyle(name).color,
       textFits: avatar.left >= left && avatar.right <= Math.min(title.left, role.left)
@@ -146,10 +154,37 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
   const cases = { 'onboarding.status': 'first-run-recorded', 'org.list': 'multi-org-with-sub-org' };
   const problems = [];
   const checkColumns = (rows, where) => {
-    for (const column of ['avatar', 'title', 'role', 'gear', 'manage']) {
+    const spread = values => Math.max(...values) - Math.min(...values);
+    for (const column of ['gear', 'manage']) {
       const starts = rows.map(row => row[column]).filter(x => x !== undefined);
-      if (Math.max(...starts) - Math.min(...starts) > 1) problems.push({ where, column, starts });
+      if (spread(starts) > 1) problems.push({ where, column, starts });
     }
+    for (const depth of new Set(rows.map(row => row.depth))) {
+      const starts = rows.filter(row => row.depth === depth).map(row => row.avatar);
+      if (spread(starts) > 1) problems.push({ where, column: 'avatar', depth, starts });
+    }
+    for (const column of ['title', 'role']) {
+      const offsets = rows.map(row => row[column] - row.avatar);
+      if (spread(offsets) > 1) problems.push({ where, column, offsets });
+    }
+    const axis = rows.find(row => row.depth === '0').avatar;
+    rows.forEach((row, index) => {
+      const font = [rows[0].weight, rows[0].color];
+      if (row.weight !== font[0] || row.color !== font[1]) problems.push({ where, typography: row.org, font, row: [row.weight, row.color] });
+      if (row.depth === '0') {
+        if (Math.abs(row.avatar - axis) > 1 || row.guide) problems.push({ where, axis: row.org, avatar: row.avatar, expected: axis });
+        return;
+      }
+      const parent = rows.slice(0, index).reverse().find(before => Number(before.depth) === Number(row.depth) - 1);
+      const indent = row.avatar - parent.avatar;
+      if (indent < 24 || indent > 28) problems.push({ where, indent: row.org, value: indent });
+      const guide = row.guide;
+      if (!guide || Math.abs(guide.left + guide.width / 2 - parent.avatarBox.center) > 1.5
+        || guide.top > parent.avatarBox.bottom + 2 || guide.top < parent.avatarBox.center
+        || Math.abs(guide.bottom - (row.avatarBox.top + row.avatarBox.bottom) / 2) > 2
+        || guide.right > row.avatar || guide.right < row.avatar - 4
+        || guide.width < 1 || guide.color === 'rgba(0, 0, 0, 0)') problems.push({ where, guide: row.org, value: guide, parent: parent.avatarBox, child: row.avatarBox, avatar: row.avatar });
+    });
     for (const row of rows) {
       if (!row.textFits || !row.actionsFit || Math.abs(row.title - row.role) > 1
         || (row.manage !== undefined && row.endInset < 8)) problems.push({ where, row });
@@ -180,7 +215,8 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
         assert.equal(parent.toggle.expanded, 'true', where);
         assert.ok(parent.toggle.fits, `${where}: toggle target ${JSON.stringify(parent.toggle)}`);
         assert.match(parent.toggle.name, /子组织/);
-        assert.ok(parent.weight > child.weight && parent.color !== child.color, `${where}: hierarchy ${JSON.stringify([parent, child])}`);
+        assert.ok(parent.weight === child.weight && child.weight === sibling.weight && parent.color === child.color && child.color === sibling.color, `${where}: names ${JSON.stringify([parent, child, sibling].map(row => [row.weight, row.color]))}`);
+        assert.ok(child.avatar - parent.avatar >= 24 && child.avatar - parent.avatar <= 28 && Math.abs(sibling.avatar - parent.avatar) <= 1, `${where}: indent ${JSON.stringify([parent.avatar, child.avatar, sibling.avatar])}`);
         const childId = await page.locator(`.org-switcher__row[data-org="${child.org}"]`).getAttribute('id');
         assert.ok(childId && parent.toggle.controls.split(' ').includes(childId), `${where}: aria-controls`);
 
@@ -204,6 +240,7 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
 
         await toggle.focus();
         await page.keyboard.press('Enter');
+        assert.equal(await page.locator(`.org-switcher__row[data-org="${child.org}"]`).evaluate(el => el.getAnimations().length), 0, `${where}: reduced motion animates`);
         const reopened = await list.evaluate(switcherColumns);
         assert.deepEqual(reopened.map(row => row.org), initial.map(row => row.org), `${where}: expand`);
         assert.equal(reopened[0].toggle.expanded, 'true', where);
@@ -214,6 +251,34 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
         await page.close();
       });
     }
+  }
+  for (const width of [1440, 375]) {
+    await withContractMockView({ cases }, async view => {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'no-preference' });
+      page.setDefaultTimeout(8000);
+      await page.goto(view.launchUrl());
+      await page.getByRole('button', { name: '当前组织，点击切换' }).click();
+      const child = page.locator('.org-switcher__row[data-depth="1"]');
+      await child.waitFor();
+      await page.waitForFunction(() => document.querySelector('.ui-popover-frame').getAnimations({ subtree: true }).length === 0);
+      const toggle = page.locator('.org-switcher__row [aria-expanded]');
+      const open = await child.evaluate(el => el.getBoundingClientRect().height);
+      const frames = el => Object.fromEntries(el.getAnimations().flatMap(a => ['height', 'opacity']
+        .filter(key => a.effect.getKeyframes().some(k => k[key] !== undefined)).map(key => [key, a.effect.getKeyframes().map(k => String(k[key]))])));
+      await toggle.click();
+      const closing = await child.evaluate(frames);
+      assert.deepEqual(closing, { height: [`${open}px`, '0px'], opacity: ['1', '0'] }, `motion-${width}: collapse ${JSON.stringify(closing)}`);
+      assert.equal(await child.evaluate(el => el.inert), true, `motion-${width}: closing row stays focusable`);
+      await page.waitForFunction(el => el.hidden, await child.elementHandle());
+      assert.deepEqual(await child.evaluate(el => [/height|opacity|overflow/.test(el.getAttribute('style')), el.getAnimations().length]), [false, 0]);
+      await toggle.click();
+      const opening = await child.evaluate(frames);
+      assert.deepEqual(opening, { height: ['0px', `${open}px`], opacity: ['0', '1'] }, `motion-${width}: expand ${JSON.stringify(opening)}`);
+      await page.waitForFunction(el => el.getAnimations().length === 0, await child.elementHandle());
+      const settled = await child.evaluate(el => ({ height: el.getBoundingClientRect().height, style: el.getAttribute('style'), inert: el.inert }));
+      assert.ok(Math.abs(settled.height - open) < 0.5 && !/height|opacity|overflow/.test(settled.style) && !settled.inert, `motion-${width}: ${JSON.stringify(settled)}`);
+      await page.close();
+    });
   }
   for (const width of [1440, 320]) {
     await withContractMockView({ cases: { ...cases, 'org.list': 'work-org-owner' } }, async view => {
