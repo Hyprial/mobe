@@ -1,6 +1,6 @@
 # Agent 主动私信组织成员与本人跨设备收件
 
-讨论见 #1254。本文规定目标行为和切换条件。当前实现仍以 [UC11](../../contract/identity/user-cell.md#messaging-delivery-identity) 和[用户私信协议](../../contract/sidecar-tailcat/dm-messages.md)为准。
+讨论见 #1254。本文规定目标行为和切换条件。实现已集成在 #1300，当前部署仍以 [UC11](../../contract/identity/user-cell.md#messaging-delivery-identity) 和[用户私信协议](../../contract/sidecar-tailcat/dm-messages.md)为准。真实双机、浏览器、安装包和生产组织验收继续单独记录，不以隔离测试替代。
 
 ## 已复现的两条路径
 
@@ -33,7 +33,7 @@
 
 ## 分层实施与验收
 
-设计合入后从最新 dev 建 `intg/agent-user-delivery`。逐层记录先失败后通过的用例和本地门禁。实现同步消息、身份及传输契约和操作说明。身份由既有入口验证，网络与持久化放在已有后台投递边界，禁止在 actor turn 内新增阻塞等待。
+设计合入后已从最新 dev 建立 `intg/agent-user-delivery`。实现 PR #1300 记录了先失败后通过的用例和本地门禁，并同步消息、身份、传输契约和操作说明。身份由既有入口验证，网络与持久化放在已有后台投递边界，禁止在 actor turn 内新增阻塞等待。
 
 | 层 | 可观察的验收结果 |
 | --- | --- |
