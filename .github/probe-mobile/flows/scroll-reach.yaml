@@ -1,0 +1,11 @@
+appId: app.mobe.mobile
+---
+- scrollUntilVisible:
+    element: "发起配对"
+    direction: DOWN
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/g1-scrolled-to-submit
+- scrollUntilVisible:
+    element: "配对并连接目标电脑"
+    direction: UP
+    timeout: 20000

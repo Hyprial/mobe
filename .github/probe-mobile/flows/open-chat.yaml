@@ -1,0 +1,9 @@
+appId: app.mobe.mobile
+---
+- extendedWaitUntil:
+    visible: ${PEER}
+    timeout: 60000
+- tapOn: ${PEER}
+- extendedWaitUntil:
+    visible: "发消息.*"
+    timeout: 30000

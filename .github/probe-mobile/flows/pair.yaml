@@ -1,0 +1,32 @@
+appId: app.mobe.mobile
+---
+- tapOn: "引介码 JSON"
+- inputText: ${INTRO}
+- tapOn: "1. 导入目标电脑引介码"
+- scrollUntilVisible:
+    element: "导入引介码"
+    direction: DOWN
+- tapOn: "导入引介码"
+- extendedWaitUntil:
+    visible: "目标电脑"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "本机设备名称"
+    direction: DOWN
+- tapOn: "本机设备名称"
+- scrollUntilVisible:
+    element: "发起配对"
+    direction: DOWN
+- takeScreenshot: ${SHOTS}/g2-keyboard-open-submit-reached
+- scrollUntilVisible:
+    element: "8 位配对短码或配对码 JSON"
+    direction: UP
+- tapOn: "8 位配对短码或配对码 JSON"
+- inputText: ${SHORT}
+- scrollUntilVisible:
+    element: "发起配对"
+    direction: DOWN
+- tapOn: "发起配对"
+- extendedWaitUntil:
+    visible: "等待目标电脑确认"
+    timeout: 60000
