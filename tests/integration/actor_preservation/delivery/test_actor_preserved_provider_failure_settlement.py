@@ -534,7 +534,10 @@ def test_transient_budget_exhaustion_is_terminal_and_preserves_all_attempts(
         inbox.close()
 
 
-def test_terminal_read_and_ack_semantics_survive_real_socket_daemon_rebuild() -> None:
+def test_terminal_read_and_ack_semantics_survive_real_socket_daemon_rebuild(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MOBE_SENDER_AUTH_MODE", "observe")
     root = Path(tempfile.mkdtemp(prefix="mobe-pfs-", dir="/tmp"))
     state = root / "state"
     state.mkdir(parents=True)
