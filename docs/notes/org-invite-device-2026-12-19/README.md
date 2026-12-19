@@ -24,3 +24,17 @@
 - 不把单机回环、CLI 合同测试或旧组织复现标为双机验收通过。
 - 缺少当前构建、浏览器、登录账号或第二台设备时，状态保持 `BLOCKED`，并记录缺口。
 - 旧组织现场不再作为本线的回归基准，避免把历史数据冲突误报为新功能状态。
+
+## 当前实机结果
+
+2026-12-19 在新建组织 `e2e-fresh-same-account-20261219` 上执行同账号第二台设备验收。邀请方 Mac `jjk` 创建组织并发出一次性验证邀请，Linux B2 以同账号 `jjk` 兑换。邀请请求已被权威端批准，双方目录中出现了第二台设备，说明邀请证明、请求审批和设备登记已经完成。
+
+B2 的 `org join` 随后返回 `SERVICE_UNAVAILABLE`。B2 保留为 `role=owner`、`devices=1`、`state=partial`，日志持续出现 `orgfs.sync.failed`、`reason=no-holder-online` 和 `org.state.unreadable`、`detail=content-pending`。这不是旧组织身份迁移问题，也不是“ACK 慢”。它是已登记的 OrgFS 创建时 announce 丢失/无 holder 在线限制（已知问题 80a6e231）在新组织实机上的复现，且当前 CLI 在部分加入后把失败返回给用户，不能把这轮标为通过。
+
+本轮决策是保留该失败证据，不用旧组织回退，也不补 legacy username→UID 迁移。后续若修复 80a6e231 或增加可恢复的 holder/announce 重试，必须在同一新组织验收中重新验证入组完成、重启后持久化、成员目录和 Agent→真人私聊，全部通过后才能更新 issue、Project 和 Kanban。
+
+## 清理记录
+
+- 已移除本轮废弃的迁移设计 worktree `/tmp/mobe-design-1308` 及分支 `design/legacy-member-identity-recovery`。
+- 已移除仓库根目录误留的未跟踪 `.pi/` 临时目录。
+- 未删除仍承载登录态、浏览器或其他任务未提交改动的 worktree。任何后续清理只针对确认无未提交内容且不再被任务引用的路径。
