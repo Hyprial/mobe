@@ -55,21 +55,31 @@ import {
 | 边框 | `--ui-border`、`--ui-border-strong` | 普通/强调边框 |
 | 动作 | `--ui-accent`、`--ui-accent-hover`、`--ui-accent-wash`、`--ui-on-accent` | 主操作/悬停/浅底/反白 |
 | 状态 | `--ui-info`、`--ui-positive`、`--ui-warning`、`--ui-danger` 及各自 wash | 信息/成功/警示/危险 |
-| 焦点 | `--ui-focus`、`--ui-focus-width` | 键盘焦点环 |
+| 焦点 | `--ui-focus`、`--ui-focus-width` | 键盘焦点环 3px |
 | 字体 | `--ui-font-ui`、`--ui-font-cn`、`--ui-font-mono` | 本地 Geist 配随包思源黑体（Noto Sans SC）；mono 为回退栈 |
-| 字号/行高 | `--ui-text-xs` … `--ui-text-3xl`、`--ui-leading-*`、`--ui-tracking-wide`、`--ui-tracking-tight` | 12–30px；1.2/1.35/1.5/1.65 |
+| 字号/行高 | `--ui-text-xs` … `--ui-text-3xl`、`--ui-leading-*`、`--ui-tracking-wide`、`--ui-tracking-tight` | 12–30px，阅读 `--ui-text-reading` 15px 配 `--ui-leading-reading` 1.6，小节 `--ui-text-section` 18px |
 | 间距 | `--ui-space-1`、`--ui-space-2`、`--ui-space-3`、`--ui-space-4`、`--ui-space-5`、`--ui-space-6`、`--ui-space-8`、`--ui-space-10`、`--ui-space-12`、`--ui-space-16`、`--ui-space-20`、`--ui-space-24`、`--ui-space-32` | 4px 基准，至 128px |
 | 圆角 | `--ui-radius-xs` … `--ui-radius-xl`、`--ui-radius-pill` | 8/12/20/28/40/999px |
-| 阴影 | `--ui-shadow-xs/sm/card`（`none`）、`--ui-shadow-float-sm`、`--ui-shadow-popover`、`--ui-shadow-dialog` | 静止表面无阴影；只有浮层有 |
+| 阴影 | `--ui-shadow-xs/sm/card`（`none`）、`--ui-shadow-float-sm`、`--ui-shadow-popover`、`--ui-shadow-dialog` | 静止表面无阴影。可点控件可用 `--ui-shadow-control`，避免叠加显式边框 |
 | 层级 | `--ui-z-raised` … `--ui-z-dialog-popover` | 具名 z-index；不写数字字面量 |
 | 宽度上限 | `--ui-measure-content`、`--ui-measure-form`、`--ui-width-prose`、`--ui-width-form`、`--ui-width-dialog` | 内容栈 720px、表单 480/560px、正文 68ch |
 | 步骤条 | `--ui-step-current`、`--ui-step-track` | 首次设置步骤条当前/轨道色 |
-| 动效 | `--ui-motion-fast`、`--ui-motion-base`、`--ui-motion-slow`、`--ui-ease-standard` | 120/180/260ms |
+| 动效 | `--ui-motion-fast`、`--ui-motion-base`、`--ui-motion-slow`、`--ui-ease-standard`、`--ui-ease-enter` | 120/180/260ms，组件只选预设 |
+| 阅读布局 | `--ui-reading-pad`、`--ui-row-gap`、`--ui-radius-row`、`--ui-radius-bubble` | 10/2/18/22px |
+| 表单与通知 | `--ui-control-height-form`、`--ui-badge-danger` | 44px 表单高度，数字徽标专用红 |
 | 控件 | `--ui-control-height-sm`、`--ui-control-height-md`、`--ui-control-height-lg` | 40/48/56px |
 
 旧 token（`--ink`、`--paper`、`--line`、`--green`、`--btn-*` 等）已退役。2026-11-11 起主题文件之外不再写颜色、阴影或字体族字面量，`tokens.css` 之外不写 z-index 字面量；前者由 `theme-contract` 测试强制，体系外的值由 [提示性检查](refactoring-ui-advisory.zh-CN.md) 提醒。
 
 [`tokens.css`](../src/styles/tokens.css) 让布局容器可收缩，正文默认允许连续字符串在任意位置换行。错误详情和需要复制的链接保留完整文本。固定为单行的槽位使用下方的 TruncatedText。
+
+### 共享动效
+
+[动效入口](../src/components/motion/index.ts)由共享 App 挂载一次 `MotionProvider`。新提示使用 `<MotionItem preset="feedback" animate>`。列表和消息只在确认实时新增时给 `rowEnter` 或 `messageArrival` 传 `animate`，首屏、历史和回放默认静态，保留业务 key。
+
+`<Presence id="…" present={open} preset="popover">` 保持挂载，只传展示内容。可选 `popover`、`dialog`、`sheet`。关闭当帧由调用方释放焦点、滚动锁与遮罩，退出中的展示层不再参与交互或播报。不要把持有业务订阅的页面放入退出层。系统减弱动效、偏好未知或变量无效时直接显示终态。
+
+新增动效由模块提供预设。存量 CSS 用 `--ui-motion-*` 和 `--ui-ease-*`，保留减弱动效规则。提交前在仓库根运行 `node scripts/ci/check_gui_motion.mjs`。
 
 ## 3. Primitives
 

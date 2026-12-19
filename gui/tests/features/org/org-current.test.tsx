@@ -98,13 +98,74 @@ describe('the organisation switcher', () => {
       ['group-acme', '0'], ['group-acme-design', '1'], ['group-beta', '0'],
     ]);
     expect(rowOf(switcher, 'group-acme')).toHaveTextContent('所有者 · OrgFS 空间');
-    expect(rowOf(switcher, 'group-acme-design')).toHaveTextContent('成员 · OrgFS 空间');
+    expect(within(rowOf(switcher, 'group-acme')).getByRole('button', { name: 'acme' })).toHaveAccessibleDescription('所有者 · OrgFS 空间');
+    expect(within(rowOf(switcher, 'group-acme-design')).getByRole('button', { name: 'acme-design' }))
+      .toHaveAccessibleDescription('成员 · OrgFS 空间 acme 的子组织');
     expect(rowOf(switcher, 'group-beta')).toHaveTextContent('角色未确认');
     expect(within(rowOf(switcher, 'group-acme')).getByRole('button', { name: 'acme' })).toHaveAttribute('aria-current', 'true');
     expect(within(rowOf(switcher, 'group-beta')).getByRole('button', { name: 'beta' })).not.toHaveAttribute('aria-current');
     expect(within(rowOf(switcher, 'group-acme')).getByRole('button', { name: '管理 acme' })).toBeInTheDocument();
     expect(within(rowOf(switcher, 'group-acme-design')).queryByRole('button', { name: /^管理/ })).toBeNull();
     expect(within(rowOf(switcher, 'group-beta')).queryByRole('button', { name: /^管理/ })).toBeNull();
+  });
+
+  it('discloses sub-organisations without selecting, and leaves leaf rows unchanged', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+    const before = port.calls.length;
+    const names = (orgId: string) => within(rowOf(switcher, orgId)).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+
+    expect(names('group-acme')).toEqual(['acme 的子组织', 'acme', '组织名册 · acme', '管理 acme']);
+    expect(names('group-acme-design')).toEqual(['acme-design', '组织名册 · acme-design']);
+    expect(names('group-beta')).toEqual(['beta', '组织名册 · beta']);
+    const toggle = within(rowOf(switcher, 'group-acme')).getByRole('button', { name: 'acme 的子组织' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle.getAttribute('aria-controls')).toBe(rowOf(switcher, 'group-acme-design').id);
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAccessibleName('acme 的子组织');
+    expect(switcher.querySelector('[data-org="group-acme-design"]')).not.toBeVisible();
+    expect(within(switcher).getAllByRole('listitem').map((row) => row.dataset.org)).toEqual(['group-acme', 'group-beta']);
+    expect(screen.getByRole('group', { name: '切换组织' })).toBe(switcher);
+    expect(harnessViewedOrg()).toBeNull();
+    expect(harnessRoute()).toEqual({ page: 'feed' });
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(rowOf(switcher, 'group-acme-design')).toBeVisible();
+    expect(port.calls.slice(before)).toEqual([]);
+  });
+
+  it('marks each level for indent and draws guides that continue past deeper rows to later siblings', async () => {
+    const { port } = listing([
+      { org: 'group-acme', role: 'owner', current: true },
+      { org: 'group-acme-design', role: 'member', parent: 'group-acme' },
+      { org: 'group-acme-design-web', role: 'member', parent: 'group-acme-design' },
+      { org: 'group-acme-ops', role: 'member', parent: 'group-acme' },
+      { org: 'group-beta', role: null },
+    ]);
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+    const shape = (orgId: string) => {
+      const row = rowOf(switcher, orgId);
+      return {
+        depth: row.style.getPropertyValue('--org-depth'),
+        first: row.classList.contains('org-switcher__row--first-child'),
+        elbow: row.querySelectorAll('.org-switcher__guide--elbow').length,
+        rails: [...row.querySelectorAll<HTMLElement>('.org-switcher__guide--rail')].map((rail) => rail.style.getPropertyValue('--org-guide-level')),
+        hidden: [...row.querySelectorAll('.org-switcher__guide')].every((guide) => guide.getAttribute('aria-hidden') === 'true'),
+      };
+    };
+
+    expect(shape('group-acme')).toEqual({ depth: '0', first: false, elbow: 0, rails: [], hidden: true });
+    expect(shape('group-acme-design')).toEqual({ depth: '1', first: true, elbow: 1, rails: ['1'], hidden: true });
+    expect(shape('group-acme-design-web')).toEqual({ depth: '2', first: true, elbow: 1, rails: ['1'], hidden: true });
+    expect(shape('group-acme-ops')).toEqual({ depth: '1', first: false, elbow: 1, rails: [], hidden: true });
+    expect(shape('group-beta')).toEqual({ depth: '0', first: false, elbow: 0, rails: [], hidden: true });
+    expect(within(rowOf(switcher, 'group-acme-design')).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
+      .toEqual(['acme-design 的子组织', 'acme-design', '组织名册 · acme-design']);
   });
 
   it('selecting a row writes the shell organisation and closes, with no daemon request', async () => {

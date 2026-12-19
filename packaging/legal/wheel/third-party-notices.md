@@ -1035,11 +1035,35 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/npm/detect-node-es/LICENSE`
 
+### framer-motion 15.0.3 (npm)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/npm/framer-motion/LICENSE.md`
+
 ### get-nonce 1.0.1 (npm)
 
 - License: MIT
 - NOTICE: absent-upstream
 - `third-party/npm/get-nonce/LICENSE`
+
+### motion 15.0.3 (npm)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/npm/motion/LICENSE.md`
+
+### motion-dom 15.0.3 (npm)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/npm/motion-dom/LICENSE.md`
+
+### motion-utils 15.0.0 (npm)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/npm/motion-utils/LICENSE.md`
 
 ### react 19.3.1 (npm)
 

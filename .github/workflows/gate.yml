@@ -421,6 +421,10 @@ jobs:
         run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
       - name: Install locked GUI dependencies
         run: npm --prefix gui ci
+      - name: Test GUI motion rules
+        run: node --test scripts/ci/check_gui_motion.selftest.mjs
+      - name: Check GUI motion tokens and imports
+        run: node scripts/ci/check_gui_motion.mjs
       - name: Build the GUI
         run: npm --prefix gui run build
       - name: Run the GUI unit suite

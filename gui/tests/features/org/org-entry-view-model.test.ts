@@ -100,6 +100,18 @@ describe('orgSwitcherRows', () => {
     ]);
   });
 
+  it('places every descendant directly under its parent, deepest last, whatever the list order', () => {
+    const orgs = [
+      org('group-z-leaf', 'member', 'group-y-child'),
+      org('group-root-b', 'member'),
+      org('group-y-child', 'owner', 'group-root-a'),
+      org('group-root-a', 'owner'),
+    ];
+    expect(orgSwitcherRows(ready({ orgs, currentOrgId: 'group-root-a' }), null).map((row) => [row.id, row.depth])).toEqual([
+      ['group-root-b', 0], ['group-root-a', 0], ['group-y-child', 1], ['group-z-leaf', 2],
+    ]);
+  });
+
   it('is empty without a list', () => {
     expect(orgSwitcherRows(UNWIRED_SNAPSHOT, null)).toEqual([]);
   });

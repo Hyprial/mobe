@@ -1,6 +1,10 @@
 /*
  * Decision record (GUI rework P3 layer A, 2026-12-09): organisation entry styles consume only `--ui-*` tokens.
- * A switcher row is indented by its depth through `--org-depth`; the viewed row uses the selected surface.
+ * All rows share the same action columns, including rows without management rights.
+ * #1342 batch 1b (2026-12-20): a list with a sub-organisation reserves a leading chevron column on every row, so
+ * roster and manage stay in one column at every depth. Owner review: names keep one weight and ink at every depth;
+ * a level indents the avatar by `--ui-space-6` inside the select column, and a child's elbow guide starts at its
+ * parent's avatar axis. `--org-reach` spans the parent row's padding below its avatar.
  */
 
 .org-pill {
@@ -43,26 +47,118 @@
 }
 
 .org-switcher__row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--ui-space-2);
-  margin-inline-start: calc(var(--org-depth, 0) * var(--ui-space-5));
+  gap: var(--ui-space-1);
+  padding-inline-end: var(--ui-space-1);
   border-radius: var(--ui-menu-item-radius);
+}
+
+.org-switcher__list:has(.org-switcher__manage) .org-switcher__row {
+  grid-template-columns: minmax(0, 1fr) auto var(--ui-control-height-md);
+}
+
+.org-switcher__list--tree .org-switcher__row {
+  grid-template-columns: var(--ui-space-6) minmax(0, 1fr) auto;
+  padding-inline-start: var(--ui-space-1);
+}
+
+.org-switcher__list--tree:has(.org-switcher__manage) .org-switcher__row {
+  grid-template-columns: var(--ui-space-6) minmax(0, 1fr) auto var(--ui-control-height-md);
+}
+
+.org-switcher__row[hidden] {
+  display: none;
+}
+
+.org-switcher__row .ui-icon-button.org-switcher__toggle {
+  width: var(--ui-space-6);
+  height: var(--ui-space-8);
+  background: transparent;
+  color: var(--ui-ink-3);
+}
+
+.org-switcher__row .ui-icon-button.org-switcher__toggle:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-1);
+}
+
+.org-switcher__toggle svg {
+  transition: transform var(--ui-motion-fast) var(--ui-ease-standard);
+}
+
+.org-switcher__toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.org-switcher__list--tree {
+  --org-indent: var(--ui-space-6);
+  --org-avatar-half: calc(var(--ui-space-6) / 2 + var(--ui-space-1) / 2);
+  --org-axis: calc(var(--ui-space-1) * 2 + var(--ui-space-6) + var(--ui-space-2) + var(--org-avatar-half));
+  --org-reach: var(--ui-space-3);
+}
+
+.org-switcher__list--tree .org-switcher__row {
+  position: relative;
+}
+
+.org-switcher__list--tree .org-switcher__row .org-switcher__select {
+  padding-inline-start: calc(var(--ui-space-2) + var(--org-depth, 0) * var(--org-indent));
+}
+
+.org-switcher__guide {
+  position: absolute;
+  pointer-events: none;
+  border-color: var(--ui-border-strong);
+  border-style: solid;
+  border-width: 0;
+}
+
+.org-switcher__guide--elbow {
+  inset-block-start: calc(-1 * var(--ui-space-1));
+  block-size: calc(50% + var(--ui-space-1));
+  inset-inline-start: calc(var(--org-axis) + (var(--org-depth) - 1) * var(--org-indent) - 0.5px);
+  inline-size: calc(var(--org-indent) - var(--org-avatar-half) - var(--ui-space-1) / 2);
+  border-inline-start-width: 1px;
+  border-block-end-width: 1px;
+  border-end-start-radius: var(--ui-radius-xs);
+}
+
+.org-switcher__row--first-child .org-switcher__guide--elbow {
+  inset-block-start: calc(-1 * (var(--ui-space-1) + var(--org-reach)));
+  block-size: calc(50% + var(--ui-space-1) + var(--org-reach));
+}
+
+.org-switcher__guide--rail {
+  inset-block: calc(-1 * var(--ui-space-1)) 0;
+  inset-inline-start: calc(var(--org-axis) + (var(--org-guide-level) - 1) * var(--org-indent) - 0.5px);
+  border-inline-start-width: 1px;
+}
+
+.org-switcher__name {
+  font-weight: var(--ui-weight-medium);
+}
+
+.org-switcher__row .ui-button.org-switcher__manage {
+  grid-column: -2;
+  min-height: var(--ui-space-8);
 }
 
 .org-switcher__row--current {
   background: var(--ui-surface-selected);
 }
 
-.org-switcher__select {
+.org-switcher__row .org-switcher__select {
   display: flex;
-  flex: 1;
   align-items: center;
   gap: var(--ui-space-2);
   justify-content: flex-start;
   min-width: 0;
   height: auto;
   padding: var(--ui-space-2);
+  padding-inline-end: var(--ui-space-1);
+  border-radius: var(--ui-menu-item-radius);
   text-align: start;
 }
 
@@ -72,13 +168,9 @@
   }
 }
 
-.org-switcher__row .org-switcher__select {
-  justify-content: flex-start;
-  border-radius: var(--ui-menu-item-radius);
-}
-
 .org-switcher__text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 

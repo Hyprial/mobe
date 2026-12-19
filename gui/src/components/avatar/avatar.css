@@ -87,27 +87,27 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .ui-avatar[data-activity="idle"] .mobe-e {
-    animation: ui-mobe-blink 4.6s infinite;
+    animation: ui-mobe-blink var(--ui-motion-avatar-blink) var(--ui-ease-default) infinite;
   }
 
   .ui-avatar[data-activity="thinking"] .mobe-e {
-    animation: ui-mobe-look 2.4s ease-in-out infinite;
+    animation: ui-mobe-look var(--ui-motion-avatar-look) var(--ui-ease-loop) infinite;
   }
 
   .ui-avatar[data-activity="thinking"] .mobe-u {
-    animation: ui-mobe-sway 1.7s ease-in-out infinite;
+    animation: ui-mobe-sway var(--ui-motion-avatar-sway) var(--ui-ease-loop) infinite;
   }
 
   .ui-avatar[data-activity="working"] .mobe-f {
-    animation: ui-mobe-bob 0.9s ease-in-out infinite;
+    animation: ui-mobe-bob var(--ui-motion-avatar-active) var(--ui-ease-loop) infinite;
   }
 
   .ui-avatar[data-activity="working"] .mobe-u {
-    animation: ui-mobe-sway 0.9s ease-in-out infinite;
+    animation: ui-mobe-sway var(--ui-motion-avatar-active) var(--ui-ease-loop) infinite;
   }
 
   .ui-avatar[data-activity="stopped"] .mobe-f {
-    animation: ui-mobe-doze 3.2s ease-in-out infinite;
+    animation: ui-mobe-doze var(--ui-motion-avatar-doze) var(--ui-ease-loop) infinite;
   }
 }
 
