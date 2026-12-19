@@ -7,6 +7,7 @@
 
 pub mod keys;
 pub mod pairing;
+pub mod shared_transport;
 pub mod store;
 pub mod transport;
 pub mod wire;
@@ -22,6 +23,7 @@ pub use pairing::{
     resolve_intro, secret_hash_hex, submit_pair_request, IntroCarrier, PairPendingResponse,
     PairStatusOutcome, PairingCarrier, PairingTimeouts,
 };
+pub use shared_transport::{SharedTunnelClient, SharedTunnelTransport};
 pub use store::{
     AtomicJsonStore, CursorEntry, CursorKey, CursorStore, HistoryMessage, InMemoryStore,
     LedgerEntry, LedgerKey, LedgerState, SettlementReceipt, StoreBackend, WriteLedger,
