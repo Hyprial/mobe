@@ -60,9 +60,12 @@ redemption 记录共用序列化边界。这样不同 UID 竞争同一旧用户�
 4. 每个 crash window 都由 pending 记录恢复：pending 尚未写 cell 时重试写入；cell 已按同一
    operation key 写入但状态仍 pending 时，重试只验证摘要并标记 completed；记录和 cell 都
    已完成时返回同一结果。进程重启不得按用户名重新选择目标，也不得删除非本操作创建的行。
-   只有在 CAS 前发现摘要变化时才把 pending 标为 withdrawn 并返回 `MEMBER_CONFLICT` 或
-   `INVITE_BINDING_CHANGED`。回滚只撤销 `createdByOperation` 且仍归该 pending 记录的行，
-   不会删除并发胜者。
+   CAS 前或 CAS 后发现摘要变化都必须把 pending 标为 `withdrawn` 并返回 `MEMBER_CONFLICT`
+   或 `INVITE_BINDING_CHANGED`，不能把已写入的 pending 直接标为 completed。CAS 后的恢复
+   事务先重新读取 cell 和 migration record，只有当 UID 行仍带有本 operation key 且 revision
+   未被别的操作接管时，才撤销 `createdByOperation` 的行；若并发胜者已经接管 username 或
+   cell revision，保留胜者行、保留 withdrawn 记录并只返回冲突。任何回滚都不能删除并发
+   胜者，也不能改写迁移前的目录、ACL 或设备记录。
 5. 重新读取目录、ACL、父链、cell revision 和当前登录身份。所有摘要仍相同且 parent UID
    关系仍为 `user:<verified_sub>` 才把记录置为 `completed`。迁移成功后，现有 seat-version、
    roster-fetch 和 member listing 继续走现有 UID 校验。
