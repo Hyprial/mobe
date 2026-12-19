@@ -170,6 +170,7 @@ input:focus-visible {
   --ui-space-4: 16px;
   --ui-space-5: 20px;
   --ui-space-6: 24px;
+  --ui-page-gutter: var(--ui-space-6);
   --ui-space-8: 32px;
   --ui-space-10: 40px;
   --ui-space-12: 48px;
@@ -279,4 +280,10 @@ input:focus-visible {
 
   --ui-step-current: var(--step-current);
   --ui-step-track: var(--step-track);
+}
+
+@media (max-width: 820px) {
+  :root {
+    --ui-page-gutter: var(--ui-space-3);
+  }
 }

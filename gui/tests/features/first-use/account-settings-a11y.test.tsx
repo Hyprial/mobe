@@ -92,7 +92,20 @@ describe('account settings accessibility & responsive contracts', () => {
       resolve(process.cwd(), 'src/app/first-use/first-use.css'),
       'utf8',
     );
+    const shellCss = readFileSync(
+      resolve(process.cwd(), 'src/components/shell/shell.css'),
+      'utf8',
+    );
+    const tokensCss = readFileSync(
+      resolve(process.cwd(), 'src/styles/tokens.css'),
+      'utf8',
+    );
 
+    expect(settingsCss).toContain('.user-settings--page');
+    expect(settingsCss).toContain('padding-inline: var(--ui-page-gutter);');
+    expect(shellCss).toContain('padding: 0 var(--ui-page-gutter) var(--ui-space-6);');
+    expect(tokensCss).toContain('--ui-page-gutter: var(--ui-space-6);');
+    expect(tokensCss).toContain('--ui-page-gutter: var(--ui-space-3);');
     expect(settingsCss).toMatch(/@media\s*\(max-width:\s*640px\)/);
     expect(settingsCss).toContain('env(safe-area-inset-bottom');
     expect(settingsCss).toContain(':focus-visible');

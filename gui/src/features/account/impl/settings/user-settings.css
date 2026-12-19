@@ -15,6 +15,11 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+.user-settings--page,
+.ui-shell-page__body > .user-settings {
+  padding-inline: var(--ui-page-gutter);
+}
+
 .user-settings__group {
   display: grid;
   gap: var(--ui-space-2);
