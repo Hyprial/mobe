@@ -219,6 +219,12 @@ def validate_preconditions(environ: Mapping[str, str]) -> PreconditionConfig:
     if not labrelay or not Path(labrelay).is_file():
         raise PrerequisiteUnavailable(f"missing {LABRELAY_ENV}")
 
+    staging, prod, accounts = validate_accounts(environ)
+    return PreconditionConfig(binary, labrelay, staging, prod, accounts)
+
+
+def validate_accounts(environ: Mapping[str, str]) -> tuple[str, str, tuple[StagingAccount, ...]]:
+    """Check the staging issuer and account slots independently of the test topology."""
     staging_raw = environ.get(STAGING_ISSUER_ENV, "").strip()
     prod_raw = environ.get(PROD_ISSUER_ENV, "").strip()
     staging_issuer = _canonical_https_origin(staging_raw)
@@ -282,13 +288,7 @@ def validate_preconditions(environ: Mapping[str, str]) -> PreconditionConfig:
             )
         )
 
-    return PreconditionConfig(
-        tailcat_binary=binary,
-        labrelay_binary=labrelay,
-        staging_issuer=staging_issuer,
-        prod_issuer=prod_issuer,
-        accounts=tuple(validated),
-    )
+    return staging_issuer, prod_issuer, tuple(validated)
 
 
 def start_bootstrap_daemon_for_login(daemon: Any, *, timeout: float = 30.0) -> Any:

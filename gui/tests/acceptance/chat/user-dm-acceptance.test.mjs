@@ -47,6 +47,22 @@ test('rejects ambiguous accounts, malformed UIDs, handoffs and duplicate bodies'
   ]) assert.throws(() => parse(patch));
 });
 
+test('staging selects managed WebKit explicitly and rejects other overrides', async () => {
+  const { run, browserOptions } = await import(script);
+  const { webkit } = await import('playwright-core');
+  const launches = [];
+  for (const browser of [undefined, 'webkit', 'other']) {
+    await run(JSON.stringify({ ...input, browser }), async engine => {
+      launches.push(engine);
+      throw new Error('stop before opening a browser');
+    });
+  }
+  assert.deepEqual(launches, [undefined, 'webkit']);
+  const options = await browserOptions('webkit');
+  assert.equal(options.runtime, webkit);
+  assert.equal(options.executablePath, webkit.executablePath());
+});
+
 const from = 'user:' + input.uidA;
 const to = 'user:' + input.uidB;
 const messageId = 'sample-message';

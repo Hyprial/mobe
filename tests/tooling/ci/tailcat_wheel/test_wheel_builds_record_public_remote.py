@@ -6,7 +6,10 @@ checkout's origin.  The declaration table is fail-closed: a workflow that
 builds a wheel must be declared here with what happens to its artifact, and a
 build step in an undeclared workflow reddens the first test below.
 
-``candidate`` is the only kind declared: the wheel is uploaded only as an
+``acceptance`` builds an ad hoc DMG for staging login. Its wheel records the
+public remote and stays on the runner. No publication or attachment is allowed.
+
+``candidate`` means the wheel is uploaded only as an
 evidence artifact of the same run, the workflow contains no publish or attach
 command and never names the variable, so ``release.json`` keeps the runner
 checkout's origin.  ``windows-smoke.yml`` is the one entry: its
@@ -58,6 +61,7 @@ DECLARED = {
     "pypi-publish.yml": "placeholder",
     "wheel-release.yml": "publish",
     "package-clients.yml": "publish",
+    "staging-acceptance.yml": "acceptance",
 }
 PLACEHOLDER_BUILD = re.compile(r"^uv build(?: --[a-z-]+ \S+)* packaging/pypi-placeholder$")
 MANUAL_PACKAGING = ROOT / "packaging" / "clients" / "README.md"
@@ -101,6 +105,17 @@ def test_publication_builds_set_the_public_remote() -> None:
             assert steps, name
             for job, step in steps:
                 assert _sets_public_remote(step), f"{name}::{job}"
+
+
+def test_acceptance_build_records_the_public_remote_without_publication() -> None:
+    names = [name for name, kind in DECLARED.items() if kind == "acceptance"]
+    assert names == ["staging-acceptance.yml"]
+    path = WORKFLOW_DIR / names[0]
+    builds = _build_steps(path)
+    assert [job for job, _ in builds] == ["macos-desktop-login"]
+    assert _sets_public_remote(builds[0][1])
+    for job, step in _steps(path):
+        assert not PUBLISHING.search(str(step.get("run") or "")), job
 
 
 def test_candidate_only_workflows_contain_no_publish_or_attach_command() -> None:

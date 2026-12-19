@@ -370,6 +370,50 @@ def seed_recovery(tmp_path, **changes):
     (tmp_path / "result.json").write_text(json.dumps(prior))
 
 
+def test_desktop_can_validate_same_accounts_without_sidecar_paths(dm, monkeypatch):
+    import _org_network_membership_auth as auth
+
+    expected = auth.validate_preconditions(os.environ)
+    monkeypatch.delenv(auth.TAILCAT_BINARY_ENV)
+    monkeypatch.delenv(auth.LABRELAY_ENV)
+    assert auth.validate_accounts(os.environ) == (expected.staging_issuer, expected.prod_issuer, expected.accounts)
+    with pytest.raises(auth.PrerequisiteUnavailable):
+        auth.validate_preconditions(os.environ)
+    monkeypatch.setenv(auth.STAGING_ISSUER_ENV, expected.prod_issuer)
+    with pytest.raises(auth.PrerequisiteUnavailable):
+        auth.validate_accounts(os.environ)
+
+
+def test_webkit_uses_admitted_checkout_not_dispatch_for_recovery(dm, registry, monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
+    monkeypatch.setenv("MOBE_E2E_EXPECT_SHA", SHA)
+    registry.rows = [[], []]
+    secret = os.environ[SECRET]
+    assert dm.main(["--webkit", "--recover"]) == 0
+    assert json.loads((tmp_path / "result.json").read_text())["sha"] == SHA
+    monkeypatch.setenv(SECRET, secret)
+    bridge = Mock(return_value=(dm.SegmentVerdict("exchange", "PASS"), report()))
+    monkeypatch.setattr(dm, "invoke_browser_acceptance", bridge)
+    monkeypatch.setattr(dm, "start_isolated_gui_host", Mock(return_value=SimpleNamespace(launch_url="isolated")))
+    monkeypatch.setattr(dm, "stop_gui_host", Mock())
+    daemons = [Mock(), Mock()]
+    dm.execute.side_effect = lambda config, evidence: dm.browser("exchange", daemons, tmp_path, {}, set(), evidence)
+    assert dm.main(["--webkit"]) == 0
+    assert bridge.call_args.kwargs["stdin_payload"]["browser"] == "webkit"
+    assert bridge.call_args.kwargs["require_chromium_pid"] is True
+    assert os.environ["GITHUB_SHA"] == "a" * 40
+
+
+@pytest.mark.parametrize("target", ["", "dev", "abc123", "a" * 40])
+def test_webkit_rejects_invalid_target_or_another_checkout_receipt(dm, monkeypatch, tmp_path, target):
+    seed_recovery(tmp_path)
+    monkeypatch.setenv("MOBE_E2E_EXPECT_SHA", target)
+    execute = Mock()
+    monkeypatch.setattr(dm, "execute", execute)
+    assert dm.main(["--webkit"]) != 0
+    execute.assert_not_called()
+
+
 def locator(space=SPACE, issuer="https://staging.example.test"):
     wire = {"orgId": space, "issuer": issuer, "authorityServerPublic": "nodekey:" + "1" * 64,
             "mailboxId": "synthetic"}

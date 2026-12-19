@@ -45,8 +45,9 @@ Two halves:
   ``signing/bundle/``.
 - Workflow and repository boundaries: no workflow invokes ``sign_bundle.py``,
   ``stapler``, ``altool`` or non-ad-hoc ``codesign --sign``, or sets the
-  test-only tool path. Only ``package-clients.yml`` invokes the package script
-  (``desktop-macos`` ad hoc, ``desktop-macos-signed`` formal). Only the formal
+  test-only tool path. ``package-clients.yml`` invokes the package script
+  (``desktop-macos`` ad hoc, ``desktop-macos-signed`` formal). The staging
+  acceptance job ``macos-desktop-login`` builds an ad hoc DMG. Only the formal
   job may pass ``--developer-id``. Its provisioning step alone may reference
   Apple secrets (in its ``env``), create and populate the keychain, and store
   the notary profile. Its cleanup step may only restore the list and delete
@@ -108,10 +109,15 @@ TAURI_CONF = ROOT / "clients" / "native" / "src-tauri" / "tauri.conf.json"
 SWITCH = "--developer-id"
 SIGNING_ENTRY_POINTS = ("sign_bundle", SWITCH)
 PACKAGING_ENTRY_POINTS = ("package-macos-shell", *SIGNING_ENTRY_POINTS)
-PACKAGE_SCRIPT_WORKFLOWS = frozenset({"package-clients.yml"})
 SIGNING_WORKFLOW = "package-clients.yml"
 SIGNING_JOB = "desktop-macos-signed"
 CANDIDATE_MACOS_JOB = "desktop-macos"
+PACKAGE_SCRIPT_JOBS = frozenset({
+    (SIGNING_WORKFLOW, SIGNING_JOB),
+    (SIGNING_WORKFLOW, CANDIDATE_MACOS_JOB),
+    ("staging-acceptance.yml", "macos-desktop-login"),
+})
+PACKAGE_SCRIPT_WORKFLOWS = frozenset(name for name, _ in PACKAGE_SCRIPT_JOBS)
 SIGNING_SECRET_NAMES = (
     "MACOS_DEVELOPER_ID_P12_BASE64",
     "MACOS_DEVELOPER_ID_P12_PASSWORD",
@@ -169,6 +175,7 @@ FORBIDDEN_KEYCHAIN_COMMANDS = (
 ENTRY_POINT = re.compile(r"package-macos-shell|sign_bundle\.py|--developer-id")
 _SHELL_TESTS = "tests/tooling/release/shell/"
 ENTRY_POINT_NAMERS = {
+    ".github/workflows/staging-acceptance.yml": "macos-desktop-login builds an ad hoc DMG for local acceptance only",
     ".github/workflows/package-clients.yml": "owner option B: desktop-macos (ad hoc) and desktop-macos-signed (--developer-id behind release-signing); never calls sign_bundle.py directly",
     "scripts/build/package-macos-shell.sh": "the package script itself (its usage text and the sign stages)",
     "scripts/build/macos-package/signed-collect.sh": "the package script's signed collection, sourced by it (BUILD-INFO.txt names the switch)",
@@ -359,10 +366,8 @@ def signing_workflow_offenders(document: dict[str, Any], workflow_name: str) -> 
                 offenders.append(f"{workflow_name}::{job_name}: direct sign_bundle reference is forbidden")
             if SWITCH in text and not is_signing_job:
                 offenders.append(f"{workflow_name}::{job_name}: {SWITCH} is allowed only in {SIGNING_WORKFLOW}::{SIGNING_JOB}")
-            if "package-macos-shell" in text and (
-                workflow_name != SIGNING_WORKFLOW or job_name not in {CANDIDATE_MACOS_JOB, SIGNING_JOB}
-            ):
-                offenders.append(f"{workflow_name}::{job_name}: package-macos-shell is allowed only in {SIGNING_WORKFLOW} macOS jobs")
+            if "package-macos-shell" in text and (workflow_name, job_name) not in PACKAGE_SCRIPT_JOBS:
+                offenders.append(f"{workflow_name}::{job_name}: unregistered macOS package job")
         if is_signing_job:
             offenders.extend(_signing_job_shape_offenders(workflow_name, job_name, job))
     return offenders
@@ -574,6 +579,22 @@ def test_formal_signing_provisions_credentials_on_the_hosted_runner() -> None:
     assert provision["env"] == SIGNING_SECRET_ENV
     cleanup, = [step for step in job["steps"] if step.get("id") == "cleanup_signing_credentials"]
     assert cleanup["if"] == "always()"
+
+
+def test_staging_packaging_is_ad_hoc_and_scoped_to_desktop_login() -> None:
+    name = "staging-acceptance.yml"
+    workflow = _load_workflow(name)
+    assert signing_workflow_offenders(workflow, name) == []
+    job = workflow["jobs"]["macos-desktop-login"]
+    commands = [step["run"] for step in job["steps"] if "package-macos-shell" in step.get("run", "")]
+    assert len(commands) == 1
+    assert _packaging_lines_of_text(commands[0]) == [
+        'bash scripts/build/package-macos-shell.sh --source-sha "$TARGET_SHA" --out "$RUNNER_TEMP/macos-out"'
+    ]
+    assert signing_workflow_offenders({"jobs": {"other": job}}, name)
+    assert signing_workflow_offenders(workflow, "other.yml")
+    job["steps"].append({"run": "bash scripts/build/package-macos-shell.sh --developer-id"})
+    assert signing_workflow_offenders(workflow, name)
 
 
 def test_signing_workflow_policy_rejects_missing_or_wrong_environment() -> None:

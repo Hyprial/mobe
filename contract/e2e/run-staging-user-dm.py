@@ -104,6 +104,8 @@ def check_history(exchange, history):
 def browser(phase, daemons, root, payload, protected, evidence):
     evidence["step"] = phase
     inputs = dict(payload, phase=phase)
+    if evidence.get("browser") == "webkit":
+        inputs["browser"] = "webkit"
     with ExitStack() as hosts:
         for side, daemon in zip("AB", daemons, strict=True):
             if side == "B" and phase == "revoked":
@@ -563,15 +565,18 @@ def main(argv=()):
 
     try:
         with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
-            if path is None or tuple(argv) not in ((), ("--recover",)):
+            webkit = tuple(argv[:1]) == ("--webkit",)
+            args = tuple(argv[1:] if webkit else argv)
+            sha = os.environ.get("MOBE_E2E_EXPECT_SHA" if webkit else "GITHUB_SHA", "")
+            if path is None or args not in ((), ("--recover",)) or not re.fullmatch("[0-9a-f]{40}", sha):
                 raise PrerequisiteUnavailable("recovery setup missing", item="RECOVERY_UNKNOWN")
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if not argv and path.exists():
-                evidence["recovery"] = read_receipt(path, os.environ.get("GITHUB_SHA"))
+            if not args and path.exists():
+                evidence["recovery"] = read_receipt(path, sha)
                 replace_prior = True
             config = configuration()
-            evidence["sha"] = os.environ["GITHUB_SHA"]
-            if argv:
+            evidence["sha"] = sha
+            if args:
                 evidence.update(step="recover", recovery=initial_record())
                 write_result(path, evidence, replace_prior=False)
                 replace_prior = True
@@ -581,6 +586,8 @@ def main(argv=()):
             else:
                 if not replace_prior:
                     raise PrerequisiteUnavailable("missing recovery", item="RECOVERY_UNKNOWN")
+                if webkit:
+                    evidence["browser"] = "webkit"
                 checkpoint()
                 execute(config, evidence)
                 evidence.update(status="PASS", step="complete")
