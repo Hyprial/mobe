@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from types import SimpleNamespace
 
@@ -32,7 +33,7 @@ def case(tmp_path):
         source_query=lambda _: list(tasks),
         event_sink=events.append,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     result = SimpleNamespace(svc=svc, clock=clock, pac=pac, tasks=tasks, events=events)
     try:
         yield result
@@ -176,7 +177,7 @@ def test_settlement_survives_restart_with_paused_dirty_record(case, tmp_path, te
         clock_ms=lambda: case.clock.now_ms,
         event_sink=case.events.append,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     case.svc.submit_timer()
     wait_for(lambda: not case.svc.status(name="actor-routine")["inFlight"])
     status = case.svc.status(name="actor-routine")
@@ -212,7 +213,7 @@ def test_real_pac_exit_paths_clear_paused_inflight(tmp_path, exit_path):
         pac=pac, alarm=Alarm(), state_dir=tmp_path,
         clock_ms=lambda: clock.now_ms,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         svc.add(yaml_text=SCHEDULED, owner=actor)
         clock.now_ms = 60_000

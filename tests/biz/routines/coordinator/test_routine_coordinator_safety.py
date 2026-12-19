@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import sqlite3
 import threading
@@ -114,7 +115,7 @@ def test_corrupt_projection_is_explicit_instead_of_aborting_the_read() -> None:
 def test_invalid_stored_routine_is_visible_removable_and_does_not_hide_siblings(
     tmp_path,
 ) -> None:
-    service = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine)
+    service = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine, actor_host_fallback=standalone_actor_host_registry)
     text = render_template(
         "selfdrive",
         owner="agent:test:isolated:coordinator",

@@ -22,6 +22,7 @@ Decision record (S9 layer C/E, 2026-12-09)
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from pathlib import Path
 
@@ -650,7 +651,7 @@ def test_real_missing_cwd_launch_keeps_its_code_across_every_boundary(
         event_sink=events,
         desired_state=app.desired_state,
         agent_identity=AgentIdentityProjectionView(app._agent_session_domains),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(actor, events)
     app._harnesses = harnesses
     app._inbox, app._presence = _Inbox(), _Presence()

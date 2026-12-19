@@ -1,4 +1,5 @@
 """Expansion preview contracts with the real PAC graph store and producer."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 
@@ -129,7 +130,7 @@ def test_expansion_methods_preserve_spec_artifact_errors(
 
 def test_complete_replays_durable_expansion_after_writer_closes(local_expansion, monkeypatch):
     app, database, params = local_expansion
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     app._pac_graph_authority = authority
     try:
         first = METHOD_REGISTRY.invoke(app, "workflow.complete", params)

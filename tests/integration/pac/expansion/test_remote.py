@@ -1,4 +1,5 @@
 """Remote expansion custody binds text, digest, attempt, and frame size."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from contextlib import closing
 import json
@@ -191,7 +192,7 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
         return validated
 
     origin._workflow_service.admit = admit
-    authority = PacGraphAuthority(origin.remote.database, NullSender()) if use_authority else None
+    authority = PacGraphAuthority(origin.remote.database, NullSender(), actor_host_fallback=standalone_actor_host_registry) if use_authority else None
     origin._pac_graph_authority = origin.remote.graph_authority = authority
     try:
         graph_id = origin._workflow_service.start(

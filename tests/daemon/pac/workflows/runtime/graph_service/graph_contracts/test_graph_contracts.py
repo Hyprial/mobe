@@ -1,3 +1,4 @@
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 import pytest
 import yaml
 import time
@@ -23,7 +24,7 @@ def test_workflow_failure_mutation_runs_on_graph_writer(tmp_path, monkeypatch):
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     sender = Sender()
-    authority = PacGraphAuthority(default_database_path(state_dir), sender)
+    authority = PacGraphAuthority(default_database_path(state_dir), sender, actor_host_fallback=standalone_actor_host_registry)
     service = GraphWorkflowService(
         state_dir=state_dir, owner="test", machine="machine", sender=sender,
         start_thread=True, delivery_receipt=authority, graph_authority=authority,
@@ -62,7 +63,7 @@ def test_pruned_request_is_fenced_and_failed_on_graph_writer(tmp_path, monkeypat
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     sender = Sender()
-    authority = PacGraphAuthority(default_database_path(state_dir), sender)
+    authority = PacGraphAuthority(default_database_path(state_dir), sender, actor_host_fallback=standalone_actor_host_registry)
     service = GraphWorkflowService(
         state_dir=state_dir, owner="test", machine="machine", sender=sender,
         start_thread=True, delivery_receipt=authority, graph_authority=authority,

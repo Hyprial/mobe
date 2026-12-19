@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def test_composed_routine_mutations_use_durable_coordinator(tmp_path: Path) -> N
         pac=_IdlePac(), alarm=object(), state_dir=tmp_path,
         binding_key=app._routine_binding_key,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     coordinator = RoutineCoordinator(
         state_dir=tmp_path,
         routines=service,
@@ -36,7 +37,7 @@ def test_composed_routine_mutations_use_durable_coordinator(tmp_path: Path) -> N
         retire_coordinator=lambda _routine: None,
         close_graph=lambda _graph_id, _actor: None,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     app._routine_service = RoutineServiceAdapter(service)
     app._routine_coordinator = RoutineCoordinatorAdapter(coordinator)
     app._inbox = object()  # type: ignore[assignment]

@@ -11,6 +11,7 @@ turn at least one of these red.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import math
@@ -93,7 +94,7 @@ def run_to_terminal_result(
         env={"FAKE_CODEX_MODE": mode, "FAKE_CODEX_LOG": str(wire_log)},
         reconnect_delay_seconds=0.01,
         max_delivery_attempts=1,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         assert process.enqueue(delivery())
@@ -181,7 +182,7 @@ def test_persistent_silence_refires_stalled_each_threshold(
         env={"FAKE_CODEX_MODE": "hold-inprogress"},
         reconnect_delay_seconds=0.01,
         max_delivery_attempts=1,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         assert process.enqueue(delivery())
@@ -245,7 +246,7 @@ def test_pump_persists_stall_conditions_to_the_worker_log(
         client_factory=Scripted,
         thread_name="test-stall-pump",
         logger=logger,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         assert process.enqueue(delivery("delivery-stall"))
@@ -375,7 +376,7 @@ def test_replay_backs_off_exponentially_and_abandons_with_a_record(
         reconnect_delay_seconds=0.1,
         reconnect_delay_max_seconds=5.0,
         max_delivery_attempts=4,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         assert process.enqueue(delivery("delivery-backoff"))

@@ -61,6 +61,7 @@ class PiRpcProcess(StreamingTurnProcess):
             Callable[[AgentRuntimeContext], AbstractContextManager[None]] | None
         ) = None,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], object] | None = None,
         model_binding: PiModelBinding | None = None,
     ) -> None:
         if spec.harness != "pi" or not spec.headless:
@@ -172,6 +173,7 @@ class PiRpcProcess(StreamingTurnProcess):
             on_turn_failure=adapted_observer,
             on_turn_completed=on_turn_completed,
             actor_host=actor_host,
+            actor_host_fallback=actor_host_fallback,
         )
 
     @property

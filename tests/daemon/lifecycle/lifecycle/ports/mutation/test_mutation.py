@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 import time
@@ -184,7 +185,7 @@ def test_harness_internal_effect_retries_start_and_remove_once(tmp_path: Path) -
         desired_state=store,
         failure_budget=3,
         lifecycle_retry_base_seconds=0.3,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     spec = HarnessLaunchProjection("codex", "retry", True)
     ensure = _request(
         "retry-ensure",
@@ -237,7 +238,7 @@ def test_harness_permanent_failure_rolls_back_and_is_terminal(tmp_path: Path) ->
         event_sink=events,
         desired_state=store,
         failure_budget=2,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     spec = HarnessLaunchProjection("codex", "permanent", True)
     ensure = _request(
         "permanent",
@@ -285,8 +286,8 @@ def test_new_bootstrap_operation_restarts_existing_desired_harness(
     spec = HarnessLaunchProjection("codex", "bootstrap", True)
     first_events = _Events()
     first = HarnessRuntimeActor(
-        _Launcher(), event_sink=first_events, desired_state=store
-    )
+        _Launcher(), event_sink=first_events, desired_state=store, 
+    actor_host_fallback=standalone_actor_host_registry)
     first_request = _request(
         "bootstrap-first",
         0,
@@ -299,8 +300,8 @@ def test_new_bootstrap_operation_restarts_existing_desired_harness(
     rebuilt_events = _Events()
     rebuilt_launcher = _Launcher()
     rebuilt = HarnessRuntimeActor(
-        rebuilt_launcher, event_sink=rebuilt_events, desired_state=store
-    )
+        rebuilt_launcher, event_sink=rebuilt_events, desired_state=store, 
+    actor_host_fallback=standalone_actor_host_registry)
     bootstrap = _request(
         "bootstrap-new-generation",
         0,
@@ -321,7 +322,7 @@ def test_harness_settled_lifecycle_cache_is_ordered_and_bounded(
         _Launcher(),
         event_sink=_Events(),
         desired_state=DesiredStateStore(tmp_path / "desired.json"),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     capacity = harness_actor_module._LIFECYCLE_SETTLED_CAPACITY
     for index in range(capacity + 200):
         actor._remember_settled_lifecycle(f"attempt-{index}")
@@ -349,8 +350,8 @@ def test_delayed_persistence_completion_has_one_harness_handoff_and_launch(
     events = _Events()
     launcher = _Launcher()
     actor = _DelayedCompletionActor(
-        launcher, event_sink=events, desired_state=store
-    )
+        launcher, event_sink=events, desired_state=store, 
+    actor_host_fallback=standalone_actor_host_registry)
     ensure = _request(
         "single-persistence-handoff",
         0,
@@ -419,7 +420,7 @@ def test_failed_native_generation_cannot_authorize_next_correlation(
         event_sink=events,
         desired_state=store,
         lifecycle_retry_base_seconds=0.001,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     ensure = _request(
         "native-failure-then-pre-admission-fault",
         0,

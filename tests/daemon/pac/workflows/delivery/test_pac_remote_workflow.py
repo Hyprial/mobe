@@ -1,4 +1,5 @@
 """Two authorities, real PAC stores, explicit forwarding and restart custody."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 from types import SimpleNamespace
@@ -262,7 +263,7 @@ def test_remote_failure_applies_origin_policy(pair):
 def test_remote_outbox_mutations_use_pac_writer_authority(pair):
     origin, executor, _mesh = pair
     graph, grant = dispatch(pair)
-    writer = PacGraphAuthority(executor.remote.database, NullSender())
+    writer = PacGraphAuthority(executor.remote.database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     executor.remote.graph_authority = writer
     try:
         result = executor.remote.forward(
@@ -290,7 +291,7 @@ def test_remote_key_reopen_uses_pac_writer_authority(pair):
     _origin, executor, mesh = pair
     original_secret = executor.remote.secret
     executor.remote.close()
-    writer = PacGraphAuthority(executor.remote.database, NullSender())
+    writer = PacGraphAuthority(executor.remote.database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     executor._pac_graph_authority = writer
     try:
         executor.remote = RemoteWorkflow(executor, mesh)
@@ -362,7 +363,7 @@ def test_remote_graph_transient_keeps_outbox_pending(pair, monkeypatch, code):
 def test_remote_completion_uses_effect_worker_and_graph_writer(pair, monkeypatch):
     origin, executor, _mesh = pair
     graph, grant = dispatch(pair)
-    writer = PacGraphAuthority(origin.remote.database, NullSender())
+    writer = PacGraphAuthority(origin.remote.database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     origin.remote.graph_authority = writer
     threads: list[str] = []
     original = writer.set_flag

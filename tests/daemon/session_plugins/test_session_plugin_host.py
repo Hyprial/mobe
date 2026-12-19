@@ -1,6 +1,7 @@
 """Host semantics: bindings, dedup, coalescing, retries, stale drop, isolation, shutdown."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 import time
@@ -204,7 +205,7 @@ def test_headless_batch_splits_conversations_and_dedups_same_conversation(
         recap_generator=lambda req: (generated.append(req.conversation_id), RecapDraft(body=f"batch:{req.conversation_id}"))[1],
     )
     host = app._session_plugins
-    process = StreamingTurnProcess(harness="test", label="test", client_factory=_BatchClient, thread_name="batch-plugin-test", on_turn_completed=TurnObserver(hooks))
+    process = StreamingTurnProcess(harness="test", label="test", client_factory=_BatchClient, thread_name="batch-plugin-test", on_turn_completed=TurnObserver(hooks), actor_host_fallback=standalone_actor_host_registry)
     delivery = HarnessDelivery("m1", CONV_A, SENDER, AGENT, "batch", batch_cursor="cursor-1", message_ids=("m1", "m2", "m3"))
     try:
         assert process.wait_ready(timeout=2.0) and process.enqueue(delivery)

@@ -14,6 +14,7 @@
 #   announce (it asks holder candidates), so package S must re-check the mark
 #   when the name points at the new runtime.
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import threading
@@ -472,7 +473,7 @@ def test_round3_r4b_restart_accepts_live_peer_without_join_or_sync(tmp_path) -> 
             tmp_path / "reader", node_id="node-b", author="user:reader",
             device_owner_hint=device_owners.get,
         )
-        restarted_presence = LivelinessDirectory(restarted_transport)
+        restarted_presence = LivelinessDirectory(restarted_transport, actor_host_fallback=standalone_actor_host_registry)
         restarted.bind_transport(
             restarted_transport,
             supplier_online=lambda supplier: (

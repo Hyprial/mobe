@@ -117,6 +117,12 @@ restore_followup_budget_seconds) moved from
 mobe.core.app.correlation.readiness_budget to the mobe.kernel public face.  The
 test asserts each current target exactly and projects it back to the old
 module before hashing, so the pinned digest is unchanged.
+
+Decision (core boundary slice 1, 2026-12-20, #1332): ActorHostCustody moved
+from mobe.core.app.actor_custody to the mobe.core.runtime.ports.interface
+public face.  The test asserts the current target exactly and projects it back
+to mobe.core.app.actor_custody before hashing, keeping the pinned digest
+unchanged.
 """
 
 import ast
@@ -219,6 +225,12 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
     ):
         assert values["_FACADE_EXPORTS"][name] == ("mobe.kernel", name)
         values["_FACADE_EXPORTS"][name] = ("mobe.core.app.correlation.readiness_budget", name)
+    assert values["_FACADE_EXPORTS"]["ActorHostCustody"] == (
+        "mobe.core.runtime.ports.interface", "ActorHostCustody"
+    )
+    values["_FACADE_EXPORTS"]["ActorHostCustody"] = (
+        "mobe.core.app.actor_custody", "ActorHostCustody"
+    )
     retired = {"EnvelopeError", "load_envelope", "open_envelope", "resolve_policy", "seal_envelope", "write_envelope"}
     assert retired.isdisjoint(values["__all__"])
     assert retired.isdisjoint(values["_FACADE_EXPORTS"])

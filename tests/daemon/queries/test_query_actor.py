@@ -1,3 +1,4 @@
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 import threading
 
 from mobe.core.engine import AdmissionResult
@@ -27,7 +28,7 @@ def test_slow_query_keeps_rx_admission_bounded_and_close_retains_handle():
         assert release.wait(3)
         yield selector, payload
 
-    owner = QueryIoOwner("test", handler, capacity=1)
+    owner = QueryIoOwner("test", handler, capacity=1, actor_host_fallback=standalone_actor_host_registry)
     query = Query()
     try:
         assert owner.admit(query) is AdmissionResult.ACCEPTED
@@ -48,7 +49,7 @@ def test_query_error_is_reported_without_killing_io_owner():
     def handler(selector, payload):
         raise OSError("synthetic private payload")
 
-    owner = QueryIoOwner("failed", handler)
+    owner = QueryIoOwner("failed", handler, actor_host_fallback=standalone_actor_host_registry)
     query = Query()
     assert owner.admit(query) is AdmissionResult.ACCEPTED
     assert owner.close(2)

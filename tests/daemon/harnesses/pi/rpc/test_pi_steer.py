@@ -6,6 +6,7 @@ same pipe.  These tests drive the real fake pi RPC child.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import json
@@ -131,8 +132,8 @@ def test_process_steer_folds_a_queued_delivery_into_the_running_turn(
         )
 
     process = PiRpcProcess(
-        _spec(), client_factory=factory, reconnect_delay_seconds=0.01
-    )
+        _spec(), client_factory=factory, reconnect_delay_seconds=0.01, 
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=10.0)
         assert process.enqueue(delivery("delivery-one", "start a long run"))

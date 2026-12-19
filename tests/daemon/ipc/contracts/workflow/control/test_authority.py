@@ -1,4 +1,5 @@
 """Graph writer timeouts and overloads through the workflow request catalog."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 
@@ -30,7 +31,7 @@ def test_local_writer_pending_and_overloaded(golden_daemon, monkeypatch, method,
     service = daemon.enable_workflows()
     authority = PacGraphAuthority(
         service.database, NullSender(), mailbox_capacity=1, completion_capacity=1, call_timeout=0.1,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     entered = threading.Event()
     release = threading.Event()
     correlations = []

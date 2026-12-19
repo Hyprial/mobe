@@ -5,6 +5,7 @@ resolver, and ambient provider keys default-denied.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 from pathlib import Path
@@ -183,7 +184,7 @@ def test_codex_process_forwards_complete_launch(tmp_path, monkeypatch):
     launcher = HarnessLauncher(
         worker_channel_factory=factory,
         child_environment_factory=lambda spec, channel: _launch(channel),
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     process = launcher._codex_app_server_factory(_spec())
     try:
         assert len(minted) == 1  # single mint

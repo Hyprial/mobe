@@ -1,6 +1,7 @@
 """Tests for AgyAcpProcess integration with StreamingTurnProcess."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 from pathlib import Path
@@ -45,7 +46,7 @@ def test_process_completes_turn_records_progress_tools_and_facts(tmp_path: Path)
             (delivery.delivery_id, result.status, kw["tool_names"])
         ),
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0) is True
         assert process.read_run_facts().running is True
@@ -75,7 +76,7 @@ def test_process_auth_failure_reports_to_failure_observer(tmp_path: Path) -> Non
             AdmissionResult.ACCEPTED,
         )[1],
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0) is True
         assert process.enqueue(agy_delivery("d-auth", "ping")) is True
@@ -102,7 +103,7 @@ def test_process_reconnects_after_mid_turn_crash_and_resumes_session(tmp_path: P
             "FAKE_ACP_LOG": str(log_path),
         },
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0) is True
         assert process.enqueue(agy_delivery("d-crash", "retry me")) is True
@@ -119,18 +120,18 @@ def test_process_validates_spec_and_provider_preconditions(tmp_path: Path) -> No
         AgyAcpProcess(
             agy_spec(cwd=str(tmp_path)).__class__(
                 harness="pi", name="wrong", headless=True
-            )
-        )
+            ), 
+        actor_host_fallback=standalone_actor_host_registry)
     with pytest.raises(AgyStartPreconditionError):
         AgyAcpProcess(
             agy_spec(cwd=str(tmp_path), model_provider="anthropic"),
             command=fake_acp_command(),
-        )
+        actor_host_fallback=standalone_actor_host_registry)
     with pytest.raises(AgyStartPreconditionError):
         AgyAcpProcess(
             agy_spec(cwd=str(tmp_path), args=("--mode", "auto")),
             command=fake_acp_command(),
-        )
+        actor_host_fallback=standalone_actor_host_registry)
 
 
 def test_process_read_run_activity_delegates_to_client(tmp_path: Path) -> None:
@@ -143,7 +144,7 @@ def test_process_read_run_activity_delegates_to_client(tmp_path: Path) -> None:
             env={"FAKE_ACP_MODE": "normal"},
         ),
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0) is True
         assert process.read_run_activity() is None
@@ -164,7 +165,7 @@ def test_complete_launch_runtime_context_projects_and_reconnects(tmp_path: Path)
     spec = agy_spec(cwd=str(tmp_path), session_ref="known-session-1")
     client = AgyAcpClient(spec, command=fake_acp_command(), complete_launch=launch)
     assert str(context.roots.session_root) in client.command
-    process = AgyAcpProcess(spec, command=fake_acp_command(), complete_launch=launch)
+    process = AgyAcpProcess(spec, command=fake_acp_command(), complete_launch=launch, actor_host_fallback=standalone_actor_host_registry)
     try:
         rebuilt = process._build_client()
         assert rebuilt._complete_launch is launch

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from dataclasses import replace
 from pathlib import Path
@@ -330,7 +331,7 @@ def test_actor_reconcile_effects_return_to_pac_writer(graph, tmp_path: Path) -> 
     launch.write_text("harness: codex\nmodel: gpt-5.6-luna\ncwd: /tmp\nargs: [--headless]\n")
     PacReactor(store).set_flag(graph_id, "a", actor=USER_ALLEN)
     runtime = FakeRuntime()
-    authority = PacGraphAuthority(store.path, NullSender())
+    authority = PacGraphAuthority(store.path, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     authority.attach_reconciler(runtime, tmp_path, "epoch-1")
     try:
         assert authority.reconcile_actor(graph_id, "worker") is AdmissionResult.ACCEPTED
@@ -375,7 +376,7 @@ def test_blocked_actor_start_does_not_hold_pac_writer(graph, tmp_path: Path) -> 
             assert release.wait(3.0)
             return super().start(*args, **kwargs)
 
-    authority = PacGraphAuthority(store.path, NullSender())
+    authority = PacGraphAuthority(store.path, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     authority.attach_reconciler(SlowRuntime(), tmp_path, "epoch-1")
     try:
         assert authority.reconcile_actor(graph_id, "worker") is AdmissionResult.ACCEPTED
@@ -398,7 +399,7 @@ def test_pac_service_submits_actor_reconcile_to_graph_authority(
     PacReactor(store).set_flag(graph_id, "a", actor=USER_ALLEN)
     _pend_worker(store, graph_id)
     runtime = FakeRuntime()
-    authority = PacGraphAuthority(store.path, NullSender())
+    authority = PacGraphAuthority(store.path, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     service = PacActorService(
         state_dir=store.path.parent, reference_root=tmp_path,
         runtime=runtime, sender=NullSender(), daemon_epoch="epoch-1",
@@ -427,7 +428,7 @@ def test_actor_effect_failure_is_fenced_and_journaled_by_graph_writer(
     PacReactor(store).set_flag(graph_id, "a", actor=USER_ALLEN)
     runtime = FakeRuntime()
     runtime.start_error = RuntimeError("injected-start-failure")
-    authority = PacGraphAuthority(store.path, NullSender())
+    authority = PacGraphAuthority(store.path, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     authority.attach_reconciler(runtime, tmp_path, "epoch-1")
     try:
         assert authority.reconcile_actor(graph_id, "worker") is AdmissionResult.ACCEPTED
@@ -455,7 +456,7 @@ def test_missing_launch_reference_does_not_kill_shared_graph_writer(
     PacReactor(store).set_flag(graph_id, "a", actor=USER_ALLEN)
     runtime = FakeRuntime()
     failures: list[str] = []
-    authority = PacGraphAuthority(store.path, NullSender())
+    authority = PacGraphAuthority(store.path, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     authority.attach_reconciler(
         runtime, tmp_path, "epoch-1",
         logger=lambda _level, _component, _event, **fields: failures.append(

@@ -1,4 +1,5 @@
 """Opt-in evidence preserves the stop policy and presence admission contract."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from dataclasses import asdict
 import json
@@ -37,7 +38,7 @@ class PresenceSession:
 
 def test_presence_trace_is_payload_free_and_does_not_admit_stale_sample():
     events = []
-    directory = LivelinessDirectory(PresenceSession(), observation_sink=events.append)
+    directory = LivelinessDirectory(PresenceSession(), observation_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
     key = KeySpace().actor_liveliness("host.example")
     try:
         directory._actor_event(TransportSample(key, b"secret payload", generation=2))
@@ -59,7 +60,7 @@ def test_trace_failure_cannot_hide_presence_refusal_or_invalidate_success(monkey
     def broken_trace(_event):
         raise RuntimeError("secret diagnostic exception")
 
-    directory = LivelinessDirectory(PresenceSession(), observation_sink=broken_trace)
+    directory = LivelinessDirectory(PresenceSession(), observation_sink=broken_trace, actor_host_fallback=standalone_actor_host_registry)
     sample = TransportSample(KeySpace().actor_liveliness("host.example"), b"", generation=3)
     try:
         directory._actor_event(sample)

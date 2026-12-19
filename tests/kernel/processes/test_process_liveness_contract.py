@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import os
 
@@ -83,7 +84,7 @@ def test_streaming_wrapper_without_os_criterion_stays_unknown_until_stopped() ->
         label="Pi",
         client_factory=Client,
         thread_name="test-liveness-streaming",
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=1.0)
         observation = process.liveness()

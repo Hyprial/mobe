@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import dataclasses
@@ -114,7 +115,7 @@ def process(
         client_factory=factory,
         reconnect_delay_seconds=0.01,
         on_turn_completed=on_turn_completed,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
 
 def wait_until(predicate, timeout: float = 2.0) -> None:  # type: ignore[no-untyped-def]

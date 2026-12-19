@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from uuid import uuid4
 
-from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.runtime.ports import ActorHostCustody
 from mobe.kernel import ActorSpec, AdmissionResult
 
 
@@ -37,7 +37,7 @@ class QueryIoOwner:
 
     def __init__(
         self, name, handler, *, capacity=128, on_error=None, dispatcher=None,
-        actor_host=None,
+        actor_host=None, actor_host_fallback=None,
     ):
         if capacity < 1:
             raise ValueError("query owner capacity must be positive")
@@ -51,7 +51,7 @@ class QueryIoOwner:
         self._closed = False
         self._accepted = self._rejected = self._failed = 0
         if dispatcher is None:
-            self._hosts = ActorHostCustody(actor_host, owner="transport")
+            self._hosts = ActorHostCustody(actor_host, owner="transport", fallback=actor_host_fallback)
             self._cell = self._hosts.host.spawn(
                 ActorSpec(
                     name=f"query-io:{name}",

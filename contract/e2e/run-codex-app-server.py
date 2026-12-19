@@ -30,6 +30,7 @@ from _deepseek import (
 
 sys.path.insert(0, str(ROOT / "src"))
 from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.edge.adapters.harness.codex.client import CodexAppServerProcess
 
@@ -220,6 +221,7 @@ def main() -> int:
             spec,
             command=(str(CODEX.resolve()),),
             env=provider_environment,
+            actor_host_fallback=standalone_actor_host_registry,
         )
         try:
             if not process.wait_ready(timeout=30):
@@ -270,6 +272,7 @@ def main() -> int:
             approval_spec,
             command=(str(CODEX.resolve()),),
             env=provider_environment,
+            actor_host_fallback=standalone_actor_host_registry,
         )
         try:
             if not approval.wait_ready(timeout=30):

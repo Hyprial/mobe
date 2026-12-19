@@ -8,6 +8,7 @@ the band-aid layer (legacy entries registered before D exist).
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import shutil
 import stat
@@ -133,7 +134,7 @@ def test_launcher_default_factory_resolves_the_pinned_command(
             pass
 
     monkeypatch.setattr(launcher_mod, "CodexAppServerProcess", _CapturingProcess)
-    launcher = launcher_mod.HarnessLauncher()
+    launcher = launcher_mod.HarnessLauncher(actor_host_fallback=standalone_actor_host_registry)
     pinned = HarnessLaunchSpec(
         "codex", "w", True, command=("/Users/x/.local/bin/codex",)
     )

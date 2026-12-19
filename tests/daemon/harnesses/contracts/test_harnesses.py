@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import pytest
 
@@ -30,7 +31,7 @@ def managed_spec(
 
 
 def test_launcher_implements_daemon_protocol_without_concrete_dependency() -> None:
-    launcher = HarnessLauncher()
+    launcher = HarnessLauncher(actor_host_fallback=standalone_actor_host_registry)
 
     assert isinstance(launcher, HarnessLauncherProtocol)
 
@@ -49,8 +50,8 @@ def test_default_managed_claude_launch_uses_agent_sdk_streaming_process() -> Non
 
     process = FakeSdkProcess()
     launcher = HarnessLauncher(
-        agent_sdk_factory=lambda spec: launched.append(spec) or process
-    )
+        agent_sdk_factory=lambda spec: launched.append(spec) or process, 
+    actor_host_fallback=standalone_actor_host_registry)
     spec = managed_spec("claude", args=("--model", "opus"))
 
     assert launcher.start(spec) is process
@@ -71,8 +72,8 @@ def test_default_managed_agy_launch_uses_acp_streaming_process() -> None:
 
     process = FakeAcpProcess()
     launcher = HarnessLauncher(
-        acp_factory=lambda spec: launched.append(spec) or process
-    )
+        acp_factory=lambda spec: launched.append(spec) or process, 
+    actor_host_fallback=standalone_actor_host_registry)
     spec = managed_spec("agy", args=("--model", "gemini-3.8-flash"))
 
     assert launcher.start(spec) is process
@@ -90,7 +91,7 @@ def test_interactive_specs_are_refused_without_spawning(harness: str) -> None:
         codex_app_server_factory=_must_not_spawn,
         python_worker_factory=_must_not_spawn,
         acp_factory=_must_not_spawn,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
     with pytest.raises(HarnessStartError) as raised:
         launcher.start(managed_spec(harness, headless=False))
@@ -100,7 +101,7 @@ def test_interactive_specs_are_refused_without_spawning(harness: str) -> None:
 
 
 def test_unknown_harness_is_refused() -> None:
-    launcher = HarnessLauncher()
+    launcher = HarnessLauncher(actor_host_fallback=standalone_actor_host_registry)
 
     with pytest.raises(HarnessStartError):
         launcher.start(managed_spec("smoke-signals"))

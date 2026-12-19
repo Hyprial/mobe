@@ -8,6 +8,7 @@
 #   which package S points at the new runtime.
 # - The supplier in the scheduling cases is a second device belonging to the reader.
 """Catch-up must survive either ordering of two independent actor mailboxes."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import threading
@@ -84,7 +85,7 @@ def test_query_confirmed_delete_notifies_orgfs_and_preserves_inbox_slot(
         return [TransportSample(key, b"")] if query_result == "confirmed" else []
 
     monkeypatch.setattr(session, "get_liveliness", query)
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     runtime = OrgFsRuntime(
         tmp_path / "reader", node_id="node-b", author="user:reader",
         device_owner_hint={"node-a": "user:reader"}.get,
@@ -171,7 +172,7 @@ def test_catchup_survives_presence_settlement_order(tmp_path, monkeypatch, prese
 
     monkeypatch.setattr(PresenceAuthority, "_receive", controlled_receive)
     session = ControlledSession()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     runtime = OrgFsRuntime(
         tmp_path / "reader", node_id="node-b", author="user:reader",
         device_owner_hint={"node-a": "user:reader"}.get,
@@ -235,7 +236,7 @@ def test_catchup_survives_presence_settlement_order(tmp_path, monkeypatch, prese
 
 def test_committed_supplier_delete_still_fences_queued_sync(tmp_path, monkeypatch):
     session = ControlledSession()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     runtime = OrgFsRuntime(
         tmp_path / "reader", node_id="node-b", author="user:reader",
         device_owner_hint={"node-a": "user:reader"}.get,
@@ -287,7 +288,7 @@ def test_committed_supplier_delete_still_fences_queued_sync(tmp_path, monkeypatc
 
 def test_late_binding_replays_supplier_without_replacing_inbox_wake(tmp_path, monkeypatch):
     session = ControlledSession()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     runtime = OrgFsRuntime(
         tmp_path / "reader", node_id="node-b", author="user:reader",
         device_owner_hint={"node-a": "user:reader"}.get,
@@ -319,7 +320,7 @@ def test_late_binding_replays_supplier_without_replacing_inbox_wake(tmp_path, mo
 
 def test_non_host_replay_cannot_consume_directory_credit_or_drop_announce(tmp_path, monkeypatch):
     session = ControlledSession()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     runtime = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader")
     entered, release, applied = (threading.Event() for _ in range(3))
     original_command = runtime._on_directory_command

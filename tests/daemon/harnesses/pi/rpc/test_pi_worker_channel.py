@@ -14,6 +14,7 @@ plus the identity environment the launcher injects.  These tests fence:
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import sys
 import uuid
@@ -163,7 +164,7 @@ def test_client_passes_valid_session_ref_through_unchanged() -> None:
 
 def test_process_keeps_one_stable_worker_identity() -> None:
     channel = _channel()
-    process = PiRpcProcess(_spec(), command=FAKE_PI_COMMAND, worker_channel=channel)
+    process = PiRpcProcess(_spec(), command=FAKE_PI_COMMAND, worker_channel=channel, actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.worker_channel is channel
         # The default client factory rebuilds clients on reconnect; each
@@ -179,7 +180,7 @@ def test_process_keeps_one_stable_worker_identity() -> None:
 
 
 def test_process_without_channel_builds_plain_client() -> None:
-    process = PiRpcProcess(_spec(), command=FAKE_PI_COMMAND)
+    process = PiRpcProcess(_spec(), command=FAKE_PI_COMMAND, actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.worker_channel is None
         client = process._client_factory()
@@ -212,7 +213,9 @@ class RecordingPiRpcProcess:
         on_turn_completed: object = None,
         runtime_launch_custody: object = None,
         actor_host: object = None,
+        actor_host_fallback: object = None,
     ) -> None:
+        del actor_host_fallback
         self.spec = spec
         self.on_turn_completed = on_turn_completed
         self.env = env
@@ -242,7 +245,7 @@ def test_launcher_feeds_the_worker_channel_to_the_pi_factory(
         minted.append(spec.name)
         return _channel()
 
-    process = HarnessLauncher(worker_channel_factory=factory).start(_spec())
+    process = HarnessLauncher(worker_channel_factory=factory, actor_host_fallback=standalone_actor_host_registry).start(_spec())
 
     assert isinstance(process, RecordingPiRpcProcess)
     assert process.worker_channel is not None
@@ -255,7 +258,7 @@ def test_launcher_without_factory_leaves_pi_worker_unmanaged(
 ) -> None:
     monkeypatch.setattr(launcher_module, "PiRpcProcess", RecordingPiRpcProcess)
 
-    process = HarnessLauncher().start(_spec())
+    process = HarnessLauncher(actor_host_fallback=standalone_actor_host_registry).start(_spec())
 
     assert isinstance(process, RecordingPiRpcProcess)
     assert process.worker_channel is None

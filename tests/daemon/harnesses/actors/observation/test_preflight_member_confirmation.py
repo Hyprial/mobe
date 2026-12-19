@@ -55,6 +55,7 @@
 """agent.start's running-member refusal must rest on a confirmed observation."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 import time
@@ -132,7 +133,7 @@ def _compose(composition, launcher, tmp_path):
     if composition == "managed":
         return ManagedHarnessRuntime(launcher, **options)
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, **options)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, actor_host_fallback=standalone_actor_host_registry, **options)
     return HarnessPortClient(actor, events, timeout=10)
 
 

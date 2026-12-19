@@ -139,13 +139,16 @@ class _DaemonCarrier:
                                  complete, reports)
 
     def start(self):
+        from mobe.core.app.actor_custody import standalone_actor_host_registry
         from mobe.core.edge.adapters.harness.codex.interface import create_member_carrier
 
         process = self.process
         port = _BoundSubmissionPort(self)
+        actor_host = process.connector.actor_host
         carrier = create_member_carrier(
             self.client, binding=process.binding, report_request=self.report, worker_request=port.request,
-            state_path=process.directory / 'carrier.sqlite3', actor_host=process.connector.actor_host,
+            state_path=process.directory / 'carrier.sqlite3', actor_host=actor_host,
+            actor_host_fallback=standalone_actor_host_registry if actor_host is None else None,
             logger=process.connector.app._logger.bind(component='codex-carrier'), submission_port=port,
         )
         try:

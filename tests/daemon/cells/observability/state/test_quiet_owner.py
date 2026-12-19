@@ -1,4 +1,5 @@
 """Real fake-provider process: dropping every progress event preserves facts."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 import sys
 import time
 
@@ -14,7 +15,7 @@ def test_quiet_owner_observation_survives_total_progress_loss(tmp_path):
         codex_spec(idle_timeout_seconds=0.8), command=(sys.executable, str(FAKE_CODEX)),
         env={"FAKE_CODEX_MODE": "quiet-then-complete", "FAKE_CODEX_LOG": str(log)},
         reconnect_delay_seconds=0.01, max_delivery_attempts=1,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     quiet = None
     try:
         assert process.wait_ready(timeout=5)

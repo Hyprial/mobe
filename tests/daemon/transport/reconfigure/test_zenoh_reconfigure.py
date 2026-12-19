@@ -9,6 +9,7 @@ already holds -- not that a new tuple was stored.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import socket
 import time
@@ -119,7 +120,7 @@ def test_presence_is_rebuilt_not_carried_over(pair) -> None:
     keys = KeySpace()
     token_key = f"{keys.prefix}/liveliness/actor/{keys.encode_identity('agent:o:n:peer')}"
     token = b.declare_liveliness(token_key)
-    directory = LivelinessDirectory(a, keys)
+    directory = LivelinessDirectory(a, keys, actor_host_fallback=standalone_actor_host_registry)
     try:
         a.reconfigure_connect((b_endpoint,))
         assert _eventually(lambda: directory.actor_online("agent:o:n:peer"))

@@ -15,6 +15,7 @@
 """Focused live-session tests for explicit Zenoh detach vs ordinary shrink."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from contextlib import ExitStack
 import socket
@@ -585,7 +586,7 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
         status_endpoint = DeliveryStatusEndpoint(transport, inbox.delivery_status, holder=local_id)
         stack.callback(status_endpoint.close)
         app._status_endpoint = status_endpoint
-        directory = LivelinessDirectory(transport, keys)
+        directory = LivelinessDirectory(transport, keys, actor_host_fallback=standalone_actor_host_registry)
         stack.callback(directory.close)
         app._directory = directory
         actor_token = transport.declare_liveliness(keys.actor_liveliness(local_id))
@@ -648,7 +649,7 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
         )
 
         probe = stack.enter_context(ZenohTransport(ZenohConfig(connect=(local_listen,))))
-        probe_dir = LivelinessDirectory(probe, keys)
+        probe_dir = LivelinessDirectory(probe, keys, actor_host_fallback=standalone_actor_host_registry)
         stack.callback(probe_dir.close)
         assert _eventually(lambda: probe_dir.actor_online(local_id))
 

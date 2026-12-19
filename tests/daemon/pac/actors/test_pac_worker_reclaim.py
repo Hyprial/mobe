@@ -9,6 +9,7 @@ production marker fence of ``DaemonActorRuntime.stop``.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
 import time
@@ -83,7 +84,7 @@ def _wait_for(predicate, timeout: float = 3.0) -> None:
 def _managed(tmp_path: Path):
     state = tmp_path / "state"
     database = default_database_path(state)
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     runtime = _Runtime()
     authority.attach_reconciler(runtime, tmp_path, "epoch")
     service = GraphWorkflowService(

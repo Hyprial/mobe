@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import contextlib
@@ -78,7 +79,7 @@ def _failed_stop_process(
         force_stopped=lambda: False,
         force_stop_join_seconds=0.01,
         on_turn_failure=lambda _failure: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     assert entered.wait(timeout=2.0)
     return process, entered, release
 
@@ -161,7 +162,7 @@ def test_idle_failure_observer_blocks_until_stop(
         client_factory=lambda: _HeldEnterClient(threading.Event(), client_release),
         thread_name="idle-observer",
         on_turn_failure=lambda _failure: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     observer_queue = process._observer_queue
     assert isinstance(observer_queue, CountingQueue)
     try:
@@ -282,7 +283,7 @@ def test_stop_during_query_latches_abort_until_prompt_is_accepted(
         clients.append(client)
         return client
 
-    process = PiRpcProcess(launch, client_factory=factory, reconnect_delay_seconds=0.01)
+    process = PiRpcProcess(launch, client_factory=factory, reconnect_delay_seconds=0.01, actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.wait_ready(timeout=5.0)
         assert process.enqueue(delivery("delivery-stop-race", "stop me"))
@@ -342,7 +343,7 @@ def test_stop_without_force_hook_raises_instead_of_silently_leaving_thread() -> 
         client_factory=BlockedClient,
         thread_name="test-pi-stop-without-force",
         stop_timeout_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert entered.wait(timeout=2.0)
         with pytest.raises(RuntimeError, match="no force-stop hook"):
@@ -399,7 +400,7 @@ def test_stop_fences_spawned_not_ready_client_and_closes_exact_three_pipes() -> 
         created.set()
         return client
 
-    process = PiRpcProcess(launch, client_factory=factory)
+    process = PiRpcProcess(launch, client_factory=factory, actor_host_fallback=standalone_actor_host_registry)
     assert created.wait(timeout=2.0)
     assert clients[0]._spawned.wait(timeout=2.0)
     assert process.dispatch_ready is False
@@ -463,7 +464,7 @@ def test_immediate_stop_full_sequence_releases_every_pump_thread_and_pipe() -> N
         process = PiRpcProcess(
             launch,
             client_factory=factory,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         assert created.wait(timeout=2.0), f"iteration {index} did not construct"
         assert clients[0]._spawned.wait(timeout=2.0), f"iteration {index} did not spawn"
         process.stop()

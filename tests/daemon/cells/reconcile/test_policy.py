@@ -8,6 +8,7 @@ runtime actor, with only the process launcher faked as an isolated worker.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import importlib.util
 import os
@@ -161,7 +162,7 @@ def _rig(tmp_path: Path) -> tuple[CellReconcileCoordinator, _WorkerLauncher, str
     policies = MemberLaunchPolicies()
     launcher = _WorkerLauncher(policies)
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=desired)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=desired, actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(actor, events)
     worker = Agent(
         uri="agent:alice:mac:worker",

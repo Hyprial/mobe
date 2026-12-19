@@ -5,6 +5,11 @@ from enum import StrEnum
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from .actor_custody import (
+    ActorHostCustody,
+    ActorHostCustodyPort,
+    ActorHostRegistryPort,
+)
 from .adapter_spec import (
     ADAPTER_PROVIDERS,
     DEFAULT_ADAPTER_PROVIDER,
@@ -193,6 +198,12 @@ from .process import (
     published_origin,
     visible_message_origin,
 )
+from .session_ports import (
+    HeartbeatSessionCommand,
+    RefreshSessionCommand,
+    RegisterSessionCommand,
+    UnregisterSessionCommand,
+)
 from .storage import (
     OwnerFileSnapshot,
     SpaceAdmissionSnapshot,
@@ -377,6 +388,13 @@ __all__ = [
     "StoredLifecycleReceipt",
     "StoredLifecycleResource",
     "TerminalizeHarnessLifecycleCommand",
+    "ActorHostCustody",
+    "ActorHostCustodyPort",
+    "ActorHostRegistryPort",
+    "HeartbeatSessionCommand",
+    "RefreshSessionCommand",
+    "RegisterSessionCommand",
+    "UnregisterSessionCommand",
     "Action",
     "BACKOFF_CAP_MS",
     "Heartbeat",

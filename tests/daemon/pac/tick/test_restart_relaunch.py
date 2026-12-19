@@ -7,6 +7,7 @@ test_pac_actor_lifecycle.py, which the structure gate caps at 1000 lines.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from pathlib import Path
 import time
@@ -131,7 +132,7 @@ def test_restart_relaunches_a_worker_with_an_accepted_request(
     def new_service(
         runtime: FakeRuntime, epoch: str
     ) -> tuple[PacActorService, PacGraphAuthority]:
-        authority = PacGraphAuthority(store.path, NullSender())
+        authority = PacGraphAuthority(store.path, NullSender(), actor_host_fallback=standalone_actor_host_registry)
         service = PacActorService(
             state_dir=store.path.parent,
             reference_root=tmp_path,

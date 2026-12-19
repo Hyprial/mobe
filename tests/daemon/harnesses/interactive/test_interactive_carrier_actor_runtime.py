@@ -8,6 +8,7 @@ turns through ``agent.member.turn.*`` and sends neither, so such a call now
 fails the fake's ``message.ack`` assert.
 """
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 from collections.abc import Callable
@@ -73,7 +74,7 @@ def test_recovered_fetched_row_retains_prompt_and_reenters_turn_fifo(tmp_path) -
         actor=delivery.recipient,
         session_ref="session",
         store=store,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     enqueued.extend(
         effect.delivery
         for effect in runtime.drain_effects()
@@ -94,7 +95,7 @@ def test_final_emits_immutable_effect_instead_of_calling_client_in_actor(tmp_pat
         actor=delivery.recipient,
         session_ref="session",
         store=store,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     runtime.submit(CarrierFetched(delivery, "request"))
     _wait_until(lambda: runtime.snapshot(delivery.delivery_id) is not None)
     generation = runtime.generation()
@@ -132,7 +133,7 @@ def test_a_stale_turn_started_cannot_overwrite_a_reoffered_attempt(tmp_path) -> 
         actor=delivery.recipient,
         session_ref="session",
         store=store,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         runtime.submit(CarrierFetched(delivery, "request"))
         _wait_until(lambda: runtime.snapshot(delivery.delivery_id) is not None)
@@ -195,7 +196,7 @@ def test_sustained_actor_overload_has_hard_deadline_and_does_not_hang_stop(
         actor=delivery.recipient,
         session_ref="session",
         store=store,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     class _OverloadedCell:
         def tell(self, command: object) -> AdmissionResult:
             return AdmissionResult.OVERLOADED
@@ -299,7 +300,7 @@ def test_telemetry_pressure_never_crashes_carrier_state_authority(tmp_path) -> N
         session_ref="session",
         store=store,
         capacity=1,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     for index in range(32):
         delivery = _delivery(f"message-{index}")
         assert (

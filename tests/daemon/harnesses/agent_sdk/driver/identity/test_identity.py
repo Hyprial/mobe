@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import dataclasses
 import json
@@ -496,7 +497,7 @@ def test_headless_claude_rejects_missing_credential_before_retry_loop(
                 client_factory=client_factory,
                 worker_channel=channel,
                 complete_launch=missing_launch,
-            )
+            actor_host_fallback=standalone_actor_host_registry)
     finally:
         if process is not None:
             process.stop()

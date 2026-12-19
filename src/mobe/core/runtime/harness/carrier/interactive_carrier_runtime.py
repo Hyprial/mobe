@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import Counter, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -15,8 +16,7 @@ from mobe.kernel import (
     ExpectedActorError,
 )
 from mobe.kernel import PortAdmission
-from mobe.core.app.actor_custody import ActorHostCustody
-from mobe.core.runtime.ports import HarnessDelivery
+from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort, HarnessDelivery
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost
@@ -564,11 +564,12 @@ class InteractiveCarrierRuntime:
         store: CodexCarrierStore,
         capacity: int = 128,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
     ) -> None:
         self._capacity = capacity
         self._projection = _Projection(effect_capacity=max(16, capacity * 4))
         self._generation = 0
-        self._hosts = ActorHostCustody(actor_host, owner="interactive-carrier")
+        self._hosts = ActorHostCustody(actor_host, owner="interactive-carrier", fallback=actor_host_fallback)
 
         def factory() -> _CarrierShard:
             self._generation += 1

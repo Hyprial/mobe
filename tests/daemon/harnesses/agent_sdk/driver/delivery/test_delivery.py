@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import json
@@ -74,7 +75,7 @@ def _fifo_process(
         client_factory=ClientFactory([client]),
         worker_channel=channel,
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     return process, inbox
 
 
@@ -250,7 +251,7 @@ def test_worker_turn_emits_correlated_start_and_completion_events(
         client_factory=factory,
         worker_channel=channel,
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     inbox = InboxService(
         channel.state_dir / "inbox.sqlite3", MemoryDeliveryTransport()
     )

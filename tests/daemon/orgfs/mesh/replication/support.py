@@ -5,6 +5,7 @@
 """Loopback production-entry coverage for the P1 mesh rework."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import socket
 import time
@@ -59,7 +60,7 @@ def _assert_equal(actual, expected):
 def _bind_with_daemon_presence(runtime, transport):
     """Use the same host-class + shared liveliness verdict as DaemonApplication."""
 
-    presence = LivelinessDirectory(transport)
+    presence = LivelinessDirectory(transport, actor_host_fallback=standalone_actor_host_registry)
     runtime.bind_transport(
         transport,
         supplier_online=lambda supplier: (

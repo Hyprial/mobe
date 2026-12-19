@@ -159,6 +159,7 @@ class HarnessLauncher:
         process_observer: Callable[[HarnessLaunchSpec, ManagedHarnessProcess], None]
         | None = None,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], object] | None = None,
         interactive_connectors: Mapping[str, InteractiveConnector] | None = None,
     ) -> None:
         del state_dir
@@ -168,6 +169,7 @@ class HarnessLauncher:
         # session. Standalone launchers (tests/tools) leave it None and keep
         # the custody private-host fallback.
         self._actor_host = actor_host
+        self._actor_host_fallback = actor_host_fallback
         self._codex_startup_timeout_seconds = codex_startup_timeout_seconds
         self._agy_request_timeout_seconds = agy_request_timeout_seconds
         # Absent a factory the worker channel is None, so the managed worker
@@ -257,6 +259,7 @@ class HarnessLauncher:
                 if self._last_session_id_reader is not None else None
             ),
             actor_host=self._actor_host,
+            actor_host_fallback=self._actor_host_fallback,
         )
 
     def _make_codex_process(self, spec: HarnessLaunchSpec) -> "CodexAppServerProcess":
@@ -274,6 +277,7 @@ class HarnessLauncher:
             on_turn_completed=native_auth_observer(launch, self._turn_completed_observer),
             runtime_launch_custody=self._runtime_launch_custody,
             actor_host=self._actor_host,
+            actor_host_fallback=self._actor_host_fallback,
         )
 
     def _make_pi_process(self, spec: HarnessLaunchSpec) -> "PiRpcProcess":
@@ -303,6 +307,7 @@ class HarnessLauncher:
             on_turn_completed=native_auth_observer(complete_launch, self._turn_completed_observer),
             runtime_launch_custody=self._runtime_launch_custody,
             actor_host=self._actor_host,
+            actor_host_fallback=self._actor_host_fallback,
         )
 
     def _make_python_process(self, spec: HarnessLaunchSpec) -> "PythonHarnessProcess":
@@ -349,6 +354,7 @@ class HarnessLauncher:
             ),
             runtime_launch_custody=self._runtime_launch_custody,
             actor_host=self._actor_host,
+            actor_host_fallback=self._actor_host_fallback,
         )
     def start(self, spec: HarnessLaunchSpec) -> ManagedHarnessProcess:
         process = self._start_process(spec)

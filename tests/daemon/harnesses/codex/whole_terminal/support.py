@@ -14,6 +14,7 @@ records each private report and answers from a script or from defaults.
 writes the ledger row a restarted carrier needs to keep a cached delivery.
 """
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import json
@@ -418,5 +419,5 @@ def member_carrier(server, *, daemon_request, state_path, actor=ACTOR, session_r
     return adapter.CodexInteractiveCarrier(
         server, actor=actor, session_ref=session_ref, daemon_request=daemon_request, state_path=state_path,
         member_channel=adapter.MemberTurnChannel(binding, MemberReports() if reports is None else reports, server),
-        member_submissions=adapter.MemberSubmissions(port, binding), **kwargs,
+        member_submissions=adapter.MemberSubmissions(port, binding), actor_host_fallback=standalone_actor_host_registry, **kwargs,
     )

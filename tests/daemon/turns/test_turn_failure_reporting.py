@@ -14,6 +14,7 @@ telling them apart was the whole diagnosis.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 from contextlib import contextmanager
@@ -180,7 +181,7 @@ def _run_until_failure(client: type, delivery_id: str) -> dict[str, Any]:
         logger=recorder,  # type: ignore[arg-type]
         reconnect_delay_seconds=0.01,
         max_delivery_attempts=2,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(_delivery(delivery_id))
         _wait_for(lambda: recorder.failures())
@@ -242,7 +243,7 @@ def test_one_delivery_failing_repeatedly_is_counted(
         logger=recorder,  # type: ignore[arg-type]
         reconnect_delay_seconds=0.001,
         reconnect_delay_max_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         with _completion_after_first_drain(process, monkeypatch, delayed_completion):
             # One at a time, as the inbox redelivers it.  draining stands in for
@@ -294,7 +295,7 @@ def test_a_successful_turn_clears_the_repeat_count(
         logger=recorder,  # type: ignore[arg-type]
         reconnect_delay_seconds=0.001,
         reconnect_delay_max_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         with _completion_after_first_drain(process, monkeypatch, delayed_completion):
             _wait_for(lambda: process.enqueue(_delivery("delivery-recovers")))
@@ -335,7 +336,7 @@ def test_daemon_initiated_graph_settle_logs_interrupted_not_failed() -> None:
         thread_name="test-graph-settled-interrupt",
         logger=recorder,  # type: ignore[arg-type]
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery)
         _wait_for(
@@ -376,7 +377,7 @@ def test_provider_initiated_interruption_stays_failed() -> None:
         logger=recorder,  # type: ignore[arg-type]
         reconnect_delay_seconds=0.01,
         max_delivery_attempts=1,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert process.enqueue(delivery)
         _wait_for(

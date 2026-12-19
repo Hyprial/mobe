@@ -8,6 +8,7 @@ again without requiring a new remote PUT.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 from types import SimpleNamespace
@@ -157,7 +158,7 @@ class RecipientReader:
 
 def test_remote_outbox_recovers_after_rebuild_misses_presence(tmp_path) -> None:
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     transport = Delivery(directory)
     sender = InboxService(tmp_path / "sender.sqlite3", transport)
     router = CorrelatedInboxEventRouter()
@@ -204,7 +205,7 @@ def test_remote_outbox_recovers_after_rebuild_misses_presence(tmp_path) -> None:
 
 def test_rebuild_recheck_keeps_departed_actor_offline() -> None:
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, RECIPIENT)
         wait(lambda: directory.actor_online(RECIPIENT))
@@ -222,7 +223,7 @@ def test_rebuild_recheck_keeps_departed_actor_offline() -> None:
 
 def test_rebuild_recheck_is_bounded_and_fails_closed_on_query_failure() -> None:
     session = Session()
-    directory = LivelinessDirectory(session)
+    directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
     try:
         session.put(directory, RECIPIENT)
         wait(lambda: directory.actor_online(RECIPIENT))

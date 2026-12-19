@@ -20,6 +20,7 @@ a defect that no longer exists anywhere is a test nobody can check.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 
@@ -127,7 +128,7 @@ class _Harnesses:
             io_close=lambda _g, _v, _c: None,
             io_abort=lambda _g, ready: ready(),
             io_failure_decision=lambda _g, _v, _d, _r, _a, _e: None,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
 
     def _execute(self, generation: int, version: int, delivery) -> None:
         self.starts.append(delivery.delivery_id)

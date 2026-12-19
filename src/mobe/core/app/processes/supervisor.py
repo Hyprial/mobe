@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 from pathlib import Path
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.runtime.ports import HarnessLauncher, HarnessResult
 from mobe.core.runtime.agent.desired_state  import DesiredStateStore
 from mobe.kernel import HarnessLaunchSpec
@@ -173,6 +174,9 @@ class ManagedHarnessRuntime:
             desired_state=desired_state,
             automatic_restore_allowed=automatic_restore_allowed,
             actor_host=actor_host,
+            actor_host_fallback=(
+                standalone_actor_host_registry if actor_host is None else None
+            ),
             **actor_kwargs,
         )
         self._facade = HarnessRuntimeFacade(

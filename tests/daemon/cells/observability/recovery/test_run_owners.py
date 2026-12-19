@@ -12,6 +12,7 @@ Decisions:
 - S9 layer B (2026-12-09): ``session.turn.refresh`` is retired; a member's open run
   comes from ``agent.member.turn.refresh``.  No case here called it.
 """
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 import time
 
 from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime
@@ -22,7 +23,7 @@ from tests.daemon.turns.test_turn_actor_runtime import _enqueue, _wait_until
 def test_managed_turn_read_is_owner_current_and_has_monotonic_age():
     runtime = TurnRuntime(name="cell-test", io_submit=lambda *args: None,
                           io_interrupt=lambda *args: None, io_close=lambda *args: None,
-                          io_abort=lambda *args: None, io_failure_decision=lambda *args: None)
+                          io_abort=lambda *args: None, io_failure_decision=lambda *args: None, actor_host_fallback=standalone_actor_host_registry)
     try:
         assert runtime.read_run_facts().known
         runtime.submit(_enqueue("one"))

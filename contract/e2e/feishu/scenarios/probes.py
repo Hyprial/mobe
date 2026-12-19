@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 from mobe.core.edge.adapters.platform.lark import (
     ActorTarget,
@@ -30,7 +30,9 @@ from mobe.kernel.impl.log import Logger
 from feishu.evidence import ContractFailure, native_id_label, text_digest
 
 
-_PROBE_HOSTS = ActorHostCustody(None, owner="lark-e2e-probes")
+_PROBE_HOSTS = ActorHostCustody(
+    None, owner="lark-e2e-probes", fallback=standalone_actor_host_registry
+)
 
 
 @dataclass(frozen=True)

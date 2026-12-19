@@ -1,4 +1,5 @@
 """Persisted binding through the common launch seam and a real Pi request."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from dataclasses import replace
 import json
@@ -78,7 +79,7 @@ def test_launcher_passes_resolved_binding_to_pi_process(configured, monkeypatch)
     launcher = HarnessLauncher(
         worker_channel_factory=lambda _: configured[2],
         child_environment_factory=lambda *_: launch,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     launcher._make_pi_process(configured[3])
     assert captured["model_binding"] is launch.model_binding
     assert captured["env"] is None
@@ -92,7 +93,7 @@ def test_bound_launch_without_composition_cannot_use_ambient_fallback(configured
     monkeypatch.setattr("mobe.core.runtime.harness.runtime.launcher.PiRpcProcess",
                         lambda *args, **kwargs: processes.append(kwargs))
     with pytest.raises(PiModelBindingError) as error:
-        HarnessLauncher()._make_pi_process(configured[3])
+        HarnessLauncher(actor_host_fallback=standalone_actor_host_registry)._make_pi_process(configured[3])
     assert error.value.code == "MODEL_AUTH_UNAVAILABLE"
     assert processes == []
 

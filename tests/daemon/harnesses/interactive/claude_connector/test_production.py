@@ -1,4 +1,5 @@
 """Production Claude connector lifecycle through the HarnessLauncher dispatch table."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import os
@@ -84,7 +85,7 @@ def rig(tmp_path_factory, authority):
         def channel(spec):
             return build_worker_channel(actor='agent:owner:node:worker', session_ref=spec.session_ref or str(uuid4()),
                                         mobe_home=tmp_path, state_dir=app.state_dir, runtime_context=context)
-        return connector, HarnessLauncher(interactive_connectors={harness: connector}, worker_channel_factory=channel)
+        return connector, HarnessLauncher(interactive_connectors={harness: connector}, worker_channel_factory=channel, actor_host_fallback=standalone_actor_host_registry)
 
     yield SimpleNamespace(boot=boot, spec=spec, desired=desired, host=supervisor)
     for connector in connectors:
@@ -295,7 +296,7 @@ def test_actor_confirmed_session_stays_stopped_across_ticks(rig, tmp_path, harne
     connector, launcher = rig.boot(harness, context)
     events = _Events()
     actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=rig.desired,
-                                automatic_restore_allowed=connector.automatic_restore_allowed)
+                                automatic_restore_allowed=connector.automatic_restore_allowed, actor_host_fallback=standalone_actor_host_registry)
     facade = HarnessRuntimeFacade(actor)
     request = _request('actor-start', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
         harness, 'worker', False, member='editor', cwd=spec.cwd, command=spec.command, args=spec.args)))

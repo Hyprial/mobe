@@ -11,6 +11,7 @@ over.  A graph that is still running must keep answering ROUTINE_BUSY.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 from pathlib import Path
@@ -111,7 +112,7 @@ def test_settled_graph_no_cycle_is_still_reported_in_flight(tmp_path: Path) -> N
         clock_ms=lambda: clock.now_ms,
         source_query=lambda _filter: pytest.fail("scheduled mode queries no source"),
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         service.add(yaml_text=SCHEDULED, owner="agent:o:n:duty")
         clock.now_ms = 60_000
@@ -149,7 +150,7 @@ def test_running_graph_still_answers_routine_busy(tmp_path: Path) -> None:
         clock_ms=lambda: clock.now_ms,
         source_query=lambda _filter: pytest.fail("scheduled mode queries no source"),
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         service.add(yaml_text=SCHEDULED, owner="agent:o:n:duty")
         clock.now_ms = 60_000
@@ -184,7 +185,7 @@ def _in_flight_service(tmp_path: Path, pac: Pac) -> tuple[RoutineService, str]:
         clock_ms=lambda: clock.now_ms,
         source_query=lambda _filter: pytest.fail("scheduled mode queries no source"),
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     service.add(yaml_text=SCHEDULED, owner="agent:o:n:duty")
     clock.now_ms = 60_000
     service.submit_timer()

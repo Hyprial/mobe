@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from mobe.core.app.application.onboarding.lifecycle.ownerless import launch_daemon_lifecycle as launch_daemon_lifecycle
     from mobe.core.app.bootstrap.exit_independence import leave_interpreter_after_loop as leave_interpreter_after_loop
     from mobe.core.app.user_key import UserKey as UserKey
-    from mobe.core.app.actor_custody import ActorHostCustody as ActorHostCustody
+    from mobe.core.runtime.ports.interface import ActorHostCustody as ActorHostCustody
     from mobe.core.domain.cells.kinds.org.membership.owner_store import OWNER_SCOPE_LOCAL as OWNER_SCOPE_LOCAL
     from mobe.core.domain.cells.kinds.org.membership.owner_store import LocalOwnerStore as LocalOwnerStore
     from mobe.core.domain.cells.kinds.org.membership.owner_store import OwnerScope as OwnerScope
@@ -71,7 +71,7 @@ if TYPE_CHECKING:
 
 _FACADE_EXPORTS = {
     'UserKey': ('mobe.core.app.user_key', 'UserKey'),
-    'ActorHostCustody': ('mobe.core.app.actor_custody', 'ActorHostCustody'),
+    'ActorHostCustody': ('mobe.core.runtime.ports.interface', 'ActorHostCustody'),
     'cell_observation': ('mobe.core.domain.cells.observability', None),
     'ALARM_THROTTLE_WINDOW_MS': ('mobe.core.domain.messaging.interface', 'ALARM_THROTTLE_WINDOW_MS'),
     'AUTOUPDATE_CHILD_ENV': ('mobe.core.app.autoupdate', 'AUTOUPDATE_CHILD_ENV'),

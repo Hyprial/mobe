@@ -1,3 +1,4 @@
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 import pytest
 import time
 import threading
@@ -53,7 +54,7 @@ def test_workflow_delivery_receipt_returns_to_graph_writer(tmp_path):
     state_dir.mkdir()
     sender = Sender()
     events = []
-    authority = PacGraphAuthority(default_database_path(state_dir), sender)
+    authority = PacGraphAuthority(default_database_path(state_dir), sender, actor_host_fallback=standalone_actor_host_registry)
     service = GraphWorkflowService(
         state_dir=state_dir, owner="test", machine="machine", sender=sender,
         start_thread=True, delivery_receipt=authority,
@@ -141,7 +142,7 @@ def test_managed_worker_receipt_survives_actorized_reconcile(service, tmp_path):
     actor_nodes = [node for node in store.nodes(graph) if node.kind == "actor"]
     assert len(actor_nodes) == 1
     runtime = Runtime()
-    authority = PacGraphAuthority(svc.database, sender)
+    authority = PacGraphAuthority(svc.database, sender, actor_host_fallback=standalone_actor_host_registry)
     authority.attach_reconciler(runtime, tmp_path, "test")
     try:
         node = actor_nodes[0]
@@ -249,7 +250,7 @@ def test_queued_withdrawn_request_never_reaches_model_but_ordinary_work_does(ser
         label="guard-fixture",
         client_factory=Client,
         thread_name="pac-guard-fixture",
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     process.worker_channel = SimpleNamespace(state_dir=svc.database.parent)
     ordinary = HarnessDelivery("ordinary", "chat", USER, AGENT, "ordinary work")
     workflow = HarnessDelivery(
@@ -331,7 +332,7 @@ def test_harness_disconnect_is_one_attempt_for_graph_work_but_keeps_chat_retry_p
         reconnect_delay_seconds=0.001,
         reconnect_delay_max_seconds=0.001,
         max_delivery_attempts=3,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     process.worker_channel = SimpleNamespace(state_dir=svc.database.parent)
     workflow = HarnessDelivery(message, "graph", USER, AGENT, "graph work")
     ordinary = HarnessDelivery("ordinary", "chat", USER, AGENT, "ordinary work")

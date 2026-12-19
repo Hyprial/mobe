@@ -1,4 +1,5 @@
 """Prepared child worktrees are replayable and clean removal preserves refs."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from pathlib import Path
 import subprocess
@@ -90,7 +91,7 @@ def test_authority_prepares_worktree_before_runtime_start(tmp_path):
             return RuntimeObservation(False, identity_marker, operation_id=operation_id)
 
     runtime = Runtime()
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         context = authority.prepare_expansion(
             database=database,
@@ -185,7 +186,7 @@ def test_observe_failure_preserves_prepared_worktree_for_next_start(tmp_path):
             return RuntimeObservation(False, identity_marker, operation_id=operation_id)
 
     runtime = Runtime()
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     try:
         authority.set_flag(
             graph_id,
@@ -256,7 +257,7 @@ def test_close_during_start_keeps_worktree_cleanup_pending(
         local_owner="test",
         tier_launches=TIER_LAUNCHES,
     )
-    authority = PacGraphAuthority(database, NullSender())
+    authority = PacGraphAuthority(database, NullSender(), actor_host_fallback=standalone_actor_host_registry)
     processed = threading.Event()
     original_completed = authority_module._Generation._actor_effect_completed
 
@@ -340,7 +341,7 @@ def test_preflight_git_budget_finishes_before_caller_timeout(tmp_path, monkeypat
         "mobe.core.domain.pac.graphs.authority.expansion.resolve_base",
         bounded_failure,
     )
-    authority = PacGraphAuthority(database, NullSender(), call_timeout=0.25)
+    authority = PacGraphAuthority(database, NullSender(), call_timeout=0.25, actor_host_fallback=standalone_actor_host_registry)
     started = time.monotonic()
     try:
         with pytest.raises(RuntimeError, match="bounded git failure"):

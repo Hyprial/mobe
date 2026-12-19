@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import os
@@ -149,7 +150,7 @@ class KeySpaceContractTests(unittest.TestCase):
         endpoint = f"tcp/127.0.0.1:{_port()}"
         owner = ZenohTransport(ZenohConfig(listen=(endpoint,)))
         observer = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-        directory = LivelinessDirectory(observer, self.keys)
+        directory = LivelinessDirectory(observer, self.keys, actor_host_fallback=standalone_actor_host_registry)
         try:
             time.sleep(0.3)
             token = owner.declare_liveliness(self.keys.actor_liveliness("agent:a:m:w"))

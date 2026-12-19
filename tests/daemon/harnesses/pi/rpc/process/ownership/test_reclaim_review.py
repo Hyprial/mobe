@@ -7,6 +7,7 @@ of a turn runtime that cannot settle.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import queue
@@ -60,7 +61,7 @@ def _held_process(
         force_stopped=lambda: False,
         force_stop_join_seconds=0.01,
         on_turn_failure=observer,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     assert entered.wait(timeout=2.0)
     return process, release
 
@@ -237,7 +238,7 @@ def test_reclaim_does_not_hold_the_admission_lock_while_offering_the_sentinel() 
         force_stopped=lambda: False,
         force_stop_join_seconds=0.01,
         on_turn_failure=observer,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     assert entered.wait(timeout=2.0)
     observer_thread = process._observer_thread
     observer_queue = process._observer_queue

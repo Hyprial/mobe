@@ -70,6 +70,7 @@ the ledger marks it ``retry_authorized``, which the X5 ordering test now does.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import sqlite3
 import threading
@@ -848,8 +849,8 @@ def test_carrier_kept_command_is_generation_fenced(tmp_path: Path) -> None:
     path = tmp_path / "c.sqlite3"
     store = CodexCarrierStore(path)
     runtime = InteractiveCarrierRuntime(
-        name="t", actor=ACTOR, session_ref=THREAD_ID, store=store
-    )
+        name="t", actor=ACTOR, session_ref=THREAD_ID, store=store, 
+    actor_host_fallback=standalone_actor_host_registry)
     delivery = HarnessDelivery(
         delivery_id="m1", conversation_id="c", sender="s", recipient=ACTOR, message="x"
     )

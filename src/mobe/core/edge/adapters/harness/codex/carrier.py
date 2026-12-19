@@ -23,8 +23,24 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
 from mobe.kernel import CHANNEL_HEARTBEAT_INTERVAL_SECONDS
-from mobe.core.app.actor_custody import ActorHostCustody
-from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import (
+    ActorHostCustody,
+    ActorHostRegistryPort,
+    HarnessDelivery,
+    HarnessResultStatus,
+    Heartbeat,
+    InboxChange,
+    InboxWatch,
+    ListInbox,
+    Ok,
+    Quiet,
+    Refresh,
+    Register,
+    Rejected,
+    Request,
+    Sleep,
+    Unreachable,
+)
 from mobe.kernel import Logger
 
 if TYPE_CHECKING:
@@ -62,20 +78,6 @@ from mobe.core.edge.adapters.harness.codex.observation.whole_session import (
 )
 from mobe.core.edge.adapters.harness.codex.settlement import (
     _CarrierSettlementMixin,
-)
-from mobe.core.app.inbox_watch import (
-    Heartbeat,
-    InboxChange,
-    InboxWatch,
-    ListInbox,
-    Ok,
-    Quiet,
-    Refresh,
-    Register,
-    Rejected,
-    Request,
-    Sleep,
-    Unreachable,
 )
 
 # Quiet-period report sensitivity (issue #277 ruling: liveness becomes the
@@ -252,14 +254,15 @@ class CodexInteractiveTurnClient:
 
 
 def create_member_carrier(server, *, binding, report_request, worker_request, submission_port, state_path,
-                          logger=None, actor_host=None, poll_seconds=0.5):
+                          logger=None, actor_host=None, actor_host_fallback=None, poll_seconds=0.5):
     """Attach a daemon-side producer; its caller owns the verified server connection."""
     channel = MemberTurnChannel(binding, report_request, server)
     return CodexInteractiveCarrier(
         server, actor=binding.actor, session_ref=binding.session_ref,
         daemon_request=worker_request, state_path=state_path, member_channel=channel,
         member_submissions=MemberSubmissions(submission_port, binding),
-        logger=logger, actor_host=actor_host, poll_seconds=poll_seconds,
+        logger=logger, actor_host=actor_host, actor_host_fallback=actor_host_fallback,
+        poll_seconds=poll_seconds,
     )
 
 
@@ -279,6 +282,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             settlement_retry_seconds: float | None = None,
             clock: Callable[[], float] = time.monotonic,
             actor_host: ActorHost | None = None,
+            actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
         ) -> None:
             if member_channel is None or member_submissions is None:
                 raise ValueError('Codex member reporting and submission authorities must be bound together')
@@ -342,7 +346,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             # P7: the pump and the carrier shard share one engine. The CLI
             # attach entry owns this custody; a daemon injection is borrowed.
             self._hosts = ActorHostCustody(
-                actor_host, owner="codex-interactive-carrier"
+                actor_host, owner="codex-interactive-carrier", fallback=actor_host_fallback
             )
             host = self._hosts.host
             self._pump = StreamingTurnProcess(

@@ -4,6 +4,7 @@
 # with ``os.killpg`` where it exists and the leader pid otherwise, because a
 # Windows process has no process group to probe.
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import importlib
 import json
@@ -122,7 +123,7 @@ def fake_process(
         command=(sys.executable, str(FAKE_CODEX)),
         env=environment,
         reconnect_delay_seconds=0.01,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
 
 def wait_for_results(

@@ -826,6 +826,7 @@ class CodexAppServerProcess(StreamingTurnProcess):
             Callable[[AgentRuntimeContext], AbstractContextManager[None]] | None
         ) = None,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], object] | None = None,
     ) -> None:
         if spec.harness != "codex" or not spec.headless:
             raise ValueError("Codex app-server requires a managed headless spec")
@@ -890,6 +891,7 @@ class CodexAppServerProcess(StreamingTurnProcess):
             ),
             on_turn_completed=on_turn_completed,
             actor_host=actor_host,
+            actor_host_fallback=actor_host_fallback,
         )
 
     @property

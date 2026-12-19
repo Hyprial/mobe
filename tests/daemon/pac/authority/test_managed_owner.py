@@ -1,6 +1,7 @@
 """Managed ownership resolves a pinned incarnation without rewriting graph history."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 from types import SimpleNamespace
@@ -83,7 +84,7 @@ def world(tmp_path, monkeypatch, request):
     app._presence = SimpleNamespace(online_actors=lambda: ())
     app._restore_done.set()
     from mobe.core.domain.pac.storage.store import default_database_path
-    authority = (PacGraphAuthority(default_database_path(state), Sender(), agent_reader=app.agents.current)
+    authority = (PacGraphAuthority(default_database_path(state), Sender(), agent_reader=app.agents.current, actor_host_fallback=standalone_actor_host_registry)
                  if request.param == "authority" else None)
     service = GraphWorkflowService(state_dir=state, owner=app.owner, machine=app.node_id,
                                    sender=Sender(), start_thread=authority is not None,

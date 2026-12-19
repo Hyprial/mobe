@@ -9,6 +9,7 @@ including the empty fleet.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import pytest
 
@@ -63,8 +64,8 @@ def test_the_actor_settlement_rounds_and_the_pure_function_agree(
 
     start_timeout = 2.0
     actor = HarnessRuntimeActor(
-        _NoLaunch(), start_timeout_seconds=start_timeout, start_max_workers=width
-    )
+        _NoLaunch(), start_timeout_seconds=start_timeout, start_max_workers=width, 
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         assert actor.restore_settlement_budget(rows) == pytest.approx(
             (restore_rounds(rows, width) + 1) * start_timeout

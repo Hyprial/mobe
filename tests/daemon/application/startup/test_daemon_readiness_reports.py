@@ -18,6 +18,7 @@ value passes through verbatim -- the daemon aggregates, it does not judge.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import time
@@ -223,7 +224,7 @@ def test_restore_defers_targets_a_lifecycle_effect_owns() -> None:
     "deferred" -- silence would read as "never desired"."""
 
     events: list[object] = []
-    actor = HarnessRuntimeActor(_Launcher(), event_sink=events.append)
+    actor = HarnessRuntimeActor(_Launcher(), event_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
     try:
         actor._lifecycle_effect_resources.add("codex:locked")
         assert (

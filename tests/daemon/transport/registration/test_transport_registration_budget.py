@@ -1,6 +1,8 @@
 """Transport declarations have bounded metadata distinct from callback actors."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
 
 import socket
 import threading
@@ -55,7 +57,7 @@ class Native:
 
 def test_320_route_pairs_fit_bounded_declarations_without_callback_actors() -> None:
     native = Native()
-    owner = TransportSessionAuthority(native)
+    owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     registrations = []
     try:
         for index in range(320):
@@ -78,8 +80,8 @@ def test_320_route_pairs_fit_bounded_declarations_without_callback_actors() -> N
 def test_declaration_limit_is_exact_and_retire_releases_credit() -> None:
     native = Native()
     owner = TransportSessionAuthority(
-        native, declaration_capacity=4, callback_registration_capacity=1
-    )
+        native, declaration_capacity=4, callback_registration_capacity=1, 
+    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     registrations = []
     try:
         for index in range(2):
@@ -104,8 +106,8 @@ def test_declaration_limit_is_exact_and_retire_releases_credit() -> None:
 def test_retired_callback_actor_keeps_credit_until_callback_finishes() -> None:
     native = Native()
     owner = TransportSessionAuthority(
-        native, declaration_capacity=8, callback_registration_capacity=1
-    )
+        native, declaration_capacity=8, callback_registration_capacity=1, 
+    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     entered = threading.Event()
     release = threading.Event()
 
@@ -145,8 +147,8 @@ def test_failed_callback_actor_start_releases_only_unaccepted_reservation(
 ) -> None:
     native = Native()
     owner = TransportSessionAuthority(
-        native, declaration_capacity=4, callback_registration_capacity=1
-    )
+        native, declaration_capacity=4, callback_registration_capacity=1, 
+    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     original_register = owner._callback_pool.register
 
     def fail_callback(_token: str):
@@ -179,7 +181,7 @@ def test_observational_timeout_retains_accepted_native_registration(kind) -> Non
         return original_declare(key, callback)
 
     setattr(native, kind, held_declare)
-    owner = TransportSessionAuthority(native, timeout=0.03, declaration_capacity=4)
+    owner = TransportSessionAuthority(native, timeout=0.03, declaration_capacity=4, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     try:
         with pytest.raises(TimeoutError, match="remains accepted"):
             getattr(owner, kind)("inbox/held", lambda _selector: b"ok")
@@ -203,8 +205,8 @@ def test_real_loopback_native_declarations_share_control_owner_budget() -> None:
         endpoint = f"tcp/127.0.0.1:{probe.getsockname()[1]}"
     native = ZenohTransport(ZenohConfig(listen=(endpoint,)))
     owner = TransportSessionAuthority(
-        native, declaration_capacity=16, callback_registration_capacity=1
-    )
+        native, declaration_capacity=16, callback_registration_capacity=1, 
+    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     registrations = []
     try:
         for index in range(4):

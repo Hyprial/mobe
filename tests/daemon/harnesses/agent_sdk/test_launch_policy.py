@@ -12,6 +12,7 @@ squire module and installs no live ``can_use_tool`` approval hook.
 Direct worker subprocesses preserve an ambient SYSTEMROOT when present;
 client-managed base environments remain product-owned.
 """
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import ast
 import asyncio
@@ -203,7 +204,7 @@ def test_process_builds_a_client_with_the_policy_options(tmp_path: Path) -> None
         ),
         worker_channel=_channel(tmp_path, policy),
         client_factory=lambda: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
     try:
         client = process._build_client()

@@ -1,4 +1,5 @@
 """Managed Codex must distinguish a live, unused thread from a resume target."""
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import os
@@ -54,7 +55,7 @@ def test_idle_restart_then_first_turn_and_resume(tmp_path):
     for phase in ("idle", "first-turn", "restore"):
         store = DesiredStateStore(path)
         saved, = store.load().harnesses
-        process = CodexAppServerProcess(saved, **_gateway(home, saved, "complete"))
+        process = CodexAppServerProcess(saved, actor_host_fallback=standalone_actor_host_registry, **_gateway(home, saved, "complete"))
         try:
             assert process.wait_ready(timeout=10), process.last_error
             if phase == "first-turn":

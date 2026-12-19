@@ -12,6 +12,7 @@ already in hand at the point of refusal and simply never spoken.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import logging
 
@@ -109,7 +110,7 @@ def test_refusal_reaches_the_log(caplog: pytest.LogCaptureFixture) -> None:
         io_close=lambda *_a, **_k: None,
         io_abort=lambda *_a, **_k: None,
         io_failure_decision=lambda *_a, **_k: None,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import (
             EnqueueTurnCommand,

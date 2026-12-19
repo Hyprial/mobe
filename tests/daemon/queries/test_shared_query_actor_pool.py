@@ -1,6 +1,8 @@
 """Shared query pool custody through close and session rebuild."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
 
 import socket
 import logging
@@ -39,7 +41,7 @@ def _pair() -> tuple[ZenohTransport, ZenohTransport]:
 
 def test_composed_transport_close_keeps_held_query_until_retry() -> None:
     native, observer = _pair()
-    authority = TransportSessionAuthority(native)
+    authority = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     key = "mobe/test/query-custody/close"
     entered = threading.Event()
     release = threading.Event()
@@ -145,7 +147,7 @@ def test_failed_native_query_close_retries_same_accepted_handler(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     native, observer = _pair()
-    authority = TransportSessionAuthority(native)
+    authority = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
     key = "mobe/test/query-custody/failed-close"
     entered = threading.Event()
     release = threading.Event()

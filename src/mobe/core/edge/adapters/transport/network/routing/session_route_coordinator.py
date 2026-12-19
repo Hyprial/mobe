@@ -10,19 +10,19 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Callable
 
-from mobe.core.app.actor_custody import ActorHostCustody
-from mobe.kernel import ActorSpec, AdmissionResult
-from mobe.kernel import EffectCompleted, EffectRequest
-
-if TYPE_CHECKING:
-    from mobe.kernel import ActorHost, EffectLane
-
-from mobe.core.app.operations.session_ports  import (
+from mobe.core.runtime.ports import (
+    ActorHostCustody,
+    ActorHostRegistryPort,
     HeartbeatSessionCommand,
     RefreshSessionCommand,
     RegisterSessionCommand,
     UnregisterSessionCommand,
 )
+from mobe.kernel import ActorSpec, AdmissionResult
+from mobe.kernel import EffectCompleted, EffectRequest
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost, EffectLane
 
 
 SessionCommand = (
@@ -109,11 +109,12 @@ class SessionRouteCoordinator:
         capacity: int = 32,
         effect_workers: int = 8,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
     ) -> None:
         if capacity < 1 or effect_workers < 1:
             raise ValueError("capacity and effect_workers must be positive")
         self._apply = apply
-        self._hosts = ActorHostCustody(actor_host, owner="network")
+        self._hosts = ActorHostCustody(actor_host, owner="network", fallback=actor_host_fallback)
         host = self._hosts.host
         self._lock = threading.Lock()
         self._idle = threading.Event()

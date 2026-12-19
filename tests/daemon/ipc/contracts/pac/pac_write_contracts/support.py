@@ -9,6 +9,7 @@
 """Fixtures, producer-shaped inputs, results, and recording bindings for B5b."""
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from contextlib import contextmanager
 from copy import deepcopy
@@ -500,7 +501,7 @@ def open_pac_world(
                 database,
                 NullSender(),
                 agent_reader=app.agents.current,
-            )
+            actor_host_fallback=standalone_actor_host_registry)
             app._pac_graph_authority = authority
         yield PacWorld(
             app=app,

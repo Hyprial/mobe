@@ -6,6 +6,7 @@ terminal turn outcome is never affected by progress traffic.
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import time
 from dataclasses import dataclass
@@ -53,7 +54,7 @@ def _process(script: list[object]) -> StreamingTurnProcess:
         label="test pump",
         client_factory=lambda: _ScriptedClient(script),
         thread_name="test-progress-pump",
-    )
+    actor_host_fallback=standalone_actor_host_registry)
 
 
 def _delivery(delivery_id: str = "delivery-1") -> HarnessDelivery:

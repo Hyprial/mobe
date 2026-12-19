@@ -5,6 +5,7 @@ stores (``agent:<owner>:<node>:a.<id>`` under id-form minting).  That address
 exists only once the record does, so ``registered`` mirrors the CLI start
 path: ``agent.create`` first, then a lifecycle spec on the stored URI.
 """
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import dataclasses
 from types import SimpleNamespace
@@ -57,7 +58,7 @@ def composed(tmp_path):
     events = CorrelatedDomainEvents()
     launcher = Launcher()
     harness = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state,
-                                 agent_identity=AgentIdentityProjectionView(app._agent_session_domains))
+                                 agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=standalone_actor_host_registry)
     harnesses = HarnessPortClient(harness, events)
     app._harnesses = harnesses
     transport, delivery = _Transport(), _LocalDelivery()

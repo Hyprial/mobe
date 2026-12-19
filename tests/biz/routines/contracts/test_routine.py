@@ -5,6 +5,7 @@ test red (hard constraint ④).
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import subprocess
@@ -254,7 +255,7 @@ def make_service(tmp: Path, tasks: list[SourceTask]):
         clock_ms=lambda: clock.now_ms,
         source_query=source,
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     return service, pac, alarm, clock, source_calls
 
 
@@ -407,7 +408,7 @@ class RoutineServiceTests(unittest.TestCase):
             source_query=lambda _filter: [task("u1", "route:self")],
             logger=recorder,
             load_authored=load_authored_routine,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         self.addCleanup(service.close)
         self._add(service)
         clock.now_ms = 1_000_000
@@ -456,7 +457,7 @@ class RoutineServiceTests(unittest.TestCase):
             clock_ms=lambda: clock.now_ms,
             source_query=lambda _filter: [task("u1", "route:self")],
             load_authored=load_authored_routine,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         self._add(service)
         clock.now_ms = 1_000_000
         service.submit_timer()
@@ -488,7 +489,7 @@ class RoutineServiceTests(unittest.TestCase):
             clock_ms=lambda: clock.now_ms,
             source_query=lambda _filter: [task("u1", "route:self")],
             load_authored=load_authored_routine,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         try:
             # Recovery must preserve the durable retry deadline.  Construction
             # at the same fixed clock is not permission to redeliver early.
@@ -703,7 +704,7 @@ class RoutineServiceTests(unittest.TestCase):
             clock_ms=lambda: clock.now_ms,
             source_query=counting_source,
             load_authored=load_authored_routine,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         service.add(yaml_text=VALID, owner="agent:o:n:duty")
         # next_due = now + interval(900s); stay strictly before it.
         for _ in range(10):
@@ -798,7 +799,7 @@ class StoredAddressMigrationTests(unittest.TestCase):
                 migrate_address=migrate_address,
                 logger=logger,
                 load_authored=load_authored_routine,
-            ),
+            actor_host_fallback=standalone_actor_host_registry),
             pac,
             alarm,
         )
@@ -882,7 +883,7 @@ class RoutineEventLogTests(unittest.TestCase):
             ],
             logger=recorder,
             load_authored=load_authored_routine,
-        )
+        actor_host_fallback=standalone_actor_host_registry)
         service.add(yaml_text=VALID, owner="agent:o:n:duty")
         for cycle in range(5):
             clock.now_ms += 1_000_000

@@ -20,6 +20,7 @@ Two guarantees are asserted here:
 """
 
 from __future__ import annotations
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from dataclasses import replace
 import json
@@ -267,7 +268,7 @@ def test_pause_after_dispatch_leaves_set_usable(tmp_path: Path) -> None:
         clock_ms=lambda: clock.now_ms,
         source_query=lambda _filter: [],
         load_authored=load_authored_routine,
-    )
+    actor_host_fallback=standalone_actor_host_registry)
     try:
         service.add(yaml_text=SCHEDULED, owner="agent:o:n:duty")
         clock.now_ms += 120_000

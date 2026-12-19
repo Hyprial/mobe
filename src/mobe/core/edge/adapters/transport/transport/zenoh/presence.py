@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from mobe.core.runtime.ports import ActorHostRegistryPort
     from mobe.kernel import ActorHost
 
 
@@ -60,12 +61,15 @@ class LivelinessDirectory:
         on_actor_online: Callable[[str], None] | None = None,
         observation_sink: Callable[[PresenceObservation], None] | None = None,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
     ) -> None:
         self._keys = keys or KeySpace()
         self._observation_sink = observation_sink
         self._session = session
         self._authority = PresenceAuthority(
-            confirm_present=self._confirm_present, actor_host=actor_host
+            confirm_present=self._confirm_present,
+            actor_host=actor_host,
+            actor_host_fallback=actor_host_fallback,
         )
         self._legacy_online_unbind: Callable[[], None] | None = None
         self._session_generation = getattr(session, "projection", None)

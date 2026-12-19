@@ -31,7 +31,7 @@ from uuid import uuid4
 
 from mobe.kernel import ActorSpec, AdmissionResult, ipc_errors
 from mobe.kernel import PortAdmission
-from mobe.daemon import ActorHostCustody
+from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
 
 from mobe.core.domain.pac.routine.execution.service  import RoutineServiceError
 from mobe.core.domain.pac.routine.contracts.schema  import RoutineLoader, RoutineSchemaError
@@ -83,6 +83,7 @@ class RoutineCoordinator:
         effect_capacity: int = 32, effect_workers: int = 4,
         binding_key: Callable[[str], Hashable] | None = None,
         actor_host: ActorHost | None = None,
+        actor_host_fallback: Callable[[], ActorHostRegistryPort] | None = None,
     ) -> None:
         self._binding_key = binding_key
         self._load_authored = load_authored
@@ -109,7 +110,7 @@ class RoutineCoordinator:
         self._effects: queue.Queue[_Effect] = queue.Queue(maxsize=effect_capacity)
         self._closed = False
         self._generation = 0
-        self._hosts = ActorHostCustody(actor_host, owner="routine-coordinator")
+        self._hosts = ActorHostCustody(actor_host, owner="routine-coordinator", fallback=actor_host_fallback)
 
         def factory() -> _Generation:
             generation = _Generation(self, self._generation + 1)
