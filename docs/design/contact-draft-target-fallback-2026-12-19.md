@@ -43,7 +43,7 @@ Issue: #1250
 
 ### 单套 GUI 交付检查
 
-- 预览与正式入口：同一 `Shell` 路由和 `MobeCard`/`PersonPicker` 组件，原生壳只承载 `hyprial gui`。
+- 预览与正式入口：同一 `Shell` 路由和 `MobeCard`/`PersonPicker` 组件，原生壳只承载 `mobe gui`。
 - 数据源和控制器：真实 daemon 的 `OrgDomainProvider`、`ConnectedChatController` 和 `message.send`。不新增浏览器请求、第二套页面或本地 durable inbox。
 - 双入口验证：实现后必须在正式 Web 与预览/原生壳对应入口各执行一次 no-target fallback、拒绝条件和草稿冲突步骤。当前均为 `NOT RUN`，不能以 Contract Mock 代替真实后端。
 - 生产隔离：临时目标只存在控制器内存，不写 localStorage、目录、凭据或 URL。当前未完成实现，状态 `BLOCKED`。
@@ -76,4 +76,4 @@ Issue: #1250
 | --- | --- | --- | --- | --- |
 | no-target fallback 实现 | IMPLEMENTATION | #1250 仍无法从首页选择真人 | GUI 线 | 设计合入后建立 intg 分支实现 |
 | 真实双机/Chrome/Safari 验收 | PLATFORM | 不能把代码通过写成产品通过 | QA/owner | 生成匹配 internal 后按步骤实测 |
-| Feishu 表回填权限 | PLATFORM | 无法写入验收状态 | owner | 给 h2b monitor app 申请 `base:record:read` 与 `base:field:read` |
+| GitHub Project 1 状态回填 | TRACKING | 以 issue、PR、CI 和真实验收证据更新任务状态 | owner | Project 1 是当前任务源，视图 5/6 只用于筛选和优先级 |
