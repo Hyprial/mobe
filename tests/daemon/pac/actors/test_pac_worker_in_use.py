@@ -34,6 +34,7 @@ from tests.daemon.pac.lifecycle.test_pac_gc import (
     _service,
     _start_owned,
 )
+from tests.support.identity.cell_runtime import CellRuntimeApp
 
 
 @pytest.mark.parametrize("use", ["pinned", "interactive_online"])
@@ -132,7 +133,7 @@ def _observe_application(*, bound: tuple[str, ...], sessions, online: bool):
     from tests.support.identity.cell_runtime import bound_cell, cell_runtime_stub
 
     runtime = cell_runtime_stub((bound_cell(agent, bound),))
-    return SimpleNamespace(
+    return CellRuntimeApp(
         desired_state=SimpleNamespace(
             harness_spec=lambda name, excluding=None: _Spec()
         ),

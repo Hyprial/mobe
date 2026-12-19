@@ -211,9 +211,17 @@ class CellRuntimePort(Protocol):
 
 
 class CellRuntimeSource(Protocol):
-    """Composition-supplied hook that lazily resolves the host cell runtime."""
+    """Composition-supplied access to the host cell runtime.
+
+    ``resolve_cell_runtime`` composes the runtime on first use (writable paths).
+    ``current_cell_runtime`` only peeks: it returns the runtime if it is already
+    composed and ``None`` otherwise, and never composes, so read-only paths
+    stay free of side effects.
+    """
 
     def resolve_cell_runtime(self) -> CellRuntimePort | None: ...
+
+    def current_cell_runtime(self) -> CellRuntimePort | None: ...
 
 
 @dataclass(frozen=True, slots=True)

@@ -46,6 +46,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
 from mobe.kernel import ActorCell, AdmissionResult, DaemonRequestError, atomic_json_write, keyed_cell_id
+from tests.support.identity.cell_runtime import CellRuntimeApp
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
 from tests.daemon.org.cell_actor.replica_support import (
     link_replicas,
@@ -132,6 +133,9 @@ class _OrgApp:
 
     def resolve_cell_runtime(self) -> Any:
         return cell_runtime(self)
+
+    def current_cell_runtime(self) -> Any:
+        return getattr(self, "_cell_runtime", None)
 
     def _start_forwarding_supervisor(self) -> None:
         pass
@@ -559,7 +563,7 @@ def test_roster_reads_bound_space_when_another_space_has_the_same_name() -> None
     bound = fs.create_space(org, space_id=org.removeprefix("group-"))
     carol_ref = f"u.{uid_for('user:carol@example.com')}"
     fs.invite(bound.space_id, f"user:{carol_ref}")
-    app = SimpleNamespace(_require_orgfs_runtime=lambda: SimpleNamespace(facade=fs))
+    app = CellRuntimeApp(_require_orgfs_runtime=lambda: SimpleNamespace(facade=fs))
 
     roster = read_org_roster(
         app, org=org, space_id=bound.space_id, role=None, writable=False, store=None,

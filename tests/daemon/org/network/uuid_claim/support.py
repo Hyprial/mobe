@@ -88,6 +88,9 @@ class IsolatedOrgApp:
 
         return cell_runtime(self)
 
+    def current_cell_runtime(self) -> Any:
+        return getattr(self, "_cell_runtime", None)
+
     def _start_forwarding_supervisor(self) -> None:
         return None
 

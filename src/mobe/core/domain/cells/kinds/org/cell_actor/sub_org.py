@@ -592,7 +592,7 @@ def snapshot_sub_org_status(
         _local_legacy_binding,
     )
 
-    runtime: CellRuntimePort | None = getattr(app, "_cell_runtime", None)
+    runtime: CellRuntimePort | None = app.current_cell_runtime()
     if runtime is None and writable:
         runtime = app.resolve_cell_runtime()
     parent_org, tailnet_id = read_sub_org_cell_binding(

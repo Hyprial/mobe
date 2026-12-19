@@ -536,7 +536,7 @@ class OrgCellActor:
         digests = set(receipt["targetIdentityDigests"].values()) - {None}
         if not digests:
             return
-        runtime = getattr(self._app, "_cell_runtime", None)
+        runtime = self._app.current_cell_runtime()
         cell = lookup_owner_org_cell(self._app, org=self._org, space_id=space_id)
         if runtime is None or cell is None:
             raise OrgNetworkError("ORG_NETWORK_ERROR", f"owner Cell unavailable for {self._org}")
