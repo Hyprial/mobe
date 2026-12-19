@@ -74,7 +74,7 @@ def test_inbox_and_contract_ports_import_in_a_fresh_process() -> None:
             "-c",
             (
                 'from mobe.core.domain.messaging.inbox import DeliveryCustody, InboxService; '
-                'from mobe.core.edge.api.ipc.wire import evaluate_case; '
+                'from mobe.core.app.golden.wire import evaluate_case; '
                 "from mobe.core.edge.adapters.platform.lark.state.store import LarkStateStore"
             ),
         ],

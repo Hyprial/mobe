@@ -249,6 +249,7 @@ _FILE_OVERRIDES = {
     "daemon/impl/cells/runtime/cache.py": "core/domain/cells/persistence/cache.py",
     "daemon/impl/cells/runtime/cache_identity.py": "core/domain/cells/persistence/cache_identity.py",
     "daemon/impl/correlation/alarm.py": "core/domain/messaging/alarm.py",
+    "daemon/impl/ipc/wire.py": "core/app/golden/wire.py",
 }
 _LEGACY_OVERRIDES = {new: old for old, new in _FILE_OVERRIDES.items()}
 

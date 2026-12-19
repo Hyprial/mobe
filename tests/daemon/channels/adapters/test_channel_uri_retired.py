@@ -19,7 +19,7 @@ from mobe.core.domain.messaging.conversations.ids import endpoint_key
 from mobe.core.domain.messaging.conversations.keys import direct_endpoint
 from mobe.core.domain.messaging.conversations.record.contracts import pair_endpoint
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle
-from mobe.core.edge.api.ipc.wire import _lifecycle
+from mobe.core.app.golden.wire import _lifecycle
 import mobe.kernel as kernel
 from mobe.kernel import (
     ADAPTER_URI_PREFIX,

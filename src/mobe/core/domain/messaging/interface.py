@@ -52,8 +52,10 @@ from .conversations.groups.log import FeedReplyUnavailable
 from .conversations.read import row_conversation
 from .feed import PersonalState, ViewerState
 from .inbox import (
-    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, decode_delivery_frame, encode_delivery_frame,
+    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, InboxService, MemoryDeliveryTransport,
+    decode_delivery_frame, encode_delivery_frame,
 )
+from .inbox.contracts.settlement import settle_hint_for
 from .inbox.contracts.summary import check_summary, summary_from_text
 from .inbox.authority.turns import TurnRoute, TurnRouteReader
 from .user_delivery.actor import UserDeliveryActor
@@ -85,6 +87,8 @@ __all__ = [
     "DeliveryLifecycle",
     "InboxAuthorityUnavailable",
     "InboxMessage",
+    "InboxService",
+    "MemoryDeliveryTransport",
     "decode_delivery_frame",
     "encode_delivery_frame",
     "BlockCoverage",
@@ -101,6 +105,7 @@ __all__ = [
     "ViewerState",
     "conversation_cell_id",
     "check_summary",
+    "settle_hint_for",
     "summary_from_text",
     "EMPTY_OVERLAYS",
     "ENTRY_MAX_BYTES",
