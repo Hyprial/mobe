@@ -17,7 +17,7 @@ def warn_if_unrecorded_codex_version(
     initialize: object,
     logger: Logger | None,
     *,
-    recorded_versions: Collection[str] = (),
+    recorded_versions: Collection[str],
 ) -> str | None:
     """Warn once for this initialize receipt when its Codex version is new."""
 

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
@@ -83,7 +84,7 @@ def test_codex_deepseek_uses_responses_env_key_without_secret_in_argv() -> None:
         selected,
         command=("/fake/codex",),
         env={"DEEPSEEK_API_KEY": KEY},
-    )
+    recorded_codex_versions=recorded_codex_versions)
     assert client.command[-2:] == ("app-server", "--stdio")
     assert KEY not in client.command
 
@@ -425,7 +426,7 @@ def test_make_agy_process_enforces_canonical_provider_and_effort_authority(
     from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    launcher = HarnessLauncher(env={}, actor_host_fallback=standalone_actor_host_registry)
+    launcher = HarnessLauncher(env={}, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
 
     invalid_effort_spec = HarnessLaunchSpec(
         "agy",

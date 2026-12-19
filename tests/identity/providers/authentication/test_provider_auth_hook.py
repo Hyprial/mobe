@@ -14,6 +14,7 @@ The mutation that moves the hook back to the exception-only branch makes
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import sys
@@ -216,7 +217,7 @@ def test_managed_codex_failed_result_preserves_spec_and_runtime_context(
         ),
         on_turn_failure_for_spec=observer,
         reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
     try:
         assert process.enqueue(delivery("codex-auth", "synthetic"))
         assert _drain_until(process)

@@ -161,8 +161,8 @@ class HarnessLauncher:
         actor_host: ActorHost | None = None,
         actor_host_fallback: Callable[[], object] | None = None,
         interactive_connectors: Mapping[str, InteractiveConnector] | None = None,
-        python_delivery_gate: DeliveryEnqueueGate | None = None,
-        recorded_codex_versions: Collection[str] | Callable[[], Collection[str]] | None = None,
+        python_delivery_gate: DeliveryEnqueueGate,
+        recorded_codex_versions: Collection[str] | Callable[[], Collection[str]],
     ) -> None:
         del state_dir
         self._last_session_id_reader = last_session_id_reader

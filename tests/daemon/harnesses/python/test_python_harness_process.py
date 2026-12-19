@@ -499,7 +499,7 @@ def _fake_jev_ready_error(tmp_path: Path, body: str):
             spec,
             env=environment,
             startup_timeout_seconds=5,
-        )
+        delivery_gate=python_worker_delivery_gate)
     return exc_info.value
 
 
@@ -545,3 +545,9 @@ def test_the_stderr_tail_redacts_credential_shaped_text(tmp_path: Path) -> None:
     )
     assert "BOOM-SECRET-SENTINEL" not in str(error)
     assert "[REDACTED]" in error.stderr_tail
+
+
+def test_python_harness_process_requires_delivery_gate() -> None:
+    spec = HarnessLaunchSpec("jev", "route-chooser", True, cwd=str(Path.cwd()))
+    with pytest.raises(TypeError, match="delivery_gate"):
+        PythonHarnessProcess(spec)  # type: ignore[call-arg]

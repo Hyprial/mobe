@@ -6,6 +6,7 @@
 # keep their behaviour unchanged; whether they are skipped on Windows is not
 # decided here.
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
@@ -54,7 +55,7 @@ def test_windows_codex_clients_select_the_job_owned_process_group(
     _fake_windows_process_group(monkeypatch)
 
     group = _managed_process_group()
-    client = CodexAppServerClient(launch)
+    client = CodexAppServerClient(launch, recorded_codex_versions=recorded_codex_versions)
 
     assert isinstance(group, _FakeWindowsProcessGroup)
     assert isinstance(client._process_group, _FakeWindowsProcessGroup)

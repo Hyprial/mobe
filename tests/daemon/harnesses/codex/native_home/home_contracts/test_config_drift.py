@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import shutil
 from pathlib import Path
@@ -100,7 +101,7 @@ def test_codex_tui_state_and_subtables_do_not_drift_headless_projection(
             actor=context.actor,
             runtime_context=context,
         ),
-    )
+    recorded_codex_versions=recorded_codex_versions)
 
 
 @pytest.mark.parametrize("table", ("tuix", "tui_extra"))

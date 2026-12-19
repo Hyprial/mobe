@@ -23,6 +23,7 @@ present. Exact MCP child-environment contracts remain deliberately unchanged.
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
@@ -268,7 +269,7 @@ def test_no_worker_channel_leaves_options_untouched() -> None:
 def test_launcher_only_mints_a_channel_when_a_factory_is_wired() -> None:
     spec = HarnessLaunchSpec(harness="claude", name="kanban-watcher", headless=True)
 
-    assert HarnessLauncher(actor_host_fallback=standalone_actor_host_registry)._worker_channel_for(spec) is None
+    assert HarnessLauncher(actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)._worker_channel_for(spec) is None
 
     minted: list[str] = []
 
@@ -276,7 +277,7 @@ def test_launcher_only_mints_a_channel_when_a_factory_is_wired() -> None:
         minted.append(spec.name)
         return _worker_channel()
 
-    channel = HarnessLauncher(worker_channel_factory=factory, actor_host_fallback=standalone_actor_host_registry)._worker_channel_for(spec)
+    channel = HarnessLauncher(worker_channel_factory=factory, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)._worker_channel_for(spec)
     assert channel is not None and channel.actor == CANONICAL
     assert minted == ["kanban-watcher"]
 

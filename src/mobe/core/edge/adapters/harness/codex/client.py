@@ -131,8 +131,8 @@ class CodexAppServerClient(
                 Callable[[AgentRuntimeContext], AbstractContextManager[None]] | None
             ) = None,
             recorded_codex_versions: (
-                Collection[str] | Callable[[], Collection[str]] | None
-            ) = None,
+                Collection[str] | Callable[[], Collection[str]]
+            ),
         ) -> None:
             self.spec = spec
             self._complete_launch = complete_launch
@@ -387,7 +387,7 @@ class CodexAppServerClient(
                 recorded_versions = (
                     self._recorded_codex_versions()
                     if callable(self._recorded_codex_versions)
-                    else (self._recorded_codex_versions or ())
+                    else self._recorded_codex_versions
                 )
                 warn_if_unrecorded_codex_version(
                     initialize,
@@ -833,8 +833,8 @@ class CodexAppServerProcess(StreamingTurnProcess):
         actor_host: ActorHost | None = None,
         actor_host_fallback: Callable[[], object] | None = None,
         recorded_codex_versions: (
-            Collection[str] | Callable[[], Collection[str]] | None
-        ) = None,
+            Collection[str] | Callable[[], Collection[str]]
+        ),
     ) -> None:
         if spec.harness != "codex" or not spec.headless:
             raise ValueError("Codex app-server requires a managed headless spec")

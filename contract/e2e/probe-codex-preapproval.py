@@ -98,6 +98,7 @@ from _deepseek import (
 sys.path.insert(0, str(ROOT / "src"))
 from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.edge.adapters.harness import codex as codex_module
 from mobe.core.edge.adapters.harness.codex.client import CodexAppServerProcess
@@ -182,6 +183,7 @@ def run_arm(
             command=(str(CODEX.resolve()),),
             env=environment,
             actor_host_fallback=standalone_actor_host_registry,
+            recorded_codex_versions=recorded_codex_versions,
             worker_channel=channel,
         )
         try:

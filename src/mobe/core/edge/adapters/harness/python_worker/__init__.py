@@ -123,7 +123,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         stop_timeout_seconds: float = 5.0,
         logger: Logger | None = None,
         on_turn_completed: TurnCompletedObserver | None = None,
-        delivery_gate: DeliveryEnqueueGate | None = None,
+        delivery_gate: DeliveryEnqueueGate,
     ) -> None:
         if spec.harness not in PYTHON_WORKER_KINDS or not spec.headless:
             raise ValueError("python worker requires a managed headless jev spec")
@@ -257,7 +257,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
                 return False
             if self.in_flight >= self.max_in_flight:
                 return False
-            if self.worker_channel is not None and self._delivery_gate is not None:
+            if self.worker_channel is not None:
                 verdict, reason = self._delivery_gate(
                     self.worker_channel.state_dir,
                     delivery,
