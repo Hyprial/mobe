@@ -120,6 +120,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-core-boundary-order"></a>core 边界账本按 Rust 迁移路径清偿：先 M7 收回组合根，再消息与目录路径、adapters、cells、runtime，最后公共面绕行与遗留转发器 | 2026-12-19 | #1324、[清偿设计](../design/core-boundary-burndown-2026-12-19.md)（负责人同意开工） | 方向已定，随实现推进 | `scripts/ci/module-boundary-baseline.json`、`src/mobe/core/`、四个遗留 `interface.py` | 账本只删不增；不放宽 A1–A8 与目标布局 |
 | <a id="d-tsnet"></a>独立 tsnet 边车及 E2E-022 | UNKNOWN | [变更记录 L894](../../CHANGELOG.md#L894) | 已退役 | 打包和组网 | 改用随 wheel 分发的 Tailcat |
 | <a id="d-orgfs-history"></a>OrgFS 历史列表、按历史版本读与查状态 | 2026-11-25 | [变更记录 L173](../../CHANGELOG.md#L173) | 已退役 | orgfs.history、read_at、stat_at | 当前视图正常读取 |
 | <a id="d-orgfs-purge"></a>历史内容全网清除和封禁 | 2026-11-25 | [变更记录 L171](../../CHANGELOG.md#L171) | 已退役 | OrgFS 删除语义 | 保留当前状态删除 |
