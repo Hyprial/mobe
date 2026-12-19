@@ -51,11 +51,19 @@ def _invalid_device(runtime: OrgFsRuntime) -> None:
             updated_at="2026-10-20T00:00:00+00:00",
         ),
     )
-    runtime.facade.write_text(
+    _write_plain_document(
+        runtime,
         space.space_id,
         "directory/devices/owner@example/broken.json",
         "not json",
     )
+
+
+def _write_plain_document(
+    runtime: OrgFsRuntime, space_id: str, path: str, content: str
+) -> None:
+    runtime.facade.remove(space_id, path, permanent=True)
+    runtime.facade.write_text(space_id, path, content)
 
 
 def test_network_service_default_store_reuses_injected_quarantine(
@@ -114,7 +122,7 @@ def test_versionless_invalid_row_is_quarantined_before_second_parse(
             "updatedAt": "not-an-iso8601-time",
         }
     )
-    runtime.facade.write_text(space.space_id, path, payload)
+    _write_plain_document(runtime, space.space_id, path, payload)
     original_listdir = runtime.facade.listdir
     original_read = runtime.facade.read_text
 
@@ -239,7 +247,7 @@ def test_real_composition_quarantines_three_versionless_production_shapes(
             "updatedAt": "2026-10-197T005:52:31.7934582.438541+00:00",
         }
     )
-    runtime.facade.write_text(space.space_id, invalid_time_path, invalid_time)
+    _write_plain_document(runtime, space.space_id, invalid_time_path, invalid_time)
     bad_nodes = {
         runtime.facade.stat(
             space.space_id,
