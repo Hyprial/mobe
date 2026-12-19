@@ -211,7 +211,7 @@ class _DesiredBehavior:
         command: object,
         completion: DesiredStateIoCompleted,
     ) -> None:
-        from mobe.core.app.lifecycle.lifecycle_receipts  import (
+        from mobe.core.runtime.ports import (
             LifecycleReceiptCompleted,
         )
 
@@ -306,7 +306,7 @@ class _DesiredBehavior:
         self._publish_event(failure)
         control_correlation = context[5]
         if isinstance(control_correlation, str):
-            from mobe.core.app.lifecycle.lifecycle_receipts  import HarnessLifecycleFailureSettled
+            from mobe.core.runtime.ports import HarnessLifecycleFailureSettled
 
             self._publish_event(
                 HarnessLifecycleFailureSettled(control_correlation, failure)
@@ -334,7 +334,7 @@ class _DesiredBehavior:
             bool(completion.result),
         )
         self._publish_event(failure)
-        from mobe.core.app.lifecycle.lifecycle_receipts  import HarnessLifecycleFailureSettled
+        from mobe.core.runtime.ports import HarnessLifecycleFailureSettled
         for correlation in fence.control_correlations:
             self._publish_event(
                 HarnessLifecycleFailureSettled(correlation, failure)
@@ -347,7 +347,7 @@ class _DesiredBehavior:
         completion: DesiredStateIoCompleted,
     ) -> None:
 
-        from mobe.core.app.lifecycle.lifecycle_receipts  import (
+        from mobe.core.runtime.ports import (
             LifecycleMutationFailed,
             TerminalizeHarnessLifecycleCommand,
         )
@@ -444,7 +444,7 @@ class _DesiredBehavior:
             MutationProvenance,
         )
 
-        from mobe.core.app.lifecycle.lifecycle_receipts  import FailHarnessLifecycleCommand
+        from mobe.core.runtime.ports import FailHarnessLifecycleCommand
         assert isinstance(command, FailHarnessLifecycleCommand)
         if (
             not isinstance(completion.result, tuple)

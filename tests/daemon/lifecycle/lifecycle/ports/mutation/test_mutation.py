@@ -11,7 +11,7 @@ from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 import mobe.core.runtime.harness.actor as harness_actor_module
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection, HarnessTimerCompleted, HarnessTimerElapsedCommand, RemoveHarnessCommand
-from mobe.core.app.lifecycle.lifecycle_receipts import LifecycleMutationFailed
+from mobe.core.runtime.ports import LifecycleMutationFailed
 from mobe.kernel import LifecycleMutationCompleted, LifecycleMutationRequest
 
 from ..support import (

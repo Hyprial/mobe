@@ -41,7 +41,7 @@ def test_manager_journal_uses_shared_state_persistence_authority(
     tmp_path: Path, actor_host
 ) -> None:
     from mobe.core.runtime.agent.desired_state import DesiredStateStore
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
     from mobe.core.app.state_persistence import StatePersistenceAuthority
 
     state_db = StateDatabase(tmp_path / "saga.sqlite3")
@@ -214,7 +214,7 @@ def test_business_core_has_no_pykka_or_daemon_application_dependency() -> None:
     manager_source = "\n".join(path.read_text() for path in manager_files)
     assert "would_change" not in manager_source
     assert "created_by_operation = 1" in manager_source
-    receipt_source = (root / "src/mobe/core/app/lifecycle/lifecycle_receipts.py").read_text()
+    receipt_source = (root / "src/mobe/core/runtime/ports/lifecycle/receipts.py").read_text()
     for domain in ("Agent", "Harness", "Route"):
         assert f"class {domain}LifecycleMutationPort" in receipt_source
     assert "expected_resource_token" in receipt_source

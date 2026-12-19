@@ -9,7 +9,7 @@ import pytest
 from mobe.core.app.operations.adapter_removal.journal import (
     AdapterRemovalJournal, RemovalPhase,
 )
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 from tests.daemon.management.removal.test_journal import intent
 
 

@@ -37,7 +37,7 @@ from mobe.core.app.lifecycle_manager  import (
     _LifecycleReservation, _LifecycleStore, _Step, _operation_json, _plan, _reservation_digest,
 )
 from mobe.core.app.lifecycle_manager.steps import _command
-from mobe.core.app.state_db  import StateDatabase
+from mobe.kernel import StateDatabase
 from mobe.kernel import ipc_errors
 
 #: A compensation step still unsettled at the operation deadline; the

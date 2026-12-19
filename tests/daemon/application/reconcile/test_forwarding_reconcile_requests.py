@@ -24,7 +24,7 @@ from mobe.core.app.application.netendpoints.reconcile_requests import (
     ReconcileWaiter,
 )
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
-from mobe.core.app.correlation.bounded_cadence import CadenceCompleted
+from mobe.core.engine import CadenceCompleted
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
 )

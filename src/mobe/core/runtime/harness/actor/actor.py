@@ -74,7 +74,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
     WaitHarnessReadyCommand,
     ConfirmHarnessMemberObservationCommand,
 )
-from mobe.core.app.correlation.readiness_budget  import (
+from mobe.kernel import (
     START_ADMISSION_WIDTH_DEFAULT,
     START_TIMEOUT_SECONDS_DEFAULT,
     restore_rounds,
@@ -541,7 +541,7 @@ class HarnessRuntimeActor(
             )
             receipt.mark_processed()
     def _receive_lifecycle_command(self, command: object) -> bool:
-        from mobe.core.app.lifecycle.lifecycle_receipts  import (
+        from mobe.core.runtime.ports import (
             FailHarnessLifecycleCommand,
             TerminalizeHarnessLifecycleCommand,
             ConfirmLifecycleReceiptCommand,
@@ -622,7 +622,7 @@ class HarnessRuntimeActor(
                     return True
                 if self._closing:
                     self._remember_settled_lifecycle(command.attempt_token)
-                    from mobe.core.app.lifecycle.lifecycle_receipts  import LifecycleMutationFailed
+                    from mobe.core.runtime.ports import LifecycleMutationFailed
 
                     self._emit_event(
                         LifecycleMutationFailed(

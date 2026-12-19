@@ -28,7 +28,7 @@ from mobe.core.runtime.ports import (
     classify_harness_failure,
     harness_failure_is_permanent,
 )
-from mobe.core.app.correlation.bounded_cadence  import CadenceCompleted
+from mobe.core.engine import CadenceCompleted
 from mobe.core.runtime.harness.runtime.ports  import ClaimedHarnessResult, HarnessResultsClaimed
 from mobe.kernel import AdmissionResult
 if TYPE_CHECKING:

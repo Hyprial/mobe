@@ -24,7 +24,7 @@ from mobe.kernel import PortAdmission, PortCommandRejected
 
 from mobe.core.app.correlation.correlation  import CompletionReceipt, CorrelationEventRouter
 from mobe.core.runtime.harness.runtime.ports  import EnsureHarnessCommand, RemoveHarnessCommand
-from mobe.core.app.lifecycle.lifecycle_receipts  import (
+from mobe.core.runtime.ports import (
     LifecycleMutationFailed,
     )
 from mobe.kernel import LifecycleMutationCompleted

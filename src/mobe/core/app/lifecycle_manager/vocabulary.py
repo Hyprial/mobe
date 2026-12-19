@@ -11,7 +11,7 @@ from mobe.kernel import HarnessLaunchSpec, PortAdmission
 from mobe.core.runtime.harness.runtime.ports  import (
     HarnessLaunchProjection,
 )
-from mobe.core.app.lifecycle.lifecycle_receipts  import (
+from mobe.core.runtime.ports import (
     AgentLifecycleMutationPort,
     AtomicLifecycleMutationPort,
     HarnessLifecycleMutationPort,

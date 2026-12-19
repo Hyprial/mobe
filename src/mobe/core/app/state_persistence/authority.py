@@ -17,7 +17,7 @@ from mobe.core.runtime.agent.desired_state  import (
 from mobe.core.app.lifecycle_manager  import (
     _LifecycleStore,
 )
-from mobe.core.app.state_db  import StateDatabase
+from mobe.kernel import StateDatabase
 
 from .commands import (
     DesiredQuery,

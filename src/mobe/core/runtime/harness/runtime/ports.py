@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 from mobe.kernel import ReadinessReport
 
 from mobe.core.runtime.ports import HarnessResult
-from mobe.core.app.lifecycle.lifecycle_receipts  import LifecycleReceiptCompleted
+from mobe.core.runtime.ports import LifecycleReceiptCompleted
 
 
 @dataclass(frozen=True, slots=True)

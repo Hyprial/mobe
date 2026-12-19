@@ -26,7 +26,7 @@ from mobe.core.runtime.harness.actor import HarnessProjection, HarnessRuntimeAct
 from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project
 from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessCallIoCompleted, HarnessesStopped, HarnessLaunchProjection
-from mobe.core.app.lifecycle.lifecycle_receipts import LifecycleMutationFailed
+from mobe.core.runtime.ports import LifecycleMutationFailed
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 
 from ..support import (
