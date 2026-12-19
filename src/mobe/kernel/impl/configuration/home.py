@@ -34,6 +34,11 @@
 #   unreadable or non-object file raises ``ValueError`` naming the path, the
 #   ``MOBE_OWNER`` override outranks the file and is refused when it has an
 #   exact identity id shape, and an owner containing ``':'`` is refused.
+# Decision record (core boundary slice 1, 2026-12-19, #1332):
+# - ``resolve_node_owner`` moved here beside ``node_owner_or_none``: it only
+#   wraps ``node_owner_or_none`` with the missing-owner guidance ValueError, so
+#   PAC and CLI callers can resolve the configured owner through ``mobe.kernel``
+#   without importing ``core/app`` or ``domain/cells``.
 """The explicit initialization boundary for the configured MOBE home."""
 
 from __future__ import annotations
@@ -253,4 +258,55 @@ def node_owner_or_none(
         owner = _settings_owner(_settings_path(env, mobe_home))
     if owner is not None and ":" in owner:
         raise ValueError(f"owner must not contain ':'; got {owner!r}")
+    return owner
+
+
+def resolve_node_owner(
+    environ: Mapping[str, str] | None = None,
+    *,
+    mobe_home: Path | None = None,
+) -> str:
+    """The **user identity** this daemon mints into agent/adapter URIs.
+
+    Source order: ``MOBE_OWNER`` > ``settings.json`` ``owner`` > loud
+    failure.  ``settings.json`` is the one landing spot.  The manual
+    pre-login owner flags were removed with U5 (D-U2-5); the ways in are
+    exactly two: ``mobe login`` (the mobe service, login U2) and the
+    ``MOBE_OWNER`` override below.
+
+    ⭐ D7, pinned by U5: ``MOBE_OWNER`` is an **override for tests and
+    managed deployments only**.  It outranks settings for the daemon, so a
+    ``mobe login`` whose identity differs from a non-empty override errors
+    **before writing anything** — writing settings would not change the
+    daemon's real identity.
+
+    ⚠️ Both surfaces below must keep naming **real** commands.
+    ``test_identity_guidance.py`` asserts every command named **in this
+    docstring and in the failure message below** exists -- it reads both
+    surfaces, so adding a command here puts it under the check too.  See
+    that test before rewording.
+
+    ⛔ There is deliberately **no local-login fallback**.  This function used
+    to end in ``getpass.getuser()``, which returns the *host* login and so
+    made the owner segment a property of the machine rather than of the
+    person — the exact defect this signature exists to remove.  The owner
+    segment is a user identity: **one value across all of a user's machines**,
+    with ``<machine>`` doing the per-node work.
+
+    ⚠️ Consequence, and it is load-bearing: because owner is now identical
+    across a user's machines, ``<owner>`` alone no longer distinguishes
+    nodes.  Anything asking "is this actor mine?" must compare ``<machine>``
+    as well — see ``_resolve_agent_alias``, which this change would otherwise
+    have made ambiguous for every actor name the peer also uses.
+    """
+
+    env = os.environ if environ is None else environ
+    owner = node_owner_or_none(env, mobe_home=mobe_home)
+    if owner is None:
+        path = _settings_path(env, mobe_home)
+        raise ValueError(
+            "user identity is not set: MOBE_OWNER is unset or empty, and "
+            f"{path} has no 'owner'. Run: mobe login "
+            "(or set MOBE_OWNER)"
+        )
     return owner

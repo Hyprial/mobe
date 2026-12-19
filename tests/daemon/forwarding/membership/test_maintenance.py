@@ -7,6 +7,7 @@ import pytest
 from mobe.daemon import DaemonStateOwnershipFence
 from mobe.core.edge.services.forwarding.membership.maintenance import TailnetMaintenance
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+from mobe.core.edge.adapters.transport.network.interface import TailcatSidecarError, locate_tailcat_sidecar
 from tests.support.tailnet_membership import FakeMembershipSidecar, member
 
 
@@ -134,7 +135,9 @@ def test_maintenance_launch_has_no_backend_slots_or_public_inbound(tmp_path, mon
     from mobe.kernel import FORWARDING_UP_ENV
     observed = {}
     monkeypatch.setattr(module, 'read_device_record', lambda _home: SimpleNamespace(device_id='local'))
-    def environment(_home, env, *, node_id):
+    def environment(_home, env, *, node_id, locate_sidecar, sidecar_error):
+        assert locate_sidecar is locate_tailcat_sidecar
+        assert sidecar_error is TailcatSidecarError
         observed.update(env)
         return {FORWARDING_UP_ENV: json.dumps({'slots': ['must-not-open'], 'addressFile': 'must-not-write'})}
     monkeypatch.setattr(module, 'daemon_forwarding_environment', environment)
@@ -164,7 +167,9 @@ def test_windows_maintenance_launch_reserves_nonzero_loopback_port(tmp_path, mon
     monkeypatch.setattr(module, 'loopback_inbound_supported', lambda: True)
     monkeypatch.setattr(module, 'read_device_record', lambda _home: SimpleNamespace(device_id='local'))
 
-    def environment(_home, env, *, node_id):
+    def environment(_home, env, *, node_id, locate_sidecar, sidecar_error):
+        assert locate_sidecar is locate_tailcat_sidecar
+        assert sidecar_error is TailcatSidecarError
         observed.update(env)
         return {FORWARDING_UP_ENV: json.dumps({'slots': ['must-not-open'], 'addressFile': 'must-not-write'})}
 

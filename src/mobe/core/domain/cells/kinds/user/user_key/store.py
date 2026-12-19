@@ -23,7 +23,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobe.core.runtime.agent.home.provisioner import AgentHomeProvisioner
-from mobe.core.app.identity.impl.identity_slug import identity_slug
+from mobe.kernel import identity_slug
 from mobe.kernel import (
     ProcessFileLock,
     inspect_private_file,

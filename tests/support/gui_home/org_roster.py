@@ -9,7 +9,7 @@ This fixture neither issues an invitation nor runs a replacement request path.
 from argparse import ArgumentParser
 from pathlib import Path
 
-from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime import (
     OrgFsRuntime,
 )

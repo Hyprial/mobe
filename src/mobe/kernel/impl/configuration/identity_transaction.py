@@ -24,7 +24,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol
 
-from mobe.kernel import FileLockBusy, ProcessFileLock, harden_private_path
+from mobe.kernel.impl.manysys.interface import (
+    FileLockBusy,
+    ProcessFileLock,
+    harden_private_path,
+)
 
 IDENTITY_TRANSACTION_LOCK = ".identity-transaction.lock"
 EXPECTED_IDENTITY_GENERATION_ENV = "MOBE_EXPECTED_IDENTITY_GENERATION"

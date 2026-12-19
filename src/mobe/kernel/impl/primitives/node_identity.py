@@ -10,6 +10,12 @@ Decision (service device-id rule, 2026-12-11): the device-id character pattern
 beside ``mint_node_id`` and are exported through ``mobe.kernel`` so the request
 catalog, service-connect, forwarding wire codecs, and desired-state cache all
 enforce one definition that accepts minted ``d.<32 hex>`` ids.
+
+Decision (core boundary slice 1, 2026-12-19, #1332): ``identity_slug`` moved
+here from ``core/app/identity/impl/identity_slug.py`` and is exported through
+``mobe.kernel``.  It is pure string normalization shared across cells,
+user-key stores, and the legacy identity facade without pulling in any
+``core/domain/cells`` package initialization on network or messaging paths.
 """
 
 from __future__ import annotations
@@ -43,6 +49,21 @@ def is_valid_device_id(value: object) -> bool:
         and 1 <= len(value) <= DEVICE_ID_MAX_LENGTH
         and _DEVICE_ID_RE.fullmatch(value) is not None
     )
+
+
+def identity_slug(value: str) -> str:
+    """A host-side lookup-key slug for an identity segment (owner/machine).
+
+    ``owner_key``/``machine_key`` are not credentials: they are dict keys for
+    the binding store and components of the squire session reference
+    (``squire:<owner_key>:<machine_key>``), so a deterministic normalization
+    of the identity they label is a sound default for them.
+    """
+
+    slug = re.sub(r"[^a-z0-9._-]+", "-", value.strip().lower()).strip("-")
+    if not slug:
+        raise ValueError(f"cannot derive a lookup key from {value!r}")
+    return slug
 
 
 class NodeIdNotConfigured(ValueError):

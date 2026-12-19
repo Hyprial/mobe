@@ -71,6 +71,7 @@ from .receipts import (
 )
 from .sidecar import (
     DeviceKeyReader,
+    daemon_forwarding_environment,
 )
 
 __all__ = [
@@ -94,6 +95,7 @@ __all__ = [
     "bind",
     "candidates",
     "clear_degraded_redemption",
+    "daemon_forwarding_environment",
     "dedupe_rows",
     "degraded_redemption_path",
     "durable_json_write",

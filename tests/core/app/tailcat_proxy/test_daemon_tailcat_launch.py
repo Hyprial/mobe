@@ -597,7 +597,7 @@ def test_offline_maintenance_retains_its_own_environment(
     monkeypatch.setattr(
         maintenance_mod,
         "daemon_forwarding_environment",
-        lambda _home, _env, *, node_id: {
+        lambda _home, _env, *, node_id, locate_sidecar, sidecar_error: {
             FORWARDING_COMMAND_ENV: json.dumps(["/synthetic/tailcat", "forward"]),
             FORWARDING_UP_ENV: json.dumps({"v": 8, "op": "up", "slots": []}),
         },

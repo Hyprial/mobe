@@ -96,7 +96,7 @@ if TYPE_CHECKING:
     from mobe.core.edge.services.tailnet import OfflineMembership as OfflineMembership
     from mobe.core.app.application.start_backoff import read_start_failures as read_start_failures
     from mobe.core.edge.services.tailnet import read_degraded_redemption as read_degraded_redemption
-    from mobe.core.app.configuration.ownership import (
+    from mobe.kernel import (
         DaemonStateOwnershipFence as DaemonStateOwnershipFence, wait_for_state_ownership as wait_for_state_ownership,
     )
     from mobe.core.runtime.agent.desired_state.store import DesiredStateStore as DesiredStateStore
@@ -263,7 +263,7 @@ if TYPE_CHECKING:
     )
     from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project as resolve_approved_pi_project
     from mobe.core.edge.adapters.platform.lark.credentials.onboarding import resolve_lark_app_credential as resolve_lark_app_credential
-    from mobe.core.app.configuration.identity import resolve_node_owner as resolve_node_owner
+    from mobe.kernel import resolve_node_owner as resolve_node_owner
     from mobe.core.app.configuration.network_profile import resolve_profile as resolve_profile
     from mobe.core.app.autoupdate.alert import restart_failure_detail as restart_failure_detail
     from mobe.core.app.correlation.readiness_budget import restore_followup_budget_seconds as restore_followup_budget_seconds

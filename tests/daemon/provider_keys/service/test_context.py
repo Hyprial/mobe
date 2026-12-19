@@ -75,6 +75,14 @@ def test_missing_owner_identity_is_unavailable(world):
     assert _code(lambda: context.service_for(world.app)) == ipc_errors.PROVIDER_STORE_UNAVAILABLE
 
 
+def test_signer_resolver_callback_and_missing_signer_seam(world):
+    signer = world.app._user_key_signer
+    world.app._user_key_signer = None
+    assert _code(lambda: context.owner_context(world.app)) == ipc_errors.PROVIDER_STORE_UNAVAILABLE
+    world.app._user_key_signer_for = lambda: signer
+    assert context.owner_context(world.app).owner == SUB
+
+
 def _anchor(world, port):
     return context.OwnerAnchor(port, OWNER)
 

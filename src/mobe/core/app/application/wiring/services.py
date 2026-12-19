@@ -151,6 +151,11 @@ class _WiringServicesMixin:
 
         return handle(method, self, params, trusted_message_origin=trusted_message_origin)
 
+    def _user_key_signer_for(self) -> Any:
+        from mobe.core.app.user_key.ipc import signer_for
+
+        return signer_for(self)
+
     def _ipc_user_profile(self, params, origin):
         from mobe.core.app.composition.cell_delivery.profile import owner_profile
         from mobe.kernel import DaemonRequestError, ipc_errors

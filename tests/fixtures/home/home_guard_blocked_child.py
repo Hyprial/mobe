@@ -71,7 +71,7 @@ def main() -> None:
     from mobe.cli.runtime import entry as cli
     from mobe.core.app.application import DaemonApplication  # noqa: F401
     from mobe.core.app.application import _lock_wait_timeout  # noqa: F401
-    from mobe.core.app.configuration.ownership import (  # noqa: F401
+    from mobe.kernel import (  # noqa: F401
         DaemonStateOwnershipFence,
     )
 

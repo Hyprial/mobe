@@ -156,7 +156,7 @@ class IdentityCredentialService(IdentityCredentialPort):
                 raise IdentityWorkerError(
                     "PERMIT_INVALID", "permit bootstrap must be boolean"
                 )
-            from mobe.core.app.identity.impl.identity_transaction import IdentityTransactionLock
+            from mobe.kernel import IdentityTransactionLock
 
             if not IdentityTransactionLock.is_held_in_process(target_home):
                 raise IdentityWorkerError(
@@ -219,7 +219,7 @@ class IdentityCredentialService(IdentityCredentialPort):
             if operation.state != "pending":
                 return self._public_state(operation)
             epoch = self._cancellation_epoch
-        from mobe.core.app.identity.impl.identity_transaction import IdentityTransactionLock
+        from mobe.kernel import IdentityTransactionLock
 
         if not IdentityTransactionLock.is_held_in_process(operation.home):
             raise IdentityWorkerError(
@@ -315,7 +315,7 @@ class IdentityCredentialService(IdentityCredentialPort):
     ) -> Any:
         """Mint a single-use org-join proof for ``uid`` from this home's login."""
 
-        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+        from mobe.kernel import IdentityTransactionBusy, IdentityTransactionLock
 
         from .credentials.mint import mint_org_join_proof
 
@@ -343,7 +343,7 @@ class IdentityCredentialService(IdentityCredentialPort):
     ) -> Any:
         """Build a credential-owned ``OrgRequestMailboxPort`` bound to ``home`` and ``transport``."""
 
-        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+        from mobe.kernel import IdentityTransactionBusy, IdentityTransactionLock
 
         from .credentials.mailbox import OrgRequestMailboxService
 
@@ -370,7 +370,7 @@ class IdentityCredentialService(IdentityCredentialPort):
     ) -> Any:
         """Build a credential-owned ``OrgRegistryClaimPort`` bound to ``home`` and ``transport``."""
 
-        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+        from mobe.kernel import IdentityTransactionBusy, IdentityTransactionLock
 
         from .credentials.org_registry import OrgRegistryClaimService
 
@@ -405,7 +405,7 @@ class IdentityCredentialService(IdentityCredentialPort):
 
         from datetime import UTC
 
-        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+        from mobe.kernel import IdentityTransactionBusy, IdentityTransactionLock
 
         from .credentials.credential_store import write_login_credential
         from .credentials.oidc import OidcClient
@@ -499,7 +499,7 @@ class IdentityCredentialService(IdentityCredentialPort):
     ) -> str:
         """Revoke this home's refresh token at the issuer once; return the outcome word."""
 
-        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+        from mobe.kernel import IdentityTransactionBusy, IdentityTransactionLock
 
         target = Path(home)
         deadline = time.monotonic() + timeout
@@ -578,7 +578,7 @@ class IdentityCredentialService(IdentityCredentialPort):
             if not self._can_progress(operation, epoch):
                 operation.clear_secrets()
                 return self._public_state(operation)
-            from mobe.core.app.identity.impl.identity_transaction import IdentityTransactionLock
+            from mobe.kernel import IdentityTransactionLock
 
             if not IdentityTransactionLock.is_held_in_process(operation.home):
                 operation.clear_secrets()

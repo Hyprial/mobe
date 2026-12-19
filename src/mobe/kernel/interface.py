@@ -17,6 +17,10 @@
 # - JSON Schema validator (2026-12-11): lazily re-exports SchemaValidator from
 #   contracts/json_schema.py so every layer shares ECMA-262 ``$`` end-anchor
 #   semantics without adding to the eager post-install import surface.
+# - Core boundary slice 1 (#1332, 2026-12-19): re-exports ``resolve_node_owner``,
+#   forwarding configuration env keys/error, and lazily re-exports
+#   ``IdentityTransactionLock``/``DaemonStateOwnershipFence`` families via
+#   ``_ENGINE_AND_HOOK_EXPORTS`` without expanding the eager import surface.
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
@@ -35,6 +39,7 @@ from mobe.kernel.impl.configuration.home import (
     initialize_mobe_home,
     node_owner_or_none,
     require_initialized_mobe_home,
+    resolve_node_owner,
 )
 from mobe.kernel.impl.configuration.persistent_config import (
     atomic_json_write,
@@ -56,13 +61,17 @@ from mobe.kernel.impl.contracts.channels.forwarding import (
     DEFAULT_PEER_PORT,
     EXPOSURE_KINDS,
     FORWARDING_COMMAND_ENV,
+    FORWARDING_SETTINGS_KEY,
+    FORWARDING_TARGET_ENV,
     FORWARDING_UP_ENV,
+    ForwardingConfigurationError,
     MEMBERSHIP_BUDGETS,
     MEMBERSHIP_REPLY_MARGIN_SECONDS,
     MODEL_GATEWAY_KIND,
     SERVICE_CONTROL_TIMEOUT_SECONDS,
     SERVICE_RECONCILE_INTERVAL_SECONDS,
     SERVICE_REGISTRY_READ_TIMEOUT_SECONDS,
+    TAILCAT_DERP_ENV,
     UNREVOKED_CODES,
 )
 from mobe.kernel.impl.contracts.channels.teleport_budget import (
@@ -349,6 +358,7 @@ from mobe.kernel.impl.primitives.managed_harness import (
 from mobe.kernel.impl.primitives.node_identity import (
     DEVICE_ID_MAX_LENGTH,
     DEVICE_ID_PATTERN,
+    identity_slug,
     is_valid_device_id,
     resolve_node_id,
 )
@@ -489,6 +499,7 @@ __all__ = [
     "SERVICE_MANAGED_ENV",
     "DAEMON_LAUNCH_ID_ENV",
     "DaemonOwnershipBusy",
+    "DaemonStateOwnershipFence",
     "DaemonRequestError",
     "DaemonStartupPhase",
     "daemon_request",
@@ -545,11 +556,16 @@ __all__ = [
     "DEFAULT_LANE_QUEUE",
     "EVENT_NAMES",
     "EventSink",
+    "EXPECTED_IDENTITY_GENERATION_ENV",
     "ExpectedActorError",
     "EXTERNAL_IO",
     "FORGEJO_GIT_URL",
     "FORWARDING_COMMAND_ENV",
+    "FORWARDING_SETTINGS_KEY",
+    "FORWARDING_TARGET_ENV",
     "FORWARDING_UP_ENV",
+    "ForwardingConfigurationError",
+    "TAILCAT_DERP_ENV",
     "MEMBERSHIP_BUDGETS",
     "MODEL_GATEWAY_KIND",
     "UNREVOKED_CODES",
@@ -599,6 +615,9 @@ __all__ = [
     "validate_codex_member_plugins",
     "validate_harness_launch_args",
     "IDENTITY_BINDING_JWKS_TTL_SECONDS",
+    "IDENTITY_TRANSACTION_LOCK",
+    "IdentityTransactionBusy",
+    "IdentityTransactionLock",
     "USER_KEY_REVOCATION_MAX_AGE",
     "MOBEHomeNotInitialized",
     "initialize_mobe_home",
@@ -620,6 +639,7 @@ __all__ = [
     "native_profile_environment",
     "find_npm_package_root",
     "node_owner_or_none",
+    "resolve_node_owner",
     "subject_cell_id",
     "LIFECYCLE_IPC_MARGIN_SECONDS",
     "LIFECYCLE_OPERATION_DEADLINE_SECONDS",
@@ -670,6 +690,7 @@ __all__ = [
     "is_own_user_uri",
     "DEVICE_ID_MAX_LENGTH",
     "DEVICE_ID_PATTERN",
+    "identity_slug",
     "is_valid_device_id",
     "resolve_node_id",
     "PersistentConfigError",
@@ -761,6 +782,7 @@ __all__ = [
     "validate_method_specs",
     "validate_method_example_set",
     "validate_method_example_sets",
+    "wait_for_state_ownership",
     "windows_process_identity",
     "WORKER_CHANNEL_METHODS",
     "WorkerBinding",
@@ -856,6 +878,16 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_examples as daemon_request_examples
     from mobe.kernel.impl.contracts.json_schema import SchemaValidator as SchemaValidator
     from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost as GuiRuntimeHost
+    from mobe.kernel.impl.configuration.identity_transaction import (
+        EXPECTED_IDENTITY_GENERATION_ENV as EXPECTED_IDENTITY_GENERATION_ENV,
+        IDENTITY_TRANSACTION_LOCK as IDENTITY_TRANSACTION_LOCK,
+        IdentityTransactionBusy as IdentityTransactionBusy,
+        IdentityTransactionLock as IdentityTransactionLock,
+    )
+    from mobe.kernel.impl.configuration.ownership import (
+        DaemonStateOwnershipFence as DaemonStateOwnershipFence,
+        wait_for_state_ownership as wait_for_state_ownership,
+    )
 
 _ENGINE_AND_HOOK_EXPORTS = {
     'ActorEvent': ('mobe.core.engine', 'ActorEvent'),
@@ -914,6 +946,12 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'daemon_request_examples': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_examples'),
     'SchemaValidator': ('mobe.kernel.impl.contracts.json_schema', 'SchemaValidator'),
     'GuiRuntimeHost': ('mobe.kernel.impl.ipc.gui_host', 'GuiRuntimeHost'),
+    'EXPECTED_IDENTITY_GENERATION_ENV': ('mobe.kernel.impl.configuration.identity_transaction', 'EXPECTED_IDENTITY_GENERATION_ENV'),
+    'IDENTITY_TRANSACTION_LOCK': ('mobe.kernel.impl.configuration.identity_transaction', 'IDENTITY_TRANSACTION_LOCK'),
+    'IdentityTransactionBusy': ('mobe.kernel.impl.configuration.identity_transaction', 'IdentityTransactionBusy'),
+    'IdentityTransactionLock': ('mobe.kernel.impl.configuration.identity_transaction', 'IdentityTransactionLock'),
+    'DaemonStateOwnershipFence': ('mobe.kernel.impl.configuration.ownership', 'DaemonStateOwnershipFence'),
+    'wait_for_state_ownership': ('mobe.kernel.impl.configuration.ownership', 'wait_for_state_ownership'),
 }
 
 

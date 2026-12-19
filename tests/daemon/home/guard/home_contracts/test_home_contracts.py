@@ -783,7 +783,7 @@ def test_initialize_and_home_guard_reject_linked_home_and_harden_real_home(
     if posix_metadata_enforced():
         assert real_home.stat().st_mode & 0o777 == 0o700
 
-    from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonStateOwnershipFence
 
     with pytest.raises(PrivateAccessUnsupported):
         DaemonStateOwnershipFence.acquire(linked)
@@ -798,7 +798,7 @@ def test_env_configured_home_and_state_dir_preserve_links_and_reparse_for_hard_g
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost
-    from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonStateOwnershipFence
     from mobe.kernel import (
         configured_harness_state_dir,
         configured_mobe_home,
