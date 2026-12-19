@@ -295,7 +295,7 @@ def _ios_info_plist(mode: str) -> dict[str, object]:
     values = {
         "simulator": {"SUPPORTED_PLATFORM": "iPhoneSimulator", "SDK_NAME": "iphonesimulator"},
         "device": {"SUPPORTED_PLATFORM": "iPhoneOS", "SDK_NAME": "iphoneos"},
-    }[mode] | {"MIN_IOS_VERSION": "15.0"}
+    }[mode] | {"MIN_IOS_VERSION": "15.0", "MARKETING_VERSION": "0.2.0", "BUILD_NUMBER": "1"}
     for name, value in values.items():
         body = body.replace(f"${name}", value)
     assert "$" not in body, body
