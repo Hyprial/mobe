@@ -18,9 +18,11 @@ from mobe.core.edge.api.request_catalog.teleport.spec import (
     TELEPORT_RUN,
     TELEPORT_RUN_SPEC,
 )
-from mobe.core.engine.teleport.errors import TeleportError
-from mobe.core.engine.teleport.source import TeleportRunError
-from mobe.core.engine.teleport.wiring.source import source_service
+from mobe.core.engine.interface import (
+    TeleportError,
+    TeleportRunError,
+    source_service,
+)
 from mobe.kernel import DaemonRequestError
 
 
@@ -30,7 +32,7 @@ def teleport_run(
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
-    from mobe.core.domain.cells.user_agent.naming import refuse_user_agent_target
+    from mobe.core.domain.cells.interface import refuse_user_agent_target
 
     refuse_user_agent_target(getattr(app, "agents", None), params["agent"], "teleport")
     try:

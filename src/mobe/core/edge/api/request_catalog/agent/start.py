@@ -362,7 +362,7 @@ def _start_launch_errors() -> tuple[MethodError, ...]:
 
 
 def _model_launch_errors() -> tuple[MethodError, ...]:
-    from mobe.core.edge.adapters.harness.pi.bindings.errors import MODEL_START_FAILURES
+    from mobe.core.edge.adapters.harness.pi.interface import MODEL_START_FAILURES
 
     return tuple(MethodError(code, data_schema={
         "type": "object", "additionalProperties": False,

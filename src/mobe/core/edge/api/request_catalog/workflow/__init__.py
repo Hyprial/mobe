@@ -59,7 +59,7 @@ SPEC = MethodSpec(
 
 
 def context(app, params, *, trusted_message_origin=None):
-    from mobe.core.domain.pac.views.context import node_context
+    from mobe.core.domain.pac.interface import node_context
 
     try:
         return node_context(app.state_dir / "pac-graph.sqlite3", params["runId"], params["target"],

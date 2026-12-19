@@ -117,11 +117,10 @@ def test_windows_listener_rolls_back_owner_when_diagnostics_construction_fails(
     application = _application(tmp_path)
     _FakePipeListener.instances = []
 
-    class BrokenDiagnostics:
-        def __init__(self, **kwargs: object) -> None:
-            raise RuntimeError("injected diagnostics failure")
+    def broken_diagnostics(actor_host: object) -> object:
+        raise RuntimeError("injected diagnostics failure")
 
-    monkeypatch.setattr(application_module, "DispatchDiagnostics", BrokenDiagnostics)
+    monkeypatch.setattr(application_module, "_new_dispatch_diagnostics", broken_diagnostics)
     with _windows_pipe_module(monkeypatch):
         try:
             with pytest.raises(RuntimeError, match="injected diagnostics failure"):

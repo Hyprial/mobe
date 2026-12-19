@@ -37,7 +37,7 @@ def status(app, params, *, trusted_message_origin=None):
 def run(app, params, *, trusted_message_origin=None):
     if not params.get("apply", True):
         return {"ok": False, "code": ipc_errors.INVALID_ARGUMENT, "error": "apply required"}
-    from mobe.core.domain.cells.kinds.org.membership.migration.runtime import run as migrate
+    from mobe.core.domain.cells.kinds.org.network.request.operations import run_membership_migration as migrate
     return app._ipc_upgrade_steps_run(membership_migration=lambda: migrate(app))
 
 

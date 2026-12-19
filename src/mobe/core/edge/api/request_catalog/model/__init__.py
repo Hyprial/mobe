@@ -29,7 +29,7 @@ CANCEL = MethodSpec(
 
 
 def admit(app, params, *, trusted_message_origin=None):
-    from mobe.core.edge.adapters.provider.provider_key_management.ipc import preauthorize
+    from mobe.core.edge.adapters.provider.provider_key_management.interface import preauthorize
 
     preauthorize(CONFIGURE.name, app, params, trusted_message_origin=trusted_message_origin)
 

@@ -329,7 +329,7 @@ def org_leave(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_leave
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_leave
 
     return ipc_org_leave(app, dict(params))
 
@@ -340,7 +340,7 @@ def org_remove(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_remove
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_remove
 
     return ipc_org_remove(app, dict(params))
 
@@ -351,7 +351,7 @@ def org_delete(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_delete
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_delete
 
     return ipc_org_delete(app, dict(params))
 

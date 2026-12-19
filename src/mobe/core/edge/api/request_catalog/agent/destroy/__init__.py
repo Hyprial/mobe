@@ -56,7 +56,7 @@ def _failure(error):
 
 
 def preview(app, params, *, trusted_message_origin=None):
-    from mobe.core.domain.cells.user_agent.naming import refuse_user_agent_target
+    from mobe.core.domain.cells.interface import refuse_user_agent_target
 
     caller, session = _caller(app, params, trusted_message_origin)
     refuse_user_agent_target(app.agents, params["name"], "destroy")

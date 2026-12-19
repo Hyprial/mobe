@@ -40,7 +40,6 @@ from mobe.kernel import (
 from mobe.core.edge.api.ipc.ipc_request_owner  import IpcRequestOwner
 from mobe.core.edge.api.ipc.subscription import METHOD as SUBSCRIPTION_METHOD
 from mobe.core.edge.api.ipc.subscription import ipc_request_metadata, local_operator, peer_pid as subscription_peer_pid, serve_subscription
-from mobe.core.domain.messaging.dispatch.runtime.diagnostics  import DispatchDiagnostics
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 if TYPE_CHECKING:
@@ -51,6 +50,12 @@ from mobe.core.edge.api.ipc.params import (
     _peer_process_id,
     _required_string,
 )
+
+
+def _new_dispatch_diagnostics(actor_host: Any):
+    from mobe.core.domain.messaging.interface import DispatchDiagnostics
+
+    return DispatchDiagnostics(actor_host=actor_host)
 
 
 _IPC_MAX_CLIENTS = 64
@@ -160,7 +165,7 @@ class _IpcServerMixin:
             self._ipc_request_owner = IpcRequestOwner(
                 capacity=_IPC_MAX_CLIENTS, actor_host=actor_host,
             )
-            self._dispatch_diagnostics = DispatchDiagnostics(actor_host=actor_host)
+            self._dispatch_diagnostics = _new_dispatch_diagnostics(actor_host)
         except BaseException:
             server.close()
             if self._dispatch_diagnostics is not None:

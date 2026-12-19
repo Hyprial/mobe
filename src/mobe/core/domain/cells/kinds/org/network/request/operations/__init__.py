@@ -168,22 +168,113 @@ def claim_and_create_default_org(
     )
 
 
+def ipc_org_create(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_create as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_invite(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_invite as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_join(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_join as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_acl_ls(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_acl_ls as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_acl_grant(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_acl_grant as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_acl_revoke(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_acl_revoke as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_network(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_network as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_repair(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_repair as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_leave(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_leave as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_remove(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_remove as handler
+
+    return handler(*args, **kwargs)
+
+
+def ipc_org_delete(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from ...ipc import ipc_org_delete as handler
+
+    return handler(*args, **kwargs)
+
+
+def org_context_for_app(*args: Any, **kwargs: Any):
+    from ....membership.context import for_app
+
+    return for_app(*args, **kwargs)
+
+
+def run_membership_migration(app: Any) -> dict:
+    from ....membership.migration.runtime import run
+
+    return run(app)
+
+
 __all__ = [
     "activate_authority",
     "authority_service_for_app",
     "claim_and_create_default_org",
     "committed_org_deletion",
     "default_create_intent",
-    "ipc_org_address",
     "ipc_checked_invite",
+    "ipc_org_acl_grant",
+    "ipc_org_acl_ls",
+    "ipc_org_acl_revoke",
+    "ipc_org_address",
     "ipc_org_authority_configure",
+    "ipc_org_create",
+    "ipc_org_delete",
+    "ipc_org_invite",
+    "ipc_org_join",
+    "ipc_org_leave",
+    "ipc_org_network",
+    "ipc_org_remove",
     "ipc_org_rename",
+    "ipc_org_repair",
     "ipc_org_request_policy_set",
     "join_approved_request",
     "left_organization_ids",
     "local_organizations",
     "matches_invitation_issuance",
+    "org_context_for_app",
     "org_credential_issuer_for_app",
     "registry_directory_id",
+    "run_membership_migration",
     "validate_registry_locator",
 ]

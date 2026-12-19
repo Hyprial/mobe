@@ -155,7 +155,7 @@ def _forward(
     params: Mapping[str, Any],
     trusted_message_origin: str | None,
 ) -> JsonObject:
-    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+    from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 
     try:
         return app._handle_orgfs(

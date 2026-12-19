@@ -890,7 +890,7 @@ def org_create(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_create
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_create
 
     return ipc_org_create(app, dict(params))
 
@@ -901,7 +901,7 @@ def org_invite(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_invite
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_invite
 
     return ipc_org_invite(app, dict(params))
 
@@ -912,7 +912,7 @@ def org_join(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_join
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_join
 
     return ipc_org_join(
         app, dict(params), declared_errors=ORG_JOIN_SPEC.errors, deadline_seconds=ORG_JOIN_SPEC.call_timeout_seconds,
@@ -926,7 +926,7 @@ def org_list(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.membership.context import for_app
+    from mobe.core.domain.cells.kinds.org.network.request.operations import org_context_for_app as for_app
 
     return for_app(app, repair_current=False).listing()
 
@@ -942,7 +942,7 @@ def org_fetch(
         raise DaemonRequestError(
             ipc_errors.DAEMON_NOT_READY, "org-context fetch is not wired"
         )
-    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+    from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 
     try:
         return handler(dict(params))

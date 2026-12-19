@@ -212,7 +212,7 @@ def org_acl_ls(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_acl_ls
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_acl_ls
 
     return ipc_org_acl_ls(app, dict(params), trusted_origin=trusted_message_origin)
 
@@ -223,7 +223,7 @@ def org_acl_grant(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_acl_grant
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_acl_grant
 
     return ipc_org_acl_grant(app, dict(params), trusted_origin=trusted_message_origin)
 
@@ -234,7 +234,7 @@ def org_acl_revoke(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_acl_revoke
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_acl_revoke
 
     return ipc_org_acl_revoke(app, dict(params), trusted_origin=trusted_message_origin)
 

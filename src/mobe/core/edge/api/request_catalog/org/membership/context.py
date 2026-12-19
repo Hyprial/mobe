@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 from functools import partial
 
-from mobe.core.domain.cells.kinds.org.membership.context import for_app
+from mobe.core.domain.cells.kinds.org.network.request.operations import org_context_for_app as for_app
 from ..wire import UNAVAILABLE_DATA
 from . import schemas
 

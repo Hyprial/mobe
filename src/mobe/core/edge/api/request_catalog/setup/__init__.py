@@ -22,8 +22,10 @@ def secret_write(app: Any, params: Mapping[str, Any], *, method: str,
 
 def secret_catalog(app: Any, params: Mapping[str, Any], *,
                    trusted_message_origin: str | None = None) -> dict[str, Any]:
-    from mobe.core.edge.adapters.provider.provider_key_management.ipc import preauthorize
-    from mobe.core.edge.adapters.provider.provider_key_management.legacy import _gate_closed
+    from mobe.core.edge.adapters.provider.provider_key_management.interface import (
+        legacy_gate_closed as _gate_closed,
+        preauthorize,
+    )
 
     preauthorize(SECRET_PROVIDER_LIST_SPEC.name, app, params,
                  trusted_message_origin=trusted_message_origin)
