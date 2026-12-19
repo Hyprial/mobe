@@ -31,7 +31,7 @@ from .network.create import (
     read_org_name,
     validate_name,
 )
-from .network.directory import OrgFsDirectoryStore
+from .network.directory import OrgFsDirectoryStore, owner_devices_for_app
 from .network.join.proof import (
     CLIENT_AUDIENCE,
     IAT_CLOCK_SKEW_S,
@@ -166,6 +166,4 @@ __all__ = [
 
 def owner_devices(app, org):
     """Use the same quarantined device directory as published Agent discovery."""
-    from .network.member_agents import devices_for_app
-
-    return devices_for_app(app, org)
+    return owner_devices_for_app(app, org)
