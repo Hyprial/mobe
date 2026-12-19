@@ -22,14 +22,24 @@ import {
 import { useConversationDirectory } from './use-conversation-directory';
 import './recents.css';
 
+function RecentHeading({ onNew }: { readonly onNew?: () => void }) {
+  return (
+    <div className="recents__heading">
+      <h2>最近</h2>
+      {onNew && <Button variant="ghost" size="compact" aria-label="选择对话对象" onClick={onNew}>选择对话对象</Button>}
+    </div>
+  );
+}
+
 export function RecentsView({ model, actions }: { readonly model: RecentsViewModel; readonly actions: RecentsActions }) {
   if (model.status === 'unavailable') return null;
   if (model.status === 'loading') {
-    return <div className="recents" data-recents="loading"><LoadingState title="正在读取对话" /></div>;
+    return <div className="recents" data-recents="loading"><RecentHeading onNew={actions.onNew} /><LoadingState title="正在读取对话" /></div>;
   }
   if (model.status === 'error' || model.status === 'unconfirmed') {
     return (
       <div className="recents" data-recents={model.status}>
+        <RecentHeading onNew={actions.onNew} />
         <ErrorState title={model.status === 'unconfirmed' ? '对话列表尚未确认' : '对话列表读取失败'}
           message={model.error ?? '对话目录暂时读不到。'}
           retryable={actions.onRetry !== undefined} onRetry={actions.onRetry} />
@@ -39,17 +49,14 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
   if (model.status === 'empty') {
     return (
       <div className="recents" data-recents="empty">
-        <EmptyState title="还没有对话"
-          action={actions.onNew ? { label: '选择对话对象', onClick: actions.onNew } : undefined} />
+        <RecentHeading onNew={actions.onNew} />
+        <EmptyState title="还没有对话" />
       </div>
     );
   }
   return (
     <nav className="recents" data-recents="ready" aria-label="最近对话">
-      <div className="recents__heading">
-        <span>最近</span>
-        {actions.onNew && <Button variant="ghost" onClick={actions.onNew}>选择对话对象</Button>}
-      </div>
+      <RecentHeading onNew={actions.onNew} />
       {model.error && <div className="recents__error">
         <span role="status">{model.error}</span>
         {actions.onRetry && <Button variant="ghost" onClick={actions.onRetry}>重新读取会话列表</Button>}

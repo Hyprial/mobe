@@ -92,12 +92,18 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--ui-space-1);
-  padding: var(--ui-space-1) var(--ui-space-2);
+  min-height: var(--ui-control-height-sm);
+  gap: var(--ui-space-2);
+  padding: 0 var(--ui-space-2);
   color: var(--ui-ink-3);
-  font-size: var(--ui-text-xs);
-  font-weight: var(--ui-weight-medium);
+}
+
+.recents__heading h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-semibold);
+  line-height: var(--ui-leading-tight);
 }
 
 .recents__error {
