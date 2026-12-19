@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.app.composition.cell_delivery import (
     compose_headless_cell_delivery,
 )

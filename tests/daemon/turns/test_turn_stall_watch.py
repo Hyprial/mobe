@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.edge.adapters.harness.codex.carrier import (
     MANAGED_TURN_IDLE_TIMEOUT_SECONDS,

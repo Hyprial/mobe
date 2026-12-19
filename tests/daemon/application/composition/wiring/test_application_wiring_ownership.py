@@ -227,7 +227,7 @@ def test_the_production_cell_port_admits_a_registered_agent(application, monkeyp
     """
     import time as _time
 
-    from mobe.core.app.api import HarnessDelivery
+    from mobe.core.runtime.ports import HarnessDelivery
     from mobe.core.app.composition.cell_delivery import (
         compose_headless_cell_delivery,
     )

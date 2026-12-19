@@ -16,7 +16,7 @@ from mobe.kernel import (
 )
 from mobe.kernel import PortAdmission
 from mobe.core.app.actor_custody import ActorHostCustody
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost

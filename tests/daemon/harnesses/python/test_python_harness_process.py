@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxMessage,

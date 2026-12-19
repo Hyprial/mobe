@@ -20,7 +20,7 @@ from uuid import uuid4
 from mobe.kernel import ActorSpec, AdmissionResult, ipc_errors
 from mobe.kernel import EffectRequest, EffectCompleted
 
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     HarnessDelivery,
     StreamingHarnessProcess,
     )

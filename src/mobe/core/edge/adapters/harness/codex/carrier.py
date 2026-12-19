@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Self
 
 from mobe.kernel import CHANNEL_HEARTBEAT_INTERVAL_SECONDS
 from mobe.core.app.actor_custody import ActorHostCustody
-from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.kernel import Logger
 
 if TYPE_CHECKING:

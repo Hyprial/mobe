@@ -14,7 +14,7 @@ from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
     lark_alarm_destination,
     lark_reply_adapter,
 )
-from mobe.core.app.api import visible_message_origin
+from mobe.core.runtime.ports import visible_message_origin
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
 from mobe.core.domain.messaging.conversations.keys import direct_endpoint
 from mobe.core.domain.messaging.conversations.record.contracts import pair_endpoint

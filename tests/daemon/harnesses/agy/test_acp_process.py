@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.app.api import HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResultStatus
 from mobe.core.edge.adapters.harness.agy.acp_client import AgyAcpClient
 from mobe.core.edge.adapters.harness.agy.native_env import AgyAgentHomeError
 from mobe.core.edge.adapters.harness.agy.process import AgyAcpProcess

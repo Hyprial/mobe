@@ -21,7 +21,7 @@ from uuid import uuid4
 from pathlib import Path
 from typing import Any
 
-from mobe.core.app.api import (
+from mobe.core.runtime.ports import (
     HarnessDelivery,
     HarnessResult,
     HarnessResultStatus,

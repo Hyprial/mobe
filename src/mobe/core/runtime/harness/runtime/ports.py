@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.actor.contracts import CellDispatchEnvelope
 from mobe.kernel import ReadinessReport
 
-from mobe.core.app.api  import HarnessResult
+from mobe.core.runtime.ports import HarnessResult
 from mobe.core.app.lifecycle.lifecycle_receipts  import LifecycleReceiptCompleted
 
 

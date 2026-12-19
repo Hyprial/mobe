@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 from pathlib import Path
 
-from mobe.core.app.api  import HarnessLauncher, HarnessResult
+from mobe.core.runtime.ports import HarnessLauncher, HarnessResult
 from mobe.core.runtime.agent.desired_state  import DesiredStateStore
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.harness import HarnessFailureNotice

@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 import pytest
-from mobe.core.app.api import HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResultStatus
 from mobe.core.edge.adapters.harness.pi import rpc_client as pi_rpc
 from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
 from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess

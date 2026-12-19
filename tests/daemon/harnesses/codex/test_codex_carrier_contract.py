@@ -80,7 +80,7 @@ from typing import Any
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.edge.adapters.harness import codex
 from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierStore
 from mobe.core.runtime.harness.carrier.contract import INJECTION_FORMAT

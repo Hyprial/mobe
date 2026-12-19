@@ -20,7 +20,7 @@ from mobe.core.domain.cells.kinds.agent.runtime.context import (
     AgentRuntimeContext,
     resolve_agent_runtime_context,
 )
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.edge.adapters.harness.agent_sdk import (
     ClaudeAgentSdkProcess,

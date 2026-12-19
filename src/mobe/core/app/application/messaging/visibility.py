@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
     lark_reply_adapter,
 )
-from mobe.core.app.api import (
+from mobe.core.runtime.ports import (
     ORIGIN_CHAT_KINDS,
     ORIGIN_FIELD_MAX_CHARS,
     origin_sender,

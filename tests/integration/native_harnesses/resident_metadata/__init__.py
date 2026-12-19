@@ -348,6 +348,7 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/forwarding/membership/hardening/spaces.py",
         "daemon/impl/forwarding/membership/hardening/store.py",
         "daemon/impl/forwarding/membership/settings.py",
+        "daemon/impl/api.py",
     }
 )
 

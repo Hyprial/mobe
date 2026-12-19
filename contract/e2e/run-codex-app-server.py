@@ -29,7 +29,7 @@ from _deepseek import (
 )
 
 sys.path.insert(0, str(ROOT / "src"))
-from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.edge.adapters.harness.codex.client import CodexAppServerProcess
 

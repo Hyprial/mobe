@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.app.runtime.cell_results import held_cell_origins
 from mobe.core.domain.cells.actor.actor import CellActorCore, mint_epoch
 from mobe.core.domain.cells.actor.contracts import CellActorState
@@ -189,7 +189,7 @@ def test_headless_port_builds_next_hop_envelope_with_incremented_hop_index() -> 
 def test_only_active_hops_withhold_the_original_from_dispatch(disposition):
     from types import SimpleNamespace
 
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.app.runtime import DaemonEventBridge
     from mobe.core.app.runtime.cell_results import settle_cell_result
     from mobe.core.domain.messaging.dispatch.runtime.offers import DispatchOfferOutcome
@@ -255,7 +255,7 @@ def test_only_active_hops_withhold_the_original_from_dispatch(disposition):
 def active_hop(tmp_path, request):
     import time
 
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.runtime.agent.desired_state import DesiredStateStore
     from mobe.core.domain.messaging.inbox import (
         DeliveryLifecycle,
@@ -351,7 +351,7 @@ def test_no_reentry_during_hop_settlement_or_advance(active_hop, monkeypatch, cl
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     bridge, first, _, _ = active_hop
     reached, release = Event(), Event()
@@ -400,7 +400,7 @@ def test_no_reentry_during_hop_settlement_or_advance(active_hop, monkeypatch, cl
 
 @pytest.mark.parametrize("claimed", [True, False])
 def test_hop_settlement_retry_keeps_the_original_until_ack(active_hop, monkeypatch, claimed):
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.domain.messaging.inbox import InboxAuthorityTimeout
 
     bridge, first, _, _ = active_hop
@@ -431,7 +431,7 @@ def test_hop_settlement_retry_keeps_the_original_until_ack(active_hop, monkeypat
 @pytest.mark.parametrize("claimed", [True, False])
 @pytest.mark.parametrize("reason", ["observer", "authority", "refusal"])
 def test_hop_failure_retries_only_its_settlement(active_hop, monkeypatch, claimed, reason):
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.domain.messaging.inbox import InboxAuthorityUnavailable
     from mobe.kernel import AdmissionResult
 
@@ -473,7 +473,7 @@ def test_hop_failure_retries_only_its_settlement(active_hop, monkeypatch, claime
 @pytest.mark.parametrize("claimed", [True, False])
 @pytest.mark.parametrize("timeout", [True, False])
 def test_hop_answer_retry_keeps_member_identity(active_hop, monkeypatch, claimed, timeout):
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.domain.messaging.inbox import InboxAuthorityTimeout
 
     bridge, first, _, _ = active_hop
@@ -515,7 +515,7 @@ def test_hop_answer_retry_keeps_member_identity(active_hop, monkeypatch, claimed
 def test_retired_hop_failure_releases_only_its_own_claim(active_hop, claimed, reused):
     from dataclasses import replace
 
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     bridge, first, _, _ = active_hop
     step = bridge._active_cell_hops[first.delivery_id]
@@ -561,7 +561,7 @@ def test_retired_hop_failure_releases_only_its_own_claim(active_hop, claimed, re
 
 
 def test_new_hop_execution_has_a_distinct_id_even_on_the_same_step(active_hop):
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.app.runtime.cell_results import _next_hop_delivery
 
     bridge, first, _, _ = active_hop
@@ -578,7 +578,7 @@ def test_new_hop_execution_has_a_distinct_id_even_on_the_same_step(active_hop):
 
 @pytest.mark.parametrize("claimed", [True, False])
 def test_hop_failure_lost_reply_counts_attempt_once(active_hop, monkeypatch, claimed):
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.domain.messaging.inbox import InboxAuthorityTimeout
 
     bridge, first, _, _ = active_hop
@@ -618,7 +618,7 @@ def test_hop_failure_lost_reply_counts_attempt_once(active_hop, monkeypatch, cla
 
 
 def test_runtime_bridge_routes_hops_handles_empty_retired_and_refused(active_hop) -> None:
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     bridge, hop_env, seed, state_by_cell = active_hop
     harnesses, inbox = bridge.harnesses, bridge.inbox
@@ -718,7 +718,7 @@ def test_runtime_bridge_next_without_cell_delivery_port_fails_closed_pending(
 ) -> None:
     import time
 
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.runtime.agent.desired_state import DesiredStateStore
     from mobe.core.domain.messaging.inbox import (
         DeliveryLifecycle,

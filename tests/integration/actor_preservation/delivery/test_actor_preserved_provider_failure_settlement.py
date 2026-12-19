@@ -20,7 +20,7 @@ from mobe.core.engine import AdmissionResult
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
 from mobe.core.domain.cells.kinds.agent.state.worker_state import BlockingFailureAuthority
 
-from mobe.core.app.api import (
+from mobe.core.runtime.ports import (
     HarnessDelivery,
     HarnessResult,
     HarnessResultStatus,

@@ -12,7 +12,7 @@ import pytest
 
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app import ManagedHarnessRuntime
-from mobe.core.app.api import (
+from mobe.core.runtime.ports import (
     ProcessLivenessProbeError,
 )
 from mobe.kernel import ProcessLiveness, ProcessLivenessState

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.app.composition import AgentIdentityProjectionView
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentProjection
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor

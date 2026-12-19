@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.app import DesiredStateStore
-from mobe.core.app.api import HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResultStatus
 from mobe.core.edge.adapters.harness.codex import (
     CodexAgentHomeError,
     CodexAppServerClient,

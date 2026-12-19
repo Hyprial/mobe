@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from mobe.kernel import AdmissionResult
 from mobe.kernel import PortAdmission
-from mobe.core.app.api import (
+from mobe.core.runtime.ports import (
     HarnessDelivery,
     HarnessResult,
     HarnessResultStatus,

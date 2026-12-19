@@ -30,7 +30,7 @@ from pathlib import Path
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app import DaemonEventBridge
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
-from mobe.core.app.api import HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.domain.messaging.dispatch import matrix
 from mobe.core.domain.messaging.inbox.contracts.api import (
     DeliveryLifecycle,

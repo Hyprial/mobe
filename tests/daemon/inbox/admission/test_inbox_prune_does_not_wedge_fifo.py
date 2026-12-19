@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mobe.kernel.impl.contracts.ports import PortAdmission
-from mobe.core.app.api import HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.app.runtime import DaemonEventBridge
 from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import (

@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from uuid import uuid4
 
-from mobe.core.app.api import (
+from mobe.core.runtime.ports import (
     HarnessDelivery,
     HarnessResult,
 )

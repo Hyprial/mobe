@@ -18,7 +18,7 @@ from mobe.core.engine import AdmissionResult, SupervisionPolicy
 from mobe.kernel import capped_exponential
 from mobe.kernel.impl.contracts.ports import PortCommandRejected
 from mobe.core.runtime.harness.actor.behaviors import desired as harness_actor
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.runtime.agent.desired_state import DesiredState
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoCompleted
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor

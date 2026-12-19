@@ -7,7 +7,7 @@ from typing import get_args
 from mobe.kernel.impl.contracts.ports import PortAdmission
 from mobe.kernel.impl.contracts.ports import PortCommandRejected
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.app.api import HarnessDelivery, HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResult, HarnessResultStatus
 from mobe.core.runtime.harness.actor import HarnessProjection, HarnessRuntimeActor, _Record
 from mobe.core.runtime.harness.runtime.ports import DispatchHarnessDeliveryCommand, DrainHarnessProgressCommand, DrainHarnessResultsCommand, EnsureHarnessCommand, HarnessCommand, HarnessDeliveryAdmitted, HarnessLaunchProjection, HarnessProgressObserved, HarnessResultObserved, HarnessSessionRefsProjection, HarnessTimerCompleted, HarnessTimerElapsedCommand, RestoreEligibilityProjection, UpdateRestoreEligibilityCommand, harness_desired_generation
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime

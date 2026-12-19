@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.runtime.harness.carrier.contract import INJECTION_FORMAT
 from mobe.kernel import harden_private_path
 

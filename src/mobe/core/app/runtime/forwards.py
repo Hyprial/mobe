@@ -32,7 +32,7 @@ from mobe.daemon import (
     no_progress_notice,
     unavailable_notice,
 )
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     HarnessResult,
     classify_harness_failure,
 )

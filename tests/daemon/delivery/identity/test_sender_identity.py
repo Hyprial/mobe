@@ -32,7 +32,7 @@ import pytest
 from mobe.core.edge.adapters.platform.lark.inbound.adapter import LarkAdapter
 from mobe.core.edge.adapters.platform.lark.state.records import Identity
 from mobe.core.edge.adapters.platform.lark.state.store import LarkStateStore
-from mobe.core.app.api import HarnessDelivery, delivery_prompt, describe_sender
+from mobe.core.runtime.ports import HarnessDelivery, delivery_prompt, describe_sender
 from mobe.core.app.application import _message_origin
 
 from tests.daemon.delivery.origin.test_inbound_origin import _app, _round_trip  # type: ignore[import-not-found]

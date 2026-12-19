@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.hooks import TurnObserver
-from mobe.core.app.api import HarnessDelivery, HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResult, HarnessResultStatus
 from mobe.biz import ReplyReminderConsumer
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 

@@ -11,7 +11,7 @@ from mobe.daemon import AttemptIdentity, unavailable_notice
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app import DaemonEventBridge
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
-from mobe.core.app.api import HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent
 
 from .support import (

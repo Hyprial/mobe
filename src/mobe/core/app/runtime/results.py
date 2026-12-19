@@ -22,7 +22,7 @@ from mobe.core.runtime.harness.turn_delivery.protocol import (
     mechanism_of,
 )
 from mobe.kernel import DECLARED_HARNESSES
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     HarnessResult,
     HarnessResultStatus,
     classify_harness_failure,

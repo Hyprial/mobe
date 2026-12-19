@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 from mobe.kernel import AdmissionResult
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     DaemonInterruptibleHarnessProcess,
     HarnessLauncher,
     )

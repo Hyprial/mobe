@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from mobe.core.app.api import HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
 from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.worker_channel import build_worker_channel

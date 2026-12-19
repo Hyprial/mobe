@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 import pytest
-from mobe.core.app.api import HarnessResultStatus, StreamingHarnessProcess
+from mobe.core.runtime.ports import HarnessResultStatus, StreamingHarnessProcess
 from mobe.core.edge.adapters.harness.codex import _server_request_response, CodexAppServerClient
 from mobe.core.runtime.harness.streaming.turn_io import (
     _SteerRejected,

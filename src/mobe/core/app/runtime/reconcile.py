@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
 from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     HarnessDelivery,
 )
 from mobe.kernel import DesiredStateError

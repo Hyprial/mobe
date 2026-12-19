@@ -4,7 +4,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from mobe.core.app.api import HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResultStatus
 from mobe.core.edge.adapters.harness.pi import rpc_client as pi_rpc
 from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
 

@@ -4,7 +4,7 @@ The existing streaming process owns admission and completion. This observer
 does not authorize a launch or send a reply, and preserves the hook observer.
 """
 
-from mobe.core.app.api import HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResultStatus
 
 
 def native_auth_observer(launch, observer):

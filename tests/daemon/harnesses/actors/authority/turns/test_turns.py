@@ -9,7 +9,7 @@ import textwrap
 from typing import Any, get_args
 from mobe.kernel.impl.contracts.ports import PortAdmission
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessCommand, HarnessLaunchProjection, HarnessTimerElapsedCommand, RestoreEligibilityProjection, UpdateRestoreEligibilityCommand, harness_desired_generation, RemoveHarnessCommand
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
@@ -410,7 +410,7 @@ def _ready_supervisor() -> tuple[Any, Any, Any]:
 
 
 def test_the_dispatch_entry_refuses_a_steer_envelope() -> None:
-    from mobe.core.app.api import HarnessDelivery
+    from mobe.core.runtime.ports import HarnessDelivery
     from mobe.core.domain.cells.actor.contracts import (
         CellDispatchEnvelope,
         CellDispatchStamp,
@@ -474,7 +474,7 @@ def test_an_unresolvable_uri_member_is_refused_while_a_bare_name_matches() -> No
             self.asked.append(actor)
             return "worker" if actor == "agent:op:node:worker" else None
 
-    from mobe.core.app.api import HarnessDelivery
+    from mobe.core.runtime.ports import HarnessDelivery
     from mobe.core.domain.cells.actor.contracts import (
         CellDispatchEnvelope,
         CellDispatchStamp,
@@ -527,7 +527,7 @@ def test_an_unresolvable_uri_member_is_refused_while_a_bare_name_matches() -> No
 
 
 def test_diagnostics_never_gate_execution() -> None:
-    from mobe.core.app.api import HarnessDelivery
+    from mobe.core.runtime.ports import HarnessDelivery
     from mobe.core.domain.cells.actor.contracts import (
         CellDispatchEnvelope,
         CellDispatchStamp,

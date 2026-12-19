@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.kernel import member_actor_parts, parse_agent_uri
 from mobe.core.domain.cells.actor.contracts import (
     CellDispatchEnvelope,

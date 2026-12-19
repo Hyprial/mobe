@@ -651,4 +651,9 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/ipc/subscription/__init__.py": ("resident", ("new-module: serve cancellable local subscription streams",)),
     "core/edge/api/request_catalog/daemon/subscription.py": ("resident", ("new-module: declare the read-only subscription contract",)),
     "core/edge/api/request_catalog/mobile/stream/__init__.py": ("resident", ("new-module: serve negotiated mobile subscriptions",)),
+    "core/runtime/ports/process/__init__.py": ("binding", ("relocated from core/app/api.py: harness-neutral process seams package entry",)),
+    "core/runtime/ports/process/origin.py": ("resident", ("relocated from core/app/api.py: message origin normalization and sender projection",)),
+    "core/runtime/ports/process/delivery.py": ("resident", ("relocated from core/app/api.py: harness delivery value and prompt rendering",)),
+    "core/runtime/ports/process/result.py": ("resident", ("relocated from core/app/api.py: harness turn result values and failure classification",)),
+    "core/runtime/ports/process/protocols.py": ("resident", ("relocated from core/app/api.py: harness-neutral process Protocols and kernel re-exports",)),
 }

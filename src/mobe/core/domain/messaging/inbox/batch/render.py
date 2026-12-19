@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from mobe.core.app.api import describe_sender
+from mobe.core.runtime.ports import describe_sender
 from mobe.kernel import is_group_id_segment
 from mobe.core.domain.messaging.inbox.batch.contract import (
     FORMAT,

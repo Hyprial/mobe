@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 from mobe.core.engine import AdmissionResult
 from mobe.kernel.impl.contracts.ports import PortAdmission
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierStore
 from tests.daemon.harnesses.codex.whole_terminal.support import member_carrier
 from mobe.core.runtime.harness.carrier.interactive_carrier_runtime import (

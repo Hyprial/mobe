@@ -21,7 +21,7 @@ from mobe.core.app import (
     HarnessResultStatus,
     ManagedHarnessRuntime,
 )
-from mobe.core.app.api import delivery_prompt
+from mobe.core.runtime.ports import delivery_prompt
 from mobe.kernel import canonical_agent_uri
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 from mobe.core.domain.messaging.inbox import (

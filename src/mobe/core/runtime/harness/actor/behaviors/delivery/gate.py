@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from mobe.core.app.api import StreamingHarnessProcess
+from mobe.core.runtime.ports import StreamingHarnessProcess
 from mobe.core.domain.cells.actor.contracts import (
     CellDispatchEnvelope,
     DISPATCH_STEER,

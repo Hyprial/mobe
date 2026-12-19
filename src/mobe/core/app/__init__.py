@@ -10,11 +10,11 @@ if TYPE_CHECKING:
     from mobe.core.app.processes.supervisor import HarnessRestoreSummary as HarnessRestoreSummary
     from mobe.core.app.processes.supervisor import ManagedHarnessRuntime as ManagedHarnessRuntime
     from mobe.kernel import ManagedHarnessProcess as ManagedHarnessProcess
-    from mobe.core.app.api import HarnessDelivery as HarnessDelivery
-    from mobe.core.app.api import HarnessLauncher as HarnessLauncher
-    from mobe.core.app.api import HarnessResult as HarnessResult
-    from mobe.core.app.api import HarnessResultStatus as HarnessResultStatus
-    from mobe.core.app.api import StreamingHarnessProcess as StreamingHarnessProcess
+    from mobe.core.runtime.ports import HarnessDelivery as HarnessDelivery
+    from mobe.core.runtime.ports import HarnessLauncher as HarnessLauncher
+    from mobe.core.runtime.ports import HarnessResult as HarnessResult
+    from mobe.core.runtime.ports import HarnessResultStatus as HarnessResultStatus
+    from mobe.core.runtime.ports import StreamingHarnessProcess as StreamingHarnessProcess
     from mobe.core.runtime.agent.desired_state import DesiredState as DesiredState
     from mobe.core.runtime.agent.desired_state import DesiredStateStore as DesiredStateStore
     from mobe.core.runtime.agent.desired_state import ZenohEndpoints as ZenohEndpoints
@@ -35,11 +35,11 @@ _EXPORTS = {
     'HarnessRestoreSummary': ('mobe.core.app.processes.supervisor', 'HarnessRestoreSummary'),
     'ManagedHarnessRuntime': ('mobe.core.app.processes.supervisor', 'ManagedHarnessRuntime'),
     'ManagedHarnessProcess': ('mobe.kernel', 'ManagedHarnessProcess'),
-    'HarnessDelivery': ('mobe.core.app.api', 'HarnessDelivery'),
-    'HarnessLauncher': ('mobe.core.app.api', 'HarnessLauncher'),
-    'HarnessResult': ('mobe.core.app.api', 'HarnessResult'),
-    'HarnessResultStatus': ('mobe.core.app.api', 'HarnessResultStatus'),
-    'StreamingHarnessProcess': ('mobe.core.app.api', 'StreamingHarnessProcess'),
+    'HarnessDelivery': ('mobe.core.runtime.ports', 'HarnessDelivery'),
+    'HarnessLauncher': ('mobe.core.runtime.ports', 'HarnessLauncher'),
+    'HarnessResult': ('mobe.core.runtime.ports', 'HarnessResult'),
+    'HarnessResultStatus': ('mobe.core.runtime.ports', 'HarnessResultStatus'),
+    'StreamingHarnessProcess': ('mobe.core.runtime.ports', 'StreamingHarnessProcess'),
     'DesiredState': ('mobe.core.runtime.agent.desired_state', 'DesiredState'),
     'DesiredStateStore': ('mobe.core.runtime.agent.desired_state', 'DesiredStateStore'),
     'ZenohEndpoints': ('mobe.core.runtime.agent.desired_state', 'ZenohEndpoints'),

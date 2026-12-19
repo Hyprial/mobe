@@ -20,7 +20,7 @@ import pytest
 from mobe.core.engine import ActorState, AdmissionResult
 from mobe.kernel.impl.contracts.ports import PortAdmission, PortCommandRejected
 from mobe.kernel import ActorSpec, HarnessLaunchSpec, LifecycleMutationRequest
-from mobe.core.app.api import HarnessDelivery, HarnessResult
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResult
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessProjection, HarnessRuntimeActor, HarnessRuntimeClosed, HarnessRuntimeFacade, ProcessIdentity, ProcessIoPort
 from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project

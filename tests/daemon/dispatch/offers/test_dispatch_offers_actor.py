@@ -6,7 +6,7 @@ import pytest
 
 from mobe.kernel import ActorCell, AdmissionResult
 from mobe.kernel import EffectCompleted
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.domain.cells.actor.contracts import CellDispatchEnvelope, CellDispatchStamp
 from mobe.core.domain.messaging.dispatch.runtime.offers import (
     DispatchAgentTimeout,

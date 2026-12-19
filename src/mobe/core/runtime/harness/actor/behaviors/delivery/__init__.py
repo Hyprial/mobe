@@ -25,7 +25,7 @@ from typing import cast
 from mobe.kernel import AdmissionResult
 from mobe.kernel import EffectCompleted, EffectRequest
 
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     HarnessResult,
     StreamingHarnessProcess,
 )

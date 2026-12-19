@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.turn_delivery import (
     InboxTurnHookInvoker,
