@@ -1,9 +1,6 @@
 # 组织旧成员身份核验与 UID 绑定
 
-跟踪 [#1308](https://github.com/Hyprial/mobe/issues/1308)，并收敛
-[#1136](https://github.com/Hyprial/mobe/issues/1136)、
-[#1254](https://github.com/Hyprial/mobe/issues/1254) 和
-[#1310](https://github.com/Hyprial/mobe/issues/1310) 中相同的身份缺口。
+跟踪 Issue #1308，并收敛 Issue #1136、#1254 和 #1310 中相同的身份缺口。
 
 ## 问题
 
