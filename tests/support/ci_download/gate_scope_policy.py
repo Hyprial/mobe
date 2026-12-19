@@ -501,6 +501,23 @@ def e2e_runner_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     return found
 
 
+def issue_rollup_grant_allowed(document, name, job_name, job, scope, level) -> bool:
+    """Only trusted default-branch code may update issues, never the PR listener."""
+    return (
+        (name, job_name, scope, level) == ("sub-issue-rollup.yml", "rollup", "issues", "write")
+        and triggers(document) == {
+            "workflow_run": {"workflows": ["Sub-issue merge"], "types": ["completed"]},
+            "issues": {"types": ["closed", "reopened"]},
+        }
+        and job.get("runs-on") == "ubuntu-latest"
+        and job.get("if") == (
+            "github.ref == 'refs/heads/dev' && (github.event_name == 'issues' || "
+            "(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'))"
+        )
+        and job.get("permissions") == {"contents": "read", "pull-requests": "read", "issues": "write"}
+    )
+
+
 def job_permission_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
     for job_name, job in jobs_of(document).items():
@@ -514,6 +531,8 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
             if release_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if scheduled_publication_grant_allowed(document, name, job_name, job, scope, level):
+                continue
+            if issue_rollup_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if (name, job_name, scope, level) == (CONTRIBUTING_RULES_FILE, "contributing-rules", "issues", "read"):
                 continue

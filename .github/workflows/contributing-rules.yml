@@ -98,7 +98,7 @@ jobs:
           fi
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_hygiene.py architecture-section \
             --body-file "${RUNNER_TEMP}/arch-body.txt" --files-file "${RUNNER_TEMP}/arch-files.json"
-      - name: Require the discussion issue and merged design for dev
+      - name: Require one delivery declaration, the correct issue role and a merged design when applicable
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -15,14 +15,21 @@ DEV = FLOW["integration"]["branch"]
 RELEASE = FLOW["release"]
 PRODUCT = ("src/", "gui/src/", "sidecar/", "clients/", "contract/")
 TYPE = re.compile(r"([a-z-]+)(?:\([^)]+\))?!?:", re.IGNORECASE)
-TRAILER = re.compile(r" {0,3}(Issue|Design-PR):[ \t]*#([1-9][0-9]*)[ \t]*")
+TRAILER = re.compile(r" {0,3}(Issue|Design-PR|Part-of|Closes):[ \t]*#([1-9][0-9]*)[ \t]*")
+DECLARATION = re.compile(r" {0,3}(Issue|Design-PR|Part-of|Closes)\s*:", re.IGNORECASE)
+OTHER_ACTION = re.compile(
+    r"\b(?:part-of|close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+"
+    r"(?:(?:[\w.-]+/[\w.-]+)?#|https://github\.com/[\w.-]+/[\w.-]+/issues/)\d+", re.I,
+)
+ROLES = {"design", "impl"}
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 EXAMPLE = """请在 PR 正文末尾逐行填写本仓库的实际编号，编辑后会自动重查。例如：
 
 Design-PR: #123
 Issue: #456
+Part-of: #456
 
-只要求 Issue 的 PR 可省略 Design-PR。详见 CONTRIBUTING.md「设计先行」。"""
+最后一片把 Part-of 换成 Closes；无需设计的 PR 可省略 Design-PR。详见 CONTRIBUTING.md「设计先行」。"""
 
 
 def parse_trailers(body: str | None) -> dict[str, int]:
@@ -41,31 +48,69 @@ def parse_trailers(body: str | None) -> dict[str, int]:
             continue
         if marker:
             fence = marker[1]
-        elif "<!--" in line:
+            continue
+        if "<!--" in line:
             comment = "-->" not in line.rsplit("<!--", 1)[1]
-        elif match := TRAILER.fullmatch(line):
+            line = line.partition("<!--")[0] + "<!--"
+        if match := TRAILER.fullmatch(line):
             key = match[1]
             if key in result:
                 raise ValueError(f"请只填写一行 {key}。")
             result[key] = int(match[2])
+        elif invalid := DECLARATION.match(line):
+            raise ValueError(f"{invalid[1]} 声明格式错误。")
+        elif not line.lstrip().startswith(">") and OTHER_ACTION.search(line):
+            raise ValueError("请勿另写关闭关键字，只能单独声明 Part-of 或 Closes。")
     return result
 
 
+def changed_paths(files: list[dict]) -> list[str]:
+    return [row[key] for row in files for key in ("filename", "previous_filename") if key in row]
+
+
+def documents_only(files: list[dict]) -> bool:
+    return all(path.startswith("docs/") or path.endswith(".md") for path in changed_paths(files))
+
+
+def changes_design(files: list[dict]) -> bool:
+    return any(row["filename"].startswith("docs/design/") and row.get("status") != "removed" for row in files)
+
+
 def needs_design(title: str, files: list[dict]) -> bool:
-    paths = [row["filename"] for row in files]
-    paths.extend(row["previous_filename"] for row in files if "previous_filename" in row)
     match = TYPE.match(title.strip())
     kind = match[1].lower() if match else ""
     if kind in {"fix", "test", "ci", "chore"}:
         return False
-    if all(path.startswith("docs/") or path.endswith(".md") for path in paths):
+    if documents_only(files):
         return False
     return kind in {"feat", "refactor", "design-implementation"} or any(
-        path.startswith(PRODUCT) for path in paths
+        path.startswith(PRODUCT) for path in changed_paths(files)
     )
 
 
-def check(pr: dict, files: list[dict], repo: str, api: Callable) -> None:
+def local_issue(issue: dict, number: int, repo: str) -> None:
+    url = f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{repo}"
+    if (issue.get("number") != number or "pull_request" in issue
+            or issue.get("repository_url", "").casefold() != url.casefold()):
+        raise ValueError(f"Issue #{number} 必须是本仓库的讨论 Issue，不能填写 PR 编号。")
+
+
+def parent_number(issue: dict) -> int | None:
+    url = issue.get("parent_issue_url")
+    if not url:
+        return None
+    match = re.fullmatch(re.escape(issue["repository_url"]) + r"/issues/([1-9][0-9]*)", url, re.I)
+    if not match or int(match[1]) == issue["number"]:
+        raise ValueError("子议题必须有本仓库的父议题。")
+    return int(match[1])
+
+
+def roles(issue: dict) -> set[str]:
+    return ROLES.intersection(label["name"] for label in issue["labels"])
+
+
+def check(pr: dict, files: list[dict], repo: str, api: Callable) -> dict | None:
+    """Return the validated issue only when this PR declares its final delivery."""
     base = pr["base"]["ref"]
     if base != DEV:
         return
@@ -83,15 +128,24 @@ def check(pr: dict, files: list[dict], repo: str, api: Callable) -> None:
         raise ValueError("开发 PR 缺少有效的 Design-PR 引用。")
 
     number = refs["Issue"]
+    if [refs[key] for key in ("Part-of", "Closes") if key in refs] != [number]:
+        raise ValueError("Part-of 和 Closes 必须且只能填写一项，编号与 Issue 相同。")
     issue = api(f"issues/{number}")
-    repository_url = f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{repo}"
-    if (issue.get("number") != number or "pull_request" in issue
-            or issue.get("repository_url", "").casefold() != repository_url.casefold()):
-        raise ValueError(f"Issue #{number} 必须是本仓库的讨论 Issue，不能填写 PR 编号。")
-    if "Design-PR" not in refs:
-        return
+    local_issue(issue, number, repo)
+    if issue["sub_issues_summary"]["total"] != 0:
+        raise ValueError("请引用具体子议题，不能填写父议题。")
+    role = "design" if documents_only(files) and changes_design(files) else "impl"
+    parent = parent_number(issue)
+    labels = roles(issue)
+    plain = not parent and not labels and role == "impl" and "Design-PR" not in refs
+    if not plain and (not parent or labels != {role}):
+        raise ValueError(f"Issue #{number} 必须是有父议题且角色标签为 {role} 的子议题。")
+    if "Design-PR" in refs:
+        check_design(refs["Design-PR"], api)
+    return issue if "Closes" in refs else None
 
-    number = refs["Design-PR"]
+
+def check_design(number: int, api: Callable) -> None:
     design = api(f"pulls/{number}")
     if design.get("merged") is not True or design["base"]["ref"] != DEV:
         raise ValueError(f"Design-PR #{number} 必须已合入 {DEV}。")
@@ -99,13 +153,13 @@ def check(pr: dict, files: list[dict], repo: str, api: Callable) -> None:
     changes = [row for page in pages for row in page]
     if len(changes) != design["changed_files"]:
         raise ValueError(f"Design-PR #{number} 文件列表不完整。")
-    if not any(row["filename"].startswith("docs/design/") and row["status"] != "removed" for row in changes):
+    if not changes_design(changes):
         raise ValueError(f"Design-PR #{number} 必须在 docs/design/ 下新增或更新设计文档。")
 
 
 def github(repo: str, path: str):
     args = ["gh", "api"]
-    if "/files?" in path:
+    if "?per_page=" in path:
         args.extend(["--paginate", "--slurp"])
     try:
         result = subprocess.run(

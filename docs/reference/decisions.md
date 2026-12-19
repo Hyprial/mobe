@@ -10,7 +10,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
-| <a id="d-sub-issues"></a>设计与实现分开跟踪；全部子议题关闭才完成父议题，重开子议题时重开父议题 | 2026-12-19 | #1313、[子议题设计](../design/sub-issue-rollup-2026-12-19.md) | 方向已定，随实现启用 | dev PR、议题自动化、看板汇总契约 | 保留设计先行；不批量迁移旧议题 |
+| <a id="d-sub-issues"></a>设计与实现分开跟踪；全部子议题关闭才完成父议题，重开子议题时重开父议题 | 2026-12-19 | #1313、[子议题设计](../design/sub-issue-rollup-2026-12-19.md) | 生效中 | dev PR、议题自动化、看板汇总契约 | [交付声明与豁免](../../CONTRIBUTING.md#设计先行)；不批量迁移旧议题，同步端独立接入 |
 | <a id="d-index"></a>设计或改变行为前先查本表，决策变动随同一 PR 登记 | 2026-12-16 | [仓库入口](../../AGENTS.md#决策)（负责人） | 生效中 | AGENTS.md、CLAUDE.md | 后者只导入前者 |
 | <a id="d-comments"></a>代码注释限文件头，保留文档字符串与工具指令 | 2026-10-17 | [负责人裁定 L210](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L210) | 生效中 | scripts/ci/check_inline_comments.py | 增量检查，不要求改写旧记录 |
 | <a id="d-architecture"></a>手写差异超预算时按 PR 的 Architecture 节审查 | 2026-12-08 | [负责人裁定 L138](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L138) | 生效中 | scripts/ci/architecture_review.py | 不因预算强制拆 PR |

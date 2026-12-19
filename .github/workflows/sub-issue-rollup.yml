@@ -1,0 +1,37 @@
+name: Sub-issue rollup
+
+on:
+  workflow_run:
+    workflows: [Sub-issue merge]
+    types: [completed]
+  issues:
+    types: [closed, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  rollup:
+    if: >-
+      github.ref == 'refs/heads/dev' &&
+      (github.event_name == 'issues' ||
+      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Verify the merged PR or reconcile the current siblings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project --python 3.12 python -m scripts.ci.sub_issue_rollup

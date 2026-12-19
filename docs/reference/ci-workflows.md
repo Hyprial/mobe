@@ -11,7 +11,7 @@
 
 ## 工作流清单
 
-共 24 个。文件名链接到触发条件和具体路径。定时均为每日 UTC 时间。「派发」指
+共 27 个。文件名链接到触发条件和具体路径。定时均为每日 UTC 时间。「派发」指
 `workflow_dispatch`，可由人或获准的工作流发起。最后一栏列出按工作流名、文件名或运行名
 触发、查验或选路的工作流和脚本，省略测试夹具及注释。「无」表示没有找到这样的调用方。
 
@@ -20,6 +20,9 @@
 | [gate.yml](../../.github/workflows/gate.yml) | 检查代码和测试，汇总合入结果 | 目标为 dev、main 的 PR 新建、推送、重开，或推送至这两个分支 | dev、main 的 `gate` | `architecture-review.yml`、`internal-track.yml` 监听 `gate` 完成。另有 `architecture_review.py`、`architecture_review_actor.py`、`pytest_impact.py`、`nightly_auto.py`、`nightly_promote.py` |
 | [architecture-review.yml](../../.github/workflows/architecture-review.yml) | 对 PR 头提交发布阻塞等待判定和独立的架构评审结果 | PR 的 gate 完成，或在 dev 派发。PR 新评论中的 `/architecture-review accept` 仅处理可解释的架构意见 | dev 的阻塞等待状态，见上文。评审作业本身不在必需项中 | `gate.yml` 的 `actor-turn-audit` 经 `actor_turn_audit.py` 查验运行来源 |
 | [contributing-rules.yml](../../.github/workflows/contributing-rules.yml) | 核验 PR 标题、正文和引用 | 目标为 dev、main 的 PR 新建、推送、重开或编辑标题、正文 | dev 的 `contributing-rules` | 无 |
+| [sub-issue-merge.yml](../../.github/workflows/sub-issue-merge.yml) | 只读通知，不检出 PR 代码 | 目标 dev 的 PR 关闭，仅合入时执行 | 否 | `sub-issue-rollup.yml` 监听 `Sub-issue merge`，`sub_issue_rollup.py` 核对路径、PR 编号和合并提交 |
+| [sub-issue-rollup.yml](../../.github/workflows/sub-issue-rollup.yml) | 从 dev 核实最终交付，关闭目标并按所有直接子议题汇总父议题 | 合入通知完成，或 Issue 关闭、重开 | 否 | 无 |
+| [feedback-dispatch.yml](../../.github/workflows/feedback-dispatch.yml) | 转发反馈变动，独立于议题关闭逻辑 | Issue 变动、新评论或本仓 PR 状态及正文变动 | 否 | 无 |
 | [desktop-visual.yml](../../.github/workflows/desktop-visual.yml) | 在 macOS 检查桌面 WebView 显示并保存证据 | 19:37 或派发，限 dev | 否 | 无 |
 | [magpie-accounts.yml](../../.github/workflows/magpie-accounts.yml) | 检查 Magpie 账号接入只执行创建操作 | PR 涉及账号适配、接口、检查器或工作流，不限目标分支。也可派发 | 否 | 无 |
 | [mobile-guard.yml](../../.github/workflows/mobile-guard.yml) | 检查移动端边界、单测及 Android 和 iOS 未签名打包 | dev、main 的移动端、GUI、原生及相关构建路径 PR，20:17 或派发 | 否 | 无 |
