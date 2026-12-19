@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from mobe.core.runtime.harness.protocol.common import summarize_stderr
 
 from mobe.core.runtime.harness.streaming.protocol import ProgressObservation
-from mobe.core.domain.messaging.inbox.tracking.progress import (
+from mobe.core.runtime.ports.interface import (
     PHASE_MESSAGE_SEGMENT,
     PHASE_THINKING,
     PHASE_TOOL_CALL,

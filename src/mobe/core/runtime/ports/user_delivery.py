@@ -9,6 +9,8 @@ from typing import Protocol, runtime_checkable
 
 from mobe.kernel import AdmissionResult, canonical_user_uri, parse_user_uri
 
+from .transport.api import Registration
+
 LEGACY_USER_DELIVERY_ABSENT = "LEGACY_USER_DELIVERY_ABSENT"
 
 
@@ -91,11 +93,6 @@ class ReceivingJournal(Protocol):
                 successor_key_id: str | None = None) -> list[list[str]]: ...
     def install(self, policy: dict, rows: list[list[str]], *, local_key_id: str | None = None,
                 pairing_fingerprint: str | None = None, lineage=()) -> None: ...
-
-
-@runtime_checkable
-class Registration(Protocol):
-    def close(self) -> None: ...
 
 
 @runtime_checkable

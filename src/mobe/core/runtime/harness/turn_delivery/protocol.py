@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 from mobe.kernel import TURN_HOOKS_ACTOR_NAME, parse_agent_uri
+
+if TYPE_CHECKING:
+    from mobe.core.domain.messaging.interface import InboxMessage
 
 #: The reserved daemon actor that runs an agent's hook handler exchanges
 #: (rulings 45/51; registration guarded per ruling 63).  A hook request is

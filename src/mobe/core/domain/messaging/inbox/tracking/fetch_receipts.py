@@ -10,7 +10,7 @@ import threading
 from dataclasses import dataclass
 
 from mobe.kernel import ActorSpec, AdmissionResult
-from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.runtime.ports.interface import KeySpace
 
 
 @dataclass(frozen=True, slots=True)

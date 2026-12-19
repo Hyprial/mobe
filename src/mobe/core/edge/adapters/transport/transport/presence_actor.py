@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from typing import TYPE_CHECKING
 from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
+from mobe.core.runtime.ports.interface import ActorOnlineTransition, PresenceProjection
 from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import EffectCompleted, EffectRequest
 
@@ -29,23 +30,6 @@ class PresenceChanged:
     revision: int = 0
     deadline: float | None = None
     refresh: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class PresenceProjection:
-    generation: int
-    actors: frozenset[str] = frozenset()
-    mailboxes: frozenset[str] = frozenset()
-    complete: bool = True
-    rejected: int = 0
-    online_sequence: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class ActorOnlineTransition:
-    generation: int
-    actor: str
-    sequence: int = 0
 
 
 class PresenceAuthority:

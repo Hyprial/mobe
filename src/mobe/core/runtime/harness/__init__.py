@@ -14,6 +14,12 @@ if TYPE_CHECKING:
     from mobe.core.edge.adapters.harness.codex.client import CodexAppServerProcess as CodexAppServerProcess
     from mobe.core.edge.adapters.harness.codex.app_server import CodexInteractiveAppServer as CodexInteractiveAppServer
     from mobe.core.edge.adapters.harness.codex.carrier import CodexInteractiveCarrier as CodexInteractiveCarrier
+    from mobe.core.runtime.harness.probe import ComboSpec as ComboSpec
+    from mobe.core.runtime.harness.probe import ProbeRun as ProbeRun
+    from mobe.core.runtime.harness.probe import ProbeRunner as ProbeRunner
+    from mobe.core.runtime.harness.probe import RuntimeProber as RuntimeProber
+    from mobe.core.runtime.harness.probe import classify_run as classify_run
+    from mobe.core.runtime.harness.probe import probe_combinations as probe_combinations
     from mobe.core.runtime.harness.protocol.common import HarnessStartError as HarnessStartError
     from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher as HarnessLauncher
     from mobe.core.runtime.harness.runtime.ports import ConfirmHarnessMemberObservationCommand as ConfirmHarnessMemberObservationCommand
@@ -42,6 +48,12 @@ _EXPORTS = {
     'CodexAppServerProcess': ('mobe.core.edge.adapters.harness.codex.client', 'CodexAppServerProcess'),
     'CodexInteractiveAppServer': ('mobe.core.edge.adapters.harness.codex.app_server', 'CodexInteractiveAppServer'),
     'CodexInteractiveCarrier': ('mobe.core.edge.adapters.harness.codex.carrier', 'CodexInteractiveCarrier'),
+    'ComboSpec': ('mobe.core.runtime.harness.probe', 'ComboSpec'),
+    'ProbeRun': ('mobe.core.runtime.harness.probe', 'ProbeRun'),
+    'ProbeRunner': ('mobe.core.runtime.harness.probe', 'ProbeRunner'),
+    'RuntimeProber': ('mobe.core.runtime.harness.probe', 'RuntimeProber'),
+    'classify_run': ('mobe.core.runtime.harness.probe', 'classify_run'),
+    'probe_combinations': ('mobe.core.runtime.harness.probe', 'probe_combinations'),
     'HarnessStartError': ('mobe.core.runtime.harness.protocol.common', 'HarnessStartError'),
     'HarnessLauncher': ('mobe.core.runtime.harness.runtime.launcher', 'HarnessLauncher'),
     'ConfirmHarnessMemberObservationCommand': ('mobe.core.runtime.harness.runtime.ports', 'ConfirmHarnessMemberObservationCommand'),
@@ -68,6 +80,7 @@ __all__ = [
     "CodexAppServerProcess",
     "CodexInteractiveAppServer",
     "CodexInteractiveCarrier",
+    "ComboSpec",
     "ConcurrentTurnProcess",
     "ConfirmHarnessMemberObservationCommand",
     "HarnessFailureNotice",
@@ -76,13 +89,18 @@ __all__ = [
     "HarnessStartError",
     "PiRpcClient",
     "PiRpcProcess",
+    "ProbeRun",
+    "ProbeRunner",
     "PythonHarnessProcess",
+    "RuntimeProber",
     "SequentialTurnProcess",
     "StreamingTurnProcess",
     "TurnClient",
     "TurnRuntime",
+    "classify_run",
     "is_streaming_spec",
     "launch_model_selection_error",
+    "probe_combinations",
     "reconcile_snapshot",
     "running_interactive_members",
     "safe_gateway_setting",

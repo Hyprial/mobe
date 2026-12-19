@@ -43,7 +43,7 @@ from typing import Any
 
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
 from mobe.core.domain.messaging.conversations.record.kinds import tags_for
-from mobe.core.domain.cells.user_agent.local_target import canonical_user_end
+from mobe.core.domain.cells.interface import canonical_user_end
 from mobe.kernel import is_agent_id_segment, is_group_id_segment, parse_user_uri
 
 GROUP_RECORD_FORMAT = "mobe-group-record/v1"

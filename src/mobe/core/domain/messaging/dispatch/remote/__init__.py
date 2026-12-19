@@ -22,10 +22,13 @@ from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import ipc_errors
 from mobe.core.domain.messaging.dispatch.identity import dispatch_message_id
 from mobe.identity import PacError
-from mobe.core.domain.pac.graphs.reactor import PacReactor
-from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
-from mobe.core.domain.pac.workflows.graphs import input_token
-from mobe.core.domain.pac.workflows.outputs import validate_workflow_output_text
+from mobe.core.domain.pac.interface import (
+    PacGraphStore,
+    PacReactor,
+    default_database_path,
+    input_token,
+    validate_workflow_output_text,
+)
 from mobe.kernel import parse_agent_uri
 from mobe.core.domain.messaging.dispatch.remote.wire import (
     RemoteWire,
@@ -838,9 +841,7 @@ class RemoteWorkflow:
                 if action == "complete":
                     context = None
                     if expansion is not None:
-                        from mobe.core.domain.pac.graphs.authority.expansion import (
-                            prepare_expansion,
-                        )
+                        from mobe.core.domain.pac.interface import prepare_expansion
 
                         prepare = (
                             self.graph_authority.prepare_expansion

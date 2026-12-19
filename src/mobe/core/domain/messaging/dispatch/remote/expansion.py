@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from mobe.core.domain.pac.contracts.expansion.document import (
+from mobe.core.domain.pac.interface import (
     MAX_EXPANSION_TEXT,
     expansion_digest,
 )
@@ -101,13 +101,11 @@ def preview_origin_expansion(app, database, grant, data) -> dict[str, Any]:
 
     from time import time_ns
 
-    from mobe.core.domain.pac.graphs.authority.expansion import (
+    from mobe.core.domain.pac.interface import (
+        PacGraphStore,
+        expansion_deadline_ms,
         expansion_preview,
         prepare_expansion,
-    )
-    from mobe.core.domain.pac.storage.store import PacGraphStore
-    from mobe.core.domain.pac.workflows.expansion.transactions import (
-        expansion_deadline_ms,
     )
 
     placeholder = data.get("nodeId")

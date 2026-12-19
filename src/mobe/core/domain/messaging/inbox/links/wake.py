@@ -13,7 +13,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from mobe.kernel import PortAdmission, PortCommandRejected
-from mobe.core.edge.adapters.transport.transport.presence_actor import (
+from mobe.core.runtime.ports.interface import (
     ActorOnlineTransition,
     PresenceProjection,
 )

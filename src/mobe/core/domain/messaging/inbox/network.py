@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from mobe.core.domain.messaging.inbox.envelope.transport import EnvelopeStampingTransport
 from mobe.core.domain.messaging.inbox.links.zenoh_link import ZenohDeliveryTransport
-from mobe.core.edge.adapters.transport.transport import KeySpace, PresenceView, TransportSession
+from mobe.core.runtime.ports.interface import KeySpace, PresenceView, TransportSession
 
 
 def stamped_network_transport(

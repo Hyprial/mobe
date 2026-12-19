@@ -55,7 +55,7 @@ from functools import wraps
 from typing import Any, TypeVar
 from uuid import NAMESPACE_URL, uuid5
 
-from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSession
+from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSession
 from mobe.kernel import is_user_id_segment, parse_agent_uri, parse_user_uri
 
 STATUS_FRAME_SCHEMA = "mobe-delivery-status/v1"

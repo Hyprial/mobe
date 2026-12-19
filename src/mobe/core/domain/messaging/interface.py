@@ -49,12 +49,15 @@ from .conversations import (
     update_blocks,
 )
 from .conversations.groups.log import FeedReplyUnavailable
+from .conversations.ids import default_conversation_id, endpoint_key
 from .conversations.read import row_conversation
 from .feed import PersonalState, ViewerState
 from .inbox import (
-    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, InboxService, MemoryDeliveryTransport,
+    ConsumptionState,
+    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, InboxPort, InboxService, MemoryDeliveryTransport,
     decode_delivery_frame, encode_delivery_frame,
 )
+from .inbox.authority.read import delivery_pending
 from .inbox.contracts.settlement import settle_hint_for
 from .inbox.contracts.summary import check_summary, summary_from_text
 from .inbox.authority.turns import TurnRoute, TurnRouteReader
@@ -83,14 +86,19 @@ __all__ = [
     "ordered",
     "MEMBER_AGENT",
     "MEMBER_USER",
+    "ConsumptionState",
     "DEFAULT_HOLD_TTL_MS",
     "DeliveryLifecycle",
     "InboxAuthorityUnavailable",
     "InboxMessage",
+    "InboxPort",
     "InboxService",
     "MemoryDeliveryTransport",
     "decode_delivery_frame",
+    "default_conversation_id",
+    "delivery_pending",
     "encode_delivery_frame",
+    "endpoint_key",
     "BlockCoverage",
     "BlockEdit",
     "SessionBlock",

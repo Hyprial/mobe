@@ -10,7 +10,7 @@ from time import monotonic
 from uuid import uuid4
 
 from mobe.identity import PacError
-from mobe.core.edge.adapters.transport.transport.keys import KeySpace
+from mobe.core.runtime.ports.interface import KeySpace
 from mobe.kernel import parse_agent_uri
 
 MAX_FRAME = 256 * 1024

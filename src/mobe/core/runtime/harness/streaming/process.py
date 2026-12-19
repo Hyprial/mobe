@@ -23,7 +23,7 @@ from mobe.core.runtime.ports import (
     classify_harness_failure,
 )
 from mobe.kernel import ProcessLiveness, ProcessLivenessState
-from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent
+from mobe.core.runtime.ports.interface import ProgressEvent
 from mobe.kernel import Logger
 
 if TYPE_CHECKING:
@@ -543,11 +543,9 @@ class SequentialTurnProcess(
                             channel = getattr(self, "worker_channel", None)
                             if channel is not None:
                                 from mobe.core.domain.pac.contracts.delivery import (ALREADY_CONSUMED, EXPIRED, TERMINALLY_FAILED, WITHDRAWN, delivery_current)
-                                from mobe.core.domain.messaging.inbox.authority.read import (
-                                    delivery_pending,
-                                )
-                                from mobe.core.domain.messaging.inbox.service.state import (
+                                from mobe.core.domain.messaging.interface import (
                                     ConsumptionState,
+                                    delivery_pending,
                                 )
                                 from mobe.core.domain.pac.contracts.bindings import (
                                     RemoteWorkflowUnavailable,

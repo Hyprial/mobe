@@ -26,7 +26,7 @@ _HUMAN_GATES_FIELD = re.compile(r"\bhuman_gates\s*:")
 
 
 def _is_user_agent_target(target: str, capabilities: Mapping[str, Any]) -> bool:
-    from mobe.core.domain.cells.user_agent.naming import USER_AGENT_TEMPLATE, is_user_agent_address
+    from mobe.core.domain.cells.interface import USER_AGENT_TEMPLATE, is_user_agent_address
 
     return capabilities.get("template") == USER_AGENT_TEMPLATE or is_user_agent_address(target)
 
