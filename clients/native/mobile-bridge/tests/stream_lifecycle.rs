@@ -40,6 +40,7 @@ struct StreamBus {
     live_clients: BTreeMap<String, Vec<u64>>,
     max_live_clients: usize,
     sse_tail: BTreeMap<String, VecDeque<Vec<u8>>>,
+    failing_dials: usize,
 }
 
 impl StreamBus {
@@ -77,6 +78,19 @@ impl ScriptedStreamTransport {
 
     fn max_live_clients(&self) -> usize {
         self.bus.lock().unwrap().max_live_clients
+    }
+
+    fn live_clients(&self, server_public: &str) -> usize {
+        self.bus
+            .lock()
+            .unwrap()
+            .live_clients
+            .get(server_public)
+            .map_or(0, Vec::len)
+    }
+
+    fn fail_next_dials(&self, count: usize) {
+        self.bus.lock().unwrap().failing_dials = count;
     }
 
     fn push_sse(&self, server_public: &str, bytes: &[u8]) {
@@ -156,7 +170,14 @@ impl TunnelClient for ScriptedStreamClient {
         if self.closed {
             return Err(TransportError::Closed);
         }
-        self.bus.lock().unwrap().dial_count += 1;
+        {
+            let mut bus = self.bus.lock().unwrap();
+            if bus.failing_dials > 0 {
+                bus.failing_dials -= 1;
+                return Err(TransportError::Transport("dial failed".into()));
+            }
+            bus.dial_count += 1;
+        }
         Ok(ScriptedStreamConn {
             server_public: self.server_public.clone(),
             client_id: self.client_id,
@@ -920,5 +941,67 @@ fn event_stream_and_rpc_reconnects_share_one_tunnel_client() {
     push_status_reply(&transport, &sp);
     ctrl.invoke(&host, &generation, "daemon.status", json!({}))
         .unwrap();
+    assert_eq!(transport.max_live_clients(), 1);
+}
+
+#[test]
+fn event_stream_reopens_on_one_client_after_transient_loss() {
+    let tmp = TempDir::new().unwrap();
+    let transport = ScriptedStreamTransport::default();
+    let vault = InMemoryVault::default();
+    let sp = server_pub(10);
+    let (host, intro) = intro_json("u:owner-r", &sp, 7461);
+    vault
+        .store_bearer(&host, "RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR")
+        .unwrap();
+    let mut config = MobileControllerConfig::default();
+    config.session_timeouts.idle_reconnect_ms = 0;
+    let ctrl = MobileController::open_in_dir(transport.clone(), vault, tmp.path(), config).unwrap();
+    ctrl.import_intro(&intro, Some("PC R")).unwrap();
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    let generation = match ctrl.connect_host(&host).unwrap() {
+        ShellState::Connected { descriptor, .. } => descriptor.generation,
+        other => panic!("expected connected, got {other:?}"),
+    };
+
+    let open_sse: &'static [u8] = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_stream_open_reply(&transport, &sp, open_sse);
+    let first = ctrl
+        .stream_open(&host, &generation, "daemon.subscribe", json!({}))
+        .unwrap();
+    assert_eq!(ctrl.stream_read(&first).unwrap().unwrap(), open_sse);
+    transport.fail_next_dials(1);
+    let lost = ctrl
+        .invoke(&host, &generation, "daemon.status", json!({}))
+        .unwrap_err();
+    assert_eq!(lost.code, "HOST_BRIDGE_TRANSPORT_ERROR");
+    assert_eq!(ctrl.active_stream_count(), 0);
+    assert_eq!(transport.live_clients(&sp), 0);
+
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    let generation = match ctrl.connect_host(&host).unwrap() {
+        ShellState::Connected { descriptor, .. } => descriptor.generation,
+        other => panic!("expected connected after reconnect, got {other:?}"),
+    };
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_stream_open_reply(&transport, &sp, open_sse);
+    let second = ctrl
+        .stream_open(&host, &generation, "daemon.subscribe", json!({}))
+        .unwrap();
+    assert_eq!(ctrl.stream_read(&second).unwrap().unwrap(), open_sse);
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_status_reply(&transport, &sp);
+    ctrl.invoke(&host, &generation, "daemon.status", json!({}))
+        .unwrap();
+    let history = b"event: history\ndata: {\"type\":\"history\",\"seq\":2}\n\n";
+    transport.push_sse(&sp, history);
+    assert_eq!(
+        ctrl.stream_read(&second).unwrap().as_deref(),
+        Some(&history[..])
+    );
+    assert_eq!(transport.live_clients(&sp), 1);
     assert_eq!(transport.max_live_clients(), 1);
 }
