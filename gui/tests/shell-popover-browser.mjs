@@ -89,62 +89,144 @@ test('notification contrast, keyboard focus and feedback motion follow the theme
   }
 });
 
-test('organisation switcher columns align across depths and management permissions', async t => {
+async function switcherColumns(list) {
+  await document.fonts.ready;
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const body = list.closest('.ui-popover-frame__body');
+  const css = getComputedStyle(body);
+  const left = body.getBoundingClientRect().left + parseFloat(css.paddingLeft);
+  const right = body.getBoundingClientRect().right - parseFloat(css.paddingRight);
+  const text = element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return range.getBoundingClientRect();
+  };
+  const fits = (box, content, bounds) => box.width >= 24 && box.height >= 24
+    && box.left >= Math.max(left, bounds.left) && box.right <= Math.min(right, bounds.right)
+    && content.width > 0 && box.left <= content.left && content.right <= box.right
+    && box.top <= content.top && content.bottom <= box.bottom;
+  const hits = el => {
+    const { left: x, top: y, width: w, height: h } = el.getBoundingClientRect();
+    return [2, w / 2, w - 2].every(dx => el.contains(document.elementFromPoint(x + dx, y + h / 2)));
+  };
+  return Array.from(list.children).filter(row => row.getBoundingClientRect().height > 0).map(row => {
+    const bounds = row.getBoundingClientRect();
+    const avatar = row.querySelector('.ui-avatar').getBoundingClientRect();
+    const name = row.querySelector('.org-switcher__name');
+    const title = text(name);
+    const role = text(row.querySelector('.org-switcher__role'));
+    const roster = row.querySelector('[aria-label^="组织名册 · "]');
+    const gear = roster.querySelector('svg').getBoundingClientRect();
+    const manage = row.querySelector('[aria-label^="管理 "]');
+    const label = manage && text(manage.querySelector('.ui-button__label'));
+    const target = roster.getBoundingClientRect();
+    const button = manage?.getBoundingClientRect();
+    const toggle = row.querySelector('[aria-expanded]');
+    const toggleBox = toggle?.getBoundingClientRect();
+    return {
+      org: row.dataset.org, depth: row.dataset.depth, avatar: avatar.left, title: title.left, role: role.left,
+      gear: gear.left, manage: label?.left, endInset: label && bounds.right - label.right,
+      weight: Number(getComputedStyle(name).fontWeight), color: getComputedStyle(name).color,
+      textFits: avatar.left >= left && avatar.right <= Math.min(title.left, role.left)
+        && Math.max(title.right, role.right) <= target.left,
+      actionsFit: fits(target, gear, bounds) && (!button || (target.right <= button.left && fits(button, label, bounds))),
+      toggle: toggle && {
+        name: toggle.getAttribute('aria-label'), expanded: toggle.getAttribute('aria-expanded'),
+        controls: toggle.getAttribute('aria-controls') ?? '',
+        fits: fits(toggleBox, toggle.querySelector('svg').getBoundingClientRect(), bounds)
+          && toggleBox.right <= avatar.left && hits(toggle),
+      },
+    };
+  });
+}
+
+test('organisation switcher discloses sub-organisations with aligned columns', { timeout: 180_000 }, async t => {
   const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
   t.after(() => browser.close());
   const cases = { 'onboarding.status': 'first-run-recorded', 'org.list': 'multi-org-with-sub-org' };
   const problems = [];
-  for (const width of [1440, 760, 320]) {
-    await withContractMockView({ cases }, async view => {
+  const checkColumns = (rows, where) => {
+    for (const column of ['avatar', 'title', 'role', 'gear', 'manage']) {
+      const starts = rows.map(row => row[column]).filter(x => x !== undefined);
+      if (Math.max(...starts) - Math.min(...starts) > 1) problems.push({ where, column, starts });
+    }
+    for (const row of rows) {
+      if (!row.textFits || !row.actionsFit || Math.abs(row.title - row.role) > 1
+        || (row.manage !== undefined && row.endInset < 8)) problems.push({ where, row });
+    }
+  };
+  const shot = async (page, where, state) => {
+    if (!process.env.MOBE_ORG_TREE_SHOTS) return;
+    await page.locator('.ui-popover-frame').screenshot({ path: `${process.env.MOBE_ORG_TREE_SHOTS}/${where}-${state}.png` });
+  };
+  for (const colorScheme of ['light', 'dark']) {
+    for (const width of [1440, 760, 375, 320]) {
+      await withContractMockView({ cases }, async view => {
+        const where = `${colorScheme}-${width}`;
+        const page = await browser.newPage({ colorScheme, viewport: { width, height: 900 }, reducedMotion: 'reduce' });
+        page.setDefaultTimeout(8000);
+        await page.goto(view.launchUrl());
+        await page.getByRole('button', { name: '当前组织，点击切换' }).click();
+        const list = page.locator('.org-switcher__list');
+        await page.locator('.org-switcher__row').nth(2).waitFor();
+        const initial = await list.evaluate(switcherColumns);
+        assert.deepEqual(initial.map(row => [row.depth, row.manage !== undefined]), [['0', true], ['1', true], ['0', false]], where);
+        checkColumns(initial, where + '-open');
+        await shot(page, where, 'expanded');
+        const [parent, child, sibling] = initial;
+        assert.ok(parent.toggle, `${where}: parent has no disclosure`);
+        assert.equal(child.toggle, null, `${where}: leaf child has a disclosure`);
+        assert.equal(sibling.toggle, null, `${where}: leaf parent has a disclosure`);
+        assert.equal(parent.toggle.expanded, 'true', where);
+        assert.ok(parent.toggle.fits, `${where}: toggle target ${JSON.stringify(parent.toggle)}`);
+        assert.match(parent.toggle.name, /子组织/);
+        assert.ok(parent.weight > child.weight && parent.color !== child.color, `${where}: hierarchy ${JSON.stringify([parent, child])}`);
+        const childId = await page.locator(`.org-switcher__row[data-org="${child.org}"]`).getAttribute('id');
+        assert.ok(childId && parent.toggle.controls.split(' ').includes(childId), `${where}: aria-controls`);
+
+        const toggle = page.locator(`.org-switcher__row[data-org="${parent.org}"] [aria-expanded]`);
+        await page.locator(`.org-switcher__row[data-org="${parent.org}"] .org-switcher__select`).focus();
+        await page.keyboard.press('Shift+Tab');
+        const focus = await toggle.evaluate(el => {
+          const css = getComputedStyle(el);
+          return { active: document.activeElement === el, visible: el.matches(':focus-visible'), outline: css.outlineStyle, width: parseFloat(css.outlineWidth) };
+        });
+        assert.ok(focus.active && focus.visible && focus.outline !== 'none' && focus.width >= 2, `${where}: focus ${JSON.stringify(focus)}`);
+
+        await toggle.click();
+        const collapsed = await list.evaluate(switcherColumns);
+        assert.deepEqual(collapsed.map(row => row.org), [parent.org, sibling.org], `${where}: collapse`);
+        assert.equal(collapsed[0].toggle.expanded, 'false', where);
+        assert.ok(await page.locator(`.org-switcher__row[data-org="${child.org}"]`).isHidden(), `${where}: child still painted`);
+        assert.equal(collapsed[0].toggle.name, parent.toggle.name, `${where}: label must be stable`);
+        checkColumns(collapsed, where + '-closed');
+        await shot(page, where, 'collapsed');
+
+        await toggle.focus();
+        await page.keyboard.press('Enter');
+        const reopened = await list.evaluate(switcherColumns);
+        assert.deepEqual(reopened.map(row => row.org), initial.map(row => row.org), `${where}: expand`);
+        assert.equal(reopened[0].toggle.expanded, 'true', where);
+        checkColumns(reopened, where + '-reopened');
+
+        await page.keyboard.press('Escape');
+        await list.waitFor({ state: 'detached' });
+        await page.close();
+      });
+    }
+  }
+  for (const width of [1440, 320]) {
+    await withContractMockView({ cases: { ...cases, 'org.list': 'work-org-owner' } }, async view => {
       const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
       await page.goto(view.launchUrl());
       await page.getByRole('button', { name: '当前组织，点击切换' }).click();
-      await page.locator('.org-switcher__row').nth(2).waitFor();
-      const rows = await page.locator('.org-switcher__list').evaluate(async list => {
-        await document.fonts.ready;
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const body = list.closest('.ui-popover-frame__body');
-        const css = getComputedStyle(body);
-        const left = body.getBoundingClientRect().left + parseFloat(css.paddingLeft);
-        const right = body.getBoundingClientRect().right - parseFloat(css.paddingRight);
-        const text = element => {
-          const range = document.createRange();
-          range.selectNodeContents(element);
-          return range.getBoundingClientRect();
-        };
-        return Array.from(list.children, row => {
-          const bounds = row.getBoundingClientRect();
-          const avatar = row.querySelector('.ui-avatar').getBoundingClientRect();
-          const title = text(row.querySelector('.org-switcher__name'));
-          const role = text(row.querySelector('.org-switcher__role'));
-          const roster = row.querySelector('[aria-label^="组织名册 · "]');
-          const gear = roster.querySelector('svg').getBoundingClientRect();
-          const manage = row.querySelector('[aria-label^="管理 "]');
-          const label = manage && text(manage.querySelector('.ui-button__label'));
-          const target = roster.getBoundingClientRect();
-          const button = manage?.getBoundingClientRect();
-          const fits = (box, content) => box.width >= 24 && box.height >= 24
-            && box.left >= Math.max(left, bounds.left) && box.right <= Math.min(right, bounds.right)
-            && content.width > 0 && box.left <= content.left && content.right <= box.right
-            && box.top <= content.top && content.bottom <= box.bottom;
-          return {
-            depth: row.dataset.depth, avatar: avatar.left, title: title.left, role: role.left,
-            gear: gear.left, manage: label?.left, endInset: label && bounds.right - label.right,
-            textFits: avatar.left >= left && avatar.right <= Math.min(title.left, role.left)
-              && Math.max(title.right, role.right) <= target.left,
-            actionsFit: fits(target, gear) && (!button || (target.right <= button.left && fits(button, label))),
-          };
-        });
-      });
-      assert.deepEqual(rows.map(row => [row.depth, row.manage !== undefined]), [['0', true], ['1', true], ['0', false]]);
-      for (const column of ['avatar', 'title', 'role', 'gear', 'manage']) {
-        const starts = rows.map(row => row[column]).filter(x => x !== undefined);
-        if (Math.max(...starts) - Math.min(...starts) > 1) problems.push({ width, column, starts });
-      }
-      for (const row of rows) {
-        if (!row.textFits || !row.actionsFit || Math.abs(row.title - row.role) > 1
-          || (row.manage !== undefined && row.endInset < 8)) problems.push({ width, row });
-      }
+      const list = page.locator('.org-switcher__list');
+      await page.locator('.org-switcher__row').first().waitFor();
+      const flat = await list.evaluate(switcherColumns);
+      assert.equal(flat.length, 1);
+      assert.equal(flat[0].toggle, null);
+      checkColumns(flat, `flat-${width}`);
+      assert.equal(await list.evaluate(el => el.querySelector('.org-switcher__row').children[0].classList.contains('org-switcher__select')), true);
       await page.close();
     });
   }

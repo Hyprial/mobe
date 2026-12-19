@@ -1,6 +1,9 @@
 /*
  * Decision record (GUI rework P3 layer A, 2026-12-09): organisation entry styles consume only `--ui-*` tokens.
  * All rows share the same action columns, including rows without management rights.
+ * #1342 batch 1b (2026-12-20): a list with a sub-organisation reserves a leading chevron column on every row, so
+ * avatars, titles, roster and manage stay in one column at every depth. Depth reads through weight and muted ink;
+ * child rows draw a hairline guide in the chevron column instead of an indent.
  */
 
 .org-pill {
@@ -53,6 +56,62 @@
 
 .org-switcher__list:has(.org-switcher__manage) .org-switcher__row {
   grid-template-columns: minmax(0, 1fr) auto var(--ui-control-height-md);
+}
+
+.org-switcher__list--tree .org-switcher__row {
+  grid-template-columns: var(--ui-space-6) minmax(0, 1fr) auto;
+  padding-inline-start: var(--ui-space-1);
+}
+
+.org-switcher__list--tree:has(.org-switcher__manage) .org-switcher__row {
+  grid-template-columns: var(--ui-space-6) minmax(0, 1fr) auto var(--ui-control-height-md);
+}
+
+.org-switcher__row[hidden] {
+  display: none;
+}
+
+.org-switcher__row .ui-icon-button.org-switcher__toggle {
+  width: var(--ui-space-6);
+  height: var(--ui-space-8);
+  background: transparent;
+  color: var(--ui-ink-3);
+}
+
+.org-switcher__row .ui-icon-button.org-switcher__toggle:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-1);
+}
+
+.org-switcher__toggle svg {
+  transition: transform var(--ui-motion-fast) var(--ui-ease-standard);
+}
+
+.org-switcher__toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.org-switcher__lead {
+  align-self: stretch;
+  position: relative;
+}
+
+.org-switcher__row:not([data-depth="0"]) .org-switcher__lead::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(50% - 0.5px);
+  width: 1px;
+  background: var(--ui-border);
+}
+
+.org-switcher__row[data-depth="0"] .org-switcher__name {
+  font-weight: var(--ui-weight-medium);
+}
+
+.org-switcher__row:not([data-depth="0"]) .org-switcher__name {
+  color: var(--ui-ink-2);
+  font-weight: var(--ui-weight-regular);
 }
 
 .org-switcher__row .ui-button.org-switcher__manage {
