@@ -5260,7 +5260,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-470 Zenoh detach 测试第三个监听器绑定时报端口占用
 
-- 现象与依据。2026-12-19，[#1370 首轮 pytest (1)](https://github.com/Hyprial/mobe/actions/runs/50501257223/job/155824901145) 在 `ff16368e7b` 的 `tests/daemon/forwarding/redial/test_detach_zenoh.py:349` 创建第三个监听器 `peer_configured` 时，`zenoh.open` 报 `Address already in use (os error 98)`。日志和 JUnit 均指向同一用例，尚未执行 detach 断言。
+- 现象与依据。2026-12-19，#1370 首轮 pytest (1)（运行 `50501257223`，作业 `155824901145`） 在 `ff16368e7b` 的 `tests/daemon/forwarding/redial/test_detach_zenoh.py:349` 创建第三个监听器 `peer_configured` 时，`zenoh.open` 报 `Address already in use (os error 98)`。日志和 JUnit 均指向同一用例，尚未执行 detach 断言。
 - 影响与原因。该分片失败。测试先分别探测并释放三个端口，再依次绑定。端口可能被重复分配或被其他进程占用，当时的占用方未知。没有证据表明产品的 detach 行为异常。
-- 决定与规避。待复核。以 [50502773382](https://github.com/Hyprial/mobe/actions/runs/50502773382) 为最新一次的 100 个 gate 共 109 次尝试，抓取时 50 个失败和 28 个取消的 pytest 分片日志中仅上述一例。保留首轮日志并单独重跑失败分片。再次出现同一错误时，优先验证让监听器直接绑定端口 0 并回读实际地址的测试方案。
+- 决定与规避。待复核。截至运行 `50502773382`，最近 100 个 gate 共 109 次尝试，抓取时 50 个失败和 28 个取消的 pytest 分片日志中仅上述一例。保留首轮日志并单独重跑失败分片。再次出现同一错误时，优先验证让监听器直接绑定端口 0 并回读实际地址的测试方案。
 - 负责人。转发与 Zenoh 集成测试维护者。
