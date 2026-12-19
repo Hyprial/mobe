@@ -24,6 +24,9 @@ use mobe_mobile_bridge::{
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+const OPEN_SSE: &[u8] = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
+const HISTORY_SSE: &[u8] = b"event: history\ndata: {\"type\":\"history\",\"seq\":2}\n\n";
+
 type StreamResponder = Box<dyn FnMut(&Value) -> StreamScript + Send>;
 
 enum StreamScript {
@@ -87,10 +90,6 @@ impl ScriptedStreamTransport {
             .live_clients
             .get(server_public)
             .map_or(0, Vec::len)
-    }
-
-    fn fail_next_dials(&self, count: usize) {
-        self.bus.lock().unwrap().failing_dials = count;
     }
 
     fn push_sse(&self, server_public: &str, bytes: &[u8]) {
@@ -437,7 +436,6 @@ fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch()
     assert_eq!(unary_err.code, "INVALID_ARGUMENT");
 
     push_hello_reply(&transport, &sp_a, "u:owner-a", 1, true);
-    let open_sse = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
     transport.push(
         &sp_a,
         Box::new(move |req| {
@@ -453,7 +451,7 @@ fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch()
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -464,7 +462,7 @@ fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch()
     assert_eq!(ctrl.active_stream_count(), 1);
 
     let first = ctrl.stream_read(&stream_id).unwrap().unwrap();
-    assert_eq!(first, open_sse);
+    assert_eq!(first, OPEN_SSE);
 
     transport.push(
         &sp_a,
@@ -523,7 +521,7 @@ fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch()
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -639,7 +637,6 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
     let (tx_entered, rx_entered) = std::sync::mpsc::channel::<()>();
     let (tx_release, rx_release) = std::sync::mpsc::channel::<()>();
     let rx_release = Arc::new(Mutex::new(rx_release));
-    let open_sse = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
 
     push_hello_reply(&transport, &sp_a, "u:owner-race", 1, true);
     let rx_release_clone = Arc::clone(&rx_release);
@@ -658,7 +655,7 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -693,7 +690,7 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -716,7 +713,7 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -726,7 +723,7 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
     assert_ne!(id1, id2);
     assert_eq!(ctrl.active_stream_count(), 1);
     assert_eq!(ctrl.stream_read(&id1).unwrap(), None);
-    assert_eq!(ctrl.stream_read(&id2).unwrap().unwrap(), open_sse);
+    assert_eq!(ctrl.stream_read(&id2).unwrap().unwrap(), OPEN_SSE);
     ctrl.stream_close(&id2);
     assert_eq!(ctrl.active_stream_count(), 0);
 }
@@ -765,7 +762,6 @@ fn concurrent_stream_open_quota_is_bounded_without_blocking_writes() {
     let (tx_in2, rx_in2) = std::sync::mpsc::channel::<()>();
     let (tx_rel2, rx_rel2) = std::sync::mpsc::channel::<()>();
     let rx_rel2 = Arc::new(Mutex::new(rx_rel2));
-    let open_sse = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
 
     for (tx_in, rx_rel) in [(tx_in1, rx_rel1), (tx_in2, rx_rel2)] {
         push_hello_reply(&transport, &sp_a, "u:owner-quota", 1, true);
@@ -784,7 +780,7 @@ fn concurrent_stream_open_quota_is_bounded_without_blocking_writes() {
                         "dispatch": "dispatched",
                         "mediaType": "text/event-stream"
                     }),
-                    open_sse.to_vec(),
+                    OPEN_SSE.to_vec(),
                 )
             }),
         );
@@ -913,13 +909,12 @@ fn event_stream_and_rpc_reconnects_share_one_tunnel_client() {
         other => panic!("expected connected, got {other:?}"),
     };
 
-    let open_sse: &'static [u8] = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
     push_hello_reply(&transport, &sp, "u:owner-s", 1, true);
-    push_stream_open_reply(&transport, &sp, open_sse);
+    push_stream_open_reply(&transport, &sp, OPEN_SSE);
     let stream_id = ctrl
         .stream_open(&host, &generation, "daemon.subscribe", json!({}))
         .unwrap();
-    assert_eq!(ctrl.stream_read(&stream_id).unwrap().unwrap(), open_sse);
+    assert_eq!(ctrl.stream_read(&stream_id).unwrap().unwrap(), OPEN_SSE);
 
     for _ in 0..2 {
         push_hello_reply(&transport, &sp, "u:owner-s", 1, true);
@@ -928,11 +923,10 @@ fn event_stream_and_rpc_reconnects_share_one_tunnel_client() {
             .unwrap();
     }
 
-    let history = b"event: history\ndata: {\"type\":\"history\",\"seq\":2}\n\n";
-    transport.push_sse(&sp, history);
+    transport.push_sse(&sp, HISTORY_SSE);
     assert_eq!(
         ctrl.stream_read(&stream_id).unwrap().as_deref(),
-        Some(&history[..])
+        Some(HISTORY_SSE)
     );
     assert_eq!(transport.max_live_clients(), 1);
 
@@ -965,14 +959,13 @@ fn event_stream_reopens_on_one_client_after_transient_loss() {
         other => panic!("expected connected, got {other:?}"),
     };
 
-    let open_sse: &'static [u8] = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
     push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
-    push_stream_open_reply(&transport, &sp, open_sse);
+    push_stream_open_reply(&transport, &sp, OPEN_SSE);
     let first = ctrl
         .stream_open(&host, &generation, "daemon.subscribe", json!({}))
         .unwrap();
-    assert_eq!(ctrl.stream_read(&first).unwrap().unwrap(), open_sse);
-    transport.fail_next_dials(1);
+    assert_eq!(ctrl.stream_read(&first).unwrap().unwrap(), OPEN_SSE);
+    transport.bus.lock().unwrap().failing_dials = 1;
     let lost = ctrl
         .invoke(&host, &generation, "daemon.status", json!({}))
         .unwrap_err();
@@ -987,20 +980,19 @@ fn event_stream_reopens_on_one_client_after_transient_loss() {
         other => panic!("expected connected after reconnect, got {other:?}"),
     };
     push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
-    push_stream_open_reply(&transport, &sp, open_sse);
+    push_stream_open_reply(&transport, &sp, OPEN_SSE);
     let second = ctrl
         .stream_open(&host, &generation, "daemon.subscribe", json!({}))
         .unwrap();
-    assert_eq!(ctrl.stream_read(&second).unwrap().unwrap(), open_sse);
+    assert_eq!(ctrl.stream_read(&second).unwrap().unwrap(), OPEN_SSE);
     push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
     push_status_reply(&transport, &sp);
     ctrl.invoke(&host, &generation, "daemon.status", json!({}))
         .unwrap();
-    let history = b"event: history\ndata: {\"type\":\"history\",\"seq\":2}\n\n";
-    transport.push_sse(&sp, history);
+    transport.push_sse(&sp, HISTORY_SSE);
     assert_eq!(
         ctrl.stream_read(&second).unwrap().as_deref(),
-        Some(&history[..])
+        Some(HISTORY_SSE)
     );
     assert_eq!(transport.live_clients(&sp), 1);
     assert_eq!(transport.max_live_clients(), 1);
