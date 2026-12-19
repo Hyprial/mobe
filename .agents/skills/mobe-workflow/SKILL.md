@@ -401,7 +401,7 @@ review, verification, or cleanup requirements.
 
 ## GitHub Project task and merge loop (owner instruction, 2026-12-19)
 
-This workspace uses GitHub Project `Hyprial/1` as the task source of truth for
+This workspace uses GitHub Project `1` as the task source of truth for
 this agent. A view URL is only an entry point. Before selecting work, read all
 Project items associated with `jjkysy` across every view and filter. View 5
 (`assignee:@me`) is the complete assigned set when it resolves to this agent.
