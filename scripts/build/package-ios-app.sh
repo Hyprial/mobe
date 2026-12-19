@@ -20,6 +20,10 @@
 #   argument check run before the host check ("uname -s" must be Darwin), so
 #   the fail-closed message is the same on macOS and on a Linux CI host
 #   (PR #426, gate/pytest (2), 2026-12-08).
+# - Info.plist declares an empty UILaunchScreen dictionary (#1353, 2026-12-20).
+#   Without a launch screen iOS treats the app as legacy and letterboxes it at
+#   320x480; an empty dictionary (iOS 14+) is enough for a hand-assembled bundle
+#   without a storyboard. The build fails if plutil cannot extract it.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -234,6 +238,8 @@ cat > "$APP_BUNDLE/Info.plist" <<EOF
     <true/>
     <key>MinimumOSVersion</key>
     <string>$MIN_IOS_VERSION</string>
+    <key>UILaunchScreen</key>
+    <dict/>
     <key>UIDeviceFamily</key>
     <array>
         <integer>1</integer>
@@ -244,6 +250,8 @@ cat > "$APP_BUNDLE/Info.plist" <<EOF
 EOF
 
 plutil -lint "$APP_BUNDLE/Info.plist" >/dev/null
+plutil -extract UILaunchScreen raw -expect dictionary "$APP_BUNDLE/Info.plist" >/dev/null 2>&1 || \
+    fail "Info.plist has no UILaunchScreen dictionary; iOS would run the app in 320x480 compatibility mode"
 
 FILE_OUTPUT="$(file "$APP_BUNDLE/Mobe")"
 [[ "$FILE_OUTPUT" == *"Mach-O 64-bit executable arm64"* ]] || \

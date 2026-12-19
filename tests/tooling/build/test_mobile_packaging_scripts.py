@@ -8,11 +8,15 @@ Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
   zero writes to ~/.android or ~/Library/Android.
 - Verifies build-tailcat-mobile.sh Linux host compatibility (GNU stat -c %s and
   linux-x86_64 NDK prebuilt detection) plus fail-closed behavior on an empty NDK.
+- Parses the iOS Info.plist heredoc statically for both target modes and requires a
+  UILaunchScreen dictionary plus the script's plutil check for it (#1353, 2026-12-20),
+  so the check runs on Linux CI without Xcode.
 """
 
 from __future__ import annotations
 
 import os
+import plistlib
 import stat
 import subprocess
 from pathlib import Path
@@ -235,3 +239,28 @@ def test_build_tailcat_mobile_supports_linux_ndk_and_gnu_stat(tmp_path: Path) ->
     )
     assert bad.returncode != 0
     assert "Android NDK has no supported host toolchain" in bad.stderr
+
+
+def _ios_info_plist(mode: str) -> dict[str, object]:
+    text = IOS_SCRIPT.read_text(encoding="utf-8")
+    start = text.index('cat > "$APP_BUNDLE/Info.plist" <<EOF\n') + len('cat > "$APP_BUNDLE/Info.plist" <<EOF\n')
+    body = text[start : text.index("\nEOF\n", start)]
+    values = {
+        "simulator": {"SUPPORTED_PLATFORM": "iPhoneSimulator", "SDK_NAME": "iphonesimulator"},
+        "device": {"SUPPORTED_PLATFORM": "iPhoneOS", "SDK_NAME": "iphoneos"},
+    }[mode] | {"MIN_IOS_VERSION": "15.0"}
+    for name, value in values.items():
+        body = body.replace(f"${name}", value)
+    assert "$" not in body, body
+    return plistlib.loads(body.encode("utf-8"))
+
+
+def test_ios_info_plist_declares_a_launch_screen_for_native_size() -> None:
+    """Without UILaunchScreen iOS runs the app letterboxed at 320x480; the script must also refuse a bundle without it (#1353)."""
+
+    for mode in ("simulator", "device"):
+        info = _ios_info_plist(mode)
+        assert isinstance(info.get("UILaunchScreen"), dict), mode
+        assert info["CFBundleIdentifier"] == "app.mobe.mobile"
+    script = IOS_SCRIPT.read_text(encoding="utf-8")
+    assert 'plutil -extract UILaunchScreen raw -expect dictionary "$APP_BUNDLE/Info.plist"' in script
