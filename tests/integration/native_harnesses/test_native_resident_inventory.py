@@ -16,6 +16,7 @@ from .resident_scan import (
     declared_legacy_path,
     exact_non_daemon_sources,
     exact_shared_root_document,
+    left_shared_root,
     in_live_resident_scope,
     live_ledger_paths,
     live_origins,
@@ -88,9 +89,16 @@ def test_exact_shared_root_sources_match_live_tree_and_ledger() -> None:
     exact = exact_non_daemon_sources()
     assert exact == set(document["non_daemon"]) | set(document["new_package_inits"])
     assert exact.isdisjoint(set(live_origins()))
+    left = left_shared_root()
+    assert set(left) <= exact
     for path in exact:
-        assert (root / path).is_file(), path
         assert ambiguous_shared_root(path), path
+        if path in left:
+            assert not (root / path).exists(), path
+            assert not left[path].startswith("core/"), path
+            assert (root / left[path]).is_file(), path
+            continue
+        assert (root / path).is_file(), path
     for path, row in document["non_daemon"].items():
         assert not row["old"].startswith("daemon/"), path
         assert row["old"].startswith(("identity/", "shell/", "biz/")), path

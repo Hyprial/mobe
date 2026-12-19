@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "4fd330cb0972a83c5a1f5662e27df42b5005db6b",
+  "rules": [
+    {
+      "rule_id": "core-boundary.pac-errors.layout",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "PAC error vocabulary moves out of core/app into the shared wire error package (owner 2026-11-19: exception types move under mobe/error by business area; #1324 slice 1).",
+      "moves": [
+        {
+          "from": "src/mobe/core/app/pac/pac_errors.py",
+          "to": "src/mobe/error/pac.py",
+          "from_sha256": "03d989ecbc4de0e6b41aa63991459d67825f51dc12988823392166e988957a56"
+        }
+      ],
+      "sync_imports": [
+        {
+          "old_module": "mobe.core.app.pac.pac_errors",
+          "new_module": "mobe.error.pac",
+          "expected_matches": 5
+        }
+      ]
+    }
+  ]
+}

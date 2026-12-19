@@ -10,6 +10,12 @@ Shared ``core/app`` landings additionally use the generated exact per-file Git
 evidence in ``scripts/rename/shared_root_sources.json``: proven non-daemon
 origins keep their attribution, everything else at a shared landing fails
 closed.
+
+An exact-evidence path that later leaves the shared root (#1324: shared
+vocabulary moves out of ``core/app``) cannot drop out of that anchored
+evidence without moving its anchor. ``left_shared_root`` names each such path
+and its current home explicitly, so the live-tree check still fails on any
+other missing file.
 """
 from __future__ import annotations
 import ast
@@ -301,6 +307,16 @@ def exact_non_daemon_sources() -> set[str]:
 
 
 _EXACT_NON_DAEMON = exact_non_daemon_sources()
+
+_LEFT_SHARED_ROOT = {
+    "core/app/pac/pac_errors.py": "error/pac.py",
+}
+
+
+def left_shared_root() -> dict[str, str]:
+    """Exact-evidence paths that left the shared ``core/app`` root, with their current path."""
+
+    return dict(_LEFT_SHARED_ROOT)
 
 
 def in_live_resident_scope(relative: str, origins: dict) -> bool:

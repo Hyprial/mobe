@@ -273,7 +273,7 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.org.org_directory import (
         ORG_META_DOC as ORG_META_DOC, ORG_SPACE_PREFIX as ORG_SPACE_PREFIX, OrgPolicy as OrgPolicy,
     )
-    from mobe.core.app.pac.pac_errors import (
+    from mobe.error.pac import (
         PAC_EDGE_EXISTS as PAC_EDGE_EXISTS, PAC_EDGE_INVALID as PAC_EDGE_INVALID, PAC_EXPANSION_ALREADY_BOUND as PAC_EXPANSION_ALREADY_BOUND, PAC_EXPANSION_INVALID as PAC_EXPANSION_INVALID,
         PAC_EXPANSION_POLICY_UNAVAILABLE as PAC_EXPANSION_POLICY_UNAVAILABLE, PAC_EXPANSION_SYSTEM_NODE as PAC_EXPANSION_SYSTEM_NODE, PAC_EVENTS_RESYNC as PAC_EVENTS_RESYNC, PAC_EVENT_ENVELOPE_INVALID as
         PAC_EVENT_ENVELOPE_INVALID, PAC_EVENT_TYPE_UNKNOWN as PAC_EVENT_TYPE_UNKNOWN, PAC_FLAG_ALREADY_SET as PAC_FLAG_ALREADY_SET, PAC_FLAG_NOT_OWNER as PAC_FLAG_NOT_OWNER, PAC_FLAG_NOT_SET as
@@ -343,7 +343,7 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.user.users.store._store import UserStore as UserStore
     from mobe.core.domain.cells.kinds.user.users.store._base import UserStoreError as UserStoreError
     from mobe.core.domain.cells.kinds.agent.runtime.visibility import VisibilityError as VisibilityError
-    from mobe.core.app.pac.pac_errors import (
+    from mobe.error.pac import (
         WORKFLOW_REMOTE_OWNER_UNSUPPORTED as WORKFLOW_REMOTE_OWNER_UNSUPPORTED, WORKFLOW_WORKER_RECEIPT_MISMATCH as WORKFLOW_WORKER_RECEIPT_MISMATCH,
     )
     from mobe.core.domain.cells.kinds.user.device import address_path as address_path

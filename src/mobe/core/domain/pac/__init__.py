@@ -17,6 +17,6 @@ is retired; its database is a sealed archive/write barrier, not an executor.
 
 from __future__ import annotations
 
-from mobe.identity  import PacError
+from mobe.error.pac import PacError
 
 __all__ = ["PacError"]
