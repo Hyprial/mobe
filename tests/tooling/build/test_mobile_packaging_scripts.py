@@ -264,3 +264,17 @@ def test_ios_info_plist_declares_a_launch_screen_for_native_size() -> None:
         assert info["CFBundleIdentifier"] == "app.mobe.mobile"
     script = IOS_SCRIPT.read_text(encoding="utf-8")
     assert 'plutil -extract UILaunchScreen raw -expect dictionary "$APP_BUNDLE/Info.plist"' in script
+
+
+def test_ios_simulator_bundle_carries_keychain_entitlements() -> None:
+    """Simulator builds link the entitlements SecItemAdd needs (-34018) but keep them out of the ad-hoc signature."""
+
+    text = IOS_SCRIPT.read_text(encoding="utf-8")
+    start = text.index("<<'PLIST'\n") + len("<<'PLIST'\n")
+    entitlements = plistlib.loads(text[start : text.index("\nPLIST\n", start)].encode("utf-8"))
+    app_id = entitlements["application-identifier"]
+    assert app_id.endswith(".app.mobe.mobile")
+    assert entitlements["keychain-access-groups"] == [app_id]
+    assert "-sectcreate,__TEXT,__entitlements,$ENTITLEMENTS" in text
+    assert 'otool -l "$APP_BUNDLE/Mobe" | grep "sectname __entitlements" >/dev/null' in text
+    assert "--entitlements" not in text

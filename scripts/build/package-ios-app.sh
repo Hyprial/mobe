@@ -16,6 +16,14 @@
 #   performs ad-hoc signing only (codesign --force --sign -), refuses any
 #   MOBE_IOS_SIGN_IDENTITY input other than empty or "-", and never touches a
 #   developer certificate in the local keychain.
+# - Simulator builds carry the entitlements Xcode's "Sign to Run Locally" gives
+#   them (#1385, 2026-12-20): application-identifier and keychain-access-groups for
+#   FAKETEAMID.app.mobe.mobile, linked into the __TEXT,__entitlements section
+#   only. Without them every SecItemAdd in the mobile vault fails with
+#   errSecMissingEntitlement (-34018) and pairing stops at 导入引介码. Like Xcode,
+#   the ad-hoc signature itself carries no entitlements: SpringBoard refuses to
+#   launch an ad-hoc simulator app whose signature claims application-identifier
+#   (probe run 50514236937). Device builds keep plain ad-hoc signing (KP-100).
 # - The MOBE_IOS_SIGN_IDENTITY check and every other platform-independent
 #   argument check run before the host check ("uname -s" must be Darwin), so
 #   the fail-closed message is the same on macOS and on a Linux CI host
@@ -183,10 +191,31 @@ TAILCAT_DIR="$TAILCAT_OUT/stripped/$TAILCAT_SUBDIR"
 TAILCAT_LIB="$TAILCAT_DIR/libmobe_tailcat_mobile.a"
 [[ -f "$TAILCAT_LIB" ]] || fail "missing built Go iOS static archive: $TAILCAT_LIB"
 
+ENTITLEMENTS_RUSTFLAGS=""
+if [[ "$TARGET_MODE" == "simulator" ]]; then
+    ENTITLEMENTS="$OUT/Mobe-Simulated.entitlements"
+    cat > "$ENTITLEMENTS" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>application-identifier</key>
+    <string>FAKETEAMID.app.mobe.mobile</string>
+    <key>keychain-access-groups</key>
+    <array>
+        <string>FAKETEAMID.app.mobe.mobile</string>
+    </array>
+</dict>
+</plist>
+PLIST
+    plutil -lint "$ENTITLEMENTS" >/dev/null
+    ENTITLEMENTS_RUSTFLAGS=" -C link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$ENTITLEMENTS"
+fi
+
 env CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
     RUSTC="$RUSTC_BIN" \
     IPHONEOS_DEPLOYMENT_TARGET="$MIN_IOS_VERSION" \
-    RUSTFLAGS="-L native=$TAILCAT_DIR -l static=mobe_tailcat_mobile -C link-arg=-framework -C link-arg=CoreFoundation -C link-arg=-framework -C link-arg=Foundation -C link-arg=-framework -C link-arg=Security -C link-arg=-framework -C link-arg=SystemConfiguration -C link-arg=-lresolv" \
+    RUSTFLAGS="-L native=$TAILCAT_DIR -l static=mobe_tailcat_mobile -C link-arg=-framework -C link-arg=CoreFoundation -C link-arg=-framework -C link-arg=Foundation -C link-arg=-framework -C link-arg=Security -C link-arg=-framework -C link-arg=SystemConfiguration -C link-arg=-lresolv$ENTITLEMENTS_RUSTFLAGS" \
     "$CARGO_BIN" build --locked --release --target "$RUST_TARGET" \
     --features tauri/custom-protocol \
     --manifest-path "$ROOT/clients/native/src-tauri/Cargo.toml"
@@ -260,6 +289,11 @@ FILE_OUTPUT="$(file "$APP_BUNDLE/Mobe")"
 OTOOL_LOG="$OUT/otool-libraries.txt"
 otool -L "$APP_BUNDLE/Mobe" > "$OTOOL_LOG"
 
+if [[ "$TARGET_MODE" == "simulator" ]]; then
+    { otool -l "$APP_BUNDLE/Mobe" | grep "sectname __entitlements" >/dev/null && \
+        strings -a "$APP_BUNDLE/Mobe" | grep "FAKETEAMID.app.mobe.mobile" >/dev/null; } || \
+        fail "simulator executable is missing its __TEXT,__entitlements section"
+fi
 codesign --force --sign - --deep "$APP_BUNDLE"
 CODESIGN_LOG="$OUT/codesign-verify.txt"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE" > "$CODESIGN_LOG" 2>&1
