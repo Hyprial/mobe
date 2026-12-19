@@ -20,7 +20,7 @@ Issue: #1250
 
 - 在没有 `targets` 能力、但具备 `message.send`、`message.send.key_lookup`、消息读取和组织明细读取时，明示句式打开真人候选，选择后创建真人私聊草稿，未点击发送前不调用 `message.send`。
 - 组织名册缺失本人、本人地址不一致、对端地址非规范或重复账号时，入口显示核对失败，不导航、不写草稿、不发送。
-- 回退行的 `targetKind`、`actor`、`deliverable`、`orgs` 不完整或与组织快照不一致时，`contacts()` 和发送前核验都拒绝，不能靠 `message.send.key_lookup` 绕过。
+- 回退 `VerifiedOrgContact` 的 `orgId`、规范用户 URI、账号、显示名或 `loginGeneration` 不完整、重复或与最新组织快照不一致时，`contacts()` 和发送前核验都拒绝。后端返回 `UNSUPPORTED_TARGET` 或 `TARGET_UNRESOLVED` 时保留草稿并显示明确拒绝，不能靠 `message.send.key_lookup` 绕过。
 - 旧登录代次、登出/重新登录、组织切换、组件卸载和组织重读失败后，临时集合被清除，迟到回包不得重新注入目标，已有草稿保持不变，不能向旧目标发送。
 - `targets` 能力存在时，原有 Agent 目标、真人目标、撤权、重读、同名消歧和草稿冲突用例保持通过。
 - 真实匹配当前 `dev` 的 internal 构建上，用两个账号和两台独立设备复测首页真人句式、真人发送、后端明确拒绝、对端回复、重开历史和未确认回执。必须包含 #1250 报告的无 `targets`、Safari/CLI GUI 失败组合，并记录每端登录代次、组织、版本、浏览器和操作步骤。单机、Contract Mock、CLI 指定发送者不计为真实通过。
