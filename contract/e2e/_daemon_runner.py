@@ -430,6 +430,7 @@ class IsolatedDaemon:
                 # default listener open -- 2026-09-16 ban).  start() refuses
                 # a daemon that does not REPORT itself isolated.
                 "MOBE_NETWORK_ISOLATED": "1",
+                "MOBE_SENDER_AUTH_MODE": "observe",
             }
         )
         self._committed_test_identity = committed_test_identity

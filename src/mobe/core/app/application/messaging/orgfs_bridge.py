@@ -795,9 +795,19 @@ class _OrgFsBridgeMixin:
         the mobe home and state dir, and nobody else any local file.
         """
 
-        caller = self._authenticated_message_caller(
-            params, method=method, trusted_origin=trusted_origin
-        )
+        try:
+            caller = self._authenticated_message_caller(
+                params, method=method, trusted_origin=trusted_origin
+            )
+        except DaemonRequestError as error:
+            if error.code != ipc_errors.SENDER_NOT_AUTHENTICATED:
+                raise
+            raise DaemonRequestError(
+                ipc_errors.ATTACHMENT_PATH_REFUSED,
+                f"{method} needs an authenticated agent session or the local "
+                "operator identity to touch a local file",
+                {"reason": "caller-not-authenticated"},
+            ) from error
         policy = self._attachment_policy(caller, trusted_origin)
         if policy is None:
             raise DaemonRequestError(

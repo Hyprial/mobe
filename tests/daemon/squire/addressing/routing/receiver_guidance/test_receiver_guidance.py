@@ -126,7 +126,7 @@ def test_daemon_surfaces_the_other_owners_receiver_error(tmp_path: Path) -> None
         app.handle(
             "message.send",
             {
-                "from": app.agents.get("worker").uri,
+                "from": "lark-adapter",
                 "to": [BOB_TARGET],
                 "summary": "hello",
                 "message": "hello",
