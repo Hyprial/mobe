@@ -398,3 +398,61 @@ The delegating agent owns integration: collect correlated results, inspect each
 diff and test result, resolve ordering explicitly, and stop every worker after
 its contribution is accepted or rejected. Parallelism changes scheduling, not
 review, verification, or cleanup requirements.
+
+## GitHub Project task and merge loop (owner instruction, 2026-12-19)
+
+This workspace uses GitHub Project `Hyprial/1` as the task source of truth for
+this agent. A view URL is only an entry point. Before selecting work, read all
+Project items associated with `jjkysy` across every view and filter. View 5
+(`assignee:@me`) is the complete assigned set when it resolves to this agent.
+View 6 (`label:旅程视频差异,Desktop待复测 is:open`) is a user-journey priority
+reference, not the task boundary. Do not query Feishu for this loop.
+
+For each item, reconcile the Project status with the GitHub issue, linked design
+and implementation PRs, exact head SHA, reviews, CI, comments, and real-product
+evidence. Treat merged code or green CI as code evidence only. Real Chrome,
+two-account, two-device, package, and production checks remain separate and
+must be recorded as PASS, FAIL, BLOCKED, or UNKNOWN. Keep an issue open when
+real acceptance is missing.
+
+Use this order for every new line:
+
+1. Read and classify the item before editing. Record priority, dependencies,
+   current status, linked PRs, and missing evidence.
+2. For behavior or refactoring, create a design PR first, link it to the issue,
+   and merge the design into `dev` before implementation.
+3. If a line has two or more implementation PRs, cut one
+   `intg/<line>` branch from current `origin/dev`, open the integration PR to
+   `dev`, and target all line PRs at that integration branch. Merge line layers
+   into `intg/<line>` only after local gates. Run final gates on the exact
+   integration head. A single-PR change goes directly to `dev`.
+4. Add a regression test that fails before the fix and passes after it. Run
+   focused tests, structural and module-boundary gates, contract checks, and
+   the applicable CI plan. Record exact commands, head SHA, and evidence
+   states. Do not call a unit test, Contract Mock, or same-machine check a real
+   product acceptance.
+5. Use an independent review agent on the exact commit SHA in a detached
+   checkout. The author does not self-approve or self-merge. Re-review after
+   every new head.
+6. The PR body starts with `Submitted-by: agent:<identity>` and states the
+   motivation, changed files or behavior, verification commands and results,
+   UNKNOWN/BLOCKED limits, `Contract-Impact`, and `Skill-Impact`. Do not add
+   inline code comments. Keep public PR text free of internal hostnames, IPs,
+   private email addresses, credentials, and tokens.
+7. Before handoff, confirm the PR is non-draft, based on current `dev` or the
+   correct `intg/<line>`, conflict-free, and that static and required CI gates
+   are green. Explain each pytest shard failure with its job URL and known
+   problem reference when applicable. Do not rewrite PR text merely to refresh
+   CI.
+8. After the latest push and green required checks, comment exactly
+   `@allenwoods ready to merge` on the PR. If a new commit is pushed, repeat
+   the comment for that new head. The coordinator/owner performs the merge.
+9. After merge, update the linked issue and Project fields only from recorded
+   evidence. Do not let automatic PR closure stand in for product acceptance.
+   Report every related item, its state, linked PRs, real-evidence state,
+   blockers, and the number of required integration containers.
+
+If a worker or review does not return, check liveness and durable logs once,
+send at most one status request, preserve the receipt and evidence, and reclaim
+only after the worker is confirmed no longer needed. Do not duplicate accepted
+work. Clean up temporary workers and worktrees after the line is complete.
