@@ -17,6 +17,9 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * Availability starts with the served catalog. Browser sessions also pin the
  * mutating methods admitted by the verified host; legacy fixtures may omit
  * that list. A present list fails closed for every unlisted write.
+ * Streams link the caller's signal to the connection lifetime by hand, not with
+ * AbortSignal.any: Android System WebViews before Chrome 116 lack it, and the
+ * throw ended every mobile subscription as refused before it opened (#1373).
  */
 export function createBackendConnection(
   transport: Pick<HttpTransport, 'invoke'> & Partial<Pick<HttpTransport, 'stream'>> & {
@@ -120,10 +123,14 @@ export function createBackendConnection(
   const client = createGeneratedClient({
     async stream(method, params, signal, receive) {
       if (retired || !transport.stream || !streamable || !methodAccess(method, params).available) return 'refused';
-      const combined = AbortSignal.any([signal, lifetime.signal]);
-      return transport.stream(method, params, combined, bytes => {
-        if (!combined.aborted) receive(bytes);
-      }, snapshot.catalogDigest);
+      const combined = linkSignals(signal, lifetime.signal);
+      try {
+        return await transport.stream(method, params, combined.signal, bytes => {
+          if (!combined.signal.aborted) receive(bytes);
+        }, snapshot.catalogDigest);
+      } finally {
+        combined.release();
+      }
     },
     async invoke<TResult>(method: string, params: object = {}, options: RequestOptions = {}): Promise<TResult> {
       if (retired) {
@@ -164,6 +171,24 @@ export function createBackendConnection(
       lifetime.abort();
     },
   });
+}
+
+function linkSignals(first: AbortSignal, second: AbortSignal): { signal: AbortSignal; release(): void } {
+  const linked = new AbortController();
+  const abort = () => linked.abort();
+  if (first.aborted || second.aborted) {
+    abort();
+    return { signal: linked.signal, release() {} };
+  }
+  first.addEventListener('abort', abort, { once: true });
+  second.addEventListener('abort', abort, { once: true });
+  return {
+    signal: linked.signal,
+    release() {
+      first.removeEventListener('abort', abort);
+      second.removeEventListener('abort', abort);
+    },
+  };
 }
 
 function createHistoryWatcher(

@@ -4,7 +4,8 @@ use super::{
 };
 use crate::InMemoryVault;
 use mobe_client_core::{
-    IntroCarrier, OpenParams, TransportError, TunnelClient, TunnelStream, TunnelTransport,
+    IntroCarrier, OpenParams, SharedTunnelTransport, TransportError, TunnelClient, TunnelStream,
+    TunnelTransport,
 };
 use tempfile::TempDir;
 
@@ -57,7 +58,7 @@ fn successful_call_with_closed_session_publishes_bridge_transport_error() {
         MobileController::open_in_dir(NoTunnel, InMemoryVault::new(), dir.path(), config).unwrap();
     let target_host = "h.aaaaaaaaaaaaaaaaaaaaaaaaaa";
     let session = MobileSession::new(
-        NoTunnel,
+        SharedTunnelTransport::new(NoTunnel),
         IntroCarrier {
             target_host: target_host.into(),
             address: "test-address".into(),

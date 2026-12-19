@@ -214,10 +214,14 @@ export function connectionHasCatalogBoundary(ts, sf) {
     && matchesExpression(ts, client, `createGeneratedClient({
       async stream(method, params, signal, receive) {
         if (retired || !transport.stream || !streamable || !methodAccess(method, params).available) return 'refused';
-        const combined = AbortSignal.any([signal, lifetime.signal]);
-        return transport.stream(method, params, combined, bytes => {
-          if (!combined.aborted) receive(bytes);
-        }, snapshot.catalogDigest);
+        const combined = linkSignals(signal, lifetime.signal);
+        try {
+          return await transport.stream(method, params, combined.signal, bytes => {
+            if (!combined.signal.aborted) receive(bytes);
+          }, snapshot.catalogDigest);
+        } finally {
+          combined.release();
+        }
       },
       async invoke<TResult>(method: string, params: object = {}, options: RequestOptions = {}): Promise<TResult> {
         ${INVOKE}

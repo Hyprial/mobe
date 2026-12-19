@@ -3,6 +3,11 @@
 //! Verifies negotiated `daemon.subscribe` streaming alongside concurrent unary
 //! writes, immediate cancellation on host switch/disconnect/suspend, revocation
 //! purge on stream open, and legacy daemon fail-closed behavior.
+//!
+//! The scripted transport models the Tailcat peer slot measured in #1373: the
+//! newest live client opened for a server owns the slot, and streams dialed on an
+//! older live client of the same server fail. SSE bytes queued with `push_sse`
+//! are delivered only to event-stream connections that still own the slot.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -19,6 +24,9 @@ use mobe_mobile_bridge::{
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+const OPEN_SSE: &[u8] = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
+const HISTORY_SSE: &[u8] = b"event: history\ndata: {\"type\":\"history\",\"seq\":2}\n\n";
+
 type StreamResponder = Box<dyn FnMut(&Value) -> StreamScript + Send>;
 
 enum StreamScript {
@@ -31,6 +39,20 @@ struct StreamBus {
     responders: BTreeMap<String, VecDeque<StreamResponder>>,
     closed_streams: usize,
     dial_count: usize,
+    next_client: u64,
+    live_clients: BTreeMap<String, Vec<u64>>,
+    max_live_clients: usize,
+    sse_tail: BTreeMap<String, VecDeque<Vec<u8>>>,
+    failing_dials: usize,
+}
+
+impl StreamBus {
+    fn owns_slot(&self, server_public: &str, client_id: u64) -> bool {
+        self.live_clients
+            .get(server_public)
+            .and_then(|ids| ids.last())
+            == Some(&client_id)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -56,15 +78,61 @@ impl ScriptedStreamTransport {
     fn closed_streams(&self) -> usize {
         self.bus.lock().unwrap().closed_streams
     }
+
+    fn max_live_clients(&self) -> usize {
+        self.bus.lock().unwrap().max_live_clients
+    }
+
+    fn live_clients(&self, server_public: &str) -> usize {
+        self.bus
+            .lock()
+            .unwrap()
+            .live_clients
+            .get(server_public)
+            .map_or(0, Vec::len)
+    }
+
+    fn push_sse(&self, server_public: &str, bytes: &[u8]) {
+        self.bus
+            .lock()
+            .unwrap()
+            .sse_tail
+            .entry(server_public.to_string())
+            .or_default()
+            .push_back(bytes.to_vec());
+    }
 }
 
 struct ScriptedStreamClient {
     server_public: String,
+    client_id: u64,
+    closed: bool,
     bus: Arc<Mutex<StreamBus>>,
+}
+
+impl ScriptedStreamClient {
+    fn release(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        let mut bus = self.bus.lock().unwrap();
+        if let Some(ids) = bus.live_clients.get_mut(&self.server_public) {
+            ids.retain(|id| *id != self.client_id);
+        }
+    }
+}
+
+impl Drop for ScriptedStreamClient {
+    fn drop(&mut self) {
+        self.release();
+    }
 }
 
 struct ScriptedStreamConn {
     server_public: String,
+    client_id: u64,
+    event_stream: bool,
     bus: Arc<Mutex<StreamBus>>,
     write_buf: Vec<u8>,
     read_chunks: VecDeque<Result<Vec<u8>, TransportError>>,
@@ -75,8 +143,20 @@ impl TunnelTransport for ScriptedStreamTransport {
     type Client = ScriptedStreamClient;
 
     fn open(&self, params: &OpenParams) -> Result<Self::Client, TransportError> {
+        let mut bus = self.bus.lock().unwrap();
+        bus.next_client += 1;
+        let client_id = bus.next_client;
+        let live = bus
+            .live_clients
+            .entry(params.expected_server_public.clone())
+            .or_default();
+        live.push(client_id);
+        let count = live.len();
+        bus.max_live_clients = bus.max_live_clients.max(count);
         Ok(ScriptedStreamClient {
             server_public: params.expected_server_public.clone(),
+            client_id,
+            closed: false,
             bus: Arc::clone(&self.bus),
         })
     }
@@ -86,9 +166,21 @@ impl TunnelClient for ScriptedStreamClient {
     type Stream = ScriptedStreamConn;
 
     fn dial(&self, _port: u16, _timeout_ms: u64) -> Result<Self::Stream, TransportError> {
-        self.bus.lock().unwrap().dial_count += 1;
+        if self.closed {
+            return Err(TransportError::Closed);
+        }
+        {
+            let mut bus = self.bus.lock().unwrap();
+            if bus.failing_dials > 0 {
+                bus.failing_dials -= 1;
+                return Err(TransportError::Transport("dial failed".into()));
+            }
+            bus.dial_count += 1;
+        }
         Ok(ScriptedStreamConn {
             server_public: self.server_public.clone(),
+            client_id: self.client_id,
+            event_stream: false,
             bus: Arc::clone(&self.bus),
             write_buf: Vec::new(),
             read_chunks: VecDeque::new(),
@@ -97,6 +189,7 @@ impl TunnelClient for ScriptedStreamClient {
     }
 
     fn close(&mut self) -> Result<(), TransportError> {
+        self.release();
         Ok(())
     }
 }
@@ -105,6 +198,23 @@ impl TunnelStream for ScriptedStreamConn {
     fn read(&mut self, buf: &mut [u8], _timeout_ms: u64) -> Result<usize, TransportError> {
         if self.closed {
             return Err(TransportError::Closed);
+        }
+        {
+            let mut bus = self.bus.lock().unwrap();
+            if !bus.owns_slot(&self.server_public, self.client_id) {
+                return Err(TransportError::Transport(
+                    "peer slot taken by a newer client".into(),
+                ));
+            }
+            if self.event_stream && self.read_chunks.is_empty() {
+                if let Some(tail) = bus
+                    .sse_tail
+                    .get_mut(&self.server_public)
+                    .and_then(VecDeque::pop_front)
+                {
+                    self.read_chunks.push_back(Ok(tail));
+                }
+            }
         }
         let Some(front) = self.read_chunks.front_mut() else {
             return Err(TransportError::Timeout);
@@ -147,6 +257,9 @@ impl TunnelStream for ScriptedStreamConn {
             }
             let payload: Vec<u8> = self.write_buf.drain(..4 + len).skip(4).collect();
             let req: Value = serde_json::from_slice(&payload).unwrap();
+            if req["type"] == "stream-request" {
+                self.event_stream = true;
+            }
             let maybe = self
                 .bus
                 .lock()
@@ -154,7 +267,8 @@ impl TunnelStream for ScriptedStreamConn {
                 .responders
                 .get_mut(&self.server_public)
                 .and_then(VecDeque::pop_front);
-            let mut responder = maybe.expect("unexpected frame without scripted responder");
+            let mut responder = maybe
+                .unwrap_or_else(|| panic!("unexpected frame without scripted responder: {req}"));
             match responder(&req) {
                 StreamScript::Json(reply) => {
                     let raw = frame_json(&reply);
@@ -322,7 +436,6 @@ fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch()
     assert_eq!(unary_err.code, "INVALID_ARGUMENT");
 
     push_hello_reply(&transport, &sp_a, "u:owner-a", 1, true);
-    let open_sse = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
     transport.push(
         &sp_a,
         Box::new(move |req| {
@@ -338,7 +451,7 @@ fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch()
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -349,7 +462,7 @@ fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch()
     assert_eq!(ctrl.active_stream_count(), 1);
 
     let first = ctrl.stream_read(&stream_id).unwrap().unwrap();
-    assert_eq!(first, open_sse);
+    assert_eq!(first, OPEN_SSE);
 
     transport.push(
         &sp_a,
@@ -408,7 +521,7 @@ fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch()
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -419,7 +532,9 @@ fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch()
 
     push_hello_reply(&transport, &sp_b, "u:owner-b", 3, true);
     let switched = ctrl.switch_host(&host_b).unwrap();
-    assert!(matches!(switched, ShellState::Connected { ref target_host, .. } if target_host == &host_b));
+    assert!(
+        matches!(switched, ShellState::Connected { ref target_host, .. } if target_host == &host_b)
+    );
     assert_eq!(ctrl.active_stream_count(), 0);
     assert_eq!(ctrl.stream_read(&stream_id_2).unwrap(), None);
     assert!(transport.closed_streams() >= 2);
@@ -522,7 +637,6 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
     let (tx_entered, rx_entered) = std::sync::mpsc::channel::<()>();
     let (tx_release, rx_release) = std::sync::mpsc::channel::<()>();
     let rx_release = Arc::new(Mutex::new(rx_release));
-    let open_sse = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
 
     push_hello_reply(&transport, &sp_a, "u:owner-race", 1, true);
     let rx_release_clone = Arc::clone(&rx_release);
@@ -541,7 +655,7 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -576,7 +690,7 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -599,7 +713,7 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
                     "dispatch": "dispatched",
                     "mediaType": "text/event-stream"
                 }),
-                open_sse.to_vec(),
+                OPEN_SSE.to_vec(),
             )
         }),
     );
@@ -609,7 +723,7 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
     assert_ne!(id1, id2);
     assert_eq!(ctrl.active_stream_count(), 1);
     assert_eq!(ctrl.stream_read(&id1).unwrap(), None);
-    assert_eq!(ctrl.stream_read(&id2).unwrap().unwrap(), open_sse);
+    assert_eq!(ctrl.stream_read(&id2).unwrap().unwrap(), OPEN_SSE);
     ctrl.stream_close(&id2);
     assert_eq!(ctrl.active_stream_count(), 0);
 }
@@ -648,7 +762,6 @@ fn concurrent_stream_open_quota_is_bounded_without_blocking_writes() {
     let (tx_in2, rx_in2) = std::sync::mpsc::channel::<()>();
     let (tx_rel2, rx_rel2) = std::sync::mpsc::channel::<()>();
     let rx_rel2 = Arc::new(Mutex::new(rx_rel2));
-    let open_sse = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
 
     for (tx_in, rx_rel) in [(tx_in1, rx_rel1), (tx_in2, rx_rel2)] {
         push_hello_reply(&transport, &sp_a, "u:owner-quota", 1, true);
@@ -667,7 +780,7 @@ fn concurrent_stream_open_quota_is_bounded_without_blocking_writes() {
                         "dispatch": "dispatched",
                         "mediaType": "text/event-stream"
                     }),
-                    open_sse.to_vec(),
+                    OPEN_SSE.to_vec(),
                 )
             }),
         );
@@ -733,4 +846,154 @@ fn concurrent_stream_open_quota_is_bounded_without_blocking_writes() {
     assert!(ctrl.active_stream_count() <= 1);
     ctrl.suspend();
     assert_eq!(ctrl.active_stream_count(), 0);
+}
+
+fn push_stream_open_reply(transport: &ScriptedStreamTransport, sp: &str, sse: &'static [u8]) {
+    transport.push(
+        sp,
+        Box::new(move |req| {
+            assert_eq!(req["type"], "stream-request");
+            StreamScript::JsonAndRaw(
+                json!({
+                    "wire": WIRE_VERSION,
+                    "type": "stream-open",
+                    "requestId": req["requestId"],
+                    "ok": true,
+                    "method": "daemon.subscribe",
+                    "dispatch": "dispatched",
+                    "mediaType": "text/event-stream"
+                }),
+                sse.to_vec(),
+            )
+        }),
+    );
+}
+
+fn push_status_reply(transport: &ScriptedStreamTransport, sp: &str) {
+    transport.push(
+        sp,
+        Box::new(|req| {
+            assert_eq!(req["method"], "daemon.status");
+            StreamScript::Json(json!({
+                "wire": WIRE_VERSION,
+                "type": "response",
+                "requestId": req["requestId"],
+                "ok": true,
+                "method": "daemon.status",
+                "dispatch": "dispatched",
+                "result": {}
+            }))
+        }),
+    );
+}
+
+#[test]
+fn event_stream_and_rpc_reconnects_share_one_tunnel_client() {
+    let tmp = TempDir::new().unwrap();
+    let transport = ScriptedStreamTransport::default();
+    let vault = InMemoryVault::default();
+    let sp = server_pub(9);
+    let (host, intro) = intro_json("u:owner-s", &sp, 7460);
+    vault
+        .store_bearer(&host, "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS")
+        .unwrap();
+    let mut config = MobileControllerConfig::default();
+    config.session_timeouts.idle_reconnect_ms = 0;
+    let ctrl = MobileController::open_in_dir(transport.clone(), vault, tmp.path(), config).unwrap();
+    ctrl.import_intro(&intro, Some("PC S")).unwrap();
+
+    push_hello_reply(&transport, &sp, "u:owner-s", 1, true);
+    push_hello_reply(&transport, &sp, "u:owner-s", 1, true);
+    let generation = match ctrl.connect_host(&host).unwrap() {
+        ShellState::Connected { descriptor, .. } => descriptor.generation,
+        other => panic!("expected connected, got {other:?}"),
+    };
+
+    push_hello_reply(&transport, &sp, "u:owner-s", 1, true);
+    push_stream_open_reply(&transport, &sp, OPEN_SSE);
+    let stream_id = ctrl
+        .stream_open(&host, &generation, "daemon.subscribe", json!({}))
+        .unwrap();
+    assert_eq!(ctrl.stream_read(&stream_id).unwrap().unwrap(), OPEN_SSE);
+
+    for _ in 0..2 {
+        push_hello_reply(&transport, &sp, "u:owner-s", 1, true);
+        push_status_reply(&transport, &sp);
+        ctrl.invoke(&host, &generation, "daemon.status", json!({}))
+            .unwrap();
+    }
+
+    transport.push_sse(&sp, HISTORY_SSE);
+    assert_eq!(
+        ctrl.stream_read(&stream_id).unwrap().as_deref(),
+        Some(HISTORY_SSE)
+    );
+    assert_eq!(transport.max_live_clients(), 1);
+
+    ctrl.stream_close(&stream_id);
+    push_hello_reply(&transport, &sp, "u:owner-s", 1, true);
+    push_status_reply(&transport, &sp);
+    ctrl.invoke(&host, &generation, "daemon.status", json!({}))
+        .unwrap();
+    assert_eq!(transport.max_live_clients(), 1);
+}
+
+#[test]
+fn event_stream_reopens_on_one_client_after_transient_loss() {
+    let tmp = TempDir::new().unwrap();
+    let transport = ScriptedStreamTransport::default();
+    let vault = InMemoryVault::default();
+    let sp = server_pub(10);
+    let (host, intro) = intro_json("u:owner-r", &sp, 7461);
+    vault
+        .store_bearer(&host, "RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR")
+        .unwrap();
+    let mut config = MobileControllerConfig::default();
+    config.session_timeouts.idle_reconnect_ms = 0;
+    let ctrl = MobileController::open_in_dir(transport.clone(), vault, tmp.path(), config).unwrap();
+    ctrl.import_intro(&intro, Some("PC R")).unwrap();
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    let generation = match ctrl.connect_host(&host).unwrap() {
+        ShellState::Connected { descriptor, .. } => descriptor.generation,
+        other => panic!("expected connected, got {other:?}"),
+    };
+
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_stream_open_reply(&transport, &sp, OPEN_SSE);
+    let first = ctrl
+        .stream_open(&host, &generation, "daemon.subscribe", json!({}))
+        .unwrap();
+    assert_eq!(ctrl.stream_read(&first).unwrap().unwrap(), OPEN_SSE);
+    transport.bus.lock().unwrap().failing_dials = 1;
+    let lost = ctrl
+        .invoke(&host, &generation, "daemon.status", json!({}))
+        .unwrap_err();
+    assert_eq!(lost.code, "HOST_BRIDGE_TRANSPORT_ERROR");
+    assert_eq!(ctrl.active_stream_count(), 0);
+    assert_eq!(transport.live_clients(&sp), 0);
+
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    let generation = match ctrl.connect_host(&host).unwrap() {
+        ShellState::Connected { descriptor, .. } => descriptor.generation,
+        other => panic!("expected connected after reconnect, got {other:?}"),
+    };
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_stream_open_reply(&transport, &sp, OPEN_SSE);
+    let second = ctrl
+        .stream_open(&host, &generation, "daemon.subscribe", json!({}))
+        .unwrap();
+    assert_eq!(ctrl.stream_read(&second).unwrap().unwrap(), OPEN_SSE);
+    push_hello_reply(&transport, &sp, "u:owner-r", 1, true);
+    push_status_reply(&transport, &sp);
+    ctrl.invoke(&host, &generation, "daemon.status", json!({}))
+        .unwrap();
+    transport.push_sse(&sp, HISTORY_SSE);
+    assert_eq!(
+        ctrl.stream_read(&second).unwrap().as_deref(),
+        Some(HISTORY_SSE)
+    );
+    assert_eq!(transport.live_clients(&sp), 1);
+    assert_eq!(transport.max_live_clients(), 1);
 }
