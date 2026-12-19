@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.runtime.ports import HarnessResultStatus
-from mobe.core.runtime.harness import HarnessLauncher, HarnessStartError
+from mobe.core.runtime.ports import HarnessResultStatus, HarnessStartError
+from mobe.core.runtime.harness import HarnessLauncher
 
 from ..support import (
     _prompt,

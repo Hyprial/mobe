@@ -12,22 +12,35 @@ other Windows system variables or introducing platform branches.
 from __future__ import annotations
 
 import logging
-import re
 import shutil
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from mobe.core.runtime.ports.interface import (
+    BASE_CHILD_ENVIRONMENT_NAMES,
+    GENERATED_CHILD_ENVIRONMENT_NAMES,
+    GIT_ONE_SHOT_TRIPLE,
+    NO_PROXY_ENVIRONMENT_NAMES,
+    P2_CONTROLLED_ENVIRONMENT_NAMES,
+    PROXY_ENVIRONMENT_NAMES,
+    ChildEnvironmentLaunch,
+    CompleteChildEnvironment,
+    apply_runtime_environment_profile,
+    derived_proxy_environment,
+    git_one_shot_is_valid,
+    whitelist_replacement_environment,
+)
+
 _LOG = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
+_GIT_TRIPLE = GIT_ONE_SHOT_TRIPLE
 
 OwnerSecrets = Callable[[str], "tuple[frozenset[str], tuple[Any, ...]] | None"]
 
 if TYPE_CHECKING:
     from mobe.core.runtime.ports import ModelExecution
-    from .native_imports.launch import NativeAuthLaunch
-    from mobe.core.domain.cells.kinds.agent.runtime.context  import AgentRuntimeContext
     from mobe.core.domain.cells.kinds.agent.runtime.secrets import ResolvedSecret
 
 __all__ = [
@@ -163,267 +176,6 @@ def _owner_grant(agent_name: str, entity_token: str, secret: Any) -> Any:
         )
     except (TypeError, ValueError):
         return None
-
-
-BASE_CHILD_ENVIRONMENT_NAMES = frozenset(
-    {
-        "PATH",
-        "SYSTEMROOT",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TZ",
-        "HOME",
-        "TMPDIR",
-        "XDG_CONFIG_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_DATA_HOME",
-        "XDG_STATE_HOME",
-        # P1 preserves Codex/Pi selectors; Claude composition replaces its
-        # selector with the agent's own native root. P2 strips all controlled
-        # roots from base and supplies its resolved agent profile.
-        "CLAUDE_CONFIG_DIR",
-        "CODEX_HOME",
-        "PI_CODING_AGENT_DIR",
-        # Claude Code context sizing (2026-10-17 runtime incident: a session
-        # on a model id CC cannot resolve ran to the provider's 1,048,576
-        # limit with no compact boundary).  The daemon-side provider seam
-        # supplies the default numbers for the ids it knows, but an operator
-        # override can only arrive through this vocabulary -- before these
-        # names were listed, an exported value was dropped during base
-        # composition and every managed worker ran on the default.  Neither
-        # is a root or a capability, so they are ordinary base names: a P2
-        # profile keeps them (they are not P2_CONTROLLED), and the seam
-        # leaves a stated value alone.
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
-        "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
-        # Deployment-selected model endpoints are non-secret routing config.
-        # They must survive P2 replacement so each real harness can reach the
-        # same self-hosted (or loopback E2E) provider selected by the daemon.
-        # Provider API keys remain default-denied and arrive only via grants.
-        "MOBE_OPENAI_BASE_URL",
-        "MOBE_ANTHROPIC_BASE_URL",
-        "TERM",
-        "COLORTERM",
-        "TERM_PROGRAM",
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "NO_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-        "no_proxy",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-        "REQUESTS_CA_BUNDLE",
-        "SSH_AUTH_SOCK",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_KEY_0",
-        "GIT_CONFIG_VALUE_0",
-        # Test-infrastructure names (B1 frozen table): consumed only by
-        # ``tests/fixtures/fake_pi_rpc.py`` and its env-dump wrapper — the
-        # fake pi double the daemon-managed-worker e2e suites spawn.
-        # Without them in the base vocabulary the whitelist silently drops
-        # them and the fixture loses its log/mode wiring (found live: the
-        # fetch-path e2e timed out waiting for a prompt that was logged to
-        # a path the child never saw).  Not secrets; behavior control for
-        # the test double only.
-        "FAKE_PI_MODE",
-        "FAKE_PI_LOG",
-        "FAKE_PI_ARGV_LOG",
-        # Same rule for the claude double: ``fake_claude_sdk.py`` speaks the
-        # agent_sdk JSONL worker wire and selects its behaviour from
-        # ``FAKE_CLAUDE_MODE`` (default ``settled``).  The claude P2 e2e
-        # daemons set it so the reading names the double exactly as the pi
-        # reading names ``FAKE_PI_MODE=settled``; the other claude switches
-        # (log/argv/session pin) stay fixture-local until a run needs them.
-        "FAKE_CLAUDE_MODE",
-    }
-)
-
-GENERATED_CHILD_ENVIRONMENT_NAMES = frozenset(
-    {
-        "MOBE_HOME",
-        "HARNESS_STATE_DIR",
-        "MOBE_AGENT_DIR",
-        "MOBE_WORKER_ACTOR",
-        "MOBE_WORKER_SESSION_REF",
-        "MOBE_WORKER_SESSION_REF_FILE",
-        "MOBE_AGENT_SESSION",
-        "MOBE_CLAUDE_EXECUTABLE",
-        # P1b B1 (L3): the three daemon-authority variables.  All three are
-        # minted by the daemon (owner/node resolution in
-        # DaemonApplication.__init__), never passed through from a parent
-        # process env, and never derived by splitting a worker-actor URI
-        # (that derivation family is refused: pac/context.py's hostname
-        # fallback would silently mask a wrong value).
-        # ``MOBE_MANAGED_WORKER`` was already injected by
-        # WorkerChannel.identity_environment while missing here — the
-        # whitelist would have rejected the channel's own injection the
-        # moment it became load-bearing (#536 cross-point).
-        "MOBE_NODE_ID",
-        "MOBE_OWNER",
-        "MOBE_MANAGED_WORKER",
-        # P2 root/profile values.  HOME/XDG remain in BASE as well so the
-        # unconfigured P1 mode preserves the daemon's current values.  A P2
-        # composition removes these names from BASE and supplies them here,
-        # making the two modes explicit rather than changing legacy meaning.
-        "HOME",
-        "XDG_CONFIG_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_DATA_HOME",
-        "XDG_STATE_HOME",
-        "CLAUDE_CONFIG_DIR",
-        "CODEX_HOME",
-        "PI_CODING_AGENT_DIR",
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_NOSYSTEM",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_KEY_0",
-        "GIT_CONFIG_VALUE_0",
-        "GIT_AUTHOR_NAME",
-        "GIT_AUTHOR_EMAIL",
-        "GIT_COMMITTER_NAME",
-        "GIT_COMMITTER_EMAIL",
-        "GIT_SSH_COMMAND",
-        "SSH_AUTH_SOCK",
-        "MOBE_TOOL_PROFILE_ID",
-        "MOBE_TEA_LOGIN",
-    }
-)
-
-P2_CONTROLLED_ENVIRONMENT_NAMES = frozenset(
-    {
-        "HOME",
-        "XDG_CONFIG_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_DATA_HOME",
-        "XDG_STATE_HOME",
-        "CLAUDE_CONFIG_DIR",
-        "CODEX_HOME",
-        "PI_CODING_AGENT_DIR",
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_NOSYSTEM",
-        "GIT_AUTHOR_NAME",
-        "GIT_AUTHOR_EMAIL",
-        "GIT_COMMITTER_NAME",
-        "GIT_COMMITTER_EMAIL",
-        "GIT_SSH_COMMAND",
-        "SSH_AUTH_SOCK",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_KEY_0",
-        "GIT_CONFIG_VALUE_0",
-        "MOBE_TOOL_PROFILE_ID",
-        "MOBE_TEA_LOGIN",
-    }
-)
-
-_LOGGER = logging.getLogger(__name__)
-_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_GIT_TRIPLE = frozenset(
-    {"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"}
-)
-
-#: Public alias: the one-shot Git override group, exported for daemon-side
-#: base construction (B1) so the triple rule has a single spelling.
-GIT_ONE_SHOT_TRIPLE = _GIT_TRIPLE
-
-
-def git_one_shot_is_valid(source: Mapping[str, str]) -> bool:
-    """Whether ``source`` carries the exact approved one-shot Git group."""
-
-    return (
-        source.get("GIT_CONFIG_COUNT") == "1"
-        and str(source.get("GIT_CONFIG_KEY_0", "")).startswith("url.")
-        and str(source.get("GIT_CONFIG_KEY_0", "")).endswith(".insteadOf")
-        and bool(source.get("GIT_CONFIG_VALUE_0"))
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class CompleteChildEnvironment:
-    """A complete replacement mapping; values are deliberately not repr'd."""
-
-    _items: tuple[tuple[str, str], ...] = field(repr=False)
-
-    def __post_init__(self) -> None:
-        names = [name for name, _value in self._items]
-        if len(names) != len(set(names)):
-            raise ValueError("complete child environment has duplicate names")
-        if any(not _ENV_NAME.fullmatch(name) for name in names):
-            raise ValueError("complete child environment has an invalid name")
-
-    def for_exec(self) -> dict[str, str]:
-        """Return a detached complete mapping for a future exec consumer."""
-
-        return dict(self._items)
-
-    @property
-    def names(self) -> frozenset[str]:
-        return frozenset(name for name, _value in self._items)
-
-
-
-@dataclass(frozen=True, slots=True)
-class ChildEnvironmentLaunch:
-    """A complete child environment plus its completion-receipt provenance.
-
-    P1b B1 (design §3.1.5): resolver success is not startup success.  The
-    consumer that actually spawns records — after the process exists — the
-    identity it bound and the ``(grant_id, revision)`` of every secret the
-    environment carries.  The receipt names grants and revisions only;
-    secret values never enter it (T07).  This type stays inside the daemon
-    process; it is deliberately not part of any persisted projection.
-    """
-
-    environment: CompleteChildEnvironment
-    actor: str
-    grants: tuple[tuple[str, int], ...] = ()
-    runtime_context: "AgentRuntimeContext | None" = field(
-        default=None, repr=False, compare=False
-    )
-    # Retain how the complete environment was composed independently of the
-    # context object.  A damaged handoff that drops ``runtime_context`` must
-    # not make P2-owned roots look like operator-inherited P1 values.
-    agent_home_profile_applied: bool = field(
-        default=False, repr=False, compare=False
-    )
-    # Durable creation provenance, not an inference from the actor's name.
-    managed_creation: bool = False
-    native_auth_launch: NativeAuthLaunch | None = field(default=None, repr=False, compare=False)
-    model_execution: ModelExecution | None = field(default=None, repr=False, compare=False, kw_only=True)
-
-
-#: The per-scheme proxy names a catch-all proxy may stand in for.
-_SCHEME_PROXY_NAMES = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
-
-
-def derived_proxy_environment(environ: Mapping[str, str]) -> dict[str, str]:
-    """Per-scheme proxy names filled from ``ALL_PROXY``/``all_proxy`` when absent.
-
-    A daemon started from a shell that exports only ``all_proxy`` used to
-    hand its workers no proxy at all: ``all_proxy`` was not in the approved
-    vocabulary, and codex reads only ``HTTP(S)_PROXY`` (2026-09-25, a codex
-    worker hung 40 min in SYN_SENT to DNS-poisoned addresses).  Passing the
-    name through is not enough on its own, so the catch-all also fills the
-    per-scheme names -- but only when NONE of them is set: an explicit
-    per-scheme proxy always wins and is never mixed with a derived one.  Only
-    an http(s) catch-all is derived; a ``socks5://`` value is passed through
-    as ``all_proxy`` alone, because not every client accepts a SOCKS URL in
-    ``HTTPS_PROXY``.
-    """
-
-    source = environ.get("ALL_PROXY") or environ.get("all_proxy")
-    if not source or not source.lower().startswith(("http://", "https://")):
-        return {}
-    if any(environ.get(name) for name in _SCHEME_PROXY_NAMES):
-        return {}
-    return {name: source for name in _SCHEME_PROXY_NAMES}
-
-
-PROXY_ENVIRONMENT_NAMES = ("ALL_PROXY", "all_proxy", *_SCHEME_PROXY_NAMES)
-NO_PROXY_ENVIRONMENT_NAMES = ("NO_PROXY", "no_proxy")
 
 
 def build_complete_child_environment(
@@ -630,80 +382,3 @@ def compose_worker_child_launch(
         agent_home_profile_applied=runtime_context is not None,
         native_auth_launch=native_auth_launch,
     )
-
-
-def apply_runtime_environment_profile(
-    environ: Mapping[str, str],
-    runtime_environment: Mapping[str, str] | None,
-    *deltas: Mapping[str, str],
-) -> dict[str, str]:
-    """Build a CLI/PTY environment with an optional P2 controlled profile.
-
-    Legacy mode is the existing frozen whitelist.  P2 mode first removes every
-    root/tool capability owned by the profile, then overlays the daemon-resolved
-    non-secret selectors.  An omitted profile therefore cannot inherit an SSH
-    socket, Git helper, native root, or operator HOME by accident.
-    """
-
-    if runtime_environment is None:
-        return whitelist_replacement_environment(environ, *deltas)
-    if any(
-        name not in P2_CONTROLLED_ENVIRONMENT_NAMES
-        for name in runtime_environment
-    ):
-        raise ValueError("runtime environment contains an unapproved profile name")
-    runtime_git_names = GIT_ONE_SHOT_TRIPLE.intersection(runtime_environment)
-    if runtime_git_names and (
-        runtime_git_names != GIT_ONE_SHOT_TRIPLE
-        or not git_one_shot_is_valid(runtime_environment)
-    ):
-        raise ValueError("runtime Git one-shot environment is not approved")
-    filtered = {
-        name: value
-        for name, value in environ.items()
-        if name not in P2_CONTROLLED_ENVIRONMENT_NAMES
-    }
-    return whitelist_replacement_environment(
-        filtered, runtime_environment, *deltas
-    )
-
-
-def whitelist_replacement_environment(
-    environ: Mapping[str, str],
-    *deltas: Mapping[str, str],
-) -> dict[str, str]:
-    """The B2 spawn-site replacement for ``{**os.environ, **delta}``.
-
-    Ambient inheritance is restricted to the frozen table's vocabulary
-    (BASE + GENERATED names; the Git one-shot triple passes only as a
-    complete valid group, a partial group drops so the global gitconfig
-    path stays available).  Everything else the caller hands in ``deltas``
-    — provider mappings, worker identity, harness handoff payloads — is
-    explicit input, overlaid in order after the filtered ambient base.
-    Provider keys are deliberately NOT ambient: an exported
-    ``DEEPSEEK_API_KEY`` does not ride the environment into a child; it
-    arrives via a delta (the resolver for daemon workers, the provider
-    configuration for interactive launches) or not at all.
-    """
-
-    combined: dict[str, str] = {}
-    for name in BASE_CHILD_ENVIRONMENT_NAMES:
-        if name in environ and name not in GIT_ONE_SHOT_TRIPLE:
-            combined[name] = environ[name]
-    for name in GENERATED_CHILD_ENVIRONMENT_NAMES:
-        if name in environ and name not in GIT_ONE_SHOT_TRIPLE:
-            combined[name] = environ[name]
-    for name, value in derived_proxy_environment(environ).items():
-        combined.setdefault(name, value)
-    if (
-        GIT_ONE_SHOT_TRIPLE.intersection(environ) == GIT_ONE_SHOT_TRIPLE
-        and git_one_shot_is_valid(environ)
-    ):
-        for name in GIT_ONE_SHOT_TRIPLE:
-            combined[name] = environ[name]
-    for delta in deltas:
-        for name, value in delta.items():
-            if not isinstance(value, str):
-                raise TypeError("environment values must be strings")
-            combined[name] = value
-    return combined

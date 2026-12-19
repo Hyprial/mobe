@@ -48,10 +48,14 @@ from __future__ import annotations
 import errno
 import os
 import stat
-import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
+from mobe.core.runtime.ports.interface import (
+    NativeCredentialError as NativeCredentialError,
+    native_secrets_root as native_secrets_root,
+    prepare_legacy_claude_native_root as prepare_legacy_claude_native_root,
+)
 from mobe.kernel import ipc_errors, manysys
 from .native_imports import NativeImportRecord, serialized
 from .native_imports.manifest import document_digest, observe
@@ -66,63 +70,6 @@ NATIVE_CREDENTIAL_FILES: dict[str, frozenset[str]] = {
 _STAGING_SUFFIX = ".incoming"
 _PREVIOUS_SUFFIX = ".previous"
 _CLAUDE_LAUNCH_PROVISIONED = ".mobe-launch-provisioned"
-
-
-class NativeCredentialError(Exception):
-    """Refusal to install a native credential; ``code`` is the CLI-facing code."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-
-
-def native_secrets_root(agent_home: Path, harness: str) -> Path:
-    """The canonical directory the runtime reads for ``harness``."""
-
-    return Path(agent_home) / "secrets" / "native" / harness
-
-
-def prepare_legacy_claude_native_root(agent_home: Path) -> tuple[Path, bool]:
-    """Publish a private root with negative provenance before making it visible.
-
-    Existing roots retain file-less/Keychain admission. New roots remain missing
-    across retries until an explicit native installation removes the marker.
-    Only the actor lifecycle owner calls this on its verified home.
-    """
-
-    home = Path(agent_home)
-    _require_real_directory(home, is_home=True)
-    native_parent = home
-    for part in ("secrets", "native"):
-        native_parent = _ensure_child_directory(native_parent / part, create=True)
-        assert native_parent is not None
-    root = native_parent / "claude"
-    temporary: Path | None = None
-    try:
-        if _lstat_entry(root) is None:
-            temporary = native_parent / f".claude-launch-{uuid.uuid4().hex}"
-            temporary.mkdir(mode=0o700)
-            _require_real_directory(temporary)
-            _create_private_at(_CLAUDE_LAUNCH_PROVISIONED, b"", temporary)
-            manysys.fsync_directory(temporary)
-            try:
-                os.rename(temporary, root)
-                temporary = None
-                manysys.fsync_directory(native_parent)
-            except OSError as error:
-                if error.errno not in (errno.EEXIST, errno.ENOTEMPTY, errno.EACCES) and _lstat_entry(root) is None:
-                    raise
-        _require_real_directory(root)
-        provisioned = _lstat_at(_CLAUDE_LAUNCH_PROVISIONED, root) is not None
-        return root, provisioned
-    finally:
-        if temporary is not None:
-            _unlink_quietly(_CLAUDE_LAUNCH_PROVISIONED, temporary)
-            try:
-                temporary.rmdir()
-            except FileNotFoundError:
-                pass
 
 
 def supported_harnesses() -> tuple[str, ...]:

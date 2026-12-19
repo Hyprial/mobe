@@ -762,7 +762,7 @@ def test_t04_t05_t07_t13_real_codex_load_and_resume_failure(
             ),
             command=(codex_bin,),
             complete_launch=launch,
-            logger=version_logger,
+            logger=version_logger, recorded_codex_versions={row.key.version for row in load_packaged_support_matrix().rows if row.key.harness == "codex"},
         )
         async with first:
             thread_id = first.session_ref

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from functools import partial
@@ -32,7 +32,7 @@ from mobe.core.edge.adapters.harness.codex.client  import (
     CodexAppServerProcess,
     )
 from mobe.core.runtime.harness.protocol.common  import HarnessStartError
-from mobe.core.runtime.ports import PI_CONNECTION_KEY_ENV
+from mobe.core.runtime.ports.interface import DeliveryEnqueueGate, PI_CONNECTION_KEY_ENV
 from mobe.core.edge.adapters.harness.pi.rpc_process import (
     PI_RPC_STARTUP_TIMEOUT_SECONDS_DEFAULT,
     PiRpcProcess,
@@ -161,9 +161,13 @@ class HarnessLauncher:
         actor_host: ActorHost | None = None,
         actor_host_fallback: Callable[[], object] | None = None,
         interactive_connectors: Mapping[str, InteractiveConnector] | None = None,
+        python_delivery_gate: DeliveryEnqueueGate | None = None,
+        recorded_codex_versions: Collection[str] | Callable[[], Collection[str]] | None = None,
     ) -> None:
         del state_dir
         self._last_session_id_reader = last_session_id_reader
+        self._python_delivery_gate = python_delivery_gate
+        self._recorded_codex_versions = recorded_codex_versions
         # P7: every managed process this launcher builds takes its turn-pump
         # cells from the daemon's one host instead of starting an engine per
         # session. Standalone launchers (tests/tools) leave it None and keep
@@ -278,6 +282,7 @@ class HarnessLauncher:
             runtime_launch_custody=self._runtime_launch_custody,
             actor_host=self._actor_host,
             actor_host_fallback=self._actor_host_fallback,
+            recorded_codex_versions=self._recorded_codex_versions,
         )
 
     def _make_pi_process(self, spec: HarnessLaunchSpec) -> "PiRpcProcess":
@@ -324,6 +329,7 @@ class HarnessLauncher:
             complete_launch=complete_launch,
             logger=None,
             on_turn_completed=self._turn_completed_observer,
+            delivery_gate=self._python_delivery_gate,
         )
 
     def _make_agy_process(self, spec: HarnessLaunchSpec) -> "AgyAcpProcess":

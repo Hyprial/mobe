@@ -57,7 +57,6 @@ from mobe.core.domain.cells.model import (
     CellScope,
     default_scope,
 )
-from mobe.core.domain.cells.observability.model import RunFacts
 
 SpaceRole = Literal["org", "owner-home"]
 
@@ -255,7 +254,6 @@ __all__ = [
     "HealthHook",
     "IndexHook",
     "MemberTurnSet",
-    "RunFacts",
     "SpaceRef",
     "SpaceRole",
     "UserCellStorageStatus",

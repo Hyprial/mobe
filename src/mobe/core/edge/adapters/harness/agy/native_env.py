@@ -12,7 +12,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from mobe.identity import AgentRuntimeContext, validate_shared_credential_binding
+from mobe.core.runtime.ports.interface import AgentRuntimeContext, validate_shared_credential_binding
 
 AGY_OAUTH_TOKEN_FILENAME = "antigravity-oauth-token"
 AGY_CLI_STATE_DIRNAME = "antigravity-cli"

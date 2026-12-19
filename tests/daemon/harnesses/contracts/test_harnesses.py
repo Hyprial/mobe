@@ -3,12 +3,12 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import pytest
 
-from mobe.core.runtime.ports import HarnessLauncher as HarnessLauncherProtocol
-from mobe.kernel import HarnessLaunchSpec
-from mobe.core.runtime.harness import (
-    HarnessLauncher,
+from mobe.core.runtime.ports import (
+    HarnessLauncher as HarnessLauncherProtocol,
     HarnessStartError,
 )
+from mobe.kernel import HarnessLaunchSpec
+from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.protocol.common import summarize_stderr
 
 

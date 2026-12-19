@@ -26,11 +26,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from mobe.core.runtime.harness.protocol.common  import (
-    summarize_stderr,
-)
-from mobe.core.runtime.harness.streaming.protocol  import (
+from mobe.core.runtime.ports.interface import (
+    PROCESS_FORCE_JOIN_SECONDS as PROCESS_FORCE_JOIN_SECONDS,
     ProgressObservation,
+    SteerRejected,
+    SteerUnknown,
+    summarize_stderr,
 )
 from mobe.kernel import (
     PROCESS_FORCE_KILL_SECONDS,
@@ -60,8 +61,6 @@ PROCESS_GROUP_KILL_SECONDS = 0.5
 PROCESS_IO_DRAIN_SECONDS = 0.25
 
 PROCESS_STOP_TIMEOUT_SECONDS = 3.0
-
-PROCESS_FORCE_JOIN_SECONDS = 1.0
 
 
 class CodexExecutableResolutionError(ValueError):
@@ -631,3 +630,55 @@ class _ClientCloseMixin:
                 await asyncio.sleep(0.01)
             self._process_group.release_if_gone(process_group_id)
             return True
+
+
+_CODEX_STEER_REJECT_MARKERS = (
+    "no active turn",
+    "not active",
+    "no in-progress turn",
+    "mismatch",
+    "stale",
+    "expectedturnid",
+)
+
+
+async def steer_codex_turn(
+    client: object,
+    prompt: str,
+    *,
+    thread_id: str,
+    turn_id: str,
+    timeout: float | None = None,
+) -> str:
+    """One codex ``turn/steer`` with the live-turn precondition."""
+
+    try:
+        result = await client.request(  # type: ignore[attr-defined]
+            "turn/steer",
+            {
+                "threadId": thread_id,
+                "expectedTurnId": turn_id,
+                "input": [{"type": "text", "text": prompt}],
+            },
+            timeout=timeout,
+        )
+    except CodexAppServerRpcError as error:
+        message = str(error).lower()
+        if any(marker in message for marker in _CODEX_STEER_REJECT_MARKERS):
+            raise SteerRejected(str(error)) from error
+        raise SteerUnknown(
+            f"codex turn/steer refusal not classifiable: {error}"
+        ) from error
+    except (ConnectionError, TimeoutError, OSError) as error:
+        raise SteerUnknown(
+            f"codex turn/steer outcome unprovable after transport failure: {error}"
+        ) from error
+    steered = result.get("turnId") if isinstance(result, dict) else None
+    if not isinstance(steered, str) or not steered:
+        raise SteerUnknown("codex turn/steer returned no turn id")
+    if steered != turn_id:
+        raise SteerUnknown(
+            "codex turn/steer returned a different turn id; acceptance cannot"
+            " be correlated with the expected turn"
+        )
+    return "steered"

@@ -22,31 +22,38 @@ import hashlib
 import os
 import shlex
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
+from mobe.core.runtime.ports.interface import (
+    SHARED_CREDENTIAL_CONFLICT,
+    SHARED_CREDENTIAL_DIVERGED,
+    SHARED_CREDENTIAL_INVALID,
+    SHARED_CREDENTIAL_UNSUPPORTED,
+    AgentRuntimeContext,
+    AgentRuntimeNotice,
+    AgentRuntimeRoots,
+    ConfigProjectionReceipt,
+    HomeReceipt,
+    SharedCredentialBinding,
+    derive_runtime_roots,
+    preflight_codex_credential,
+    validate_shared_credential_binding as _validate_shared_credential_binding,
+    validate_shared_credential_environment,
+)
 from mobe.kernel import (
     PrivateAccessUnsupported,
     harden_private_path,
-    ipc_errors,
-    is_agent_id_segment,
-    parse_agent_uri,
     private_metadata_violation,
 )
 
 from mobe.core.runtime.agent.home.config  import (
-    NATIVE_CONFIG_MAPPING_VERSION,
-    ConfigManifest,
-    ConfigProjectionReceipt,
-    NativeConfigProjection,
     build_native_projection,
     materialize_native_projection,
     require_agent_config,
     validate_agent_config_location,
 )
-from mobe.core.runtime.agent.home.provisioner  import HomeReceipt
-from mobe.core.domain.cells.kinds.agent.runtime.notices import AgentRuntimeNotice
 from mobe.core.domain.cells.kinds.agent.runtime.private_paths import (
     ensure_private_directory,
 )
@@ -84,10 +91,6 @@ _NATIVE_CREDENTIAL_NAME = {
     "pi": "auth.json",
     "agy": "antigravity-oauth-token",
 }
-SHARED_CREDENTIAL_DIVERGED = "SHARED_CREDENTIAL_DIVERGED"
-SHARED_CREDENTIAL_CONFLICT = "SHARED_CREDENTIAL_CONFLICT"
-SHARED_CREDENTIAL_INVALID = "SHARED_CREDENTIAL_INVALID"
-SHARED_CREDENTIAL_UNSUPPORTED = "SHARED_CREDENTIAL_UNSUPPORTED"
 
 
 def agent_home_mode(agent: Any, harness: str | None) -> tuple[str, str | None]:
@@ -104,183 +107,11 @@ def agent_home_mode(agent: Any, harness: str | None) -> tuple[str, str | None]:
         return "legacy", "harness_not_p2"
     return "p2", None
 
-@dataclass(frozen=True, slots=True)
-class AgentRuntimeRoots:
-    """All roots for one selected harness, derived from one home receipt."""
-
-    agent_home: Path
-    config_source: Path
-    projection_root: Path
-    native_root: Path
-    session_root: Path
-    tool_home: Path
-    xdg_config_home: Path
-    xdg_cache_home: Path
-    xdg_data_home: Path
-    xdg_state_home: Path
-    tool_profile_root: Path
-
-    def __post_init__(self) -> None:
-        for value in (
-            self.agent_home,
-            self.config_source,
-            self.projection_root,
-            self.native_root,
-            self.session_root,
-            self.tool_home,
-            self.xdg_config_home,
-            self.xdg_cache_home,
-            self.xdg_data_home,
-            self.xdg_state_home,
-            self.tool_profile_root,
-        ):
-            if not value.is_absolute():
-                raise AgentRuntimeError("runtime roots must be absolute")
-
-    @property
-    def workspace_root(self) -> Path:
-        """The agent's private default workspace, sibling of its home state."""
-
-        return self.agent_home / "workspace"
-
-
-@dataclass(frozen=True, slots=True)
-class SharedCredentialBinding:
-    """One explicit native link-to-target claim, containing no credential value."""
-
-    actor: str
-    harness: str
-    native_path: Path
-    target_path: Path
-    agent_cwd: Path | None
-
-
-def preflight_codex_credential(
-    *,
-    native_root: Path,
-    actor: str,
-    model_provider: str | None,
-    shared_credential: SharedCredentialBinding | None = None,
-) -> None:
-    if model_provider not in {None, "openai"}:
-        return
-    credential = (
-        shared_credential.target_path
-        if shared_credential is not None
-        else native_root / "auth.json"
-    )
-    is_shared = shared_credential is not None
-    try:
-        metadata = credential.lstat()
-    except FileNotFoundError:
-        metadata = None
-    except OSError as error:
-        reason = "shared-target" if is_shared else "inaccessible"
-        instruction = (
-            "No mobe CLI command can repair the configured external target "
-            f"{credential}. Repair access and restore it as a non-empty 0600 regular "
-            "file, or remove/change config.sharedCredentials.codex."
-            if is_shared
-            else "No mobe CLI command can safely repair an inaccessible credential "
-            f"path. Repair access to {credential} and make it a non-empty 0600 "
-            "regular file."
-        )
-        _raise_codex_credential_preflight(
-            reason=reason,
-            credential=credential,
-            message=f"cannot inspect it: {error.strerror or error}",
-            remediation={"kind": "manual", "instruction": instruction},
-        )
-    if (
-        metadata is not None
-        and stat.S_ISREG(metadata.st_mode)
-        and stat.S_IMODE(metadata.st_mode) == 0o600
-        and metadata.st_size > 0
-    ):
-        return
-    if is_shared:
-        _raise_codex_credential_preflight(
-            reason="shared-target",
-            credential=credential,
-            message="the configured shared credential target is missing or unusable",
-            remediation={
-                "kind": "manual",
-                "instruction": "No mobe CLI command can repair the configured external "
-                f"target {credential}. Restore it as a non-empty 0600 regular file, or "
-                "remove/change config.sharedCredentials.codex to a usable credential path.",
-            },
-        )
-    login = f"mobe agent provider login codex --actor {shlex.quote(actor)}"
-    if metadata is None:
-        reason = "missing"
-        detail = "the credential file does not exist"
-        remediation = {"kind": "command", "command": login}
-    elif not stat.S_ISREG(metadata.st_mode):
-        reason = "not-regular"
-        detail = "the credential path is not a regular file"
-        remediation = {
-            "kind": "manual",
-            "instruction": "No mobe CLI command can safely replace a non-regular "
-            f"credential path. Remove or relocate {credential} manually, then install a "
-            "non-empty 0600 regular file there.",
-        }
-    elif metadata.st_size == 0:
-        reason = "empty"
-        detail = "the credential file is empty"
-        remediation = {"kind": "command", "command": login + " --force"}
-    else:
-        reason = "permissions"
-        detail = (
-            "the credential permissions are "
-            f"{stat.S_IMODE(metadata.st_mode):04o}, not 0600"
-        )
-        remediation = {
-            "kind": "command",
-            "command": f"chmod 600 {shlex.quote(str(credential))}",
-        }
-    _raise_codex_credential_preflight(
-        reason=reason,
-        credential=credential,
-        message=detail,
-        remediation=remediation,
-    )
-
-
-def _raise_codex_credential_preflight(
-    *,
-    reason: str,
-    credential: Path,
-    message: str,
-    remediation: dict[str, object],
-) -> None:
-    action = remediation.get("command") or remediation.get("instruction")
-    raise AgentRuntimeError(
-        f"Codex credential preflight failed ({reason}) at {credential}: {message}. "
-        f"Remediation: {action}",
-        code=ipc_errors.HARNESS_CREDENTIAL_MISSING,
-        data={
-            "reason": reason,
-            "path": str(credential),
-            "remediation": remediation,
-        },
-    )
-
 
 def validate_shared_credential_binding(binding: SharedCredentialBinding) -> None:
     """Fail closed unless the native path is the exact designated private link."""
-    from .context_parts.shared import validate_shared_credential_binding as validate
 
-    validate(binding)
-
-
-def validate_shared_credential_environment(
-    subject: AgentRuntimeContext | SharedCredentialBinding,
-    credential_environment_names: Iterable[str],
-) -> None:
-    """Check only grant-declared credential names, not the complete environment."""
-    from .context_parts.shared import validate_shared_credential_environment as validate
-
-    validate(subject, credential_environment_names)
+    _validate_shared_credential_binding(binding)
 
 
 def shared_credential_status(*, registry: Any, agent: Any) -> list[dict[str, object]]:
@@ -288,121 +119,6 @@ def shared_credential_status(*, registry: Any, agent: Any) -> list[dict[str, obj
     from .context_parts.shared import shared_credential_status as status
 
     return status(registry=registry, agent=agent)
-
-
-@dataclass(frozen=True, slots=True)
-class AgentRuntimeContext:
-    """One incarnation-bound P2 context carried to the final exec boundary."""
-
-    actor: str
-    entity_token: str = field(repr=False)
-    harness: str
-    manifest: ConfigManifest
-    projection: NativeConfigProjection
-    projection_receipt: ConfigProjectionReceipt
-    roots: AgentRuntimeRoots
-    tool_profile_id: str
-    environment_items: tuple[tuple[str, str], ...] = field(repr=False)
-    model_provider: str | None = None
-    auth_method: str | None = None
-    auth_revision: str | None = None
-    shared_credential: SharedCredentialBinding | None = field(
-        default=None, repr=False
-    )
-    designated_shared_credential_target: Path | None = field(
-        default=None, repr=False
-    )
-    authority_prepared: bool = False
-    home_resource_token: str | None = field(default=None, repr=False)
-    launch_token: str | None = field(default=None, repr=False)
-    notices: tuple[AgentRuntimeNotice, ...] = ()
-    home_receipt: HomeReceipt | None = field(default=None, repr=False)
-
-    def matches_registered_home(self, owner: str, node_id: str, name: str) -> bool:
-        """Bind the registered home and native projection to the same Agent incarnation."""
-        receipt = self.home_receipt
-        projection = self.projection_receipt
-        address = parse_agent_uri(self.actor)
-        if (
-            receipt is None or receipt.status != "ready" or receipt.actor != name
-            or receipt.entity_token != self.entity_token or receipt.resource_token != self.home_resource_token
-            or address is None or projection.actor != self.actor or projection.entity_token != self.entity_token
-            or projection.harness != self.harness or projection.projection_root != str(self.roots.projection_root)
-        ):
-            return False
-        segment = name
-        if is_agent_id_segment(address[2]):
-            from mobe.core.domain.cells.kinds.agent.registry._base import AgentError, agent_id_for_entity_token
-
-            try:
-                segment = agent_id_for_entity_token(receipt.entity_token)
-            except AgentError:
-                return False
-        return address == (owner, node_id, segment) and self.roots == derive_runtime_roots(
-            agent_home=Path(receipt.path), entity_token=receipt.entity_token, harness=self.harness,
-            config_revision=self.config_revision, tool_profile_id=self.tool_profile_id,
-            config_source=self.roots.config_source,
-        )
-
-    @staticmethod
-    def session_root_for(agent_home: Path, harness: str) -> Path:
-        """The identity-owned session layout shared by derivation and admission."""
-        return agent_home / "state" / "pi" if harness == "pi" else agent_home / "state" / "sessions" / harness
-
-    def __post_init__(self) -> None:
-        if self.harness not in _P2_HARNESSES:
-            raise AgentRuntimeError(f"unsupported P2 harness {self.harness!r}")
-        if not self.actor or not self.entity_token or not self.tool_profile_id:
-            raise AgentRuntimeError("runtime context identity must not be blank")
-        names = [name for name, _value in self.environment_items]
-        if names != sorted(names) or len(names) != len(set(names)):
-            raise AgentRuntimeError("runtime environment names must be sorted and unique")
-
-    @property
-    def config_revision(self) -> str:
-        return self.manifest.revision
-
-    def environment(self) -> dict[str, str]:
-        """Return only generated roots/profile selectors; never credentials."""
-
-        return dict(self.environment_items)
-
-    def public_projection(self) -> dict[str, object]:
-        """Non-secret CLI handoff with an opaque incarnation launch fence."""
-
-        return {
-            "mode": "agent-home-p2",
-            "authorityPrepared": self.authority_prepared,
-            **(
-                {"launchToken": self.launch_token}
-                if self.authority_prepared and self.launch_token is not None
-                else {}
-            ),
-            "actor": self.actor,
-            "harness": self.harness,
-            "configRevision": self.config_revision,
-            "mappingVersion": NATIVE_CONFIG_MAPPING_VERSION,
-            "projectionRoot": str(self.roots.projection_root),
-            "nativeRoot": str(self.roots.native_root),
-            "sessionRoot": str(self.roots.session_root),
-            "toolProfileId": self.tool_profile_id,
-            "environment": self.environment(),
-            "notices": [notice.to_json() for notice in self.notices],
-            "auth": (
-                {"method": self.auth_method, "revision": self.auth_revision}
-                if self.auth_method is not None and self.auth_revision is not None
-                else None
-            ),
-            "sharedCredential": (
-                {
-                    "authMode": "native-shared-link",
-                    "nativePath": str(self.shared_credential.native_path),
-                    "targetPath": str(self.shared_credential.target_path),
-                }
-                if self.shared_credential is not None
-                else None
-            ),
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -496,39 +212,6 @@ def resolve_agent_runtime_context(
     if preparation is None:
         return None
     return materialize_agent_runtime_context(preparation)
-
-
-def derive_runtime_roots(
-    *,
-    agent_home: Path,
-    entity_token: str,
-    harness: str,
-    config_revision: str,
-    tool_profile_id: str,
-    config_source: Path = Path(""),
-) -> AgentRuntimeRoots:
-    """Compute the P2 roots without creating, reading, or verifying any of them.
-
-    This is the single mapping also used by the materializer.  Read-only
-    consumers (readiness preflight, status) must not call the materializer:
-    it publishes the native projection and writes the tool profile.
-    """
-
-    revision_root = agent_home / "state" / "config" / entity_token / config_revision
-    xdg_root = agent_home / "state" / "xdg"
-    return AgentRuntimeRoots(
-        agent_home=agent_home,
-        config_source=config_source,
-        projection_root=revision_root / "native" / harness,
-        native_root=agent_home / "secrets" / "native" / harness,
-        session_root=AgentRuntimeContext.session_root_for(agent_home, harness),
-        tool_home=agent_home / "state" / "home",
-        xdg_config_home=agent_home / "secrets" / "tools" / "xdg",
-        xdg_cache_home=xdg_root / "cache",
-        xdg_data_home=xdg_root / "data",
-        xdg_state_home=xdg_root / "state",
-        tool_profile_root=revision_root / "tools" / tool_profile_id,
-    )
 
 
 def tool_profile_environment(

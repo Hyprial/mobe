@@ -11,38 +11,33 @@ import asyncio
 import json
 import os
 import sys as sys
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
 from mobe import __version__
-from mobe.identity import (
-    ChildEnvironmentLaunch,
-    whitelist_replacement_environment,
-)
-from mobe.identity import (
+from mobe.core.runtime.ports.interface import (
+    TURN_IDLE_TIMEOUT_ENV,
     AgentRuntimeContext,
+    ChildEnvironmentLaunch,
+    ProgressObservation,
+    SteerRejected,
+    TurnClientFactory,
+    TurnCompletedObserver,
+    TurnFailureSpecObserver,
+    WorkerChannel,
+    codex_provider_configuration,
+    resolve_turn_timeout_seconds,
+    summarize_stderr,
+    whitelist_replacement_environment,
 )
 from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri, member_actor_uri
 from mobe.kernel import Logger
 
-from mobe.core.runtime.harness.protocol.common  import (
-    summarize_stderr,
-)
-from mobe.core.runtime.harness.streaming.protocol  import (
-    TURN_IDLE_TIMEOUT_ENV,
-    ProgressObservation,
-    TurnCompletedObserver,
-    TurnClientFactory,
-    TurnFailureSpecObserver,
-    resolve_turn_timeout_seconds,
-)
 from mobe.core.runtime.harness.streaming.process  import (
     StreamingTurnProcess,
     )
-from mobe.core.runtime.harness.worker_channel  import WorkerChannel
-from mobe.core.runtime.harness.model_provider  import codex_provider_configuration
 from mobe.kernel import (
     OwnedProcessGroup,
 )
@@ -135,10 +130,14 @@ class CodexAppServerClient(
             runtime_launch_custody: (
                 Callable[[AgentRuntimeContext], AbstractContextManager[None]] | None
             ) = None,
+            recorded_codex_versions: (
+                Collection[str] | Callable[[], Collection[str]] | None
+            ) = None,
         ) -> None:
             self.spec = spec
             self._complete_launch = complete_launch
             self._runtime_launch_custody = runtime_launch_custody
+            self._recorded_codex_versions = recorded_codex_versions
             if complete_launch is not None and env is not None:
                 raise ValueError(
                     "complete child environment cannot be combined with a "
@@ -385,7 +384,16 @@ class CodexAppServerClient(
                         "capabilities": {"experimentalApi": True},
                     },
                 )
-                warn_if_unrecorded_codex_version(initialize, self._logger)
+                recorded_versions = (
+                    self._recorded_codex_versions()
+                    if callable(self._recorded_codex_versions)
+                    else (self._recorded_codex_versions or ())
+                )
+                warn_if_unrecorded_codex_version(
+                    initialize,
+                    self._logger,
+                    recorded_versions=recorded_versions,
+                )
                 await self.notify("initialized", {})
                 if self._p2_runtime or self._gateway_execution is not None:
                     assert self._native_root is not None
@@ -588,16 +596,13 @@ class CodexAppServerClient(
             accept/reject/unknown verdict.
             """
 
-            from mobe.core.runtime.harness.streaming.steer_io import (
+            from mobe.core.edge.adapters.harness.codex.process import (
                 steer_codex_turn,
-            )
-            from mobe.core.runtime.harness.streaming.turn_io import (
-                _SteerRejected,
             )
 
             turn_id = self._active_turn_id
             if turn_id is None:
-                raise _SteerRejected(
+                raise SteerRejected(
                     "Codex app-server has no active turn to steer"
                 )
             return await steer_codex_turn(
@@ -827,6 +832,9 @@ class CodexAppServerProcess(StreamingTurnProcess):
         ) = None,
         actor_host: ActorHost | None = None,
         actor_host_fallback: Callable[[], object] | None = None,
+        recorded_codex_versions: (
+            Collection[str] | Callable[[], Collection[str]] | None
+        ) = None,
     ) -> None:
         if spec.harness != "codex" or not spec.headless:
             raise ValueError("Codex app-server requires a managed headless spec")
@@ -855,6 +863,7 @@ class CodexAppServerProcess(StreamingTurnProcess):
                 worker_channel=worker_channel, process_group=self._process_group,
                 logger=logger, complete_launch=self._complete_launch,
                 runtime_launch_custody=self._runtime_launch_custody,
+                recorded_codex_versions=recorded_codex_versions,
             )
 
         super().__init__(

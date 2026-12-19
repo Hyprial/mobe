@@ -1,3 +1,7 @@
+# Decision record (core boundary slice 3, 2026-12-20, #1334):
+# - PythonHarnessProcess now receives its PAC/inbox delivery_gate explicitly
+#   from core/app composition (python_worker_delivery_gate); standalone tests
+#   inject it and patch delivery_pending on mobe.core.domain.messaging.interface.
 """Parent-side Jev admission, result, and JSONL log tests.
 
 Reduced worker environments preserve an ambient SYSTEMROOT when present;
@@ -22,6 +26,7 @@ from mobe.core.domain.messaging.inbox import (
     MemoryDeliveryTransport,
 )
 from mobe.kernel import HarnessLaunchSpec
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from mobe.core.app.operations.top import read_worker_turn_stats
 from mobe.core.edge.adapters.harness.python_worker import PythonHarnessProcess
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
@@ -62,6 +67,7 @@ def _process(tmp_path: Path, *, on_turn_completed=None, url=BINDING.url) -> Pyth
         bound_spec(spec),
         complete_launch=child_launch(_environment(tmp_path / "state"), url),
         on_turn_completed=on_turn_completed,
+        delivery_gate=python_worker_delivery_gate,
     )
 
 
@@ -115,6 +121,7 @@ def test_python_worker_skips_a_consumed_delivery_before_writing_the_call(
         bound_spec(spec),
         complete_launch=child_launch(_environment(state_dir)),
         worker_channel=channel,
+        delivery_gate=python_worker_delivery_gate,
     )
     writer = process._write_frame  # noqa: SLF001 - pre-write admission probe
     written: list[object] = []
@@ -153,7 +160,7 @@ def test_python_worker_prompts_a_system_notice_without_an_inbox_row(
         state_dir=state_dir,
     )
     monkeypatch.setattr(
-        "mobe.core.domain.messaging.inbox.authority.read.delivery_pending",
+        "mobe.core.domain.messaging.interface.delivery_pending",
         lambda *_args, **_kwargs: pytest.fail("notice consulted inbox projection"),
     )
     writer = process._write_frame  # noqa: SLF001 - pre-write admission probe

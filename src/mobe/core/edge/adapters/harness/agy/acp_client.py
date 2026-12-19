@@ -64,9 +64,12 @@ from mobe.core.edge.adapters.harness.agy.protocol import (
     request_id_key,
     supports_session_resume,
 )
-from mobe.core.runtime.harness.protocol.common import summarize_stderr
-from mobe.core.runtime.harness.worker_channel import WorkerChannel
-from mobe.identity import AgentRuntimeContext, ChildEnvironmentLaunch
+from mobe.core.runtime.ports.interface import (
+    AgentRuntimeContext,
+    ChildEnvironmentLaunch,
+    WorkerChannel,
+    summarize_stderr,
+)
 from mobe.kernel import HarnessLaunchSpec, Logger
 
 

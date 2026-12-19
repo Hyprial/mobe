@@ -5,10 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 
-from mobe.core.runtime.ports.interface import TurnRoute
-from mobe.core.runtime.harness.streaming.protocol  import (
-    ProgressObservation,
-)
+from mobe.core.runtime.ports.interface import ProgressObservation, TurnRoute
 
 @dataclass(frozen=True, slots=True)
 class _PiTurnOutcome:
