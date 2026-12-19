@@ -128,7 +128,7 @@ value is additionally counted per process and logged throttled as
 said nothing": a reader must not reconstruct or guess a timestamp for it.
 
 The single rollout setting is `MOBE_SENDER_AUTH_MODE`. Its default is
-`observe`; explicit `enforce` enables rejection. Both modes emit one
+`enforce`; explicit `observe` enables compatibility observation. Both modes emit one
 bounded `send.sender_unauthenticated` record per rejected or observed claim,
 with the method, claimed actor, count, and caller PID when Unix peer credentials
 make it available.

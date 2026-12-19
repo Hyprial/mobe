@@ -592,6 +592,11 @@ class _StatusViewsMixin:
             timeout=float(raw_timeout),
         ).to_json()
 
+    def _published_chat_directory(self):
+        from mobe.core.domain.cells.kinds.org.network.member_agents import chat_directory_for_app
+
+        return chat_directory_for_app(self)
+
     def _ipc_targets(self, params) -> Any:
         kind = params.get("kind")
         if kind is not None and kind not in DELIVERABLE_TARGET_KINDS:
@@ -622,9 +627,7 @@ class _StatusViewsMixin:
                             agentId=agent.to_json()["agentId"],
                             displayName=agent.display,
                         )
-                from mobe.core.domain.cells.kinds.org.network.member_agents import chat_directory_for_app
-
-                chat_directory = chat_directory_for_app(self)
+                chat_directory = _StatusViewsMixin._published_chat_directory(self)
                 for row in chat_directory["targets"]:
                     uri = str(row["targetUri"])
                     if uri in rows:

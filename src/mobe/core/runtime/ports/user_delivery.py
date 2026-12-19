@@ -9,6 +9,8 @@ from typing import Protocol, runtime_checkable
 
 from mobe.kernel import AdmissionResult, canonical_user_uri, parse_user_uri
 
+LEGACY_USER_DELIVERY_ABSENT = "LEGACY_USER_DELIVERY_ABSENT"
+
 
 @dataclass(frozen=True, slots=True)
 class UserDeliveryTarget:
@@ -99,6 +101,7 @@ class Registration(Protocol):
 @runtime_checkable
 class UserDeliveryPort(Protocol):
     def deliver(self, request: UserDeliveryRequest) -> UserDeliveryResult: ...
+    def legacy_receipt(self, request: UserDeliveryRequest) -> UserDeliveryResult | None: ...
 
 
 class UserDeliveryReceipts(Protocol):
@@ -109,8 +112,11 @@ class UserDeliveryReceipts(Protocol):
 
 
 class UserDeliveryIngress(Protocol):
+    def owns(self, owner: str) -> bool: ...
+    def status_owns(self, owner: str) -> bool: ...
     def admit(self, request: UserDeliveryRequest) -> AdmissionResult: ...
     def receipt(self, attempt: str, *, sender: str) -> UserDeliveryResult | None: ...
+    def receipt_for_key(self, key: str, *, sender: str) -> UserDeliveryResult | None: ...
     def close(self) -> bool: ...
 
 
@@ -121,5 +127,6 @@ def optional_receipt_text(value: object) -> str | None:
 
 __all__ = [
     "HandoffError", "ReceivingJournal", "Registration", "UserDeliveryIngress", "UserDeliveryPort", "UserDeliveryReceipts", "UserDeliveryRequest",
-    "UserDeliveryResult", "UserDeliveryTarget", "is_user_target", "optional_receipt_text",
+    "UserDeliveryResult", "UserDeliveryTarget", "LEGACY_USER_DELIVERY_ABSENT",
+    "is_user_target", "optional_receipt_text",
 ]

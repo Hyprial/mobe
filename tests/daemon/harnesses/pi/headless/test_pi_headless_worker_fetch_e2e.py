@@ -75,6 +75,7 @@ def harness() -> Iterator[IsolatedHarness]:
     value = IsolatedHarness(root, membership=True)
     value.environment.update(
         {
+            "MOBE_SENDER_AUTH_MODE": "observe",
             # The daemon must carry these: the worker process inherits its
             # environment, and the fake pi double reads them at spawn.
             "FAKE_PI_MODE": "settled",
@@ -176,7 +177,7 @@ async def test_pi_headless_worker_fetch_path_is_not_rejected(
     with pytest.raises(AssertionError) as rejected:
         harness.ipc(
             "message.pending.list",
-            {"actor": worker_uri, "fetched": True},
+            {"actor": worker_uri, "sessionRef": f"{worker_ref}-stale", "fetched": True},
         )
     assert "STALE_SESSION" in str(rejected.value)
 

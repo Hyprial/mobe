@@ -159,13 +159,12 @@ def test_session_symlink_to_mobe_secrets_is_refused_without_the_path(gated) -> N
     assert "secrets" not in str(error)
 
 
-def test_unauthenticated_claim_may_attach_nothing(gated) -> None:
-    # Observe mode lets an unauthenticated agent claim send text; it must not
-    # let that claim make the daemon read files.
+def test_unauthenticated_claim_is_rejected_before_attachment_read(gated) -> None:
     (gated["repo"] / "diff.patch").write_text("cwd bytes")
 
-    error = _refused(gated, {"from": ACTOR_NAME}, gated["repo"] / "diff.patch")
-    assert error.data["reason"] == "caller-not-authenticated"
+    with pytest.raises(DaemonRequestError) as failure:
+        _ipc_send(gated["app"], {"from": ACTOR_NAME}, gated["repo"] / "diff.patch")
+    assert failure.value.code == "SENDER_NOT_AUTHENTICATED"
 
 
 def _select_receiving_device(gated):

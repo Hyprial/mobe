@@ -411,6 +411,8 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/org/network/join/__init__.py": ("resident", ("new-module: explicit organization ACL join recovery (KP-197)",)),
     "core/domain/messaging/inbox/actor/internal/member_deliveries.py": ("resident", ("new-module: inbox reservation and fenced confirmation of member deliveries",)),
     "core/app/application/messaging/direct_users/__init__.py": ("resident", ("new-module: project verified user identifiers onto current organization seats",)),
+    "core/app/application/messaging/direct_users/owner.py": ("resident", ("new-module: correlate original Agent answers between devices of the same account",)),
+    "core/app/application/messaging/direct_users/owner_channel.py": ("resident", ("new-module: authenticate device offers, grants and durable commit receipts",)),
     "core/app/application/messaging/direct_users/peer.py": ("resident", ("new-module: deliver sealed messages and authenticate receipts for current user devices",)),
     "core/app/application/messaging/inbox_surface/groups/remote/__init__.py": ("resident", ("new-module: organization-bound group exchange",)),
     "core/app/application/messaging/inbox_surface/groups/remote/admission.py": ("resident", ("new-module: check scoped group applications before admission",)),

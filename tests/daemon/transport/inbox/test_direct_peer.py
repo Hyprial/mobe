@@ -114,7 +114,7 @@ def test_swapped_receipt_revocation_and_third_party(pair):
     assert not first.dm.deliver(msg)
 
 @pytest.fixture
-def people(golden_daemon, monkeypatch):
+def people(golden_daemon, monkeypatch, request):
     from mobe.core.app.application.messaging.direct_users import peer
     from mobe.core.app.composition.conversations import compose_conversation_recorder
     from tests.daemon.acceptance.acceptance_support import attach_cell_orgfs
@@ -132,7 +132,7 @@ def people(golden_daemon, monkeypatch):
     apps = []
     for local, remote in (devices, devices[::-1]):
         monkeypatch.setattr(golden, "OWNER_UID", local["uid"][2:])
-        daemon = golden_daemon(bound_owner=True, node=local["deviceId"])
+        daemon = golden_daemon(bound_owner=True, node=local["deviceId"], id_form=getattr(request, "param", False))
         app = daemon.app
         assert app._bound_inbox_uid() == local["uid"]
         attach_cell_orgfs(app, monkeypatch)

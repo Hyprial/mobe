@@ -9,6 +9,7 @@ from typing import Any
 from mobe.core.app.application.netendpoints.org_admission import _admission_scope
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.core.runtime.ports import TailnetError
+from mobe.identity import org_from_space_name
 from mobe.kernel import DaemonRequestError, ipc_errors, is_user_id_segment
 
 
@@ -101,3 +102,34 @@ def member_listing(app: Any, fs: Any, space: str) -> dict[str, Any]:
         if row.get("space_id") == space and counts[seat] == 1 and seat in seats:
             row["uidRef"] = seats[seat]
     return {"members": rows}
+
+
+def owner_device_status(app: Any, owner: str) -> bool | None:
+    """Return whether this daemon can prove it is the sole UID owner device."""
+    uid = app._bound_inbox_uid()
+    if not uid or owner != uid or not callable(getattr(app, "_dm_roster", None)):
+        return False if owner != uid else None
+    try:
+        fs = app._require_orgfs_runtime().facade
+        spaces = sorted(fs.spaces(), key=lambda item: item.space_id)
+    except (DaemonRequestError, OrgFsError, OSError, RuntimeError, ValueError):
+        return None
+    found_local = False
+    for space in spaces:
+        org = org_from_space_name(space.name, space_id=space.space_id)
+        if org is None:
+            continue
+        view = verified_roster(app, fs, space.space_id)
+        if view is None:
+            return None
+        members = view["members"]
+        if any(row["uid"] == uid and row["deviceId"] != app.node_id for row in members):
+            return False
+        local = next(
+            (row for row in members if row["deviceId"] == app.node_id and row["uid"] == uid),
+            None,
+        )
+        if local is None:
+            continue
+        found_local = True
+    return True if found_local else None

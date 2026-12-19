@@ -81,6 +81,7 @@ def _msg(
     created_at_ms: int = 1_000,
     text: str | None = None,
     idempotency_key: str | None = None,
+    reply_device: str | None = None,
 ) -> InboxMessage:
     payload = json.dumps(
         {"message": text or f"body {message_id}", "origin": {"kind": "agent"}},
@@ -96,6 +97,7 @@ def _msg(
         lifecycle=lifecycle,
         created_at_ms=created_at_ms,
         idempotency_key=idempotency_key or f"idem-{message_id}",
+        reply_device=reply_device,
     )
 
 
@@ -130,6 +132,26 @@ def _hist_ids(facade: DeliveryCustodyFacade, participant: str) -> list[str]:
 
 def _feed_ids(facade: DeliveryCustodyFacade, source: str, after: int = 0) -> list[str]:
     return [r.message.message_id for r in facade.interaction_rows_after(source, after).rows]
+
+
+def test_conversation_history_preserves_agent_direct_route(tmp_path):
+    database = tmp_path / "inbox.sqlite3"
+    route = "agent-dm:" + "a" * 64
+    facade = _open(database)
+    message = _msg(
+        "agent-direct-history",
+        sender=REMOTE_PEER,
+        recipient="user:u.ou_" + "a" * 32,
+        idempotency_key="agent-key",
+        reply_device=route,
+    )
+    try:
+        assert facade.submit(message).accepted
+        [stored] = facade.conversation_messages(REMOTE_PEER, CONVERSATION)
+        assert stored.reply_device == route
+        assert stored.agent_direct
+    finally:
+        facade.close()
 
 
 def _session(actor: str, name: str) -> dict[str, str]:

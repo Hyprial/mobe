@@ -31,7 +31,7 @@ from .network.create import (
     read_org_name,
     validate_name,
 )
-from .network.directory import OrgFsDirectoryStore
+from .network.directory import OrgFsDirectoryStore, owner_devices_for_app
 from .network.join.proof import (
     CLIENT_AUDIENCE,
     IAT_CLOCK_SKEW_S,
@@ -106,6 +106,7 @@ __all__ = [
     "org_create_intent",
     "org_key_for_space_id",
     "read_org_name",
+    "owner_devices",
     "validate_name",
     "step_caps",
     "ADDRESS_V2_SCHEME",
@@ -161,3 +162,8 @@ __all__ = [
     "verify_minted_org_join_proof",
     "verify_org_join_proof",
 ]
+
+
+def owner_devices(app, org):
+    """Use the same quarantined device directory as published Agent discovery."""
+    return owner_devices_for_app(app, org)

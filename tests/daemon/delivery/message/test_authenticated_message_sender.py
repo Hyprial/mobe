@@ -567,11 +567,11 @@ def test_observe_preserves_sessionless_dev_semantics_with_one_log_per_call(
     ]
 
 
-def test_rollout_defaults_to_observe(
+def test_sender_auth_defaults_to_enforce(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("MOBE_SENDER_AUTH_MODE", raising=False)
-    state = tmp_path / "default-observe"
+    state = tmp_path / "default-enforce"
     app = DaemonApplication(
         state_dir=state,
         socket_path=state / "daemon.sock",
@@ -579,7 +579,7 @@ def test_rollout_defaults_to_observe(
         owner=OWNER,
     **_deep_module_daemon_dependencies())
     try:
-        assert app._sender_auth_enforced is False
+        assert app._sender_auth_enforced is True
     finally:
         app.agents.close()
 

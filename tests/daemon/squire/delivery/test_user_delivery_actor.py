@@ -225,7 +225,7 @@ def test_endpoint_registration_failure_drains_allocated_authority(actor_host):
         addressing.ZenohUserDeliveryEndpoint(
             session, owner, keys=KeySpace()
         )
-    assert closed == [True]
+    assert closed == [True, True]
     assert owner.snapshot().closed
     assert owner.close(0)
 

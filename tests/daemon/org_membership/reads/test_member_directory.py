@@ -251,3 +251,16 @@ def test_real_orgfs_accepts_owner_published_inventory(tmp_path) -> None:
         }
     finally:
         runtime.close()
+
+
+def test_conflicting_publications_do_not_select_the_first_copy_of_an_agent_id():
+    facade = DirectoryFacade(owner="b@example", active_users={"a@example"})
+    facade.create_space("group-team")
+    directory = MemberAgentDirectory(facade)
+    allowed = agent("b@example", "node-b", "b", "one")
+    directory.publish("group-team", "b@example", "node-b", [allowed, agent("b@example", "node-b", "a", "two")])
+    facade.owner = "a@example"
+    directory.publish("group-team", "a@example", "node-a", [agent("a@example", "node-a", "a", "three")])
+    listed = directory.list("group-team")
+    assert listed["status"] == "partial"
+    assert listed["agents"] == [allowed]

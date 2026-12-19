@@ -31,6 +31,7 @@ class ReceiverUserDelivery:
         node_id: str,
         ledger: UserDeliveryReceipts,
         owns: Callable[[str], bool],
+        status_owns: Callable[[str], bool] | None = None,
         owner_push: (
             Callable[[UserDeliveryRequest], UserDeliveryResult | None] | None
         ) = None,
@@ -39,6 +40,7 @@ class ReceiverUserDelivery:
     ) -> None:
         self.node_id = node_id
         self._owns = owns
+        self._status_owns = status_owns or owns
         self.ledger = ledger
         self.owner_push = owner_push
         self.owner_receipt = owner_receipt
@@ -47,6 +49,12 @@ class ReceiverUserDelivery:
 
     def owns(self, owner: str) -> bool:
         return self._owns(owner)
+
+    def status_owns(self, owner: str) -> bool:
+        return self._status_owns(owner)
+
+    def receipt_for_key(self, key: str, *, sender: str) -> UserDeliveryResult | None:
+        return self.ledger.get(key)
 
     def handle(self, request: UserDeliveryRequest) -> UserDeliveryResult:
         with self._lock:

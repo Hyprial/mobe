@@ -293,10 +293,10 @@ class DeliveryCustodyFacade:
         self,
         message: InboxMessage,
         *,
-        now_ms: int | None = None,
+        now_ms: int | None = None, require_original: bool = False,
     ) -> ReceiveResult:
         event = self._call(
-            ReceiveMessageCommand(self._correlation("receive"), message, now_ms),
+            ReceiveMessageCommand(self._correlation("receive"), message, now_ms, require_original),
             ReceiveCompleted,
         )
         assert isinstance(event, ReceiveCompleted)
@@ -809,6 +809,12 @@ class DeliveryCustodyFacade:
 
     def workflow_replies(self, recipient: str, conversation_id: str) -> tuple[InboxMessage, ...]:
         return self._reads.workflow_replies(recipient, conversation_id)
+
+    def owner_returns(self, **criteria):
+        return self._reads.owner_returns(**criteria)
+
+    def has_owner_question(self, **criteria) -> bool:
+        return self._reads.has_owner_question(**criteria)
 
     def correlated_request(self, **selectors: str) -> CorrelatedRequest | None:
         return self._reads.correlated_request(**selectors)

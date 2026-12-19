@@ -1,4 +1,5 @@
 from __future__ import annotations
+import hashlib
 import json
 from uuid import NAMESPACE_URL, uuid5
 from mobe.kernel import ipc_errors, parse_user_uri
@@ -57,7 +58,7 @@ class InboxServiceReceiveMixin:
             duplicate = self._db.execute(
                 f"SELECT 1 FROM dedup WHERE dedup_key IN ({placeholders}) LIMIT 1", keys
             ).fetchone()
-            if message.direct_user:
+            if message.direct_user or require_original:
                 original = self._db.execute(
                     "SELECT * FROM inbox WHERE message_id = ?", (message.message_id,),
                 ).fetchone()
@@ -66,6 +67,16 @@ class InboxServiceReceiveMixin:
                         original[key] == getattr(message, key)
                         for key in ("sender", "recipient", "origin_node", "conversation_id", "idempotency_key")
                     )
+                    if match and require_original:
+                        digest = original["body_payload_sha256"] if original["body_dropped_at_ms"] is not None else (
+                            hashlib.sha256(original["payload"]).hexdigest()
+                        )
+                        match = (
+                            digest == hashlib.sha256(message.payload).hexdigest()
+                            and original["intent"] == message.intent
+                            and original["created_at_ms"] == message.created_at_ms
+                            and original["summary"] == message.summary
+                        )
                     return ReceiveResult(
                         message.message_id, accepted=False, acknowledged=match, duplicate=match,
                         code=None if match else "DELIVERY_REJECTED",

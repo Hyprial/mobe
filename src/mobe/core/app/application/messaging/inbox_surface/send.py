@@ -67,7 +67,7 @@ from mobe.core.domain.messaging.inbox import (
     InboxMessage,
 )
 from mobe.core.domain.messaging.inbox.contracts.summary import check_summary
-from mobe.core.runtime.ports.interface import is_user_target
+from mobe.core.runtime.ports.interface import LEGACY_USER_DELIVERY_ABSENT, is_user_target
 from mobe.core.domain.messaging.dispatch.admission import dispatch_gate
 from mobe.core.app.identity.impl.alias_resolver import AliasSurface
 from mobe.core.app.configuration.identity import (
@@ -181,6 +181,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
         """Whether this node accepts another node's hand-off for *owner* (S3c)."""
 
         return accepts_owner_copy(self, owner)
+
+    def _status_owns_user_delivery(self, owner: str) -> bool:
+        """Whether this node can answer old-operation status for *owner*."""
+
+        from .send_targets.incoming import status_owns_user_delivery
+
+        return status_owns_user_delivery(self, owner)
 
     def _bound_inbox_uid(self) -> str | None:
         return bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
@@ -306,6 +313,15 @@ class _MessageSendMixin(_SendReceiptsMixin):
             )
         except RouteDeliveryError as error:
             raise DaemonRequestError(error.code, str(error), error.data) from error
+        agent_direct = caller.via != "adapter" and parse_agent_uri(source) is not None and any(
+            target != local_target for target in user_targets
+        )
+        if agent_direct:
+            from ..direct_users.peer import agent_author
+
+            if reply_to is not None:
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "reply from the original request")
+            source = agent_author(self, caller)
         text = _required_string(params.get("message"), "message")
         self._queue_agent_activity(caller.subject)
         reply_to = self._link_reply_to_param(params.get("replyTo"))
@@ -398,7 +414,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         error=type(error).__name__,
                     )
         direct_pins = {}
-        if user_targets and source.startswith("user:"):
+        if agent_direct:
+            from ..direct_users.peer import recipient_pin
+
+            for target in user_targets:
+                if target != local_target:
+                    direct_pins[target] = recipient_pin(self, target, agent=source)
+        elif user_targets and source.startswith("user:"):
             from ..direct_users.peer import recipient_pin
 
             if source != local_target:
@@ -415,10 +437,33 @@ class _MessageSendMixin(_SendReceiptsMixin):
             spans.append((len(deliveries), conversation))
             target_key = f"{operation_id}:{target}"
             agent_key = f"{target_key}:{index}"
-            message_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
+            legacy_message_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
+            message_id = recorded_message_id or legacy_message_id
             request = None
             direct_pin = direct_pins.get(target)
             if direct_pin is not None:
+                legacy_replay = self._replay_delivery(legacy_message_id, target=target)
+                if legacy_replay is not None:
+                    deliveries.append(legacy_replay)
+                    continue
+                legacy_request = user_delivery_request(
+                    target, message_id=legacy_message_id, target_key=target_key,
+                    source=source, text=text, conversation=conversation,
+                )
+                legacy_receipt = getattr(self._user_delivery, "legacy_receipt", None)
+                if callable(legacy_receipt):
+                    previous = legacy_receipt(legacy_request)
+                    if previous is not None and previous.code != LEGACY_USER_DELIVERY_ABSENT:
+                        deliveries.append({
+                            "target": target,
+                            "messageId": legacy_message_id,
+                            "accepted": previous.accepted,
+                            "queued": False,
+                            "duplicate": previous.duplicate,
+                            **({"code": previous.code} if previous.code else {}),
+                            **({"nativeMessageId": previous.native_message_id} if previous.native_message_id else {}),
+                        })
+                        continue
                 message_id = str(uuid5(NAMESPACE_URL, f"mobe:dm:{source}:{agent_key}"))
             elif is_user_target(target):
                 request = user_delivery_request(
@@ -492,7 +537,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         # Absent when the adapter reports no origin: rows
                         # written before this change and messages from an
                         # adapter with no such concept simply lack the key.
-                        "origin": origin,
+                        "origin": {"via": caller.via} if agent_direct and direct_pin is not None else origin,
                     },
                     separators=(",", ":"),
                 ).encode(),

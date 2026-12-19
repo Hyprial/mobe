@@ -4,6 +4,7 @@ from dataclasses import replace
 from typing import Any
 
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult, is_user_target
+from mobe.core.app.application.messaging.direct_users import owner_device_status
 from mobe.kernel import canonical_user_uri, is_user_id_segment
 
 
@@ -17,6 +18,16 @@ def accepts_owner_copy(app: Any, owner: str) -> bool:
     """Only the selected device accepts new deliveries to this bound UID."""
     target = _bound_owner_target(app, owner)
     return target is not None and app._owner_copy_policy(target) is not None
+
+
+def status_owns_user_delivery(app: Any, owner: str) -> bool:
+    """Answer old-operation status only from the selected or sole UID device."""
+    target = _bound_owner_target(app, owner)
+    if target is None:
+        return False
+    if app._owner_copy_policy(target) is not None:
+        return True
+    return owner_device_status(app, owner) is True
 
 
 def _relay_request(app: Any, request: UserDeliveryRequest) -> UserDeliveryRequest | None:

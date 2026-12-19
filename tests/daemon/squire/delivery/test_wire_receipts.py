@@ -14,7 +14,13 @@ from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, Z
 from mobe.core.edge.adapters.transport.user_delivery.transport import (
     ZenohUserDeliveryEndpoint, ZenohUserDeliveryTransport,
 )
-from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
+from mobe.core.app.application.messaging import direct_users
+from mobe.core.app.application.messaging.inbox_surface.send_targets.incoming import (
+    status_owns_user_delivery,
+)
+from mobe.core.runtime.ports.interface import (
+    LEGACY_USER_DELIVERY_ABSENT, UserDeliveryRequest, UserDeliveryResult,
+)
 from mobe.core.edge.adapters.transport.user_delivery.frames import decode_user_result, encode_user_result
 from mobe.kernel import AdmissionResult, ipc_errors
 
@@ -101,3 +107,185 @@ def test_sender_uses_only_a_result_for_the_requested_message():
     ]
     transport = ZenohUserDeliveryTransport(session, keys=KeySpace())
     assert transport.deliver(REQUEST) == original
+
+
+def test_sender_reads_a_legacy_user_delivery_receipt_by_operation_key():
+    session = Mock()
+    result = UserDeliveryResult(REQUEST.message_id, True, native_message_id="platform-old")
+    session.get.return_value = [SimpleNamespace(payload=encode_user_result(result))]
+    keys = KeySpace()
+    transport = ZenohUserDeliveryTransport(session, keys=keys)
+    assert transport.legacy_receipt(REQUEST) == result
+    session.get.assert_called_once_with(
+        keys.user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key),
+        timeout=3.0,
+    )
+
+
+def test_sender_prefers_owned_legacy_receipt_over_non_owner_absent():
+    session = Mock()
+    result = UserDeliveryResult(REQUEST.message_id, True, native_message_id="platform-old")
+    absent = UserDeliveryResult(
+        REQUEST.message_id, False, code=LEGACY_USER_DELIVERY_ABSENT,
+        definitely_not_sent=True,
+    )
+    session.get.return_value = [
+        SimpleNamespace(payload=encode_user_result(absent)),
+        SimpleNamespace(payload=encode_user_result(result)),
+    ]
+    transport = ZenohUserDeliveryTransport(session, keys=KeySpace())
+    assert transport.legacy_receipt(REQUEST) == result
+
+
+def test_sender_fails_closed_when_legacy_status_has_no_reply():
+    session = Mock()
+    session.get.return_value = []
+    transport = ZenohUserDeliveryTransport(session, keys=KeySpace(), receipt_timeout=0.01)
+    result = transport.legacy_receipt(REQUEST)
+    assert result == UserDeliveryResult(
+        REQUEST.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+        message="legacy user delivery status unavailable",
+    )
+
+
+def test_receiver_reports_absent_legacy_status_without_waiting(actor_host, tmp_path):
+    receiver = ReceiverUserDelivery(
+        node_id="receiver", owns=lambda owner: owner == REQUEST.owner,
+        ledger=UserDeliveryLedger(tmp_path / "deliveries.json"),
+    )
+    actor = UserDeliveryActor(receiver, actor_host=actor_host)
+    session = Mock()
+    endpoint = ZenohUserDeliveryEndpoint(session, actor, keys=KeySpace())
+    status = session.declare_queryable.call_args_list[0].args[1]
+    try:
+        payload = status(KeySpace().user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key))
+        assert decode_user_result(payload).code == LEGACY_USER_DELIVERY_ABSENT
+    finally:
+        endpoint.close()
+
+
+def test_non_owner_does_not_report_absent_legacy_status(actor_host, tmp_path):
+    receiver = ReceiverUserDelivery(
+        node_id="receiver", owns=lambda owner: owner == "other",
+        ledger=UserDeliveryLedger(tmp_path / "deliveries.json"),
+    )
+    actor = UserDeliveryActor(receiver, actor_host=actor_host)
+    session = Mock()
+    endpoint = ZenohUserDeliveryEndpoint(session, actor, keys=KeySpace())
+    status = session.declare_queryable.call_args_list[0].args[1]
+    try:
+        assert status(KeySpace().user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key)) is None
+    finally:
+        endpoint.close()
+
+
+def test_bound_owner_without_push_selection_reports_absent_status(actor_host, tmp_path):
+    receiver = ReceiverUserDelivery(
+        node_id="receiver", owns=lambda _owner: False,
+        status_owns=lambda owner: owner == REQUEST.owner,
+        ledger=UserDeliveryLedger(tmp_path / "deliveries.json"),
+    )
+    actor = UserDeliveryActor(receiver, actor_host=actor_host)
+    session = Mock()
+    endpoint = ZenohUserDeliveryEndpoint(session, actor, keys=KeySpace())
+    status = session.declare_queryable.call_args_list[0].args[1]
+    try:
+        payload = status(KeySpace().user_status(REQUEST.owner, REQUEST.sender, REQUEST.idempotency_key))
+        assert decode_user_result(payload).code == LEGACY_USER_DELIVERY_ABSENT
+    finally:
+        endpoint.close()
+
+
+class _Space:
+    def __init__(self, space_id):
+        self.name = "org/test"
+        self.space_id = space_id
+
+
+class _Facade:
+    def __init__(self, spaces):
+        self._spaces = spaces
+
+    def spaces(self):
+        return self._spaces
+
+
+class _OrgRuntime:
+    def __init__(self, spaces):
+        self.facade = _Facade(spaces)
+
+
+class _StatusApp:
+    node_id = "device-a"
+    owner = "u.ou_aaaaaaaaaaaaaaaa"
+
+    def __init__(self, members, spaces=None):
+        self._members = members
+        self._spaces = spaces or [_Space("space-a")]
+
+    def _bound_inbox_uid(self):
+        return self.owner
+
+    def _dm_roster(self, _network, _space):
+        return self._members
+
+    def _require_orgfs_runtime(self):
+        return _OrgRuntime(self._spaces)
+
+    def _owner_copy_policy(self, _target):
+        return None
+
+
+def test_status_ownership_requires_single_verified_uid_device(monkeypatch):
+    owner = _StatusApp.owner
+    view = {
+        "spaceId": "space-a", "tailnetId": "tailnet-a", "revision": "a" * 64,
+        "tailnetRevision": 1, "members": [
+            {"state": "active", "revision": "a" * 64, "uid": owner,
+             "deviceId": "device-a", "addedAt": "seat-a"},
+        ],
+    }
+    monkeypatch.setattr(direct_users, "org_from_space_name", lambda *_args, **_kwargs: "org/test")
+    monkeypatch.setattr(direct_users, "verified_roster", lambda *_args, **_kwargs: view)
+    app = _StatusApp(view)
+    assert status_owns_user_delivery(app, owner)
+
+    view["members"].append({
+        "state": "active", "revision": "a" * 64, "uid": owner,
+        "deviceId": "device-b", "addedAt": "seat-b",
+    })
+    assert not status_owns_user_delivery(app, owner)
+
+
+def test_status_ownership_fails_closed_when_roster_is_unknown(monkeypatch):
+    app = _StatusApp({})
+    monkeypatch.setattr(direct_users, "org_from_space_name", lambda *_args, **_kwargs: "org/test")
+    monkeypatch.setattr(direct_users, "verified_roster", lambda *_args, **_kwargs: None)
+    assert not status_owns_user_delivery(app, app.owner)
+
+
+def test_status_ownership_rejects_same_uid_device_in_another_org(monkeypatch):
+    owner = _StatusApp.owner
+    revision = "a" * 64
+    views = {
+        "space-a": {
+            "spaceId": "space-a", "tailnetId": "tailnet-a", "revision": revision,
+            "tailnetRevision": 1, "members": [{
+                "state": "active", "revision": revision, "uid": owner,
+                "deviceId": "device-a", "addedAt": "seat-a",
+            }],
+        },
+        "space-b": {
+            "spaceId": "space-b", "tailnetId": "tailnet-b", "revision": revision,
+            "tailnetRevision": 1, "members": [{
+                "state": "active", "revision": revision, "uid": owner,
+                "deviceId": "device-b", "addedAt": "seat-b",
+            }],
+        },
+    }
+    app = _StatusApp(views["space-a"], spaces=[_Space("space-a"), _Space("space-b")])
+    monkeypatch.setattr(direct_users, "org_from_space_name", lambda *_args, **_kwargs: "org/test")
+    monkeypatch.setattr(
+        direct_users, "verified_roster", lambda _app, _fs, space: views[space]
+    )
+    assert not status_owns_user_delivery(app, owner)
