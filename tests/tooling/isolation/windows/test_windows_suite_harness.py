@@ -33,6 +33,17 @@ directory unless ``MOBE_WINDOWS_SUITE_PROBE == "1"``, which only ``_probe``
 sets.  A probe directory left behind by a killed pytest process is therefore
 not collected by an ordinary ``pytest tests/`` run (including broken top-level
 imports and GIL-holding tests).
+
+Decision (2026-12-19, #1364): the finished-worker case proves the early exit
+by order.  One probe test holds its worker inside the test body until the
+controller has seen the other worker's process exit and recorded its exit
+code; only then does it drop the release file.  The held worker has not
+reached sessionfinish or its L2 timer while the first process exits, and it
+checks that the recorded first exit came from the other worker with code 0.
+Both waits are bounded (30 s on the controller, 60 s in the held test) and
+fail explicitly.  The case keeps the default L2 interval, so a slow but normal
+worker exit is not turned into 97; the single-worker leak case keeps its
+short interval as the positive control for 97.
 """
 
 from __future__ import annotations
@@ -346,34 +357,67 @@ def test_a_worker_records_outcomes_failures_and_collection_errors(tmp_path: Path
 
 def test_finished_worker_exits_while_other_workers_are_still_running(tmp_path: Path) -> None:
     ledger = tmp_path / "ledger"
+    first_exit = tmp_path / "first-exit.json"
+    release = tmp_path / "release-peer"
     result = _probe(
         tmp_path,
         {
             "conftest.py": WORKER_EXIT_CONFTEST + """
+import subprocess
+
 import pytest
 
 
 @pytest.hookimpl(wrapper=True, specname="pytest_testnodedown")
-def pytest_wait_for_first_exit(node, error):
+def pytest_release_peer_after_first_exit(node, error):
     result = yield
     if len(_workers) == 1:
-        node.gateway._io.popen.wait(timeout=20)
+        try:
+            code = node.gateway._io.popen.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            code = None
+        with open(os.environ["PROBE_FIRST_EXIT_FILE"], "w", encoding="utf-8") as stream:
+            json.dump({"worker": node.gateway.id, "code": code}, stream)
+        open(os.environ["PROBE_RELEASE_FILE"], "w", encoding="utf-8").close()
     return result
 """,
             "test_probe.py": """
+            import json
+            import os
+            import time
+
             import pytest
 
 
-            @pytest.mark.parametrize("value", range(8))
+            @pytest.mark.parametrize("value", range(7))
             def test_distributed(value):
                 assert value >= 0
+
+
+            def test_peer_waits_for_the_first_worker_to_exit():
+                deadline = time.monotonic() + 60
+                while not os.path.exists(os.environ["PROBE_RELEASE_FILE"]):
+                    assert time.monotonic() < deadline, "the first worker's exit was never confirmed"
+                    time.sleep(0.01)
+                with open(os.environ["PROBE_FIRST_EXIT_FILE"], encoding="utf-8") as stream:
+                    first = json.load(stream)
+                assert first["worker"] != os.environ["PYTEST_XDIST_WORKER"]
+                assert first["code"] == 0
             """,
         },
         workers=2,
-        env=_ledger_env(ledger, **{watchdog.LEAK_ENV: "4"}),
+        env=_ledger_env(
+            ledger,
+            **{
+                "PROBE_FIRST_EXIT_FILE": str(first_exit),
+                "PROBE_RELEASE_FILE": str(release),
+            },
+        ),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "8 passed" in result.stdout
+    first = json.loads(first_exit.read_text(encoding="utf-8"))
+    assert first["code"] == 0
     assert _worker_exits(tmp_path) == {"gw0": 0, "gw1": 0}
     for name in ("gw0", "gw1"):
         assert not any(event["event"] == "crash" for event in _events(ledger, name))
