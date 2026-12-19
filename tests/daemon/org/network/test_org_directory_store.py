@@ -174,14 +174,11 @@ def test_reader_skips_prefixed_row_when_path_record_and_authors_disagree(
     setup = OrgFsDirectoryStore(runtime.facade)
     setup.ensure_org_directory_roots("group-acme")
     setup.put_device("group-acme", valid)
-    info = runtime.facade.stat(
-        space.space_id, "directory/devices/owner@example/random-device.json"
-    )
     poisoned = replace(valid, owner="bob@example")
     _write_plain_document(
         runtime,
         space.space_id,
-        f"id:{info.node_id}",
+        "directory/devices/owner@example/random-device.json",
         json.dumps(poisoned.as_record(), sort_keys=True, separators=(",", ":")),
     )
     events: list[tuple[str, str, str, dict]] = []
