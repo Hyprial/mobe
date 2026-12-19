@@ -250,7 +250,7 @@ describe('the organisation dialog: join', () => {
     const dialog = await openDialog(double);
     joinIn(dialog, LINK);
     const heading = await within(dialog).findByRole('heading', { name: /核对组织 partner/ });
-    expect(heading).toHaveFocus();
+    await waitFor(() => expect(heading).toHaveFocus());
     expect(heading).toHaveTextContent(JOIN_SPACE_ID);
     fireEvent.keyDown(heading, { key: 'Enter' });
     fireEvent.submit(within(dialog).getByLabelText('邀请码或邀请链接'));
