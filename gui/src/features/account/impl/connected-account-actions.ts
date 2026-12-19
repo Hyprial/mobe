@@ -383,6 +383,10 @@ export function createConnectedAccountPort(
             ? '正在等待授权完成，请在授权页继续。'
             : '请刷新账号状态。如果仍未显示授权链接，请取消授权后重新登录。',
         };
+      } else if (operation.state === 'unknown'
+        && operation.completion?.stage === 'stopped'
+        && operation.completion.failure) {
+        account = failed(operation.completion.failure.message, true);
       } else {
         return unknown('未收到登录结果，请刷新账号状态。');
       }
