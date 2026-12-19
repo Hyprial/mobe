@@ -11,6 +11,7 @@ from mobe.gui.host.envelope import MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES
 from tests.shell.gui.host.support import (
     FakeClock,
     DIGEST,
+    EPOCH,
     UPSTREAM_TOKEN,
     FakeUpstream,
     catalog_payload,
@@ -131,8 +132,53 @@ def test_daemon_readyz_and_catalog_are_session_gated_relays_that_keep_the_query(
     assert "/daemon/request?view=inbox" in paths
 
 
+def test_daemon_backend_phase_is_verified_at_mint_and_refresh() -> None:
+    upstream = FakeUpstream()
+    phase_by_path = {"/readyz": "serving", "/daemon/request": "serving"}
+    browser_hint = {"x-mobe-backend-epoch": "browser-epoch", "x-mobe-backend-phase": "bootstrap"}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = upstream.handle(request)
+        if request.url.path in phase_by_path:
+            response.headers["x-mobe-backend-epoch"] = EPOCH
+            response.headers["x-mobe-backend-phase"] = phase_by_path[request.url.path]
+        return response
+
+    async def scenario(gateway) -> None:
+        opened = await gateway.open(headers=browser_hint)
+        assert opened.reply.status == 200
+        assert opened.session["phase"] == "ready"
+        assert opened.session["catalog"]["backendEpoch"] == EPOCH
+        assert opened.session["catalog"]["backendPhase"] == "serving"
+        assert browser_hint.keys().isdisjoint(opened.reply.headers)
+        headers = {**opened.headers(), **browser_hint}
+        phase_by_path["/readyz"] = "reconciled"
+        ready = await gateway.call("/daemon/readyz", headers=headers)
+        assert (ready.headers["x-mobe-backend-epoch"], ready.headers["x-mobe-backend-phase"]) == (EPOCH, "reconciled")
+        catalog = await gateway.call("/daemon/request", headers=headers)
+        assert (catalog.headers["x-mobe-backend-epoch"], catalog.headers["x-mobe-backend-phase"]) == (EPOCH, "serving")
+        refused = await gateway.call("/daemon/session", method="POST", body={}, headers=headers)
+        assert (refused.status, refused.json["code"], refused.cookies()) == (502, "UPSTREAM_CONTRACT_MISMATCH", "")
+        assert (await gateway.call("/daemon/session/status", method="POST", body={}, headers=headers)).json["current"]
+
+        phase_by_path["/daemon/request"] = "reconciled"
+        refreshed = await gateway.call("/daemon/session", method="POST", body={}, headers=headers)
+        assert refreshed.status == 200
+        assert refreshed.json["catalog"]["backendPhase"] == "reconciled"
+        for key in ("view", "expiresAt"):
+            assert refreshed.json[key] == opened.session[key]
+        for key in ("generation", "csrf"):
+            assert refreshed.json[key] != opened.session[key]
+        assert (await gateway.call("/daemon/request", headers=headers)).status == 401
+
+    run_gateway(scenario, upstream=httpx.MockTransport(handle))
+    for request in upstream.captured:
+        assert browser_hint.keys().isdisjoint(request.headers)
+
+
 def test_the_contract_mock_catalog_is_synthesised_from_the_session_pin() -> None:
     methods: list[str] = []
+    backend_hint = {"x-mobe-backend-epoch": EPOCH, "x-mobe-backend-phase": "serving"}
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/healthz":
@@ -152,13 +198,14 @@ def test_the_contract_mock_catalog_is_synthesised_from_the_session_pin() -> None
             )
         name = request.url.path.rsplit("/", 1)[-1]
         methods.append(name)
-        return json_response(200, method_success(name))
+        return json_response(200, method_success(name), backend_hint)
 
     async def scenario(gateway) -> None:
         opened = await gateway.open()
         assert opened.session["driver"] == "contract-mock"
         assert opened.session["catalog"]["digest"] == "sha256:mock-contract"
         assert opened.session["catalog"]["catalogVersion"] == "2"
+        assert "backendPhase" not in opened.session["catalog"]
 
         catalog = await gateway.call("/daemon/request", headers=opened.headers())
         assert catalog.status == 200
@@ -178,6 +225,8 @@ def test_the_contract_mock_catalog_is_synthesised_from_the_session_pin() -> None
         del headers["x-mobe-csrf"]
         read = await gateway.call("/daemon/request/agent.list", method="POST", body={}, headers=headers)
         assert read.status == 200 and "agent.list" in methods
+        for reply in (ready, catalog, read):
+            assert backend_hint.keys().isdisjoint(reply.headers)
         write = await gateway.call("/daemon/request/agent.create", method="POST", body={"name": "x"}, headers=headers)
         assert (write.status, write.json["code"]) == (403, "CSRF_REJECTED")
         assert "agent.create" not in methods

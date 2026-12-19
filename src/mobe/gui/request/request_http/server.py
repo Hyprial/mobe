@@ -1,5 +1,9 @@
 """FastAPI/Uvicorn lifecycle, daemon dispatch and transport envelopes.
 
+Decision (2026-12-18, #1287): the refresh lock serializes a live identity,
+phase and readiness check before reuse. Only a verified handshake can install a
+new view. Responses keep their admitting backend even across a later rebind.
+
 Decision: daemon-first-z6c-one-step-rebind-20261117.  A ``local-gui`` listener
 outlives the daemon's phase: the principal, the daemon handle and the bearer are
 one immutable ``_Binding``.  Every request reads ``self._binding`` once and uses
@@ -89,8 +93,10 @@ from mobe.kernel import (
 )
 
 from .catalog import (
+    Backend,
     CALL_TIMEOUT_RANGE,
     CatalogProblem,
+    ping_backend,
     CatalogView,
     HTTP_CONTRACT_VERSION,
     PHASE_REASONS,
@@ -127,6 +133,7 @@ class _Envelope:
     payload: dict[str, Any]
     code: str | None = None
     dispatch: str | None = None
+    backend: Backend | None = None
 
 
 class Rebound(NamedTuple):
@@ -191,8 +198,6 @@ class RequestHttpServer:
         self._refresh_lock = threading.Lock()
         self._stop = threading.Event()
         self._view: CatalogView | None = None
-        self._phase = "restoring"
-        self._snapshot_at = 0.0
         self._catalog_stale = False
         self._needs_rehandshake = False
         self._startup_declaration = ""
@@ -226,13 +231,11 @@ class RequestHttpServer:
         return self._app
 
     def _handshake(self) -> None:
-        view, ping = self._fetch(note="startup")
-        self._verify_identity(view, ping)
+        view = self._fetch(self.request_once)
+        self._verify_identity(view, self.config)
         self._view = view
-        self._phase = str(ping["phase"])
         self._startup_declaration = view.declaration_digest
         self._startup_http = view.http_contract_digest
-        self._snapshot_at = time.monotonic()
         for name, reason in sorted(view.skipped.items()):
             self._log("unsupported_method", method=name, reason=reason)
         from .app import build_app
@@ -311,40 +314,20 @@ class RequestHttpServer:
             exit_code=4,
         )
 
-    def _verify_identity(
-        self, view: CatalogView, ping: dict[str, Any], config: RequestHttpConfig | None = None
-    ) -> None:
-        config = self.config if config is None else config
-        if ping.get("version") != __version__ or view.package_version != __version__:
+    def _verify_identity(self, view: CatalogView, config: RequestHttpConfig) -> None:
+        backend = view.backend
+        if backend.version != __version__ or view.package_version != __version__:
             raise StartupRefusal(
                 ipc_errors.VERSION_MISMATCH,
-                f"daemon version {ping.get('version')!r} differs from package {__version__!r}",
+                f"daemon version {backend.version!r} differs from package {__version__!r}",
             )
-        if config.principal_kind != "local-gui" and view.backend.owner != config.owner:
-            raise StartupRefusal(
-                "PRINCIPAL_CONFIG_MISMATCH",
-                "configured principal.owner differs from the daemon owner",
-            )
-        if config.principal_kind == "local-gui":
-            if ping.get("phase") not in {"bootstrap", "serving"}:
-                raise StartupRefusal("PRINCIPAL_CONFIG_MISMATCH", "GUI phase changed")
-            if config.owner is not None and view.backend.owner != config.owner:
-                raise StartupRefusal(
-                    "PRINCIPAL_CONFIG_MISMATCH",
-                    "configured principal.owner differs from the GUI host owner",
-                )
-            if config.owner is not None:
-                if config.actor != canonical_user_uri(config.owner):
-                    raise StartupRefusal(
-                        "PRINCIPAL_CONFIG_MISMATCH",
-                        "configured principal.actor is not the GUI owner's user identity",
-                    )
-            return
-        if config.actor != canonical_user_uri(view.backend.owner):
-            raise StartupRefusal(
-                "PRINCIPAL_CONFIG_MISMATCH",
-                "configured principal.actor is not the daemon owner's user identity",
-            )
+        if config.principal_kind == "local-gui" and (backend.phase == "bootstrap") != (config.owner is None):
+            raise StartupRefusal("PRINCIPAL_CONFIG_MISMATCH", "GUI phase changed")
+        if backend.owner != config.owner:
+            raise StartupRefusal("PRINCIPAL_CONFIG_MISMATCH", "configured principal.owner differs from the daemon owner")
+        expected = canonical_user_uri(backend.owner) if backend.owner is not None else None
+        if config.actor != expected:
+            raise StartupRefusal("PRINCIPAL_CONFIG_MISMATCH", "configured principal.actor is not the daemon owner's user identity")
 
     def _write_capability_file(self) -> None:
         if not self._listen:
@@ -430,48 +413,38 @@ class RequestHttpServer:
 
     # -- catalog / handshake --------------------------------------------
 
-    def _snapshot(
-        self, timeout: float, request_once: Callable[..., Any]
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        socket_path = self.config.socket_path
-        ping = request_once("ping", {}, socket_path=socket_path, timeout=timeout)
-        catalog = request_once("daemon.catalog", {}, socket_path=socket_path, timeout=timeout)
-        return ping, catalog
+    def _probe(self, request_once: Callable[..., Any], timeout: float) -> dict[str, Any]:
+        return request_once("ping", {"catalogReadiness": True}, socket_path=self.config.socket_path, timeout=timeout)
 
-    def _fetch(
-        self, *, note: str, request_once: Callable[..., Any] | None = None
-    ) -> tuple[CatalogView, dict[str, Any]]:
-        request_once = self.request_once if request_once is None else request_once
-        last_reason = "EPOCH_INCONSISTENT"
+    def observe_catalog(self, epoch: str, phase: str, *, binding: _Binding) -> bool:
+        """A stream mismatch asks the caller to reconnect. Only a live probe can install a view."""
+        with self._state_lock:
+            view = self._view
+            return (binding is self._binding and view is not None
+                    and (epoch, phase) != (view.backend.epoch, view.backend.phase))
+
+    def _fetch(self, request_once: Callable[..., Any]) -> CatalogView:
         local_entries = daemon_request_declarations()
         for attempt in range(3):
             try:
-                ping, catalog = self._snapshot(max(3.0, 5.0 - attempt), request_once)
+                timeout = 5.0 - attempt
+                socket = self.config.socket_path
+                ping = self._probe(request_once, timeout)
+                before = ping_backend(ping, str(socket))
+                catalog = request_once("daemon.catalog", {}, socket_path=socket, timeout=timeout)
+                if not isinstance(catalog, dict) or before.epoch != catalog.get("epoch"):
+                    continue
+                if before != ping_backend(self._probe(request_once, timeout), str(socket)):
+                    continue
+                return build_view(ping, catalog, socket_path=str(socket), local_entries=local_entries)
             except (RequestPortError, DaemonRequestError, OSError, TimeoutError) as error:
-                raise StartupRefusal(
-                    "BACKEND_UNAVAILABLE",
-                    "the daemon is not reachable",
-                    exit_code=3,
-                ) from error
-            if ping.get("epoch") != catalog.get("epoch"):
-                last_reason = "EPOCH_INCONSISTENT"
-                continue
-            try:
-                view = build_view(
-                    ping,
-                    catalog,
-                    socket_path=str(self.config.socket_path),
-                    local_entries=local_entries,
-                )
+                raise StartupRefusal("BACKEND_UNAVAILABLE", "the daemon is not reachable", exit_code=3) from error
             except CatalogProblem as problem:
-                raise StartupRefusal(
-                    "CATALOG_MISMATCH", problem.message, reason=problem.reason
-                ) from problem
-            return view, ping
+                raise StartupRefusal("CATALOG_MISMATCH", problem.message, reason=problem.reason) from problem
         raise StartupRefusal(
             "CATALOG_MISMATCH",
-            "daemon ping and catalog snapshots do not share one epoch",
-            reason=last_reason,
+            "daemon ping and catalog snapshots do not share one epoch and readiness state",
+            reason="EPOCH_INCONSISTENT",
         )
 
     def _apply_view(self, view: CatalogView) -> None:
@@ -487,56 +460,43 @@ class RequestHttpServer:
                     dispatch="not-dispatched",
                 )
             previous = self._view
-            if previous is not None and view.backend.epoch != previous.backend.epoch:
-                if (
-                    view.backend.version != previous.backend.version
-                    or view.backend.node_id != previous.backend.node_id
-                    or view.backend.owner != previous.backend.owner
-                ):
-                    self._catalog_stale = True
-                    raise HttpFailure(
-                        "CATALOG_MISMATCH",
-                        "the daemon restarted with a different identity or version",
-                        dispatch="not-dispatched",
-                    )
-            previous_states = (
-                {name: route.state for name, route in previous.routes.items()}
-                if previous is not None
-                else {}
-            )
-            if previous_states != {
-                name: route.state for name, route in view.routes.items()
-            } and self._app is not None:
-                # OpenAPI carries the catalog state for each operation.  Do not
-                # serve the startup snapshot after a not-ready/available change.
+            if previous is not None and (
+                view.backend.version != previous.backend.version
+                or view.package_version != previous.package_version
+                or view.backend.node_id != previous.backend.node_id
+                or view.backend.owner != previous.backend.owner
+            ):
+                self._catalog_stale = True
+                raise HttpFailure("CATALOG_MISMATCH", "daemon identity or version changed", dispatch="not-dispatched")
+            if self._app is not None:
                 self._app.openapi_schema = None
             self._view = view
             self._catalog_stale = False
             self._needs_rehandshake = False
-            self._snapshot_at = time.monotonic()
             if previous is not None and view.backend.epoch != previous.backend.epoch:
                 try:
                     self._write_capability_file()
                 except StartupRefusal:
                     self._catalog_stale = True
 
-    def refresh(self, *, force: bool) -> tuple[CatalogView, str]:
-        """Return a fresh view; epoch changes go through the same re-handshake."""
+    def refresh(self, *, force: bool, binding: _Binding | None = None) -> tuple[CatalogView, str]:
+        """Recheck the binding before reuse. A legacy serving ping requires a full lookup."""
 
         with self._refresh_lock:
-            with self._state_lock:
-                current = self._view
-                fresh = time.monotonic() - self._snapshot_at < 1.0
-            if (
-                current is not None
-                and fresh
-                and not force
-                and not self._needs_rehandshake
-                and not self._catalog_stale
-            ):
-                return current, self._phase
+            if binding is not None:
+                self._still(binding)
+            current = self._view
             try:
-                view, ping = self._fetch(note="refresh")
+                if (current is not None and not (force or self._needs_rehandshake or self._catalog_stale)
+                        and (current.backend.readiness is not None or current.backend.phase == "bootstrap")):
+                    probe = ping_backend(self._probe(self.request_once, 5), str(self.config.socket_path))
+                    if probe == current.backend:
+                        return current, probe.phase
+                view = self._fetch(self.request_once)
+            except (RequestPortError, DaemonRequestError, OSError, TimeoutError) as error:
+                raise HttpFailure(ipc_errors.DAEMON_UNAVAILABLE, "the daemon is not reachable", dispatch="not-dispatched") from error
+            except CatalogProblem as problem:
+                raise HttpFailure("CATALOG_STALE", problem.message, dispatch="not-dispatched") from problem
             except StartupRefusal as refusal:
                 if refusal.code == "BACKEND_UNAVAILABLE":
                     raise HttpFailure(
@@ -551,8 +511,7 @@ class RequestHttpServer:
                     data={"reason": refusal.reason},
                 ) from refusal
             self._apply_view(view)
-            self._phase = str(ping["phase"])
-            return view, self._phase
+            return view, view.backend.phase
 
     def current_view(self) -> CatalogView:
         assert self._view is not None
@@ -579,8 +538,8 @@ class RequestHttpServer:
                     "a rebind keeps the listener, runtime directory, socket and principal kind",
                 )
             _check_binding(config, request_once)
-            view, ping = self._fetch(note="rebind", request_once=request_once)
-            self._verify_identity(view, ping, config=config)
+            view = self._fetch(request_once)
+            self._verify_identity(view, config)
             if (
                 view.declaration_digest != self._startup_declaration
                 or view.http_contract_digest != self._startup_http
@@ -594,8 +553,6 @@ class RequestHttpServer:
             with self._state_lock:
                 self._binding = closed
                 self._view = view
-                self._phase = str(ping["phase"])
-                self._snapshot_at = time.monotonic()
                 self._catalog_stale = False
                 self._needs_rehandshake = False
                 if self._app is not None:
@@ -608,7 +565,7 @@ class RequestHttpServer:
             except BaseException:
                 self._binding = replace(self._binding, admit_after=math.inf)
                 raise
-            self._log("rebound", phase=self._phase)
+            self._log("rebound", phase=view.backend.phase)
 
     # -- request handling ------------------------------------------------
 
@@ -640,7 +597,7 @@ class RequestHttpServer:
     def _ready(self, request_id: str, started: float) -> _Envelope:
         try:
             binding = self._admit(started)
-            view, phase = self.refresh(force=True)
+            view, phase = self.refresh(force=False, binding=binding)
             self._still(binding)
         except HttpFailure as failure:
             payload = {
@@ -686,12 +643,12 @@ class RequestHttpServer:
             payload["code"] = ipc_errors.DAEMON_RESTORING
         elif not_ready:
             payload["code"] = "HTTP_NOT_READY"
-        return _Envelope(200 if ready else 503, payload)
+        return _Envelope(200 if ready else 503, payload, backend=view.backend)
 
     def _catalog(self, request_id: str, started: float) -> _Envelope:
         try:
             binding = self._admit(started)
-            view, _phase = self.refresh(force=True)
+            view, _phase = self.refresh(force=False, binding=binding)
             self._still(binding)
         except HttpFailure as failure:
             return _Envelope(failure.status, self._error_payload(failure, request_id), failure.code, failure.dispatch)
@@ -720,7 +677,7 @@ class RequestHttpServer:
                 for route in sorted(view.routes.values(), key=lambda item: item.name)
             ],
         }
-        return _Envelope(200, payload)
+        return _Envelope(200, payload, backend=view.backend)
 
     def _invoke(
         self,
@@ -732,10 +689,17 @@ class RequestHttpServer:
     ) -> _Envelope:
         try:
             admitted = self._admit(started)
-            view, _phase = self.refresh(force=False)
+            view, _phase = self.refresh(force=False, binding=admitted)
             self._still(admitted)
         except HttpFailure as failure:
             return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
+        result = self._dispatch(admitted, view, name, request_id, started, params, expected_digest)
+        return replace(result, backend=view.backend)
+
+    def _dispatch(
+        self, admitted: _Binding, view: CatalogView, name: str, request_id: str, started: float,
+        params: dict[str, Any], expected_digest: str | None,
+    ) -> _Envelope:
         if expected_digest is not None and expected_digest != view.http_contract_digest:
             failure = HttpFailure(
                 "CATALOG_MISMATCH",

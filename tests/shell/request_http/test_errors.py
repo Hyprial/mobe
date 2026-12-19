@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import time
 
 from mobe import __version__
 from mobe.daemon import daemon_catalog as local_catalog
@@ -59,7 +58,6 @@ def _server() -> tuple[RequestHttpServer, object]:
     server._view = view
     server._startup_declaration = view.declaration_digest
     server._startup_http = view.http_contract_digest
-    server._snapshot_at = time.monotonic()
     return server, view.routes["conversations.history"]
 
 

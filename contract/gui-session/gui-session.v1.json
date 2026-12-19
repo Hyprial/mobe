@@ -69,7 +69,9 @@
     "response": [
       { "name": "x-mobe-request-id", "meaning": "host-built: the envelope requestId; relayed: upstream body requestId, else upstream header, else absent" },
       { "name": "x-mobe-catalog-digest", "meaning": "host-built readiness and catalog: the pin; relayed: upstream header, else upstream body catalogDigest, else the pin" },
-      { "name": "x-mobe-dispatch", "meaning": "relayed: upstream header, else body dispatch, else absent; never on a host-built response" }
+      { "name": "x-mobe-dispatch", "meaning": "relayed: upstream header, else body dispatch, else absent; never on a host-built response" },
+      { "name": "x-mobe-backend-epoch", "meaning": "daemon relay only; one non-empty printable ASCII value without commas or leading or trailing whitespace; omitted unless the phase is also valid" },
+      { "name": "x-mobe-backend-phase", "meaning": "daemon relay only; one of bootstrap, restoring, serving or reconciled, as a single field value; omitted unless the epoch is also valid" }
     ],
     "hostResponseFixed": {
       "content-type": "application/json; charset=utf-8",
@@ -320,7 +322,7 @@
     "relayedEnvelopes": "opaque bytes, governed by contract/http-request and contract/daemon-request",
     "relayedMethodEnvelopeChecks": "schemaVersion 1, ok boolean, requestId non-empty, dispatch in dispatchValues, method equals the requested name; else 502 UPSTREAM_INVALID_RESPONSE",
     "methodFieldOnFailure": "every failure on /daemon/request/<x> (non-empty x) carries method x; no other route does",
-    "relayedResponseHeaders": ["content-type", "cache-control", "x-content-type-options", "x-mobe-request-id", "x-mobe-catalog-digest", "x-mobe-dispatch"]
+    "relayedResponseHeaders": ["content-type", "cache-control", "x-content-type-options", "x-mobe-request-id", "x-mobe-catalog-digest", "x-mobe-dispatch", "x-mobe-backend-epoch", "x-mobe-backend-phase"]
   },
   "errors": [
     { "code": "INVALID_REQUEST", "status": [400], "dispatch": ["not-dispatched"], "when": "malformed body, cookie encoding or request target" },
@@ -344,7 +346,7 @@
     { "code": "HOST_INTERNAL_ERROR", "status": [500], "dispatch": ["not-dispatched"], "when": "an unexpected host fault" },
     { "code": "UPSTREAM_AUTH_REJECTED", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream refused the host's credential" },
     { "code": "PRINCIPAL_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream identity differs from the launcher's principal" },
-    { "code": "UPSTREAM_CONTRACT_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream readiness or catalog payload is not the served contract" },
+    { "code": "UPSTREAM_CONTRACT_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream readiness or catalog payload is not the served contract, or the backend hint pair is malformed or differs between probes or from the body epoch" },
     { "code": "INVITE_INVALID", "status": [409], "dispatch": ["not-dispatched"], "when": "the invitation preview expired or confirmation lacks a live unused operation in this session" },
     { "code": "CATALOG_MISMATCH", "status": [409, 502], "dispatch": ["not-dispatched"], "when": "409: the browser digest differs from the pin; 502: upstream digests disagree" },
     { "code": "UPSTREAM_UNAVAILABLE", "status": [502, 503], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream could not be reached or read; unknown for a write that may have been sent" },
@@ -427,6 +429,7 @@
             "digest": { "$ref": "#/$defs/text" },
             "declarationDigest": { "$ref": "#/$defs/text" },
             "backendEpoch": { "$ref": "#/$defs/text" },
+            "backendPhase": { "enum": ["bootstrap", "restoring", "serving", "reconciled"] },
             "httpContractVersion": { "type": "integer", "minimum": 1 },
             "catalogVersion": { "$ref": "#/$defs/text" },
             "methodCount": { "type": "integer", "minimum": 0 },

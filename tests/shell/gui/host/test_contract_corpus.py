@@ -18,13 +18,14 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 import jsonschema
 import pytest
 
 from mobe.kernel import ipc_errors
 from mobe.gui.host import app, config, envelope, session, upstream
 from mobe.gui.host.web import devtools
-from tests.shell.gui.host.support import GRANT, FakeUpstream, catalog_payload, host_config, ready_payload, run_gateway
+from tests.shell.gui.host.support import EPOCH, GRANT, FakeUpstream, catalog_payload, host_config, ready_payload, run_gateway
 
 ROOT = Path(__file__).resolve().parents[4]
 CORPUS: dict[str, Any] = json.loads((ROOT / "contract/gui-session/gui-session.v1.json").read_text())
@@ -198,6 +199,40 @@ def _validator(name: str) -> jsonschema.Draft202012Validator:
 )
 def test_the_corpus_examples_validate_against_its_own_schemas(schema: str, example: str) -> None:
     assert list(_validator(schema).iter_errors(CORPUS["examples"][example])) == []
+
+
+@pytest.mark.parametrize("with_hint", [True, False], ids=["with-hints", "legacy"])
+def test_backend_hint_response_headers_and_session_schema_match_the_corpus(with_hint: bool) -> None:
+    upstream = FakeUpstream()
+    hint = {"x-mobe-backend-epoch": EPOCH, "x-mobe-backend-phase": "serving"}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = upstream.handle(request)
+        response.headers["x-extra-upstream-header"] = "omit"
+        if with_hint:
+            response.headers.update(hint)
+        return response
+
+    async def scenario(gateway: Any) -> None:
+        opened = await gateway.open()
+        assert opened.reply.status == 200
+        assert list(_validator("sessionResponse").iter_errors(opened.session)) == []
+        catalog = opened.session["catalog"]
+        if with_hint:
+            assert catalog["backendPhase"] == "serving"
+            broken = {**opened.session, "catalog": {**catalog, "backendPhase": "ready"}}
+            assert list(_validator("sessionResponse").iter_errors(broken))
+        else:
+            assert "backendPhase" not in catalog
+
+        reply = await gateway.call("/daemon/request/agent.list", method="POST", body={}, headers=opened.headers())
+        assert reply.status == 200
+        allowed = set(CORPUS["envelope"]["relayedResponseHeaders"])
+        if not with_hint:
+            allowed.difference_update(hint)
+        assert set(reply.headers) == allowed | {"content-length"}
+
+    run_gateway(scenario, upstream=httpx.MockTransport(handle))
 
 
 def test_live_session_status_logout_and_failure_responses_validate_against_the_corpus() -> None:

@@ -4,6 +4,16 @@
 It is a **contract projection**, not a running HTTP gateway: A-03 starts no
 server and the document contains no clock, home path, socket or live identity.
 
+The internal `ping` request can opt in with `{"catalogReadiness":true}`. A serving
+application adds a `catalogReadiness` object with boolean `onboarding` and
+one boolean per registered HTTP readiness probe. These are the same in-memory
+inputs that `daemon.catalog` uses. This probe omits the optional `storageHealth`,
+`zenoh` and `forwarding` diagnostics. Ordinary pings and bootstrap responses keep
+their original shape. The GUI checks the attached principal separately and
+compares the probe, raw phase, epoch, version and node before reusing a validated
+catalog. Missing readiness on a serving GUI binding requires a full lookup.
+The response headers are specified in the [HTTP contract](../http-request/README.md).
+
 Regenerate and verify:
 
 ```sh

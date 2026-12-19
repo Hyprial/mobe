@@ -70,6 +70,12 @@ export interface SameOriginSessionAuth {
 
 export type HttpTransportAuth = BearerHttpAuth | SameOriginSessionAuth;
 
+export type CatalogBackendPhase = 'bootstrap' | 'restoring' | 'serving' | 'reconciled';
+
+export function isCatalogBackendPhase(value: unknown): value is CatalogBackendPhase {
+  return value === 'bootstrap' || value === 'restoring' || value === 'serving' || value === 'reconciled';
+}
+
 export interface HttpTransportConfig {
   /** Origin plus optional path prefix, for example `http://127.0.0.1:47831`. */
   readonly baseUrl: string;
@@ -82,6 +88,12 @@ export interface HttpTransportConfig {
   readonly requestBudgetMs?: number;
   /** Pin the served contract; any different server digest is reported as drift. */
   readonly expectedCatalogDigest?: string;
+  /** The daemon epoch and raw phase verified by the session handshake. */
+  readonly catalogIdentity?: {
+    readonly epoch: string;
+    readonly phase: CatalogBackendPhase;
+    readonly onChange: () => void;
+  };
 }
 
 export interface CatalogMethod {

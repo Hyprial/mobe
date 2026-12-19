@@ -62,6 +62,8 @@ class Backend:
     node_id: str
     owner: str | None
     epoch: str
+    phase: str
+    readiness: tuple[tuple[str, bool], ...] | None
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -200,7 +202,7 @@ def _require(condition: bool, reason: str, message: str) -> None:
         raise CatalogProblem("CATALOG_MISMATCH", reason, message)
 
 
-def _ping_backend(ping: Mapping[str, Any], socket_path: str) -> Backend:
+def ping_backend(ping: Mapping[str, Any], socket_path: str) -> Backend:
     _require(isinstance(ping, Mapping), "PING_SHAPE", "ping response is not an object")
     for field in ("version", "nodeId", "epoch", "phase"):
         _require(
@@ -209,17 +211,28 @@ def _ping_backend(ping: Mapping[str, Any], socket_path: str) -> Backend:
             f"ping response has no {field}",
         )
     _require(
-        (ping.get("phase") == "bootstrap" and ping.get("owner") is None)
-        or (isinstance(ping.get("owner"), str) and bool(ping["owner"])),
-        "PING_SHAPE", "ping response has no owner outside bootstrap",
+        "owner" in ping and (ping["owner"] is None if ping["phase"] == "bootstrap"
+                             else isinstance(ping["owner"], str) and bool(ping["owner"])),
+        "PING_SHAPE", "ping owner does not match the daemon phase",
     )
+    _require(ping["phase"] in ("bootstrap", "restoring", "serving", "reconciled"), "PING_SHAPE", "unknown phase")
+    epoch = ping["epoch"]
+    _require(epoch.isascii() and epoch.isprintable() and "," not in epoch and epoch.strip() == epoch,
+             "PING_SHAPE", "invalid backend epoch")
+    readiness = ping.get("catalogReadiness")
+    if readiness is not None:
+        _require(isinstance(readiness, dict) and "onboarding" in readiness
+                 and all(isinstance(k, str) and isinstance(v, bool) for k, v in readiness.items()),
+                 "PING_SHAPE", "invalid catalog readiness")
     return Backend(
         kind="local-daemon",
         socket=socket_path,
         version=ping["version"],
         node_id=ping["nodeId"],
         owner=ping["owner"],
-        epoch=ping["epoch"],
+        epoch=epoch,
+        phase=ping["phase"],
+        readiness=tuple(sorted(readiness.items())) if readiness is not None else None,
     )
 
 
@@ -335,6 +348,13 @@ def build_view(
         "daemon declarations differ from this package's declaration projection",
     )
 
+    backend = ping_backend(ping, socket_path)
+    if backend.readiness is not None:
+        spec = next((entry for entry in entries if entry["name"] == "ping"), None)
+        properties = spec["resultSchema"].get("properties", {}) if spec else {}
+        required = properties.get("catalogReadiness", {}).get("required", ())
+        _require(dict(backend.readiness).keys() == set(required), "PING_SHAPE", "incomplete catalog readiness")
+
     routes: dict[str, Route] = {}
     skipped: dict[str, str] = {}
     for entry in entries:
@@ -383,7 +403,7 @@ def build_view(
         skipped[name] = "HTTP_CALL_PROFILE_UNSUPPORTED"
 
     return CatalogView(
-        backend=_ping_backend(ping, socket_path),
+        backend=backend,
         catalog_version="1",
         package_version=catalog["packageVersion"],
         declaration_digest=daemon_digest,

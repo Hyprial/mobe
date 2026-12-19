@@ -79353,6 +79353,26 @@
    "resultSchema": {
     "additionalProperties": false,
     "properties": {
+     "catalogReadiness": {
+      "additionalProperties": false,
+      "properties": {
+       "inbox-service": {
+        "type": "boolean"
+       },
+       "lark-service": {
+        "type": "boolean"
+       },
+       "onboarding": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "onboarding",
+       "inbox-service",
+       "lark-service"
+      ],
+      "type": "object"
+     },
      "epoch": {
       "minLength": 1,
       "type": "string"

@@ -76,7 +76,7 @@ _DUPLICATE_REFUSED = (
 _FIXED_PATHS = frozenset({"/healthz", "/readyz", "/daemon/request", "/openapi.json"})
 _CORS_METHODS = "GET, POST, OPTIONS"
 _CORS_HEADERS = "Authorization, Content-Type, X-Mobe-Catalog-Digest"
-_CORS_EXPOSE = "X-Mobe-Request-Id, X-Mobe-Catalog-Digest"
+_CORS_EXPOSE = "X-Mobe-Request-Id, X-Mobe-Catalog-Digest, X-Mobe-Backend-Epoch, X-Mobe-Backend-Phase"
 _bearer_scheme = HTTPBearer(auto_error=False, description="Bearer token from server.json")
 
 
@@ -209,6 +209,7 @@ def _render(
     origin: str | None = None,
     cors: bool = False,
 ) -> Response:
+    backend = envelope.backend
     body, envelope = _encode(server, envelope, request_id, method)
     headers = {
         "X-Mobe-Request-Id": request_id,
@@ -217,6 +218,9 @@ def _render(
     view = server._view
     if view is not None:
         headers["X-Mobe-Catalog-Digest"] = view.http_contract_digest
+    if backend is not None:
+        headers["X-Mobe-Backend-Epoch"] = backend.epoch
+        headers["X-Mobe-Backend-Phase"] = backend.phase
     if cors and origin is not None and origin in server.config.allowed_origins:
         headers["Access-Control-Allow-Origin"] = origin
         headers["Vary"] = "Origin"
@@ -634,7 +638,7 @@ def build_app(server: RequestHttpServer) -> FastAPI:
         allow_origins=list(server.config.allowed_origins),
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Mobe-Catalog-Digest"],
-        expose_headers=["X-Mobe-Request-Id", "X-Mobe-Catalog-Digest"],
+        expose_headers=_CORS_EXPOSE.split(", "),
         allow_credentials=False,
         max_age=600,
     )

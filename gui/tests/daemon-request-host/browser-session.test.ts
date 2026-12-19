@@ -176,6 +176,236 @@ function dispatch(method: string, result: unknown = {}): Response {
   }), { status: 200, headers: { 'content-type': 'application/json', 'x-mobe-catalog-digest': DIGEST } });
 }
 
+it.each([['next', 'serving'], ['epoch', 'reconciled']])('refreshes once on %s/%s without replaying the write', async (epoch, phase) => {
+  vi.useFakeTimers();
+  let stop = () => {};
+  try {
+    const receipt = dispatch('agent.create', { id: 'accepted' });
+    receipt.headers.set('x-mobe-backend-epoch', epoch);
+    receipt.headers.set('x-mobe-backend-phase', phase);
+    const unchanged = dispatch('agent.list');
+    unchanged.headers.set('x-mobe-backend-epoch', 'epoch');
+    unchanged.headers.set('x-mobe-backend-phase', 'serving');
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon' }, { backendPhase: 'serving' }))
+      .mockResolvedValueOnce(unchanged)
+      .mockResolvedValueOnce(receipt)
+      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon', generation: 'next' }, { backendEpoch: epoch, backendPhase: phase }));
+    const configured = options({ hash: `#grant=${GRANT}`, fetch: fetcher });
+    const initial = await connectBrowserBackend(configured);
+    configured.location.hash = '';
+    const changing = vi.fn(), connected = vi.fn(), failed = vi.fn();
+    stop = watchBrowserSession(initial, { changing, connected, failed }, configured);
+    await initial.connection.client.agent.list({});
+    expect(changing).not.toHaveBeenCalled();
+    await expect(initial.connection.client.agent.create({} as never)).resolves.toEqual({ id: 'accepted' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(changing).toHaveBeenCalledExactlyOnceWith('reconnect');
+    expect(connected).toHaveBeenCalledExactlyOnceWith(expect.anything(), true);
+    expect(failed).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+      `${ORIGIN}/daemon/session`, `${ORIGIN}/daemon/request/agent.list`,
+      `${ORIGIN}/daemon/request/agent.create`, `${ORIGIN}/daemon/session`,
+    ]);
+  } finally { stop(); vi.useRealTimers(); }
+});
+
+function catalogHint(response: Response, epoch: string, phase: string): Response {
+  response.headers.set('x-mobe-backend-epoch', epoch);
+  response.headers.set('x-mobe-backend-phase', phase);
+  return response;
+}
+
+it.each([
+  { principal: { owner: 'other', actor: 'user:other', node: 'node' } },
+  { principal: { owner: 'owner', actor: 'user:owner', node: 'other' } },
+  { principal: { owner: 'owner', actor: 'user:other', node: 'node' } },
+  { phase: 'bootstrap', principal: { owner: null, actor: null, node: null } },
+])('does not restore navigation across a principal change %j', async replacement => {
+  vi.useFakeTimers();
+  let stop = () => {};
+  try {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon' }, { backendPhase: 'serving' }))
+      .mockResolvedValueOnce(catalogHint(dispatch('agent.list'), 'next', 'serving'))
+      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon', generation: 'next', ...replacement }));
+    const configured = options({ hash: `#grant=${GRANT}`, fetch: fetcher });
+    const initial = await connectBrowserBackend(configured);
+    configured.location.hash = '';
+    const connected = vi.fn();
+    stop = watchBrowserSession(initial, { changing: vi.fn(), connected, failed: vi.fn() }, configured);
+    await initial.connection.client.agent.list({});
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connected).toHaveBeenCalledExactlyOnceWith(expect.anything(), false);
+  } finally { stop(); vi.useRealTimers(); }
+});
+
+it('defers a hint received during a status tick so logout can take priority', async () => {
+  vi.useFakeTimers();
+  let stop = () => {};
+  try {
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon' }, { backendPhase: 'serving' }))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(catalogHint(dispatch('agent.create', { id: 'accepted' }), 'next', 'serving'));
+    const configured = options({ hash: `#grant=${GRANT}`, fetch: fetcher });
+    const initial = await connectBrowserBackend(configured);
+    configured.location.hash = '';
+    const changing = vi.fn();
+    stop = watchBrowserSession(initial, { changing, connected: vi.fn(), failed: vi.fn() }, configured);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(initial.connection.client.agent.create({} as never)).resolves.toEqual({ id: 'accepted' });
+    finish(new Response(JSON.stringify({ ok: true, current: true })));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(changing).not.toHaveBeenCalled();
+    initial.connection.beginTransition?.('logout');
+    expect(changing).toHaveBeenCalledExactlyOnceWith('logout');
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  } finally { stop(); vi.useRealTimers(); }
+});
+
+it('drops a catalog handshake overtaken by logout and clears the rotation wait before the next hint', async () => {
+  vi.useFakeTimers();
+  let stop = () => {};
+  try {
+    let finish!: (response: Response) => void;
+    const handshake = (generation: string) => sessionResponse({ driver: 'daemon', generation }, { backendPhase: 'serving' });
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(handshake('original'))
+      .mockResolvedValueOnce(catalogHint(dispatch('agent.list'), 'next', 'serving'))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, current: true })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, current: false })))
+      .mockResolvedValueOnce(handshake('rotated'))
+      .mockResolvedValueOnce(catalogHint(dispatch('agent.list'), 'later', 'serving'))
+      .mockResolvedValueOnce(handshake('later'));
+    const configured = options({ hash: `#grant=${GRANT}`, fetch: fetcher });
+    const initial = await connectBrowserBackend(configured);
+    configured.location.hash = '';
+    const changing = vi.fn(), connected = vi.fn(), failed = vi.fn();
+    stop = watchBrowserSession(initial, { changing, connected, failed }, configured);
+    await initial.connection.client.agent.list({});
+    await vi.advanceTimersByTimeAsync(1000);
+    initial.connection.beginTransition?.('logout');
+    finish(handshake('overtaken'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(changing.mock.calls).toEqual([['reconnect'], ['logout']]);
+    expect(connected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connected).toHaveBeenCalledExactlyOnceWith(expect.anything(), false);
+    const rotated = connected.mock.calls[0][0] as typeof initial;
+    expect(rotated.session.generation).toBe('rotated');
+    await rotated.connection.client.agent.list({});
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connected.mock.calls[1][0].session.generation).toBe('later');
+    expect(failed).not.toHaveBeenCalled();
+  } finally { stop(); vi.useRealTimers(); }
+});
+
+it('coalesces concurrent hints and ignores a late receipt from the retired connection', async () => {
+  vi.useFakeTimers();
+  let stop = () => {};
+  try {
+    let finishLate!: (response: Response) => void;
+    const expiresAt = Date.now() + 60_000;
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon', expiresAt }, { backendPhase: 'serving' }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishLate = resolve; }))
+      .mockImplementationOnce(async () => catalogHint(dispatch('agent.list'), 'next', 'serving'))
+      .mockImplementationOnce(async () => catalogHint(dispatch('agent.list'), 'next', 'serving'))
+      .mockResolvedValueOnce(sessionResponse(
+        { driver: 'daemon', generation: 'next', csrf: 'csrf-next', expiresAt },
+        { backendEpoch: 'next', backendPhase: 'serving' },
+      ))
+      .mockResolvedValueOnce(dispatch('agent.create'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, current: true })));
+    const configured = options({ hash: `#grant=${GRANT}`, fetch: fetcher });
+    const initial = await connectBrowserBackend(configured);
+    configured.location.hash = '';
+    const late = initial.connection.client.agent.create({} as never);
+    await Promise.all([initial.connection.client.agent.list({}), initial.connection.client.agent.list({})]);
+    const changing = vi.fn(), connected = vi.fn(), failed = vi.fn();
+    stop = watchBrowserSession(initial, { changing, connected, failed }, configured);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(changing).toHaveBeenCalledExactlyOnceWith('reconnect');
+    expect(connected).toHaveBeenCalledOnce();
+    const next = connected.mock.calls[0][0] as typeof initial;
+    expect(next.session).toMatchObject({ view: VIEW, expiresAt, generation: 'next', csrf: 'csrf-next' });
+    await expect(initial.connection.client.agent.list({})).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
+    finishLate(catalogHint(dispatch('agent.create', { id: 'late' }), 'stale', 'restoring'));
+    await expect(late).resolves.toEqual({ id: 'late' });
+    await next.connection.client.agent.create({} as never);
+    expect(new Headers(fetcher.mock.calls[5][1]?.headers).get('x-mobe-csrf')).toBe('csrf-next');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(changing).toHaveBeenCalledOnce();
+    expect(connected).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      '/daemon/session', '/daemon/request/agent.create', '/daemon/request/agent.list', '/daemon/request/agent.list',
+      '/daemon/session', '/daemon/request/agent.create', '/daemon/session/status',
+    ]);
+  } finally { stop(); vi.useRealTimers(); }
+});
+
+it.each(['logout', 'initialize', 'reconnect'] as const)('a catalog hint preserves the explicit %s rotation wait', async reason => {
+  vi.useFakeTimers();
+  let stop = () => {};
+  try {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon' }, { backendPhase: 'serving' }))
+      .mockResolvedValueOnce(catalogHint(dispatch('agent.list'), 'next', 'bootstrap'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, current: true })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, current: false })))
+      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon', generation: 'next' }));
+    const configured = options({ hash: `#grant=${GRANT}`, fetch: fetcher });
+    const initial = await connectBrowserBackend(configured);
+    configured.location.hash = '';
+    const changing = vi.fn(), connected = vi.fn(), failed = vi.fn();
+    stop = watchBrowserSession(initial, { changing, connected, failed }, configured);
+    await initial.connection.client.agent.list({});
+    initial.connection.beginTransition?.(reason);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(changing).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(connected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connected).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      '/daemon/session', '/daemon/request/agent.list', '/daemon/session/status', '/daemon/session/status', '/daemon/session',
+    ]);
+  } finally { stop(); vi.useRealTimers(); }
+});
+
+it.each([
+  ['old daemon host', 'daemon', undefined],
+  ['invalid daemon phase', 'daemon', 'ready'],
+  ['contract mock', 'contract-mock', 'serving'],
+])('uses the existing status watcher for %s', async (_label, driver, backendPhase) => {
+  vi.useFakeTimers();
+  let stop = () => {};
+  try {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(sessionResponse({ driver }, { backendPhase }))
+      .mockResolvedValueOnce(catalogHint(dispatch('agent.list'), 'next', 'reconciled'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, current: true })));
+    const configured = options({ hash: `#grant=${GRANT}`, fetch: fetcher });
+    const initial = await connectBrowserBackend(configured);
+    configured.location.hash = '';
+    const changing = vi.fn(), connected = vi.fn(), failed = vi.fn();
+    stop = watchBrowserSession(initial, { changing, connected, failed }, configured);
+    expect(initial.session.catalog.backendPhase).toBeUndefined();
+    await initial.connection.client.agent.list({});
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      '/daemon/session', '/daemon/request/agent.list', '/daemon/session/status',
+    ]);
+    expect(changing).not.toHaveBeenCalled();
+    expect(connected).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+  } finally { stop(); vi.useRealTimers(); }
+});
+
 function options(input: {
   readonly hash?: string;
   readonly storage?: MemoryStorage;

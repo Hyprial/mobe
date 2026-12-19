@@ -90,6 +90,35 @@ def test_standalone_registry_metaschema_catalog_and_openapi_exports() -> None:
     assert spec_phase_caller_allows(SHUTDOWN_SPEC, "serving", "local-operator") is True
 
 
+def test_catalog_probe_samples_the_same_live_readiness_inputs_without_changing_default_ping() -> None:
+    app: Any = MinimalRestoreRouter(restoring=False, epoch="epoch-probe")
+    registry = _standalone_registry()
+    assert "catalogReadiness" not in registry.invoke(app, "ping", {})
+    app._onboarding_http_ready = lambda: True
+    app._inbox = object()
+    app._lark_client = None
+    probe = registry.invoke(app, "ping", {"catalogReadiness": True})
+    assert probe["catalogReadiness"] == {"onboarding": True, "inbox-service": True, "lark-service": False}
+    app._inbox = None
+    assert not registry.invoke(app, "ping", {"catalogReadiness": True})["catalogReadiness"]["inbox-service"]
+
+
+def test_catalog_probe_does_not_read_optional_diagnostics() -> None:
+    app: Any = MinimalRestoreRouter(restoring=False, epoch="epoch-probe")
+    registry = _standalone_registry()
+    ordinary = registry.invoke(app, "ping", {})
+    assert {"storageHealth", "zenoh", "forwarding"} <= ordinary.keys()
+
+    def unexpected():
+        raise AssertionError("catalog probe requested diagnostics")
+
+    app._forwarding_status_json = app._storage_health_status = app._zenoh_session_status = unexpected
+    probe = registry.invoke(app, "ping", {"catalogReadiness": True})
+    assert probe["epoch"] == ordinary["epoch"]
+    assert probe["phase"] == ordinary["phase"]
+    assert {"storageHealth", "zenoh", "forwarding"}.isdisjoint(probe)
+
+
 def test_callbacks_preserve_call_signatures_and_shallow_copy_semantics() -> None:
     ping_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     shutdown_received: list[Any] = []

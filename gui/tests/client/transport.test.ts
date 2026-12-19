@@ -75,6 +75,63 @@ function makeTransport(
 }
 
 describe('HttpTransport', () => {
+  it('compares catalog hints against the handshake and notifies once per transport', () => {
+    const notifications: string[] = [];
+    const { transport, calls } = makeTransport(async () => new Response(), {
+      catalogIdentity: { epoch: 'epoch', phase: 'serving', onChange: () => { notifications.push('changed'); } },
+    });
+    expect(transport.observeCatalog('epoch', 'serving')).toBe(false);
+    expect(transport.observeCatalog('epoch', 'ready')).toBe(false);
+    expect(transport.observeCatalog('first, second', 'serving')).toBe(false);
+    expect(transport.observeCatalog('', 'serving')).toBe(false);
+    expect(transport.observeCatalog('next\n', 'serving')).toBe(false);
+    expect(notifications).toEqual([]);
+    expect(transport.observeCatalog('epoch', 'reconciled')).toBe(true);
+    expect(transport.observeCatalog('epoch', 'reconciled')).toBe(true);
+    expect(transport.observeCatalog('next', 'serving')).toBe(true);
+    expect(transport.observeCatalog('epoch', 'serving')).toBe(false);
+    expect(notifications).toEqual(['changed']);
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    [{}, false],
+    [{ 'x-mobe-backend-epoch': 'next' }, false],
+    [{ 'x-mobe-backend-phase': 'reconciled' }, false],
+    [{ 'x-mobe-backend-epoch': 'epoch, next', 'x-mobe-backend-phase': 'serving' }, false],
+    [{ 'x-mobe-backend-epoch': 'next', 'x-mobe-backend-phase': 'serving, serving' }, false],
+    [{ 'x-mobe-backend-epoch': 'next', 'x-mobe-backend-phase': 'serving' }, true],
+  ] as const)('observes a method error response with headers %j and preserves the failure', async (headers, changed) => {
+    const notifications: string[] = [];
+    const { transport, calls } = makeTransport(
+      async () => jsonResponse(400, failure('agent.create', 'INVALID_ARGUMENT', 'dispatched'), headers),
+      { catalogIdentity: { epoch: 'epoch', phase: 'serving', onChange: () => { notifications.push('changed'); } } },
+    );
+    await expect(transport.invoke('agent.create')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT', diagnostics: { dispatch: 'dispatched', attempts: 1 },
+    });
+    expect(notifications).toHaveLength(changed ? 1 : 0);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('observes catalog errors even when the observer itself fails', async () => {
+    const notifications: string[] = [];
+    const { transport, calls } = makeTransport(
+      async () => jsonResponse(503, failure(null, 'CATALOG_STALE', 'not-dispatched'), {
+        'x-mobe-backend-epoch': 'epoch', 'x-mobe-backend-phase': 'restoring',
+      }),
+      { catalogIdentity: { epoch: 'epoch', phase: 'serving', onChange: () => {
+        notifications.push('changed');
+        throw new Error('observer failed');
+      } } },
+    );
+    await expect(transport.catalog()).rejects.toMatchObject({
+      code: 'CATALOG_STALE', diagnostics: { dispatch: 'not-dispatched', attempts: 1 },
+    });
+    expect(notifications).toEqual(['changed']);
+    expect(calls).toHaveLength(1);
+  });
+
   it.each([undefined, {}, { field: 'summary' }])(
     'preserves optional error data %j without manufacturing an empty object', async (data) => {
       const { transport, calls } = makeTransport(async () =>

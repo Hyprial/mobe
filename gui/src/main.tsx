@@ -48,7 +48,7 @@ import {
   type BrowserBackendBootstrap,
   type BackendTransition,
 } from './app/backend';
-import type { GuiPage } from './state/gui-view-model';
+import { landingRoute, type GuiRoute } from './state/routes';
 
 /** Declared by the build (vite define, dev tooling group); module-local on purpose. */
 declare const __MOBE_PARITY__: boolean;
@@ -149,17 +149,22 @@ async function renderApp(): Promise<void> {
     application.render(<BootstrapTransition reason={reason} />);
   };
   changing('reconnect');
-  let page: GuiPage | undefined;
-  const rememberPage = (next: GuiPage) => { page = next; };
-  const connected = (bootstrap: BrowserBackendBootstrap) => {
+  let route: GuiRoute | undefined;
+  const rememberRoute = (next: GuiRoute) => {
+    route = next.page === 'chat' && !next.draftId
+      ? { page: 'chat', conversationId: next.conversationId, targetUri: next.targetUri, orgId: next.orgId }
+      : landingRoute(next.page);
+  };
+  const connected = (bootstrap: BrowserBackendBootstrap, restoreNavigation = false) => {
+    if (route && !restoreNavigation) route = landingRoute(route.page);
     application.render(
       <StrictMode>
         <App
           key={bootstrap.session.generation}
           chatDrafts={drafts?.connect(bootstrap.session)}
           backend={{ status: 'connected', connection: bootstrap.connection }}
-          initialPage={page}
-          onPageChange={rememberPage}
+          initialRoute={route}
+          onRouteChange={rememberRoute}
         />
       </StrictMode>,
     );

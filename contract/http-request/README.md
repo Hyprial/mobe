@@ -23,6 +23,16 @@ HTTP/1.1 header names are case-insensitive. The server emits the documented
 header names in lower case because Uvicorn normalizes ASGI response headers;
 clients must compare them case-insensitively.
 
+After a verified catalog lookup, `/readyz`, `GET /daemon/request` and method
+POST responses carry `X-Mobe-Backend-Epoch` and `X-Mobe-Backend-Phase` together,
+including refusals made against that snapshot. These identify the daemon used
+for admission. A concurrent rebind cannot relabel a completed write. The phase
+is the raw `ping` value (`bootstrap`, `restoring`, `serving`, `reconciled`).
+Health probes, early refusals and unreachable backends have no verified pair.
+Clients treat a difference as a reason to recheck the session, never as an
+acknowledgement, authorization, or instruction to retry a write. Request values
+for these headers have no authority.
+
 Validate the corpus (offline, no daemon/home/socket):
 
 ```sh

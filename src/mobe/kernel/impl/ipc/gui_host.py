@@ -347,6 +347,25 @@ class GuiRuntimeHost:
                 raise ipc_errors.DaemonUnavailableError(
                     "the daemon changed phase; the GUI entry is rebinding"
                 )
+            if method == "ping" and params and params.get("catalogReadiness") is True:
+                if self.forwarding:
+                    ping = daemon_request_once(method, params, socket_path=self.socket_path, timeout=timeout)
+                    if self._stale or not _is_bootstrap_ping(ping) or ping.get("epoch") != self.epoch:
+                        self._stale = True
+                        raise ipc_errors.DaemonUnavailableError("the bootstrap binding changed")
+                    return ping
+                budget = timeout if timeout is not None else 10
+                ping = self._serving_ping(catalog=True, timeout=budget)
+                try:
+                    owner = _status_owner(self.socket_path, budget)
+                except (_StatusPending, OnboardingGatewayError) as error:
+                    if (ping.get("phase") == "restoring" and ping.get("owner") == self.owner
+                            and isinstance(error.__cause__, ipc_errors.DaemonRestoringError)):
+                        return ping
+                    raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified") from error
+                if owner != self.owner:
+                    raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
+                return ping
             if self.forwarding:
                 if method == "daemon.catalog":
                     return self._bootstrap_catalog()
@@ -376,27 +395,20 @@ class GuiRuntimeHost:
 
     # -- projections -------------------------------------------------------
 
-    def _current_owner(self) -> str | None:
+    def _current_owner(self, timeout: float = 10) -> str | None:
         """Ask the daemon for its owner again; an account-only method needs a live owner."""
 
         try:
-            return _status_owner(self.socket_path, 10)
+            return _status_owner(self.socket_path, timeout)
         except (_StatusPending, OnboardingGatewayError):
             return None
 
-    def _serving_ping(self) -> dict[str, Any]:
-        """The daemon's ping with only ``phase`` normalized to ``serving``.
-
-        A serving daemon may answer ``reconciled`` while the request-http entry
-        only accepts ``bootstrap``/``serving``.  Everything else (version,
-        nodeId, owner, epoch) is the daemon's own answer, never re-derived here.
-        A daemon that does not answer is ``DaemonUnavailableError``; this host
-        has no projection of its own to put in its place.
-        """
+    def _serving_ping(self, *, catalog: bool = False, timeout: float = 10) -> dict[str, Any]:
+        """Keep the raw daemon phase for the catalog and normalize ordinary admission pings."""
 
         try:
             ping = daemon_request_once(
-                "ping", {}, socket_path=self.socket_path, timeout=10
+                "ping", {"catalogReadiness": True} if catalog else {}, socket_path=self.socket_path, timeout=timeout
             )
         except _PROBE_FAILURES as error:
             raise ipc_errors.DaemonUnavailableError(
@@ -407,6 +419,8 @@ class GuiRuntimeHost:
             raise ipc_errors.DaemonUnavailableError(
                 "the daemon changed phase; the GUI entry is rebinding"
             )
+        if catalog:
+            return ping
         normalized = dict(ping)
         normalized["phase"] = "serving"
         return normalized

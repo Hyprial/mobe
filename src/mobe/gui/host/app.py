@@ -470,6 +470,20 @@ class HostApp:
         version: int,
     ) -> Reply:
         session = rotated.session
+        catalog = {
+            "digest": authority.catalog_digest,
+            "declarationDigest": authority.declaration_digest,
+            "backendEpoch": authority.backend_epoch,
+            "httpContractVersion": authority.http_contract_version,
+            "catalogVersion": authority.catalog_version,
+            "methodCount": len(authority.methods),
+            "methods": [
+                {"name": m.name, "callable": m.callable, "state": m.state, "mutates": m.mutates}
+                for m in authority.methods
+            ],
+        }
+        if authority.backend_phase is not None:
+            catalog["backendPhase"] = authority.backend_phase
         fields = {
             "driver": authority.driver,
             "phase": authority.phase,
@@ -479,18 +493,7 @@ class HostApp:
             "expiresAt": session.expires_at,
             "sessionContract": {**SESSION_CONTRACT, "version": version},
             "principal": principal_view(config, session),
-            "catalog": {
-                "digest": authority.catalog_digest,
-                "declarationDigest": authority.declaration_digest,
-                "backendEpoch": authority.backend_epoch,
-                "httpContractVersion": authority.http_contract_version,
-                "catalogVersion": authority.catalog_version,
-                "methodCount": len(authority.methods),
-                "methods": [
-                    {"name": m.name, "callable": m.callable, "state": m.state, "mutates": m.mutates}
-                    for m in authority.methods
-                ],
-            },
+            "catalog": catalog,
         }
         if self.dev_tools is not None:
             fields["devTools"] = self.dev_tools.capability(authority.driver)

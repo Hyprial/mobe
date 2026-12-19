@@ -246,6 +246,8 @@ Names are case-insensitive; the corpus lists them in lower case. An empty value 
 | response | `x-mobe-request-id` | host-built: the envelope's `requestId`. Relayed: the upstream body's `requestId`, else the upstream's `x-mobe-request-id` header, else absent |
 | response | `x-mobe-catalog-digest` | host-built readiness and catalog: the pinned digest. Relayed: the upstream's `x-mobe-catalog-digest` header, else the upstream body's `catalogDigest`, else the pinned digest |
 | response | `x-mobe-dispatch` | relayed: the upstream's `x-mobe-dispatch` header, else the body's `dispatch`, else absent. Never on a host-built response |
+| response | `x-mobe-backend-epoch` | optional daemon relay hint, paired with `x-mobe-backend-phase` |
+| response | `x-mobe-backend-phase` | optional daemon relay hint, paired with `x-mobe-backend-epoch` |
 
 Host-built responses carry `Content-Type: application/json; charset=utf-8`,
 `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and `X-Mobe-Request-Id`
@@ -260,7 +262,7 @@ bytes, unchanged. Redirects are not followed (a redirect is a transport failure)
 upstream timeout is 15 s.
 
 **From the upstream** the host relays the status code and the body bytes unchanged for any
-status, 2xx or not, and rebuilds the headers: the three fixed headers above, the three
+status, 2xx or not, and rebuilds the headers: the three fixed headers above, the
 `x-mobe-*` response headers by the rules in the table, and `Content-Length`. Every other
 upstream header (`set-cookie`, `content-type` variants, anything custom) is dropped. The body
 MUST parse as a JSON object, otherwise 502 `UPSTREAM_INVALID_RESPONSE` (for a write,
@@ -269,6 +271,14 @@ envelope: `schemaVersion === 1`, `ok` a boolean, `requestId` a non-empty string,
 one of the three values, and `method` equal to the requested method name; otherwise 502
 `UPSTREAM_INVALID_RESPONSE` with `method` (`unknown` for a write, `not-dispatched` for a read).
 Readiness and catalog relays are not checked beyond being a JSON object.
+
+The host MUST relay the backend epoch and phase together on daemon driver readiness,
+catalog and method responses, including upstream errors, when each upstream header has
+exactly one well-formed field value. The epoch is non-empty printable ASCII without commas
+or leading or trailing whitespace. The phase is exactly one of `bootstrap`, `restoring`,
+`serving`, or `reconciled`. The host drops both hints when either is absent or malformed,
+preserving the response status, body and dispatch. The Contract Mock and host-built
+responses carry neither header. Browser request headers with these names are ignored.
 
 ## 7. Envelope and errors
 
@@ -375,6 +385,15 @@ direct refusals below.
     and non-empty `state`, else 502 `UPSTREAM_CONTRACT_MISMATCH`.
 11. `httpContractVersion` is the body's positive integer, else 1; `catalogVersion` the body's
     non-empty string, else `"1"`; `backendEpoch` the readiness `epoch`.
+12. When both responses omit both backend hint headers, the session catalog omits
+    `backendPhase`. Otherwise both responses MUST carry the same well-formed pair (section 6)
+    and the header epoch MUST equal both `backend.epoch` body values. The session catalog's
+    `backendPhase` is the verified header phase. When the first reconciliation finishes
+    between the two reads (`serving` then `reconciled` for the same verified epoch and
+    serving principal), discard that snapshot and repeat both GETs once. Both new replies
+    MUST confirm `reconciled` with unchanged owner, node, epoch and digests. Never retry a
+    relayed business request. A missing, malformed or otherwise inconsistent pair fails
+    the probe with 502 `UPSTREAM_CONTRACT_MISMATCH`.
 
 **Contract Mock driver** (`GET /healthz` without the bearer, `GET /mock/contract`):
 `/healthz` status 200 and `ok === true`, else 503 `HTTP_NOT_READY`; `/mock/contract` status
@@ -574,3 +593,5 @@ the reference host's choice there is the contract, so that a later host does not
   to its last accepted bytes. The `when` texts of `GUI_AUTHORITY_UNAVAILABLE` and
   `GUI_SESSION_CHANGED` and `checksInOrder` say "host authority" instead of "launcher
   authority"; no code, status, key or order changed.
+- 2026-12-18, #1287 adds paired backend hints on daemon relays and optional
+  `catalog.backendPhase` on a verified handshake. The session contract version stays 1.
