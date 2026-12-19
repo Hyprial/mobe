@@ -53,7 +53,8 @@ function getFocusable(root: HTMLElement): HTMLElement[] {
  * Backdrop and panel fade in together through the shared Motion `dialog`
  * preset; on close the layer is inert at once and focus returns in the same
  * frame. When the element that opened the dialog has gone (a menu item in a
- * closed popover), focus returns to that popover's trigger.
+ * closed popover), focus returns to that popover's trigger. Reopened during
+ * its exit, the content mounts afresh rather than reviving the closing form.
  */
 export function Dialog({
   open,
@@ -71,6 +72,12 @@ export function Dialog({
   const titleId = useId();
   const descriptionId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const openingCount = useRef(0);
+  const previousOpen = useRef(open);
+  if (previousOpen.current !== open) {
+    previousOpen.current = open;
+    if (open) openingCount.current += 1;
+  }
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -139,6 +146,7 @@ export function Dialog({
   return createPortal(
     <Presence present={open} id="dialog" preset="dialog" className="ui-dialog-layer">
     <div
+      key={openingCount.current}
       className="ui-dialog-backdrop"
       onMouseDown={(event) => {
         if (closeOnBackdrop && event.target === event.currentTarget) {

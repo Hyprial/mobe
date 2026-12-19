@@ -27,6 +27,8 @@
  *   so it is checked for pointer reachability like every other control.
  * - The desktop Agent management entry opens the object panel from the row
  *   in 通讯录. Its close control and edit action remain reachable with the tools ball.
+ * - The sweep counts controls only after finite animations end (GUI refresh batch 2, 2026-12-20): a
+ *   closed sheet keeps an inert exit layer for its fade, and its items would be counted and then vanish.
  * - KP-439 and #919 need center hits even where an edge remains clickable.
  *   The archive has no send capability, so the direct chat uses the CLI's
  *   Contract Mock session with developer tools enabled.
@@ -274,6 +276,8 @@ async function assertControlOperable(page, control, width, pageName, index) {
 
 async function assertEveryControlReachable(page, width, pageName) {
   const viewport = page.viewportSize();
+  await page.waitForFunction(() => document.getAnimations().every((animation) =>
+    animation.effect?.getComputedTiming().iterations === Infinity || animation.playState !== 'running'));
   const controls = page.locator('#root').locator(INTERACTIVE_SELECTOR);
   const count = await controls.count();
   for (let index = 0; index < count; index += 1) {

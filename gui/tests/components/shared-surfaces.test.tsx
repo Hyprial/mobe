@@ -280,3 +280,27 @@ describe('Anchored reopened during its exit', () => {
     expect(screen.getByRole('menuitem', { name: '通讯录' })).toHaveFocus();
   });
 });
+
+describe('Dialog reopened during its exit', () => {
+  it('starts from fresh content instead of reviving the closing form', async () => {
+    const user = userEvent.setup();
+    function Reopen() {
+      const [open, setOpen] = useState(false);
+      return (
+        <MotionProvider>
+          <button type="button" onClick={() => setOpen(true)}>打开</button>
+          <Dialog open={open} title="设置" onClose={() => setOpen(false)}><input aria-label="名称" /></Dialog>
+        </MotionProvider>
+      );
+    }
+    render(<Reopen />);
+    await user.click(screen.getByRole('button', { name: '打开' }));
+    await user.type(screen.getByRole('textbox', { name: '名称' }), '草稿');
+    await user.keyboard('{Escape}');
+    expect(document.querySelector('.ui-dialog-layer')).toHaveAttribute('inert');
+    await user.keyboard('{Enter}');
+    expect(document.querySelectorAll('.ui-dialog-layer')).toHaveLength(1);
+    expect(screen.getByRole('textbox', { name: '名称' })).toHaveValue('');
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+  });
+});
