@@ -28,7 +28,7 @@ await withRoot('sse-', async root => {
     await mkdir(directory, { mode: 0o700 });
     await copyFile(new URL('probe.py', import.meta.url), join(directory, 'sitecustomize.py'));
     process.env.PYTHONPATH = directory;
-    daemon = await startRealDaemon(root);
+    daemon = await startRealDaemon(root, { env: { MOBE_SENDER_AUTH_MODE: 'observe' } });
     const ipc = (method, params) => ipcCall(daemon.socketPath, method, params);
     const names = ['latency-one', 'latency-two'];
     for (const name of names) assert.equal((await ipc('agent.create', { name })).created, true);

@@ -173,7 +173,7 @@ test('real-daemon group list, SSE isolation/reconcile, messages, reply, and depa
     let browser = null;
     try {
       await prepareRoot(root);
-      daemon = await startRealDaemon(root);
+      daemon = await startRealDaemon(root, { env: { MOBE_SENDER_AUTH_MODE: 'observe' } });
       const stamp = `${process.pid}-${Date.now()}`;
       const nameA = await createAgent(daemon.socketPath, `s6-ga-${stamp}`);
       const nameB = await createAgent(daemon.socketPath, `s6-gb-${stamp}`);

@@ -221,7 +221,7 @@ test('real-daemon 1:1 chat happy path, reply, sender label, SSE silence/reconcil
     let browser = null;
     try {
       await prepareRoot(root);
-      daemon = await startRealDaemon(root, { env: DAEMON_ENV });
+      daemon = await startRealDaemon(root, { env: { ...DAEMON_ENV, MOBE_SENDER_AUTH_MODE: 'observe' } });
       const unique = `s5-agent-${process.pid}-${Date.now()}`;
       await createAgent(daemon.socketPath, unique);
       const agent = await agentUri(daemon.socketPath, unique);
