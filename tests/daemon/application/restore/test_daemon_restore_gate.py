@@ -11,6 +11,18 @@ Restore now runs on its own thread; the daemon serves the light set
 These tests use a real socket and the real serve loop.  The state root lives
 under /tmp because AF_UNIX paths are length-limited and pytest's tmp_path on
 this host exceeds it.
+
+Decision (2026-12-19, #1361, KP-206): "answered during restore" is proven by
+order, not by a 0.5 second stopwatch.  CI exceeded 0.5 seconds on the
+shutdown read (gate 47667016251) and on the ping read (#1356, run
+50491762343); the cause of either run is unknown.  The ``ping`` answer and
+each heavy method's ``DAEMON_RESTORING`` answer must now arrive while the
+blocked restore has not finished and before the test releases it, so a
+request queued behind restore never gets its answer and fails at
+``_ANSWER_TIMEOUT``, which only bounds a hang.  ``shutdown`` itself
+sets ``stop_event``, so restore may finish before the response is read; the
+case asserts instead that the test never released restore and that the
+daemon still left through ``stop_event``.
 """
 
 from __future__ import annotations
@@ -42,6 +54,8 @@ from mobe.core.domain.messaging.inbox import (
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
 from tests.support.actor_hosts import new_actor_host
+
+_ANSWER_TIMEOUT = 10.0
 
 
 class _FakeHarnesses:
@@ -210,17 +224,15 @@ def test_ping_answers_during_restore(
 ) -> None:
     app, blocked, daemon = _running_app(monkeypatch, state_root)
     try:
-        started = time.monotonic()
-        response = _ipc_call(app.socket_path, "ping", timeout=0.5)
-        elapsed = time.monotonic() - started
-        assert elapsed < 0.5, f"ping queued behind restore for {elapsed:.2f}s"
+        response = _ipc_call(app.socket_path, "ping", timeout=_ANSWER_TIMEOUT)
+        assert not blocked.release.is_set()
+        assert not blocked.finished.is_set(), "ping was answered only after restore"
         result = response["result"]
         assert result["running"] is True
         assert result["pid"] == os.getpid()
         assert result["nodeId"] == "restore-gate-test"
         assert result["phase"] == "restoring"
         assert result["restorePending"] is True
-        assert not blocked.finished.is_set()
 
         # The gate opens when restore completes, and the probe says so.
         blocked.release.set()
@@ -238,10 +250,9 @@ def test_heavy_methods_rejected_while_restoring(
     app, blocked, daemon = _running_app(monkeypatch, state_root)
     try:
         for method in ("ps", "top.snapshot", "message.send", "agent.list"):
-            started = time.monotonic()
-            response = _ipc_call(app.socket_path, method, timeout=0.5)
-            elapsed = time.monotonic() - started
-            assert elapsed < 0.5, f"{method} queued behind restore"
+            response = _ipc_call(app.socket_path, method, timeout=_ANSWER_TIMEOUT)
+            assert not blocked.release.is_set()
+            assert not blocked.finished.is_set(), f"{method} queued behind restore"
             error = response.get("error")
             assert error is not None, f"{method} was served during restore"
             assert error["code"] == ipc_errors.DAEMON_RESTORING
@@ -283,11 +294,13 @@ def test_shutdown_is_served_while_restore_is_blocked(
 
     app, blocked, daemon = _running_app(monkeypatch, state_root)
     try:
-        response = _ipc_call(app.socket_path, "shutdown", timeout=0.5)
+        response = _ipc_call(app.socket_path, "shutdown", timeout=_ANSWER_TIMEOUT)
         assert response["result"]["stopping"] is True
 
         daemon.join(timeout=10.0)
         assert not daemon.is_alive(), "restore thread kept the daemon alive"
+        assert app.stop_event.is_set()
+        assert not blocked.release.is_set()
         assert blocked.finished.is_set(), "restore never observed stop_event"
         assert not app._restore_done.is_set(), "gate opened for a stopped daemon"
     except TimeoutError:
