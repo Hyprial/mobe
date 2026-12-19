@@ -14,13 +14,13 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Generic, TypeVar, cast
 from mobe.core.runtime.ports import (
     HarnessResult,
+    LifecycleObservationOwner,
     StreamingHarnessProcess,
 )
 from mobe.kernel  import (
     ManagedHarnessProcess,
     )
 from mobe.kernel import HarnessLaunchSpec, ProcessLiveness, ProcessLivenessState
-from mobe.core.app.lifecycle.observation import LifecycleObservationOwner
 from mobe.core.runtime.harness.runtime.ports  import (
     HarnessCallIoCompleted,
     HarnessLaunchProjection,

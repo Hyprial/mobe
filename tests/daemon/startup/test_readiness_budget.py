@@ -11,6 +11,8 @@ including the empty fleet.
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
 import pytest
 
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
@@ -65,7 +67,7 @@ def test_the_actor_settlement_rounds_and_the_pure_function_agree(
     start_timeout = 2.0
     actor = HarnessRuntimeActor(
         _NoLaunch(), start_timeout_seconds=start_timeout, start_max_workers=width, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     try:
         assert actor.restore_settlement_budget(rows) == pytest.approx(
             (restore_rounds(rows, width) + 1) * start_timeout

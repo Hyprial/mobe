@@ -7,6 +7,10 @@ the seeded variants live in ``test_startup_adopt_policy.py``.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import threading
 import uuid
 from dataclasses import replace
@@ -128,13 +132,13 @@ class _World:
             actor_host=self.actor_hosts.host_for("daemon-runtime"),
             event_sink=self.events,
             desired_state=desired,
-        )
+        desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
         self.harnesses = HarnessPortClient(
             actor, self.events, actor_host=self.actor_hosts.host_for("daemon-runtime")
         )
         self.worker = _worker(harness_args)
         directory = _Directory(self.worker)
-        fs = LocalOrgFs(author="user:alice")
+        fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         fs.create_space(org_space_name("group-acme"))
         self.logged: list[tuple[str, dict[str, object]]] = []
         self.barrier = barrier

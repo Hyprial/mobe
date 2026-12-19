@@ -10,6 +10,7 @@ facade pins the placement's behaviour, not a supported split.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import inspect
 import threading
 import time
@@ -82,7 +83,7 @@ def _wait_for(predicate: Any, timeout: float = 10.0) -> bool:
 
 
 def test_a_started_recorder_records_new_rows_and_stops_at_close(app, tmp_path) -> None:
-    fs = LocalOrgFs(author=OWNER_PRINCIPAL)
+    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     app._cell_runtime = cell_runtime_for(tmp_path, fs)
     recorder = compose_conversation_recorder(app, fs=fs)
     assert recorder is not None
@@ -101,7 +102,7 @@ def test_a_started_recorder_records_new_rows_and_stops_at_close(app, tmp_path) -
 
 
 def test_daemon_close_stops_the_recorder(app, tmp_path) -> None:
-    fs = LocalOrgFs(author=OWNER_PRINCIPAL)
+    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     app._cell_runtime = cell_runtime_for(tmp_path, fs)
     assert compose_conversation_recorder(app, fs=fs) is not None
 
@@ -140,7 +141,7 @@ def test_a_recorder_without_recordable_rows_never_composes_the_cell_runtime(app,
     monkeypatch.setattr(app._inbox, "interaction_rows_after", counted)
     app._inbox.receive(replace(_message("m-peerless"), sender="system:mobe:node-1"))
     recorder = compose_conversation_recorder(
-        app, fs=LocalOrgFs(author=OWNER_PRINCIPAL), start=False, logger=Log()
+        app, fs=LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)), start=False, logger=Log()
     )
     assert recorder is not None
 
@@ -156,7 +157,7 @@ def test_a_recorder_without_recordable_rows_never_composes_the_cell_runtime(app,
 def test_the_recorder_switch_off_binds_the_resolver_and_records_nothing(app, tmp_path) -> None:
     log = Log()
     recorder = compose_conversation_recorder(
-        app, fs=LocalOrgFs(author=OWNER_PRINCIPAL), logger=log,
+        app, fs=LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)), logger=log,
         environ={RECORDER_ENV: "off"},
     )
 
@@ -186,7 +187,7 @@ def test_a_closed_recorder_never_revives_orgfs(app, monkeypatch) -> None:
 
 
 def test_the_placement_authority_prefers_the_facade_author(app) -> None:
-    placement = OwnerHomePlacement(app, fs=LocalOrgFs(author="user:facade"))
+    placement = OwnerHomePlacement(app, fs=LocalOrgFs(author="user:facade", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
 
     assert placement.authority() == "user:facade"
 
@@ -204,8 +205,8 @@ def test_the_placement_authority_keeps_a_user_shaped_owner() -> None:
 
 
 def test_the_placement_authority_answers_from_the_injected_facade(app) -> None:
-    runtime_facade = LocalOrgFs(author="user:runtime")
+    runtime_facade = LocalOrgFs(author="user:runtime", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     app._require_orgfs_runtime = lambda: SimpleNamespace(facade=runtime_facade)
-    placement = OwnerHomePlacement(app, fs=LocalOrgFs(author="user:injected"))
+    placement = OwnerHomePlacement(app, fs=LocalOrgFs(author="user:injected", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
 
     assert placement.authority() == "user:injected"

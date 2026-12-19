@@ -6,6 +6,9 @@ manager, desired store and application down handler are real.
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import subprocess
 import sys
 import threading
@@ -107,7 +110,7 @@ class RemoveRig:
             self.launcher, desired_state=self.app.desired_state,
             event_sink=self.events, lifecycle_retry_base_seconds=0.01,
             restart_backoff_seconds=0.0,
-        actor_host_fallback=standalone_actor_host_registry)
+        actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
         self.actor.subscribe_events(self.observed.append)
         self.client = HarnessPortClient(self.actor, self.events)
         self.app._start_lifecycle_manager(

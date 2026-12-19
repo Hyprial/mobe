@@ -17,6 +17,7 @@ in the owner-home space under ``cells/conversation/``.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -105,7 +106,7 @@ MALLORY = authority_for("user:mallory")
 
 
 def org_fs(author: str = "user:alice") -> tuple[LocalOrgFs, str]:
-    fs = LocalOrgFs(author=author)
+    fs = LocalOrgFs(author=author, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = fs.create_space(org_space_name(ORG))
     return fs, space.space_id
 

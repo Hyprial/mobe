@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -71,9 +73,9 @@ def _make_app(
         fs = LocalOrgFs(
             author=f"user:{ALICE_OWNER}",
             store_factory=lambda sid, create: FileStateStore.open(store_dir / sid, create=create),
-        )
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     else:
-        fs = LocalOrgFs(author=f"user:{ALICE_OWNER}")
+        fs = LocalOrgFs(author=f"user:{ALICE_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtime = SimpleNamespace(
         facade=fs,
         admission_description=lambda space_id, requester: json.dumps(
@@ -283,7 +285,7 @@ def test_supervisor_reinstalls_description_source(tmp_path: Path) -> None:
         controller_factory=lambda _env, on_exit: _Stub(on_exit),
         scheduler=GenerationScheduler(timer_factory=_Timer),
         admission_source=description,
-    )
+    endpoints_factory=ForwardingEndpoints)
     try:
         sup.ensure_started()
         exits[0](1)

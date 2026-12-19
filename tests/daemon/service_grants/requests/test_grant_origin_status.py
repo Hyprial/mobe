@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import builtins
 import io
 import json
@@ -135,7 +136,7 @@ class _World:
             controller_factory=lambda: self.controller, access_path=self.home / "access.json",
             scheduler=self.scheduler, actor_host=self.host, derived_source=self.source,
             service_discovery=lambda: tuple(self.discovered),
-        )
+        desired_state_io_factory=DesiredStateIoPort)
 
     def request(self, method, **params):
         return METHOD_REGISTRY.invoke(self.app, method, params, trusted_message_origin="ipc")

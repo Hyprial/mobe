@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import hashlib
 import json
 import threading
@@ -38,8 +39,8 @@ def test_round3_r5_zero_length_holder_reply_fails_bounded(tmp_path) -> None:
     holder_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
     receiver_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
     receiver = OrgFsRuntime(
-        tmp_path / "receiver", node_id="node-b", author="user:owner"
-    )
+        tmp_path / "receiver", node_id="node-b", author="user:owner", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     registration = None
     try:
         time.sleep(0.3)

@@ -7,6 +7,7 @@ verifier that returns the U2 ``Lookup`` shape for that one key.
 """
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import base64
 import json
 import time
@@ -89,7 +90,7 @@ class World:
         self.state = tmp_path / "state"
         self.state.mkdir(mode=0o700)
         self.settings({"owner": OWNER, "userId": SUB, "providerKeys": {"authority": "owner-keys"}})
-        self.runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author=f"user:{OWNER}")
+        self.runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         self.fs = self.runtime.facade
         self.space_id = self.fs.create_space("personal-owner").space_id
         self.store = storage.FixedSpaceResolver(self.fs, self.space_id).store_for(SUB)

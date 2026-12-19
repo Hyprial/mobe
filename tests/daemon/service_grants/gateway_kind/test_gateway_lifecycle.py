@@ -7,6 +7,7 @@ grantor device) keeps it: "could not read" is not "no grant".
 
 from __future__ import annotations
 
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -135,7 +136,7 @@ def test_connect_creates_the_provider_and_revoke_withdraws_it(world: dict[str, A
         controller_factory=lambda: world["controller"], access_path=world["access"], scheduler=scheduler,
         actor_host=world["actor_host"], derived_source=source,
         after_reconcile=GatewayPass(source, gateways, lambda *args, **fields: events.append((*args, fields))),
-    )
+    desired_state_io_factory=DesiredStateIoPort)
     world["managers"].append(service)
 
     scheduler.callback()

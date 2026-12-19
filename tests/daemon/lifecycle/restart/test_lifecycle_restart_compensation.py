@@ -3,6 +3,9 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import ast
 import sqlite3
 import inspect
@@ -205,7 +208,7 @@ def test_interrupted_saga_restart_clears_half_products_end_to_end(
     events1 = CorrelatedDomainEvents()
     actor1 = HarnessRuntimeActor(
         _Launcher(), event_sink=events1, desired_state=app1.desired_state, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses1 = HarnessPortClient(actor1, events1)
     app1._start_lifecycle_manager(
         transport=_Transport(),  # type: ignore[arg-type]
@@ -302,7 +305,7 @@ def test_interrupted_saga_restart_clears_half_products_end_to_end(
     events2 = CorrelatedDomainEvents()
     actor2 = HarnessRuntimeActor(
         _Launcher(), event_sink=events2, desired_state=app2.desired_state, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses2 = HarnessPortClient(actor2, events2)
     app2._start_lifecycle_manager(
         transport=_Transport(),  # type: ignore[arg-type]

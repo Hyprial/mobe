@@ -6,6 +6,7 @@ not by a journal store handed to the legacy facade.  The companion
 ``test_revision.py`` was deleted: the contract suite's ``content/test_revision.py``
 pins the same durable content revision on every implementation.
 """
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from dataclasses import replace
 
@@ -43,7 +44,7 @@ def test_report_is_private_and_source_exception_is_not_empty_done(tmp_path):
 def test_durable_work_space_migration_survives_reopen(tmp_path):
     implementation()
     sid = "00000000-0000-0000-0000-000000000021"
-    runtime = OrgFsRuntime(tmp_path / "disk", node_id="node", author="user:" + OWNER)
+    runtime = OrgFsRuntime(tmp_path / "disk", node_id="node", author="user:" + OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     fs = runtime.facade
     try:
         work = fs.create_space("group-team", space_id=sid)

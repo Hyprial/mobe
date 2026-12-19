@@ -9,6 +9,7 @@ recipient sides.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import copy
 import json
 from contextlib import contextmanager
@@ -112,8 +113,8 @@ def harness(tmp_path: Path) -> Iterator[dict[str, Any]]:
     bob_state.mkdir(mode=0o700)
 
     runtime = OrgFsRuntime(
-        tmp_path / "orgfs-state", node_id="device-a", author="user:alice"
-    )
+        tmp_path / "orgfs-state", node_id="device-a", author="user:alice", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     store = OrgFsDirectoryStore(runtime.facade)
     space = runtime.facade.create_space(ORG)
     runtime.facade.invite(space.space_id, "user:bob", "rw")

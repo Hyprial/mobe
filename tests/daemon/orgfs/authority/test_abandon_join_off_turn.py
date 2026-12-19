@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
@@ -392,7 +393,7 @@ def test_in_turn_abandon_retry_concurrency_and_replacement_safety(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = create_actor_host()
-    runtime = OrgFsRuntime(tmp_path / "member-state", node_id="node-b", author=f"user:{BOB}")
+    runtime = OrgFsRuntime(tmp_path / "member-state", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade = runtime.facade
     space_id = "11111111-1111-4111-8111-111111111111"
     held: dict[str, Any] | None = None
@@ -473,7 +474,7 @@ def test_in_turn_abandon_retry_concurrency_and_replacement_safety(
             replacement_dir = runtime._spaces_root / space_id
             assert replacement_dir.is_dir()
 
-            owner_fs = LocalOrgFs(author=f"user:{BOB}")
+            owner_fs = LocalOrgFs(author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
             created = owner_fs.create_space("replacement", space_id=space_id)
             owner_fs.write_text(created.space_id, "replacement.md", "fresh-data")
             mine = facade.sync_host(space_id)
@@ -520,7 +521,7 @@ def test_in_turn_abandon_timeout_settles_without_shutdown_and_guards_shutdown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = create_actor_host()
-    runtime = OrgFsRuntime(tmp_path / "settle-state", node_id="node-b", author=f"user:{BOB}")
+    runtime = OrgFsRuntime(tmp_path / "settle-state", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade = runtime.facade
     space_id = "22222222-2222-4222-8222-222222222222"
     held: dict[str, Any] | None = None
@@ -571,7 +572,7 @@ def test_in_turn_abandon_timeout_settles_without_shutdown_and_guards_shutdown(
             host.shutdown(timeout=5.0)
 
     host2 = create_actor_host()
-    runtime2 = OrgFsRuntime(tmp_path / "shutdown-state", node_id="node-b", author=f"user:{BOB}")
+    runtime2 = OrgFsRuntime(tmp_path / "shutdown-state", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade2 = runtime2.facade
     space_id2 = "33333333-3333-4333-8333-333333333333"
     held2: dict[str, Any] | None = None
@@ -601,7 +602,7 @@ def test_in_turn_abandon_timeout_settles_without_shutdown_and_guards_shutdown(
         host2.shutdown(timeout=5.0)
 
     host3 = create_actor_host()
-    runtime3 = OrgFsRuntime(tmp_path / "discard-fail-state", node_id="node-b", author=f"user:{BOB}")
+    runtime3 = OrgFsRuntime(tmp_path / "discard-fail-state", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade3 = runtime3.facade
     space_id3 = "44444444-4444-4444-8444-444444444444"
     held3: dict[str, Any] | None = None
@@ -639,8 +640,8 @@ def test_in_turn_join_retry_respects_pending_abandon_fence_without_deleting_stor
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = create_actor_host()
-    owner_rt = OrgFsRuntime(tmp_path / "owner-state", node_id="node-a", author=f"user:{OWNER}")
-    member_rt = OrgFsRuntime(tmp_path / "member-state", node_id="node-b", author=f"user:{BOB}")
+    owner_rt = OrgFsRuntime(tmp_path / "owner-state", node_id="node-a", author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    member_rt = OrgFsRuntime(tmp_path / "member-state", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade = member_rt.facade
     created = owner_rt.facade.create_space(org_key("retry"))
     space_id = created.space_id
@@ -750,7 +751,7 @@ def test_overloaded_abandon_lane_recovers_on_retry_without_exposing_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = create_actor_host()
-    runtime = OrgFsRuntime(tmp_path / "overload-state", node_id="node-b", author=f"user:{BOB}")
+    runtime = OrgFsRuntime(tmp_path / "overload-state", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade = runtime.facade
     space_id = "55555555-5555-4555-8555-555555555555"
     with _active_turn_guard() as (guard, baseline):
@@ -817,7 +818,7 @@ def test_timed_out_abandon_recovers_after_overloaded_reschedule_without_busy_spi
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = create_actor_host()
-    runtime = OrgFsRuntime(tmp_path / "reschedule-ovl-state", node_id="node-b", author=f"user:{BOB}")
+    runtime = OrgFsRuntime(tmp_path / "reschedule-ovl-state", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade = runtime.facade
     space_id = "66666666-6666-4666-8666-666666666666"
     other_id = "77777777-7777-4777-8777-777777777777"
@@ -906,7 +907,7 @@ def test_fast_timeout_abandon_completion_cannot_be_overwritten_by_post_submit_cl
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = create_actor_host()
-    runtime = OrgFsRuntime(tmp_path / "fast-claim-state", node_id="node-b", author=f"user:{BOB}")
+    runtime = OrgFsRuntime(tmp_path / "fast-claim-state", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade = runtime.facade
     space_id = "88888888-8888-4888-8888-888888888888"
     held: dict[str, Any] | None = None

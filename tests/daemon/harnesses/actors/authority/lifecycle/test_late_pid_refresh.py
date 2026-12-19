@@ -15,6 +15,7 @@ registry entry.
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.process_owner import own_process
 import time
 
 from mobe.kernel.impl.contracts.ports import PortAdmission
@@ -71,7 +72,7 @@ def test_late_pid_backfills_record_and_orphan_registry(tmp_path) -> None:
         orphan_processes=registry,
         identity_reader=lambda _pid: None,
         event_sink=events.append,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, process_owner_factory=own_process)
     assert (
         actor.submit(
             EnsureHarnessCommand("late", HarnessLaunchProjection("pi", "worker", True))
@@ -134,7 +135,7 @@ def test_late_pid_backfills_through_authority_lane(tmp_path, actor_host) -> None
         orphan_processes=authority,
         identity_reader=lambda _pid: None,
         event_sink=events.append,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, process_owner_factory=own_process)
     assert (
         actor.submit(
             EnsureHarnessCommand("late-auth", HarnessLaunchProjection("pi", "worker", True))

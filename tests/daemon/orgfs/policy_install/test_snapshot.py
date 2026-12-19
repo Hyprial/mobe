@@ -1,3 +1,4 @@
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Barrier
@@ -29,7 +30,7 @@ def replica(request, tmp_path):
     facades = []
 
     def open_replica(author=OWNER, **kwargs):
-        fs = LocalOrgFs(author=author, store_factory=stores, **kwargs)
+        fs = LocalOrgFs(author=author, store_factory=stores, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry), **kwargs)
         facades.append(fs)
         return fs
 
@@ -234,7 +235,7 @@ def test_file_fault_reopens_with_complete_old_or_new_snapshot(tmp_path, fault, n
     def store(space_id, create):
         return FileStateStore.open(tmp_path / space_id, create=create, ops=ops)
 
-    fs = LocalOrgFs(author=OWNER, store_factory=store)
+    fs = LocalOrgFs(author=OWNER, store_factory=store, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space_id = fs.create_space("notes").space_id
         fs.invite(space_id, MEMBER)
@@ -248,7 +249,7 @@ def test_file_fault_reopens_with_complete_old_or_new_snapshot(tmp_path, fault, n
         assert fs.read_admission_snapshot(space_id) == expected
     finally:
         fs.close_effects()
-    reopened = LocalOrgFs(author=OWNER, store_factory=store)
+    reopened = LocalOrgFs(author=OWNER, store_factory=store, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         reopened.load_space(space_id)
         readback = reopened.read_admission_snapshot(space_id)
@@ -263,7 +264,7 @@ def test_staged_remote_rechecks_exact_candidate_against_installed_policy(replica
     space_id = fs.create_space("notes").space_id
     fs.invite(space_id, MEMBER)
     doc = fs.write_text(space_id, "note", "base").doc_id
-    origin = LocalOrgFs(author=MEMBER)
+    origin = LocalOrgFs(author=MEMBER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         origin.begin_join(space_id)
         source, target = fs.sync_host(space_id), origin.sync_host(space_id)
@@ -324,7 +325,7 @@ def test_remote_control_updates_can_catch_up_a_stale_snapshot(replica):
     fs.install_admission_snapshot(space_id, first, expected_version=None)
     fs.invite(space_id, MEMBER)
     source = fs.sync_host(space_id)
-    origin = LocalOrgFs(author=OWNER)
+    origin = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         origin.begin_join(space_id)
         target = origin.sync_host(space_id)
@@ -455,7 +456,7 @@ def test_staged_section_checks_root_and_descendant_writes(replica):
     first = replace(_policy(owner, space_id, 1, ((OWNER, "rw"), (MEMBER, "rw"))), sections=(section,))
     owner.install_admission_snapshot(space_id, first, expected_version=None)
     receiver = owner.sync_host(space_id)
-    origin = LocalOrgFs(author=OWNER)
+    origin = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         origin.begin_join(space_id)
         sender = origin.sync_host(space_id)
@@ -525,7 +526,7 @@ def test_protected_content_checks_independent_writer_even_with_no_new_author(rep
     first = _policy(fs, space_id, 1, ((OWNER, "rw"), (MEMBER, "rw")))
     fs.install_admission_snapshot(space_id, first, expected_version=None)
     source = fs.sync_host(space_id)
-    origin = LocalOrgFs(author=OWNER)
+    origin = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         origin.begin_join(space_id)
         target = origin.sync_host(space_id)

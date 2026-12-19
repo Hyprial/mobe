@@ -5,6 +5,7 @@ preserves both OrgFS memberships even when it revokes the final device.
 Unfiltered removal clears both memberships even when no active devices remain.
 """
 # ruff: noqa: F811
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 
 import pytest
@@ -294,7 +295,7 @@ def test_orgfs_and_journal_reopen_preserve_user_memberships(runtime, home):
     done = service.remove(ORG, USER, confirmed=True, **confirmation(preview))
     sidecar = runtime.membership_sidecar
     runtime.close()
-    reopened = OrgFsRuntime(home / 'state', node_id='node-a', author='user:' + OWNER)
+    reopened = OrgFsRuntime(home / 'state', node_id='node-a', author='user:' + OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reopened.membership_sidecar = sidecar
     try:
         assert_member(reopened, home)

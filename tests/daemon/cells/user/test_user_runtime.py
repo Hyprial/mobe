@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,7 +29,7 @@ OTHER_PARAMS = {"user.issuer": "https://other.example"}
 
 
 def test_local_intent_and_fresh_replica_share_the_same_identity(tmp_path: Path) -> None:
-    fs = LocalOrgFs(author=IDENTITY.writer)
+    fs = LocalOrgFs(author=IDENTITY.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     first, _ = runtime(tmp_path, fs, identity=IDENTITY)
     cell = first.ensure(SPEC)
     assert not fs.spaces()
@@ -63,7 +64,7 @@ def test_local_intent_and_fresh_replica_share_the_same_identity(tmp_path: Path) 
 
 
 def test_rejected_cache_does_not_hide_a_valid_replica(tmp_path: Path) -> None:
-    fs = LocalOrgFs(author=IDENTITY.writer)
+    fs = LocalOrgFs(author=IDENTITY.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     first, _ = runtime(tmp_path, fs, identity=IDENTITY)
     cell = first.ensure(SPEC)
     first.run_once()
@@ -79,7 +80,7 @@ def test_rejected_cache_does_not_hide_a_valid_replica(tmp_path: Path) -> None:
 
 
 def test_writes_reject_wrong_space_before_creating_a_directory(tmp_path: Path) -> None:
-    fs = LocalOrgFs(author=IDENTITY.writer)
+    fs = LocalOrgFs(author=IDENTITY.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     cells, _ = runtime(tmp_path, fs, identity=IDENTITY)
     cell = cells.ensure(SPEC)
     foreign = fs.create_space("group-demo")
@@ -91,7 +92,7 @@ def test_writes_reject_wrong_space_before_creating_a_directory(tmp_path: Path) -
 
 
 def test_missing_committed_issuer_cannot_create_a_user_cell(tmp_path: Path) -> None:
-    fs = LocalOrgFs(author=IDENTITY.writer)
+    fs = LocalOrgFs(author=IDENTITY.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     cells, _ = runtime(tmp_path, fs, identity=replace(IDENTITY, issuer=""))
     with pytest.raises(CellError) as failure:
         cells.ensure(SPEC)

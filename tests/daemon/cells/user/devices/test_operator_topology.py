@@ -26,6 +26,7 @@ Decisions:
   ``docs/design/owner-device-approval-process-topology-2026-12-09.md``.
 """
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import ast
 import os
 from pathlib import Path
@@ -169,7 +170,7 @@ def _core(socket, tree):
 @pytest.fixture
 def topology(tmp_path, monkeypatch):
     commit(tmp_path / "o")
-    app = TopologyApplication(tmp_path / "o", LocalOrgFs(author="user:alice"))
+    app = TopologyApplication(tmp_path / "o", LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     with IdentityTransactionLock.acquire(app.mobe_home):
         ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
     socket = hc_core_socket_path(app.mobe_home)

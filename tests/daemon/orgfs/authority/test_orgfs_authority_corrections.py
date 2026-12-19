@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
@@ -36,7 +37,7 @@ def _restart(cell) -> int:
 
 def test_facade_total_custody_bounds_deferred_and_rebases_restart(monkeypatch) -> None:
     monkeypatch.setattr('mobe.core.edge.adapters.storage.replicated_spaces.document.space_state._SPACE_STATE_CAPACITY', 2)
-    facade = LocalOrgFs()
+    facade = LocalOrgFs(actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = facade.create_space("bounded facade")
     facade.mkdir(space.space_id, "seed")
     owner = facade._space_state_owners[space.space_id]
@@ -80,7 +81,7 @@ def test_facade_total_custody_bounds_deferred_and_rebases_restart(monkeypatch) -
 
 
 def test_public_checkout_uses_lifecycle_command(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-checkout", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-checkout", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     observed: list[object] = []
     original = runtime._ask_lifecycle
     runtime._ask_lifecycle = lambda operation: observed.append(operation) or {

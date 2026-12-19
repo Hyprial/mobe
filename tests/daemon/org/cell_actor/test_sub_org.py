@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from pathlib import Path
 from typing import Any
@@ -184,7 +185,7 @@ def test_sub_org_membership_requires_parent_and_is_non_transitive(
         device_uid=ALICE_DEVICE_UID,
         sidecar=sidecar,
     )
-    bob_runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{BOB_OWNER}"))
+    bob_runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     app_b = _OrgApp(
         tmp_path,
         owner=BOB_OWNER,
@@ -370,7 +371,7 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
         device_uid=ALICE_DEVICE_UID,
         sidecar=sidecar,
     )
-    bob_runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
+    bob_runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     bob_sidecar = sidecar.for_device(BOB_OWNER, "node-b")
     app_b = _OrgApp(
         tmp_path,
@@ -539,7 +540,7 @@ def test_sub_org_leave_and_repair_preserve_inherited_tailnet(tmp_path: Path) -> 
         device_uid=ALICE_DEVICE_UID,
         sidecar=sidecar,
     )
-    bob_runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
+    bob_runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     app_b = _OrgApp(
         tmp_path,
         owner=BOB_OWNER,
@@ -628,7 +629,7 @@ def test_member_readonly_lookup_does_not_initialize_cell_runtime_or_write_cell(
         device_uid=ALICE_DEVICE_UID,
         sidecar=sidecar,
     )
-    bob_runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{BOB_OWNER}"))
+    bob_runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     app_b = _OrgApp(
         tmp_path,
         owner=BOB_OWNER,

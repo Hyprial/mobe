@@ -1,5 +1,6 @@
 """Remote group snapshots notify a reader only while its membership is current."""
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import threading
 from dataclasses import replace
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ from tests.support.golden.app import golden_daemon as golden_daemon
 def test_remote_group_refreshes_after_projection_and_closes_after_withdrawal(golden_daemon, monkeypatch):
     boot, document = _setup(golden_daemon, monkeypatch)
     source, receiver, _, _ = _pair(boot, monkeypatch)
-    fs = LocalOrgFs(author="user:guest")
+    fs = LocalOrgFs(author="user:guest", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     guest = receiver.app
     guest._conversation_placement = OwnerHomePlacement(guest, fs=fs)
     guest._direct_messages = SimpleNamespace(groups=receiver)

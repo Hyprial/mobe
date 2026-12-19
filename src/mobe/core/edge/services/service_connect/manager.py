@@ -12,9 +12,9 @@ from typing import Mapping
 from uuid import uuid4
 
 from mobe.core.runtime.agent.desired_state import DesiredState, ServiceConnection, ServiceGrantOrigin, ServiceRegistry
-from mobe.core.app.state_persistence.impl.desired_state_io import (
+from mobe.core.runtime.agent.interface import (
     DesiredStateIoCompleted,
-    DesiredStateIoPort,
+    DesiredStateIoFactory,
     DesiredStateIoRequest,
     DesiredStateOperation,
 )
@@ -109,6 +109,7 @@ class ServiceManager:
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
         derived_source=None,
         after_reconcile: Callable[[Callable[[ServiceGrantOrigin], dict[str, object] | str]], None] | None = None,
+        desired_state_io_factory: DesiredStateIoFactory,
     ) -> None:
         self._orgfs = orgfs
         self._state = state
@@ -136,7 +137,7 @@ class ServiceManager:
         self._persist_waiters: dict[tuple[str, int], _PersistenceWaiter] = {}
         self._reload_desired = False
         self._diagnostic_states: dict[str, tuple[object, ...]] = {}
-        self._persistence = DesiredStateIoPort(
+        self._persistence = desired_state_io_factory(
             state,
             complete=self._persistence_complete,
             late_result=persistence_late_result,

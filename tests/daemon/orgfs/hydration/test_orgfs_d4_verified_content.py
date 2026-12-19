@@ -15,6 +15,7 @@
 #   above pending), and it passes on both runtimes.
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Iterator
 
 import base64
@@ -80,11 +81,11 @@ def _pair(tmp_path):
     # Verified hydration after private sidecar admission (§7); hashes stay enforced.
     device_owners = {"node-owner": "user:owner", "node-peer": "user:peer"}
     owner = OrgFsRuntime(
-        tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get
-    )
+        tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     peer = OrgFsRuntime(
-        tmp_path / "peer", node_id="node-peer", author="user:peer", device_owner_hint=device_owners.get
-    )
+        tmp_path / "peer", node_id="node-peer", author="user:peer", device_owner_hint=device_owners.get, 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     time.sleep(0.3)
     online = {"node-owner", "node-peer"}.__contains__
     owner.bind_transport(owner_transport, supplier_online=online)
@@ -310,8 +311,8 @@ def test_daemon_orgfs_json_uses_content_state_wire_key() -> None:
 
 def test_content_frontier_tree_entry_carries_reference_metadata(tmp_path) -> None:
     runtime = OrgFsRuntime(
-        tmp_path / "runtime", node_id="node-owner", author="user:owner"
-    )
+        tmp_path / "runtime", node_id="node-owner", author="user:owner", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("wire")
         node = runtime.facade.write_text(space.space_id, "note.md", "hello")

@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import base64
 import binascii
 import json
@@ -39,7 +40,7 @@ UNSUPPORTED = ipc_errors.ORGFS_LAYOUT_UNSUPPORTED
 
 
 def _runtime(state_dir: Path, events: Events | None = None) -> OrgFsRuntime:
-    return OrgFsRuntime(state_dir, node_id="node-a", author="user:owner", logger=events)
+    return OrgFsRuntime(state_dir, node_id="node-a", author="user:owner", logger=events, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
 
 
 def _space_dir(state_dir: Path, space_id: str) -> Path:

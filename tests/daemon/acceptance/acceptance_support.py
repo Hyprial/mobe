@@ -10,6 +10,7 @@ runtime and the conversation recorder reach as the app's own OrgFS runtime.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import sqlite3
 from contextlib import closing
@@ -86,7 +87,7 @@ class CellOrgFs(FlakyOrgFs):
 def attach_cell_orgfs(app: Any, monkeypatch: pytest.MonkeyPatch) -> CellOrgFs:
     """Make an isolated ``LocalOrgFs`` (behind ``CellOrgFs``) the app's OrgFS runtime."""
 
-    fs = CellOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL))
+    fs = CellOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     monkeypatch.setattr(app, "_require_orgfs_runtime", fs.runtime, raising=False)
     return fs
 

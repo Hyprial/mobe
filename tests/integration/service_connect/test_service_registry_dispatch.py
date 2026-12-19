@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import threading
 from pathlib import Path
 from tempfile import gettempdir
@@ -127,7 +129,7 @@ def test_read_methods_persist_new_catalog_cache(tmp_path, actor_host, method, pa
         FakeController, FakeStatePort, ManualScheduler, catalog_document, write_access,
     )
 
-    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     manager = None
     try:
         space = runtime.facade.create_space("services")
@@ -139,7 +141,7 @@ def test_read_methods_persist_new_catalog_cache(tmp_path, actor_host, method, pa
             orgfs=runtime.facade, state=state, persistence_late_result=None,
             controller_factory=FakeController, access_path=access,
             scheduler=ManualScheduler(), actor_host=actor_host,
-        )
+        desired_state_io_factory=DesiredStateIoPort)
 
         class App:
             def _handle_service_connect(self, selected, values):

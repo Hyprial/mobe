@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import threading
@@ -31,7 +32,7 @@ def test_off_turn_begin_join_waits_for_discard_fence_retirement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = create_actor_host()
-    runtime = OrgFsRuntime(tmp_path / "fence-state", node_id="node-b", author=f"user:{BOB}")
+    runtime = OrgFsRuntime(tmp_path / "fence-state", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade = runtime.facade
     space_id = "99999999-9999-4999-8999-999999999999"
     discard_dir_removed = threading.Event()
@@ -147,8 +148,8 @@ def test_off_turn_retry_handles_timeout_reschedule_concurrency_and_discard_error
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = create_actor_host()
-    owner_rt = OrgFsRuntime(tmp_path / "owner-rt", node_id="node-a", author=f"user:{OWNER}")
-    member_rt = OrgFsRuntime(tmp_path / "member-rt", node_id="node-b", author=f"user:{BOB}")
+    owner_rt = OrgFsRuntime(tmp_path / "owner-rt", node_id="node-a", author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    member_rt = OrgFsRuntime(tmp_path / "member-rt", node_id="node-b", author=f"user:{BOB}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade = member_rt.facade
     created = owner_rt.facade.create_space("rescheduled-join")
     space_id = created.space_id

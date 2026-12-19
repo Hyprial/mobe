@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import (
+    OrgFsRuntime,
+)
 
 __all__ = ["OrgFsRuntime"]

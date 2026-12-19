@@ -14,6 +14,7 @@ invites bob; its space id and both member times are bound like the others.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Mapping
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -121,10 +122,10 @@ def observation(path: Path, method: str, case_name: str):
     case = (method, case_name)
     generic_space = None
     if case == SPACES_CASE:
-        with closing(OrgFsRuntime(path, node_id="node-example", author="user:example")) as seed:
+        with closing(OrgFsRuntime(path, node_id="node-example", author="user:example", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))) as seed:
             generic_space = seed.facade.create_space("example-space")
     author = "user:alice" if case in (SUB_ORG_CASE, SPACES_CASE, MOBE_DEV_MEMBERS_CASE) else "user:example"
-    runtime = OrgFsRuntime(path, node_id="node-example", author=author)
+    runtime = OrgFsRuntime(path, node_id="node-example", author=author, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     result = Observation(runtime, author)
     try:
         if case in (SPACES_CASE, MOBE_DEV_MEMBERS_CASE):

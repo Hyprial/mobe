@@ -7,6 +7,7 @@ audience/http_exposed contract) plus ``mobe org service grant|revoke|grants`` CL
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import threading
 from pathlib import Path
@@ -129,8 +130,8 @@ def test_ipc_router_rejects_unknown_fields_and_plaintext_secret_params(
     """Routing unknown keys or plaintext secret fields returns ``INVALID_ARGUMENT``."""
 
     runtime = OrgFsRuntime(
-        tmp_path / "orgfs", node_id="device-a", author="user:alice"
-    )
+        tmp_path / "orgfs", node_id="device-a", author="user:alice", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         store = OrgFsDirectoryStore(runtime.facade)
         space = runtime.facade.create_space(ORG)
@@ -175,8 +176,8 @@ def test_ipc_router_end_to_end_grant_list_revoke(tmp_path: Path) -> None:
     """``service.grant`` -> ``service.grants`` -> ``service.revoke`` work through the IPC router."""
 
     runtime = OrgFsRuntime(
-        tmp_path / "orgfs", node_id="device-a", author="user:alice"
-    )
+        tmp_path / "orgfs", node_id="device-a", author="user:alice", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         store = OrgFsDirectoryStore(runtime.facade)
         space = runtime.facade.create_space(ORG)

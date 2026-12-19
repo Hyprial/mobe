@@ -8,6 +8,7 @@ forwarding seams), and the error translation — not the service logic
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from pathlib import Path
 import threading
 import time
@@ -93,8 +94,8 @@ class _FakeApp:
 @pytest.fixture
 def app(tmp_path: Path) -> _FakeApp:
     runtime = OrgFsRuntime(
-        tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}"
-    )
+        tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     write_device_record(
         tmp_path,
         DeviceRecord(

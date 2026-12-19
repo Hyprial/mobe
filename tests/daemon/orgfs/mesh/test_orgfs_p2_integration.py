@@ -19,6 +19,7 @@
 #   keep ``OrgFsRuntime`` (package S points the name at the new runtime).
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Iterator
 import json
 import socket
@@ -89,8 +90,8 @@ def test_text_writes_replicate_with_attribution_over_zenoh(tmp_path) -> None:
     owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
     peer_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
     device_owners = {"node-owner": "user:owner", "node-peer": "user:peer"}
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get)
-    peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer", device_owner_hint=device_owners.get)
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         time.sleep(0.3)
         online = {"node-owner", "node-peer"}.__contains__
@@ -213,8 +214,8 @@ def test_reader_never_observes_partial_apply(
 def test_announce_landing_during_liveliness_flip_not_stranded(tmp_path) -> None:
     state = {"online": False, "injected": False}
     runtime = OrgFsRuntime(
-        tmp_path / "runtime", node_id="node-local", author="user:owner"
-    )
+        tmp_path / "runtime", node_id="node-local", author="user:owner", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtime._supplier_online = lambda _node: state["online"]
     key = KeySpace().orgfs_announce("node-peer")
 
@@ -256,8 +257,8 @@ def test_announce_landing_during_liveliness_flip_not_stranded(tmp_path) -> None:
 
 def test_anti_entropy_skips_non_holder_spaces(tmp_path) -> None:
     runtime = OrgFsRuntime(
-        tmp_path / "runtime", node_id="node-local", author="user:owner"
-    )
+        tmp_path / "runtime", node_id="node-local", author="user:owner", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     first = runtime.facade.create_space("first")
     second = runtime.facade.create_space("second")
 
@@ -293,8 +294,8 @@ def test_agent_liveliness_is_not_a_peer_but_host_still_schedules_sync(
     tmp_path,
 ) -> None:
     runtime = OrgFsRuntime(
-        tmp_path / "runtime", node_id="node-local", author="user:owner"
-    )
+        tmp_path / "runtime", node_id="node-local", author="user:owner", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = runtime.facade.create_space("team")
 
     class Mesh:

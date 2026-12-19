@@ -23,6 +23,7 @@ application that carries only the enforcer.
 
 from __future__ import annotations
 
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 import json
 import sys
 import threading
@@ -112,7 +113,7 @@ class Rig:
             scheduler=scheduler,
             desired_exposures=harness.exposures.list,
             on_installed=lambda: self.installed(),
-        )
+        endpoints_factory=ForwardingEndpoints)
         self.supervisor.ensure_started()
 
     def _controller(self, environ: Any, on_exit: Any) -> ForwardingSidecarController:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import json
 from types import SimpleNamespace
 
@@ -110,7 +111,7 @@ def _observe(home, origins):
         orgfs=facade, state=DesiredStateStore(home / "state" / "desired.json"), persistence_late_result=None,
         controller_factory=lambda: controller, access_path=home / "access.json", scheduler=ManualScheduler(),
         actor_host=host, derived_source=source,
-    )
+    desired_state_io_factory=DesiredStateIoPort)
     try:
         source.refresh()
         catalog = {entry.origin: entry.entry.auth for entry in source.entries()}

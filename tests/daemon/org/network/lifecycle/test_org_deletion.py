@@ -8,6 +8,7 @@ anti-resurrection guarantees (contract OC0 §2.2, §8.1).
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,7 +38,7 @@ NOW = datetime(2026, 10, 3, 12, 0, 0, tzinfo=UTC)
 
 @pytest.fixture
 def runtime(tmp_path: Path) -> OrgFsRuntime:
-    runtime = OrgFsRuntime(tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}")
+    runtime = OrgFsRuntime(tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     yield runtime
     runtime.close()
 

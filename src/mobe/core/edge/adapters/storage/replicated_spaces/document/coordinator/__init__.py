@@ -70,6 +70,7 @@ class LocalOrgFs(
         store_factory: Callable[[str, bool], StateStore] | None = None,
         store_discard: Callable[[str], None] | None = None,
         actor_host: Any = None,
+        actor_host_factory: Callable[[], Any] | None = None,
         logger: Callable[..., None] | None = None,
         admission: ResultStateAdmission | None = None,
         remote_writer_verifier: RemoteWriterVerifier | None = None,
@@ -98,7 +99,9 @@ class LocalOrgFs(
         self._refused_spaces: dict[str, tuple[str, dict[str, object]]] = {}
         self._publish_queues: dict[str, Any] = {}
         self._publish_dropped: dict[str, int] = {}
-        self._actor_hosts = OrgFsActorHostCustody(actor_host)
+        self._actor_hosts = OrgFsActorHostCustody(
+            actor_host, host_factory=actor_host_factory
+        )
         self._lock = threading.RLock()
         self._space_locks: dict[str, threading.RLock] = {}
         self._space_state_context = threading.local()

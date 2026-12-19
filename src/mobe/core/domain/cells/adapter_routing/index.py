@@ -23,7 +23,7 @@ from types import MappingProxyType
 from typing import Literal
 
 from mobe.core.domain.cells.model import Cell
-from mobe.core.domain.cells.ports import CellIndex
+from mobe.core.domain.cells.ports import CellIndex, CellRuntimePort
 from mobe.core.domain.cells.structure import ADAPTER_ROLE, parse_structure
 from mobe.core.domain.cells.user_agent.naming import USER_AGENT_TEMPLATE
 
@@ -145,6 +145,25 @@ def agent_adapter_bindings(cell: Cell | None) -> tuple[str, ...]:
     )
 
 
+def agent_adapter_bindings_or_unknown(
+    runtime: CellRuntimePort | None, cell_id: str | None
+) -> tuple[str, ...] | None:
+    """Adapter names bound to *cell_id*, or ``None`` when that is unknown.
+
+    Guards in front of irreversible or protective decisions (PAC GC, the
+    destroy recheck, the worker-in-use observation, teleport preflight) use
+    this form: an unavailable runtime or a cell that is not loaded is not
+    proof that the agent is unbound, so callers treat ``None`` as bound.
+    """
+
+    if runtime is None or cell_id is None:
+        return None
+    cell = runtime.lookup(cell_id)
+    if cell is None:
+        return None
+    return agent_adapter_bindings(cell)
+
+
 def build_adapter_routing_index(
     cell_index: CellIndex, *, eligible_cell_ids: Set[str] | None = None
 ) -> AdapterRoutingIndex:
@@ -192,6 +211,7 @@ def build_adapter_routing_index(
 __all__ = [
     "AdapterRoutingConflict",
     "agent_adapter_bindings",
+    "agent_adapter_bindings_or_unknown",
     "AdapterRoutingIndex",
     "AdapterRoutingResolution",
     "AdapterRoutingTarget",

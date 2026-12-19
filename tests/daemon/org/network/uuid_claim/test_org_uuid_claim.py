@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -302,7 +303,7 @@ def test_root_and_child_topology_with_explicit_directory_uuid_persistence(
         state_dir = app.state_dir
         app.close()
 
-        reopened = OrgFsRuntime(state_dir, node_id="node-a", author=f"user:{OWNER}")
+        reopened = OrgFsRuntime(state_dir, node_id="node-a", author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         try:
             reopened_ids = {space.space_id for space in reopened.facade.spaces()}
             assert root_id in reopened_ids

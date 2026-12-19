@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
@@ -61,7 +62,7 @@ class _Recovery:
             orgfs=None, state=self.state, persistence_late_result=None,
             controller_factory=lambda: self.controller, access_path=home / "access.json",
             scheduler=ManualScheduler(), actor_host=host, derived_source=self.source,
-        )
+        desired_state_io_factory=DesiredStateIoPort)
 
     def observe(self, phase):
         with self.state.state_db.read() as db:

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 import base64
 import json
 import os
@@ -462,7 +463,7 @@ def test_mailbox_adapter_through_actor_authority_and_supervisor(tmp_path: Path, 
             scheduler=scheduler,
             actor_host=actor_host,
             own_io=True,
-        )
+        endpoints_factory=ForwardingEndpoints)
         adapter = SidecarMailboxAdapter.from_supervisor(supervisor)
         with pytest.raises(ForwardingSidecarError) as exc:
             adapter.mailbox_seal(

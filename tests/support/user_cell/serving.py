@@ -1,5 +1,6 @@
 """An isolated logged-in device with the UC08 runtime, gateway and Zenoh transport."""
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from contextlib import contextmanager
 import json
 from types import SimpleNamespace
@@ -42,7 +43,7 @@ def bind_local_approvals(peer, *, confirm_pairing=True):
     peer.listener.close()
     peer.listener = None
     app = peer.app
-    fs = LocalOrgFs(author=IDENTITY.writer)
+    fs = LocalOrgFs(author=IDENTITY.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     app._require_orgfs_runtime = lambda: SimpleNamespace(facade=fs)
     with IdentityTransactionLock.acquire(app.mobe_home):
         ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))

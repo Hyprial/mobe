@@ -57,6 +57,8 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
 import threading
 import time
 from types import SimpleNamespace
@@ -133,7 +135,7 @@ def _compose(composition, launcher, tmp_path):
     if composition == "managed":
         return ManagedHarnessRuntime(launcher, **options)
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, actor_host_fallback=standalone_actor_host_registry, **options)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process, **options)
     return HarnessPortClient(actor, events, timeout=10)
 
 

@@ -25,70 +25,19 @@ from __future__ import annotations
 
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
-from typing import Protocol, runtime_checkable
+from collections.abc import Callable
+from mobe.core.edge.services.interface import (
+    EndpointDiscovery as EndpointDiscovery,
+    ForwardingController as ForwardingController,
+    ForwardingExposureControl as ForwardingExposureControl,
+    TCP_SLOT_GROW_SPEC as TCP_SLOT_GROW_SPEC,
+    slot_locator as slot_locator,
+)
 
 # A directory query runs on the daemon's startup path, so it is bounded. A
 # discovery backend that hangs must degrade to "no endpoints today" rather
 # than hold up a daemon that has perfectly good configured endpoints.
 DISCOVERY_TIMEOUT_SECONDS = 5.0
-
-
-#: The ``map-peer`` slot spec asking for one new kernel-assigned loopback
-#: TCP slot (pool growth on the tcp transport); the sidecar answers with
-#: the resolved ``tcp:127.0.0.1:<port>`` id.
-TCP_SLOT_GROW_SPEC = "tcp:127.0.0.1:0"
-
-
-def slot_locator(slot_id: str) -> str:
-    """The zenoh locator dialing one slot wire id.
-
-    A wire id is what ``map-peer.slot`` names: an absolute socket path
-    (unix transport) or ``tcp:127.0.0.1:<port>`` (tcp transport, the
-    Windows scheme -- zenoh has no unixsock-stream there).
-    """
-
-    if slot_id.startswith("tcp:"):
-        return f"tcp/{slot_id[4:]}"
-    return f"unixsock-stream/{slot_id}"
-
-
-@runtime_checkable
-class EndpointDiscovery(Protocol):
-    """A source of endpoints this node could try to connect to."""
-
-    def list_reachable_endpoints(self) -> tuple[str, ...]:
-        """Zenoh endpoint strings, best effort, never raising.
-
-        Returning empty is a legitimate answer -- no directory, nothing
-        online yet, the tool absent. Callers combine this with explicitly
-        configured endpoints, so an empty result degrades to today's
-        behaviour instead of isolating the node.
-        """
-        ...
-
-
-@runtime_checkable
-class ForwardingController(Protocol):
-    """The daemon-owned protocol-v7 sidecar control surface."""
-
-    def status(self) -> tuple[tuple[str, ...], dict[str, str]]: ...
-
-    def map_peer(self, peer: str, address: str, slot: str) -> str: ...
-
-    def unmap_peer(self, peer: str) -> None: ...
-
-    def close(self) -> None: ...
-
-
-class ForwardingExposureControl(Protocol):
-    def expose(
-        self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = (),
-    ) -> dict[str, object]: ...
-
-    def ensure_exposure(self, exposure: Mapping[str, object]) -> dict[str, object] | None: ...
-
-    def unexpose(self, port: int) -> None: ...
 
 
 class ForwardingEndpoints:

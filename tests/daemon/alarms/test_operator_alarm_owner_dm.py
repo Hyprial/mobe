@@ -8,6 +8,9 @@ with the full text.  These tests observe that request at the log seam
 
 from __future__ import annotations
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import inspect
 import shlex
 import threading
@@ -503,7 +506,7 @@ def test_budget_alarm_after_learning_a_session_through_runtime_port(
     events = CorrelatedDomainEvents()
     actor = HarnessRuntimeActor(
         launcher, desired_state=store, failure_budget=1, event_sink=events.publish, actor_host=actor_host,
-    )
+    desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events, timeout=5, actor_host=actor_host)
     runtime = DaemonEventBridge(
         state_dir=tmp_path, node_id="node-failure", desired_state=store, transport=FakeTransport(),

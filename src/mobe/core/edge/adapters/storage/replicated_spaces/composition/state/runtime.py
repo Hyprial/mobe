@@ -103,6 +103,7 @@ class OrgFsRuntime(
         space_binding_state: Callable[[str], Mapping[str, object] | None] | None = None,
         announce_instrumentation_enabled: bool = False,
         actor_host: ActorHost | None = None,
+        actor_host_factory: Callable[[], Any] | None = None,
         device_owner_hint: Callable[[str], str | None] | None = None,
         on_remote_document: Callable[[str], None] | None = None,
     ) -> None:
@@ -119,7 +120,9 @@ class OrgFsRuntime(
         self._join_locks_guard = Lock()
         self._excluded_orgs = excluded_orgs or (lambda: frozenset())
         self._space_binding_state = space_binding_state or (lambda _space_id: None)
-        self._actor_hosts = OrgFsActorHostCustody(actor_host)
+        self._actor_hosts = OrgFsActorHostCustody(
+            actor_host, host_factory=actor_host_factory
+        )
         self.blobs = BlobAuthority(self.state_dir, actor_host=self._actor_hosts.host)
         self.stores = StateStoreRegistry()
         self._spaces_root = self.state_dir / "orgfs" / "spaces"

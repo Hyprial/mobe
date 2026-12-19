@@ -14,6 +14,7 @@
 #   ``::test_close_raises_when_the_deadline_passes_with_work_in_flight``,
 #   ``::test_close_stops_a_round_before_its_next_host_call`` and
 #   ``::test_request_blob_queue_is_bounded``.
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import threading
 import time
 import json
@@ -37,7 +38,7 @@ def idle(cell):
 
 
 def test_directory_bounds_total_custody_and_drains_deferred_effect(tmp_path):
-    runtime = OrgFsRuntime(tmp_path, node_id="bounded", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="bounded", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtime._directory_capacity = 2
     runtime._start_directory_ingress()
     runtime._directory_effects._capacity = 1
@@ -91,7 +92,7 @@ def test_directory_mailbox_preserves_the_reserved_overflow_envelope(tmp_path, mo
     runtime = OrgFsRuntime(
         tmp_path, node_id="reader", author="user:reader",
         logger=lambda level, event, **fields: events.append((event, fields)),
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtime._supplier_online = lambda _node: False
     runtime._start_directory_ingress()
     try:
@@ -131,8 +132,8 @@ def test_full_directory_mailbox_retains_rebuild_catchup(tmp_path, monkeypatch):
 
     monkeypatch.setattr(OrgFsRuntime, "_on_directory_command", before_dequeue)
     runtime = OrgFsRuntime(
-        tmp_path, node_id="reader", author="user:reader"
-    )
+        tmp_path, node_id="reader", author="user:reader", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtime._directory_capacity = 2
     runtime._start_directory_ingress()
     runtime._apply_announcement_command = lambda _sample: []

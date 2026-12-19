@@ -10,6 +10,7 @@ operations, and is still safely deletable.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from dataclasses import replace
 from pathlib import Path
 
@@ -244,7 +245,7 @@ def test_ipc_device_removal_recovers_the_cell_write_after_restart(
     uid_ref = f"u.{BOB_UID}"
     owner = dict(owner=ALICE_OWNER, user_id=ALICE_UID, node_id="node-a", device_uid=ALICE_DEVICE_UID)
     state = tmp_path / "home-node-a" / "state"
-    fs_runtime = OrgFsRuntime(state, node_id="node-a", author=f"user:{ALICE_OWNER}")
+    fs_runtime = OrgFsRuntime(state, node_id="node-a", author=f"user:{ALICE_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     app = _OrgApp(tmp_path, runtime=fs_runtime, **owner)
     sidecar = app._forwarding_supervisor
     bob = _OrgApp(
@@ -294,7 +295,7 @@ def test_ipc_device_removal_recovers_the_cell_write_after_restart(
         app.close()
         fs_runtime.close()
 
-    reopened_fs = OrgFsRuntime(state, node_id="node-a", author=f"user:{ALICE_OWNER}")
+    reopened_fs = OrgFsRuntime(state, node_id="node-a", author=f"user:{ALICE_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reopened = _OrgApp(tmp_path, runtime=reopened_fs, sidecar=sidecar, **owner)
     try:
         runtime = cell_runtime(reopened)

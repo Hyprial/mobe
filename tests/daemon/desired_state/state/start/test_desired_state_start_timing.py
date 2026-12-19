@@ -21,6 +21,9 @@ The three spec tests, plus the pre-U0b-database migration:
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import json
 import sqlite3
 import threading
@@ -84,7 +87,7 @@ def test_start_leaves_no_desired_row_while_the_process_is_starting(
     events = _Events()
     actor = HarnessRuntimeActor(
         _BlockingLauncher(), event_sink=events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     request = _request(
         "u0b-midflight",
         0,
@@ -126,7 +129,7 @@ def test_ready_pi_members_keep_native_sessions_before_first_reconcile(tmp_path: 
 
     path = tmp_path / "desired-state.json"
     events = _Events()
-    actor = HarnessRuntimeActor(Launcher(), event_sink=events, desired_state=DesiredStateStore(path), actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(Launcher(), event_sink=events, desired_state=DesiredStateStore(path), actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     try:
         for member in ("worker", "helper"):
             request = _request(
@@ -251,7 +254,7 @@ def test_restore_failure_persists_failed_and_never_retries(
     events = _Events()
     actor = HarnessRuntimeActor(
         launcher, event_sink=events, desired_state=store, failure_budget=3, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
 
     summary = facade.restore(

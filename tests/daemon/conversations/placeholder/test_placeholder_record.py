@@ -9,6 +9,7 @@ at error level; an unthreaded row is still skipped as before (D5).
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import base64
 import hashlib
 import json
@@ -57,7 +58,7 @@ def _secret_message(message_id: str, *, size: int = 0) -> InboxMessage:
 
 
 def _recorder(app: Any, tmp_path: Any, **options: Any) -> tuple[Any, LocalOrgFs, Log]:
-    fs = LocalOrgFs(author=OWNER_PRINCIPAL)
+    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     app._cell_runtime = cell_runtime_for(tmp_path, fs)
     log = Log()
     recorder = compose_conversation_recorder(

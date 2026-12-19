@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import threading
 import time
 import logging
@@ -52,7 +54,7 @@ def _manager(tmp_path, *, actor_host, controller=None, state=None):
         scheduler=ManualScheduler(),
         service_discovery=lambda: (CATALOG_ENTRY_PAYLOAD,),
         actor_host=actor_host,
-    )
+    desired_state_io_factory=DesiredStateIoPort)
     return manager, controller, state
 
 
@@ -181,7 +183,7 @@ def test_guide_and_list_work_without_data_plane_and_reject_unknown_fields(actor_
 
 
 def test_identical_orgfs_catalog_does_not_persist_on_reconcile_ticks(actor_host, tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     manager = None
     try:
         space = runtime.facade.create_space("services")
@@ -205,7 +207,7 @@ def test_identical_orgfs_catalog_does_not_persist_on_reconcile_ticks(actor_host,
             access_path=access,
             scheduler=ManualScheduler(),
             actor_host=actor_host,
-        )
+        desired_state_io_factory=DesiredStateIoPort)
 
         for _ in range(4):
             manager.reconcile()
@@ -261,7 +263,7 @@ def test_missing_access_diagnostics_emit_once_per_transition(actor_host, tmp_pat
         access_path=access,
         scheduler=ManualScheduler(),
         actor_host=actor_host,
-    )
+    desired_state_io_factory=DesiredStateIoPort)
     try:
         with caplog.at_level(logging.DEBUG):
             for _ in range(4):

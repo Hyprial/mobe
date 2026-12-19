@@ -1,6 +1,10 @@
 """Identity-checked local Cell storage and public cell governance operations."""
 
 from .actor.contracts import CellDispatchEnvelope
+from .adapter_routing.index import (
+    agent_adapter_bindings,
+    agent_adapter_bindings_or_unknown,
+)
 from .observability.model import (
     BaseRunState,
     ObservationHealth,
@@ -9,6 +13,12 @@ from .observability.model import (
     RunState,
 )
 from .persistence.cache_identity import CellRuntimeUnavailable, committed_user_storage, open_identity_cache
+from .reconcile.effects import (
+    CELL_MEMBER_EFFECT_NAMES,
+    CELL_MEMBER_ENSURE,
+    CELL_MEMBER_POLICY_APPLY,
+    CELL_MEMBER_STOP,
+)
 from .runtime.agents import (
     is_user_agent_cell, owned_harness_members, refuse_external_launch,
     refuse_foreign_owner_launch, require_agent_cell,
@@ -25,6 +35,10 @@ from .user_agent.naming import (
 
 __all__ = [
     "BaseRunState",
+    "CELL_MEMBER_EFFECT_NAMES",
+    "CELL_MEMBER_ENSURE",
+    "CELL_MEMBER_POLICY_APPLY",
+    "CELL_MEMBER_STOP",
     "CellDispatchEnvelope",
     "CellRuntimeUnavailable",
     "ObservationHealth",
@@ -32,6 +46,8 @@ __all__ = [
     "RunScope",
     "RunState",
     "USER_AGENT_TEMPLATE",
+    "agent_adapter_bindings",
+    "agent_adapter_bindings_or_unknown",
     "canonical_user_end",
     "committed_user_storage",
     "is_user_agent_address",

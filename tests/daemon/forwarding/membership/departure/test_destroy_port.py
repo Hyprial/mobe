@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
 import inspect
@@ -334,7 +335,7 @@ def test_depart_deleted_org_respects_local_references_and_best_effort_cleanup(
 ) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    runtime = OrgFsRuntime(tmp_path / "state", node_id="node-member", author="user:bob")
+    runtime = OrgFsRuntime(tmp_path / "state", node_id="node-member", author="user:bob", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         sidecar = FakeMembershipSidecar(owner="alice", device_id="node-auth")
         calls: list[tuple[str, dict[str, Any]]] = []
@@ -428,7 +429,7 @@ def test_depart_deleted_org_unreadable_sibling_stays_best_effort_and_skips_forge
 ) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    runtime = OrgFsRuntime(tmp_path / "state", node_id="node-member", author="user:bob")
+    runtime = OrgFsRuntime(tmp_path / "state", node_id="node-member", author="user:bob", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         sidecar = FakeMembershipSidecar(owner="alice", device_id="node-auth")
         calls: list[tuple[str, dict[str, Any]]] = []

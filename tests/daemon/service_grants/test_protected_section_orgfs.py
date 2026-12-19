@@ -8,6 +8,7 @@ helpers.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -62,8 +63,8 @@ def _as(runtime: OrgFsRuntime, owner: str) -> Iterator[None]:
 @pytest.fixture
 def orgfs_runtime(tmp_path: Path) -> Iterator[OrgFsRuntime]:
     runtime = OrgFsRuntime(
-        tmp_path / "state", node_id="device-a", author="user:alice"
-    )
+        tmp_path / "state", node_id="device-a", author="user:alice", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     yield runtime
     runtime.close()
 

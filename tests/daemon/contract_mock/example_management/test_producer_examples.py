@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -249,7 +250,7 @@ def _removal_service(home, local, table):
     service._node_id = local
     service._network_isolated = False
     service._owner = "alice"
-    service._fs = LocalOrgFs(author="user:alice")
+    service._fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     service._require_allows = lambda **kwargs: None
     service._require_space = lambda org: SimpleNamespace(space_id=table["tailnetId"])
     service._org_state = lambda org: "active"
@@ -263,7 +264,7 @@ def _removal_service(home, local, table):
 
 @contextmanager
 def _leave_service(tmp_path, local, table):
-    runtime = OrgFsRuntime(tmp_path / "owner-state", node_id="node-owner", author="user:bob")
+    runtime = OrgFsRuntime(tmp_path / "owner-state", node_id="node-owner", author="user:bob", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         fs = runtime.facade
         directory = fs.create_space("group-mobe-dev", space_id=_LEAVE_SPACE)

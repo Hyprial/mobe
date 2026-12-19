@@ -13,6 +13,7 @@ came from the record.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
@@ -129,7 +130,7 @@ def record_daemon(
 ) -> RecordDaemon:
     daemon = golden_daemon()
     app = daemon.app
-    fs = FlakyOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL))
+    fs = FlakyOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     monkeypatch.setattr(
         app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=fs), raising=False
     )

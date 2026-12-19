@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from contextlib import contextmanager
 import threading
 from functools import wraps
@@ -207,11 +208,11 @@ def _redemption_pair(
     owner_device_uid: str, member_owner: str, member_uid: str, member_device_uid: str,
 ):
     """Create linked authority and member apps with real OrgFS replicas."""
-    owner_rt = OrgFsRuntime(tmp_path / "owner-state", node_id="node-a", author=f"user:{owner}")
+    owner_rt = OrgFsRuntime(tmp_path / "owner-state", node_id="node-a", author=f"user:{owner}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     member_name = member_owner.split("@", 1)[0]
     member_rt = OrgFsRuntime(
-        tmp_path / f"{member_name}-state", node_id="node-b", author=f"user:{member_owner}"
-    )
+        tmp_path / f"{member_name}-state", node_id="node-b", author=f"user:{member_owner}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     owner_app = app_type(
         tmp_path, owner=owner, user_id=owner_uid, node_id="node-a",
         device_uid=owner_device_uid, runtime=owner_rt,

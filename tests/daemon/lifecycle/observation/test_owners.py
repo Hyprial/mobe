@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from mobe.kernel import LifecycleTarget, HarnessLaunchSpec, ProcessLiveness, ProcessLivenessState
 from mobe.core.runtime.harness.actor.contracts import HarnessProjection, _Record
-from mobe.core.app.lifecycle.observation.ports import LifecycleObservationOwner
+from mobe.core.runtime.ports import LifecycleObservationOwner
 from mobe.core.app.application.actors.lifecycle_ops import _LifecycleOpsMixin
 
 

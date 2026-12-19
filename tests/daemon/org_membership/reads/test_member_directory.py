@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -238,7 +239,7 @@ def test_existing_directory_refresh_also_publishes_member_agents(monkeypatch) ->
 
 
 def test_real_orgfs_accepts_owner_published_inventory(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path / "state", node_id="node-b", author="user:b@example")
+    runtime = OrgFsRuntime(tmp_path / "state", node_id="node-b", author="user:b@example", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("group-team")
         runtime.facade.mkdir(space.space_id, "directory")

@@ -1,5 +1,6 @@
 """Characterize device-scoped grants across two owners and three isolated homes."""
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,7 @@ from tests.daemon.service_grants.consumer.support import (
 
 def test_registration_and_grant_lifecycle_are_specific_to_each_device(tmp_path: Path) -> None:
     clock = Clock()
-    with closing(OrgFsRuntime(tmp_path / "org", node_id="device-a", author="user:alice")) as runtime:
+    with closing(OrgFsRuntime(tmp_path / "org", node_id="device-a", author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))) as runtime:
         fs = runtime.facade
         space = fs.create_space(ORG)
         fs.invite(space.space_id, "user:bob", "rw")

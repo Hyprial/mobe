@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import os
 from pathlib import Path
@@ -49,7 +50,7 @@ def _unverified(peer, space_id: str) -> int:
 def _settle(state_dir: Path, space_id: str) -> int:
     """Verify once so the synthetic rows' lagging frontiers are repaired on disk."""
 
-    runtime = OrgFsRuntime(state_dir, node_id="node-a", author=AUTHOR)
+    runtime = OrgFsRuntime(state_dir, node_id="node-a", author=AUTHOR, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         registry = runtime.facade._registry(space_id)  # noqa: SLF001
         before = registry.generation

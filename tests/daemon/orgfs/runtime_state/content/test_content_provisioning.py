@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import hashlib
 import time
 
@@ -154,7 +155,7 @@ def test_refresh_space_with_no_online_holder_is_true_and_unbound_is_false(peers:
 
     from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 
-    unbound = OrgFsRuntime(tmp_path / "unbound", node_id="node-unbound", author=OWNER)
+    unbound = OrgFsRuntime(tmp_path / "unbound", node_id="node-unbound", author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         assert unbound.refresh_space(space_id, timeout=1.0) is False
     finally:

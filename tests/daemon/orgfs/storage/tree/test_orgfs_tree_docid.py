@@ -7,6 +7,7 @@
 #   retirements, snapshot barriers) were deleted with the journal store.
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import uuid
 
@@ -28,7 +29,7 @@ def test_r1_rw_member_shadow_tree_update_cannot_touch_the_tree_or_reopen(tmp_pat
     """R1: an rw member's update for another tree-like document changes nothing."""
 
     state_dir = tmp_path / "r1-state"
-    runtime = OrgFsRuntime(state_dir, node_id="node-owner", author="user:owner")
+    runtime = OrgFsRuntime(state_dir, node_id="node-owner", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         info = runtime.facade.create_space("team")
         runtime.facade.invite(info.space_id, "user:rw")
@@ -57,7 +58,7 @@ def test_r1_rw_member_shadow_tree_update_cannot_touch_the_tree_or_reopen(tmp_pat
     finally:
         runtime.close()
 
-    reopened = OrgFsRuntime(state_dir, node_id="node-owner", author="user:owner")
+    reopened = OrgFsRuntime(state_dir, node_id="node-owner", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         assert _listing(reopened.facade, info.space_id) == listing
         assert reopened.facade.stat(info.space_id, "kept").path == "kept"

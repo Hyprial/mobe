@@ -19,19 +19,22 @@ from mobe.kernel import EffectCompleted
 from mobe.core.runtime.ports import (
     ActorHostCustody,
     HarnessLauncher,
+    OrphanProcessFactory,
+    OrphanProcessPort,
+    ProcessFactsObserved,
+    ProcessOwnerFactory,
 )
 from mobe.kernel  import (
     ManagedHarnessProcess,
 )
 from mobe.core.runtime.agent.desired_state  import DesiredStateStore
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.app.state_persistence.impl.desired_state_io  import (
+from mobe.core.runtime.agent.interface import (
     DesiredStateIoCompleted,
-    DesiredStateIoPort,
+    DesiredStateIoFactory,
+    DesiredStateIoLane,
     DesiredStateOperation,
 )
-from mobe.core.app.state_persistence  import StateCommandCompleted
-from mobe.core.app.processes.orphan_processes  import OrphanProcessRegistry, OrphanProcessAuthority
 from mobe.core.runtime.harness.runtime.observation import RuntimeFactsAuthority
 from mobe.core.runtime.harness.runtime.ports  import (
     HarnessFailureNotice,
@@ -123,14 +126,17 @@ class HarnessRuntimeActor(
         lifecycle_retry_base_seconds: float = 0.05,
         lifecycle_replay_capacity: int = _LIFECYCLE_SETTLED_CAPACITY,
         identity_reader: Callable[[int], str | None] = _default_identity_reader,
-        orphan_processes: OrphanProcessRegistry | None = None,
+        orphan_processes: OrphanProcessPort | None = None,
+        orphan_processes_factory: OrphanProcessFactory | None = None,
+        process_owner_factory: ProcessOwnerFactory | None = None,
         orphan_state_path: Path | None = None,
         orphan_logger: Callable[..., None] | None = None,
         event_sink: object | None = None,
         desired_state: DesiredStateStore | None = None,
+        desired_state_io_factory: DesiredStateIoFactory | None = None,
         automatic_restore_allowed: Callable[[HarnessLaunchSpec], bool] | None = None,
         persistence_late_result: (
-            Callable[[str], StateCommandCompleted | None] | None
+            Callable[[str], object | None] | None
         ) = None,
         agent_identity: AgentIdentityProjectionPort | None = None,
         runtime_facts_authority: RuntimeFactsAuthority | None = None,
@@ -249,14 +255,21 @@ class HarnessRuntimeActor(
         self._start_admission_width = max(1, start_max_workers)
         self._handle: ActorHandle | None = None
         self._io: ProcessIoPort | None = None
-        self._persistence: DesiredStateIoPort | None = None
+        self._persistence: DesiredStateIoLane | None = None
         self._owns_orphan_processes = orphan_processes is None
-        self._orphan_processes = orphan_processes or OrphanProcessAuthority(
-            orphan_state_path,
-            identity_reader=identity_reader,
-            logger=orphan_logger,
-            actor_host=self._host,
-        )
+        if orphan_processes is not None:
+            self._orphan_processes = orphan_processes
+        else:
+            if orphan_processes_factory is None:
+                raise ValueError(
+                    "HarnessRuntimeActor requires orphan_processes or orphan_processes_factory"
+                )
+            self._orphan_processes = orphan_processes_factory(
+                orphan_state_path,
+                identity_reader=identity_reader,
+                logger=orphan_logger,
+                actor_host=self._host,
+            )
         self._cell = self._host.spawn(
             ActorSpec(
                 name="harness-runtime",
@@ -268,7 +281,11 @@ class HarnessRuntimeActor(
         )
         self._handle = self._cell.handle
         if self._desired_state is not None:
-            self._persistence = DesiredStateIoPort(
+            if desired_state_io_factory is None:
+                raise ValueError(
+                    "HarnessRuntimeActor with desired_state requires desired_state_io_factory"
+                )
+            self._persistence = desired_state_io_factory(
                 self._desired_state,
                 complete=lambda event: self._admit(event),
                 late_result=persistence_late_result,
@@ -284,6 +301,7 @@ class HarnessRuntimeActor(
             generation_reader=self._read_generation,
             identity_reader=identity_reader,
             orphan_processes=self._orphan_processes,
+            process_owner_factory=process_owner_factory,
             max_workers=start_max_workers,
             actor_host=self._host,
         )
@@ -645,8 +663,6 @@ class HarnessRuntimeActor(
 
 
     def _dispatch_command(self, command: object) -> bool:
-        from mobe.core.app.processes.process_owner  import ProcessFactsObserved
-
         if isinstance(command, RestoreHarnessesCommand):
             self._on_restore(command)
         elif isinstance(command, EnsureHarnessCommand):

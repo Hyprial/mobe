@@ -6,6 +6,7 @@ leave the network uninitialized so removal preview exercises a real refusal.
 This fixture neither issues an invitation nor runs a replacement request path.
 """
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from argparse import ArgumentParser
 from pathlib import Path
 
@@ -37,7 +38,7 @@ def seed_roster(root: Path, space_id: str, account: str) -> None:
     if marker.read_text(encoding="utf-8") != f"test-ready-home\nowner={owner}\nnode_id={record.device_id}\n":
         raise ReadyHomeError("the device record does not match the test home marker")
     with DaemonStateOwnershipFence.acquire(state):
-        runtime = OrgFsRuntime(state, node_id=record.device_id, author=f"user:{owner}")
+        runtime = OrgFsRuntime(state, node_id=record.device_id, author=f"user:{owner}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         try:
             runtime.facade.invite(space_id, f"user:{account}", mode="rw")
         finally:

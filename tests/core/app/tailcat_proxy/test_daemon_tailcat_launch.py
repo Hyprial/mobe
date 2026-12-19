@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 import ipaddress
 import json
 import os
@@ -302,7 +303,7 @@ def test_supervisor_initial_launch_and_reload_across_auto_custom_off_and_reset(
         slot_transport="tcp",
         up_slots=lambda: tuple(slots_state[0]),
         launch_environ=projector,
-    )
+    endpoints_factory=ForwardingEndpoints)
     try:
         supervisor.ensure_started()
         assert supervisor.state == "running"
@@ -408,7 +409,7 @@ def test_supervisor_auto_mode_uses_system_proxy_and_ignores_it_in_off_mode(
         controller_factory=factory,
         scheduler=GenerationScheduler(timer_factory=recorder),
         launch_environ=projector,
-    )
+    endpoints_factory=ForwardingEndpoints)
     try:
         supervisor.ensure_started()
         first = factory.environments[0]
@@ -451,7 +452,7 @@ def test_unavailable_settings_fail_closed_without_controller_or_leak_and_recover
         scheduler=GenerationScheduler(timer_factory=recorder),
         jitter_source=lambda: 0.5,
         launch_environ=projector,
-    )
+    endpoints_factory=ForwardingEndpoints)
     try:
         supervisor.ensure_started()
         assert factory.environments == []
@@ -502,7 +503,7 @@ def test_unavailable_auto_policy_exhausts_budget_and_never_creates_controller(
         scheduler=GenerationScheduler(timer_factory=recorder),
         jitter_source=lambda: 0.5,
         launch_environ=projector,
-    )
+    endpoints_factory=ForwardingEndpoints)
     try:
         supervisor.ensure_started()
         while recorder.timers and not recorder.timers[-1].fired:
@@ -550,7 +551,7 @@ def test_replacement_with_raw_projector_error_sanitizes_and_detaches_old_control
         scheduler=GenerationScheduler(timer_factory=recorder),
         jitter_source=lambda: 0.5,
         launch_environ=projector,
-    )
+    endpoints_factory=ForwardingEndpoints)
     try:
         supervisor.ensure_started()
         assert supervisor.state == "running"

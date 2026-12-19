@@ -15,20 +15,14 @@ from mobe.core.runtime.ports import (
     AgentLifecycleMutationPort,
     AtomicLifecycleMutationPort,
     HarnessLifecycleMutationPort,
+    LifecycleKind as LifecycleKind,
+    LifecycleOperation as LifecycleOperation,
     RouteLifecycleMutationPort,
 )
 from mobe.kernel import LifecycleMutationRequest
 from mobe.core.edge.adapters.transport.network.route_ports  import (
     RouteSpec,
 )
-
-
-class LifecycleKind(StrEnum):
-    CREATE = "create"
-    DEACTIVATE = "deactivate"
-    RESUME = "resume"
-    REMOVE = "remove"
-    TRANSFER = "transfer"
 
 
 class LifecycleState(StrEnum):
@@ -60,46 +54,6 @@ class LifecycleSpec:
             or not self.expected_entity_token.strip()
         ):
             raise ValueError("expected_entity_token must not be blank")
-
-
-@dataclass(frozen=True, slots=True)
-class LifecycleOperation:
-    operation_id: str
-    kind: LifecycleKind
-    target: LifecycleSpec
-    source: LifecycleSpec | None = None
-    observed_entity_token: str | None = None
-
-    @classmethod
-    def create(cls, operation_id: str, target: LifecycleSpec) -> LifecycleOperation:
-        return cls(operation_id, LifecycleKind.CREATE, target)
-
-    @classmethod
-    def resume(cls, operation_id: str, target: LifecycleSpec) -> LifecycleOperation:
-        """Rebuild runtime effects without creating/destroying the Agent."""
-        return cls(operation_id, LifecycleKind.RESUME, target)
-
-    @classmethod
-    def remove(cls, operation_id: str, target: LifecycleSpec) -> LifecycleOperation:
-        return cls(operation_id, LifecycleKind.REMOVE, target)
-
-    @classmethod
-    def deactivate(
-        cls, operation_id: str, target: LifecycleSpec
-    ) -> LifecycleOperation:
-        """Stop one runtime while preserving the durable Agent entity."""
-
-        return cls(operation_id, LifecycleKind.DEACTIVATE, target)
-
-    @classmethod
-    def transfer(
-        cls,
-        operation_id: str,
-        *,
-        source: LifecycleSpec,
-        target: LifecycleSpec,
-    ) -> LifecycleOperation:
-        return cls(operation_id, LifecycleKind.TRANSFER, target, source)
 
 
 @dataclass(frozen=True, slots=True)

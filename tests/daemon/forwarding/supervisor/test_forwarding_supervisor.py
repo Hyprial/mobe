@@ -14,6 +14,7 @@ Timer stubs replace only time: they have ``threading.Timer``'s exact shape
 """
 
 from __future__ import annotations
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import json
@@ -155,7 +156,7 @@ def _supervisor(
         scheduler=GenerationScheduler(timer_factory=recorder),
         jitter_source=lambda: 0.5,  # jitter midpoint: nominal delays exactly
         slots=_slots,
-    )
+    endpoints_factory=ForwardingEndpoints)
     return supervisor, recorder
 
 
@@ -213,7 +214,7 @@ def test_composed_supervisor_owns_native_controller_io(
         scheduler=generation_scheduler,
         actor_host=actor_host,
         slots=_slots,
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
     backend = supervisor.endpoints()
     assert backend is not None
@@ -246,7 +247,7 @@ def test_composed_supervisor_direct_peer_operations_reach_the_controller(
         scheduler=generation_scheduler,
         actor_host=actor_host,
         slots=_slots,
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
 
     assert (
@@ -270,7 +271,7 @@ def test_composed_supervisor_fences_restart_decisions_in_state_actor(
         scheduler=GenerationScheduler(timer_factory=recorder),
         actor_host=actor_host,
         jitter_source=lambda: 0.5,
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
     assert supervisor.state == "restarting"
     assert recorder.timers[0].delay == 0.5
@@ -353,7 +354,7 @@ def test_requested_restart_failure_is_never_reported_running(
         scheduler=generation_scheduler,
         actor_host=actor_host,
         slots=_slots,
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
     first = factory.controllers[0]
     factory.remaining = 1
@@ -428,7 +429,7 @@ def test_a_relaunch_recomputes_tcp_up_slots(generation_scheduler) -> None:
         slots=lambda: (),
         slot_transport="tcp",
         up_slots=lambda: tuple(current[0]),
-    )
+    endpoints_factory=ForwardingEndpoints)
     try:
         supervisor.ensure_started()
         current[0] = ["tcp:127.0.0.1:51230", "tcp:127.0.0.1:51231"]
@@ -633,7 +634,7 @@ def test_composed_supervisor_passes_the_membership_bound_to_the_io_owner(
         scheduler=generation_scheduler,
         actor_host=actor_host,
         slots=_slots,
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
     try:
         result = supervisor.membership_request("membership-status", {}, timeout=10.0)
@@ -664,7 +665,7 @@ def test_desired_mobile_exposure_error_is_best_effort_and_does_not_fail_start(
         actor_host=actor_host,
         slots=_slots,
         desired_mobile_exposure=_boom,
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
     try:
         assert supervisor.state == "running"

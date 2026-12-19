@@ -9,6 +9,7 @@ or cryptographic authentication acceptance.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -100,8 +101,8 @@ class _Org:
     def __init__(self, tmp_path: Path) -> None:
         self.bus = _Bus()
         self.runtime = OrgFsRuntime(
-            tmp_path / "owner-state", node_id="node-owner", author=f"user:{OWNER}"
-        )
+            tmp_path / "owner-state", node_id="node-owner", author=f"user:{OWNER}", 
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         bind_runtime(
             self.runtime, self.bus.session("node-owner"), supplier_online=lambda _peer: True,
         )
@@ -135,7 +136,7 @@ class _Org:
 def _joiner(tmp_path: Path, org: _Org, author: str, node_id: str) -> tuple[Any, list[str]]:
     """A second node whose daemon identity is ``author``; returns its puts."""
 
-    runtime = OrgFsRuntime(tmp_path / f"{node_id}-state", node_id=node_id, author=f"user:{author}")
+    runtime = OrgFsRuntime(tmp_path / f"{node_id}-state", node_id=node_id, author=f"user:{author}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     session = org.bus.session(node_id)
     puts: list[str] = []
     original_put = session.put
@@ -397,8 +398,8 @@ def test_another_identity_declaring_itself_the_invitee_is_refused(tmp_path: Path
 
     org = _Org(tmp_path)
     runtime = OrgFsRuntime(
-        tmp_path / "node-y-state", node_id="node-y", author=f"user:{INVITEE}"
-    )
+        tmp_path / "node-y-state", node_id="node-y", author=f"user:{INVITEE}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     bind_runtime(
         runtime, org.bus.session("node-y"),
         supplier_online=lambda _peer: True,

@@ -15,6 +15,7 @@
 #   §5); the frozen kernel list is the integrator's (D4b report).
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import inspect
 import threading
 
@@ -75,7 +76,7 @@ def test_facade_serializes_inbound_apply_without_swapping_local_identity() -> No
         actor="agent:local",
         store_factory=lambda space_id, create: _ParkingStore(stores(space_id, create), gate),
         store_discard=stores.discard,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = fs.create_space("team")
         fs.invite(space.space_id, "user:remote", "rw")
@@ -129,7 +130,7 @@ def test_a_reinvite_keeps_added_at_and_the_owner_keeps_the_space_birth() -> None
     so a re-invite of a current member (a second device, a mode change) must
     not move it, and the owner's row stays at the space's creation time."""
 
-    fs = LocalOrgFs(author="user:owner", actor="agent:owner:test")
+    fs = LocalOrgFs(author="user:owner", actor="agent:owner:test", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = fs.create_space("team")
 
@@ -208,7 +209,7 @@ def test_space_status_is_the_one_status_type() -> None:
     )
     assert inspect.signature(OrgFs.status).return_annotation in (SpaceStatus, "SpaceStatus")
     assert not hasattr(coordinator, "StateSpaceStatus")
-    fs = LocalOrgFs(author="user:owner", actor="agent:owner:test")
+    fs = LocalOrgFs(author="user:owner", actor="agent:owner:test", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = fs.create_space("team")
         status = fs.status(space.space_id)

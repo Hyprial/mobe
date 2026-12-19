@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from contextlib import contextmanager
 from dataclasses import replace
 import base64
@@ -85,8 +86,8 @@ def _write_plain_document(
 @pytest.fixture
 def state_runtime(tmp_path: Path) -> OrgFsRuntime:
     runtime = OrgFsRuntime(
-        tmp_path / "state", node_id="node-a", author="user:owner@example"
-    )
+        tmp_path / "state", node_id="node-a", author="user:owner@example", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     yield runtime
     runtime.close()
 
@@ -94,8 +95,8 @@ def state_runtime(tmp_path: Path) -> OrgFsRuntime:
 @pytest.fixture
 def runtime(tmp_path: Path) -> OrgFsRuntime:
     runtime = OrgFsRuntime(
-        tmp_path / "state", node_id="node-a", author="user:owner@example"
-    )
+        tmp_path / "state", node_id="node-a", author="user:owner@example", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     yield runtime
     runtime.close()
 
@@ -675,7 +676,7 @@ def _real_device(device_id: str, owner: str) -> DirectoryDevice:
 
 
 def _open_real(state: Path) -> OrgFsRuntime:
-    return OrgFsRuntime(state, node_id=REAL_HQ_DEVICE, author=f"user:{REAL_OWNER}")
+    return OrgFsRuntime(state, node_id=REAL_HQ_DEVICE, author=f"user:{REAL_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
 
 
 def test_invites_member_grants_and_device_rows_with_real_names(tmp_path: Path) -> None:

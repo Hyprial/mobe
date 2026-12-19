@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import threading
 import time
 import pytest
@@ -44,8 +45,8 @@ def test_d2_restart_retries_failed_catchup_then_accepts_live_delivery(
     endpoint = f"tcp/127.0.0.1:{_port()}"
     owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
     reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner")
-    reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader")
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     owner_presence = reader_presence = None
     owner_token = reader_token = None
     restarted_transport = None
@@ -86,8 +87,8 @@ def test_d2_restart_retries_failed_catchup_then_accepts_live_delivery(
         restarted_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
         time.sleep(0.3)
         restarted = OrgFsRuntime(
-            tmp_path / "reader", node_id="node-b", author="user:reader"
-        )
+            tmp_path / "reader", node_id="node-b", author="user:reader", 
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         restarted_presence, restarted_token = _bind_with_daemon_presence(
             restarted, restarted_transport
         )

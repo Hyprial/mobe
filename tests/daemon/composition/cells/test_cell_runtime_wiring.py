@@ -10,6 +10,7 @@ dying runtime's hooks.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import threading
 import uuid
@@ -44,7 +45,7 @@ CELL_GROUP = "cell"
 
 
 def _app(tmp_path: Path) -> Any:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
     logged: list[str] = []
     runtime = SimpleNamespace(facade=fs)

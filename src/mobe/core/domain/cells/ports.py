@@ -210,6 +210,12 @@ class CellRuntimePort(Protocol):
     def on_health(self, hook: HealthHook) -> Callable[[], None]: ...
 
 
+class CellRuntimeSource(Protocol):
+    """Composition-supplied hook that lazily resolves the host cell runtime."""
+
+    def resolve_cell_runtime(self) -> CellRuntimePort | None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class SpaceRef:
     """One OrgFS space the runtime reads or writes cells in."""
@@ -235,6 +241,7 @@ __all__ = [
     "CellMemberPhase",
     "CellRuntimeHealth",
     "CellRuntimePort",
+    "CellRuntimeSource",
     "CellSpacesPort",
     "CellSpec",
     "HealthHook",

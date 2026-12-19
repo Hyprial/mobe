@@ -19,6 +19,7 @@ local left-orgs state are exercised end to end — minus transport.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -57,8 +58,8 @@ OWN_ADDRESS = "tcp://10.0.0.2:7447#own-psk"
 @pytest.fixture
 def runtime(tmp_path: Path) -> OrgFsRuntime:
     runtime = OrgFsRuntime(
-        tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}"
-    )
+        tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     yield runtime
     runtime.close()
 
@@ -773,8 +774,8 @@ def test_left_orgs_file_is_local_state_under_the_home(
 @pytest.fixture
 def state_runtime(tmp_path: Path) -> OrgFsRuntime:
     runtime = OrgFsRuntime(
-        tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}"
-    )
+        tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     yield runtime
     runtime.close()
 

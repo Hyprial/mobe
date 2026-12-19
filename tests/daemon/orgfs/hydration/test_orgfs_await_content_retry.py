@@ -12,6 +12,7 @@ that it is.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from threading import Event
 import time
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ DIGEST = "d" * 64
 
 
 def _runtime_with_stub_mesh(tmp_path, monkeypatch, deliver_on_attempt: int):
-    runtime = OrgFsRuntime(tmp_path / "reader", node_id="node-reader", author="user:r")
+    runtime = OrgFsRuntime(tmp_path / "reader", node_id="node-reader", author="user:r", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     held: set[str] = set()
     attempts: list[float] = []
 

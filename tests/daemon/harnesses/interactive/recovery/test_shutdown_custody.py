@@ -1,6 +1,7 @@
 """Daemon shutdown keeps a terminal-hosted program alive for the next daemon."""
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.process_owner import own_process
 import time
 
 import pytest
@@ -26,7 +27,7 @@ def test_shutdown_obeys_program_custody(tmp_path, monkeypatch, headless):
     monkeypatch.setattr(registry, "observe_start", track_start)
     launcher = _Launcher()
     events = []
-    actor = HarnessRuntimeActor(launcher, orphan_processes=registry, event_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, orphan_processes=registry, event_sink=events.append, actor_host_fallback=standalone_actor_host_registry, process_owner_factory=own_process)
     try:
         actor.submit(EnsureHarnessCommand("start", HarnessLaunchProjection("claude", "worker", headless)))
         _wait_for(lambda: bool((member := actor.read_harness("claude:worker")) and member.running))

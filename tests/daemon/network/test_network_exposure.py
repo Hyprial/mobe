@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 import json
 import sys
 from pathlib import Path
@@ -77,7 +78,7 @@ def test_desired_exposures_persist_and_are_reissued_after_restart(
         controller_factory=factory,
         scheduler=generation_scheduler,
         desired_exposures=store.list,
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
     assert made[0].applied == [expected]
     assert made[0].admissions == [("keys", [])]
@@ -323,7 +324,7 @@ def test_one_refused_exposure_does_not_stop_forwarding_start(
         controller_factory=factory,
         scheduler=generation_scheduler,
         desired_exposures=lambda: [first, second],
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
     try:
         assert made and not made[0].closed

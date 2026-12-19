@@ -160,6 +160,10 @@ class ManagedHarnessRuntime:
         # Read-only compatibility seam used by transfer fixtures while the
         # composition root moves to typed lifecycle ports.
         self._launcher = launcher
+        from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+        from mobe.core.app.processes.process_owner import own_process
+        from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
+
         self._actor = HarnessRuntimeActor(
             launcher,
             clock=clock or time.monotonic,
@@ -171,7 +175,10 @@ class ManagedHarnessRuntime:
             mailbox_capacity=actor_mailbox_capacity,
             orphan_state_path=orphan_state_path,
             orphan_logger=orphan_logger,
+            orphan_processes_factory=OrphanProcessAuthority,
+            process_owner_factory=own_process,
             desired_state=desired_state,
+            desired_state_io_factory=DesiredStateIoPort,
             automatic_restore_allowed=automatic_restore_allowed,
             actor_host=actor_host,
             actor_host_fallback=(

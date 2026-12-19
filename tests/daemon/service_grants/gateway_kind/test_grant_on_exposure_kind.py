@@ -12,6 +12,7 @@ directory is read.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from pathlib import Path
 from typing import Any
@@ -153,7 +154,7 @@ class _BrokenExposures:
 
 
 def _router(tmp_path: Path, exposures: Any) -> tuple[_RouterApp, OrgFsRuntime]:
-    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="device-a", author="user:alice")
+    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="device-a", author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     store = OrgFsDirectoryStore(runtime.facade)
     space = runtime.facade.create_space(ORG)
     runtime.facade.invite(space.space_id, "user:bob", "rw")

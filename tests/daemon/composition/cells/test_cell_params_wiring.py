@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -33,7 +34,7 @@ KEY = DELIVERY_BODY_RETENTION_MS.key
 
 
 def _app(tmp_path: Path) -> Any:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
     logged: list[str] = []
     return SimpleNamespace(

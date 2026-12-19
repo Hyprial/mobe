@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 import json
 
 import pytest
@@ -106,7 +107,7 @@ def test_a_sidecar_start_replays_the_wire_shape_and_skips_unknown_kinds(
     supervisor = ForwardingSidecarSupervisor(
         {}, event_log=lambda *_args, **_kwargs: None, controller_factory=factory,
         scheduler=generation_scheduler, desired_exposures=store.list,
-    )
+    endpoints_factory=ForwardingEndpoints)
     try:
         supervisor.ensure_started()
         assert made[0].applied == [GENERAL]

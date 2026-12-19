@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from pathlib import Path
 
@@ -38,7 +39,7 @@ def test_codec_and_replica_admission(case: dict) -> None:
         writer="user:demo",
         home_bound=True,
     )
-    fs = LocalOrgFs(author=context["spaceOwner"])
+    fs = LocalOrgFs(author=context["spaceOwner"], actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space_id = fs.create_space("home").space_id
     fs.mkdir(space_id, "cells")
     fs.mkdir(space_id, "cells/user")

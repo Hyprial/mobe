@@ -1,13 +1,27 @@
 """Agent Runtime's binding operations for daemon composition and persistence."""
 
 from .desired_state.bindings.models import LogicalConfiguration, stored_configuration
+from .desired_state_io import (
+    DesiredStateIoCompleted,
+    DesiredStateIoFactory,
+    DesiredStateIoLane,
+    DesiredStateIoRequest,
+    DesiredStateOperation,
+    StateCostOrigin,
+)
 from .model_binding.coordinator import Coordinator, refuse
 from .model_binding.logical import GatewayModels, inspect_directory, intent_digest, logical_configuration
 
 __all__ = [
     "Coordinator",
+    "DesiredStateIoCompleted",
+    "DesiredStateIoFactory",
+    "DesiredStateIoLane",
+    "DesiredStateIoRequest",
+    "DesiredStateOperation",
     "GatewayModels",
     "LogicalConfiguration",
+    "StateCostOrigin",
     "inspect_directory",
     "intent_digest",
     "logical_configuration",

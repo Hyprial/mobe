@@ -16,6 +16,7 @@ the entry and creating its rows leaves it.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import hashlib
 import importlib
 import time
@@ -47,7 +48,7 @@ def linked_group_daemon(golden_daemon: Any, monkeypatch: Any) -> GroupDaemon:
     from tests.daemon.conversations.conversation_support import FlakyOrgFs
 
     daemon = golden_daemon(id_form=True, user_agent=True, bypass=False)
-    fs = FlakyOrgFs(LocalOrgFs(author=OWNER))
+    fs = FlakyOrgFs(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     monkeypatch.setattr(daemon.app, "_require_orgfs_runtime",
                         lambda: SimpleNamespace(facade=fs), raising=False)
     compose_conversation_recorder(daemon.app, fs=fs, start=False, clock_ms=daemon.clock.ms)

@@ -12,7 +12,7 @@ from mobe.core.runtime.agent import (
 from mobe.identity import AgentAlreadyRunning
 from mobe.kernel import AdmissionResult
 from mobe.kernel import capped_exponential
-from mobe.core.app.state_persistence.impl.desired_state_io  import (
+from mobe.core.runtime.agent.interface import (
     DesiredStateIoCompleted,
     DesiredStateIoRequest,
     DesiredStateOperation,

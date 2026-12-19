@@ -8,6 +8,7 @@
 #   the residue checks no longer look for one.
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import os
 import threading
@@ -29,7 +30,7 @@ def _runtime(tmp_path, *, binding=None):
         node_id="node-a",
         author=OWNER,
         space_binding_state=(lambda _space_id: binding),
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
 
 
 def _create_paired_spaces(runtime):

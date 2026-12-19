@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import json
 from dataclasses import replace
 from types import SimpleNamespace
@@ -122,7 +123,7 @@ class _World:
             orgfs=self.fs, state=self.state, persistence_late_result=None,
             controller_factory=lambda: self.controller, access_path=self.home / "access.json",
             scheduler=self.scheduler, actor_host=self.actor_host, derived_source=self.source,
-        )
+        desired_state_io_factory=DesiredStateIoPort)
 
     def restart(self):
         assert self.manager.close(2.0)

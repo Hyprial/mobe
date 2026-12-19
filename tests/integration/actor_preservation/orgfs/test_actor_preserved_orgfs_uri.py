@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import uuid
 
 import pytest
@@ -185,7 +186,7 @@ def test_non_user_space_owner_fails_with_a_typed_error(tmp_path) -> None:
     """Q6=A: a legacy/invalid (non ``user:``) owner never silently mints a
     URI — _node_uri raises the typed invalid-argument error."""
 
-    runtime = OrgFsRuntime(tmp_path / "runtime", node_id="node-a", author=OWNER)
+    runtime = OrgFsRuntime(tmp_path / "runtime", node_id="node-a", author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("legacy")
         with pytest.raises(OrgFsError) as rejected:

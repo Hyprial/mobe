@@ -32,6 +32,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import errno
 from pathlib import Path
 import shutil
@@ -189,7 +190,7 @@ def test_a_space_listed_by_a_join_survives_a_crash_right_after(peers: Peers, tmp
 
     member.fs.join(space_id)
 
-    restarted = OrgFsRuntime(crash, node_id="node-member", author=MEMBER, logger=Events())
+    restarted = OrgFsRuntime(crash, node_id="node-member", author=MEMBER, logger=Events(), actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         assert space_id in {info.space_id for info in restarted.facade.spaces()}
         assert text(restarted.facade, space_id, "local.md") == "written before the crash"

@@ -147,6 +147,7 @@ class _ForwardingOpsMixin:
             launch_environ=lambda source: _project_forwarding_environment(
                 self.mobe_home, source
             ),
+            endpoints_factory=ForwardingEndpoints,
         )
         self._forwarding_supervisor = supervisor
         return supervisor.ensure_started()

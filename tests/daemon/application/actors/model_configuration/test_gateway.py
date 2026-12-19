@@ -287,7 +287,7 @@ def test_pinned_spec_survives_state_command_snapshot(setup, gateway):
 
     projection = HarnessLaunchProjection(spec.harness, spec.name, spec.headless, model_binding=spec.model_binding)
     command = EnsureHarnessCommand("first", projection, retained_stopped=spec)
-    from mobe.core.app.state_persistence.impl.desired_state_io import _assert_immutable
+    from mobe.core.runtime.agent.desired_state_io import _assert_immutable
 
     _assert_immutable(command)
     saved = _snapshot_payload(command)

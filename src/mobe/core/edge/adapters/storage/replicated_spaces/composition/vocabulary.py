@@ -10,6 +10,14 @@
 # - Package F8b: the lifecycle authority's ``running`` maps an operation kind
 #   and space (open-mesh or join) to the command executing it, and
 #   ``aliases`` the commands that wait for that command's outcome.
+# - Core boundary slice 1 (#1332, 2026-12-20): the standalone
+#   ActorHostRegistry fallback in OrgFsActorHostCustody stays parked as one
+#   M7/no-app-impl-import row. The CLI OfflineMembership path
+#   (mobe org pin-authority / migration-status) opens a full OrgFsRuntime
+#   through mobe.daemon.OfflineMembership and cannot compose an explicit
+#   core/app actor host without adding a new CLI import-ratchet edge or a
+#   new M1/client-core edge to authority.py; it can only compose explicitly
+#   once the daemon facade is retired (slice 7) or a typed port exists (#1357).
 """Shared vocabulary of the OrgFS runtime composition."""
 
 from __future__ import annotations
@@ -19,8 +27,9 @@ import threading
 from typing import TYPE_CHECKING, Callable, Final, Protocol
 
 if TYPE_CHECKING:
-    from mobe.core.edge.adapters.storage.replicated_spaces.api import Registration
     from mobe.core.app.composition.actors import ActorHostRegistry
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import Registration
+    from mobe.core.runtime.ports import StandaloneActorHostFactory, StandaloneActorHostHandle
     from mobe.kernel import ActorHost, EffectLane
 
 from mobe.kernel import ActorCell
@@ -147,16 +156,24 @@ class OrgFsActorHostCustody:
     """The orgfs actor host, injected or privately owned for standalone use.
 
     OrgFS holds no actor engine: every orgfs actor cell and effect lane comes
-    from an injected ActorHost (P4 batch B2). With no host supplied (standalone
-    CLI and unit tests) this custody lazily creates one private host registry
-    for the "orgfs" owner and owns its shutdown; an injected host is borrowed
-    and is never shut down here.
+    from an injected ActorHost (P4 batch B2), an injected standalone custody
+    factory, or — for uninjected standalone CLI and unit-test callers — a
+    lazily created private host registry for the "orgfs" owner. An injected
+    host is borrowed and is never shut down here; an owned handle or private
+    registry is shut down on close.
     """
 
-    __slots__ = ("_host", "_lock", "_registry")
+    __slots__ = ("_host", "_host_factory", "_lock", "_owned", "_registry")
 
-    def __init__(self, host: ActorHost | None = None) -> None:
+    def __init__(
+        self,
+        host: ActorHost | None = None,
+        *,
+        host_factory: StandaloneActorHostFactory | None = None,
+    ) -> None:
         self._host = host
+        self._host_factory = host_factory
+        self._owned: StandaloneActorHostHandle | None = None
         self._registry: ActorHostRegistry | None = None
         self._lock = threading.Lock()
 
@@ -164,15 +181,28 @@ class OrgFsActorHostCustody:
     def host(self) -> ActorHost:
         with self._lock:
             if self._host is None:
-                from mobe.core.app.composition.actors import ActorHostRegistry
+                if self._host_factory is not None:
+                    self._owned = self._host_factory()
+                    self._host = self._owned.host
+                else:
+                    from mobe.core.app.composition.actors import ActorHostRegistry
 
-                self._registry = ActorHostRegistry()
-                self._host = self._registry.host_for(_ORGFS_HOST_OWNER)
+                    self._registry = ActorHostRegistry()
+                    self._host = self._registry.host_for(_ORGFS_HOST_OWNER)
             return self._host
 
     def shutdown(self, timeout: float = 5.0) -> bool:
         with self._lock:
+            owned = self._owned
             registry = self._registry
+        if owned is not None:
+            if not owned.shutdown(timeout):
+                return False
+            with self._lock:
+                if self._owned is owned:
+                    self._owned = None
+                    self._host = None
+            return True
         if registry is None:
             return True
         if not registry.shutdown(timeout):

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import socket
 import threading
@@ -69,7 +70,7 @@ def test_d3_liveliness_flicker_settles_holder_and_fetches_blob(
     reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
     # Holder settlement models private sidecar admission (§7), retaining presence gates.
     device_owners = {"node-a": "user:owner", "node-b": "user:reader"}
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get)
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     events: list[tuple[str, str, dict[str, object]]] = []
     reader = OrgFsRuntime(
         tmp_path / "reader",
@@ -77,7 +78,7 @@ def test_d3_liveliness_flicker_settles_holder_and_fetches_blob(
         author="user:reader",
         device_owner_hint=device_owners.get,
         logger=lambda level, event, **fields: events.append((level, event, fields)),
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     owner_token = reader_token = None
     try:
         time.sleep(0.3)
@@ -203,11 +204,11 @@ def test_d5_agent_liveliness_has_no_effect_before_host_syncs_over_loopback(
     owner = OrgFsRuntime(
         tmp_path / "owner", node_id="node-owner", author="user:owner",
         device_owner_hint=device_owners.get,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(
         tmp_path / "reader", node_id="node-reader", author="user:reader",
         device_owner_hint=device_owners.get,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     agent = "agent:owner@example.com:node-owner:worker"
     agent_key = KeySpace().actor_liveliness(agent)
     host_key = KeySpace().actor_liveliness("node-owner")

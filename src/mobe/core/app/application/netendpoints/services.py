@@ -271,6 +271,8 @@ class _ServiceConnectOpsMixin:
         source = grant_source if grant_source is not None else self._grant_source()
         scheduler = _ServiceScheduler()
         try:
+            from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
+
             manager = ServiceManager(
                 orgfs=(runtime or self._require_orgfs_runtime()).facade,
                 state=state,
@@ -282,6 +284,7 @@ class _ServiceConnectOpsMixin:
                 actor_host=self._agent_session_domains.actor_hosts.host_for("service-connect"),
                 derived_source=source,
                 after_reconcile=GatewayPass(source, build_grant_gateways(self.state_dir), self._log),
+                desired_state_io_factory=DesiredStateIoPort,
             )
         except BaseException:
             scheduler.shutdown(5.0)

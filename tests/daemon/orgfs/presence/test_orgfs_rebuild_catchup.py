@@ -32,6 +32,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from fnmatch import fnmatch
 import threading
 import time
@@ -222,14 +223,14 @@ def _joined_pair(tmp_path, *, logger=None):
     presence = _Presence(reader_session)
     # Catch-up fixture models private sidecar admission, not directory enrollment (§7).
     device_owners = {"node-owner": "user:owner", "node-reader": "user:reader"}
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get)
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(
         tmp_path / "reader",
         node_id="node-reader",
         author="user:reader",
         device_owner_hint=device_owners.get,
         logger=logger,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     owner.bind_transport(owner_session, supplier_online=lambda _peer: True)
     reader.bind_transport(
         reader_session,
@@ -304,8 +305,8 @@ def _assert_state_text(peer: Peer, space_id: str, node_id: str, expected: str) -
 
 def test_offline_deferred_supplier_survives_rebuild_drain(tmp_path) -> None:
     reader = OrgFsRuntime(
-        tmp_path / "reader", node_id="node-reader", author="user:reader"
-    )
+        tmp_path / "reader", node_id="node-reader", author="user:reader", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         reader._supplier_online = lambda _peer: False
         reader._defer_supplier_online("node-owner")
@@ -381,14 +382,14 @@ def test_directory_anti_entropy_closes_three_member_late_join_gap(
     # Directory convergence follows private sidecar admission (§7), not vice versa.
     device_owners = {"node-alice": "user:alice@example", "node-bob": "user:bob@example", "node-carol": "user:carol@example"}
     alice = OrgFsRuntime(
-        tmp_path / "alice", node_id="node-alice", author="user:alice@example", device_owner_hint=device_owners.get
-    )
+        tmp_path / "alice", node_id="node-alice", author="user:alice@example", device_owner_hint=device_owners.get, 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     bob = OrgFsRuntime(
-        tmp_path / "bob", node_id="node-bob", author="user:bob@example", device_owner_hint=device_owners.get
-    )
+        tmp_path / "bob", node_id="node-bob", author="user:bob@example", device_owner_hint=device_owners.get, 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     carol = OrgFsRuntime(
-        tmp_path / "carol", node_id="node-carol", author="user:carol@example", device_owner_hint=device_owners.get
-    )
+        tmp_path / "carol", node_id="node-carol", author="user:carol@example", device_owner_hint=device_owners.get, 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     bob_online = {"node-alice"}
     runtimes = (alice, bob, carol)
     try:
@@ -475,8 +476,8 @@ def test_directory_anti_entropy_deadline_is_jittered(tmp_path, monkeypatch) -> N
     """F2: members that start together do not pull in lockstep."""
 
     runtime = OrgFsRuntime(
-        tmp_path / "alice", node_id="node-alice", author="user:alice@example"
-    )
+        tmp_path / "alice", node_id="node-alice", author="user:alice@example", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         for spread, expected in ((0.2, 172.0), (-0.2, 148.0)):
             monkeypatch.setattr(
@@ -603,8 +604,8 @@ def test_four_member_sequential_join_earliest_joiner_converges_without_restart(
     device_owners = {f"node-{name}": f"user:{name}@example" for name in nodes}
     runtimes = {
         name: OrgFsRuntime(
-            tmp_path / name, node_id=f"node-{name}", author=f"user:{name}@example", device_owner_hint=device_owners.get
-        )
+            tmp_path / name, node_id=f"node-{name}", author=f"user:{name}@example", device_owner_hint=device_owners.get, 
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         for name in nodes
     }
     bob_online = set(device_owners)
@@ -691,8 +692,8 @@ def test_concurrent_joiners_converge_on_each_other_by_anti_entropy(
     device_owners = {f"node-{name}": f"user:{name}@example" for name in nodes}
     runtimes = {
         name: OrgFsRuntime(
-            tmp_path / name, node_id=f"node-{name}", author=f"user:{name}@example", device_owner_hint=device_owners.get
-        )
+            tmp_path / name, node_id=f"node-{name}", author=f"user:{name}@example", device_owner_hint=device_owners.get, 
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         for name in nodes
     }
     online = {name: set(device_owners) for name in nodes}
@@ -760,8 +761,8 @@ def test_join_against_an_offline_supplier_carries_the_typed_reason(tmp_path) -> 
     """F3's producer: the retry keys on details.reason, never on the message text."""
 
     bus = _Bus()
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner")
-    reader = OrgFsRuntime(tmp_path / "reader", node_id="node-reader", author="user:reader")
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    reader = OrgFsRuntime(tmp_path / "reader", node_id="node-reader", author="user:reader", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         owner.bind_transport(bus.session("node-owner"), supplier_online=lambda _peer: True)
         reader.bind_transport(
@@ -792,7 +793,7 @@ def test_anti_entropy_tick_never_raises(tmp_path, monkeypatch) -> None:
         node_id="node-alice",
         author="user:alice@example",
         logger=lambda level, event, **fields: events.append((level, event, fields)),
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         monkeypatch.setattr(directory_composition, "_directory_sync_jitter", lambda: 0.0)
         assert runtime.anti_entropy_tick(100.0) == 0
@@ -926,7 +927,7 @@ def test_rebuild_catchup_is_deduplicated_and_logged_once(tmp_path, monkeypatch) 
 def test_device_owner_index_reads_space_without_holding_supplier_lock(
     tmp_path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    runtime = OrgFsRuntime(tmp_path / "alice", node_id="node-alice", author="user:alice@example")
+    runtime = OrgFsRuntime(tmp_path / "alice", node_id="node-alice", author="user:alice@example", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         directory = OrgFsDirectoryStore(runtime.facade)
         space_id = runtime.facade.create_space("group-late").space_id

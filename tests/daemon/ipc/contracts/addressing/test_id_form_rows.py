@@ -9,6 +9,7 @@ the whole answer into DAEMON_ERROR.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -156,7 +157,7 @@ class _OrgApp(_FakeApp):
 @pytest.fixture
 def org_app(tmp_path: Path, request) -> Iterator[_FakeApp]:
     provisioned = request.param
-    runtime = OrgFsRuntime(tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}")
+    runtime = OrgFsRuntime(tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     write_device_record(
         tmp_path,
         DeviceRecord(

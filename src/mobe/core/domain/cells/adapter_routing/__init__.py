@@ -2,6 +2,7 @@
 
 from mobe.core.domain.cells.adapter_routing.index import (
     agent_adapter_bindings,
+    agent_adapter_bindings_or_unknown,
     AdapterRoutingConflict,
     AdapterRoutingIndex,
     AdapterRoutingResolution,
@@ -11,6 +12,7 @@ from mobe.core.domain.cells.adapter_routing.index import (
 
 __all__ = [
     "agent_adapter_bindings",
+    "agent_adapter_bindings_or_unknown",
     "AdapterRoutingConflict",
     "AdapterRoutingIndex",
     "AdapterRoutingResolution",

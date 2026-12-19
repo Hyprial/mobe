@@ -22,6 +22,7 @@ from mobe.kernel import EffectRequest, EffectCompleted
 
 from mobe.core.runtime.ports import (
     HarnessDelivery,
+    ProcessFactsObserved as ProcessFactsObserved,
     StreamingHarnessProcess,
     )
 from mobe.kernel  import (
@@ -134,13 +135,6 @@ class ProcessOperation:
 class ProcessOutcome:
     value: object
     facts: ProcessFacts
-
-
-@dataclass(frozen=True, slots=True)
-class ProcessFactsObserved:
-    harness_id: str
-    process_token: str
-    running: bool
 
 
 @dataclass
