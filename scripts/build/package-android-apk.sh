@@ -13,6 +13,10 @@
 # - ABI modes (2026-12-09): defaults to arm64 (arm64-v8a) and also supports
 #   x86_64 so Linux CI runners with x86_64 KVM Android emulators can install
 #   and launch-smoke the packaged APK natively.
+# - MainActivity uses windowSoftInputMode="adjustResize" (#1354, 2026-12-20):
+#   without it the soft keyboard neither resizes nor pans the window, covers the
+#   lower pairing form, and the WebView's 100dvh scroll container cannot bring
+#   发起配对 above the keyboard.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -276,7 +280,7 @@ cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <application android:label="Mobe" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
-    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
