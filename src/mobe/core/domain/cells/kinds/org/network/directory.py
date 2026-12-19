@@ -212,19 +212,6 @@ class OrgFsDirectoryStore(ServiceGrantDocuments):
         if data_problems:
             status["dataProblems"] = data_problems
         return devices, status
-
-
-def owner_devices_for_app(app: Any, org: str) -> list[DirectoryDevice]:
-    fs = app._require_orgfs_runtime().facade
-    quarantine = getattr(app, "_org_directory_quarantine", None)
-    if quarantine is None:
-        quarantine = InvalidDeviceDiagnostics()
-        try:
-            app._org_directory_quarantine = quarantine
-        except AttributeError:
-            pass
-    return OrgFsDirectoryStore(fs, invalid_devices=quarantine).list_devices(org)
-
     def _scan(
         self, org: str
     ) -> tuple[
@@ -810,6 +797,18 @@ def owner_devices_for_app(app: Any, org: str) -> list[DirectoryDevice]:
             sorted(fields),
             sorted(owners),
         )
+
+
+def owner_devices_for_app(app: Any, org: str) -> list[DirectoryDevice]:
+    fs = app._require_orgfs_runtime().facade
+    quarantine = getattr(app, "_org_directory_quarantine", None)
+    if quarantine is None:
+        quarantine = InvalidDeviceDiagnostics()
+        try:
+            app._org_directory_quarantine = quarantine
+        except AttributeError:
+            pass
+    return OrgFsDirectoryStore(fs, invalid_devices=quarantine).list_devices(org)
 
 
 __all__ = [
