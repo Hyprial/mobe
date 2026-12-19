@@ -1,0 +1,4 @@
+appId: app.mobe.mobile
+---
+- tapOn:
+    point: "50%,84%"

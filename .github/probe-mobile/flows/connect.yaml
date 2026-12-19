@@ -1,0 +1,11 @@
+appId: app.mobe.mobile
+---
+- tapOn:
+    text: "立即检查状态"
+    optional: true
+- tapOn:
+    text: "连接"
+    optional: true
+- extendedWaitUntil:
+    visible: "已连接"
+    timeout: 90000

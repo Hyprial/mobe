@@ -1,0 +1,5 @@
+appId: app.mobe.mobile
+---
+- extendedWaitUntil:
+    visible: ".*${MARK}.*"
+    timeout: 90000

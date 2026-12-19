@@ -1,0 +1,18 @@
+appId: app.mobe.mobile
+---
+- tapOn: "引介码 JSON"
+- inputText: ${INTRO}
+- hideKeyboard
+- tapOn: "导入引介码"
+- extendedWaitUntil:
+    visible: "目标电脑"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "8 位配对短码或配对码 JSON"
+    direction: DOWN
+- tapOn: "8 位配对短码或配对码 JSON"
+- inputText: ${SHORT}
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "等待目标电脑确认"
+    timeout: 60000
