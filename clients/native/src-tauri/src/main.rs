@@ -39,6 +39,8 @@
 //!   rather than `tauri://localhost/`, so `STATUS_PAGE` uses the platform's
 //!   scheme/host so status and error navigation are allowed by `on_navigation`.
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 #[cfg(all(not(mobile), not(target_os = "macos")))]
 use mobe_shell_launcher::resolve_bundled_command;
 #[cfg(not(mobile))]

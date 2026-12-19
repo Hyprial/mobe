@@ -54,6 +54,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 GRANT_TTL = 60.0
+IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
 
 
 def _load_verify() -> Any:
@@ -138,6 +139,23 @@ def _resolve_binary(install_dir: Path) -> Path:
     if binary.is_file():
         return binary
     raise FileNotFoundError(f"missing Windows desktop binary: {binary}")
+
+
+def _windows_subsystem(binary: Path) -> int | None:
+    with binary.open("rb") as stream:
+        if stream.read(2) != b"MZ":
+            return None
+        stream.seek(0x3C)
+        pe_offset = int.from_bytes(stream.read(4), "little")
+        stream.seek(pe_offset)
+        if stream.read(4) != b"PE\0\0":
+            return None
+        coff_header_size = 20
+        stream.seek(coff_header_size, 1)
+        optional_header = stream.read(70)
+        if len(optional_header) != 70 or optional_header[:2] not in (b"\x0b\x01", b"\x0b\x02"):
+            return None
+        return int.from_bytes(optional_header[68:70], "little")
 
 
 def _build_app_env(root: Path, *, app_home: bool) -> tuple[dict[str, str], Path, Path]:
@@ -248,6 +266,11 @@ def _drive(
         return
 
     binary = _resolve_binary(install_dir)
+    subsystem = _windows_subsystem(binary)
+    if subsystem != IMAGE_SUBSYSTEM_WINDOWS_GUI:
+        steps.append(Step("desktop-subsystem", "FAIL", f"expected Windows GUI (2), got {subsystem}"))
+        return
+    steps.append(Step("desktop-subsystem", "PASS", "Windows GUI (2)"))
     runtime_dir = _resolve_runtime_dir(install_dir)
     manifest = json.loads((runtime_dir / verify.MANIFEST_NAME).read_text(encoding="utf-8"))
     interpreter = str(runtime_dir / verify.interpreter_relpath(manifest))
