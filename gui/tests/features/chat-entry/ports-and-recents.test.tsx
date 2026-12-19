@@ -244,9 +244,11 @@ describe('ConnectedRecents and MobeCard', () => {
       ],
     };
     const onOpen = vi.fn();
-    render(<ConnectedRecents capabilities={capabilities} ports={ports} selectedId={DOC_DIRECT} onOpen={onOpen} />);
+    render(<ConnectedRecents capabilities={capabilities} ports={ports} selectedId={DOC_DIRECT} onOpen={onOpen} onNew={vi.fn()} />);
 
     const nav = await screen.findByRole('navigation', { name: '最近对话' });
+    expect(within(nav).getByRole('heading', { name: '最近' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: '选择对话对象' })).toBeInTheDocument();
     expect(await within(nav).findByText('小周：明天过一下原型')).toBeInTheDocument();
     expect(within(nav).getByText('整理完了')).toBeInTheDocument();
     expect(within(nav).getByText('还没有消息')).toBeInTheDocument();

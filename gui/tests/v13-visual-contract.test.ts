@@ -18,6 +18,8 @@ const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8'
 const primitivesCss = read('src/styles/primitives.css');
 const buttonSource = read('src/components/ui/button.tsx');
 const chatCss = read('src/features/chat/impl/chat.css');
+const recentsCss = read('src/features/chat/impl/recents/recents.css');
+const shellCss = read('src/app/shell/shell.css');
 const notificationCss = read('src/components/notification.css');
 const agentsCss = read('src/features/agents/impl/agents.css');
 const platformsCss = read('src/features/connections/impl/views/platforms.css');
@@ -74,6 +76,21 @@ describe('PR-A P2 chat containers', () => {
   it('keeps the chat view flush and rounds message bubbles with a radius token', () => {
     expect(block(chatCss, '.chat-view')).not.toContain('border-radius');
     expect(block(chatCss, '.chat-message__bubble')).toContain('border-radius: var(--ui-radius-lg);');
+  });
+});
+
+describe('GUI refresh batch 3 shared chat surfaces', () => {
+  it('keeps one recent-list heading and reserves the picker as a compact action', () => {
+    const heading = block(recentsCss, '.recents__heading');
+    expect(heading).toContain('min-height: var(--ui-control-height-sm);');
+    expect(block(recentsCss, '.recents__heading h2')).toContain('font-size: var(--ui-text-sm);');
+  });
+
+  it('keeps sidebar badges in dedicated geometry and removes the account trigger surface', () => {
+    expect(block(shellCss, '.app-sidebar__feed')).toContain('position: relative;');
+    expect(block(shellCss, '.app-sidebar__count')).toContain('position: absolute;');
+    expect(block(shellCss, '.app-sidebar__notifications .ui-icon-button__badge')).toContain('top: 50%;');
+    expect(block(shellCss, '.app-sidebar__account')).toContain('box-shadow: none;');
   });
 });
 

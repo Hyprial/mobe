@@ -67,9 +67,15 @@
   align-items: center;
   justify-content: center;
   gap: var(--ui-space-2);
+  width: min(100% - var(--ui-space-8), var(--ui-measure-content));
+  margin-inline: auto;
   padding: 0 var(--ui-space-3) var(--ui-space-2);
   font-size: var(--ui-text-sm);
   color: var(--ui-ink-2);
+}
+
+.chat-view[data-chat-kind="group"] .chat-tabs {
+  justify-content: center;
 }
 
 .chat-tabs .ui-tabs {
@@ -223,6 +229,7 @@
 }
 
 .chat-message__quote.ui-button {
+  min-height: var(--ui-control-height-sm);
   height: auto;
   max-width: 100%;
   justify-content: flex-start;
@@ -358,12 +365,20 @@
 .chat-message__reply {
   display: inline-flex;
   align-items: center;
+  min-height: var(--ui-control-height-sm);
   gap: var(--ui-space-1);
+  padding: 0 var(--ui-space-1);
   border: 0;
+  border-radius: var(--ui-radius-pill);
   background: none;
   color: var(--ui-ink-3);
   font: inherit;
   cursor: pointer;
+}
+
+.chat-message__reply:hover:enabled {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-1);
 }
 
 .chat-composer-float {
@@ -380,6 +395,7 @@
   position: relative;
   display: flex;
   align-items: center;
+  min-height: var(--ui-control-height-lg);
   gap: var(--ui-space-2);
   padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid var(--ui-border);
@@ -455,6 +471,7 @@
 .chat-mention__option {
   display: flex;
   align-items: center;
+  min-height: var(--ui-control-height-sm);
   gap: var(--ui-space-2);
   padding: var(--ui-space-2);
   border-radius: var(--ui-radius-md);
@@ -478,6 +495,8 @@
 
 .chat-composer-float__row .ui-icon-button {
   flex: none;
+  width: var(--ui-control-height-sm);
+  height: var(--ui-control-height-sm);
   border-radius: var(--ui-radius-pill);
   background: var(--ui-ground-2);
 }
