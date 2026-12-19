@@ -171,6 +171,43 @@ def test_ios_packaging_script_help_and_fail_closed_env(tmp_path: Path) -> None:
     assert list(home.iterdir()) == []
 
 
+def test_ios_app_store_mode_requires_versions_and_stays_ad_hoc(tmp_path: Path) -> None:
+    """app-store mode checks its versions, team ID and the ad-hoc identity before the host check, on any host."""
+
+    help_run = _run(IOS_SCRIPT, _env(tmp_path), "--help")
+    for token in ("app-store", "MOBE_IOS_MARKETING_VERSION", "MOBE_IOS_BUILD_NUMBER", "MOBE_IOS_TEAM_ID"):
+        assert token in help_run.stdout
+    fake_bin = tmp_path / "fake-bin"
+    _exec(fake_bin / "uname", "printf 'Linux\\n'\n")
+    out = str(tmp_path / "ios-out")
+    cases = [
+        ({}, "MOBE_IOS_MARKETING_VERSION"),
+        ({"MOBE_IOS_MARKETING_VERSION": "0.5.6.3", "MOBE_IOS_BUILD_NUMBER": "7"}, "MOBE_IOS_MARKETING_VERSION"),
+        ({"MOBE_IOS_MARKETING_VERSION": "0.5.06", "MOBE_IOS_BUILD_NUMBER": "7"}, "MOBE_IOS_MARKETING_VERSION"),
+        ({"MOBE_IOS_MARKETING_VERSION": "0.5.6"}, "MOBE_IOS_BUILD_NUMBER"),
+        ({"MOBE_IOS_MARKETING_VERSION": "0.5.6", "MOBE_IOS_BUILD_NUMBER": "0"}, "MOBE_IOS_BUILD_NUMBER"),
+        ({"MOBE_IOS_MARKETING_VERSION": "0.5.6", "MOBE_IOS_BUILD_NUMBER": "7.1.2.3"}, "MOBE_IOS_BUILD_NUMBER"),
+        ({"MOBE_IOS_MARKETING_VERSION": "0.5.6", "MOBE_IOS_BUILD_NUMBER": "7.1"}, "MOBE_IOS_TEAM_ID"),
+        ({"MOBE_IOS_MARKETING_VERSION": "0.5.6", "MOBE_IOS_BUILD_NUMBER": "7.1", "MOBE_IOS_TEAM_ID": "abcde12345"}, "MOBE_IOS_TEAM_ID"),
+        ({"MOBE_IOS_MARKETING_VERSION": "0.5.6", "MOBE_IOS_BUILD_NUMBER": "7.1", "MOBE_IOS_TEAM_ID": "ABCDE1234"}, "MOBE_IOS_TEAM_ID"),
+        (
+            {"MOBE_IOS_MARKETING_VERSION": "0.5.6", "MOBE_IOS_BUILD_NUMBER": "7.1", "MOBE_IOS_TEAM_ID": "ABCDE12345",
+             "MOBE_IOS_SIGN_IDENTITY": "Apple Distribution: X"},
+            "ad-hoc signing (-) only",
+        ),
+    ]
+    for extra, message in cases:
+        env = _env(tmp_path, {"MOBE_IOS_OUT": out, **extra})
+        env["PATH"] = f"{fake_bin}:{env['PATH']}"
+        res = _run(IOS_SCRIPT, env, "app-store")
+        assert res.returncode != 0 and message in res.stderr, (extra, res.stderr)
+    valid = _env(tmp_path, {"MOBE_IOS_OUT": out, "MOBE_IOS_MARKETING_VERSION": "0.5.6", "MOBE_IOS_BUILD_NUMBER": "12.1", "MOBE_IOS_TEAM_ID": "ABCDE12345"})
+    valid["PATH"] = f"{fake_bin}:{valid['PATH']}"
+    res = _run(IOS_SCRIPT, valid, "app-store")
+    assert res.returncode != 0 and "requires macOS with full Xcode" in res.stderr
+    assert list((tmp_path / "home").iterdir()) == []
+
+
 def _go_mod_version() -> str:
     for line in TAILCAT_GO_MOD.read_text(encoding="utf-8").splitlines():
         parts = line.split()

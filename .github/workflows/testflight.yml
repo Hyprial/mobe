@@ -1,0 +1,289 @@
+# Upload one dev commit of the iOS app to TestFlight internal testing (owner approved 2026-12-20).
+# Decisions:
+# - Dispatch-only from refs/heads/dev. The admit job accepts a full lowercase
+#   SHA that is an ancestor of the dispatch SHA and derives the versions:
+#   CFBundleShortVersionString is the first three parts of VERSION at that
+#   commit, CFBundleVersion is run_number.run_attempt, so every run and every
+#   re-run uploads a strictly higher build.
+# - The upload job is the only one allowed to sign for or upload to the App
+#   Store (tests/tooling/release/shell/signing/policy/test_app_store_upload.py).
+#   It runs on the hosted macos-15 image with Xcode 26.3 selected, since App
+#   Store Connect has required the iOS 26 SDK since 2026-04-28, under the
+#   approval-gated release-signing environment.
+# - Signing is manual (owner option B, 2026-12-20): an Apple Distribution
+#   certificate and the App Store profile "mobe CI App Store" for
+#   app.mobe.mobile, both created by hand. Cloud-managed signing is not used
+#   because the App Store Connect API key has the App Manager role. The key
+#   only authenticates the upload.
+# - scripts/build/package-ios-app.sh app-store builds an ad-hoc Mobe.xcarchive
+#   and a manual-signing ExportOptions.plist without credentials. The prepare
+#   step imports the certificate into a temporary keychain under RUNNER_TEMP
+#   (random password, codesign-only access) and installs the profile into the
+#   runner's provisioning profile directories. The always() cleanup step
+#   restores the keychain search list, deletes the keychain, the profiles,
+#   the API key and the export directory.
+# - Upload tool: xcodebuild -exportArchive with destination upload re-signs
+#   and uploads in one call, authenticated with -authenticationKeyPath/
+#   -authenticationKeyID/-authenticationKeyIssuerID. altool's --upload-app is
+#   deprecated, altool is reported missing or unreliable in Xcode 26, and
+#   Transporter is a GUI app. No IPA is kept on the runner or uploaded as an
+#   artifact; this workflow uploads no artifacts at all.
+# - Secrets reach only the step that uses them: the first upload-job step
+#   sees only whether each one is set, so a missing one fails before the build,
+#   the prepare step gets the certificate, its password, the profile and the
+#   team ID, and the upload step gets the three ASC_API_* values. The team ID
+#   is not secret; the build step also gets it, because the archived app is
+#   signed with keychain entitlements under the team prefix (keychain access
+#   fails with OSStatus -34018 without them) and ExportOptions names the team. The .p8 is
+#   written with mode 600 and removed by the upload step and again by cleanup.
+#   The Apple Distribution certificate expires after a year: renewal is in
+#   docs/guides/ios-testflight.md.
+name: TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Full lowercase commit SHA reachable from the dev dispatch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  admit:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+      marketing_version: ${{ steps.verify.outputs.marketing_version }}
+      build_number: ${{ steps.verify.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: verify
+        shell: bash
+        env:
+          TARGET: ${{ inputs.ref }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$(git cat-file -t "$TARGET")" == commit ]] || exit 1
+          git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA" || exit 1
+          version="$(git show "$TARGET:VERSION")"
+          [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || exit 1
+          marketing="${BASH_REMATCH[1]}"
+          [[ "$RUN_NUMBER" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          {
+            printf 'sha=%s\n' "$TARGET"
+            printf 'marketing_version=%s\n' "$marketing"
+            printf 'build_number=%s.%s\n' "$RUN_NUMBER" "$RUN_ATTEMPT"
+          } >> "$GITHUB_OUTPUT"
+
+  upload:
+    needs: admit
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+    runs-on: macos-15
+    environment: release-signing
+    timeout-minutes: 90
+    env:
+      TARGET_SHA: ${{ needs.admit.outputs.sha }}
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      RUSTUP_TOOLCHAIN: '1.93.1'
+      PROFILE_NAME: mobe CI App Store
+    steps:
+      - id: check_app_store_secrets
+        name: Fail early when a release-signing secret or variable is missing
+        env:
+          HAS_IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 != '' }}
+          HAS_IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD != '' }}
+          HAS_IOS_APPSTORE_PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 != '' }}
+          HAS_ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 != '' }}
+          HAS_ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID != '' }}
+          HAS_ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID != '' }}
+          HAS_TEAM_ID: ${{ vars.APPLE_TEAM_ID != '' }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in IOS_DIST_CERT_P12_BASE64 IOS_DIST_CERT_PASSWORD IOS_APPSTORE_PROFILE_BASE64 \
+              ASC_API_KEY_P8_BASE64 ASC_API_KEY_ID ASC_API_ISSUER_ID TEAM_ID; do
+            flag="HAS_$name"
+            if [[ "${!flag}" != true ]]; then
+              printf 'Missing in the release-signing environment: %s\n' "$name" >&2
+              missing=1
+            fi
+          done
+          [[ "$missing" -eq 0 ]] || { printf 'See docs/guides/ios-testflight.md for the secret and variable names.\n' >&2; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: build_app_store_archive
+        name: Build the App Store archive of the selected commit
+        env:
+          MOBE_IOS_MARKETING_VERSION: ${{ needs.admit.outputs.marketing_version }}
+          MOBE_IOS_BUILD_NUMBER: ${{ needs.admit.outputs.build_number }}
+          MOBE_IOS_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          xcodebuild -version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios
+          npm --prefix gui ci --no-audit --no-fund
+          npm --prefix gui run build
+          npm --prefix gui run verify:production-copy
+          MOBE_SKIP_GUI_BUILD=1 MOBE_IOS_OUT="$RUNNER_TEMP/ios-app-store" bash scripts/build/package-ios-app.sh app-store
+      - id: prepare_app_store_credentials
+        name: Import the distribution certificate and install the App Store profile
+        env:
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_APPSTORE_PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 }}
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in IOS_DIST_CERT_P12_BASE64 IOS_DIST_CERT_PASSWORD IOS_APPSTORE_PROFILE_BASE64 TEAM_ID; do
+            export -n "${name?}"
+          done
+          [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { printf 'The release-signing team ID variable is not a 10-character team ID\n' >&2; exit 1; }
+          dir="$RUNNER_TEMP/mobe-ios-signing"
+          keychain="$dir/ios-signing.keychain-db"
+          p12="$dir/distribution.p12"
+          profile="$dir/appstore.mobileprovision"
+          mkdir "$dir"
+          trap 'rm -f "$p12" "$dir/profile.plist"' EXIT
+
+          security list-keychains -d user | sed -E 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/' > "$dir/original-keychains.txt"
+          search=("$keychain")
+          while IFS= read -r kc; do
+            [[ -z "$kc" ]] || search+=("$kc")
+          done < "$dir/original-keychains.txt"
+
+          quote_security() {
+            local value=$1
+            [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || return 1
+            value=${value//\\/\\\\}
+            printf '"%s"' "${value//\"/\\\"}"
+          }
+          run_security() {
+            if ! printf '%s %s\n' "$1" "$2" | security -i >/dev/null 2>&1; then
+              printf 'iOS signing keychain: %s failed\n' "$1" >&2
+              return 1
+            fi
+          }
+          password=$(openssl rand -hex 32)
+          kc_arg=$(quote_security "$keychain")
+          p12_arg=$(quote_security "$p12")
+          if ! passphrase=$(quote_security "$IOS_DIST_CERT_PASSWORD"); then
+            printf 'The distribution .p12 password must be one line\n' >&2
+            exit 1
+          fi
+          run_security create-keychain "-p $password $kc_arg"
+          run_security unlock-keychain "-p $password $kc_arg"
+          security set-keychain-settings -u -t 10800 "$keychain"
+          printf '%s' "$IOS_DIST_CERT_P12_BASE64" | base64 -D > "$p12"
+          run_security import "$p12_arg -k $kc_arg -f pkcs12 -P $passphrase -T /usr/bin/codesign"
+          rm -f "$p12"
+          run_security set-key-partition-list "-S apple-tool:,apple: -s -t private -l \"Imported Private Key\" -k $password $kc_arg"
+          unset password passphrase IOS_DIST_CERT_PASSWORD IOS_DIST_CERT_P12_BASE64
+          security list-keychains -d user -s "${search[@]}"
+          if ! security find-identity -v -p codesigning "$keychain" | grep "Apple Distribution: .*($TEAM_ID)" >/dev/null; then
+            printf 'The imported certificate is not a valid Apple Distribution identity of the team (expired or wrong team?)\n' >&2
+            exit 1
+          fi
+
+          printf '%s' "$IOS_APPSTORE_PROFILE_BASE64" | base64 -D > "$profile"
+          unset IOS_APPSTORE_PROFILE_BASE64
+          security cms -D -i "$profile" > "$dir/profile.plist"
+          uuid=$(plutil -extract UUID raw -o - "$dir/profile.plist")
+          name=$(plutil -extract Name raw -o - "$dir/profile.plist")
+          app_id=$(plutil -extract Entitlements.application-identifier raw -o - "$dir/profile.plist")
+          expires=$(plutil -extract ExpirationDate raw -o - "$dir/profile.plist")
+          [[ "$uuid" =~ ^[0-9A-Fa-f-]{36}$ ]] || { printf 'The App Store profile has no valid UUID\n' >&2; exit 1; }
+          [[ "$name" == "$PROFILE_NAME" ]] || { printf 'The App Store profile is named %s, expected %s\n' "$name" "$PROFILE_NAME" >&2; exit 1; }
+          [[ "$app_id" == "$TEAM_ID.app.mobe.mobile" ]] || { printf 'The App Store profile is for %s, expected %s.app.mobe.mobile\n' "$app_id" "$TEAM_ID" >&2; exit 1; }
+          printf 'App Store profile %s expires %s\n' "$uuid" "$expires"
+          : > "$dir/installed-profiles.txt"
+          for target in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            mkdir -p "$target"
+            [[ ! -e "$target/$uuid.mobileprovision" ]] || { printf 'A profile with this UUID is already installed on the runner\n' >&2; exit 1; }
+            cp "$profile" "$target/$uuid.mobileprovision"
+            printf '%s\n' "$target/$uuid.mobileprovision" >> "$dir/installed-profiles.txt"
+          done
+          rm -f "$profile"
+      - id: upload_to_testflight
+        name: Sign with the distribution certificate and upload to TestFlight
+        env:
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in ASC_API_KEY_P8_BASE64 ASC_API_KEY_ID ASC_API_ISSUER_ID; do
+            export -n "${name?}"
+          done
+          p8="$RUNNER_TEMP/mobe-ios-signing/asc-api-key.p8"
+          trap 'rm -f "$p8"' EXIT
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 -D > "$p8"
+          chmod 600 "$p8"
+          unset ASC_API_KEY_P8_BASE64
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/ios-app-store/Mobe.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ios-app-store/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/ios-export" \
+            -authenticationKeyPath "$p8" \
+            -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID"
+      - id: cleanup_app_store_credentials
+        name: Delete the keychain, the profiles, the API key and the export directory
+        if: always()
+        run: |
+          set -euo pipefail
+          rc=0
+          rm -rf "$RUNNER_TEMP/ios-export" || rc=1
+          dir="$RUNNER_TEMP/mobe-ios-signing"
+          [[ -d "$dir" ]] || exit "$rc"
+          keychain="$dir/ios-signing.keychain-db"
+          if [[ -f "$dir/original-keychains.txt" ]]; then
+            set --
+            while IFS= read -r kc; do
+              [[ -z "$kc" ]] || set -- "$@" "$kc"
+            done < "$dir/original-keychains.txt"
+            security list-keychains -d user -s "$@" || rc=1
+          fi
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain" || rc=1
+          fi
+          if [[ -f "$dir/installed-profiles.txt" ]]; then
+            while IFS= read -r installed; do
+              [[ -z "$installed" ]] || rm -f "$installed" || rc=1
+            done < "$dir/installed-profiles.txt"
+          fi
+          rm -rf "$dir" || rc=1
+          exit "$rc"

@@ -26,6 +26,18 @@ workflows deleted:
   * Workflow triggers on ``workflow_dispatch`` only (no ``pull_request`` or
     ``pull_request_target``); signed job requires ``workflow_dispatch``,
     ``refs/heads/dev``, and ``signing == 'formal'``.
+- TestFlight (owner approved 2026-12-20, option B): App Store signing and
+  upload run only in ``testflight.yml::upload`` (same environment, hosted
+  ``macos-15``), with manual signing, never ``-allowProvisioningUpdates``.
+  ``check_app_store_secrets`` sees only whether each secret is set;
+  ``prepare_app_store_credentials`` alone holds the distribution certificate,
+  its password and the App Store profile (``build_app_store_archive`` and it
+  also get the public ``APPLE_TEAM_ID``) and may create and
+  populate a temporary keychain; ``upload_to_testflight`` alone holds the three
+  ``ASC_API_*`` secrets and runs ``xcodebuild -exportArchive``; the
+  ``always()`` step ``cleanup_app_store_credentials`` may only restore the list
+  and delete the keychain. ``package-ios-app.sh app-store`` stays ad hoc and
+  runs in that job only. Shape checks: ``policy/test_app_store_upload.py``.
 
 Signing still has exactly one tool door: ``package-macos-shell.sh --developer-id``
 with an explicit identity and notary profile, which calls
@@ -126,6 +138,44 @@ SIGNING_SECRET_NAMES = (
     "APPLE_NOTARY_API_ISSUER_ID",
 )
 SIGNING_SECRET_ENV = {name: "${{ secrets." + name + " }}" for name in SIGNING_SECRET_NAMES}
+APP_STORE_WORKFLOW = "testflight.yml"
+APP_STORE_JOB = "upload"
+APP_STORE_CHECK_STEP = "check_app_store_secrets"
+APP_STORE_BUILD_STEP = "build_app_store_archive"
+APP_STORE_PREPARE_STEP = "prepare_app_store_credentials"
+APP_STORE_UPLOAD_STEP = "upload_to_testflight"
+APP_STORE_CLEANUP_STEP = "cleanup_app_store_credentials"
+APP_STORE_CERT_SECRET_NAMES = ("IOS_DIST_CERT_P12_BASE64", "IOS_DIST_CERT_PASSWORD", "IOS_APPSTORE_PROFILE_BASE64")
+APP_STORE_KEY_SECRET_NAMES = ("ASC_API_KEY_P8_BASE64", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID")
+APP_STORE_SECRET_NAMES = (*APP_STORE_CERT_SECRET_NAMES, *APP_STORE_KEY_SECRET_NAMES)
+APP_STORE_STEP_ENVS = {
+    APP_STORE_CHECK_STEP: {
+        **{f"HAS_{name}": "${{ secrets." + name + " != '' }}" for name in APP_STORE_SECRET_NAMES},
+        "HAS_TEAM_ID": "${{ vars.APPLE_TEAM_ID != '' }}",
+    },
+    APP_STORE_BUILD_STEP: {
+        "MOBE_IOS_MARKETING_VERSION": "${{ needs.admit.outputs.marketing_version }}",
+        "MOBE_IOS_BUILD_NUMBER": "${{ needs.admit.outputs.build_number }}",
+        "MOBE_IOS_TEAM_ID": "${{ vars.APPLE_TEAM_ID }}",
+    },
+    APP_STORE_PREPARE_STEP: {
+        **{name: "${{ secrets." + name + " }}" for name in APP_STORE_CERT_SECRET_NAMES},
+        "TEAM_ID": "${{ vars.APPLE_TEAM_ID }}",
+    },
+    APP_STORE_UPLOAD_STEP: {name: "${{ secrets." + name + " }}" for name in APP_STORE_KEY_SECRET_NAMES},
+}
+APP_STORE_PREPARE_COMMANDS = frozenset({
+    "security import", "create-keychain", "unlock-keychain", "set-keychain-settings",
+    "list-keychains -d user -s", "set-key-partition-list",
+})
+APP_STORE_UPLOAD_TOKENS = ("-exportArchive", "-authenticationKey", "ASC_API_")
+APP_STORE_CLOUD_SIGNING = "-allowProvisioningUpdates"
+APP_STORE_PACKAGE = "package-ios-app.sh app-store"
+APP_STORE_STEP_TOKENS = {
+    APP_STORE_CHECK_STEP: frozenset({"ASC_API_"}),
+    APP_STORE_BUILD_STEP: frozenset({APP_STORE_PACKAGE}),
+    APP_STORE_UPLOAD_STEP: frozenset(APP_STORE_UPLOAD_TOKENS),
+}
 PREPARE_CREDENTIALS = "prepare_signing_credentials"
 CLEANUP_CREDENTIALS = "cleanup_signing_credentials"
 SIGNING_NOTARY_PROFILE = "mobe-notary"
@@ -137,12 +187,13 @@ PREPARE_COMMANDS = frozenset({
 CLEANUP_COMMANDS = frozenset({"list-keychains -d user -s", "delete-keychain"})
 DELETED_WORKFLOWS = ("shell-macos-candidate", "shell-macos-signed")
 SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
-APPLE_SECRET = re.compile(r"""\bsecrets\s*(?:\.\s*|\[\s*['"])[a-z0-9_]*(?:APPLE|P12|PFX|PASSWORD|CERTIFICATE|NOTAR|KEYCHAIN|SIGNING|IDENTITY|DEVELOPER)[a-z0-9_]*""", re.I)
+APPLE_SECRET = re.compile(r"""\bsecrets\s*(?:\.\s*|\[\s*['"])[a-z0-9_]*(?:APPLE|P12|PFX|P8|ASC_|APP_?STORE|PASSWORD|CERTIFICATE|NOTAR|KEYCHAIN|SIGNING|IDENTITY|DEVELOPER)[a-z0-9_]*""", re.I)
 SCAN_ROOTS = (".github", ".github", ".agents", ".claude", "scripts", "packaging", "clients")
 CODE_SUFFIXES = {".sh", ".py", ".yml", ".yaml", ".mjs", ".js", ".ps1", ".json", ".toml"}
 KEY_MATERIAL = re.compile(r"\.(p12|pfx|cer|der|p8|key|mobileprovision|provisionprofile|keychain|keychain-db)$", re.I)
 FORBIDDEN_IN_WORKFLOWS = (
     "APPLE_", "stapler", "altool", "keychain-profile", "sign_release", "sign_keychain", "import-certificate",
+    *APP_STORE_UPLOAD_TOKENS, APP_STORE_CLOUD_SIGNING, APP_STORE_PACKAGE,
 )
 SECURITY_IMPORT = re.compile(r"\b(?:security(?:\s+-[a-z]+)*|run_security)\s+import\b")
 NOTARY_TOOL = re.compile(r"\bnotarytool(?:\s+store-credentials\b)?")
@@ -278,10 +329,12 @@ def _command_hits(text: str) -> set[str]:
     return hits
 
 
-def _step_signing_offenders(step: dict[str, Any], where: str, *, signing: bool = False) -> list[str]:
+def _step_signing_offenders(step: dict[str, Any], where: str, *, signing: bool = False, app_store: bool = False) -> list[str]:
     step_id = step.get("id")
     prepare = signing and step_id == PREPARE_CREDENTIALS
     cleanup = signing and step_id == CLEANUP_CREDENTIALS
+    if app_store:
+        return _app_store_step_offenders(step, where)
     env = step.get("env") or {}
     body = {key: value for key, value in step.items() if key != "env"} if prepare else step
     offenders = _unprivileged_signing_offenders(
@@ -300,15 +353,35 @@ def _step_signing_offenders(step: dict[str, Any], where: str, *, signing: bool =
     return offenders
 
 
+def _app_store_step_offenders(step: dict[str, Any], where: str) -> list[str]:
+    step_id = step.get("id")
+    expected_env = APP_STORE_STEP_ENVS.get(step_id)
+    body = {key: value for key, value in step.items() if key != "env"} if expected_env else step
+    allowed = APP_STORE_PREPARE_COMMANDS if step_id == APP_STORE_PREPARE_STEP else CLEANUP_COMMANDS if step_id == APP_STORE_CLEANUP_STEP else frozenset()
+    tokens = APP_STORE_STEP_TOKENS.get(step_id, frozenset())
+    offenders = _unprivileged_signing_offenders(body, where, allowed=allowed, tokens=tokens)
+    run = str(step.get("run") or "")
+    if expected_env and (step.get("env") or {}) != expected_env:
+        offenders.append(f"{where}: expected exactly the registered App Store env in {step_id}")
+    if step_id == APP_STORE_PREPARE_STEP:
+        if not APP_STORE_PREPARE_COMMANDS <= _command_hits(run) or "-T /usr/bin/codesign" not in run or re.search(r"(?:^|\s)-A\b", run):
+            offenders.append(f"{where}: provisioning must install the certificate without allow-all access")
+    if step_id in (APP_STORE_PREPARE_STEP, APP_STORE_UPLOAD_STEP) and re.search(r"\b(?:set\s+-[^\s]*x|set\s+-o\s+xtrace|bash\s+-[^\s]*x)\b", run):
+        offenders.append(f"{where}: credential steps cannot trace commands")
+    if step_id == APP_STORE_CLEANUP_STEP and (step.get("if") != "always()" or not CLEANUP_COMMANDS <= _command_hits(run)):
+        offenders.append(f"{where}: cleanup must always restore the search list and delete the keychain")
+    return offenders
+
+
 def _unprivileged_signing_offenders(
-    value: Any, where: str, *, allowed: frozenset[str] = frozenset(), prepare: bool = False,
+    value: Any, where: str, *, allowed: frozenset[str] = frozenset(), prepare: bool = False, tokens: frozenset[str] = frozenset(),
 ) -> list[str]:
     offenders: list[str] = []
     for text in _strings_of(value):
         if APPLE_SECRET.search(text):
             offenders.append(f"{where}: Apple/keychain secrets are allowed only in provisioning env")
         for forbidden in FORBIDDEN_IN_WORKFLOWS:
-            if forbidden in text and not (prepare and forbidden == "APPLE_"):
+            if forbidden in text and not (prepare and forbidden == "APPLE_") and forbidden not in tokens:
                 offenders.append(f"{where}: forbidden signing reference {forbidden!r}")
         for cmd in sorted(_command_hits(text) - allowed):
             offenders.append(f"{where}: forbidden keychain command {cmd!r}")
@@ -355,12 +428,17 @@ def signing_workflow_offenders(document: dict[str, Any], workflow_name: str) -> 
         if not isinstance(job, dict):
             continue
         is_signing_job = (workflow_name, job_name) == (SIGNING_WORKFLOW, SIGNING_JOB)
+        is_app_store_job = (workflow_name, job_name) == (APP_STORE_WORKFLOW, APP_STORE_JOB)
         where = f"{workflow_name}::{job_name}"
         non_steps = {key: value for key, value in job.items() if key != "steps"}
         offenders.extend(_unprivileged_signing_offenders(non_steps, where))
         for idx, step in enumerate(job.get("steps") or []):
             if isinstance(step, dict):
-                offenders.extend(_step_signing_offenders(step, f"{where} step[{idx}]", signing=is_signing_job))
+                offenders.extend(_step_signing_offenders(step, f"{where} step[{idx}]", signing=is_signing_job, app_store=is_app_store_job))
+        if is_app_store_job:
+            step_ids = [step.get("id") for step in job.get("steps") or [] if isinstance(step, dict) and step.get("id")]
+            if step_ids != [APP_STORE_CHECK_STEP, APP_STORE_BUILD_STEP, APP_STORE_PREPARE_STEP, APP_STORE_UPLOAD_STEP, APP_STORE_CLEANUP_STEP]:
+                offenders.append(f"{where}: expected the check, build, prepare, upload and cleanup steps once each, in order: {step_ids}")
         for text in _strings_of(job):
             if "sign_bundle" in text:
                 offenders.append(f"{workflow_name}::{job_name}: direct sign_bundle reference is forbidden")
@@ -521,13 +599,14 @@ def test_no_repository_file_names_an_apple_secret_or_holds_key_material() -> Non
     assert not APPLE_SECRET.search("${{ secrets.GITHUB_TOKEN }}")
     files = _repository_files()
     assert PACKAGE_SCRIPT in files and set(_workflows()) <= set(files)
-    signing_workflow_path = WORKFLOW_DIRS[0] / SIGNING_WORKFLOW
+    assert APPLE_SECRET.search("${{ secrets.ASC_API_KEY_P8_BASE64 }}") and APPLE_SECRET.search("secrets['APPSTORE_KEY']")
+    expected_secrets = {SIGNING_WORKFLOW: SIGNING_SECRET_NAMES, APP_STORE_WORKFLOW: APP_STORE_SECRET_NAMES * 2}
     for path in files:
         text = path.read_text(encoding="utf-8", errors="ignore")
-        if path == signing_workflow_path:
+        if path.parent == WORKFLOW_DIRS[0] and path.name in expected_secrets:
             matches = [match.group(0) for match in APPLE_SECRET.finditer(text)]
-            assert sorted(matches) == sorted(f"secrets.{name}" for name in SIGNING_SECRET_NAMES), matches
-            assert signing_workflow_offenders(_load_workflow(SIGNING_WORKFLOW), SIGNING_WORKFLOW) == []
+            assert sorted(matches) == sorted(f"secrets.{name}" for name in expected_secrets[path.name]), matches
+            assert signing_workflow_offenders(_load_workflow(path.name), path.name) == []
             continue
         assert not APPLE_SECRET.search(text), path
     tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()

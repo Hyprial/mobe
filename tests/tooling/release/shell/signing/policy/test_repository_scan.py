@@ -9,7 +9,9 @@ not UTF-8 is read with replacement characters, review 38872). What counts as a u
 ``security(1)`` subcommands, in shell or Python argv form; ``codesign`` with
 ``--sign``/``-s`` and an identity other than ``-`` (shell form) or a Python
 argv line naming ``"codesign"`` with ``"--sign"``/``"-s"`` followed by
-anything but ``"-"``. A file with a use must be listed in EXEMPT with the
+anything but ``"-"``; and, since TestFlight (owner approved 2026-12-20), the
+App Store export and upload switches ``-exportArchive``,
+``-allowProvisioningUpdates`` and ``-authenticationKeyPath``/``ID``/``IssuerID``. A file with a use must be listed in EXEMPT with the
 reason it may; every listed file must still have a use (no dead entries). New
 entries only through review of this file. Exemptions are by file, never by
 directory.
@@ -26,7 +28,8 @@ control points are outside the repository).
 ``uses: ./...`` (a local composite action, whose steps no scan above sees in
 the workflow file) is refused in every job that runs on the release Mac
 (``release-macos-arm64`` and ``macos-host``, two runner processes of the same
-macOS account) and in the hosted formal signing job, job-level ``uses:``
+macOS account) and in the hosted formal signing and App Store upload
+jobs, job-level ``uses:``
 included. Workflows are read from
 ``.github/workflows`` and, when present, ``.github/workflows`` (PR #2980
 re-review, item 3). Not covered: a remote action (``uses: owner/action@ref``)
@@ -57,12 +60,15 @@ SUBCOMMANDS = (
 APPLE_TOOL = re.compile(r"\b(notarytool|altool|stapler|spctl)\b")
 SECURITY = re.compile(r"(?<![\w.-])security\b[\"',\s]+(?:-[a-z]\b[\"',\s]+)*(" + SUBCOMMANDS + r")\b")
 CODESIGN_SHELL = re.compile(r"codesign\b[^\n]*?(?:--sign|\s-s)(?:=|\s+)(\"[^\"]*\"|'[^']*'|\S+)")
+APP_STORE_SWITCH = re.compile(r"(?<![\w-])-(?:exportArchive|allowProvisioningUpdates|authenticationKey(?:Path|ID|IssuerID))\b")
 CODESIGN_ARGV = re.compile(r"[\"']codesign[\"'][^\n]*[\"'](?:--sign|-s)[\"']\s*,\s*+(?![\"']-[\"'])")
 HASH_COMMENTS = {".sh", ".bash", ".py", ".yml", ".yaml", ".toml", ".ps1", ""}
 MAC_LABELS = {"release-macos-arm64", "macos-host"}
-HOSTED_SIGNING_JOB = ("package-clients.yml", "desktop-macos-signed")
+HOSTED_SIGNING_JOBS = {("package-clients.yml", "desktop-macos-signed"), ("testflight.yml", "upload")}
 
 EXEMPT = {
+    ".github/workflows/testflight.yml": "TestFlight (owner option B, 2026-12-20): the upload job provisions and deletes a temporary keychain and the App Store profile and runs xcodebuild -exportArchive; per-step boundaries enforced by test_signing_only_by_switch.py and test_app_store_upload.py",
+    "tests/tooling/release/shell/signing/policy/test_app_store_upload.py": "policy test: the App Store upload job's shape and its mutations",
     ".github/workflows/package-clients.yml": "owner option B: hosted signed job provisions and deletes a temporary keychain; per-step boundaries enforced by test_signing_only_by_switch.py",
     "packaging/clients/sign_bundle.py": "the Developer ID signing tool: the one place that signs, notarizes, staples and assesses",
     "packaging/clients/signing/modes.py": "sign_bundle's --check-only / --verify-only (test signature, notary history, final checks)",
@@ -107,6 +113,7 @@ def uses_in(text: str, suffix: str) -> list[str]:
         found += [match.group(0) for match in SECURITY.finditer(line)]
         found += [match.group(0) for match in CODESIGN_SHELL.finditer(line) if match.group(1).strip("\"'") != "-"]
         found += [match.group(0) for match in CODESIGN_ARGV.finditer(line)]
+        found += [match.group(0) for match in APP_STORE_SWITCH.finditer(line)]
     return found
 
 
@@ -155,6 +162,9 @@ def test_the_patterns_catch_each_form_and_spare_the_harmless_ones() -> None:
         'codesign --force --sign "Developer ID Application: X" app',
         "codesign -s ABCDEF app",
         'run("codesign", "--force", "--sign", identity, path)',
+        "xcodebuild -exportArchive -archivePath a.xcarchive",
+        "xcodebuild -exportArchive -allowProvisioningUpdates",
+        'xcodebuild -authenticationKeyPath "$p8" -authenticationKeyID k -authenticationKeyIssuerID i',
     ]
     for line in caught:
         assert uses_in(line, ".sh"), line
@@ -166,6 +176,8 @@ def test_the_patterns_catch_each_form_and_spare_the_harmless_ones() -> None:
         "the security consequence is accepted",
         '["git", "status", "--short"]',
         "# xcrun notarytool submit in a comment",
+        "xcodebuild archive -exportArchived-notes",
+        "# xcodebuild -exportArchive in a comment",
     ]
     for line in spared:
         assert not uses_in(line, ".sh"), line
@@ -180,13 +192,15 @@ def _mac_jobs() -> list[tuple[str, str, dict]]:
         for name, job in (document.get("jobs") or {}).items():
             labels = job.get("runs-on", [])
             labels = {labels} if isinstance(labels, str) else set(labels)
-            if labels & MAC_LABELS or (path.name, name) == HOSTED_SIGNING_JOB:
+            if labels & MAC_LABELS or (path.name, name) in HOSTED_SIGNING_JOBS:
                 found.append((path.name, name, job))
     return found
 
 
 def test_no_job_on_the_release_mac_uses_a_local_action() -> None:
-    """Disallow local actions on release Macs and in the hosted signing job."""
+    """Disallow local actions on release Macs and in the hosted signing and upload jobs."""
+
+    assert {(workflow, name) for workflow, name, _ in _mac_jobs()} >= HOSTED_SIGNING_JOBS
 
     for workflow, name, job in _mac_jobs():
         uses = [str(job.get("uses", ""))] + [str(step.get("uses", "")) for step in job.get("steps") or []]

@@ -1,0 +1,71 @@
+# iOS TestFlight 内测发布
+
+mobe 的 iOS 应用不上架 App Store，只经 TestFlight 内部测试分发到 owner 与受邀内部测试者的 iPhone。
+上传由受保护的工作流 [`testflight.yml`](../../.github/workflows/testflight.yml) 完成：选定一个 dev 提交，
+构建 App Store 归档，用 Apple Distribution 证书手动签名，再以 App Store Connect API key 上传。
+决策记录见 [决策索引](../reference/decisions.md) 中的 TestFlight 条目。
+
+## 前提（一次性）
+
+在 App Store Connect 与 Apple Developer 中准备好：
+
+- App ID `app.mobe.mobile` 与 App Store Connect 里的 iOS app 记录。
+- 一把 App Store Connect API key（Team key，角色 App Manager）。它只用于上传认证，不做云端签名。
+- 一张 Apple Distribution 证书，导出为带私钥的 `.p12`，导出密码为单行。
+- 一份 App Store Connect 类型的描述文件，名称必须是 `mobe CI App Store`，bundle ID `app.mobe.mobile`，
+  绑定上面那张证书。名称写死在 `scripts/build/ios-package/app-store.sh` 的 ExportOptions 中。
+  应用用钥匙串保存设备密钥，归档按 `<Team ID>.app.mobe.mobile` 声明 `keychain-access-groups`；
+  App Store 描述文件默认包含 `<Team ID>.*` 钥匙串组，无需在 App ID 上另开能力。
+
+仓库 `release-signing` 环境中存放（名称不能改，缺任何一项，工作流第一步就失败并列出缺项）：
+
+| 类型 | 名称 | 内容 |
+| --- | --- | --- |
+| secret | `ASC_API_KEY_P8_BASE64` | API key `.p8` 文件的 base64 |
+| secret | `ASC_API_KEY_ID` | API key 的 Key ID |
+| secret | `ASC_API_ISSUER_ID` | Issuer ID |
+| secret | `IOS_DIST_CERT_P12_BASE64` | Apple Distribution `.p12` 的 base64 |
+| secret | `IOS_DIST_CERT_PASSWORD` | `.p12` 导出密码 |
+| secret | `IOS_APPSTORE_PROFILE_BASE64` | `mobe CI App Store` 描述文件（`.mobileprovision`）的 base64 |
+| variable | `APPLE_TEAM_ID` | 10 位 Team ID |
+
+直接从文件写入，不要把内容打印到终端或贴进聊天，例如
+`base64 -i <文件> | gh secret set <名称> -R Hyprial/mobe --env release-signing`。写完删除本地副本。
+
+## 派发一次构建
+
+1. 选一个已在 dev 上的提交，取完整 40 位小写 SHA。
+2. 在 dev 上派发：
+
+   ```sh
+   gh workflow run testflight.yml -R Hyprial/mobe --ref dev -f ref=<完整 SHA>
+   ```
+
+3. `release-signing` 环境需要审批，由 owner 在 Actions 页面批准。
+4. `admit` 校验 SHA 是派发提交的祖先，并计算版本：版本号取该提交 `VERSION` 的前三段（如 `0.5.6.3` → `0.5.6`），
+   构建号为 `run_number.run_attempt`，每次运行和重跑都严格递增。
+5. `upload` 构建、签名、上传，结束时无论成败都删除临时钥匙串、描述文件、`.p8` 与导出目录。
+   工作流不上传任何 artifact，IPA 只发给 Apple。
+
+上传成功后，App Store Connect 处理通常需要几分钟到半小时，之后构建出现在 TestFlight 页。
+若构建显示「缺少出口合规证明」，由 owner 在该构建页回答加密问题；回答前测试者无法安装。
+
+## 添加内部测试者
+
+1. App Store Connect → 用户和访问：被邀请者须是团队成员（任一角色均可）。
+2. 应用 → TestFlight → 内部测试 → 选择或新建群组（如 `mobe 内测`），打开自动分发，可让新构建自动推给群组。
+3. 在群组中添加测试者。对方在 iPhone 安装 TestFlight 应用，用同一 Apple 账户接受邀请后即可安装。
+4. 内部测试最多 100 人，无需 Beta 审核；工作流上传的构建标记为仅限内部测试，不会进入外部测试。
+
+## 证书与描述文件的年度续期
+
+Apple Distribution 证书有效期一年，描述文件随证书失效。到期后 `prepare_app_store_credentials`
+步骤会报「not a valid Apple Distribution identity」。续期步骤：
+
+1. 到期前在 Apple Developer → Certificates 新建 Apple Distribution 证书，导出带私钥的 `.p12`。
+2. 在 Profiles 中编辑 `mobe CI App Store`，改选新证书后重新生成并下载（名称保持不变）。
+3. 用新文件更新 `IOS_DIST_CERT_P12_BASE64`、`IOS_DIST_CERT_PASSWORD` 与 `IOS_APPSTORE_PROFILE_BASE64`。
+4. 派发一次构建验证，再吊销旧证书。
+
+每次运行的日志会打印描述文件的到期时间，便于提前安排续期。API key 不会过期，泄露或成员变动时在
+App Store Connect 吊销并重新生成，更新三个 `ASC_API_*` secret。
