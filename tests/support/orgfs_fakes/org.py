@@ -291,8 +291,9 @@ class FakeOrgFs:
         base_version: str | None = None,
         expect_version: str | None = None,
         create_only: bool = False,
+        atomic_json: bool = False,
     ) -> NodeInfo:
-        del base_version
+        del base_version, atomic_json
         self._guard("write_text")
         self.calls.append(("write_text", space_id, node))
         self.write_versions.append((space_id, node, expect_version))

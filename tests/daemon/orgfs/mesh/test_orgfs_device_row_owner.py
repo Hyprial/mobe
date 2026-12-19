@@ -26,17 +26,22 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pycrdt import Doc
 
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
+from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_remove
 from mobe.core.domain.cells.kinds.org.network.policy import ACL_POLICY_DOC
+from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, Rejected
 from mobe.identity import (
+    DirectoryDevice,
     default_role_grants_document,
     directory_device_path,
     protected_directory_doc_id,
@@ -55,6 +60,7 @@ from tests.daemon.orgfs.mesh.device_rows.support import (
     principal,
     record_text,
 )
+from tests.daemon.orgfs.coordinator.support import clone_node
 from tests.support.tailnet_membership import (
     FakeMembershipSidecar,
     confirm_ipc_removal,
@@ -97,6 +103,77 @@ def _code(outcome: object) -> str | None:
 
 def _device_ids(org: Org, user: str) -> list[str]:
     return [item.device_id for item in org.directory(user).list_devices(ORG)]
+
+
+def _is_atomic_json(org: Org, user: str, path: str) -> bool:
+    info = org.fs(user).stat(org.space_id, path)
+    assert info.doc_id is not None
+    update = org.fs(user).sync_host(org.space_id).read_update(info.doc_id, b"\x00")
+    assert update is not None
+    doc = Doc()
+    doc.apply_update(update[0])
+    return block_map.is_atomic_json(doc)
+
+
+def test_concurrent_device_row_updates_keep_timestamp_valid(org: Org) -> None:
+    row = device(ALICE, "shared-device", address="tcp://10.0.0.7:7447#base")
+    org.directory(ALICE).put_device(ORG, row)
+    org.deliver()
+    replica = clone_node(org[ALICE], org.space_id, principal(ALICE), "node-alice-clone")
+    try:
+        left = device(
+            ALICE,
+            row.device_id,
+            address="tcp://10.0.0.7:7447#left",
+        )
+        right = device(
+            ALICE,
+            row.device_id,
+            address="tcp://10.0.0.7:7447#right",
+        )
+        left = replace(left, updated_at="2026-10-19T05:52:31.793458+00:00")
+        right = replace(right, updated_at="2026-10-19T05:52:31.438541+00:00")
+        OrgFsDirectoryStore(org.fs(ALICE)).put_device(ORG, left)
+        OrgFsDirectoryStore(replica.fs).put_device(ORG, right)
+        path = directory_device_path(ALICE, row.device_id)
+        doc_id = org.fs(ALICE).stat(org.space_id, path).doc_id
+        assert doc_id is not None
+        for target in ("tree", doc_id):
+            left_update = org.fs(ALICE).sync_host(org.space_id).read_update(target, b"\x00")
+            right_update = replica.fs.sync_host(org.space_id).read_update(target, b"\x00")
+            assert left_update is not None and right_update is not None
+            org.fs(ALICE).sync_host(org.space_id).apply_remote(
+                target, right_update[0], right_update[1], replica.node_id
+            )
+            replica.fs.sync_host(org.space_id).apply_remote(
+                target, left_update[0], left_update[1], org[ALICE].node_id
+            )
+        for fs in (org.fs(ALICE), replica.fs):
+            record = json.loads(fs.read_text(org.space_id, path)[0])
+            assert record["updatedAt"] in {
+                "2026-10-19T05:52:31.793458+00:00",
+                "2026-10-19T05:52:31.438541+00:00",
+            }
+            DirectoryDevice.from_record(record)
+    finally:
+        replica.close()
+
+
+def test_put_device_migrates_legacy_plain_json_row(org: Org) -> None:
+    row = device(ALICE, "legacy-device", address="tcp://10.0.0.7:7447#legacy")
+    space_id = org.space_id
+    path = directory_device_path(ALICE, row.device_id)
+    org.fs(ALICE).mkdir(space_id, f"directory/devices/{ALICE}")
+    org.fs(ALICE).write_text(space_id, path, record_text(row))
+    org.deliver()
+
+    updated = replace(row, address="tcp://10.0.0.7:7447#migrated")
+    OrgFsDirectoryStore(org.fs(ALICE)).put_device(ORG, updated)
+    org.deliver()
+
+    for user in (OWNER, ALICE, BOB):
+        assert json.loads(org.fs(user).read_text(space_id, path)[0]) == updated.as_record()
+        assert _is_atomic_json(org, user, path)
 
 
 class _OwnerApp:

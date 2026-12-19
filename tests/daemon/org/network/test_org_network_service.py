@@ -166,7 +166,18 @@ class FakeFs:
         self.dirs.add(key)
         return SimpleNamespace(node_id=path)
 
-    def write_text(self, space_id: str, path: str, content: str, *, create_only: bool = False) -> Any:
+    def write_text(
+        self,
+        space_id: str,
+        path: str,
+        content: str,
+        *,
+        base_version: str | None = None,
+        expect_version: str | None = None,
+        create_only: bool = False,
+        atomic_json: bool = False,
+    ) -> Any:
+        del base_version, expect_version, atomic_json
         if create_only and (space_id, path) in self.docs:
             raise OrgFsError("stale-write", {"path": path})
         self.calls.append(f"write:{space_id}:{path}")

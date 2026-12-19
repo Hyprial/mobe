@@ -575,7 +575,10 @@ def test_node_source_fetches_log_an_invalid_directory_row_once(tmp_path: Path) -
             info.space_id for info in runtime.facade.spaces() if info.name == "group-acme"
         )
         runtime.facade.write_text(
-            org_space, directory_device_path("owner", "broken"), "not json"
+            org_space,
+            directory_device_path("owner", "broken"),
+            '{"invalid":true}',
+            atomic_json=True,
         )
         bridge = application._require_org_context_bridge()
         bridge.logger = lambda _level, event, **_fields: events.append(event)
@@ -607,7 +610,10 @@ def test_the_bridge_shares_the_network_panel_invalid_device_quarantine(
             info.space_id for info in runtime.facade.spaces() if info.name == "group-acme"
         )
         runtime.facade.write_text(
-            org_space, directory_device_path("owner", "broken"), "not json"
+            org_space,
+            directory_device_path("owner", "broken"),
+            '{"changed":true}',
+            atomic_json=True,
         )
         quarantine = _invalid_device_diagnostics(application)
         panel = OrgFsDirectoryStore(

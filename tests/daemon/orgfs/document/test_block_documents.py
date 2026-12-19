@@ -52,6 +52,15 @@ def test_blocks_and_plain_text_cannot_overwrite_each_other():
     assert fs.read_text(space, "other")[0] == "ordinary"
 
 
+def test_atomic_marker_key_is_a_regular_block_key():
+    fs = LocalOrgFs(author="user:alice")
+    space = fs.create_space("marker").space_id
+    value = {"__mobe_atomic_json__": "ordinary"}
+    fs.write_text(space, "marker", wire(**value), create_only=True, blocks=True)
+
+    assert json.loads(fs.read_text(space, "marker")[0]) == value
+
+
 def test_large_block_map_exceeding_text_max_appends_updates_and_rehydrates(tmp_path):
     chunk = "a" * (1_500_000)
 

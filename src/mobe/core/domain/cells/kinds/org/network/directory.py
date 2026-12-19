@@ -41,7 +41,11 @@ import time
 from threading import Lock
 from typing import Any, Callable, Iterable
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import MemberInfo, OrgFs, OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import (
+    MemberInfo,
+    OrgFs,
+    OrgFsError,
+)
 from mobe.identity import (
     DIRECTORY_DIR,
     INVITES_DIR,
@@ -364,11 +368,21 @@ class OrgFsDirectoryStore(ServiceGrantDocuments):
         # Shared roots are created by the org owner during create.  Enrollment
         # creates only the caller's owner-scoped leaf directory.
         self._mkdir_if_absent(space_id, path.rsplit("/", 1)[0])
-        self._fs.write_text(
-            space_id,
-            path,
-            json.dumps(device.as_record(), sort_keys=True, separators=(",", ":")),
-        )
+        value = json.dumps(device.as_record(), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        try:
+            _current, version = self._fs.read_text(space_id, path)
+        except OrgFsError as error:
+            if error.code != "unknown-doc":
+                raise
+            self._fs.write_text(space_id, path, value, atomic_json=True)
+        else:
+            self._fs.write_text(
+                space_id,
+                path,
+                value,
+                expect_version=version,
+                atomic_json=True,
+            )
 
     def is_member(self, org: str, user: str) -> bool:
         """Return whether the exact user principal is a current org member."""
