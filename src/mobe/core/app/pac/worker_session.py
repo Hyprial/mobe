@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from mobe.kernel import read_worker_session_claim
 
-from .pac_errors import PAC_PRINCIPAL_UNVERIFIED, PacError
+from ....error.pac import PAC_PRINCIPAL_UNVERIFIED, PacError
 
 
 @dataclass(frozen=True)
