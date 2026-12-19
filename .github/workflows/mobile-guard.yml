@@ -12,6 +12,10 @@
 # and ad-hoc iOS simulator .app (macos-15) packaging + emulator/simulator launch
 # smoke jobs run on workflow_dispatch and nightly schedule only, with no release
 # publication (owner 2026-12-09: must package and boot cleanly without crashing).
+# The iOS packaging job also builds the credential-free App Store archive
+# (package-ios-app.sh app-store, placeholder team, Xcode 26.3) and checks its
+# plist keys, icon, entitlements and export options, so the TestFlight path is
+# exercised without testflight.yml's credentials (2026-12-20, #1379).
 name: mobile-guard
 
 on:
@@ -30,6 +34,7 @@ on:
       - 'scripts/build/build-tailcat-mobile.sh'
       - 'scripts/build/package-android-apk.sh'
       - 'scripts/build/package-ios-app.sh'
+      - 'scripts/build/ios-package/**'
       - 'tests/tooling/ci/mobile_guard/**'
       - 'tests/tooling/build/test_mobile_packaging_scripts.py'
       - '.github/workflows/mobile-guard.yml'
@@ -216,7 +221,7 @@ jobs:
   package-ios-unsigned:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_packaging != false)
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -254,6 +259,25 @@ jobs:
           cat "$MOBE_IOS_OUT/manifest.json"
           export MOBE_IOS_SMOKE_OUT="$RUNNER_TEMP/mobe-ios-smoke"
           bash scripts/ci/smoke-ios-simulator.sh "$MOBE_IOS_OUT/Mobe.app"
+      - name: Build the credential-free App Store archive and check its contents
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          MOBE_IOS_MARKETING_VERSION: '0.0.1'
+          MOBE_IOS_BUILD_NUMBER: '1'
+          MOBE_IOS_TEAM_ID: AAAAAAAAAA
+        run: |
+          set -euo pipefail
+          export MOBE_IOS_OUT="$RUNNER_TEMP/mobe-ios-app-store-out"
+          MOBE_SKIP_GUI_BUILD=1 bash scripts/build/package-ios-app.sh app-store
+          app="$MOBE_IOS_OUT/Mobe.xcarchive/Products/Applications/Mobe.app"
+          test -f "$app/Assets.car"
+          for key in UILaunchScreen CFBundleIconName DTSDKName DTXcode UIRequiredDeviceCapabilities UISupportedInterfaceOrientations; do
+            plutil -extract "$key" xml1 -o - "$app/Info.plist" >/dev/null
+          done
+          test "$(plutil -extract CFBundleVersion raw -o - "$app/Info.plist")" = 1
+          test "$(plutil -extract teamID raw -o - "$MOBE_IOS_OUT/ExportOptions.plist")" = "$MOBE_IOS_TEAM_ID"
+          codesign -d --entitlements - --xml "$app" | grep -F "$MOBE_IOS_TEAM_ID.app.mobe.mobile" >/dev/null
+          plutil -p "$MOBE_IOS_OUT/Mobe.xcarchive/Info.plist"
       - name: Upload iOS packaging manifest and smoke logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

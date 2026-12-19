@@ -55,7 +55,7 @@ app_store_compile_icon() {
     xcrun actool "$catalog" --compile "$APP_BUNDLE" --platform iphoneos \
         --minimum-deployment-target "$MIN_IOS_VERSION" --app-icon AppIcon \
         --target-device iphone --target-device ipad \
-        --output-partial-info-plist "$partial" >/dev/null
+        --output-partial-info-plist "$partial"
     [[ -f "$APP_BUNDLE/Assets.car" ]] || fail "actool produced no Assets.car"
     /usr/libexec/PlistBuddy -c "Merge $partial" "$APP_BUNDLE/Info.plist" >/dev/null
 }

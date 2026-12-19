@@ -3,8 +3,9 @@
 # - Dispatch-only from refs/heads/dev. The admit job accepts a full lowercase
 #   SHA that is an ancestor of the dispatch SHA and derives the versions:
 #   CFBundleShortVersionString is the first three parts of VERSION at that
-#   commit, CFBundleVersion is run_number.run_attempt, so every run and every
-#   re-run uploads a strictly higher build.
+#   commit, CFBundleVersion is run_number.run_attempt, computed in the upload
+#   job itself (re-running only the failed upload job does not re-run admit),
+#   so every run and every re-run uploads a strictly higher build.
 # - The upload job is the only one allowed to sign for or upload to the App
 #   Store (tests/tooling/release/shell/signing/policy/test_app_store_upload.py).
 #   It runs on the hosted macos-15 image with Xcode 26.3 selected, since App
@@ -63,7 +64,6 @@ jobs:
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
       marketing_version: ${{ steps.verify.outputs.marketing_version }}
-      build_number: ${{ steps.verify.outputs.build_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -73,8 +73,6 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ inputs.ref }}
-          RUN_NUMBER: ${{ github.run_number }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -82,12 +80,9 @@ jobs:
           git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA" || exit 1
           version="$(git show "$TARGET:VERSION")"
           [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || exit 1
-          marketing="${BASH_REMATCH[1]}"
-          [[ "$RUN_NUMBER" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
           {
             printf 'sha=%s\n' "$TARGET"
-            printf 'marketing_version=%s\n' "$marketing"
-            printf 'build_number=%s.%s\n' "$RUN_NUMBER" "$RUN_ATTEMPT"
+            printf 'marketing_version=%s\n' "${BASH_REMATCH[1]}"
           } >> "$GITHUB_OUTPUT"
 
   upload:
@@ -144,7 +139,7 @@ jobs:
         name: Build the App Store archive of the selected commit
         env:
           MOBE_IOS_MARKETING_VERSION: ${{ needs.admit.outputs.marketing_version }}
-          MOBE_IOS_BUILD_NUMBER: ${{ needs.admit.outputs.build_number }}
+          MOBE_IOS_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
           MOBE_IOS_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail

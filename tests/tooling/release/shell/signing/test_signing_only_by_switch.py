@@ -37,7 +37,9 @@ workflows deleted:
   ``ASC_API_*`` secrets and runs ``xcodebuild -exportArchive``; the
   ``always()`` step ``cleanup_app_store_credentials`` may only restore the list
   and delete the keychain. ``package-ios-app.sh app-store`` stays ad hoc and
-  runs in that job only. Shape checks: ``policy/test_app_store_upload.py``.
+  runs in that job and, without any credential (placeholder team), in
+  ``mobile-guard.yml::package-ios-unsigned`` only. Shape checks:
+  ``policy/test_app_store_upload.py``.
 
 Signing still has exactly one tool door: ``package-macos-shell.sh --developer-id``
 with an explicit identity and notary profile, which calls
@@ -155,7 +157,7 @@ APP_STORE_STEP_ENVS = {
     },
     APP_STORE_BUILD_STEP: {
         "MOBE_IOS_MARKETING_VERSION": "${{ needs.admit.outputs.marketing_version }}",
-        "MOBE_IOS_BUILD_NUMBER": "${{ needs.admit.outputs.build_number }}",
+        "MOBE_IOS_BUILD_NUMBER": "${{ github.run_number }}.${{ github.run_attempt }}",
         "MOBE_IOS_TEAM_ID": "${{ vars.APPLE_TEAM_ID }}",
     },
     APP_STORE_PREPARE_STEP: {
@@ -171,6 +173,7 @@ APP_STORE_PREPARE_COMMANDS = frozenset({
 APP_STORE_UPLOAD_TOKENS = ("-exportArchive", "-authenticationKey", "ASC_API_")
 APP_STORE_CLOUD_SIGNING = "-allowProvisioningUpdates"
 APP_STORE_PACKAGE = "package-ios-app.sh app-store"
+APP_STORE_ARCHIVE_CHECK_JOB = ("mobile-guard.yml", "package-ios-unsigned")
 APP_STORE_STEP_TOKENS = {
     APP_STORE_CHECK_STEP: frozenset({"ASC_API_"}),
     APP_STORE_BUILD_STEP: frozenset({APP_STORE_PACKAGE}),
@@ -329,7 +332,9 @@ def _command_hits(text: str) -> set[str]:
     return hits
 
 
-def _step_signing_offenders(step: dict[str, Any], where: str, *, signing: bool = False, app_store: bool = False) -> list[str]:
+def _step_signing_offenders(
+    step: dict[str, Any], where: str, *, signing: bool = False, app_store: bool = False, tokens: frozenset[str] = frozenset(),
+) -> list[str]:
     step_id = step.get("id")
     prepare = signing and step_id == PREPARE_CREDENTIALS
     cleanup = signing and step_id == CLEANUP_CREDENTIALS
@@ -338,7 +343,7 @@ def _step_signing_offenders(step: dict[str, Any], where: str, *, signing: bool =
     env = step.get("env") or {}
     body = {key: value for key, value in step.items() if key != "env"} if prepare else step
     offenders = _unprivileged_signing_offenders(
-        body, where, allowed=PREPARE_COMMANDS if prepare else CLEANUP_COMMANDS if cleanup else frozenset(), prepare=prepare,
+        body, where, allowed=PREPARE_COMMANDS if prepare else CLEANUP_COMMANDS if cleanup else frozenset(), prepare=prepare, tokens=tokens,
     )
     run = str(step.get("run") or "")
     if prepare:
@@ -434,7 +439,10 @@ def signing_workflow_offenders(document: dict[str, Any], workflow_name: str) -> 
         offenders.extend(_unprivileged_signing_offenders(non_steps, where))
         for idx, step in enumerate(job.get("steps") or []):
             if isinstance(step, dict):
-                offenders.extend(_step_signing_offenders(step, f"{where} step[{idx}]", signing=is_signing_job, app_store=is_app_store_job))
+                offenders.extend(_step_signing_offenders(
+                    step, f"{where} step[{idx}]", signing=is_signing_job, app_store=is_app_store_job,
+                    tokens=frozenset({APP_STORE_PACKAGE}) if (workflow_name, job_name) == APP_STORE_ARCHIVE_CHECK_JOB else frozenset(),
+                ))
         if is_app_store_job:
             step_ids = [step.get("id") for step in job.get("steps") or [] if isinstance(step, dict) and step.get("id")]
             if step_ids != [APP_STORE_CHECK_STEP, APP_STORE_BUILD_STEP, APP_STORE_PREPARE_STEP, APP_STORE_UPLOAD_STEP, APP_STORE_CLEANUP_STEP]:

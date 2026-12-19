@@ -65,7 +65,7 @@ def test_the_workflow_is_a_dev_dispatch_with_a_verified_ancestor_ref() -> None:
     assert admit["steps"][0]["with"] == {"fetch-depth": 0, "persist-credentials": False}
     verify = admit["steps"][1]["run"]
     for needle in ('[[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || exit 1', 'git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA" || exit 1',
-                   'git show "$TARGET:VERSION"', "printf 'build_number=%s.%s\\n' \"$RUN_NUMBER\" \"$RUN_ATTEMPT\""):
+                   'git show "$TARGET:VERSION"', "printf 'marketing_version=%s\\n' \"${BASH_REMATCH[1]}\""):
         assert needle in verify, needle
     assert "secrets" not in str(admit)
 
@@ -190,3 +190,22 @@ def test_the_guide_names_the_secrets_and_the_yearly_renewal() -> None:
     for name in (*switch.APP_STORE_SECRET_NAMES, "APPLE_TEAM_ID", "mobe CI App Store", "testflight.yml"):
         assert name in guide, name
     assert "续期" in guide
+
+
+def test_the_mobile_guard_archive_check_builds_without_any_credential() -> None:
+    name, job_name = switch.APP_STORE_ARCHIVE_CHECK_JOB
+    workflow = switch._load_workflow(name)
+    job = workflow["jobs"][job_name]
+    builds = [step for step in job["steps"] if switch.APP_STORE_PACKAGE in str(step.get("run", ""))]
+    assert len(builds) == 1
+    assert builds[0]["env"]["MOBE_IOS_TEAM_ID"] == "AAAAAAAAAA"
+    assert builds[0]["env"]["DEVELOPER_DIR"] == _workflow()["jobs"][JOB]["env"]["DEVELOPER_DIR"]
+    assert "secrets" not in str(job) and "vars." not in str(job) and "environment" not in job
+    assert 'codesign -d --entitlements - --xml "$app"' in builds[0]["run"]
+    assert switch.signing_workflow_offenders(workflow, name) == []
+    other = next(key for key in workflow["jobs"] if key != job_name)
+    workflow["jobs"][other].setdefault("steps", []).append({"run": "bash scripts/build/package-ios-app.sh app-store"})
+    assert switch.signing_workflow_offenders(workflow, name)
+    leaked = switch._load_workflow(name)
+    leaked["jobs"][job_name]["steps"].append({"run": "xcodebuild -exportArchive -archivePath a"})
+    assert switch.signing_workflow_offenders(leaked, name)
