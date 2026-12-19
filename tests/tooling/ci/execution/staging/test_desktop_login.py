@@ -186,7 +186,8 @@ def test_result_contains_only_fixed_fields_and_enums(desktop):
     evidence["states"] = ["pending", "timeout"]
     text = desktop.render(evidence, forbidden=(PASSWORD,))
     data = json.loads(text)
-    assert set(data) == {"status", "step", "code", "checks", "states", "uncovered", "sourceCommit"}
+    assert set(data) == {"status", "step", "code", "checks", "states", "uncovered", "sourceCommit", "firstLaunchStage"}
+    assert data["firstLaunchStage"] is None
     assert set(data["checks"]) == set(desktop.CHECKS)
     assert set(data["checks"].values()) <= {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}
     assert data["uncovered"] == list(desktop.UNCOVERED)
@@ -204,6 +205,56 @@ def test_unknown_values_and_leaked_literals_are_refused(desktop):
     evidence["step"] = PASSWORD
     text = desktop.render(evidence, forbidden=(PASSWORD,))
     assert PASSWORD not in text and json.loads(text)["status"] == "FAIL"
+
+
+@pytest.mark.parametrize(("stage_name", "raw_code", "expected"), [
+    ("init", "NOT_READY", "NOT_READY"),
+    ("init", "RETRY_INIT", "RETRY_INIT"),
+    ("install", "SEED_UNAVAILABLE", "SEED_UNAVAILABLE"),
+    ("install", "NONZERO", "NONZERO"),
+    ("init", "NOT_READY-" + PASSWORD, "UNEXPECTED"),
+    ("init", "UNKNOWN_UPPERCASE", "UNEXPECTED"),
+    ("init", "LOGIN_FAILED", "UNEXPECTED"),
+    (PASSWORD, "NOT_READY", "UNEXPECTED"),
+])
+@pytest.mark.parametrize("exit_code", [None, 1])
+def test_first_launch_reports_only_the_new_bootstrap_failure(
+    desktop, monkeypatch, capsys, stage_name, raw_code, expected, exit_code
+):
+    def run(config, evidence, work):
+        runner = desktop.Desktop(config, evidence, work, Mock())
+        log = work / "bootstrap.log"
+        runner.case = desktop.SimpleNamespace(log=log, binary=work / "app", env={})
+        previous = "stage=install error=SIGNATURE_INVALID status=1\n"
+        log.write_text(previous)
+
+        def start(*args, **kwargs):
+            log.write_text(previous + f"stage={stage_name} error={raw_code} status=1\n")
+            return Mock(**{"poll.return_value": exit_code})
+
+        monkeypatch.setattr(desktop.subprocess, "Popen", start)
+        runner.launch("firstLaunch", 10)
+
+    monkeypatch.setattr(desktop, "execute", run)
+    assert desktop.main() == 1
+    text, data = result_of(desktop)
+    assert data["step"] == "firstLaunch" and data["code"] == expected
+    assert data["firstLaunchStage"] == (None if stage_name == PASSWORD else stage_name)
+    assert data["checks"]["firstLaunch"] == "FAIL" and data["checks"]["cleanup"] == "PASS"
+    assert "UNKNOWN_UPPERCASE" not in text
+    assert_no_secret(text + str(capsys.readouterr()))
+
+
+def test_bootstrap_stage_is_allowlisted_again_at_render(desktop):
+    evidence = desktop.initial_evidence()
+    evidence.update(status="FAIL", step="firstLaunch", code="NOT_READY", firstLaunchStage=PASSWORD)
+    data = json.loads(desktop.render(evidence))
+    assert data["firstLaunchStage"] is None
+    assert_no_secret(json.dumps(data))
+    evidence["firstLaunchStage"] = "init"
+    redacted = json.loads(desktop.render(evidence, forbidden=("NOT_READY",)))
+    assert redacted["step"] == "redaction" and redacted["firstLaunchStage"] is None
+    assert "NOT_READY" not in json.dumps(redacted)
 
 
 def test_a_failure_still_cleans_up_and_never_passes(desktop, monkeypatch):

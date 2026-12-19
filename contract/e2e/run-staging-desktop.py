@@ -77,10 +77,15 @@ STATES = (
     "pending", "authorizing", "promoting", "authenticated", "serving", "stopped", "denied", "expired",
     "cancelled", "accepted", "completed", "ready", "failed", "unknown", "timeout", "other",
 )
-CODES = frozenset({
+BOOTSTRAP_STAGES = ("install", "init")
+BOOTSTRAP_CODES = frozenset({
+    "SEED_UNAVAILABLE", "SIGNATURE_INVALID", "NONZERO", "INVALID_RECEIPT", "SERVICE_INSTALL_FAILED",
+    "NOT_READY", "PROCESS_IO", "TIMEOUT", "OUTPUT_TOO_LARGE", "RETRY_INSTALL", "RETRY_INIT",
+})
+CODES = BOOTSTRAP_CODES | frozenset({
     "NONE", "UNEXPECTED", "DEV_DISPATCH_REQUIRED", "INPUTS_INVALID", "DMG_INVALID", "RUNNER_NOT_CLEAN",
-    "APP_INVALID", "APP_EXITED", "STARTUP_TIMEOUT", "GUI_UNHEALTHY", "RETRY_INSTALL", "RETRY_INIT",
-    "SERVICE_INSTALL_FAILED", "BOOTSTRAP_REPAIR", "APP_HOME_INVALID", "BOOTSTRAP_LOCK", "NONZERO",
+    "APP_INVALID", "APP_EXITED", "STARTUP_TIMEOUT", "GUI_UNHEALTHY",
+    "BOOTSTRAP_REPAIR", "APP_HOME_INVALID", "BOOTSTRAP_LOCK",
     "RECEIPT_INVALID", "SERVICE_NOT_SUPERVISED", "PROFILE_NOT_STAGING", "SIGNED_OUT_MISMATCH",
     "DEFAULT_ORG_LEFTOVER", "DEFAULTS_CHECK_FAILED", "LOGIN_BEGIN_FAILED", "CHALLENGE_ORIGIN_MISMATCH",
     "EMAIL_NOT_VERIFIED", "STAGING_SIGN_IN_FAILED", "STAGING_SESSION_MISMATCH", "STAGING_DEVICE_NOT_FOUND",
@@ -248,7 +253,7 @@ def wait_operation(request, operation_id, *, budget, now=time.monotonic, sleep=t
 
 
 def initial_evidence():
-    return {"status": "BLOCKED", "step": "inputs", "code": "NONE", "states": [],
+    return {"status": "BLOCKED", "step": "inputs", "code": "NONE", "states": [], "firstLaunchStage": None,
             "checks": dict.fromkeys(CHECKS, "NOT_RUN"), "sourceCommit": None}
 
 
@@ -261,7 +266,9 @@ def render(evidence, *, forbidden=()):
             clean, value = False, "FAIL"
         checks[name] = value
     commit = evidence.get("sourceCommit")
+    stage = evidence.get("firstLaunchStage")
     document = {
+        "firstLaunchStage": stage if stage in BOOTSTRAP_STAGES else None,
         "status": evidence["status"] if clean else "FAIL",
         "step": evidence.get("step") if evidence.get("step") in STEPS else "redaction",
         "code": evidence.get("code") if evidence.get("code") in CODES else "UNEXPECTED",
@@ -382,12 +389,18 @@ class Desktop:
         self.session = None
         deadline = time.monotonic() + budget
         while time.monotonic() < deadline:
-            self.require(check, self.proc.poll() is None, "APP_EXITED")
+            exited = self.proc.poll() is not None
             if self.case.log.is_file():
-                found = re.search(r"stage=(?:install|init) error=([A-Z_]+)",
-                                  self.case.log.read_text(errors="replace")[len(baseline):])
+                current = self.case.log.read_text(errors="replace")
+                found = re.search(r"^stage=(\S+) error=(\S+)", current.removeprefix(baseline), re.MULTILINE)
                 if found:
-                    raise CheckFailed(check, found[1] if found[1] in CODES else "UNEXPECTED")
+                    stage, code = found.groups()
+                    if stage not in BOOTSTRAP_STAGES:
+                        raise CheckFailed(check, "UNEXPECTED")
+                    if check == "firstLaunch":
+                        self.evidence["firstLaunchStage"] = stage
+                    raise CheckFailed(check, code if code in BOOTSTRAP_CODES else "UNEXPECTED")
+            self.require(check, not exited, "APP_EXITED")
             self.session = self.session_pid()
             if self.session:
                 break
