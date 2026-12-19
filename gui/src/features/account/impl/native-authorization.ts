@@ -17,9 +17,13 @@
  *   keep carrying it.
  * - `openAuthorization()` reopens the latest URL; without one it fails closed
  *   with a non-retryable answer and opens nothing.
+ * - A login restored from its receipt after a relaunch (a pending
+ *   `readLoginOperation` or status result with `pendingAuthorization`) also
+ *   sets the latest URL, so the restored 「打开授权页」 button opens it. A restore
+ *   never opens the browser by itself: only a login started here auto-opens.
  */
 import type { AuthOpenResult, AuthorizationOpener } from '../../../platform/auth';
-import type { AccountActions, AccountProgress } from './account-types';
+import type { AccountActionResult, AccountActions, AccountProgress } from './account-types';
 import { safeAuthorizationUrl } from './authorization-url';
 
 type OpenFields = Pick<AccountProgress, 'openAvailable' | 'openOpened' | 'openError'>;
@@ -37,6 +41,13 @@ export function withNativeAuthorization(actions: AccountActions, open: Authoriza
   let latest: string | null = null;
   let opened: { key: string; fields: OpenFields | null } | null = null;
 
+  const remember = (account: AccountActionResult): void => {
+    const pending = account.status === 'unknown' ? account.pendingAuthorization : undefined;
+    const url = pending?.event === 'device' ? safeAuthorizationUrl(pending.verificationUri) : undefined;
+    if (url) latest = url;
+  };
+  const read = actions.readLoginOperation;
+  const status = actions.getAccountState;
   const deliver = (listener: (progress: AccountProgress) => void, progress: AccountProgress): void => {
     try { listener(progress); } catch { return; }
   };
@@ -61,6 +72,20 @@ export function withNativeAuthorization(actions: AccountActions, open: Authoriza
 
   return Object.freeze({
     ...actions,
+    ...(read ? {
+      async readLoginOperation(operationId: string): Promise<AccountActionResult> {
+        const account = await read.call(actions, operationId);
+        remember(account);
+        return account;
+      },
+    } : {}),
+    ...(status ? {
+      async getAccountState() {
+        const snapshot = await status.call(actions);
+        remember(snapshot.account);
+        return snapshot;
+      },
+    } : {}),
     ...(subscribe ? {
       subscribeAccountProgress(listener: (progress: AccountProgress) => void): () => void {
         listeners.add(listener);

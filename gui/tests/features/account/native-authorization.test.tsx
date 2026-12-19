@@ -36,7 +36,7 @@ function innerActions() {
   return { actions, push: (progress: AccountProgress) => { for (const listener of listeners) listener(progress); }, listeners };
 }
 
-function mountConnected() {
+function mountConnected(restore = false) {
   const pending = {
     kind: 'login', operationId: 'op-1', state: 'pending', owner: null, receiptId: null,
     verification: { verificationUri: URL_A, userCode: 'ABCD', intervalSeconds: 5, expiresAt: new Date(Date.now() + 300_000).toISOString() },
@@ -44,9 +44,10 @@ function mountConnected() {
   const connection = createBackendConnection({
     async invoke<TResult>(method: string): Promise<TResult> {
       switch (method) {
-        case 'onboarding.status': return { ok: true, phase: 'serving', authenticated: false, deviceReady: false, initialized: false, operations: [], nextActions: [], owner: null } as TResult;
+        case 'onboarding.status': return { ok: true, phase: 'serving', authenticated: false, deviceReady: false, initialized: false,
+          operations: restore ? [{ kind: 'login', operationId: 'op-1', state: 'pending', receiptId: null }] : [], nextActions: [], owner: null } as TResult;
         case 'auth.login.begin': return { ok: true, ...pending } as TResult;
-        case 'auth.operation.get': return new Promise<TResult>(() => undefined);
+        case 'auth.operation.get': return (restore ? Promise.resolve({ ok: true, operation: pending }) : new Promise(() => undefined)) as Promise<TResult>;
         default: throw new Error(`unexpected method ${method}`);
       }
     },
@@ -132,6 +133,23 @@ describe('native authorization opener', () => {
     expect(screen.queryByRole('link', { name: '打开授权页' })).toBeNull();
     await user.click(await screen.findByRole('button', { name: '打开授权页' }));
     expect(openAuthorization).toHaveBeenCalledTimes(2);
+    expect(popup).not.toHaveBeenCalled();
+  });
+
+  it('a login restored after a relaunch opens nothing by itself and its button opens the restored URL', async () => {
+    const popup = vi.spyOn(window, 'open').mockReturnValue(null);
+    const openAuthorization = vi.fn(async () => ({ ok: true, opened: true }));
+    (window as { mobeNativeShell?: unknown }).mobeNativeShell = { openAuthorization };
+    mountConnected(true);
+    const user = userEvent.setup();
+
+    const button = await screen.findByRole('button', { name: '打开授权页' });
+    expect(screen.getByText('授权码：ABCD')).toBeVisible();
+    expect(openAuthorization).not.toHaveBeenCalled();
+    await user.click(button);
+
+    expect(openAuthorization).toHaveBeenCalledExactlyOnceWith(URL_A);
+    expect(screen.queryByText(/无法打开系统浏览器/)).toBeNull();
     expect(popup).not.toHaveBeenCalled();
   });
 
