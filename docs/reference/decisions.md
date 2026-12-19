@@ -93,6 +93,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-webview-floor"></a>GUI Web API 以 WebView 下限为界：Chrome/Android WebView 113（实测模拟器），Safari/iOS 16（iOS 部署目标提高到 16.0），由 BCD 门禁核对 | 2026-12-20 | 协调者裁定（#1373 后续）、[前端组件规范](../guides/frontend-components.md#3-依赖生成与构建) | 生效中 | gui/src、scripts/ci/gui-webview-floor.json、scripts/build/package-ios-app.sh、gate 的 gui-unit | 存量 Object.hasOwn、Array.prototype.at、crypto.randomUUID 在 Safari 16 下可用，不改写 |
 | <a id="d-legacy-gui"></a>独立 src/gui 和旧 app 桌面壳 | 2026-10-27 | [设计记录](../design/gui-retirement-restore-ledger-2026-10-27.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | 旧前端和打包路径 | 旧目录已移除，工具测试中的假路径保留 |
 | <a id="d-shell"></a>第一版原生壳和配套打包线 | 2026-11-14 | [设计记录](../design/core-power-pack-architecture-2026-10-19.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | clients/native、packaging/clients | 后续最小壳复用目录，不恢复旧实现 |
 | <a id="d-single-gui"></a>共享网页 UI 配合最小原生壳 | 2026-11-15 | [设计记录](../design/gui-single-launch-2026-11-14.md) | 生效中 | gui、clients/native | 核对共享页面入口与启动记录 |

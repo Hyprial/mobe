@@ -228,7 +228,7 @@ def test_ios_packaging_script_help_and_fail_closed_env(tmp_path: Path) -> None:
     env = _env(tmp_path)
     help_run = _run(IOS_SCRIPT, env, "--help")
     assert help_run.returncode == 0
-    for token in ("MOBE_IOS_OUT", "simulator|device", "default: 15.0", "CARGO_HOME"):
+    for token in ("MOBE_IOS_OUT", "simulator|device", "default: 16.0", "CARGO_HOME"):
         assert token in help_run.stdout
 
     missing = _run(IOS_SCRIPT, env, "simulator")

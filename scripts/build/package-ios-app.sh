@@ -1,11 +1,17 @@
 #!/bin/bash
 # Reproducible, isolated iOS .app bundle packaging pipeline for Mobe mobile shell.
 # Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
+# - Deployment target 16.0 (2026-12-20, #1373 follow-up): iOS shares the
+#   Safari 16 WebKit floor with macOS 13 so the shared GUI has one WebKit floor.
+#   scripts/ci/gui-webview-floor.json records it and
+#   scripts/ci/check_gui_webview_floor.mjs rejects GUI web APIs above it; see
+#   docs/guides/frontend-components.md. Lower MOBE_IOS_MIN_VERSION only together
+#   with that floor.
 # - Enforces explicit MOBE_IOS_OUT (rejecting $HOME and any ancestor of $HOME)
 #   and target mode (simulator or device) while keeping CARGO_TARGET_DIR,
 #   GOCACHE, GOMODCACHE, GOTELEMETRY=off, XDG_CACHE_HOME, XDG_CONFIG_HOME, and
 #   TMPDIR isolated under MOBE_IOS_OUT.
-# - Aligns default MinimumOSVersion and IPHONEOS_DEPLOYMENT_TARGET to 15.0,
+# - Aligns default MinimumOSVersion and IPHONEOS_DEPLOYMENT_TARGET to 16.0,
 #   builds and verifies gui/dist, builds Go libmobe_tailcat_mobile.a via
 #   scripts/build/build-tailcat-mobile.sh ios, cross-compiles Rust Tauri 2.12.3
 #   mobile binary (--features tauri/custom-protocol) statically linked with
@@ -74,7 +80,7 @@ optional environment variables:
   CARGO_HOME               Cargo home/registry cache directory (inherited if unset)
   GOMODCACHE               Go module cache directory (default: $MOBE_IOS_OUT/go-mod)
   MOBE_IOS_SIGN_IDENTITY   only empty or "-" (ad-hoc) is accepted; any other value fails closed
-  MOBE_IOS_MIN_VERSION     Minimum iOS deployment target (default: 15.0)
+  MOBE_IOS_MIN_VERSION     Minimum iOS deployment target (default: 16.0)
   MOBE_SKIP_GUI_BUILD      Set to 1 to reuse an already built gui/dist directory
   MOBE_IOS_MARKETING_VERSION  app-store only: CFBundleShortVersionString (three integers)
   MOBE_IOS_BUILD_NUMBER       app-store only: CFBundleVersion (one to three integers, increasing)
@@ -172,7 +178,7 @@ validate_isolated_out "$OUT" || fail "unsafe MOBE_IOS_OUT: $OUT"
 GO_BIN="${GO_BIN:-go}"
 CARGO_BIN="${CARGO_BIN:-cargo}"
 RUSTC_BIN="${RUSTC_BIN:-rustc}"
-MIN_IOS_VERSION="${MOBE_IOS_MIN_VERSION:-15.0}"
+MIN_IOS_VERSION="${MOBE_IOS_MIN_VERSION:-16.0}"
 
 need xcodebuild
 need xcrun
