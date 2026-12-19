@@ -32,11 +32,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pycrdt import Doc
 
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_remove
 from mobe.core.domain.cells.kinds.org.network.policy import ACL_POLICY_DOC
+from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, Rejected
 from mobe.identity import (
     DirectoryDevice,
@@ -103,6 +105,16 @@ def _device_ids(org: Org, user: str) -> list[str]:
     return [item.device_id for item in org.directory(user).list_devices(ORG)]
 
 
+def _is_atomic_json(org: Org, user: str, path: str) -> bool:
+    info = org.fs(user).stat(org.space_id, path)
+    assert info.doc_id is not None
+    update = org.fs(user).sync_host(org.space_id).read_update(info.doc_id, b"\x00")
+    assert update is not None
+    doc = Doc()
+    doc.apply_update(update[0])
+    return block_map.is_atomic_json(doc)
+
+
 def test_concurrent_device_row_updates_keep_timestamp_valid(org: Org) -> None:
     row = device(ALICE, "shared-device", address="tcp://10.0.0.7:7447#base")
     org.directory(ALICE).put_device(ORG, row)
@@ -161,6 +173,7 @@ def test_put_device_migrates_legacy_plain_json_row(org: Org) -> None:
 
     for user in (OWNER, ALICE, BOB):
         assert json.loads(org.fs(user).read_text(space_id, path)[0]) == updated.as_record()
+        assert _is_atomic_json(org, user, path)
 
 
 class _OwnerApp:
