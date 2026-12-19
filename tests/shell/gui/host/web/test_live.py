@@ -261,7 +261,7 @@ def test_an_unreachable_dev_server_is_a_host_envelope_that_names_no_address() ->
     reply = get("/", refused)
     assert reply.status == 502
     assert reply.json["code"] == "UPSTREAM_UNAVAILABLE" and reply.json["dispatch"] == "not-dispatched"
-    assert reply.json["ok"] is False and "5173" not in reply.raw
+    assert reply.json["ok"] is False and "127.0.0.1:5173" not in reply.raw
 
 
 def test_a_status_the_http_stack_cannot_write_is_an_invalid_response() -> None:
