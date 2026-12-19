@@ -329,6 +329,32 @@ class StateLifecycle:
 
         return resolve
 
+    def _transport_holder_candidates(self) -> tuple[str, ...]:
+        """Recover host candidates from live transport tokens after a missed announce."""
+
+        with self._resource_lock:
+            session = self._session
+        if session is None:
+            return ()
+        try:
+            samples = session.get_liveliness(
+                f"{KeySpace().prefix}/liveliness/actor/*", timeout=1.0
+            )
+        except Exception:
+            return ()
+        prefix = f"{KeySpace().prefix}/liveliness/actor/"
+        candidates: set[str] = set()
+        for sample in samples:
+            if not sample.key.startswith(prefix):
+                continue
+            try:
+                node = KeySpace.decode_identity(sample.key[len(prefix):])
+            except ValueError:
+                continue
+            if node != self.node_id and self._is_host_peer(node):
+                candidates.add(node)
+        return tuple(sorted(candidates))
+
     def _directory_spaces(self, space_id: str) -> tuple[str, ...]:
         directories = [
             info.space_id for info in self.facade.spaces() if is_org_directory_space(info.name)
@@ -360,7 +386,13 @@ class StateLifecycle:
     def _holder_discovery(self, space_id: str) -> Callable[[], tuple[str, ...]]:
         def discover() -> tuple[str, ...]:
             return tuple(
-                dict.fromkeys((*self._holder_snapshot(space_id), *self._holder_candidates()))
+                dict.fromkeys(
+                    (
+                        *self._holder_snapshot(space_id),
+                        *self._holder_candidates(),
+                        *self._transport_holder_candidates(),
+                    )
+                )
             )
 
         return discover
@@ -654,6 +686,7 @@ class StateLifecycle:
             {
                 *(node for node in self._holder_snapshot(space_id) if node != self.node_id),
                 *(node for node in self._holder_candidates() if node != self.node_id),
+                *(node for node in self._transport_holder_candidates() if node != self.node_id),
             }
         )
         if not holders:
