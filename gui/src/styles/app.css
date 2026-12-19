@@ -1,3 +1,9 @@
+/*
+ * Decision (#1387, 2026-12-20): on coarse pointers every text control is at least --ui-text-lg (16px), with
+ * !important so feature and primitive field styles cannot undercut it. WebKit on iOS zooms the page when a control
+ * under 16px gets focus and keeps the zoom afterwards (the 13px pairing fields left the app at 1.23x). A
+ * maximum-scale viewport would also stop the zoom but takes pinch-zoom away on Android.
+ */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -904,6 +910,15 @@ body {
   min-width: 0;
   overflow-wrap: anywhere;
   font-weight: 600;
+}
+
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="file"]):not([type="color"]):not([type="hidden"]),
+  textarea,
+  select,
+  [contenteditable]:not([contenteditable="false"]) {
+    font-size: var(--ui-text-lg) !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
