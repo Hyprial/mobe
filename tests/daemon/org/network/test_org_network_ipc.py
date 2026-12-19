@@ -193,7 +193,9 @@ def test_directory_discovery_quarantines_invalid_version_across_service_builds(
     monkeypatch.setattr(directory_module, "_INVALID_DEVICE_RETRY_MAX_SECONDS", 20.0)
     created = ipc_org_create(app, create_params(org_key("acme")))
     path = f"directory/devices/{OWNER}/{NODE_ID}.json"
-    app._runtime.facade.write_text(created["spaceId"], path, "not json")
+    app._runtime.facade.write_text(
+        created["spaceId"], path, '{"invalid":true}', atomic_json=True
+    )
     node = app._runtime.facade.stat(created["spaceId"], path)
     original_read = app._runtime.facade.read_text
     invalid_reads = 0
@@ -228,7 +230,9 @@ def test_directory_discovery_quarantines_invalid_version_across_service_builds(
     scan()
     assert invalid_reads == 3, "retry delay is capped at twenty seconds"
 
-    app._runtime.facade.write_text(created["spaceId"], path, "changed, still bad")
+    app._runtime.facade.write_text(
+        created["spaceId"], path, '{"changed":true}', atomic_json=True
+    )
     scan()
     assert invalid_reads == 4, "a new content version bypasses quarantine"
     assert [event for _level, event in app.events].count(

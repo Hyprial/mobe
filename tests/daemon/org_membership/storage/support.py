@@ -142,7 +142,9 @@ class FakeFacade:
         base_version: str | None = None,
         expect_version: str | None = None,
         create_only: bool = False,
+        atomic_json: bool = False,
     ) -> NodeInfo:
+        del base_version, atomic_json
         nodes = self._nodes[space_id]
         existing = nodes.get(path)
         if create_only and existing is not None:
