@@ -30,7 +30,7 @@ mobe 的 iOS 应用不上架 App Store，只经 TestFlight 内部测试分发到
 | variable | `APPLE_TEAM_ID` | 10 位 Team ID |
 
 直接从文件写入，不要把内容打印到终端或贴进聊天，例如
-`base64 -i <文件> | gh secret set <名称> -R Hyprial/mobe --env release-signing`。写完删除本地副本。
+`base64 -i <文件> | gh secret set <名称> --env release-signing`。写完删除本地副本。
 
 ## 派发一次构建
 
@@ -38,7 +38,7 @@ mobe 的 iOS 应用不上架 App Store，只经 TestFlight 内部测试分发到
 2. 在 dev 上派发：
 
    ```sh
-   gh workflow run testflight.yml -R Hyprial/mobe --ref dev -f ref=<完整 SHA>
+   gh workflow run testflight.yml --ref dev -f ref=<完整 SHA>
    ```
 
 3. `release-signing` 环境需要审批，由 owner 在 Actions 页面批准。
