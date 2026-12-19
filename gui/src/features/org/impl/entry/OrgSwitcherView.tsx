@@ -1,12 +1,12 @@
 /*
  * Decision record (GUI rework P3 layer A, 2026-12-09; P3-plan §1.2):
- * - The switcher is `PopoverFrame label="切换组织"` with the heading 「你所在的组织」. Rows follow `org.list` order,
- *   each sub-organisation indented under its parent; the viewed row carries `aria-current` and the selected
+ * - The switcher is `PopoverFrame label="切换组织"` with the heading 「你所在的组织」. Rows follow tree order,
+ *   with child status in the subtitle. The viewed row carries `aria-current` and the selected
  *   surface. A row's button is named by the organisation alone, its role subtitle is its description.
  * - 「管理」 is drawn only on rows the user owns; its accessible name carries the organisation so rows stay
  *   distinguishable. 「加入或创建组织」 sits after a divider and is absent when neither mode is offered.
  */
-import { useId, type CSSProperties } from 'react';
+import { useId } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import { Button, IconButton, TruncatedText } from '../../../../components/primitives';
 import { PopoverFrame } from '../../../../components/shell';
@@ -26,7 +26,6 @@ function SwitcherRow({ row, onSelect, onRoster, onManage }: {
       className={row.current ? 'org-switcher__row org-switcher__row--current' : 'org-switcher__row'}
       data-org={row.id}
       data-depth={row.depth}
-      style={{ '--org-depth': row.depth } as CSSProperties}
     >
       <Button
         variant="ghost"
@@ -39,12 +38,20 @@ function SwitcherRow({ row, onSelect, onRoster, onManage }: {
       >
         <span className="org-switcher__text">
           <TruncatedText className="org-switcher__name">{row.name}</TruncatedText>
-          <span className="org-switcher__role" id={subtitleId}>{row.roleLabel}</span>
+          <span className="org-switcher__role" id={subtitleId}>
+            {row.roleLabel}{row.depth > 0 && ' · 子组织'}
+          </span>
         </span>
       </Button>
       {onRoster && <IconButton icon="gear" label={`组织名册 · ${row.name}`} onClick={() => onRoster(row.id)} />}
       {row.manageable && onManage ? (
-        <Button variant="ghost" size="compact" aria-label={`管理 ${row.name}`} onClick={() => onManage(row.id)}>
+        <Button
+          variant="ghost"
+          size="compact"
+          className="org-switcher__manage"
+          aria-label={`管理 ${row.name}`}
+          onClick={() => onManage(row.id)}
+        >
           管理
         </Button>
       ) : null}

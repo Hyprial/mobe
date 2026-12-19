@@ -98,7 +98,8 @@ describe('the organisation switcher', () => {
       ['group-acme', '0'], ['group-acme-design', '1'], ['group-beta', '0'],
     ]);
     expect(rowOf(switcher, 'group-acme')).toHaveTextContent('所有者 · OrgFS 空间');
-    expect(rowOf(switcher, 'group-acme-design')).toHaveTextContent('成员 · OrgFS 空间');
+    expect(rowOf(switcher, 'group-acme')).not.toHaveTextContent('子组织');
+    expect(rowOf(switcher, 'group-acme-design')).toHaveTextContent('成员 · OrgFS 空间 · 子组织');
     expect(rowOf(switcher, 'group-beta')).toHaveTextContent('角色未确认');
     expect(within(rowOf(switcher, 'group-acme')).getByRole('button', { name: 'acme' })).toHaveAttribute('aria-current', 'true');
     expect(within(rowOf(switcher, 'group-beta')).getByRole('button', { name: 'beta' })).not.toHaveAttribute('aria-current');

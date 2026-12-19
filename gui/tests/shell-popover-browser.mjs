@@ -89,6 +89,68 @@ test('notification contrast, keyboard focus and feedback motion follow the theme
   }
 });
 
+test('organisation switcher columns align across depths and management permissions', async t => {
+  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  t.after(() => browser.close());
+  const cases = { 'onboarding.status': 'first-run-recorded', 'org.list': 'multi-org-with-sub-org' };
+  const problems = [];
+  for (const width of [1440, 760, 320]) {
+    await withContractMockView({ cases }, async view => {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
+      await page.goto(view.launchUrl());
+      await page.getByRole('button', { name: '当前组织，点击切换' }).click();
+      await page.locator('.org-switcher__row').nth(2).waitFor();
+      const rows = await page.locator('.org-switcher__list').evaluate(async list => {
+        await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const body = list.closest('.ui-popover-frame__body');
+        const css = getComputedStyle(body);
+        const left = body.getBoundingClientRect().left + parseFloat(css.paddingLeft);
+        const right = body.getBoundingClientRect().right - parseFloat(css.paddingRight);
+        const text = element => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return range.getBoundingClientRect();
+        };
+        return Array.from(list.children, row => {
+          const bounds = row.getBoundingClientRect();
+          const avatar = row.querySelector('.ui-avatar').getBoundingClientRect();
+          const title = text(row.querySelector('.org-switcher__name'));
+          const role = text(row.querySelector('.org-switcher__role'));
+          const roster = row.querySelector('[aria-label^="组织名册 · "]');
+          const gear = roster.querySelector('svg').getBoundingClientRect();
+          const manage = row.querySelector('[aria-label^="管理 "]');
+          const label = manage && text(manage.querySelector('.ui-button__label'));
+          const target = roster.getBoundingClientRect();
+          const button = manage?.getBoundingClientRect();
+          const fits = (box, content) => box.width >= 24 && box.height >= 24
+            && box.left >= Math.max(left, bounds.left) && box.right <= Math.min(right, bounds.right)
+            && content.width > 0 && box.left <= content.left && content.right <= box.right
+            && box.top <= content.top && content.bottom <= box.bottom;
+          return {
+            depth: row.dataset.depth, avatar: avatar.left, title: title.left, role: role.left,
+            gear: gear.left, manage: label?.left, endInset: label && bounds.right - label.right,
+            textFits: avatar.left >= left && avatar.right <= Math.min(title.left, role.left)
+              && Math.max(title.right, role.right) <= target.left,
+            actionsFit: fits(target, gear) && (!button || (target.right <= button.left && fits(button, label))),
+          };
+        });
+      });
+      assert.deepEqual(rows.map(row => [row.depth, row.manage !== undefined]), [['0', true], ['1', true], ['0', false]]);
+      for (const column of ['avatar', 'title', 'role', 'gear', 'manage']) {
+        const starts = rows.map(row => row[column]).filter(x => x !== undefined);
+        if (Math.max(...starts) - Math.min(...starts) > 1) problems.push({ width, column, starts });
+      }
+      for (const row of rows) {
+        if (!row.textFits || !row.actionsFit || Math.abs(row.title - row.role) > 1
+          || (row.manage !== undefined && row.endInset < 8)) problems.push({ width, row });
+      }
+      await page.close();
+    });
+  }
+  assert.deepEqual(problems, []);
+});
+
 for (const mode of ['dev', 'normal']) {
   test('all sidebar popovers on the ' + mode + ' entry', { timeout: 240_000 }, async () => {
     await withOrgApp({ prefix: 'popover-', mode, scenario: 'success' }, async ({ app }) => {

@@ -1,6 +1,6 @@
 /*
  * Decision record (GUI rework P3 layer A, 2026-12-09): organisation entry styles consume only `--ui-*` tokens.
- * A switcher row is indented by its depth through `--org-depth`; the viewed row uses the selected surface.
+ * All rows share the same action columns, including rows without management rights.
  */
 
 .org-pill {
@@ -43,26 +43,37 @@
 }
 
 .org-switcher__row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--ui-space-2);
-  margin-inline-start: calc(var(--org-depth, 0) * var(--ui-space-5));
+  gap: var(--ui-space-1);
+  padding-inline-end: var(--ui-space-1);
   border-radius: var(--ui-menu-item-radius);
+}
+
+.org-switcher__list:has(.org-switcher__manage) .org-switcher__row {
+  grid-template-columns: minmax(0, 1fr) auto var(--ui-control-height-md);
+}
+
+.org-switcher__row .ui-button.org-switcher__manage {
+  grid-column: -2;
+  min-height: var(--ui-space-8);
 }
 
 .org-switcher__row--current {
   background: var(--ui-surface-selected);
 }
 
-.org-switcher__select {
+.org-switcher__row .org-switcher__select {
   display: flex;
-  flex: 1;
   align-items: center;
   gap: var(--ui-space-2);
   justify-content: flex-start;
   min-width: 0;
   height: auto;
   padding: var(--ui-space-2);
+  padding-inline-end: var(--ui-space-1);
+  border-radius: var(--ui-menu-item-radius);
   text-align: start;
 }
 
@@ -72,13 +83,9 @@
   }
 }
 
-.org-switcher__row .org-switcher__select {
-  justify-content: flex-start;
-  border-radius: var(--ui-menu-item-radius);
-}
-
 .org-switcher__text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 
