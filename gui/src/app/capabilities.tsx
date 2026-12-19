@@ -23,7 +23,9 @@
   wizard, the model-key save adapter, the shared-credential and native-Auth
   readers and the provider login-file ports are gone from this composition.
   `account` carries the sign-in, logout and status actions the settings account
-  section uses. `localManagement`, `upgradeStatus`, `logs` and `diagnostic`
+  section uses. Inside the desktop shell it also carries `openAuthorization`
+  from the shell's injected system-browser opener (#1301); a plain browser
+  composes the same actions without it. `localManagement`, `upgradeStatus`, `logs` and `diagnostic`
   were removed when P4 rebuilt the device page: its route module builds its
   own ports from the client (GUI rework P4, 2026-12-09).
 - Decision record (GUI rework F, critic-486 M2, 2026-12-09): the shell hands a route module the connection's
@@ -54,7 +56,8 @@ import {
 } from '../features/chat-channels';
 import { createAgentsApi, type AgentsApi, type AgentMutationGateway } from '../features/agents';
 import type { AccountActions } from '../features/account';
-import { AccountSessionProvider, createConnectedAccountPort } from '../features/account';
+import { AccountSessionProvider, createConnectedAccountPort, withNativeAuthorization } from '../features/account';
+import { nativeAuthorizationOpener } from '../platform/auth';
 import { createOrgLiveSource, type OrgDomainSource } from '../features/org';
 import { createPlatformIntegrationsApiFromClient, type PlatformIntegrationsApi } from '../features/connections';
 import { createAgentAdapterBindingsFromClient, type AgentAdapterBindingsApi } from '../features/agents';
@@ -110,8 +113,9 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
   const agents = directory.list !== undefined && accessRefusal(methodAccess, 'agent.list') === null
     ? directory : undefined;
   const logout = accountPort.actions.logoutAccount;
+  const nativeOpen = nativeAuthorizationOpener();
   const account: AccountActions = Object.freeze({
-    ...accountPort.actions,
+    ...(nativeOpen ? withNativeAuthorization(accountPort.actions, nativeOpen) : accountPort.actions),
     ...(logout ? {
       logoutAccount: async () => {
         const result = await logout.call(accountPort.actions);

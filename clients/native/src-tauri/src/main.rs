@@ -21,10 +21,19 @@
 //!   navigates to the status page with `#error=…`. The grant only reaches
 //!   `navigate`.
 //! - Guards: main frame = the record's origin or the status page. WKWebView
-//!   can reject a target before it requests a new window, so on macOS a
-//!   primary link click requests an external open separately from navigation.
-//!   External HTTP(S) targets open in the system browser; new windows are
-//!   denied. No IPC command or capability; `withGlobalTauri` is false.
+//!   can reject a target before it requests a new window, so a primary link
+//!   click requests an external open separately from navigation, on every
+//!   desktop platform. External HTTP(S) targets open in the system browser;
+//!   new windows are denied. No IPC command or capability; `withGlobalTauri`
+//!   is false.
+//! - #1301: the injected script also defines `window.mobeNativeShell` with
+//!   `openAuthorization(url)`, the shared GUI's native authorization opener.
+//!   Requests use the refused `mobe-shell.invalid` navigation channel
+//!   (`launcher/src/origin.rs`); an authorization target is checked against
+//!   `hyprial.ai` and the home's `profile.json` issuer, opened with
+//!   `open::that_detached`, and the real outcome is settled back into the page
+//!   with `eval`. Channel requests are honoured only once the record origin is
+//!   known.
 //! - Quit or last window closed: exit is prevented once, the planned stop
 //!   (close stdin, 8 s, SIGTERM to the group, 7 s, SIGKILL) covers both an active
 //!   bootstrap child and the GUI child on a separate thread, then the app
@@ -43,8 +52,9 @@
 use mobe_shell_launcher::resolve_bundled_command;
 #[cfg(not(mobile))]
 use mobe_shell_launcher::{
-    allowed_main_frame, app_environment, ensure_app_home, external_target, spawn, start,
-    status_page_url, ChildProcess, LauncherError, StopBudget, STARTUP_TIMEOUT,
+    allowed_main_frame, app_environment, authorization_answer, authorization_target,
+    ensure_app_home, external_target, profile_issuer, shell_request, spawn, start, status_page_url,
+    ChildProcess, LauncherError, ShellRequest, StopBudget, APP_HOME_DIR, STARTUP_TIMEOUT,
 };
 #[cfg(all(not(mobile), target_os = "macos"))]
 use mobe_shell_launcher::{prepare_gui, BootstrapConfig, TerminationSignals};
@@ -93,29 +103,41 @@ fn status_page() -> Url {
     Url::parse(STATUS_PAGE).expect("static status page URL")
 }
 
-#[cfg(target_os = "macos")]
-fn clicked_external_target(request: &Url, origin: Option<&Url>) -> Option<Url> {
-    let origin = origin?;
-    if request.scheme() != "mobe-external"
-        || request.host_str() != Some("open")
-        || !request.username().is_empty()
-        || request.password().is_some()
-        || request.port().is_some()
-        || request.path() != "/"
-        || request.fragment().is_some()
-    {
-        return None;
+#[cfg(not(mobile))]
+fn selected_home(app: &AppHandle) -> Option<PathBuf> {
+    std::env::var_os("MOBE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            app.path()
+                .home_dir()
+                .ok()
+                .map(|home| home.join(APP_HOME_DIR))
+        })
+}
+
+#[cfg(not(mobile))]
+fn answer_shell_request(app: &AppHandle, request: ShellRequest, origin: Option<&Url>) {
+    match request {
+        ShellRequest::Link(target) => {
+            if let Some(target) = external_target(&target, origin) {
+                let _ = open::that_detached(target.as_str());
+            }
+        }
+        ShellRequest::Authorize { id, target } => {
+            let issuer = selected_home(app).and_then(|home| profile_issuer(&home));
+            let target = authorization_target(&target, issuer.as_ref());
+            let opened = target
+                .as_ref()
+                .is_some_and(|target| open::that_detached(target.as_str()).is_ok());
+            let answer = authorization_answer(target.as_ref(), opened);
+            if let Some(window) = app.get_webview_window(WINDOW) {
+                let _ = window.eval(format!(
+                    "window.__mobeShellSettle && window.__mobeShellSettle({id}, {answer})"
+                ));
+            }
+        }
     }
-    let mut pairs = request.query_pairs();
-    let (key, value) = pairs.next()?;
-    if key != "url" || pairs.next().is_some() {
-        return None;
-    }
-    let target = Url::parse(&value).ok()?;
-    if !target.username().is_empty() || target.password().is_some() {
-        return None;
-    }
-    external_target(&target, Some(origin))
 }
 
 #[cfg(not(mobile))]
@@ -420,9 +442,8 @@ fn main() {
             let window_shell = Arc::clone(&setup_shell);
             let window =
                 WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()));
-            #[cfg(target_os = "macos")]
-            let window = window.initialization_script(include_str!("external-links.js"));
             window
+                .initialization_script(include_str!("external-links.js"))
                 .title("mobe")
                 .inner_size(1180.0, 820.0)
                 .on_navigation(move |candidate| {
@@ -435,9 +456,11 @@ fn main() {
                             return false;
                         }
                     }
-                    #[cfg(target_os = "macos")]
-                    if let Some(target) = clicked_external_target(candidate, origin.as_ref()) {
-                        let _ = open::that_detached(target.as_str());
+                    if let Some(request) = shell_request(candidate) {
+                        if origin.is_some() {
+                            answer_shell_request(&retry_app, request, origin.as_ref());
+                        }
+                        return false;
                     }
                     allowed_main_frame(candidate, origin.as_ref(), &status)
                 })
@@ -525,51 +548,5 @@ mod startup_tests {
             take_retry(&shell, &status_page().join("?retry").unwrap()),
             None
         );
-    }
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::*;
-
-    fn request(target: &str) -> Url {
-        let mut request = Url::parse("mobe-external://open/").unwrap();
-        request.query_pairs_mut().append_pair("url", target);
-        request
-    }
-
-    #[test]
-    fn link_click_opens_externally_without_allowing_webview_navigation() {
-        let origin = Url::parse("http://127.0.0.1:41234/").unwrap();
-        let target = "https://verify.example/device?code=a%2Bb&next=%2F#confirm";
-        let click = request(target);
-        assert_eq!(
-            clicked_external_target(&click, Some(&origin))
-                .unwrap()
-                .as_str(),
-            target
-        );
-        assert!(!allowed_main_frame(&click, Some(&origin), &status_page()));
-        assert!(clicked_external_target(&click, None).is_none());
-        assert!(clicked_external_target(&Url::parse(target).unwrap(), Some(&origin)).is_none());
-    }
-
-    #[test]
-    fn link_click_refuses_same_origin_non_http_and_ambiguous_requests() {
-        let origin = Url::parse("http://127.0.0.1:41234/").unwrap();
-        for target in [
-            "http://127.0.0.1:41234/device",
-            "https://user@verify.example/device",
-            "file:///tmp/test",
-            "javascript:alert(1)",
-            "about:blank",
-        ] {
-            assert!(clicked_external_target(&request(target), Some(&origin)).is_none());
-        }
-        let mut duplicate = request("https://verify.example/device");
-        duplicate
-            .query_pairs_mut()
-            .append_pair("url", "https://other.example/");
-        assert!(clicked_external_target(&duplicate, Some(&origin)).is_none());
     }
 }

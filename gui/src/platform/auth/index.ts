@@ -148,3 +148,20 @@ export function createNativeAuthClient(capability: AuthClient): AuthClient {
     },
   };
 }
+
+/** Opens one authorization URL in the system browser; the answer never echoes the URL. */
+export type AuthorizationOpener = (url: string) => Promise<AuthOpenResult>;
+
+/**
+ * The desktop shell's injected opener (`window.mobeNativeShell`), or undefined in
+ * a plain browser. Presence is the only native signal; every answer is normalized.
+ */
+export function nativeAuthorizationOpener(scope: unknown = globalThis): AuthorizationOpener | undefined {
+  const shell = (scope as { readonly mobeNativeShell?: unknown } | null)?.mobeNativeShell;
+  const open = (shell as { readonly openAuthorization?: unknown } | null | undefined)?.openAuthorization;
+  if (typeof open !== 'function') return undefined;
+  return async url => {
+    try { return normalizeOpenAnswer(await open.call(shell, url)); }
+    catch (error) { return normalizeOpenError(error); }
+  };
+}
