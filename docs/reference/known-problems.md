@@ -301,6 +301,7 @@
 | KP-467 | 脚本安装升级失败后 `mobe` 命令消失 | 修复中，已验证重跑安装脚本可恢复，2026-12-16 |
 | KP-468 | Discord 网关收到关闭码 4002 后，测试等待第二次连接超时 | 待查，原因 UNKNOWN，2026-12-17 |
 | KP-469 | macOS 上 TTY 交接测试超时、主端查询报错与描述符清理失败 | 待测，2026-12-18 |
+| KP-470 | Zenoh detach 测试第三个监听器绑定时报端口占用 | 单次观察，待复核，2026-12-19 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5256,3 +5257,10 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与依据。macOS、Python 3.12，`uv run pytest -q tests/daemon/ipc/platform/test_tty_handoff.py` 在未改产品的 `1993908c88` 上为 19 通过、1 跳过、2 失败、1 清理错误。`test_cli_pty_handoff_waits_for_viewer_and_restores_terminal` 等待超时，`test_reject_invalid_descriptors[master]` 在 `os.ttyname` 报 `Errno 34`，`[two]` 结束时有一个描述符未释放。`22669f0404` 的调用方测试集复现相同三项。
 - 影响与规避。此环境无法用该文件证明 TTY 交接通过；真实终端影响和根因 UNKNOWN。暂无已验证规避办法，单列该文件的基线与候选结果，不用其他 IPC 测试替代。
 - 负责人。本机 IPC 与终端交接维护者。
+
+## KP-470 Zenoh detach 测试第三个监听器绑定时报端口占用
+
+- 现象与依据。2026-12-19，[#1370 首轮 pytest (1)](https://github.com/Hyprial/mobe/actions/runs/50501257223/job/155824901145) 在 `ff16368e7b` 的 `tests/daemon/forwarding/redial/test_detach_zenoh.py:349` 创建第三个监听器 `peer_configured` 时，`zenoh.open` 报 `Address already in use (os error 98)`。日志和 JUnit 均指向同一用例，尚未执行 detach 断言。
+- 影响与原因。该分片失败。测试先分别探测并释放三个端口，再依次绑定。端口可能被重复分配或被其他进程占用，当时的占用方未知。没有证据表明产品的 detach 行为异常。
+- 决定与规避。待复核。以 [50502773382](https://github.com/Hyprial/mobe/actions/runs/50502773382) 为最新一次的 100 个 gate 共 109 次尝试，抓取时 50 个失败和 28 个取消的 pytest 分片日志中仅上述一例。保留首轮日志并单独重跑失败分片。再次出现同一错误时，优先验证让监听器直接绑定端口 0 并回读实际地址的测试方案。
+- 负责人。转发与 Zenoh 集成测试维护者。
