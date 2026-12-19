@@ -2,7 +2,7 @@
 
 [全部页面](./README.md) · [旅程总览](../README.md)
 
-截图来自小周和 Alice 两个 HTML 原型。每张图标明操作者和状态，点击可放大。勾选项是产品验收标准，默认未验收。dev 对照来自 [f73a982](https://github.com/Hyprial/mobe/tree/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53) 的源码，未实测产品。
+截图来自小周和 Alice 两个 HTML 原型。每张图标明操作者和状态，点击可放大。勾选项是产品验收标准，默认未验收。原型版本为小周 bbef5d8c 和 Alice 3e288b40。历史 dev 对照来自 [f73a982](https://github.com/Hyprial/mobe/tree/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53) 的源码，当前 internal 版本待测。
 
 - [S01 用户设置入口](./settings.md#s01)　Alice · 按任务找到独立设置项
 - [S02 显示名称](./settings.md#s02)　Alice · 更新对外显示名称
@@ -232,7 +232,7 @@
 - [ ] 确认后无法直接查看之前的聊天
 - [ ] 不误停后台服务
 
-**产品对照**　原型切换界面。后台服务和再次登录限制需在产品验证
+**产品对照**　退出仅影响当前登录。后台服务与 Agent 运行情况需在真实产品核实
 
 [LogoutConfirmView.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/account/impl/settings/LogoutConfirmView.tsx) · [UserSettingsView.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/account/impl/settings/UserSettingsView.tsx)
 

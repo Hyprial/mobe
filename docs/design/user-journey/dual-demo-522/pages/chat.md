@@ -2,10 +2,10 @@
 
 [全部页面](./README.md) · [旅程总览](../README.md)
 
-截图来自小周和 Alice 两个 HTML 原型。每张图标明操作者和状态，点击可放大。勾选项是产品验收标准，默认未验收。dev 对照来自 [f73a982](https://github.com/Hyprial/mobe/tree/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53) 的源码，未实测产品。
+截图来自小周和 Alice 两个 HTML 原型。每张图标明操作者和状态，点击可放大。勾选项是产品验收标准，默认未验收。原型版本为小周 bbef5d8c 和 Alice 3e288b40。历史 dev 对照来自 [f73a982](https://github.com/Hyprial/mobe/tree/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53) 的源码，当前 internal 版本待测。
 
-- [17-01 找到新群](./chat.md#17-01)　Alice · 从接待私聊转到正确的群
-- [18-01 群聊和成员名册](./chat.md#18-01)　Alice · 核实本人、服务对象和入群结果
+- [17-01 从会话或搜索找群](./chat.md#17-01)　Alice · 找到已加入的原群
+- [18-01 群详情与成员名册](./chat.md#18-01)　Alice · 核实本人、对象和权限
 - [18-02 核对 Code 身份](./chat.md#18-02)　Alice · 区分同名 Agent
 - [19-01 选择提及对象](./chat.md#19-01)　Alice · 把问题发给群内指定 Agent
 - [20-01 发送现场问题](./chat.md#20-01)　Alice · 生成一条能当场核对的新问题
@@ -13,76 +13,78 @@
 
 ## 17-01
 
-### 找到新群 · Alice
+### 从会话或搜索找群 · Alice
 
-**目标**　从接待私聊转到正确的群
+**目标**　找到已加入的原群
 
-**进入条件**　已由任一路径加入
+**进入条件**　任一路线加人成功
 
-**页面内容**　打开群聊、最近会话、搜索
+**页面内容**　最近会话、搜索、群名、入群结果
 
 **操作与反馈**
 
-1. 核对新出现的群名
-2. 可点“打开群聊”或从最近会话进入
-3. 另测搜索 Hyprial 服务群，选择同一条群记录
+1. 先查最近会话
+2. 从最近会话进入原群
+3. 返回私聊，再搜索群全名并点对话结果
 
-**异常与恢复**　未出现时先核实名册和同步状态。已是成员时不要重复申请
+**异常与恢复**　暂不可见时核对账号和同步状态，名册已有本人不重复申请
 
 **验收**
 
-- [ ] 两条路径都能找到原群
-- [ ] 无历史消息也能打开
-- [ ] 未获准时不能进入
+- [ ] 两条路径均能发现无历史消息的原群
+- [ ] 没有重复会话
+- [ ] 无需专用跳转按钮
 
-**产品对照**　dev 需实测无消息群的发现和搜索索引同步，不能只测已有消息的群
+**产品对照**　需测真实索引更新和跨设备同步
 
 [use-conversation-directory.ts](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/recents/use-conversation-directory.ts) · [SearchView.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat-search/impl/SearchView.tsx)
 
-| Alice · 人工加入后 | Alice · 预批加入后 |
+| Alice · 手动添加后 | Alice · Agent添加后 |
 | --- | --- |
-| [![Alice · 人工加入后](./shots/new.png)](./shots/new.png) | [![Alice · 预批加入后](./shots/newBot.png)](./shots/newBot.png) |
+| [![Alice · 手动添加后](./shots/new.png)](./shots/new.png) | [![Alice · Agent添加后](./shots/newBot.png)](./shots/newBot.png) |
 
-| Alice · 按群全名搜索 |
+| Alice · 按完整群名搜索 |
 | --- |
-| [![Alice · 按群全名搜索](./shots/search.png)](./shots/search.png) |
+| [![Alice · 按完整群名搜索](./shots/search.png)](./shots/search.png) |
 
 
 ## 18-01
 
-### 群聊和成员名册 · Alice
+### 群详情与成员名册 · Alice
 
-**目标**　核实本人、服务对象和入群结果
+**目标**　核实本人、对象和权限
 
-**进入条件**　已打开目标群
+**进入条件**　已从小周或接待 Agent 私聊切到目标群
 
-**页面内容**　群标题、群成员、添加记录、返回群聊
+**页面内容**　群名、输入框、群详情、群成员、成员详情
 
 **操作与反馈**
 
-1. 核对 Hyprial 服务群
-2. 点“群成员”，查 Alice、小周、Code
-3. 点 Code 看详情，或返回群聊去 19-01
+1. 不要输入文字，先核对群名、占位和辅助功能描述
+2. 点顶部群名，核对 Alice、小周、Code
+3. 点“成员详情”核对身份，返回群聊
+4. 切回私聊复查提示
 
-**异常与恢复**　同名群按组织和成员核对。缺少 Code 时联系管理员，不替换成其他 Agent
+**异常与恢复**　目标不符时不发送。缺少 Code 时联系群创建者
 
 **验收**
 
-- [ ] 没有空白欢迎页
-- [ ] 两条路径样例均为 3 位成员
-- [ ] 返回保留原群
+- [ ] 无空白欢迎页
+- [ ] 群名和空输入框立即指向当前群，不能残留“给 小周 发消息”
+- [ ] 聊天区不外露群成员按钮
+- [ ] 普通成员可查看但不能添加
 
-**产品对照**　原型添加记录用于说明路径，产品按真实名册验收，不要求新增记录接口
+**产品对照**　原型的添加记录用于说明来源。真实验收以成员身份和目标群标识为准
 
-[GroupPanel.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/panel/GroupPanel.tsx) · [MessageRow.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/message/MessageRow.tsx)
+[GroupPanel.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/panel/GroupPanel.tsx) · [Composer.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/composer/Composer.tsx) · [MessageRow.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/message/MessageRow.tsx)
 
-| Alice · 直接进入群聊 | Alice · 人工加入记录 |
+| Alice · 进入群聊 | Alice · 普通成员的群详情 |
 | --- | --- |
-| [![Alice · 直接进入群聊](./shots/group.png)](./shots/group.png) | [![Alice · 人工加入记录](./shots/list.png)](./shots/list.png) |
+| [![Alice · 进入群聊](./shots/group.png)](./shots/group.png) | [![Alice · 普通成员的群详情](./shots/apanel.png)](./shots/apanel.png) |
 
-| Alice · 预批加入记录 |
-| --- |
-| [![Alice · 预批加入记录](./shots/listBot.png)](./shots/listBot.png) |
+| Alice · 手动添加记录 | Alice · Agent添加记录 |
+| --- | --- |
+| [![Alice · 手动添加记录](./shots/list.png)](./shots/list.png) | [![Alice · Agent添加记录](./shots/listBot.png)](./shots/listBot.png) |
 
 
 ## 18-02
@@ -97,8 +99,8 @@
 
 **操作与反馈**
 
-1. 点 Code
-2. 核对所有者小周和标识
+1. 在原群点顶部群名，点成员详情
+2. 点 Code，核对所有者小周和 Agent 标识
 3. 返回名册，再回原群
 
 **异常与恢复**　身份不符停止提及。设备不可达时联系所有者
@@ -177,9 +179,9 @@
 
 [Composer.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/composer/Composer.tsx) · [MessageRow.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/message/MessageRow.tsx)
 
-| Alice · 发送前草稿 |
-| --- |
-| [![Alice · 发送前草稿](./shots/question.png)](./shots/question.png) |
+| Alice · 发送前草稿 | Alice · 已发出待回复 |
+| --- | --- |
+| [![Alice · 发送前草稿](./shots/question.png)](./shots/question.png) | [![Alice · 已发出待回复](./shots/sent.png)](./shots/sent.png) |
 
 
 ## 21-01

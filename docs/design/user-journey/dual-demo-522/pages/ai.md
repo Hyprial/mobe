@@ -2,8 +2,9 @@
 
 [全部页面](./README.md) · [旅程总览](../README.md)
 
-截图来自小周和 Alice 两个 HTML 原型。每张图标明操作者和状态，点击可放大。勾选项是产品验收标准，默认未验收。dev 对照来自 [f73a982](https://github.com/Hyprial/mobe/tree/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53) 的源码，未实测产品。
+截图来自小周和 Alice 两个 HTML 原型。每张图标明操作者和状态，点击可放大。勾选项是产品验收标准，默认未验收。原型版本为小周 bbef5d8c 和 Alice 3e288b40。历史 dev 对照来自 [f73a982](https://github.com/Hyprial/mobe/tree/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53) 的源码，当前 internal 版本待测。
 
+- [05-00 个人 mobe 接入页](./ai.md#05-00)　Alice、小周 · 只在使用个人 mobe 时要求接入 AI
 - [05-01 检测环境与选择引擎](./ai.md#05-01)　Alice · 只准备本次需要的工具
 - [05-02 原生与网关接入](./ai.md#05-02)　Alice · 避免给原生路径多装一个网关
 - [05-03 自动安装](./ai.md#05-03)　Alice · 经用户确认后补齐必要依赖
@@ -15,6 +16,41 @@
 - [06-05 启动失败与重试](./ai.md#06-05)　Alice · 只恢复失败的步骤
 - [07-01 在原会话发首问](./ai.md#07-01)　Alice · 未加入组织就能向 mobe 发问
 - [08-01 核对个人首答](./ai.md#08-01)　Alice · 确认模型确实可用
+
+## 05-00
+
+### 个人 mobe 接入页 · Alice、小周
+
+**目标**　只在使用个人 mobe 时要求接入 AI
+
+**进入条件**　客户端已登录，当前设备没有可用的个人 AI
+
+**页面内容**　为 mobe 接入 AI、开始设置、暂时跳过。侧栏始终保留组织和已有会话入口
+
+**操作与反馈**
+
+1. 点“和 mobe 对话”
+2. 要个人问答时点“开始设置”去 05-01
+3. 只参与群聊时直接用侧栏走 09–21，或点“暂时跳过”进入当前组织或加入入口
+4. 切回 mobe 核对状态
+
+**异常与恢复**　读取失败显示原因和重试。取消配置或已有历史消息时也不显示未就绪的聊天输入框
+
+**验收**
+
+- [ ] 双方未接入时均只有接入引导，无普通问候、快捷提问、输入框或底部配置条
+- [ ] 不点跳过也能使用组织、私聊和群聊
+- [ ] 切回未接入的个人会话仍是接入页
+- [ ] 成功启动后原会话才可提问
+
+**产品对照**　同一设备分别测首次进入、过去跳过和授权失效。不得清空历史记录或影响其他会话
+
+[FirstUseSetupCard.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/app/first-use/FirstUseSetupCard.tsx) · [MobeCard.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/recents/MobeCard.tsx) · [Sidebar.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/app/shell/Sidebar.tsx)
+
+| Alice未加入组织 | 小周已有组织 |
+| --- | --- |
+| [![Alice未加入组织](./shots/home.png)](./shots/home.png) | [![小周已有组织](./shots/zhou.png)](./shots/zhou.png) |
+
 
 ## 05-01
 
@@ -140,7 +176,7 @@
 - [ ] 复检后仍是 Pi 和 Anthropic
 - [ ] 复检成功不等于账号已授权
 
-**产品对照**　原型复检固定成功。dev 的检测按实际状态更新，需要在未安装、版本异常和服务未启动三种环境复测
+**产品对照**　原型只模拟复检。产品分别验证尚未安装、版本异常和服务未启动时的提示与恢复
 
 [DeviceTools.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/model/impl/views/DeviceTools.tsx) · [ToolInstall.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/model/impl/views/ToolInstall.tsx)
 
@@ -166,7 +202,7 @@
 **操作与反馈**
 
 1. 选择 DeepSeek
-2. 输入示例值或使用填充
+2. 输入测试用密钥
 3. 确认密钥，进入 06-04
 
 **异常与恢复**　空值和 invalid 不提交。切换服务商清除旧输入。不得写入日志
@@ -227,7 +263,7 @@
 
 **目标**　让用户知道正在授权哪个账号和引擎
 
-**进入条件**　点服务商登录，浏览器打开模拟页面
+**进入条件**　点服务商登录，授权窗口已打开
 
 **页面内容**　核对服务商、示例身份和引擎。继续并授权或取消
 
@@ -265,7 +301,7 @@
 
 **进入条件**　引擎可用、授权有效且有兼容模型
 
-**页面内容**　确认页显示引擎、授权、模型、保存并启动和返回配置。模拟失败开关只供原型测试
+**页面内容**　确认页显示引擎、授权、模型、保存并启动和返回配置
 
 **操作与反馈**
 
@@ -301,16 +337,16 @@
 
 **目标**　只恢复失败的步骤
 
-**进入条件**　确认时打开“模拟本次启动失败”
+**进入条件**　已保存个人绑定，引擎未能启动或返回结果超时
 
 **页面内容**　配置已保存、失败原因、重试启动、返回配置
 
 **操作与反馈**
 
-1. 触发失败
+1. 核对失败信息
 2. 保留原授权和引擎
-3. 重试启动
-4. 在原 mobe 会话确认“已启动”
+3. 已知失败时只重试启动，状态未知时先查询
+4. 在原会话确认已启动
 
 **异常与恢复**　状态未知时先查引擎，已运行就直接返回。凭据失效只重做授权
 
@@ -319,7 +355,7 @@
 - [ ] 重试不再安装或创建助手
 - [ ] 发送“请只回答 37 加 26 的结果”收到 63
 
-**产品对照**　原型提供一次失败注入。dev 需分别实测启动失败和超时，测试开关不进入产品
+**产品对照**　实际测试分别记录保存、运行状态查询和启动结果。重复保存不算恢复成功
 
 [FirstUseSetupCard.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/app/first-use/FirstUseSetupCard.tsx) · [MobeCard.tsx](https://github.com/Hyprial/mobe/blob/f73a98283f6e02f42ccbd8f96ed694db9d5ffc53/gui/src/features/chat/impl/recents/MobeCard.tsx)
 
