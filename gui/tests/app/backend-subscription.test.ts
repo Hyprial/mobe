@@ -94,3 +94,21 @@ it('reports interruption if a negotiated stream transport is missing', async () 
   expect(notify).toHaveBeenCalledWith('interrupted');
   connection.retire();
 });
+
+it('streams on WebViews without AbortSignal.any and still aborts on retirement', async () => {
+  const original = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+  Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true, writable: true });
+  try {
+    const { connection, streams } = fixture();
+    const notify = vi.fn();
+    createConnectedGuiCapabilities(connection).watchHistory!(doc, notify);
+    await Promise.resolve();
+    expect(streams.map(s => s.params)).toEqual([{ conversationId: doc }]);
+    streams[0].emit({});
+    expect(notify.mock.calls).toEqual([['reset']]);
+    connection.retire();
+    expect(streams.every(s => s.signal.aborted)).toBe(true);
+  } finally {
+    if (original) Object.defineProperty(AbortSignal, 'any', original);
+  }
+});
