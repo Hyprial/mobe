@@ -1,6 +1,10 @@
 """Public runtime ports."""
 
 from .interface import (
+    BoundedCadence,
+    CadenceCompleted,
+    CadenceProjection,
+    CadenceTick,
     AgentLifecycleMutationPort,
     AtomicLifecycleMutationPort,
     ConfirmLifecycleReceiptCommand,
@@ -230,6 +234,10 @@ from .interface import (
 )
 
 __all__ = [
+    "BoundedCadence",
+    "CadenceCompleted",
+    "CadenceProjection",
+    "CadenceTick",
     "AgentLifecycleMutationPort",
     "AtomicLifecycleMutationPort",
     "ConfirmLifecycleReceiptCommand",

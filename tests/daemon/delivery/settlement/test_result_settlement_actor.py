@@ -8,7 +8,7 @@ from pathlib import Path
 
 from mobe.core.engine import AdmissionResult
 from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
-from mobe.core.engine import CadenceCompleted
+from mobe.core.runtime.ports import CadenceCompleted
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.runtime.ports import ClaimedHarnessResult, HarnessResultsClaimed
 from mobe.core.app.runtime import DaemonEventBridge

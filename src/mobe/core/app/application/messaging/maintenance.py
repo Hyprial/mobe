@@ -10,7 +10,7 @@ from functools import partial
 from typing import Any
 from mobe.kernel import AdmissionResult, HarnessLaunchSpec, runtime_cpu_counters
 from mobe.core.edge.api.ipc.ipc_stats import owner_budget_rows
-from mobe.core.engine import BoundedCadence, CadenceCompleted
+from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
 from mobe.kernel import ReadinessReport
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyFacade,

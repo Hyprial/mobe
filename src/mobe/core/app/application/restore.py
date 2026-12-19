@@ -10,7 +10,7 @@ from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
 from mobe.kernel import AdmissionResult
 from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
-from mobe.core.engine import BoundedCadence
+from mobe.core.runtime.ports import BoundedCadence
 from mobe.identity import (
     Agent,
 )

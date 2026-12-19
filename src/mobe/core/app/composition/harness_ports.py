@@ -22,7 +22,7 @@ from mobe.kernel import PortAdmission
 from mobe.kernel import ReadinessReport
 from mobe.core.runtime.ports import HarnessResult
 from mobe.kernel import AdmissionResult
-from mobe.core.engine import BoundedCadence, CadenceCompleted
+from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
 from mobe.core.runtime.ports import (
     LifecycleMutationFailed,
     ConfirmLifecycleReceiptCommand,

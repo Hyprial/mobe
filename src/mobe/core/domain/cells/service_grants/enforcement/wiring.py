@@ -173,7 +173,7 @@ def install(app: Any) -> None:
     left every exposure admitting nobody.
     """
 
-    from mobe.core.engine import BoundedCadence
+    from mobe.core.runtime.ports import BoundedCadence
 
     enforcer = build_enforcer(app)
 

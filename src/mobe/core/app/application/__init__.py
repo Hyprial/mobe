@@ -30,7 +30,7 @@ from mobe.core.app.composition.actors import ActorHostRegistry, create_generatio
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
 from mobe.core.app.terminals import private_core_hosts_peer
-from mobe.core.engine import BoundedCadence
+from mobe.core.runtime.ports import BoundedCadence
 from mobe.core.edge.services.service_connect  import CatalogEntry
 from mobe.core.app.state_persistence  import StatePersistenceAuthority
 from mobe.core.edge.api.ipc.ipc_request_owner  import IpcRequestOwner
