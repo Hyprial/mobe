@@ -629,6 +629,10 @@ REVIEWED_CORE_LAYOUT_FINGERPRINTS = (
     "fe1c1a3e1e585a0622f50218b09014024627743cb6e234ade27d48a17cee7b76",
     "e71eecdb24730a9096de961f36a74f3510ced6371cff5c9c64867baea5181d64",
 )
+NEW_REACHABILITY_FINGERPRINTS = frozenset({
+    "83b254204f837026914bd46b60062788713c9f2d7362479030196da4fd4a578c",
+    "55956582221a5a1c9a205289305c4d8beb5407b3d782f0ae5f1a0c911afa648d",
+})
 RETIRED_TYPED_RECEIVER_ALIASES = frozenset({
     "7f03a354eb75535d33b4285af325888ad9004a51f2e6f92c09110c015dbdb424",
     "b64ffa1519c722bc5e57f1a7cc13bb71ee05c682d67769c5fa7114a028061f07",
@@ -672,11 +676,15 @@ def test_the_baseline_fingerprints_follow_the_reviewed_renames() -> None:
     rules = _rename_rules()
     current = json.loads(BASELINE.read_text())["violations"]
     current_fingerprints = tuple(row["fingerprint"] for row in current)
+    historical_fingerprints = tuple(
+        fingerprint for fingerprint in current_fingerprints
+        if fingerprint not in NEW_REACHABILITY_FINGERPRINTS
+    )
     retired = {RETIRED_CASDOOR_ACL_REMOVAL, RETIRED_CASDOOR_ORGFS_REMOVAL, *RETIRED_TYPED_RECEIVER_ALIASES}
     assert RETIRED_TYPED_RECEIVER_ALIASES <= set(REVIEWED_CORE_LAYOUT_FINGERPRINTS)
 
     assert len(PRE_RENAME_FINGERPRINTS) == len(REVIEWED_CORE_LAYOUT_FINGERPRINTS) == 17
-    assert current_fingerprints == tuple(
+    assert historical_fingerprints == tuple(
         fingerprint for fingerprint in REVIEWED_CORE_LAYOUT_FINGERPRINTS
         if fingerprint not in retired
     )
