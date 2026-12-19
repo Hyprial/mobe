@@ -779,7 +779,7 @@ def routine_list(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.daemon import RoutinePortError
+    from mobe.error.routine import RoutinePortError
 
     selector = params.get("agent")
     caller = _selector_claims_caller(app, params, selector)
@@ -809,7 +809,7 @@ def routine_status(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    from mobe.daemon import RoutinePortError
+    from mobe.error.routine import RoutinePortError
 
     selector = params.get("agent")
     caller = _selector_claims_caller(app, params, selector)

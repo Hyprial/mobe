@@ -444,7 +444,7 @@ def _set_command(
     confirmed_dangerous: bool,
     correlation_id: str,
 ) -> Any:
-    from mobe.core.app.composition import DomainCommandError
+    from mobe.error.domain import DomainCommandError
 
     try:
         return app.agents.set_harness_args(

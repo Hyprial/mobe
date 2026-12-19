@@ -34,6 +34,7 @@ def install(tmp_path, monkeypatch):
 def app_for(home):
     app = App()
     app._autoupdate = SimpleNamespace(
+        schedule=((3, 17), (15, 17)),
         settings=updates.UpdateSettings(home),
         status=lambda: {
             "running": True, "active": False, "pending": False, "nextRunAt": None,

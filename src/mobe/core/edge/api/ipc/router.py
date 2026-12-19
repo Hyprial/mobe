@@ -8,7 +8,6 @@ import hashlib
 import os
 from typing import Any
 from mobe import __version__
-from mobe.core.app.autoupdate import SCHEDULE
 from mobe.core.runtime.ports import verified_local_gateway
 from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors, process_parent_pid
 from mobe.kernel import DEFAULT_PEER_PORT
@@ -648,7 +647,10 @@ class _IpcDispatchMixin:
             "environmentPathDigest": hashlib.sha256(
                 os.environ.get("PATH", "").encode()
             ).hexdigest(),
-            "schedule": [{"hour": hour, "minute": minute} for hour, minute in SCHEDULE],
+            "schedule": [
+                {"hour": hour, "minute": minute}
+                for hour, minute in self._autoupdate.schedule
+            ],
             **self._autoupdate.status(),
             **self._autoupdate.settings.read(),
         }

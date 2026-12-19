@@ -226,9 +226,7 @@ def agent_attach(
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
-    from mobe.core.app.composition.cells.attach import attach_agent
-
-    return attach_agent(app, str(params["name"]))
+    return app._attach_agent(str(params["name"]))
 
 
 def agent_detach(
@@ -237,9 +235,7 @@ def agent_detach(
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, Any]:
-    from mobe.core.app.composition.cells.attach import detach_agent
-
-    return detach_agent(app, str(params["name"]))
+    return app._detach_agent(str(params["name"]))
 
 
 def _param_error(method: str, error: Any, params: Mapping[str, Any]) -> str:

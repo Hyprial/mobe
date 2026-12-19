@@ -418,7 +418,7 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
 def translated_agent_errors() -> Iterator[None]:
     """The router's agent boundary: typed registry errors keep their IPC code."""
 
-    from mobe.core.app.composition import DomainCommandError
+    from mobe.error.domain import DomainCommandError
 
     try:
         yield

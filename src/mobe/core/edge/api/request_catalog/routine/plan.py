@@ -46,7 +46,7 @@ SPEC = MethodSpec(
 
 
 def plan(app, params, *, trusted_message_origin=None):
-    from mobe.core.app.application.ports import RoutineSchemaPortError
+    from mobe.error.routine import RoutineSchemaPortError
 
     try:
         spec = app._routine_text_loader(params["yaml"], label=params["label"])

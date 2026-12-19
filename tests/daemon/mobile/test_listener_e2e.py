@@ -169,6 +169,11 @@ class _RpcCapableFakeApp(FakeDaemonApp):
         self.invocations.append((method, dict(params)))
         return {"ok": True, "participant": params["from"], "conversations": [], "nextCursor": None}
 
+    def _ipc_conversations_get(self, params: dict[str, Any], *, trusted_origin: str | None = None) -> dict[str, Any]:
+        from mobe.core.app.application.messaging.inbox_surface.groups import get_group
+
+        return get_group(self, params, trusted_origin=trusted_origin)
+
     def _ipc_conversations_history(self, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
         self.invocations.append((method, dict(params)))
         return {

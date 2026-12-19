@@ -103,12 +103,14 @@ def test_context_ambiguity_is_reported_not_guessed(tmp_path, case):
 
 
 def test_methodspec_upgrade_surface_and_target_home(tmp_path, monkeypatch):
+    from mobe.core.app.application.wiring.services import _WiringServicesMixin
     from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
     assert "upgrade.steps.run" in METHOD_REGISTRY and "upgrade.steps.status" in METHOD_REGISTRY
-    module = importlib.import_module("mobe.core.edge.api.request_catalog.upgrade.methods")
+    module = importlib.import_module("mobe.core.app.upgrade")
     seen = []
     monkeypatch.setattr(module, "run_upgrade_steps", lambda state, **kw: seen.append(kw) or {"steps": [], "pending": []})
     app = SimpleNamespace(state_dir=tmp_path / "state", mobe_home=tmp_path / "target")
+    app._ipc_upgrade_steps_run = lambda **kw: _WiringServicesMixin._ipc_upgrade_steps_run(app, **kw)
     result = METHOD_REGISTRY.invoke(app, "upgrade.steps.run", {})
     assert result["pending"] == []
     assert seen[0]["mobe_home"] == app.mobe_home

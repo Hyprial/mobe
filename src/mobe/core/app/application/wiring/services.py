@@ -11,10 +11,14 @@ from __future__ import annotations
 from __future__ import annotations
 import time
 from functools import cached_property
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm
 from mobe.core.app.application.ports import RoutineRuntimeDeps
+from mobe.core.app.operations.management_actor import (
+    RegistryManagementAuthority as RegistryManagementHandler,
+)
 if TYPE_CHECKING:
     pass
 
@@ -25,6 +29,127 @@ from mobe.core.app.application.wiring.graph import (
 
 class _WiringServicesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
+
+    def _registry_management_handler(self) -> RegistryManagementHandler:
+        with self._registry_management_lock:
+            management = self._registry_management
+            if management is None:
+                assert self._harnesses is not None
+                management = RegistryManagementHandler(
+                    self._harnesses,
+                    actor_host=self._agent_session_domains.actor_hosts.host_for("ipc"),
+                )
+                self._registry_management = management
+            return management
+
+    def _adapter_removal_service(self) -> Any:
+        from mobe.core.app.operations.adapter_removal.service import AdapterRemovalService
+
+        return AdapterRemovalService(self)
+
+    def _attach_agent(self, name: str) -> dict[str, Any]:
+        from mobe.core.app.composition.cells.attach import attach_agent
+
+        return attach_agent(self, name)
+
+    def _detach_agent(self, name: str) -> dict[str, Any]:
+        from mobe.core.app.composition.cells.attach import detach_agent
+
+        return detach_agent(self, name)
+
+    def _ipc_agent_cell_get(
+        self, params: Any, *, trusted_message_origin: str | None = None
+    ) -> dict[str, Any]:
+        from mobe.core.app.application.actors.cell_admin import get_agent_cell
+
+        return get_agent_cell(self, params, trusted_message_origin=trusted_message_origin)
+
+    def _ipc_agent_cell_update(
+        self, params: Any, *, trusted_message_origin: str | None = None
+    ) -> dict[str, Any]:
+        from mobe.core.app.application.actors.cell_admin import update_agent_cell
+
+        return update_agent_cell(self, params, trusted_message_origin=trusted_message_origin)
+
+    def _agent_adapter_bindings(self, agent: Any) -> Any:
+        from mobe.core.app.composition.cells import agent_adapter_bindings
+
+        return agent_adapter_bindings(self, agent)
+
+    def _model_binding_cleanup_summary(self, agent: Any) -> Any:
+        from mobe.core.app.application.model_binding.cleanup import cleanup_summary
+
+        return cleanup_summary(self, agent)
+
+    def _ipc_conversations_create(
+        self, params: dict[str, Any], *, trusted_origin: str | None = None
+    ) -> dict[str, Any]:
+        from mobe.core.app.application.messaging.inbox_surface.groups import create_group
+
+        return create_group(self, params, trusted_origin=trusted_origin)
+
+    def _ipc_conversations_get(
+        self, params: dict[str, Any], *, trusted_origin: str | None = None
+    ) -> dict[str, Any]:
+        from mobe.core.app.application.messaging.inbox_surface.groups import get_group
+
+        return get_group(self, params, trusted_origin=trusted_origin)
+
+    def _ipc_conversations_members_add(
+        self, params: dict[str, Any], *, trusted_origin: str | None = None
+    ) -> dict[str, Any]:
+        from mobe.core.app.application.messaging.inbox_surface.groups import add_member
+
+        return add_member(self, params, trusted_origin=trusted_origin)
+
+    def _ipc_conversations_members_remove(
+        self, params: dict[str, Any], *, trusted_origin: str | None = None
+    ) -> dict[str, Any]:
+        from mobe.core.app.application.messaging.inbox_surface.groups import remove_member
+
+        return remove_member(self, params, trusted_origin=trusted_origin)
+
+    def _ipc_upgrade_steps_status(self) -> dict[str, Any]:
+        from mobe.core.app.upgrade import upgrade_step_status
+        from mobe.core.app.upgrade.steps.mcp_entry import legacy_processes
+
+        result = upgrade_step_status(self.state_dir)
+        result["legacyProcesses"] = legacy_processes()
+        return result
+
+    def _ipc_upgrade_steps_run(self, *, membership_migration: Any) -> dict[str, Any]:
+        from mobe.core.app.upgrade import run_upgrade_steps
+
+        return run_upgrade_steps(
+            self.state_dir,
+            home=Path.home(),
+            mobe_home=Path(self.mobe_home),
+            membership_migration=membership_migration,
+        )
+
+    def _ipc_agent_model_action(self, action: str, params: Any) -> Any:
+        from mobe.core.app.application.model_binding.configure.service import handle as operate
+
+        return operate(self, action, params)
+
+    def _ipc_top_inspect(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        from mobe.core.app.operations.top import inspect_snapshot
+
+        return inspect_snapshot(snapshot)
+
+    def _ipc_user_key_preauthorize(
+        self, method: str, params: Any, *, trusted_message_origin: str | None = None
+    ) -> None:
+        from mobe.core.app.user_key.ipc import preauthorize
+
+        preauthorize(method, self, params, trusted_message_origin=trusted_message_origin)
+
+    def _ipc_user_key_handle(
+        self, method: str, params: Any, *, trusted_message_origin: str | None = None
+    ) -> Any:
+        from mobe.core.app.user_key.ipc import handle
+
+        return handle(method, self, params, trusted_message_origin=trusted_message_origin)
 
     def _ipc_user_profile(self, params, origin):
         from mobe.core.app.composition.cell_delivery.profile import owner_profile

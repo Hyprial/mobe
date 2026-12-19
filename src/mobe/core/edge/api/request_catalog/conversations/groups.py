@@ -315,33 +315,25 @@ CONVERSATIONS_POST_SPEC = MethodSpec(
 def conversations_create(
     app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    from mobe.core.app.application.messaging.inbox_surface.groups import create_group
-
-    return create_group(app, dict(params), trusted_origin=trusted_message_origin)
+    return app._ipc_conversations_create(dict(params), trusted_origin=trusted_message_origin)
 
 
 def conversations_get(
     app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    from mobe.core.app.application.messaging.inbox_surface.groups import get_group
-
-    return get_group(app, dict(params), trusted_origin=trusted_message_origin)
+    return app._ipc_conversations_get(dict(params), trusted_origin=trusted_message_origin)
 
 
 def conversations_members_add(
     app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    from mobe.core.app.application.messaging.inbox_surface.groups import add_member
-
-    return add_member(app, dict(params), trusted_origin=trusted_message_origin)
+    return app._ipc_conversations_members_add(dict(params), trusted_origin=trusted_message_origin)
 
 
 def conversations_members_remove(
     app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> JsonObject:
-    from mobe.core.app.application.messaging.inbox_surface.groups import remove_member
-
-    return remove_member(app, dict(params), trusted_origin=trusted_message_origin)
+    return app._ipc_conversations_members_remove(dict(params), trusted_origin=trusted_message_origin)
 
 
 def conversations_post(

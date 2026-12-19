@@ -52,6 +52,9 @@ def test_process_metrics_are_per_row_and_snapshot_is_not_mutated(monkeypatch):
         def _ipc_top_snapshot(self):
             return snapshot
 
+        def _ipc_top_inspect(self, snap):
+            return top.inspect_snapshot(snap)
+
     inspected = METHOD_REGISTRY.invoke(App(), "top.inspect", {})
     assert inspected["actors"][0]["processMetrics"] == {
         "cpuPercent": 1.5, "rssKb": 30, "cpuSeconds": 5.0, "elapsedSeconds": 30.0}

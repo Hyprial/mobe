@@ -43,7 +43,6 @@ from mobe.core.edge.api.ipc.subscription import ipc_request_metadata, local_oper
 from mobe.core.domain.messaging.dispatch.runtime.diagnostics  import DispatchDiagnostics
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
-from mobe.core.app.operations.management_actor import RegistryManagementAuthority as RegistryManagementHandler
 if TYPE_CHECKING:
     pass
 
@@ -823,15 +822,3 @@ class _IpcServerMixin:
                         "error", "daemon", "daemon.ipc.completion_overloaded",
                         reason=admission.value,
                     )
-
-    def _registry_management_handler(self) -> RegistryManagementHandler:
-        with self._registry_management_lock:
-            management = self._registry_management
-            if management is None:
-                assert self._harnesses is not None
-                management = RegistryManagementHandler(
-                    self._harnesses,
-                    actor_host=self._agent_session_domains.actor_hosts.host_for("ipc"),
-                )
-                self._registry_management = management
-            return management

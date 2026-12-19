@@ -20,6 +20,25 @@ from .adapter_contracts import (
     OrganizationAuthorizationLeaseV1,
     OrgRef,
 )
+from .inbox_watch import (
+    Action,
+    BACKOFF_CAP_MS,
+    Heartbeat,
+    InboxChange,
+    InboxWatch,
+    ListInbox,
+    Ok,
+    Outcome,
+    Quiet,
+    Refresh,
+    Register,
+    Rejected,
+    Request,
+    Sleep,
+    Unreachable,
+    Wait,
+    backoff_ms,
+)
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .platform.values import (
@@ -318,6 +337,23 @@ def verified_local_gateway(host: _GatewayHost) -> tuple[str, int] | None:
 
 
 __all__ = [
+    "Action",
+    "BACKOFF_CAP_MS",
+    "Heartbeat",
+    "InboxChange",
+    "InboxWatch",
+    "ListInbox",
+    "Ok",
+    "Outcome",
+    "Quiet",
+    "Refresh",
+    "Register",
+    "Rejected",
+    "Request",
+    "Sleep",
+    "Unreachable",
+    "Wait",
+    "backoff_ms",
     "AgentIdentitySnapshot",
     "ClaimReceiptV1",
     "ManagementAuthorizationRefV1",

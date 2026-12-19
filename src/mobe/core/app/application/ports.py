@@ -16,7 +16,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
 
-from mobe.kernel import PortAdmission, ipc_errors
+from mobe.error.routine import (
+    RoutinePortError as RoutinePortError,
+    RoutinePortTimeout as RoutinePortTimeout,
+    RoutineSchemaPortError as RoutineSchemaPortError,
+)
+from mobe.kernel import PortAdmission
 
 
 # --------------------------------------------------------------------------- #
@@ -163,30 +168,6 @@ importing biz.  The argument satisfies :class:`ReplyReminderPort`.
 # --------------------------------------------------------------------------- #
 # Routine runtime (biz routine service / PAC dispatch / coordinator)
 # --------------------------------------------------------------------------- #
-
-
-class RoutinePortError(RuntimeError):
-    """Port translation of a routine service/coordinator failure."""
-
-    def __init__(self, code: str, detail: str, data: Any = None) -> None:
-        super().__init__(detail)
-        self.code = code
-        self.data = data
-
-
-class RoutineSchemaPortError(RoutinePortError):
-    """Port translation of a routine schema validation failure."""
-
-
-class RoutinePortTimeout(RoutinePortError):
-    """An accepted routine operation did not settle inside its wait."""
-
-    def __init__(self, operation_id: str) -> None:
-        super().__init__(
-            ipc_errors.ROUTINE_UNAVAILABLE,
-            f"routine operation {operation_id} remains accepted",
-        )
-        self.operation_id = operation_id
 
 
 class RoutineRoutePort(Protocol):

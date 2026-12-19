@@ -27,9 +27,13 @@ def test_scheduler_read_uses_existing_handler():
            'lastTriggeredAt': None, 'lastTrigger': None, 'lastExitCode': None,
            'autoUpgradeEnabled': None, 'lastSkipReason': None, 'lastRun': None}
     class App(_IpcDispatchMixin):
-        _autoupdate = SimpleNamespace(settings=SimpleNamespace(read=lambda: {
-            "installKind": "developer-local", "track": None, "supportedTracks": [], "autoUpgradeEnabled": False,
-        }), status=lambda: dict(row))
+        _autoupdate = SimpleNamespace(
+            schedule=((3, 17), (15, 17)),
+            settings=SimpleNamespace(read=lambda: {
+                "installKind": "developer-local", "track": None, "supportedTracks": [], "autoUpgradeEnabled": False,
+            }),
+            status=lambda: dict(row),
+        )
     app = App()
     result = autoupdate_status(app, {})
     assert result == app._ipc_autoupdate_status()
@@ -48,7 +52,11 @@ def test_steps_read_preserves_existing_projection_without_writes(tmp_path, monke
     monkeypatch.setattr(mcp_entry, 'legacy_processes', lambda: [])
     expected = {**upgrade_step_status(tmp_path), 'legacyProcesses': []}
     before = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob('*'))
-    result = upgrade_steps_status(SimpleNamespace(state_dir=tmp_path), {})
+    app = SimpleNamespace(
+        state_dir=tmp_path,
+        _ipc_upgrade_steps_status=lambda: {**upgrade_step_status(tmp_path), 'legacyProcesses': mcp_entry.legacy_processes()},
+    )
+    result = upgrade_steps_status(app, {})
     assert result == expected
     assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob('*')) == before
     Draft202012Validator(MAINTENANCE_BINDINGS[1][0].result_schema).validate(result)

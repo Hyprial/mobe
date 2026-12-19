@@ -26,16 +26,13 @@ def admit(app, params, *, trusted_message_origin=None):
 
 
 def _snapshot(app, agent):
-    from mobe.core.app.composition.cells import agent_adapter_bindings
-    from mobe.core.app.application.model_binding.cleanup import cleanup_summary
-
     receipt = app._agent_registry.home_receipt(agent.actor, require_ready=False, validate_mirror=False)
     routines = app._routines_bound_to(agent.actor)
-    counts, digest = cleanup_summary(app, agent)
+    counts, digest = app._model_binding_cleanup_summary(agent)
     return {
         "name": agent.actor,
         "homeToken": receipt.resource_token if receipt is not None else None,
-        "adapterBindings": sorted(agent_adapter_bindings(app, agent)),
+        "adapterBindings": sorted(app._agent_adapter_bindings(agent)),
         "routines": sorted((str(row.get("name", "")), str(row.get("registrationId", ""))) for row in routines),
         "modelBindingCleanup": counts,
         "modelBindingDigest": digest,
