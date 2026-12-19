@@ -8,6 +8,10 @@ contract tests and by the interface notes for the later runtime nodes.
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from .examples import (
     AUTH_CANCEL_EXAMPLES,
     AUTH_GET_EXAMPLES,
@@ -48,6 +52,47 @@ from .state import (
     status_snapshot,
 )
 
+_EXACT_PAIRS = frozenset(
+    {("bootstrap", "local-bootstrap"), ("serving", "local-gui")}
+)
+_FRAME = threading.local()
+
+
+def _frame_stack() -> list[CallContext]:
+    stack = getattr(_FRAME, "contexts", None)
+    if stack is None:
+        stack = []
+        _FRAME.contexts = stack
+    return stack
+
+
+@contextmanager
+def admitted_onboarding_context(context: CallContext) -> Iterator[None]:
+    """Attach one already-admitted frame and clear it in ``finally``."""
+
+    if not isinstance(context, CallContext):
+        raise TypeError("an admitted CallContext is required")
+    if (context.phase, context.caller) not in _EXACT_PAIRS:
+        raise ValueError("the onboarding phase/caller pair is not admitted")
+    stack = _frame_stack()
+    stack.append(context)
+    try:
+        yield
+    finally:
+        stack.pop()
+        if not stack:
+            try:
+                del _FRAME.contexts
+            except AttributeError:
+                pass
+
+
+def current_onboarding_context() -> CallContext | None:
+    """The innermost admitted frame for this thread, if any."""
+
+    stack = getattr(_FRAME, "contexts", None)
+    return stack[-1] if stack else None
+
 ONBOARDING_EXAMPLES = (
     STATUS_EXAMPLES,
     LOGIN_BEGIN_EXAMPLES,
@@ -81,7 +126,9 @@ __all__ = [
     "STATUS_SPEC",
     "StoreSnapshot",
     "Surface",
+    "admitted_onboarding_context",
     "authorize_call",
+    "current_onboarding_context",
     "onboarding_status",
     "status_snapshot",
 ]

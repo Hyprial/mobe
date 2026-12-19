@@ -1,19 +1,12 @@
 """Bind platform removal to the existing operator confirmation protocol."""
 
 from mobe.kernel import DaemonRequestError, ipc_errors
-from mobe.core.app.bootstrap.adapter_registration import AdapterNotFoundError, AdapterConfigConflictError
-from mobe.core.app.operations.adapter_removal.service import AdapterRemovalService
 from ...preview import confirmation_caller
 from .specs import PREVIEW, EXECUTE, ERROR_CODES
 
 
-def _failure(error):
-    if isinstance(error, AdapterNotFoundError):
-        code = ipc_errors.ADAPTER_NOT_FOUND
-    elif isinstance(error, AdapterConfigConflictError):
-        code = ipc_errors.PREVIEW_STALE
-    else:
-        code = getattr(error, "code", ipc_errors.DAEMON_ERROR)
+def _failure(service, error):
+    code = service.error_code(error)
     if code not in ERROR_CODES:
         code = ipc_errors.DAEMON_ERROR
     return DaemonRequestError(code, "Platform deletion is not confirmed; inspect before a new preview")
@@ -21,8 +14,9 @@ def _failure(error):
 
 def preview(app, params, *, trusted_message_origin=None):
     caller, session = confirmation_caller(app, params, trusted_message_origin)
+    service = app._adapter_removal_service()
     try:
-        snapshot = AdapterRemovalService(app).observe(params["name"])
+        snapshot = service.observe(params["name"])
         summary = "Remove this local platform configuration. The remote app, the Agent and its cell binding remain."
         record = app._adapter_remove_previews.issue(PREVIEW, {"name": snapshot.name},
             caller=caller, session=session, summary=summary, resource_version=snapshot.digest)
@@ -32,7 +26,7 @@ def preview(app, params, *, trusted_message_origin=None):
                 "processRunning": snapshot.running, "routes": list(snapshot.routes),
                 "credentialRemoved": snapshot.remove_credential and snapshot.credential_digest is not None}
     except Exception as error:
-        raise _failure(error) from error
+        raise _failure(service, error) from error
 
 
 def execute(app, params, *, trusted_message_origin=None):
@@ -55,13 +49,14 @@ def execute(app, params, *, trusted_message_origin=None):
             raise DaemonRequestError(ipc_errors.OPERATION_IN_PROGRESS, "deletion was already submitted")
         claimed = True
 
+    service = app._adapter_removal_service()
     try:
-        result = AdapterRemovalService(app).execute(record.params["name"], record.resource_version,
-                                                    record.operation_id, caller, confirm)
+        result = service.execute(record.params["name"], record.resource_version,
+                                 record.operation_id, caller, confirm)
         registry.complete(record.operation_id, result)
         return result
     except BaseException as error:
-        failure = _failure(error)
+        failure = _failure(service, error)
         if claimed:
             registry.complete(record.operation_id, {"ok": False, "code": failure.code, "message": str(failure)})
         if not isinstance(error, Exception):

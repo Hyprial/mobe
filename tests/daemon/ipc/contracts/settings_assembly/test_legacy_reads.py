@@ -21,9 +21,12 @@ def app(tmp_path):
     result._restore_done = threading.Event()
     result._restore_done.set()
     result.state_dir = tmp_path
-    result._autoupdate = SimpleNamespace(settings=SimpleNamespace(read=lambda: {
+    result._autoupdate = SimpleNamespace(
+        schedule=((3, 17), (15, 17)),
+        settings=SimpleNamespace(read=lambda: {
             "installKind": "developer-local", "track": None, "supportedTracks": [], "autoUpgradeEnabled": False,
-        }), status=lambda: {
+        }),
+        status=lambda: {
         'running': False, 'active': False, 'pending': False, 'nextRunAt': None,
         'lastTriggeredAt': None, 'lastTrigger': None, 'lastExitCode': None,
         'autoUpgradeEnabled': None, 'lastSkipReason': None, 'lastRun': None,
@@ -36,6 +39,9 @@ def test_registered_maintenance_reads_keep_legacy_params_and_result(app, monkeyp
     from mobe.core.app.upgrade.steps import mcp_entry
 
     monkeypatch.setattr(mcp_entry, 'legacy_processes', lambda: [])
+    app._ipc_upgrade_steps_status = lambda: {
+        **upgrade_step_status(app.state_dir), 'legacyProcesses': mcp_entry.legacy_processes(),
+    }
     assert app.handle('autoupdate.status', params) == app._ipc_autoupdate_status()
     assert app.handle('upgrade.steps.status', params) == {
         **upgrade_step_status(app.state_dir), 'legacyProcesses': [],

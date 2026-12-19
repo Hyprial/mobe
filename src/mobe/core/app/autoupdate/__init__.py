@@ -76,6 +76,8 @@ class InProcessAutoUpdateScheduler:
     rendered launchd/systemd environment.
     """
 
+    schedule: tuple[tuple[int, int], ...] = SCHEDULE
+
     def __init__(
         self,
         *,

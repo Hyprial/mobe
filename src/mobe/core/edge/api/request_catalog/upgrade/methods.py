@@ -1,8 +1,5 @@
 """Declared upgrade methods: one runner and an explicit target mobe home."""
-from pathlib import Path
 
-from mobe.core.app.upgrade import run_upgrade_steps, upgrade_step_status
-from mobe.core.app.upgrade.steps.mcp_entry import legacy_processes
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 _RESULT = {
@@ -34,18 +31,14 @@ def _spec(name, mutates):
 
 
 def status(app, params, *, trusted_message_origin=None):
-    result = upgrade_step_status(app.state_dir)
-    result["legacyProcesses"] = legacy_processes()
-    return result
+    return app._ipc_upgrade_steps_status()
 
 
 def run(app, params, *, trusted_message_origin=None):
     if not params.get("apply", True):
         return {"ok": False, "code": ipc_errors.INVALID_ARGUMENT, "error": "apply required"}
     from mobe.core.domain.cells.kinds.org.membership.migration.runtime import run as migrate
-    return run_upgrade_steps(app.state_dir, home=Path.home(),
-                             mobe_home=Path(app.mobe_home),
-                             membership_migration=lambda: migrate(app))
+    return app._ipc_upgrade_steps_run(membership_migration=lambda: migrate(app))
 
 
 UPGRADE_BINDINGS = ((_spec("upgrade.steps.run", True), run),)

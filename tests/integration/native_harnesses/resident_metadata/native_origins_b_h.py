@@ -656,4 +656,6 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/process/delivery.py": ("resident", ("relocated from core/app/api.py: harness delivery value and prompt rendering",)),
     "core/runtime/ports/process/result.py": ("resident", ("relocated from core/app/api.py: harness turn result values and failure classification",)),
     "core/runtime/ports/process/protocols.py": ("resident", ("relocated from core/app/api.py: harness-neutral process Protocols and kernel re-exports",)),
+    "core/edge/api/request_catalog/user_key/__init__.py": ("resident", ("new-module: userKey IPC method specifications and app-delegating handlers (#1332)",)),
+    "core/runtime/ports/inbox_watch/__init__.py": ("resident", ("new-module: I/O-free inbox watch state machine owned by runtime ports (#1332)",)),
 }

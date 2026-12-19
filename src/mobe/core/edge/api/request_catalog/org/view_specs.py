@@ -186,9 +186,7 @@ _TOP_INSPECT_RESULT = {**_TOP_RESULT, "properties": {**_TOP_RESULT["properties"]
 
 
 def top_inspect(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> JsonObject:
-    from mobe.core.app.operations.top import inspect_snapshot
-
-    return inspect_snapshot(top_snapshot(app, params, trusted_message_origin=trusted_message_origin))
+    return app._ipc_top_inspect(top_snapshot(app, params, trusted_message_origin=trusted_message_origin))
 
 
 TOP_INSPECT_SPEC = MethodSpec(

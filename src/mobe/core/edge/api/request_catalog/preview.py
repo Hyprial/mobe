@@ -29,7 +29,7 @@ DEFAULT_CAPACITY = 256
 
 
 def confirmation_caller(app, params, trusted_message_origin):
-    from mobe.core.app.application.onboarding import current_onboarding_context
+    from .onboarding import current_onboarding_context
 
     if trusted_message_origin not in (None, "ipc") or any(
         field in params for field in ("actor", "sessionRef", "from", "onBehalfOf")

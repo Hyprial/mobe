@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import EffectRequest, EffectCompleted
-from mobe.core.app.autoupdate  import InProcessAutoUpdateScheduler, next_scheduled_run, read_last_run, updates
+from mobe.core.app.autoupdate  import InProcessAutoUpdateScheduler, SCHEDULE, next_scheduled_run, read_last_run, updates
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +52,8 @@ class UpdateCompleted:
 
 
 class AutoUpdateAuthority:
+    schedule = SCHEDULE
+
     def __init__(self, *, actor_host=None, scheduler=None, **options):
         if actor_host is None or scheduler is None:
             raise ValueError("auto-update requires an actor host and scheduler")

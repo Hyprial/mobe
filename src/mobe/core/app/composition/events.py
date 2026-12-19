@@ -8,6 +8,7 @@ import threading
 import time
 from collections import OrderedDict
 from typing import TypeVar, cast
+from mobe.error.domain import DomainCommandError as DomainCommandError
 from mobe.kernel import PortCommandRejected
 from mobe.kernel import ipc_errors
 from mobe.core.app.lifecycle.lifecycle_receipts  import (
@@ -16,15 +17,6 @@ from mobe.core.app.lifecycle.lifecycle_receipts  import (
 
 
 _AGENT_RECEIPT_NAMESPACE = "agent:receipt"
-
-
-class DomainCommandError(RuntimeError):
-    """A typed domain command was rejected or did not settle in budget."""
-
-    def __init__(self, code: str, detail: str) -> None:
-        super().__init__(detail)
-        self.code = code
-        self.detail = detail
 
 
 def _check_domain_receipt(

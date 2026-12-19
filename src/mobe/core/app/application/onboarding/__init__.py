@@ -22,63 +22,16 @@ bootstrap dispatcher and the promoted serving runtime.
 from __future__ import annotations
 
 import os
-import threading
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from typing import Any
 
 from mobe.kernel import DaemonRequestError, ipc_errors
 
-from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
-
-
-_EXACT_PAIRS = frozenset(
-    {("bootstrap", "local-bootstrap"), ("serving", "local-gui")}
+from mobe.core.edge.api.interface import (
+    admitted_onboarding_context as admitted_onboarding_context,
+    current_onboarding_context as current_onboarding_context,
 )
-_FRAME = threading.local()
-
-
-def _frame_stack() -> list[CallContext]:
-    stack = getattr(_FRAME, "contexts", None)
-    if stack is None:
-        stack = []
-        _FRAME.contexts = stack
-    return stack
-
-
-@contextmanager
-def admitted_onboarding_context(context: CallContext) -> Iterator[None]:
-    """Attach one already-admitted frame and clear it in ``finally``.
-
-    Only the public control/HTTP transport calls this, after it has verified the
-    OS peer or the authenticated HTTP session and resolved the registered
-    host/view binding.  The exact phase/caller pair is re-checked here so a
-    bootstrap frame cannot be smuggled into a serving request.  Nested frames
-    are supported for tests but only the innermost is visible.
-    """
-
-    if not isinstance(context, CallContext):
-        raise TypeError("an admitted CallContext is required")
-    if (context.phase, context.caller) not in _EXACT_PAIRS:
-        raise ValueError("the onboarding phase/caller pair is not admitted")
-    stack = _frame_stack()
-    stack.append(context)
-    try:
-        yield
-    finally:
-        stack.pop()
-        if not stack:
-            try:
-                del _FRAME.contexts
-            except AttributeError:
-                pass
-
-
-def current_onboarding_context() -> CallContext | None:
-    """The innermost admitted frame for this thread, if any."""
-
-    stack = getattr(_FRAME, "contexts", None)
-    return stack[-1] if stack else None
+from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 
 
 class _OnboardingAssemblyMixin:

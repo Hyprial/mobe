@@ -35,10 +35,8 @@ def admit(app, params, *, trusted_message_origin=None):
 
 
 def handle(app, params, *, action, trusted_message_origin=None):
-    from mobe.core.app.application.model_binding.configure.service import handle as operate
-
     admit(app, params, trusted_message_origin=trusted_message_origin)
-    return operate(app, action, params)
+    return app._ipc_agent_model_action(action, params)
 
 
 BINDINGS = (

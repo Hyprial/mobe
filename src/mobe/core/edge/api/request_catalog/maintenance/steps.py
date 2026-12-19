@@ -56,12 +56,7 @@ UPGRADE_STEP_EXAMPLES = (MethodExampleSet(
 
 
 def upgrade_steps_status(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
-    from mobe.core.app.upgrade import upgrade_step_status
-    from mobe.core.app.upgrade.steps.mcp_entry import legacy_processes
-
-    status = upgrade_step_status(app.state_dir)
-    status["legacyProcesses"] = legacy_processes()
-    return status
+    return app._ipc_upgrade_steps_status()
 
 
 UPGRADE_STEP_BINDINGS = ((UPGRADE_STEPS_STATUS_SPEC, upgrade_steps_status),)

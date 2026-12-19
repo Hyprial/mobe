@@ -25,8 +25,8 @@ from pathlib import Path
 
 from mobe.kernel import ChannelConfiguration, DaemonRequestError, ipc_errors
 from mobe.core.app.bootstrap.adapter_registration import (
-    AdapterNotFoundError, _adapter_config_mutation, _json_bytes, _load_existing,
-    _optional_bytes, _validate_name,
+    AdapterConfigConflictError, AdapterNotFoundError, _adapter_config_mutation, _json_bytes,
+    _load_existing, _optional_bytes, _validate_name,
 )
 from .journal import AdapterRemovalJournal, RemovalIntent, RemovalPhase
 from .transaction import RemovalTransaction
@@ -56,6 +56,14 @@ class AdapterRemovalService:
         self.home = Path(app.mobe_home)
         self.journal = AdapterRemovalJournal(app.state_db)
         self.files = RemovalTransaction(self.home, self.journal)
+
+    @staticmethod
+    def error_code(error: BaseException) -> str:
+        if isinstance(error, AdapterNotFoundError):
+            return ipc_errors.ADAPTER_NOT_FOUND
+        if isinstance(error, AdapterConfigConflictError):
+            return ipc_errors.PREVIEW_STALE
+        return getattr(error, "code", ipc_errors.DAEMON_ERROR)
 
     def _snapshot(self, name, registry):
         _validate_name(name)

@@ -44,12 +44,14 @@ def test_missing_one_migrated_binding_never_reaches_a_legacy_handler(monkeypatch
 
 
 def test_upgrade_run_reaches_registered_handler_with_membership_migration(tmp_path, monkeypatch):
+    from mobe.core.app import upgrade as upgrade_pkg
+    from mobe.core.app.application.wiring.services import _WiringServicesMixin
     from mobe.core.domain.cells.kinds.org.membership.migration import runtime as migration
-    from mobe.core.edge.api.request_catalog.upgrade import methods
 
     host = _Host()
     host.state_dir = tmp_path / "state"
     host.mobe_home = tmp_path / "mobe-home"
+    host._ipc_upgrade_steps_run = lambda **kw: _WiringServicesMixin._ipc_upgrade_steps_run(host, **kw)
     monkeypatch.setenv("HOME", str(tmp_path / "user-home"))
     seen = []
     monkeypatch.setattr(migration, "run", lambda app: seen.append(("migration", app)) or {"ok": True})
@@ -59,6 +61,6 @@ def test_upgrade_run_reaches_registered_handler_with_membership_migration(tmp_pa
         assert kwargs["membership_migration"]() == {"ok": True}
         return {"steps": [], "pending": []}
 
-    monkeypatch.setattr(methods, "run_upgrade_steps", run_steps)
+    monkeypatch.setattr(upgrade_pkg, "run_upgrade_steps", run_steps)
     assert host.handle("upgrade.steps.run", {"apply": True}) == {"steps": [], "pending": []}
     assert seen == [("runner", host.state_dir, host.mobe_home, tmp_path / "user-home"), ("migration", host)]

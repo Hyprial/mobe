@@ -24,7 +24,7 @@ from mobe.kernel import (
     CHANNEL_HEARTBEAT_INTERVAL_SECONDS,
 )
 
-from mobe.core.app.inbox_watch import ListInbox, Ok, Quiet, Rejected, Sleep, Unreachable, Wait
+from mobe.core.runtime.ports import ListInbox, Ok, Quiet, Rejected, Sleep, Unreachable, Wait
 from mobe.core.edge.api.mcp.api  import (
     SESSION_SUPERSEDED_CODE,
     DaemonDisconnected,

@@ -31,7 +31,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
-from mobe.core.app.inbox_watch import (
+from mobe.core.runtime.ports import (
     Heartbeat,
     InboxChange,
     InboxWatch,

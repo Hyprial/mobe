@@ -437,7 +437,7 @@ def _build_registry() -> MethodRegistry:
     from .avatar import BINDINGS as AVATAR_BINDINGS
     from .agent.library import BINDINGS as AGENT_LIBRARY_BINDINGS
 
-    from mobe.core.app.user_key.ipc import USER_KEY_BINDINGS, preauthorize
+    from .user_key import USER_KEY_BINDINGS, preauthorize
     from mobe.core.edge.adapters.provider.provider_key_management.ipc import (
         preauthorize as pk_preauthorize,
     )

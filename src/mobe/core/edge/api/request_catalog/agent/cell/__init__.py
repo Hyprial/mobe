@@ -30,9 +30,7 @@ def cell_get(
 ) -> JsonObject:
     """Handle ``agent.cell.get`` via the in-memory cell runtime and actor snapshot."""
 
-    from mobe.core.app.application.actors.cell_admin import get_agent_cell
-
-    return get_agent_cell(app, params, trusted_message_origin=trusted_message_origin)
+    return app._ipc_agent_cell_get(params, trusted_message_origin=trusted_message_origin)
 
 
 def cell_update(
@@ -43,9 +41,7 @@ def cell_update(
 ) -> JsonObject:
     """Handle ``agent.cell.update`` with CAS revision check."""
 
-    from mobe.core.app.application.actors.cell_admin import update_agent_cell
-
-    return update_agent_cell(app, params, trusted_message_origin=trusted_message_origin)
+    return app._ipc_agent_cell_update(params, trusted_message_origin=trusted_message_origin)
 
 
 CELL_BINDINGS = (
