@@ -19,7 +19,6 @@ from mobe.core.domain.messaging.inbox.tracking.progress import COALESCE_KEPT_PHA
 from mobe.daemon import (
     AttemptIdentity,
 )
-from mobe.core.app.correlation.alarm import failure_dedup_scope
 if TYPE_CHECKING:
     from mobe.core.domain.cells.actor.contracts import CellDispatchStamp
 
@@ -130,6 +129,8 @@ def _in_channel_notice_key(message: InboxMessage) -> tuple[str, str]:
     fields = body if isinstance(body, dict) else {}
     kind = fields.get("notification")
     delivery = fields.get("deliveryId")
+    from mobe.core.domain.messaging.interface import failure_dedup_scope
+
     return (
         failure_dedup_scope(
             message.conversation_id, delivery if isinstance(delivery, str) else None

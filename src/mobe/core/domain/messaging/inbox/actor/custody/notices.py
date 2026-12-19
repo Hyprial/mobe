@@ -1,12 +1,10 @@
 from __future__ import annotations
-from mobe.daemon import (
+from mobe.core.domain.messaging.alarm import (
     ALARM_THROTTLE_WINDOW_MS,
     Alarm,
     AlarmResult,
-    audience_for_sender,
-)
-from mobe.core.app.correlation.alarm import (
     alarm_throttle_scope,
+    audience_for_sender,
     failure_dedup_scope,
 )
 from mobe.core.domain.messaging.inbox.contracts.api  import (

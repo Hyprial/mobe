@@ -30,8 +30,7 @@ class _ExpiredSenderNotice:
 def _bare_sender(sender: str) -> bool:
     """Is this sender a bare (node-shaped) name the ingress gate must refuse?"""
 
-    from mobe.core.app.configuration.identity import classify_target_identity
-    from mobe.kernel import TARGET_KIND_HOST
+    from mobe.kernel import TARGET_KIND_HOST, classify_target_identity
 
     return classify_target_identity(sender) == TARGET_KIND_HOST
 

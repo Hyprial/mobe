@@ -5,7 +5,7 @@ import json
 from collections import deque
 from uuid import NAMESPACE_URL, uuid5
 from collections.abc import Callable
-from mobe.daemon import (
+from mobe.core.domain.messaging.alarm import (
     Alarm,
     AlarmDelivery,
     AlarmEmitter,

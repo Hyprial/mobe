@@ -394,6 +394,10 @@ from mobe.kernel.impl.primitives.uri import (
     TARGET_KIND_HOST,
     TARGET_KIND_UNKNOWN,
     TARGET_KIND_USER,
+    DELIVERABLE_TARGET_KINDS,
+    classify_target_identity,
+    normalize_agent_recipient,
+    target_deliverable,
     uri_scheme,
 )
 
@@ -737,6 +741,10 @@ __all__ = [
     "TARGET_KIND_HOST",
     "TARGET_KIND_UNKNOWN",
     "TARGET_KIND_USER",
+    "DELIVERABLE_TARGET_KINDS",
+    "classify_target_identity",
+    "normalize_agent_recipient",
+    "target_deliverable",
     "TEARDOWN_BUDGETED_SECONDS",
     "tier_for_model",
     "TIERS",

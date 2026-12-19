@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
-from mobe.daemon import Alarm, AlarmDelivery, AlarmResult
+from mobe.core.domain.messaging.alarm import Alarm, AlarmDelivery, AlarmResult
 
 if TYPE_CHECKING:
     from mobe.core.domain.messaging.inbox.authority.facade import DeliveryCustodyFacade

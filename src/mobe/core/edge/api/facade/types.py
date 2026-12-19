@@ -50,14 +50,14 @@ if TYPE_CHECKING:
     from mobe.core.app.onboarding.operations import OperationReceiptError as OperationReceiptError
     from mobe.core.edge.adapters.platform.lark.credentials.authorization import create_lark_authorization_service as create_lark_authorization_service
     from mobe.core.domain.cells import observability as cell_observation
-    from mobe.core.app.correlation.alarm import ALARM_THROTTLE_WINDOW_MS as ALARM_THROTTLE_WINDOW_MS
+    from mobe.core.domain.messaging.interface import ALARM_THROTTLE_WINDOW_MS as ALARM_THROTTLE_WINDOW_MS
     from mobe.core.app.autoupdate import (
         AUTOUPDATE_CHILD_ENV as AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV as AUTOUPDATE_TRIGGER_ENV,
     )
     from mobe.core.app.bootstrap.adapter_registration import (
         AdapterConfigConflictError as AdapterConfigConflictError, AdapterExistsError as AdapterExistsError, AdapterNotFoundError as AdapterNotFoundError,
     )
-    from mobe.core.app.correlation.alarm import (
+    from mobe.core.domain.messaging.interface import (
         Alarm as Alarm, AlarmDelivery as AlarmDelivery, AlarmEmitter as AlarmEmitter, AlarmResult as AlarmResult,
     )
     from mobe.core.app.correlation.availability_loud import AttemptIdentity as AttemptIdentity
@@ -172,7 +172,7 @@ if TYPE_CHECKING:
     from mobe.core.domain.pac.graphs.edits import add_node as add_node
     from mobe.core.app.application.netendpoints.endpoints import _lock_wait_timeout as application_lock_wait_timeout
     from mobe.core.engine.transfer.archive.bundle import assert_bundle_identity as assert_bundle_identity
-    from mobe.core.app.correlation.alarm import audience_for_sender as audience_for_sender
+    from mobe.core.domain.messaging.interface import audience_for_sender as audience_for_sender
     from mobe.core.domain.messaging.dispatch.matrix import candidate_json as candidate_json
     from mobe.core.edge.adapters.platform.lark.credentials.scopes import capability_scopes as capability_scopes
     from mobe.core.edge.services.orgfs_web.webserver.interface import check_config as check_config

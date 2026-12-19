@@ -41,8 +41,6 @@ _WHITELIST: tuple[tuple[str, str], ...] = (
     # squire 那条命令的入口已经不再持有该文法,因此不再占白名单条目。
     ("cli/commands/agent/runtime/tiers.py", 'parts = raw.split(":")'),
     ("kernel/impl/manysys/process/owned_process.py", 'scheme, separator, value = piece.partition(":")'),
-    # 目标类型分类文法的所有者(classify_target_identity)。
-    ("core/app/configuration/identity.py", 'scheme, _, remainder = value.partition(":")'),
     # PAC activation marker pac:<graph>:<node>:<incarnation>:<effect>, written
     # into desired-state nicknames; its single owner is pac/actors/marker.py.
     ("core/domain/pac/actors/marker.py", 'parts = nickname.split(":")'),

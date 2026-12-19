@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import Protocol, TypeAlias
 
 from mobe.kernel import CommandSink, EventSink, PortCommandRejected
-from mobe.daemon import Alarm, AlarmResult
+from mobe.core.domain.messaging.alarm import Alarm, AlarmResult
 from mobe.core.domain.messaging.delivery.ports import BodyGrant
 
 from mobe.core.domain.messaging.inbox.contracts.api  import (

@@ -542,3 +542,78 @@ TARGET_KINDS = frozenset(
         TARGET_KIND_UNKNOWN,
     }
 )
+
+DELIVERABLE_TARGET_KINDS = frozenset(
+    {
+        TARGET_KIND_AGENT,
+        TARGET_KIND_USER,
+    }
+)
+
+
+def normalize_agent_recipient(target: str) -> str:
+    """Resolve the ``agent:<node>`` display form to the bare node name.
+
+    ``mobe targets`` used to advertise node targets as ``agent:<node>`` so
+    the kind looked explicit, but liveliness, outbox records, and delivery
+    keys all use the bare node name.  Normalizing here — before the value
+    reaches the inbox service — keeps one persisted recipient form so
+    dedup, custody, and the DLQ never split.  Canonical interactive actor
+    URIs (``agent:<owner>:<machine>:<agent>``) are real identities
+    registered in presence, not display decoration, and pass through
+    untouched, as do ``user:`` targets.
+    """
+
+    if target.startswith(AGENT_URI_PREFIX):
+        remainder = target.removeprefix(AGENT_URI_PREFIX)
+        if remainder and ":" not in remainder:
+            return remainder
+    return target
+
+
+def classify_target_identity(value: str) -> str:
+    """Classify one network identity into Allen's object types.
+
+    Rules, in order:
+
+    * ``agent:<owner>:<machine>:<actor>`` (exactly four non-empty segments)
+      is a connector -- ``agent``.
+    * ``agent:<name>`` (single segment) and bare names with no ``:`` are
+      node-id-shaped: every daemon announces its bare ``node_id`` under the
+      actor liveliness keyspace, and pre-canonical sessions could persist
+      the same shape.  Neither is a verified connector, so both downgrade
+      to ``host`` -- never advertised as an agent, never rejected.
+    * ``user:<owner>`` is a human recipient -- ``user``.
+    * ``adapter:<adapter>:<name>`` reply-bridge addresses and the retired
+      ``route:<adapter>:<route>`` (I4b) are NOT delivery targets, so they
+      classify ``unknown``.
+    * Everything else (``agent:`` with an empty name, three/five-segment
+      ``agent:`` shapes, empty segments, unknown schemes, the empty
+      string) is ``unknown``.  Unknown is a deliberate, test-covered
+      verdict: when in doubt, downgrade the label, do not reject.
+    """
+
+    if not value or not value.strip():
+        return TARGET_KIND_UNKNOWN
+    if ":" not in value:
+        return TARGET_KIND_HOST
+    if parse_agent_uri(value) is not None:
+        return TARGET_KIND_AGENT
+    scheme, _, remainder = value.partition(":")
+    if scheme == "agent":
+        if not remainder:
+            return TARGET_KIND_UNKNOWN
+        if ":" not in remainder:
+            return TARGET_KIND_HOST
+        return TARGET_KIND_UNKNOWN
+    if scheme == "user":
+        if remainder and ":" not in remainder:
+            return TARGET_KIND_USER
+        return TARGET_KIND_UNKNOWN
+    return TARGET_KIND_UNKNOWN
+
+
+def target_deliverable(kind: str) -> bool:
+    """Can a sender deliver an actor message to a target of this kind?"""
+
+    return kind in DELIVERABLE_TARGET_KINDS

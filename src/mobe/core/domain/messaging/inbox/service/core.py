@@ -5,7 +5,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
-from mobe.daemon import AlarmDelivery, AlarmEmitter
+from mobe.core.domain.messaging.alarm import AlarmDelivery, AlarmEmitter
 from mobe.kernel import Logger
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,

@@ -1,5 +1,5 @@
 from __future__ import annotations
-from mobe.daemon import AlarmResult
+from mobe.core.domain.messaging.alarm import AlarmResult
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
     SubmissionResult,

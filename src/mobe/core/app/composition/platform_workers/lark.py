@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from mobe.kernel import Logger
 
 from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.core.edge.adapters.platform.lark.interface import run
-from mobe.daemon import Alarm, AlarmEmitter, summary_from_text
+
+if TYPE_CHECKING:
+    from mobe.core.domain.messaging.interface import Alarm, AlarmEmitter
 
 LARK_WORKER_COMMAND: tuple[str, ...] = (
     sys.executable,
@@ -28,7 +31,11 @@ LARK_WORKER_COMMAND: tuple[str, ...] = (
 class _DaemonLarkAlarms:
     """Alarm records and emitters from the daemon's correlation layer."""
 
-    record = Alarm
+    @property
+    def record(self) -> type[Alarm]:
+        from mobe.core.domain.messaging.interface import Alarm
+
+        return Alarm
 
     @staticmethod
     def emitter(
@@ -38,6 +45,8 @@ class _DaemonLarkAlarms:
         claim: Callable[[str, str, int, int], bool],
         clock_ms: Callable[[], int],
     ) -> AlarmEmitter:
+        from mobe.core.domain.messaging.interface import AlarmEmitter
+
         return AlarmEmitter(
             logger,
             deliver_human=deliver_human,
@@ -51,6 +60,8 @@ LARK_WORKER_ALARMS = _DaemonLarkAlarms()
 
 def main(argv: list[str] | None = None) -> int:
     """Run one Lark gateway worker in this child process."""
+
+    from mobe.core.domain.messaging.interface import summary_from_text
 
     return run(
         argv,

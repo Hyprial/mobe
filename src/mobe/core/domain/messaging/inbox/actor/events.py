@@ -1,7 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
-from mobe.daemon import (
+from mobe.core.domain.messaging.alarm import (
     Alarm,
 )
 from mobe.core.domain.messaging.inbox.contracts.api  import (

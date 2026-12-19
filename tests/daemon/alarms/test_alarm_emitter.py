@@ -245,7 +245,7 @@ def test_an_explicit_conversation_keeps_its_conversation_throttle(
 
 def test_every_derived_default_conversation_is_recognised_by_the_dedup_scope() -> None:
     from mobe.core.domain.messaging.conversations.ids import default_conversation_id
-    from mobe.core.app.correlation.alarm import (
+    from mobe.core.domain.messaging.interface import (
         failure_dedup_scope,
         is_default_conversation_id,
     )

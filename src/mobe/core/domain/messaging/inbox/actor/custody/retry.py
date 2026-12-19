@@ -1,7 +1,7 @@
 from __future__ import annotations
 from uuid import uuid4
 from dataclasses import replace
-from mobe.daemon import (
+from mobe.core.domain.messaging.alarm import (
     AlarmResult,
 )
 from mobe.kernel import PortCommandRejected

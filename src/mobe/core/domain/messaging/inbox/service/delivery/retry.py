@@ -1,6 +1,6 @@
 from __future__ import annotations
 import sqlite3
-from mobe.daemon import Alarm, audience_for_sender
+from mobe.core.domain.messaging.alarm import Alarm, audience_for_sender
 from mobe.kernel import ipc_errors
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     AckResult,

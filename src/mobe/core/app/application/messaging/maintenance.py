@@ -11,7 +11,6 @@ from typing import Any
 from mobe.kernel import AdmissionResult, HarnessLaunchSpec, runtime_cpu_counters
 from mobe.core.edge.api.ipc.ipc_stats import owner_budget_rows
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence, CadenceCompleted
-from mobe.daemon import Alarm
 from mobe.kernel import ReadinessReport
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyFacade,
@@ -721,6 +720,8 @@ class _MaintenanceMixin:
         emitter = getattr(inbox, "alarm_emitter", None) if inbox is not None else None
         if emitter is None:
             return
+        from mobe.core.domain.messaging.interface import Alarm
+
         alarm = Alarm(
             correlation_id=f"{kind}:{key}",
             message_id=f"{kind}:{key}",

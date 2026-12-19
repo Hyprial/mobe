@@ -7,7 +7,7 @@
 from __future__ import annotations
 from collections.abc import Callable
 from uuid import uuid4
-from mobe.daemon import Alarm, AlarmEmitter, AlarmResult
+from mobe.core.domain.messaging.alarm import Alarm, AlarmEmitter, AlarmResult
 from mobe.core.domain.messaging.inbox.links.io import InboxIoError
 from mobe.kernel import Logger, ipc_errors
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from uuid import NAMESPACE_URL, uuid5
-from mobe.daemon import Alarm
+from mobe.core.domain.messaging.alarm import Alarm
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
     InboxMessage,
