@@ -505,6 +505,10 @@
    "covered": false,
    "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
+  "feed.blocks.recover": {
+   "covered": false,
+   "reason": "New paired-device read for #1141 with no previous response to preserve. Per-query tickets and current pairing state are tested in tests/daemon/feed/recovery and tests/daemon/feed/test_device_exchange.py."
+  },
   "feed.blocks.ref.resolve": {
    "covered": false,
    "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
@@ -813,6 +817,14 @@
   "org.join": {
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
+  },
+  "org.join.confirm": {
+   "covered": false,
+   "reason": "Needs a live one-use preview and conditional redemption on a second device outside phase A. See scripts/verify/invite_preview/runner.py."
+  },
+  "org.join.preview": {
+   "covered": false,
+   "reason": "Needs a signed invitation projection from a second device outside phase A. See tests/daemon/org_membership/invites/test_preview.py."
   },
   "org.leave": {
    "covered": false,

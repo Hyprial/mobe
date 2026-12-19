@@ -26,27 +26,41 @@ def _trace_route(app: Any, reason: str) -> None:
         trace("warn", "group.application.route", reason=reason)
 
 
-def verified_roster(app: Any, fs: Any, space: str, *, report_outage: bool = False) -> dict[str, Any] | None:
-    """Discovery omits unavailable rosters. An explicit application needs the transport failure instead."""
+_IDENTITY_ERRORS = _ROSTER_OUTAGES | _ROSTER_DENIALS | {
+    "ROSTER_ROLLBACK", "MEMBERSHIP_NOT_INITIALIZED", "PEER_UPGRADE_REQUIRED",
+}
+
+
+def _read_roster(app: Any, fs: Any, space: str, *, report_outage: bool = False) -> tuple[dict[str, Any] | None, str | None]:
     read = getattr(app, "_dm_roster", None)
     if not callable(read):
-        return None
+        return None, None
     try:
         directory, network, _ = _admission_scope(fs, space)
         if directory != space:
-            return None
+            return None, None
         view = read(network, space)
     except TailnetError as error:
         if report_outage:
             reason = error.code if error.code in _ROSTER_OUTAGES or error.code in _ROSTER_DENIALS else "roster_error"
             _trace_route(app, reason)
-        if report_outage and error.code in _ROSTER_OUTAGES:
-            raise ipc_errors.DaemonUnavailableError("group application roster unavailable") from None
-        return None
+            if error.code in _ROSTER_OUTAGES:
+                raise ipc_errors.DaemonUnavailableError("group application roster unavailable") from None
+        return None, error.code if error.code in _IDENTITY_ERRORS else "ROSTER_UNAVAILABLE"
     except (OrgFsError, DaemonRequestError, RuntimeError, OSError, ValueError):
         if report_outage:
             _trace_route(app, "roster_read_failed")
-        return None
+        return None, None
+    verified = _validate_roster(view, space, network)
+    return verified, "ROSTER_INVALID" if verified is None else None
+
+
+def verified_roster(app: Any, fs: Any, space: str, *, report_outage: bool = False) -> dict[str, Any] | None:
+    """Discovery omits unavailable rosters. An explicit application needs the transport failure instead."""
+    return _read_roster(app, fs, space, report_outage=report_outage)[0]
+
+
+def _validate_roster(view: Any, space: str, network: str) -> dict[str, Any] | None:
     if not isinstance(view, dict) or view.get("spaceId") != space or view.get("tailnetId") != network:
         return None
     revision = view.get("revision")
@@ -72,19 +86,22 @@ def verified_roster(app: Any, fs: Any, space: str, *, report_outage: bool = Fals
     return view
 
 
-def member_rows(app: Any, fs: Any, space: str) -> list[dict[str, Any]]:
-    """Use the local seat's immutable admission stamp, never its display name."""
+def member_listing(app: Any, fs: Any, space: str) -> dict[str, Any]:
+    """Keep directory rows readable even when the authority cannot verify their identities."""
     rows = app._orgfs_json(fs.members(space))
-    view = verified_roster(app, fs, space)
-    if view is None or rows != app._orgfs_json(fs.members(space)):
-        return rows
+    view, error = _read_roster(app, fs, space)
+    if view is None:
+        return {"members": rows, **({"identityError": error} if error else {})}
+    current = app._orgfs_json(fs.members(space))
+    if rows != current:
+        return {"members": current, "identityError": "ROSTER_CHANGED"}
     seats = {item["addedAt"]: item["uid"] for item in view["members"]}
     counts = Counter(row.get("added_at") for row in rows)
     for row in rows:
         seat = row.get("added_at")
         if row.get("space_id") == space and counts[seat] == 1 and seat in seats:
             row["uidRef"] = seats[seat]
-    return rows
+    return {"members": rows}
 
 
 def owner_device_status(app: Any, owner: str) -> bool | None:

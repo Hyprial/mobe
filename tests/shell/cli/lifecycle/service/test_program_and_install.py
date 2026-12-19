@@ -16,7 +16,7 @@ import pytest
 from typer.testing import CliRunner
 
 import mobe.cli.commands.daemon.service as service_module
-from mobe.core.app.operations.service import ServiceConfig, ServiceManager
+from mobe.core.app.operations.service import ServiceConfig, ServiceManager, ServiceOwnershipError
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
@@ -164,6 +164,131 @@ def test_the_interpreter_is_never_resolved_to_the_base_python(
     assert executable == venvs["mine-python"]
     assert executable != venvs["base"]
     assert args == MODULE_ARGS
+
+
+@pytest.fixture
+def launchd_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, venvs: dict[str, Path]):
+    home = tmp_path / "account"
+    data = home / "work"
+    python = venvs["mine-python"]
+    script = venvs["mine-script"]
+    script.chmod(0o755)
+    venvs["base"].chmod(0o755)
+    python.with_name("python3").symlink_to("python")
+    script.write_text(f"#!{python.with_name('python3')}\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(service_module, "_service_platform", lambda: "launchd")
+    services = SimpleNamespace(_mobe_home=lambda: data, _state_dir=lambda: data / "state")
+    monkeypatch.setattr(service_module, "get_services", lambda: services)
+    commands = []
+
+    def manager(console):
+        monkeypatch.setattr(service_module.shutil, "which", lambda _: str(script) if console else None)
+        instance = service_module._service_manager()
+
+        def run(command, *, timeout=None):
+            commands.append(command[1])
+            assert command[1] == "print"
+            out = f"path = {instance.unit_path}\nstate = running\n  pid = 1234\n"
+            return service_module.subprocess.CompletedProcess(command, 0, out, "")
+
+        instance.runner = run
+        return instance
+
+    def prepare(console):
+        original = manager(console)
+        path = original.unit_path
+        path.parent.mkdir(parents=True, mode=0o700)
+        path.write_text(original._rendered())
+        path.chmod(0o600)
+        return path
+
+    return manager, prepare, commands
+
+
+@pytest.mark.parametrize("console", [True, False])
+def test_launchd_reuses_the_registered_entry_when_path_changes(launchd_entries, console):
+    manager, prepare, commands = launchd_entries
+    path = prepare(console)
+    original = path.read_bytes()
+    other = manager(not console)
+    status = other.inspect(serving_pid=1234)
+    assert status.attributed and status.template_matches
+    assert status.supervision == "supervised"
+    assert not other.install().changed
+    assert path.read_bytes() == original
+    assert set(commands) == {"print"}
+
+
+@pytest.mark.parametrize("alternate", ["directory", "sibling"])
+def test_launchd_keeps_the_original_entry_spelling(launchd_entries, venvs, monkeypatch, alternate):
+    manager, prepare, commands = launchd_entries
+    console = alternate == "directory"
+    path = prepare(console)
+    python = venvs["mine-python"]
+    if console:
+        alias = python.parent.parent / "alias"
+        alias.symlink_to(python.parent, target_is_directory=True)
+        python = alias / "python"
+    else:
+        python = python.with_name("python3")
+    monkeypatch.setattr(sys, "executable", str(python))
+    other = manager(not console)
+    assert not other.install().changed
+    assert set(commands) == {"print"}
+    assert path.read_bytes() == other._rendered().encode()
+
+
+@pytest.mark.parametrize("problem", [
+    "foreign-script", "foreign-python", "wrong-home", "missing-home", "wrong-label",
+    "extra-arg", "override", "missing-script", "symlink", "foreign-shebang", "unsafe",
+    "wrong-state", "wrong-account", "non-executable", "unit-symlink",
+])
+def test_launchd_never_adopts_an_unverified_alternate_entry(launchd_entries, venvs, problem):
+    manager, prepare, commands = launchd_entries
+    path = prepare(problem != "foreign-python")
+    spec = plistlib.loads(path.read_bytes())
+    script = venvs["mine-script"]
+    if problem == "foreign-script":
+        spec["ProgramArguments"][0] = str(venvs["foreign-script"])
+    elif problem == "foreign-python":
+        spec["ProgramArguments"][0] = str(venvs["foreign-python"])
+    elif problem == "wrong-home":
+        spec["EnvironmentVariables"]["MOBE_HOME"] += "-other"
+    elif problem == "missing-home":
+        del spec["EnvironmentVariables"]["MOBE_HOME"]
+    elif problem == "wrong-state":
+        spec["EnvironmentVariables"]["HARNESS_STATE_DIR"] += "-other"
+    elif problem == "wrong-account":
+        spec["EnvironmentVariables"]["HOME"] += "-other"
+    elif problem == "non-executable":
+        script.chmod(0o600)
+    elif problem == "unit-symlink":
+        path.rename(path.with_suffix(".data"))
+        path.symlink_to(path.with_suffix(".data"))
+    elif problem == "wrong-label":
+        spec["Label"] += ".other"
+    elif problem == "extra-arg":
+        spec["ProgramArguments"].append("--json")
+    elif problem == "override":
+        spec["Program"] = str(venvs["foreign-script"])
+    elif problem == "missing-script":
+        script.unlink()
+    elif problem == "symlink":
+        script.unlink()
+        script.symlink_to(venvs["foreign-script"])
+    elif problem == "foreign-shebang":
+        script.write_text(f"#!{venvs['foreign-python']}\n")
+    elif problem == "unsafe":
+        path.chmod(0o666)
+    path.write_bytes(plistlib.dumps(spec))
+    before = path.read_bytes()
+    other = manager(problem == "foreign-python")
+    assert not other.inspect(serving_pid=1234).attributed
+    with pytest.raises(ServiceOwnershipError):
+        other.install()
+    assert path.read_bytes() == before
+    assert set(commands) == {"print"}
 
 
 @pytest.fixture

@@ -34,7 +34,8 @@ from .envelope import (
     TITLE,
     WRITE_RETRY,
     codes_for_status,
-    declared_error_envelope_schema,
+    declared_error_properties,
+    error_envelope_schema,
     security_scheme,
     success_envelope_schema,
     thaw_json,
@@ -339,8 +340,9 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
             "content": {
                 "application/json": {
                     "schema": {
+                        **error_envelope_schema(),
                         "oneOf": [
-                            declared_error_envelope_schema(error)
+                            {"properties": declared_error_properties(error)}
                             for error in method.errors
                         ]
                     }

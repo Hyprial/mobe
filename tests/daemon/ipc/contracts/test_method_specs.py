@@ -194,9 +194,16 @@ def test_registered_reads_have_no_legacy_dispatch_shadow() -> None:
         assert f'if method == "{name}":' not in router
 
 
+def test_feed_recovery_is_a_read_only_owner_http_method() -> None:
+    spec = next(item for item in METHOD_REGISTRY.specs if item.name == "feed.blocks.recover")
+    assert spec.http_exposed
+    assert not spec.mutates
+    assert spec.audience == ("local-operator",)
+
+
 def test_agent_family_stays_partially_migrated() -> None:
-    assert len(METHOD_REGISTRY.names) == 272
-    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 175
+    assert len(METHOD_REGISTRY.names) == 273
+    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 176
     assert {"dispatch", "pac", "workflow"} <= MIGRATED_FAMILIES
     assert "agent" not in MIGRATED_FAMILIES
     assert "org" not in MIGRATED_FAMILIES

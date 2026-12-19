@@ -134,7 +134,18 @@ _MEMBER_VIEW = {
         },
     },
 }
-_MEMBERS_RESULT = _object({"members": {"type": "array", "items": _MEMBER_VIEW}})
+_MEMBERS_RESULT = _object({
+    "members": {"type": "array", "items": _MEMBER_VIEW},
+    "identityError": {
+        "type": "string",
+        "enum": [
+            "AUTHORITY_UNREACHABLE", "MEMBERSHIP_LEASE_EXPIRED", ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
+            "FORWARD_PROTOCOL", "AUTHORITY_PIN_MISMATCH", "MEMBER_UNKNOWN", "MEMBER_CONFLICT",
+            "MEMBER_REVOKED", "ROSTER_ROLLBACK", "MEMBERSHIP_NOT_INITIALIZED", "PEER_UPGRADE_REQUIRED",
+            "ROSTER_INVALID", "ROSTER_CHANGED", "ROSTER_UNAVAILABLE",
+        ],
+    },
+})
 _SPACES_RESULT = _object({"spaces": {"type": "array", "items": SPACE}})
 
 

@@ -291,6 +291,55 @@ describe('organisation overview page', () => {
     expect(harnessRoute()).toEqual({ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' });
   });
 
+  it('shows one pending read, explains the roster failure and permits a fresh retry', async () => {
+    let release: (() => void) | undefined;
+    let pause = false;
+    let verified = false;
+    const port = backend({ 'orgfs.members': async (_, params) => {
+      if (pause) await new Promise<void>(resolve => { release = resolve; });
+      return {
+        members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+          ...(verified ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
+        ...(!verified && pause ? { identityError: 'AUTHORITY_UNREACHABLE' } : {}),
+      };
+    } });
+    await openOrg(port, { page: 'org', tab: 'members' });
+    const reload = await screen.findByRole('button', { name: '重新读取成员身份' });
+    const reads = () => port.calls.filter(c => c.method === 'orgfs.members').length;
+    const before = reads();
+    pause = true;
+    fireEvent.click(reload);
+    fireEvent.click(reload);
+    expect(reload.getAttribute('aria-busy')).toBe('true');
+    expect(reload.hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText('正在读取成员身份…')).toBeTruthy();
+    await waitFor(() => expect(release).toBeDefined());
+    expect(reads()).toBe(before + 1);
+    await act(async () => release?.());
+    expect(await screen.findByText(/未能从组织管理设备获取身份名册/)).toBeTruthy();
+    expect(screen.getByText('成员身份尚未核验，暂时无法私聊')).toBeTruthy();
+    pause = false;
+    verified = true;
+    fireEvent.click(screen.getByRole('button', { name: '重新读取成员身份' }));
+    expect(await screen.findByRole('button', { name: '给 bob 发消息' })).toBeTruthy();
+    expect(screen.queryByText(/未能从组织管理设备获取身份名册/)).toBeNull();
+  });
+
+  it('reports a member request timeout without enabling an unverified chat', async () => {
+    let timeout = false;
+    const port = backend({ 'orgfs.members': (method, params) => {
+      if (timeout) throw domainError('IPC_TIMEOUT', method);
+      return { members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2' }] };
+    } });
+    await openOrg(port, { page: 'org', tab: 'members' });
+    const reload = await screen.findByRole('button', { name: '重新读取成员身份' });
+    timeout = true;
+    fireEvent.click(reload);
+    expect(await screen.findByText(/读取成员身份超时/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重新读取成员身份' }).hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByRole('button', { name: '给 bob 发消息' })).toBeNull();
+  });
+
   it.each(['overview', 'members'] as const)('rechecks a member from %s only on request', async tab => {
     let verified = false;
     const port = backend({ 'orgfs.members': (_, params) => ({
@@ -390,7 +439,8 @@ describe('organisation overview page', () => {
     fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
     const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
     expect(within(dialog).queryByRole('textbox')).toBeNull();
-    expect(within(dialog).getByRole('switch', { name: '兼容旧版客户端' })).not.toBeChecked();
+    expect(within(dialog).queryByRole('switch', { name: '兼容旧版客户端' })).toBeNull();
+    expect(dialog).toHaveTextContent('每台设备需要一条新邀请');
     expect(dialog).toHaveTextContent('登录后选择「用邀请链接加入」，粘贴链接');
     expect(dialog).toHaveTextContent('已有成员换设备时，组织需要核实原账号');
     expect(dialog).toHaveTextContent('请保持管理设备在线');
@@ -407,7 +457,7 @@ describe('organisation overview page', () => {
     expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('test-credential');
   });
 
-  it('creates a legacy invitation only after an explicit choice', async () => {
+  it('never shows an unverified receipt from a legacy daemon', async () => {
     const port = backend({ 'org.invite': () => ({
       org: 'group-acme', spaceId: 'space-acme', aclSpaceId: 'acl-acme',
       link: 'mobe://join#v3.old', deepLink: 'mobe://join#v3.old', invite: 'mobe-invite:v3:old',
@@ -416,12 +466,12 @@ describe('organisation overview page', () => {
     await openOrg(port, { page: 'org', tab: 'invites' });
     fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
     const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
-    fireEvent.click(within(dialog).getByRole('switch', { name: '兼容旧版客户端' }));
-    expect(dialog).toHaveTextContent('不能用于已有成员换设备');
+    expect(within(dialog).queryByRole('switch')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
-    expect(await screen.findByText('mobe://join#v3.old')).toBeInTheDocument();
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('mobe://join#v3.old')).toBeNull();
     expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([
-      { method: 'org.invite', params: { org: 'group-acme' } },
+      { method: 'org.invite', params: { org: 'group-acme', verifyAccount: true } },
     ]);
   });
 

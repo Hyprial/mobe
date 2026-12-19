@@ -104,13 +104,20 @@ def test_an_undeclared_method_keeps_the_carrier_default_and_its_digest_fields():
     assert declaration_document(declared)["methods"][0]["timeoutSeconds"] == 60
 
 
-def test_exactly_four_methods_declare_a_deadline():
+def test_exactly_six_methods_declare_a_deadline():
     declared = {
         method["name"]: method["timeoutSeconds"]
         for method in declaration_document(_entries())["methods"]
         if "timeoutSeconds" in method
     }
-    assert declared == {"auth.logout": 45, "org.join": 60, "org.leave": 60, "org.request": 60}
+    assert declared == {
+        "auth.logout": 45,
+        "org.join": 60,
+        "org.join.confirm": 60,
+        "org.join.preview": 60,
+        "org.leave": 60,
+        "org.request": 60,
+    }
 
 
 @pytest.mark.parametrize("value", [0, 121, 1.5, "60", True, None])

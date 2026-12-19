@@ -180,6 +180,12 @@ export function ChatView({ model, actions }: ChatViewProps) {
       <header className="chat-view__head">
         <ShellBackButton />
         <SubjectPill model={model} onOpenPanel={actions.onOpenPanel} />
+        {actions.onNewGroup && (
+          <Button size="sm" variant="ghost" className="chat-view__new-group" onClick={actions.onNewGroup}
+            title="如果 Agent 无法代办，你可以自己选择成员并确认建群">
+            新建群聊
+          </Button>
+        )}
       </header>
       <h1 className="sr-only" id={headingId}>{model.subject?.title ?? '聊天'}</h1>
       {model.subject && actions.tabs && <ConversationStrip key={model.subject.id} subject={model.subject} tabs={actions.tabs} closed={Boolean(closed)} />}

@@ -43,6 +43,7 @@ function longExamples() {
   example('user.provider.models', 'accepted').models[1].name = token;
   example('agent.library.list', 'three-items').items[0].title = token + '.md';
   example('feed.blocks.list', 'all-items').items[0].author.displayName = mixed;
+  example('feed.blocks.recover', 'all-items').items[0].author.displayName = mixed;
   return { cases, table: withDigest(projection) };
 }
 

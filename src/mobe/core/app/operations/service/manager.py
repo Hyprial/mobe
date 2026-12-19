@@ -72,10 +72,12 @@ import os
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from mobe.core.app.configuration.launchd_jobs import (
     owned_unit_file as _owned_unit_file,
+    read_launchd_plist as _read_launchd_plist,
     same_installation_program as _same_installation_program,
     printed_plist_path as _printed_plist_path,
     text_program_argv_runs_daemon as _text_program_argv_runs_daemon,
@@ -103,6 +105,20 @@ from .types import (
 )
 
 
+def _verified_console_script(script: Path, interpreter: Path) -> bool:
+    if script.is_symlink() or not script.is_file() or not os.access(script, os.X_OK):
+        return False
+    try:
+        with script.open("rb") as handle:
+            header = handle.readline(4096)
+    except OSError:
+        return False
+    if not header.startswith(b"#!") or not header.endswith(b"\n"):
+        return False
+    named = os.fsdecode(header[2:].strip())
+    return os.path.isabs(named) and _same_installation_program(named, interpreter)
+
+
 class ServiceManager(SupervisorCommands):
     """Idempotent user-service integration matching the TS #45 contract."""
 
@@ -112,6 +128,7 @@ class ServiceManager(SupervisorCommands):
         *,
         platform: ServicePlatform,
         service_home: Path | None = None,
+        launchd_interpreter: Path | None = None,
         runner: ServiceCommandRunner | None = None,
         handoff_standalone: Callable[[], None] | None = None,
         uid: int | None = None,
@@ -132,6 +149,48 @@ class ServiceManager(SupervisorCommands):
         self.await_startup = await_startup
         self.templates = ServiceTemplates()
         self._bus_environment: dict[str, str] | None = None
+        if platform == "launchd" and launchd_interpreter is not None:
+            self.config = self._registered_launchd_entry(launchd_interpreter)
+
+    def _registered_launchd_entry(self, interpreter: Path) -> ServiceConfig:
+        config = self.config
+        path = self.unit_path
+        if path.is_symlink() or not path.is_file():
+            return config
+        parsed = _read_launchd_plist(path)
+        if parsed is None:
+            return config
+        label, argv, program, env = parsed
+        if (
+            label != identity.launchd_label(config)
+            or program is not None
+            or not env
+            or env.get("HOME") != str(config.home.resolve())
+            or env.get("MOBE_HOME") != str(config.mobe_home.resolve())
+            or env.get("HARNESS_STATE_DIR") != str(config.state_dir.resolve())
+            or env.get("MOBE_SERVICE_UNIT") != label
+            or env.get("MOBE_SERVICE_MANAGER") != "launchd"
+            or env.get("MOBE_SERVICE_MANAGED") != "1"
+        ):
+            return config
+        module = ("-m", "mobe.cli", "daemon", "run")
+        console = ("daemon", "run")
+        script = interpreter.parent.resolve() / "mobe"
+        if config.daemon_args == module and argv == [str(script), *console]:
+            if not _same_installation_program(config.executable, interpreter):
+                return config
+            if not _verified_console_script(script, interpreter):
+                return config
+            return replace(config, executable=script, daemon_args=console)
+        if (
+            config.daemon_args == console
+            and _same_installation_program(config.executable, script)
+            and argv[1:] == list(module)
+        ):
+            for candidate in (interpreter, interpreter.with_name("python")):
+                if argv[0] == str(candidate) and _same_installation_program(candidate, interpreter):
+                    return replace(config, executable=candidate, daemon_args=module)
+        return config
 
     @property
     def unit_path(self) -> Path:

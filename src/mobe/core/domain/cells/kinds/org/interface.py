@@ -31,6 +31,7 @@ from .network.create import (
     read_org_name,
     validate_name,
 )
+from .network.directory import OrgFsDirectoryStore
 from .network.join.proof import (
     CLIENT_AUDIENCE,
     IAT_CLOCK_SKEW_S,
@@ -94,6 +95,7 @@ from .network.request.requester import (
 
 
 __all__ = [
+    "OrgFsDirectoryStore",
     "AdmissionSeats",
     "CallBudget",
     "CreateClaimPlan",

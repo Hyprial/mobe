@@ -503,6 +503,12 @@ Clients keep `user` for display. They must not infer a recipient from that
 label. This read projection does not modify admission descriptors, stored
 membership or the result of `orgfs.invite`.
 
+The optional result field `identityError` reports a closed diagnostic code for
+the directory-wide identity lookup. Directory rows remain available. An absent
+code does not imply a verified seat. Only a valid per-member `uidRef` enables
+private chat. `AUTHORITY_UNREACHABLE` also covers an authority that could not
+return a roster. Clients must not infer that the remote device is offline.
+
 ## Org membership receiver and binding semantics
 
 Personal organization receiver storage was removed (OC4 / J21) and S3a deleted

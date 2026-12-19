@@ -5,7 +5,7 @@
  *   14 legacy `feed.*` and `conversations.recap(s).*` operations.
  * - Verifies that the 14 retired names are absent from `daemon.catalog`, OpenAPI, and `/daemon/session`, and
  *   that the bell serves the operator's empty inbox over IPC and HTTP.
- * - Verifies that the 12 live block/feed methods are served and exercises the live group human recap creation,
+ * - Verifies that the 13 live block/feed methods are served and exercises the live group human recap creation,
  *   in-place author edit, publish whitelist switch, publish to feed, live feed view interactions (like, save,
  *   tag filter, reply, `mobe://feed/...` ref resolution), and unpublish against a throwaway daemon and browser.
  */
@@ -22,7 +22,7 @@ import { CONNECTED_READY, OWNER, REPO_ROOT, driverEnabled, recordNotRun, waitFor
 const LIVE_METHODS = [
   'conversations.block.edit', 'conversations.members.publish.set',
   'feed.blocks.get', 'feed.blocks.like.set', 'feed.blocks.list', 'feed.blocks.publish',
-  'feed.blocks.read', 'feed.blocks.ref.resolve', 'feed.blocks.related.list',
+  'feed.blocks.read', 'feed.blocks.recover', 'feed.blocks.ref.resolve', 'feed.blocks.related.list',
   'feed.blocks.replies.list', 'feed.blocks.save.set', 'feed.blocks.status',
   'notifications.list', 'notifications.seen', 'notifications.status',
 ];
@@ -58,6 +58,14 @@ function checkCatalog(catalog) {
   assert.deepEqual(catalog.methods.filter(({ name }) => TRACKED_FAMILY.test(name) && !LIVE_METHODS.includes(name)), []);
 }
 
+async function expectUnpairedFeed(page) {
+  const view = feedPage(page);
+  await view.getByText('当前仅显示本机动态。要找回其他设备上的动态，请先完成本人设备配对。', { exact: true }).waitFor();
+  await view.locator('.feed-card').first().waitFor({ state: 'hidden' });
+  assert.equal(await view.locator('.feed-card').count(), 0);
+  assert.equal(await view.getByText('暂无动态', { exact: true }).count(), 0);
+}
+
 async function toSidebar(page) {
   for (let i = 0; i < 3; i += 1) {
     if (await sidebar(page).isVisible()) return;
@@ -90,7 +98,7 @@ async function checkBellAndEmptyFeed(page, width, height) {
   await toSidebar(page);
   await sidebar(page).getByRole('button', { name: /^动态(?:，|$)/ }).click();
   await feedPage(page).waitFor();
-  await feedPage(page).getByText('还没有动态。', { exact: true }).waitFor();
+  await expectUnpairedFeed(page);
   assert.equal(await page.getByText('动态暂不可用。', { exact: true }).count(), 0);
   if (width <= 820) {
     await toSidebar(page);
@@ -270,7 +278,7 @@ async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
   const unpubPayload = await unpubResp.json();
   assert.equal(unpubPayload.ok, true, JSON.stringify(unpubPayload));
   assert.equal(unpubPayload.result.published, false);
-  await feedPage(page).getByText('还没有动态。', { exact: true }).waitFor();
+  await expectUnpairedFeed(page);
   await toSidebar(page);
   await row.click();
   const quote = chat.locator(`li[data-message-id="${reply.messageId}"] .chat-message__quote-text`);
@@ -337,14 +345,14 @@ test('real daemon serves live feed.blocks.* with 14 retired names absent and a w
       for (const expected of [
         'notifications.list',
         'conversations.post', 'conversations.block.edit', 'conversations.members.publish.set',
-        'feed.blocks.publish', 'feed.blocks.list', 'feed.blocks.like.set',
+        'feed.blocks.publish', 'feed.blocks.recover', 'feed.blocks.like.set',
         'feed.blocks.save.set', 'feed.blocks.replies.list', 'feed.blocks.ref.resolve',
       ]) {
         assert.ok(calls.includes(expected), `expected live request ${expected} to be dispatched`);
       }
       assert.deepEqual(errors, []);
       t.diagnostic(
-        '12 live feed/block methods served; 14 retired names absent; 3 live notification methods; 0 retired browser calls',
+        '13 live feed/block methods served; 14 retired names absent; 3 live notification methods; 0 retired browser calls',
       );
       await browser.close();
       browser = undefined;

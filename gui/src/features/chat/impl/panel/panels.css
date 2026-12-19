@@ -76,6 +76,32 @@
   gap: var(--ui-space-3);
 }
 
+.chat-panel__admissions,
+.chat-panel__application {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.chat-panel__admissions p {
+  margin: 0;
+}
+
+.chat-panel__application {
+  background: var(--ui-surface-muted);
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-md);
+}
+
+.chat-panel__application [role="status"] {
+  color: var(--ui-ink-1);
+  font-weight: var(--ui-weight-medium);
+}
+
 .chat-panel__controls {
   display: flex;
   align-items: center;

@@ -22,6 +22,7 @@ class ServingOwnerDevices:
         self.keys = keys
         self.lock = RLock()
         self.closed = False
+        self.feed_reads = None
         self._sender = self._scope = None
         self.generation = self.service = self.listener = None
 
@@ -46,8 +47,24 @@ class ServingOwnerDevices:
         with self.lock:
             self.closed = True
             self._unbind()
+            self._stop_feed()
+
+    def _stop_feed(self):
+        reads, self.feed_reads = self.feed_reads, None
+        if reads is not None:
+            reads.close()
+            reads.channel.close()
+
+    def restore_feed(self):
+        from mobe.core.app.composition.feed_recovery.install import install
+
+        with self.lock:
+            self._stop_feed()
+            if not self.closed:
+                self.feed_reads = install(self.app, self.session, self.keys)
 
     def restore_selected(self):
+        self.restore_feed()
         uid = self.app._bound_inbox_uid()
         if uid is not None:
             self.current("user:" + uid)

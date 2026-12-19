@@ -138,6 +138,33 @@ def test_account_invitation_never_submits(monkeypatch):
         session.preview(object(), object(), {"link": "synthetic"})
     assert error.value.code == "SERVICE_UNAVAILABLE"
 
+
+def test_lost_publish_receipt_requires_the_same_withdrawn_generation(tmp_path):
+    from mobe.core.domain.cells.kinds.org.network.preview import ProjectionError, invalidate, publish, read
+
+    key = dict(tailnetId="root", spaceId="root", generation="original", inviteId="one")
+    current = {**key, "state": "withdrawn", "generation": "replacement", "revision": 1, "active": False}
+
+    class Port:
+        def project_invitation(self, params, *, invalidate):
+            assert not invalidate
+            raise TimeoutError
+
+        def invitation_decisions(self, network, after):
+            return [current], ""
+
+    port = Port()
+    with pytest.raises(TimeoutError):
+        publish(tmp_path, port, key, dict(name="Studio", inviteDigest="a" * 64, aclSpaceId="acl"),
+                authority=["device"], expires_at=123)
+    with pytest.raises(ProjectionError):
+        invalidate(tmp_path, port, "root")
+    assert read(tmp_path, "root")["original"]["phase"] == "closing"
+    current["generation"] = "original"
+    invalidate(tmp_path, port, "root")
+    assert read(tmp_path, "root")["original"]["phase"] == "closed"
+
+
 def test_receipt_does_not_reactivate_superseded_binding(tmp_path):
     from mobe.core.domain.cells.kinds.org.network.preview import ProjectionError, publish, read
 

@@ -14,6 +14,7 @@
 import type { OrgfsRequestClient } from './backend';
 import type {
   OrgfsLsResult,
+  OrgfsMembersResult,
   OrgfsSpacesResult,
   OrgfsStatusResult,
 } from '../../../../client/generated/types';
@@ -35,7 +36,10 @@ export interface OrgfsMemberView {
 export interface OrgfsRequestApi {
   listSpaces(): Promise<readonly OrgfsSpace[]>;
   listNodes(spaceId: string, path?: string): Promise<readonly OrgfsNode[]>;
-  members(spaceId: string): Promise<readonly OrgfsMemberView[]>;
+  members(spaceId: string): Promise<{
+    readonly rows: readonly OrgfsMemberView[];
+    readonly identityError: OrgfsMembersResult['identityError'];
+  }>;
   status(spaceId: string): Promise<OrgfsStatusResult>;
 }
 
@@ -100,8 +104,9 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
     },
     async members(spaceId) {
       const result = await client.orgfs.members({ spaceId });
+      const identityError = result?.identityError;
       if (!isRecord(result) || !Array.isArray(result.members)) throw bad('members');
-      return result.members.map((value) => {
+      const rows = result.members.map((value): OrgfsMemberView => {
         if (
           !isRecord(value) ||
           typeof value.user !== 'string' ||
@@ -120,6 +125,7 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
           addedAt: value.added_at,
         };
       });
+      return { rows, identityError };
     },
     async status(spaceId) {
       const result = await client.orgfs.status({ spaceId });

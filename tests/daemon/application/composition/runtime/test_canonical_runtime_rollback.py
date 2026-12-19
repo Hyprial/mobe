@@ -540,3 +540,43 @@ def test_directory_non_draining_close_still_closes_later_resources() -> None:
         "directory.close", "transport.close", "state-persistence.close",
         "gateway-logger.close", "logger.close",
     ]
+
+
+@pytest.mark.parametrize(
+    ("sources", "latency", "finished"),
+    [
+        (("auth-logout",), 6.632, True),
+        (("auth-logout", "signal"), 6.632, False),
+        (("signal",), 6.632, False),
+        (("auth-logout",), 30.0, False),
+    ],
+)
+def test_only_pure_logout_can_wait_for_native_transport_to_finish(sources, latency, finished):
+    from mobe.core.app.application.onboarding.lifecycle.stop_reason import StopFlags
+
+    calls = []
+
+    class SlowTransport:
+        def close(self, timeout=5.0):
+            calls.append(timeout)
+            if timeout < latency:
+                raise TimeoutError("transport operation remains accepted")
+
+    scenario = Scenario(_candidate_source())
+    with pytest.raises(RuntimeError, match="synthetic runtime start failure"):
+        scenario.exercise()
+    scenario.prepare_close()
+    flags = StopFlags()
+    for source in sources:
+        flags.note(source)
+    scenario.app.stop_reason = flags.reason
+    transport = scenario.app._transport = SlowTransport()
+    if finished:
+        scenario.close()
+        assert scenario.app._transport is None
+    else:
+        with pytest.raises(TimeoutError, match="transport operation remains accepted"):
+            scenario.close()
+        assert scenario.app._transport is transport
+    assert len(calls) == 1
+    assert 5.0 <= calls[0] < 30

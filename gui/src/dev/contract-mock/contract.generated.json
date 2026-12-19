@@ -3,6 +3,10 @@
   "openapiVersion": "3.1.0",
   "contractVersion": "1",
   "envelope": {
+    "sessionInvite": {
+      "preview": "org.join.preview",
+      "confirm": "org.join.confirm"
+    },
     "statusByCode": {
       "INVALID_ARGUMENT": 400,
       "INVALID_REQUEST": 400,
@@ -11511,6 +11515,198 @@
           "name": "empty-list",
           "params": {
             "items": []
+          }
+        }
+      ]
+    },
+    "feed.blocks.recover": {
+      "path": "/daemon/request/feed.blocks.recover",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "limit": 20
+          },
+          {
+            "org": "group-mobe-context"
+          },
+          {
+            "org": "group-other"
+          }
+        ],
+        "properties": {
+          "blockId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "org": {
+            "description": "The organisation name; omitted, every readable conversation.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tag": {
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[^#\\s]+$",
+            "type": "string"
+          },
+          "ticket": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [
+        "blockId",
+        "conversationId",
+        "org",
+        "ticket"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "the owner's combined publication view",
+          "kind": "success",
+          "name": "all-items",
+          "params": {
+            "limit": 20
+          },
+          "result": {
+            "items": [
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "recap-direct-design-01",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "c.conversationoneaaaaaaaaaaa",
+                "conversationKind": "direct",
+                "conversationTitle": null,
+                "createdAtMs": 1790000950000,
+                "editedAtMs": null,
+                "likeCount": 0,
+                "liked": false,
+                "message": "worker drafted the settings page layout and split it into three sections.",
+                "org": null,
+                "publishedAtMs": 1790000960000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                "remoteOnly": false,
+                "replyCount": 0,
+                "saved": true,
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              },
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "conversationKind": "group",
+                "conversationTitle": "release",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "likeCount": 2,
+                "liked": true,
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "org": "group-mobe-dev",
+                "publishedAtMs": 1790000365000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "remoteOnly": false,
+                "replyCount": 1,
+                "saved": false,
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "unread": false
+              }
+            ],
+            "nextCursor": null,
+            "state": "complete",
+            "ticket": "complete-read",
+            "total": 2
+          }
+        },
+        {
+          "description": "no published items after all sources responded",
+          "kind": "empty",
+          "name": "no-items",
+          "params": {
+            "org": "group-mobe-context"
+          },
+          "reason": "an authorized empty result is distinct from a pending read",
+          "result": {
+            "items": [],
+            "nextCursor": null,
+            "state": "complete",
+            "ticket": "empty-read",
+            "total": 0
+          }
+        },
+        {
+          "description": "page size must be positive",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid page size"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-limit",
+          "params": {
+            "limit": 0
+          }
+        },
+        {
+          "description": "the organization has not been joined",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "data": {
+              "org": "group-other"
+            },
+            "message": "this device has not joined the organisation's space"
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "org": "group-other"
           }
         }
       ]
