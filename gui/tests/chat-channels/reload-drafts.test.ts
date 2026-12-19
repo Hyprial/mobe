@@ -58,6 +58,18 @@ it('restores each listed conversation after recreating both controllers without 
   expect(JSON.stringify(sessionStorage)).not.toContain('never save');
 });
 
+it('honors an explicit listed conversation when another conversation is the default', async () => {
+  const draftStore = store();
+  const chat = direct(draftStore);
+  await chat.start();
+  chat.selectConversation(peer, 'two');
+  chat.selectConversation(peer, 'one');
+  chat.select(peer, undefined, 'two');
+  expect(chat.getSnapshot().entries[peer]?.conversationId).toBe('two');
+  expect(chat.getSnapshot().activeTargetId).toBe(peer);
+  draftStore.retire(true);
+});
+
 it('keeps newer input while an older group send is accepted and never restores an unknown result', async () => {
   const a = store();
   await direct(a).start();
