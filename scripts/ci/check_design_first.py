@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 FLOW = json.loads((Path(__file__).resolve().parents[2] / ".github/git-flow.json").read_text())
@@ -32,7 +33,14 @@ Part-of: #456
 最后一片把 Part-of 换成 Closes；无需设计的 PR 可省略 Design-PR。详见 CONTRIBUTING.md「设计先行」。"""
 
 
-def parse_trailers(body: str | None) -> dict[str, int]:
+DELIVERY_RULE_PR = 1320
+
+
+class DeliveryError(ValueError):
+    """Only requirements introduced by the sub-issue rule can be grandfathered."""
+
+
+def parse_trailers(body: str | None, *, legacy: bool = False) -> dict[str, int]:
     """Ignore quoted text, fenced examples and HTML comments in the PR template."""
     result = {}
     fence = ""
@@ -54,13 +62,18 @@ def parse_trailers(body: str | None) -> dict[str, int]:
             line = line.partition("<!--")[0] + "<!--"
         if match := TRAILER.fullmatch(line):
             key = match[1]
+            if legacy and key in {"Part-of", "Closes"}:
+                continue
             if key in result:
-                raise ValueError(f"请只填写一行 {key}。")
+                error = DeliveryError if key in {"Part-of", "Closes"} else ValueError
+                raise error(f"请只填写一行 {key}。")
             result[key] = int(match[2])
+        elif legacy:
+            continue
         elif invalid := DECLARATION.match(line):
-            raise ValueError(f"{invalid[1]} 声明格式错误。")
+            raise DeliveryError(f"{invalid[1]} 声明格式错误。")
         elif not line.lstrip().startswith(">") and OTHER_ACTION.search(line):
-            raise ValueError("请勿另写关闭关键字，只能单独声明 Part-of 或 Closes。")
+            raise DeliveryError("请勿另写关闭关键字，只能单独声明 Part-of 或 Closes。")
     return result
 
 
@@ -101,7 +114,7 @@ def parent_number(issue: dict) -> int | None:
         return None
     match = re.fullmatch(re.escape(issue["repository_url"]) + r"/issues/([1-9][0-9]*)", url, re.I)
     if not match or int(match[1]) == issue["number"]:
-        raise ValueError("子议题必须有本仓库的父议题。")
+        raise DeliveryError("子议题必须有本仓库的父议题。")
     return int(match[1])
 
 
@@ -121,27 +134,43 @@ def check(pr: dict, files: list[dict], repo: str, api: Callable) -> dict | None:
         return
     if not files or len(files) != pr["changed_files"]:
         raise ValueError("PR 文件列表不完整。")
-    refs = parse_trailers(pr["body"])
+    try:
+        return check_references(pr, files, repo, api, legacy=False)
+    except DeliveryError as error:
+        if not pr.get("created_at"):
+            raise
+        cutoff = api(f"pulls/{DELIVERY_RULE_PR}")["merged_at"]
+        if not cutoff or datetime.fromisoformat(pr["created_at"]) > datetime.fromisoformat(cutoff):
+            raise
+        check_references(pr, files, repo, api, legacy=True)
+        print(f"::warning::PR 创建不晚于 #{DELIVERY_RULE_PR} 合入时间，保留旧引用规则，不自动关闭：{error}")
+        return None
+
+
+def check_references(pr: dict, files: list[dict], repo: str, api: Callable, *, legacy: bool) -> dict | None:
+    refs = parse_trailers(pr["body"], legacy=legacy)
     if "Issue" not in refs:
         raise ValueError("缺少有效的 Issue 引用。")
     if needs_design(pr["title"], files) and "Design-PR" not in refs:
         raise ValueError("开发 PR 缺少有效的 Design-PR 引用。")
 
     number = refs["Issue"]
-    if [refs[key] for key in ("Part-of", "Closes") if key in refs] != [number]:
-        raise ValueError("Part-of 和 Closes 必须且只能填写一项，编号与 Issue 相同。")
+    if not legacy and [refs[key] for key in ("Part-of", "Closes") if key in refs] != [number]:
+        raise DeliveryError("Part-of 和 Closes 必须且只能填写一项，编号与 Issue 相同。")
     issue = api(f"issues/{number}")
     local_issue(issue, number, repo)
+    if "Design-PR" in refs:
+        check_design(refs["Design-PR"], api)
+    if legacy:
+        return None
     if issue["sub_issues_summary"]["total"] != 0:
-        raise ValueError("请引用具体子议题，不能填写父议题。")
+        raise DeliveryError("请引用具体子议题，不能填写父议题。")
     role = "design" if documents_only(files) and changes_design(files) else "impl"
     parent = parent_number(issue)
     labels = roles(issue)
     plain = not parent and not labels and role == "impl" and "Design-PR" not in refs
     if not plain and (not parent or labels != {role}):
-        raise ValueError(f"Issue #{number} 必须是有父议题且角色标签为 {role} 的子议题。")
-    if "Design-PR" in refs:
-        check_design(refs["Design-PR"], api)
+        raise DeliveryError(f"Issue #{number} 必须是有父议题且角色标签为 {role} 的子议题。")
     return issue if "Closes" in refs else None
 
 

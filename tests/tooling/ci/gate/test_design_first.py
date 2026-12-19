@@ -200,6 +200,39 @@ def test_only_exempt_work_may_use_a_plain_issue_not_a_parent(gate, responses):
         gate.check(pr, PRODUCT, REPO, responses.__getitem__)
 
 
+@pytest.mark.parametrize("body", ["Issue: #23", "Fixes #22\nIssue: #23", "Issue: #23\nCloses: #22", ISSUE])
+@pytest.mark.parametrize("second,legacy", [(9, True), (10, True), (11, False)])
+def test_only_prs_created_after_the_rule_merge_require_delivery(gate, responses, capsys, body, second, legacy):
+    responses["pulls/1320"] = {"merged_at": "2026-12-19T14:00:10Z"}
+    responses["issues/23"].update(parent_issue_url=None, labels=[])
+    pr = {**pull("docs: plan", body), "created_at": f"2026-12-19T14:00:{second:02}Z",
+          "updated_at": "2026-12-20T00:00:00Z"}
+    if legacy:
+        assert gate.check(pr, [DESIGN], REPO, responses.__getitem__) is None
+        assert "::warning::" in capsys.readouterr().out
+    else:
+        with pytest.raises(ValueError, match="Closes|design"):
+            gate.check(pr, [DESIGN], REPO, responses.__getitem__)
+        assert "::warning::" not in capsys.readouterr().out
+
+
+def test_transition_keeps_original_checks_and_does_not_guess_a_cutoff(gate, responses):
+    pr = {**pull(body="Issue: #23"), "created_at": "2026-12-19T14:00:09Z"}
+    responses["pulls/1320"] = {"merged_at": "2026-12-19T14:00:10Z"}
+    with pytest.raises(ValueError, match="Design-PR"):
+        gate.check(pr, PRODUCT, REPO, responses.__getitem__)
+    pr["body"] = "Design-PR: #14\nIssue: #23"
+    responses["pulls/14"]["merged"] = False
+    with pytest.raises(ValueError, match="Design-PR"):
+        gate.check(pr, PRODUCT, REPO, responses.__getitem__)
+    responses["issues/23"]["pull_request"] = {}
+    with pytest.raises(ValueError, match="Issue"):
+        gate.check(pr, PRODUCT, REPO, responses.__getitem__)
+    responses["pulls/1320"]["merged_at"] = None
+    with pytest.raises(ValueError, match="Closes"):
+        gate.check(pr, PRODUCT, REPO, responses.__getitem__)
+
+
 def test_new_step_uses_checked_live_metadata_and_read_only_token():
     workflow = yaml.safe_load((ROOT / ".github/workflows/contributing-rules.yml").read_text())
     job = workflow["jobs"]["contributing-rules"]
