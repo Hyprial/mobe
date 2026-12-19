@@ -32,6 +32,9 @@
  *   `.app/.window/.shell/.rail/.nav/.content` are deleted. A geometry field that is `null` on both sides
  *   compares equal and proves nothing, so `snapshotMismatches` refuses a snapshot whose frame or main area is
  *   missing.
+ * - A snapshot also waits for every finite animation to finish (2026-12-20, GUI refresh batch 2): a closed
+ *   popover keeps an inert exit layer for its 120ms fade, and the two entries reach the snapshot at different
+ *   points of it. Infinite loops (the avatar blink) are not waited for.
  * - A snapshot is taken only after `document.fonts.ready` and two animation frames
  *   (2026-11-15). The web font ships as unicode-range subsets that load on first use;
  *   a snapshot taken while a subset is still loading measures the fallback font, and
@@ -186,6 +189,11 @@ const NORMALIZED_ID_ATTRS = [
   'headers',
 ];
 
+async function settleAnimations(page) {
+  await page.waitForFunction(() => document.getAnimations().every((animation) =>
+    animation.effect?.getComputedTiming().iterations === Infinity || animation.playState !== 'running'));
+}
+
 async function settleFonts(page) {
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -194,6 +202,7 @@ async function settleFonts(page) {
 }
 
 export async function captureParitySnapshot(page) {
+  await settleAnimations(page);
   await settleFonts(page);
   return page.evaluate(({ idAttrs, tokenSource }) => {
     const tokenPattern = new RegExp(tokenSource);

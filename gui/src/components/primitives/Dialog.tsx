@@ -6,6 +6,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { Presence } from '../motion';
 import { Button, type ButtonVariant } from './Button';
 import { Icon } from './Icon';
 import { cx } from './types';
@@ -49,6 +50,10 @@ function getFocusable(root: HTMLElement): HTMLElement[] {
  * Modal presentation shell. Focus is trapped while open, Escape and backdrop
  * closing are explicit props, and focus returns to the trigger on close. The
  * dialog never performs the confirmed action itself; callers own that.
+ * Backdrop and panel fade in together through the shared Motion `dialog`
+ * preset; on close the layer is inert at once and focus returns in the same
+ * frame. When the element that opened the dialog has gone (a menu item in a
+ * closed popover), focus returns to that popover's trigger.
  */
 export function Dialog({
   open,
@@ -77,6 +82,7 @@ export function Dialog({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    const fallback = previous?.closest<HTMLElement>('[data-focus-return]') ?? null;
     const initialTarget =
       initialFocusRef?.current ??
       (panel ? getFocusable(panel)[0] : null) ??
@@ -119,15 +125,19 @@ export function Dialog({
     document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      if (previous && document.contains(previous)) {
-        previous.focus({ preventScroll: true });
-      }
+      const target = previous && previous.isConnected && !previous.closest('[inert]')
+        ? previous
+        : fallback?.isConnected
+          ? fallback.querySelector<HTMLElement>('[data-anchor-trigger] button, [data-anchor-trigger] [tabindex]')
+          : null;
+      target?.focus({ preventScroll: true });
     };
   }, [open, closeOnEscape, initialFocusRef]);
 
-  if (!open || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
 
   return createPortal(
+    <Presence present={open} id="dialog" preset="dialog" className="ui-dialog-layer">
     <div
       className="ui-dialog-backdrop"
       onMouseDown={(event) => {
@@ -180,7 +190,8 @@ export function Dialog({
           </div>
         )}
       </div>
-    </div>,
+    </div>
+    </Presence>,
     document.body,
   );
 }

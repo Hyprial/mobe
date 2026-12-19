@@ -27,6 +27,7 @@ test('isolated daemon with local membership fixture covers both sides of the she
     const layer = sidebar.locator('.app-anchored__layer');
     const items = layer.getByRole('menuitem');
     await items.first().waitFor();
+    await page.waitForFunction(el => el.getAnimations().length === 0, await layer.elementHandle());
     assert.ok(await layer.evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto'));
     await page.keyboard.press('ArrowUp');
     await items.last().evaluate(el => {

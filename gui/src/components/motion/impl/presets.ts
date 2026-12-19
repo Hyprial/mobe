@@ -1,6 +1,7 @@
 const presets = {
   feedback: { speed: 'fast', offset: 0 },
   popover: { speed: 'base', offset: 4 },
+  dropdown: { speed: 'base', offset: -4 },
   dialog: { speed: 'base', offset: 0 },
   sheet: { speed: 'slow', offset: 8 },
   rowEnter: { speed: 'fast', offset: 0 },

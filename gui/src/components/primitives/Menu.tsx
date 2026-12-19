@@ -46,13 +46,14 @@ export function Menu({ label, items, header, lead, autoFocus = false, className 
     focusOrigin.current = null;
   }, [autoFocus, hasItems]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     const nodes = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
     if (nodes.length === 0) return;
     event.preventDefault();
     const current = nodes.indexOf(document.activeElement as HTMLButtonElement);
     const step = event.key === 'ArrowDown' ? 1 : -1;
-    nodes[(current + step + nodes.length) % nodes.length]?.focus();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? nodes.length - 1 : (current + step + nodes.length) % nodes.length;
+    nodes[next]?.focus();
   };
   return (
     <div className={cx('ui-menu', className)}>

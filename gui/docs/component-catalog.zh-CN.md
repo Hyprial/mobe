@@ -77,7 +77,7 @@ import {
 
 [动效入口](../src/components/motion/index.ts)由共享 App 挂载一次 `MotionProvider`。新提示使用 `<MotionItem preset="feedback" animate>`。列表和消息只在确认实时新增时给 `rowEnter` 或 `messageArrival` 传 `animate`，首屏、历史和回放默认静态，保留业务 key。
 
-`<Presence id="…" present={open} preset="popover">` 保持挂载，只传展示内容。可选 `popover`、`dialog`、`sheet`。关闭当帧由调用方释放焦点、滚动锁与遮罩，退出中的展示层不再参与交互或播报。不要把持有业务订阅的页面放入退出层。系统减弱动效、偏好未知或变量无效时直接显示终态。
+`<Presence id="…" present={open} preset="popover">` 保持挂载，只传展示内容。可选 `popover`（上移归位）、`dropdown`（下移归位）、`dialog`、`sheet`。关闭当帧由调用方释放焦点、滚动锁与遮罩，退出中的展示层不再参与交互或播报。不要把持有业务订阅的页面放入退出层。系统减弱动效、偏好未知或变量无效时直接显示终态。
 
 新增动效由模块提供预设。存量 CSS 用 `--ui-motion-*` 和 `--ui-ease-*`，保留减弱动效规则。提交前在仓库根运行 `node scripts/ci/check_gui_motion.mjs`。
 
@@ -305,7 +305,7 @@ if (view.status === 'error') {
 
 源码：[`primitives/Dialog.tsx`](../src/components/primitives/Dialog.tsx)
 
-状态：**可用未接入**（当前 App 使用旧的 `LogoutDialog`）
+状态：**已接入**（`ConfirmDialog`、组织、Agent、设置等 30 余处；退出本机登录走 `LogoutConfirmView` → `ConfirmDialog`）
 
 | Prop | 类型/默认 | 说明 |
 | --- | --- | --- |
@@ -336,7 +336,7 @@ if (view.status === 'error') {
 </Dialog>
 ```
 
-约束：焦点陷阱、Escape 和关闭后恢复焦点由组件负责；确认动作本身由调用方执行，组件不代替业务。需要二次确认的危险操作优先使用 Dialog。
+约束：焦点陷阱、Escape 和关闭后恢复焦点由组件负责；确认动作本身由调用方执行，组件不代替业务。需要二次确认的危险操作优先使用 Dialog。遮罩与面板经共享 Motion `dialog` 预设一起淡入 180ms；关闭当帧恢复焦点，退出层 inert。打开它的元素已随浮层消失时（浮层菜单项打开的对话框），焦点回到该浮层的触发按钮（`data-focus-return`）。由外壳 modal 槽位整体卸载的对话框没有退出动画。
 
 ### 3.8 ProgressBar
 
@@ -469,15 +469,13 @@ if (view.status === 'error') {
 
 使用约束：`RailFrame` 是导航外壳，不负责权限；页面是否真的可访问由宿主/适配器决定。新增导航项应同时检查键盘、`aria-current`、56px 宽度下的文字长度和路由映射。
 
-### 4.2 AccountMenu
+### 4.2 账号菜单、通知面板与锚定浮层
 
-源码：[`AccountMenu.tsx`](../src/components/AccountMenu.tsx)
+源码：[`Sidebar.tsx`](../src/app/shell/Sidebar.tsx)、[`Anchored.tsx`](../src/app/shell/Anchored.tsx)、[`Menu.tsx`](../src/components/primitives/Menu.tsx)
 
 状态：**已接入**
 
-Props：`open`、`onOpenChange`、`onNavigateConnections`、`onLogout`。
-
-已实现：`aria-haspopup="menu"`、`aria-expanded`、菜单 `role`、方向键、Home/End、Escape、外部点击关闭、打开后聚焦第一项。菜单项为设置、连接、登出（没有帮助能力，不渲染帮助项）；登出只打开演示登出对话框，不执行真实登出。
+已实现：`aria-haspopup="menu"`、`aria-expanded`、菜单 `role`、方向键、Home/End、Escape 关闭并回到触发按钮、外部 `pointerdown`（含触摸）关闭、菜单打开后聚焦第一项；非菜单内容（通知）键盘打开后焦点进入面板；焦点在浮层内时关闭（选择、Escape、打开对话框）一律回到触发按钮。桌面菜单行与头部动作至少 40px 高，820px 及以下底部面板内至少 44px（`--ui-menu-item-height`、`--ui-menu-touch-height`）。进场：触发按钮下方的浮层 `dropdown` 下移 4px 归位，上方的 `popover` 上移 4px，手机底部面板 `sheet` 上移 8px（260ms）；退出 120ms 淡出且立即 inert。减弱动效直接呈现终态。
 
 ### 4.3 Badge / AvailabilityBadge / ConnectionStatusBadge
 
@@ -515,9 +513,9 @@ Props：`text`、`onDismiss`。当前是旧样式 `.notice`，`role="status"`、
 
 源码：[`LogoutDialog.tsx`](../src/components/LogoutDialog.tsx)
 
-状态：**已接入**（AppShell）
+状态：**未接入**（无任何导入；现行退出确认为 `LogoutConfirmView` → `ConfirmDialog`）
 
-持有 `dispatch`，渲染模态登出确认；当前只清空演示会话并显示“真实登出未执行”。
+持有 `dispatch`，渲染模态登出确认。不再调样式或计为消费方，待单独删除。
 
 已实现：Escape、Tab 焦点陷阱、初始焦点、关闭后恢复焦点、遮罩点击关闭。新代码优先使用 `Dialog` primitive 以获得统一 token 和可配置 actions；迁移时保持相同键盘行为。
 

@@ -143,6 +143,7 @@ export async function inspectPopover(page, name, label, { unavailable = false, e
       assert.equal(await layer.getByRole('button', { name: '查看通知' }).count(), 0, label);
     }
   }
+  await page.waitForFunction(el => el.getAnimations().length === 0, await layer.elementHandle());
   await page.evaluate(async () => {
     await document.fonts.ready;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
