@@ -18,6 +18,15 @@
 #   (check_module_boundaries); tests pin that every derived default id
 #   matches it.  An explicit id of that exact shape is deduplicated per
 #   request, which only errs towards louder.
+# - AlarmResult.claimed and AlarmResult.permanent use compare=False so equality
+#   stays compatible with the historic two-field result while callers migrate:
+#   ``failed`` alone cannot say whether the durable throttle claim happened,
+#   and routine outboxes retire terminal refusals while retaining timeouts.
+# - noticeRecipient and originalRecipient split the two receivers that used to
+#   share "recipient": the notice goes to alarm.sender while alarm.recipient is
+#   the original message's addressee.
+# - audience_for_sender uses kernel's parse_adapter_short_uri to recognize
+#   ``adapter:lark:<name>`` without importing the Lark edge adapter package.
 """Synchronous message-plane alarms for terminal delivery failures.
 
 The emitter records the trajectory events through :class:`mobe.log.Logger`,
@@ -33,7 +42,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from mobe.kernel import Logger
+from mobe.kernel import Logger, parse_adapter_short_uri
 
 ALARM_THROTTLE_WINDOW_MS = 60_000
 _DEFAULT_CONVERSATION_SHAPE = re.compile(r"dc\.[a-z2-7]{26}")
@@ -67,13 +76,7 @@ class Alarm:
 class AlarmResult:
     status: Literal["delivered", "failed", "throttled"]
     audience: AlarmAudience
-    # ``failed`` alone cannot say whether the durable throttle claim happened:
-    # a facade failure can precede it, while I/O overload happens afterwards.
-    # Keep equality compatible with the historic two-field result while callers
-    # migrate to the explicit admission fact.
     claimed: bool = field(default=False, compare=False)
-    # Routine outboxes may retire a terminal refusal while retaining timeout
-    # and outcome-unknown failures for retry.
     permanent: bool = field(default=False, compare=False)
 
 
@@ -119,9 +122,6 @@ class AlarmEmitter:
             "conversationId": alarm.conversation_id,
             "sender": alarm.sender,
             "recipient": alarm.recipient,
-            # Two different receivers used to share the word "recipient": the
-            # notice goes to alarm.sender, while alarm.recipient is the
-            # original message's addressee.  Split them explicitly.
             "noticeRecipient": alarm.sender,
             "originalRecipient": alarm.recipient,
             "reason": alarm.reason,
@@ -240,17 +240,12 @@ def alarm_throttle_scope(alarm: Alarm) -> str:
 def audience_for_sender(sender: str) -> Literal["human", "agent"]:
     """A Lark reply-bridge sender is a forwarded human message; else agent.
 
-    Recognizes ``adapter:lark:`` via the single reply-bridge parser (the
-    retired ``channel:lark:`` spelling is an agent sender) -- deferred
-    import because ``mobe.adapters.lark``'s package ``__init__`` pulls
-    in ``adapter.py``, which imports ``mobe.alarm``; importing at module
-    level here would cycle back through that package init while this module
-    is still loading.
+    Recognizes ``adapter:lark:<name>`` via the single kernel short-adapter URI
+    parser (the retired ``channel:lark:`` spelling is an agent sender).
     """
 
-    from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import lark_reply_adapter
-
-    return "human" if lark_reply_adapter(sender) is not None else "agent"
+    parsed = parse_adapter_short_uri(sender)
+    return "human" if parsed is not None and parsed[0] == "lark" else "agent"
 
 
 __all__ = [

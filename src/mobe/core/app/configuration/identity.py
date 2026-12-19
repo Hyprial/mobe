@@ -25,7 +25,13 @@ from mobe.identity import (
     write_settings_identity as write_settings_identity,
     write_settings_owner as write_settings_owner,
 )
-from mobe.kernel import is_user_id_segment, uri as _uri
+from mobe.kernel import (
+    DELIVERABLE_TARGET_KINDS as DELIVERABLE_TARGET_KINDS,
+    classify_target_identity as classify_target_identity,
+    is_user_id_segment,
+    normalize_agent_recipient as normalize_agent_recipient,
+    target_deliverable as target_deliverable,
+)
 
 _settings_path = settings_path
 
@@ -80,81 +86,3 @@ def resolve_user_identity(
     if resolved is None or os.environ.get("MOBE_USER_ID", "").strip():
         return resolved, ""
     return resolved, settings_issuer or ""
-
-
-#: Kinds a sender can actually deliver an actor message to.  ``host`` and
-#: ``unknown`` rows are observability, never advertisement.
-DELIVERABLE_TARGET_KINDS = frozenset(
-    {
-        _uri.TARGET_KIND_AGENT,
-        _uri.TARGET_KIND_USER,
-    }
-)
-
-
-def normalize_agent_recipient(target: str) -> str:
-    """Resolve the ``agent:<node>`` display form to the bare node name.
-
-    ``mobe targets`` used to advertise node targets as ``agent:<node>`` so
-    the kind looked explicit, but liveliness, outbox records, and delivery
-    keys all use the bare node name.  Normalizing here — before the value
-    reaches the inbox service — keeps one persisted recipient form so
-    dedup, custody, and the DLQ never split.  Canonical interactive actor
-    URIs (``agent:<owner>:<machine>:<agent>``) are real identities
-    registered in presence, not display decoration, and pass through
-    untouched, as do ``user:`` targets.
-    """
-
-    if target.startswith(_uri.AGENT_URI_PREFIX):
-        remainder = target.removeprefix(_uri.AGENT_URI_PREFIX)
-        if remainder and ":" not in remainder:
-            return remainder
-    return target
-
-
-def classify_target_identity(value: str) -> str:
-    """Classify one network identity into Allen's object types.
-
-    Rules, in order:
-
-    * ``agent:<owner>:<machine>:<actor>`` (exactly four non-empty segments)
-      is a connector -- ``agent``.
-    * ``agent:<name>`` (single segment) and bare names with no ``:`` are
-      node-id-shaped: every daemon announces its bare ``node_id`` under the
-      actor liveliness keyspace, and pre-canonical sessions could persist
-      the same shape.  Neither is a verified connector, so both downgrade
-      to ``host`` -- never advertised as an agent, never rejected.
-    * ``user:<owner>`` is a human recipient -- ``user``.
-    * ``adapter:<adapter>:<name>`` reply-bridge addresses and the retired
-      ``route:<adapter>:<route>`` (I4b) are NOT delivery targets, so they
-      classify ``unknown``.
-    * Everything else (``agent:`` with an empty name, three/five-segment
-      ``agent:`` shapes, empty segments, unknown schemes, the empty
-      string) is ``unknown``.  Unknown is a deliberate, test-covered
-      verdict: when in doubt, downgrade the label, do not reject.
-    """
-
-    if not value or not value.strip():
-        return _uri.TARGET_KIND_UNKNOWN
-    if ":" not in value:
-        return _uri.TARGET_KIND_HOST
-    if _uri.parse_agent_uri(value) is not None:
-        return _uri.TARGET_KIND_AGENT
-    scheme, _, remainder = value.partition(":")
-    if scheme == "agent":
-        if not remainder:
-            return _uri.TARGET_KIND_UNKNOWN
-        if ":" not in remainder:
-            return _uri.TARGET_KIND_HOST
-        return _uri.TARGET_KIND_UNKNOWN
-    if scheme == "user":
-        if remainder and ":" not in remainder:
-            return _uri.TARGET_KIND_USER
-        return _uri.TARGET_KIND_UNKNOWN
-    return _uri.TARGET_KIND_UNKNOWN
-
-
-def target_deliverable(kind: str) -> bool:
-    """Can a sender deliver an actor message to a target of this kind?"""
-
-    return kind in DELIVERABLE_TARGET_KINDS

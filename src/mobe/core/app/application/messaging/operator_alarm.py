@@ -9,7 +9,6 @@ import shlex
 from typing import Any, TYPE_CHECKING
 from uuid import uuid4
 
-from mobe.daemon import Alarm
 from mobe.core.runtime.ports.interface import UserDeliveryPort, UserDeliveryRequest, UserDeliveryResult
 from mobe.kernel import (
     AdmissionResult,
@@ -20,6 +19,7 @@ from mobe.kernel import (
 
 
 if TYPE_CHECKING:
+    from mobe.core.domain.messaging.interface import Alarm
     from mobe.kernel import EffectLane
 
 

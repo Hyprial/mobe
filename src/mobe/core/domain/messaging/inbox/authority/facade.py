@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
-from mobe.daemon import Alarm, AlarmResult
+from mobe.core.domain.messaging.alarm import Alarm, AlarmResult
 from mobe.kernel import PortAdmission
 from mobe.core.domain.messaging.inbox.actor.coordinator  import DeliveryCustodyCoordinator
 from mobe.core.domain.messaging.inbox.actor.errors  import InboxAuthorityTimeout

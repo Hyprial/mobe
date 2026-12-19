@@ -248,6 +248,7 @@ _FILE_OVERRIDES = {
     "daemon/impl/teleport/stream/unpack.py": "core/edge/adapters/storage/bundle_stream/unpack.py",
     "daemon/impl/cells/runtime/cache.py": "core/domain/cells/persistence/cache.py",
     "daemon/impl/cells/runtime/cache_identity.py": "core/domain/cells/persistence/cache_identity.py",
+    "daemon/impl/correlation/alarm.py": "core/domain/messaging/alarm.py",
 }
 _LEGACY_OVERRIDES = {new: old for old, new in _FILE_OVERRIDES.items()}
 

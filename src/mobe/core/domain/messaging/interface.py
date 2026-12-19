@@ -1,5 +1,18 @@
 """Public messaging services and conversation block operations."""
 
+from .alarm import (
+    ALARM_THROTTLE_WINDOW_MS,
+    Alarm,
+    AlarmAudience,
+    AlarmClaim,
+    AlarmDelivery,
+    AlarmEmitter,
+    AlarmResult,
+    alarm_throttle_scope,
+    audience_for_sender,
+    failure_dedup_scope,
+    is_default_conversation_id,
+)
 from .conversations.groups import (
     EVENT_CREATED, EVENT_MEMBER_ADDED, GroupEntry, GroupLog, GroupRead, MEMBER_AGENT, MEMBER_USER, SystemEvent, fold_group, ordered,
 )
@@ -47,6 +60,17 @@ from .user_delivery.actor import UserDeliveryActor
 from .user_delivery.receiver import ReceiverUserDelivery
 
 __all__ = [
+    "ALARM_THROTTLE_WINDOW_MS",
+    "Alarm",
+    "AlarmAudience",
+    "AlarmClaim",
+    "AlarmDelivery",
+    "AlarmEmitter",
+    "AlarmResult",
+    "alarm_throttle_scope",
+    "audience_for_sender",
+    "failure_dedup_scope",
+    "is_default_conversation_id",
     "EVENT_CREATED",
     "EVENT_MEMBER_ADDED",
     "SystemEvent",

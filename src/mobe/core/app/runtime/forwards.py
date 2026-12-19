@@ -25,7 +25,6 @@ from mobe.core.domain.messaging.inbox import (
 from mobe.daemon import summary_from_text
 from mobe.kernel import DaemonRequestError, is_agent_id_segment, parse_agent_uri
 from mobe.daemon import (
-    Alarm,
     AttemptIdentity,
     is_human_facing_requester,
     no_progress_budget_seconds,
@@ -260,6 +259,8 @@ class _BridgeForwardsMixin(_NoticeRecoveryMixin):
         emitter = getattr(self.inbox, "alarm_emitter", None)
         if emitter is None:
             return
+        from mobe.core.domain.messaging.interface import Alarm
+
         try:
             emitter.emit(
                 Alarm(

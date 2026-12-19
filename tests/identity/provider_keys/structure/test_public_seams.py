@@ -95,6 +95,13 @@ digest to feac3d6d5b70c813dbe44bdad0c13303f7d91b4e201f56c3583e0181ced64422;
 restoring only that single old target reproduces the prior digest
 b4c0c3441eb3632c00143d9cf28d9a510d919f079c084d8f0cfabeafc8496288, proving every
 other binding, target, and order is unchanged.
+
+Decision (core boundary slice 1, 2026-12-19, #1332): the six message-plane
+alarm exports (ALARM_THROTTLE_WINDOW_MS, Alarm, AlarmDelivery, AlarmEmitter,
+AlarmResult, audience_for_sender) moved from mobe.core.app.correlation.alarm
+to the mobe.core.domain.messaging public face.  The test asserts each current
+target exactly and projects it back to the old module before hashing, so the
+pinned digest is unchanged and still covers every other binding and the order.
 """
 
 import ast
@@ -182,6 +189,12 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
     ):
         assert values["_FACADE_EXPORTS"][name] == ("mobe.kernel", name)
         values["_FACADE_EXPORTS"][name] = (previous_module, name)
+    for name in (
+        "ALARM_THROTTLE_WINDOW_MS", "Alarm", "AlarmDelivery", "AlarmEmitter",
+        "AlarmResult", "audience_for_sender",
+    ):
+        assert values["_FACADE_EXPORTS"][name] == ("mobe.core.domain.messaging.interface", name)
+        values["_FACADE_EXPORTS"][name] = ("mobe.core.app.correlation.alarm", name)
     retired = {"EnvelopeError", "load_envelope", "open_envelope", "resolve_policy", "seal_envelope", "write_envelope"}
     assert retired.isdisjoint(values["__all__"])
     assert retired.isdisjoint(values["_FACADE_EXPORTS"])

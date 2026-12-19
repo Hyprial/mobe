@@ -14,7 +14,7 @@ import time
 import pytest
 
 from mobe.core.domain.messaging.conversations.ids import default_conversation_id, endpoint_key
-from mobe.core.app.correlation.alarm import (
+from mobe.core.domain.messaging.interface import (
     failure_dedup_scope,
     is_default_conversation_id,
 )
