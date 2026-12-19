@@ -123,15 +123,15 @@ export function App({
   const backendState: BackendState = backend ?? { status: 'unavailable' };
   return (
     <BackendProvider value={backendState}>
-      <GuiCapabilitiesProvider value={effectiveCapabilities}>
-        <MotionProvider>
+      <MotionProvider>
+        <GuiCapabilitiesProvider value={effectiveCapabilities}>
           <AppShell
             state={effectiveState}
             dispatch={dispatch}
             agentSeed={agentSeed}
           />
-        </MotionProvider>
-      </GuiCapabilitiesProvider>
+        </GuiCapabilitiesProvider>
+      </MotionProvider>
     </BackendProvider>
   );
 }
