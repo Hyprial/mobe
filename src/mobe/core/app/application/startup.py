@@ -44,7 +44,7 @@ from mobe.core.app.processes.shutdown_stall  import (
     register_stall_signal,
     stall_dump_path,
 )
-from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 from mobe.kernel import DaemonOwnershipBusy
 from mobe.kernel import (
     TEARDOWN_BUDGETED_SECONDS,

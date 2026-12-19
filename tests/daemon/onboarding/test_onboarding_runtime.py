@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 from mobe.core.app.onboarding.records import BootstrapRecord
 from mobe.core.app.onboarding.runtime import (
     BOOTSTRAP_OPERATION_CONFLICT,

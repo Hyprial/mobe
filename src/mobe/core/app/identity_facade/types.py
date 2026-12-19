@@ -172,11 +172,11 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.agent.registry._base import HandoverNotice as HandoverNotice
     from mobe.core.runtime.agent.home.provisioner import HomePayloadFile as HomePayloadFile
     from mobe.core.runtime.agent.home.effects import HomeRuntimePreparer as HomeRuntimePreparer
-    from mobe.core.app.identity.impl.identity_transaction import EXPECTED_IDENTITY_GENERATION_ENV as EXPECTED_IDENTITY_GENERATION_ENV
+    from mobe.kernel import EXPECTED_IDENTITY_GENERATION_ENV as EXPECTED_IDENTITY_GENERATION_ENV
     from mobe.core.domain.cells.kinds.org.org_directory import (
         INVITES_DIR as INVITES_DIR, INVITE_SCHEME as INVITE_SCHEME,
     )
-    from mobe.core.app.identity.impl.identity_transaction import (
+    from mobe.kernel import (
         IdentityTransactionBusy as IdentityTransactionBusy, IdentityTransactionLock as IdentityTransactionLock,
     )
     from mobe.core.domain.cells.kinds.user.onboarding import (
@@ -255,12 +255,13 @@ if TYPE_CHECKING:
         CREDENTIAL_VERSION as CREDENTIAL_VERSION, LOGIN_FILENAME as LOGIN_FILENAME, SECRETS_DIRNAME as SECRETS_DIRNAME, IdentityCredential as IdentityCredential, credential_path as
         identity_credential_path, read_login_credential as read_identity_credential, read_login_generation as read_login_generation, write_login_credential as write_identity_credential, reserve_identity_generation as reserve_identity_generation,
     )
+    from mobe.kernel import resolve_node_owner as resolve_node_owner
     from mobe.core.domain.cells.kinds.user.onboarding.identity_record import (
         IDENTITY_RESIDUE_FIELDS as IDENTITY_RESIDUE_FIELDS, node_owner_or_none as node_owner_or_none, read_identity_admission as read_identity_admission, read_identity_snapshot as read_identity_snapshot,
         read_onboarding_identity as read_onboarding_identity, read_onboarding_subject as read_onboarding_subject,
         read_settings_identity as read_settings_identity, read_settings_identity_metadata as read_settings_identity_metadata,
         read_settings_username as read_settings_username,
-        resolve_node_owner as resolve_node_owner, resolve_node_user_id as resolve_node_user_id, settings_path as settings_path,
+        resolve_node_user_id as resolve_node_user_id, settings_path as settings_path,
         write_settings_identity as write_settings_identity, write_settings_owner as write_settings_owner,
     )
     from mobe.core.domain.cells.kinds.agent.registry._base import InvalidAgentNameError as InvalidAgentNameError
@@ -377,7 +378,7 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.org.org_directory import encode_invite as encode_invite
     from mobe.core.domain.cells.kinds.agent.runtime.enforcement import explain as explain
     from mobe.core.domain.cells.kinds.agent.runtime.visibility import explain_target as explain_target
-    from mobe.core.app.identity.impl.identity_slug import identity_slug as identity_slug
+    from mobe.kernel import identity_slug as identity_slug
     from mobe.core.domain.cells.kinds.org.org_directory import (
         invite_deep_link as invite_deep_link, is_org_acl_space as is_org_acl_space, is_org_directory_space as is_org_directory_space,
     )

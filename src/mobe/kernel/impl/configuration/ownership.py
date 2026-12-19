@@ -15,12 +15,12 @@ import time
 from pathlib import Path
 from collections.abc import Callable
 
-from mobe.kernel import (
-    DaemonOwnershipBusy,
+import mobe.kernel.impl.manysys.interface as manysys
+from mobe.kernel.impl.contracts.daemon.ipc_errors import DaemonOwnershipBusy
+from mobe.kernel.impl.manysys.interface import (
     FileLockBusy,
     PrivateAccessUnsupported,
     ProcessFileLock,
-    manysys,
     secure_private_directory,
 )
 

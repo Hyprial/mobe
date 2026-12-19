@@ -311,6 +311,8 @@ def exact_non_daemon_sources() -> set[str]:
 _EXACT_NON_DAEMON = exact_non_daemon_sources()
 
 _LEFT_SHARED_ROOT = {
+    "core/app/identity/impl/identity_slug.py": "kernel/impl/primitives/node_identity.py",
+    "core/app/identity/impl/identity_transaction.py": "kernel/impl/configuration/identity_transaction.py",
     "core/app/pac/pac_errors.py": "error/pac.py",
     "core/app/pac/principal.py": "core/domain/pac/principal.py",
 }

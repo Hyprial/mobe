@@ -8,6 +8,12 @@
 #   daemon error codes a grant revocation can raise. The request schema and the
 #   service grant module that fills the list read it from here, for the same
 #   reason as the exposure kinds.
+# - Core boundary slice 1 (#1332, 2026-12-19): ``FORWARDING_TARGET_ENV``,
+#   ``TAILCAT_DERP_ENV``, ``FORWARDING_SETTINGS_KEY`` and
+#   ``ForwardingConfigurationError`` live here beside ``FORWARDING_COMMAND_ENV``
+#   and ``FORWARDING_UP_ENV`` so tailnet sidecar configuration and daemon
+#   configuration share the same env keys and error type without edge importing
+#   ``core/app``.
 """Dependency-free constants shared by forwarding configuration and runtime."""
 
 from __future__ import annotations
@@ -29,6 +35,17 @@ DEFAULT_PEER_PORT = 7447
 
 FORWARDING_COMMAND_ENV = "MOBE_FORWARDING_COMMAND"
 FORWARDING_UP_ENV = "MOBE_FORWARDING_UP"
+FORWARDING_TARGET_ENV = "MOBE_FORWARDING_INBOUND_TARGET"
+TAILCAT_DERP_ENV = "MOBE_TAILCAT_DERP"
+FORWARDING_SETTINGS_KEY = "forwarding"
+
+
+class ForwardingConfigurationError(RuntimeError):
+    """Refused forwarding environment or policy configuration."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
 
 SERVICE_CONTROL_TIMEOUT_SECONDS = 3.0
 SERVICE_REGISTRY_READ_TIMEOUT_SECONDS = 1.0

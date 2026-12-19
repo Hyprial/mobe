@@ -4,27 +4,26 @@
 #   and reserves an unused loopback TCP target when loopback_inbound_supported()
 #   is True so Go sidecar validateInboundTarget (which requires non-zero port on
 #   127.0.0.1) succeeds on Windows without opening any real listener.
-# Decision record (tailnet-module-unification slice 4, 2026-12-13):
-# - Pure repin state machine, backup validation, conflict archival, and
-#   settings commit now live in mobe.core.edge.services.tailnet.TailnetRepinEngine.
-# - This module stays temporarily as the thin ownership-fence and daemon
-#   forwarding environment wrapper so M7/no-app-impl-import and M1/client-core
-#   boundary baselines stay strictly non-growing until DaemonStateOwnershipFence
-#   and daemon_forwarding_environment move out of core/app.impl.
+# Decision record (core boundary slice 1, 2026-12-19, #1332):
+# - Consumes DaemonStateOwnershipFence and FORWARDING_TARGET_ENV from
+#   mobe.kernel and daemon_forwarding_environment from the declared
+#   mobe.core.edge.services.tailnet public face, removing the core/app imports.
 """Offline re-pin: hold daemon ownership until sidecar exit and durable pin commit."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from mobe.core.edge.services.tailnet import TailnetRepinEngine
-from mobe.identity import read_device_record
-from mobe.kernel import loopback_inbound_supported
-from .....app.configuration.impl.forwarding_config import (
-    FORWARDING_TARGET_ENV,
+from mobe.core.edge.services.tailnet import (
+    TailnetRepinEngine,
     daemon_forwarding_environment,
 )
-from .....app.configuration.ownership import DaemonStateOwnershipFence
+from mobe.identity import read_device_record
+from mobe.kernel import (
+    DaemonStateOwnershipFence,
+    FORWARDING_TARGET_ENV,
+    loopback_inbound_supported,
+)
 from ..controller import ForwardingSidecarController
 
 

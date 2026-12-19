@@ -691,10 +691,7 @@ class RuntimeDirectory:
 
     @staticmethod
     def _is_host_peer(peer: str) -> bool:
-        # Import here to avoid making the orgfs module initialize the daemon
-        # package while DaemonApplication is importing OrgFsRuntime.
-        from mobe.core.app.configuration.identity import classify_target_identity
-        from mobe.kernel import TARGET_KIND_HOST
+        from mobe.kernel import TARGET_KIND_HOST, classify_target_identity
 
         return classify_target_identity(peer) == TARGET_KIND_HOST
 

@@ -9,35 +9,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mobe.kernel import (
-    DEFAULT_PEER_PORT,
-    FORWARDING_COMMAND_ENV,
-    FORWARDING_UP_ENV,
+    DEFAULT_PEER_PORT as DEFAULT_PEER_PORT,
+    FORWARDING_COMMAND_ENV as FORWARDING_COMMAND_ENV,
+    FORWARDING_SETTINGS_KEY as FORWARDING_SETTINGS_KEY,
+    FORWARDING_TARGET_ENV as FORWARDING_TARGET_ENV,
+    FORWARDING_UP_ENV as FORWARDING_UP_ENV,
+    ForwardingConfigurationError as ForwardingConfigurationError,
+    TAILCAT_DERP_ENV as TAILCAT_DERP_ENV,
 )
 
-FORWARDING_TARGET_ENV = "MOBE_FORWARDING_INBOUND_TARGET"
-#: A local DERP relay for tests, as a JSON object
-#: ``{"host", "derpPort", "stunPort", "insecureForTests"}``; passed through
-#: as ``up.derp``.  Never set in production (the sidecar then uses the
-#: default Tailcat DERP map).
-TAILCAT_DERP_ENV = "MOBE_TAILCAT_DERP"
-# The operator policy switch.  Deliberately NOT ``MOBE_FORWARDING_*``:
-# the isolated daemon refuses any variable with that prefix, and a policy
-# of ``off`` must be settable on an isolated daemon without tripping it.
 FORWARDING_MODE_ENV = "MOBE_FORWARDING"
 FORWARDING_MODES = ("off", "auto", "on")
-# What an absent switch means: automatic forwarding for a device-ready
-# home (Allen, 2026-09-24: the sidecar is the main and future only
-# channel).  A home without a device key is unaffected -- nothing joins
-# or downloads.
 FORWARDING_DEFAULT_MODE = "auto"
-# The durable operator setting in ``$MOBE_HOME/settings.json``:
-# ``{"forwarding": {"mode": "off"|"auto"|"on"}}``.  The environment wins.
-FORWARDING_SETTINGS_KEY = "forwarding"
-
-class ForwardingConfigurationError(RuntimeError):
-    def __init__(self, code: str, message: str) -> None:
-        self.code = code
-        super().__init__(message)
 
 
 def managed_inbound_target_from_listener(listener: str) -> str:
@@ -57,30 +40,6 @@ def managed_inbound_target_from_listener(listener: str) -> str:
         ) from error
 
 
-def _stored_derp_map_url(mobe_home: Path) -> str | None:
-    """Return the configured HTTPS DERP map URL, or None for the default map."""
-
-    path = Path(mobe_home) / "settings.json"
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError) as error:
-        raise ForwardingConfigurationError(
-            "FORWARDING_DERP_INVALID", f"cannot parse {path}: {error}"
-        ) from error
-    section = record.get(FORWARDING_SETTINGS_KEY) if isinstance(record, dict) else None
-    raw = section.get("derpMapURL") if isinstance(section, dict) else None
-    if raw is None:
-        return None
-    if not isinstance(raw, str) or not raw.startswith("https://"):
-        raise ForwardingConfigurationError(
-            "FORWARDING_DERP_INVALID",
-            f"{path}: {FORWARDING_SETTINGS_KEY}.derpMapURL must be an https URL",
-        )
-    return raw
-
-
 def daemon_forwarding_environment(
     mobe_home: Path,
     environ: Mapping[str, str],
@@ -95,83 +54,13 @@ def daemon_forwarding_environment(
     here joins, downloads or generates anything.
     """
 
-    raw_target = environ.get(FORWARDING_TARGET_ENV, "").strip()
-    if not raw_target:
+    if not environ.get(FORWARDING_TARGET_ENV, "").strip():
         return {}
-    from mobe.identity import address_path, device_key_path, read_device_record
-    from mobe.core.edge.adapters.transport.network.tailcat import TailcatSidecarError, locate_tailcat_sidecar
-    from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, validate_managed_inbound_target
-    from mobe.core.edge.services.forwarding.slots.store import SlotAssignments
-    from mobe.core.edge.services.tailnet import tailnet_settings
+    from mobe.core.edge.services.tailnet import (
+        daemon_forwarding_environment as _build_forwarding_environment,
+    )
 
-    try:
-        target = validate_managed_inbound_target(raw_target)
-    except ForwardingSidecarError as error:
-        raise ForwardingConfigurationError('FORWARDING_TARGET_INVALID', str(error)) from error
-    settings = tailnet_settings(mobe_home)
-
-    home = Path(mobe_home)
-    try:
-        binary = locate_tailcat_sidecar(home, environ)
-    except TailcatSidecarError as error:
-        raise ForwardingConfigurationError(
-            "FORWARDING_SIDECAR_MISSING", str(error)
-        ) from error
-    key_file = device_key_path(home)
-    if not key_file.is_file() or read_device_record(home) is None:
-        raise ForwardingConfigurationError(
-            "FORWARDING_DEVICE_MISSING",
-            f"forwarding requires a device key and record under {home}; "
-            "run mobe login first",
-        )
-
-    up: dict[str, object] = {
-        "v": FORWARD_PROTOCOL_VERSION,
-        "op": "up",
-        "keyFile": str(key_file),
-        "membershipStore": settings["membershipStore"],
-        "owner": read_device_record(home).owner,
-        "deviceId": read_device_record(home).device_id,
-        "controlPort": settings["controlPort"],
-        "addressFile": str(address_path(home)),
-        "inboundTarget": target,
-        "peerPort": DEFAULT_PEER_PORT,
-    }
-    # Slot wire (stable-zenoh-session-slots §4): the sidecar listens on
-    # every slot at ``up``, in hold mode.  The fixed pool is the only way
-    # forwarding dials -- there is no rollback to per-peer loopback ports.
-    # A later ``map-peer`` naming a slot beyond this list (pool growth)
-    # implies a lazily-bound listener at the same directory and naming
-    # rule (unix), or a fresh kernel-assigned loopback TCP listener (tcp
-    # -- the Windows transport, where zenoh has no unixsock-stream).
-    up["slots"] = list(SlotAssignments(home).specs())
-    derp_map_url = _stored_derp_map_url(home)
-    if derp_map_url is not None:
-        up["derpMapURL"] = derp_map_url
-        up["derpMapCacheDir"] = str(
-            Path(up["addressFile"]).parent / "derpmap-cache"
-        )
-    raw_derp = environ.get(TAILCAT_DERP_ENV, "").strip()
-    if raw_derp:
-        try:
-            derp = json.loads(raw_derp)
-        except ValueError as error:
-            raise ForwardingConfigurationError(
-                "FORWARDING_DERP_INVALID",
-                f"{TAILCAT_DERP_ENV} must be a JSON object: {error}",
-            ) from error
-        if not isinstance(derp, dict):
-            raise ForwardingConfigurationError(
-                "FORWARDING_DERP_INVALID",
-                f"{TAILCAT_DERP_ENV} must be a JSON object",
-            )
-        up["derp"] = derp
-    return {
-        FORWARDING_COMMAND_ENV: json.dumps(
-            [str(binary), "forward"], separators=(",", ":")
-        ),
-        FORWARDING_UP_ENV: json.dumps(up, separators=(",", ":")),
-    }
+    return _build_forwarding_environment(mobe_home, environ, node_id=node_id)
 
 
 @dataclass(frozen=True, slots=True)

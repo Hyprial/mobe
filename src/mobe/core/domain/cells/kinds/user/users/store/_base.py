@@ -101,7 +101,7 @@ def _owner_key(owner: str) -> str:
     # on this machine.  Imported here, not at module top: squire.setup pulls
     # in management and the daemon's desired state, and this module is
     # imported by the Lark adapter.
-    from mobe.identity import identity_slug
+    from mobe.kernel import identity_slug
 
     try:
         key = identity_slug(owner)

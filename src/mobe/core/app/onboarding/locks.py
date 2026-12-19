@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 from mobe.identity import IdentityTransactionLock
 
 

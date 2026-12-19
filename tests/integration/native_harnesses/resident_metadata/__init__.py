@@ -60,6 +60,9 @@ daemon/impl/adapters/worker/control.py was retired when its callback lane moved 
 daemon_link.py to free a file slot for the worker face (boundary slice B2, 2026-12-08).
 daemon/impl/updates/resolution.py was retired with the git-tag upgrade path when upgrades
 moved to the install-script channel (2026-12-10).
+daemon/impl/configuration/ownership.py moved to kernel/impl/configuration/ownership.py
+(#1332, 2026-12-19) so daemon ownership fencing is available through mobe.kernel without
+core/app imports.
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -81,6 +84,7 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/application/onboarding/errors.py",
         "daemon/impl/application/onboarding/gui_host.py",
         "daemon/impl/application/onboarding/http.py",
+        "daemon/impl/configuration/ownership.py",
         "daemon/impl/harnesses/smolvm_runtime/__init__.py",
         "daemon/impl/inbox/relay/__init__.py",
         "daemon/impl/inbox/relay/attestation.py",

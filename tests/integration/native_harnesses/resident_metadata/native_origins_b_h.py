@@ -17,6 +17,7 @@ NATIVE_ORIGINS_PART = {
     'daemon/impl/composition/agent_pins/__init__.py': ('resident', ('src/mobe/daemon/composition.py',)),
     'daemon/impl/composition/agent_pins/facade.py': ('resident', ('src/mobe/daemon/composition.py',)),
     "core/domain/pac/principal.py": ("resident", ("relocated from identity/impl/principal.py via core/app/pac/principal.py (#1324 slice 1)",)),
+    "core/edge/services/tailnet/sidecar/config.py": ("resident", ("relocated daemon_forwarding_environment from core/app/configuration/impl/forwarding_config.py (#1324 slice 1)",)),
     "core/domain/cells/kinds/user/impl/journal.py": ("resident", ("new-module: User Cell admission, fencing and receipts",)),
     "core/domain/cells/kinds/user/impl/proofs.py": ("resident", ("new-module: device-scoped handoff and receipt proofs",)),
     "core/domain/cells/kinds/user/impl/handoff.py": ("resident", ("new-module: registered recipient handoff and admission",)),
