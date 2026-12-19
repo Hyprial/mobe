@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mobe.identity import RuntimeCapability
-    from mobe.core.runtime.harness.probe import ComboSpec, ProbeRunner
+    from mobe.core.runtime.harness import ComboSpec, ProbeRunner
 
 TIER_RANK = {tier: rank for rank, tier in enumerate(TIERS)}
 
@@ -310,7 +310,7 @@ def diagnose(
     Marks neither suppress probes nor reorder candidates. The F2 referee is
     the only source of the verdict; these readings never feed selection.
     """
-    from mobe.core.runtime.harness.probe import ProbeRun, RuntimeProber, classify_run
+    from mobe.core.runtime.harness import ProbeRun, RuntimeProber, classify_run
 
     if tier not in TIERS:
         raise ValueError(f"tier must be one of {', '.join(TIERS)}")
@@ -344,7 +344,7 @@ def probe_capabilities(
     dry_run: bool = False,
 ) -> dict[str, object]:
     """Run the explicit runtime-capability probe and record it unless dry-run."""
-    from mobe.core.runtime.harness import probe as runtime_probe
+    from mobe.core.runtime.harness import RuntimeProber, probe_combinations
     from mobe.identity import RuntimeCapabilityStore, resolve_node_owner
 
     store = RuntimeCapabilityStore(Path(state_dir) / RUNTIME_CAPABILITY_FILENAME)
@@ -357,9 +357,9 @@ def probe_capabilities(
             "no runtime capability combinations declared; "
             "pass --combo harness:provider:model"
         )
-    results, changed, capabilities = runtime_probe.probe_combinations(
+    results, changed, capabilities = probe_combinations(
         store, owner_key, combos,
-        prober=runtime_probe.RuntimeProber(timeout=timeout), dry_run=dry_run,
+        prober=RuntimeProber(timeout=timeout), dry_run=dry_run,
     )
     return {
         "ok": True,

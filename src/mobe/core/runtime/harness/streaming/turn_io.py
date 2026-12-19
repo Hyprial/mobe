@@ -20,7 +20,7 @@ from mobe.core.runtime.ports import (
     HarnessResult,
     HarnessResultStatus,
 )
-from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent, ProgressEventError
+from mobe.core.runtime.ports.interface import ProgressEvent, ProgressEventError
 
 
 if TYPE_CHECKING:

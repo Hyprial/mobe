@@ -29,7 +29,7 @@ from mobe.kernel import EffectCompleted, EffectRequest
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 
 if TYPE_CHECKING:
-    from mobe.core.domain.cells.actor.contracts import CellDispatchEnvelope
+    from mobe.core.domain.cells.interface import CellDispatchEnvelope
 
 
 class DispatchAgentTimeout(RuntimeError):

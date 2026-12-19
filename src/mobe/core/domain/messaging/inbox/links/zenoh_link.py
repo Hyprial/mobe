@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from uuid import uuid4
 
-from mobe.core.edge.adapters.transport.transport import KeySpace, PresenceView, Registration, TransportSession
+from mobe.core.runtime.ports.interface import KeySpace, PresenceView, Registration, TransportSession
 from mobe.kernel import PortAdmission, is_user_id_segment, parse_agent_uri, parse_user_uri
 
 from mobe.core.domain.messaging.inbox.contracts.api  import DeliveryLifecycle, InboxMessage

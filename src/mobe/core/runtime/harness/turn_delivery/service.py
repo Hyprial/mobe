@@ -38,11 +38,13 @@ import json
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage, InboxPort
 from mobe.kernel import parse_agent_uri
+
+if TYPE_CHECKING:
+    from mobe.core.domain.messaging.interface import InboxMessage, InboxPort
 
 from mobe.core.runtime.harness.turn_delivery.protocol import (
     HOOK_REQUEST_MARKER,
@@ -54,7 +56,7 @@ from mobe.core.runtime.harness.turn_delivery.protocol import (
 def _pair_default_conversation(sender: str, recipient: str) -> str:
     """The default conversation of the two ends of a hook exchange."""
 
-    from mobe.core.domain.messaging.conversations.ids import (
+    from mobe.core.domain.messaging.interface import (
         default_conversation_id,
         endpoint_key,
     )
@@ -159,6 +161,8 @@ class InboxTurnHookInvoker:
         *,
         exchange_id: str,
     ) -> InboxMessage:
+        from mobe.core.domain.messaging.interface import DeliveryLifecycle, InboxMessage
+
         conversation_id = self._conversation_id_for(self._callback_actor, handler)
         with self._active_lock:
             self._issued_conversations.add(conversation_id)

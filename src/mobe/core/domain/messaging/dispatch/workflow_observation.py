@@ -1,7 +1,7 @@
 """Read public progress against durable PAC delivery identities, never aliases."""
 
 from mobe.core.domain.messaging.inbox.tracking.progress import decode_progress_event
-from mobe.core.domain.pac.storage.store import PacGraphStore
+from mobe.core.domain.pac.interface import PacGraphStore
 
 
 def observe_node(database, graph, node, inbox, *, recipient: str, at: int, epoch: str):

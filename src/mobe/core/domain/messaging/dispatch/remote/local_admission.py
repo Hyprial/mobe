@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from mobe.core.domain.messaging.dispatch.admission import dispatch_gate
-from mobe.core.domain.cells.user_agent.naming import refuse_user_agent_work
+from mobe.core.domain.cells.interface import refuse_user_agent_work
 from mobe.identity import PacError
 from mobe.kernel import parse_agent_uri
 

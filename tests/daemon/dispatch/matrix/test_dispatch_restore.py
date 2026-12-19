@@ -1,3 +1,10 @@
+# Decision record (file header; no inline comments by repository rule):
+# - Core boundary slice 2 (#1333), 2026-12-20: matrix.diagnose reaches the F2
+#   referee through the mobe.core.runtime.harness public face instead of the
+#   probe implementation module.  That lazy face binds each export into its own
+#   namespace on first access, so a referee patched onto the probe module is no
+#   longer the one diagnose calls.  test_diagnose_delegates_to_referee patches
+#   the face binding that diagnose uses; the assertion is unchanged.
 """Restored read-only diagnosis shares the F2 probe referee."""
 
 from pathlib import Path
@@ -5,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.domain.messaging.dispatch import matrix
+from mobe.core.runtime import harness as runtime_harness
 from mobe.core.runtime.harness import probe
 
 
@@ -32,7 +40,7 @@ def test_diagnose_delegates_to_referee(monkeypatch):
         return "unavailable", "probe-error", None
 
     monkeypatch.setattr(matrix, "recorded_capabilities", lambda: ())
-    monkeypatch.setattr(probe, "classify_run", referee)
+    monkeypatch.setattr(runtime_harness, "classify_run", referee)
     readings = matrix.diagnose("super", runner=lambda *_: run)
     assert calls == [run] * len(matrix.TIERS["super"])
     assert all(reading.status == "unavailable" for reading in readings)
