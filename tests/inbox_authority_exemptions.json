@@ -3,157 +3,157 @@
   "policy": "shrinking-only-until-root-composition",
   "exemptions": [
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_Stack.__exit__",
       "operation": "close"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_Stack.close_service",
       "operation": "close"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_Stack.service",
       "operation": "construct"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_001",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_001",
       "operation": "submit"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_002",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_003",
       "operation": "ack"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_003",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_004",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_005",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_006",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_007",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_008",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_009",
       "operation": "ack"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_009",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_010",
       "operation": "submit"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_011",
       "operation": "submit"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_012",
       "operation": "submit"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_013",
       "operation": "ack"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_013",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_014",
       "operation": "retry_due"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_014",
       "operation": "submit"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_015",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_016",
       "operation": "fail"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_016",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_024",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_028",
       "operation": "ack"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_028",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_029",
       "operation": "ack"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_032",
       "operation": "receive"
     },
     {
-      "path": "src/mobe/core/edge/api/ipc/wire.py",
+      "path": "src/mobe/core/app/golden/wire.py",
       "owner": "_WireEvaluator._WG_033",
       "operation": "receive"
     },

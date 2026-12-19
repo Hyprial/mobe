@@ -1,3 +1,11 @@
+# Decision notes (2026-12-19, core boundary slice 1, #1332):
+# - Moved from mobe.core.edge.api.ipc.wire.  The executor composes the real
+#   daemon handlers (the inbox-surface query and send-receipt mixins and the
+#   visibility caller), which only the composition root may import (M7).
+# - It stays inside src/mobe, so the boundary and inbox-authority gates still
+#   cover it.  Once the typed application port of #1357 exists it may move
+#   next to its contract under contract/wire/golden/, depending only on that
+#   public port.
 """Cross-module executor for the frozen 35-case wire contract.
 
 This is intentionally a scenario adapter, not a second implementation of the
@@ -38,14 +46,14 @@ from mobe.core.app.application.messaging.inbox_surface.queries import (
     _MessageQueriesMixin,
 )
 from mobe.core.app.application.messaging.visibility import _MessageCaller
-from mobe.core.domain.messaging.inbox import (
+from mobe.core.domain.messaging.interface import (
     DeliveryLifecycle,
     InboxMessage,
     InboxService,
     MemoryDeliveryTransport,
+    check_summary,
+    settle_hint_for,
 )
-from mobe.core.domain.messaging.inbox.contracts.settlement import settle_hint_for
-from mobe.core.domain.messaging.inbox.contracts.summary import check_summary
 from mobe.kernel import ADAPTER_URI_PREFIX
 from mobe.kernel import DaemonRequestError
 

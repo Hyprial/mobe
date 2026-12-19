@@ -53,11 +53,13 @@
 | 5 | #1336 | `runtime.harness` 与 `runtime.agent` 的 M3：把所需类型移入 `runtime/ports` | M3 25 | 全部为 0 |
 | 6 | #1337 | `public-face-bypass` 按来源模块改为经 `interface` 公共面导入，用 [LibCST 工具](../../scripts/refactor/README.md) | 非转发器来源约 2,190 个（第 2 片已删 131 个） | 非转发器来源为 0，或只剩负责人批准并登记的例外 |
 | 7 | #1338 | 导入方迁走后删除 `src/mobe/{identity,daemon,biz,shell}/interface.py` | 以转发器为来源的 1,348 个 | `public-face-bypass` 为 0，或只剩登记例外 |
+| 8 | #1357 | `edge.api` 对 `DaemonApplication` 的下划线方法调用（`app._ipc_*` 等）改为带类型的 application port，edge 只按 port 使用 `app`；在 Rust 移植 S1 之前完成，可与第 6 片并行 | 不改账本行数；新增门禁禁止新的下划线调用 | edge 对 `app` 只经 port |
 
 第 1 片的做法按被引用的 `core/app` 模块分两类：
 
 - **放错位置的共享词汇，下移到所属模块。** 线上错误码与异常类型（例如 PAC 错误码与 `PacError`）放入 `mobe.error/<领域>.py`（负责人 2026-11-19：异常类型按业务领域移到 `mobe/error/`），因为 CLI 也会导入它们，放进 domain 会产生新的 M1 身份（#1344 的 `app.pac.pac_errors`）。其余词汇包括 `app.identity.impl.identity_slug`、`app.configuration.identity`、`app.correlation.alarm` 的告警类型与纯函数，以及 `app.api` 中与 harness 无关的进程接缝类型。这一类只是搬家，不改行为。
 - **真正的实现选择，改由 `core/app` 注入。** 包括 `app.actor_custody`、`app.state_persistence.impl.desired_state_io`、`app.composition.*`、`app.state_db`、`app.inbox_watch`、`app.upgrade`，以及 `edge.api` 引用的 `app.application.*`。只有这一类属于 Rust 端口工作：注入点就是以后切换实现的地方。
+- **golden 场景执行器归组合根。** `edge.api.ipc.wire` 直接组合 app 的处理器（继承私有 mixin），因此移到 `core/app/golden/wire.py`，所需 domain 类型经 `domain.messaging` 公共面导入。不把它移出 `src/mobe`：那样只是离开边界与 inbox authority 门禁，耦合仍在。第 8 片的 port 落地后，它可以移到 `contract/wire/golden/`，前提是只依赖该公共 port，不再使用私有 mixin（t1rd 2026-12-19）。
 
 ## 4. 与 A1–A8 的对应
 
