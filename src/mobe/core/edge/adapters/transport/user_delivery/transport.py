@@ -9,7 +9,8 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import (
-    Registration, UserDeliveryIngress, UserDeliveryRequest, UserDeliveryResult, is_user_target,
+    LEGACY_USER_DELIVERY_ABSENT, Registration, UserDeliveryIngress, UserDeliveryRequest,
+    UserDeliveryResult, is_user_target,
 )
 from mobe.kernel import AdmissionResult, ipc_errors, is_user_id_segment
 from .frames import decode_user_delivery, decode_user_result, encode_user_delivery, encode_user_result
@@ -41,6 +42,8 @@ class UserDeliveryKeys(Protocol):
     def user_delivery_any(self) -> str: ...
     def user_receipt(self, sender: str, message_id: str) -> str: ...
     def user_receipt_any(self) -> str: ...
+    def user_status(self, owner: str, sender: str, key: str) -> str: ...
+    def user_status_any(self) -> str: ...
 
 
 class ZenohUserDeliveryEndpoint:
@@ -57,6 +60,9 @@ class ZenohUserDeliveryEndpoint:
         self._authority = authority
         self._registrations: list[Registration] = []
         try:
+            self._registrations.append(session.declare_queryable(
+                self._keys.user_status_any(), self._status
+            ))
             self._registrations.append(session.declare_queryable(
                 self._keys.user_receipt_any(), self._receipt
             ))
@@ -92,6 +98,27 @@ class ZenohUserDeliveryEndpoint:
         except ValueError:
             return None
         result = self._authority.receipt(attempt_id, sender=sender)
+        return encode_user_result(result) if result is not None else None
+
+    def _status(self, selector: str) -> bytes | None:
+        key = selector.split("?", 1)[0]
+        try:
+            _, owner_segment, sender_segment, operation_segment = key.rsplit("/", 3)
+            owner = self._keys.decode_identity(owner_segment)
+            sender = self._keys.decode_identity(sender_segment)
+            operation = self._keys.decode_identity(operation_segment)
+            if _user_sender(sender) or self._keys.user_status(owner, sender, operation) != key:
+                return None
+        except ValueError:
+            return None
+        if not self._authority.status_owns(owner):
+            return None
+        result = self._authority.receipt_for_key(operation, sender=sender)
+        if result is None:
+            result = UserDeliveryResult(
+                operation, False, code=LEGACY_USER_DELIVERY_ABSENT,
+                definitely_not_sent=True,
+            )
         return encode_user_result(result) if result is not None else None
 
     def close(self) -> None:
@@ -170,6 +197,33 @@ class ZenohUserDeliveryTransport:
             code=result.code,
         )
         return result
+
+    def legacy_receipt(self, request: UserDeliveryRequest) -> UserDeliveryResult | None:
+        key = self._keys.user_status(request.owner, request.sender, request.idempotency_key)
+        absent = None
+        try:
+            for sample in self._session.get(key, timeout=self._receipt_timeout):
+                result = decode_user_result(sample.payload)
+                if result.code == LEGACY_USER_DELIVERY_ABSENT:
+                    absent = result
+                    continue
+                if result.message_id == request.message_id:
+                    return result
+                return UserDeliveryResult(
+                    request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+                    message="legacy user delivery status conflicted",
+                )
+        except Exception as error:
+            return UserDeliveryResult(
+                request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+                message=f"legacy user delivery status unavailable: {type(error).__name__}",
+            )
+        if absent is not None:
+            return absent
+        return UserDeliveryResult(
+            request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+            message="legacy user delivery status unavailable",
+        )
 
     def _safe_log(self, level: str, event: str, **fields: object) -> None:
         if self._logger is None:

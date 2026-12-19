@@ -174,7 +174,8 @@ class InboxServiceCoreMixin:
                 lifecycle TEXT NOT NULL,
                 idempotency_key TEXT,
                 created_at_ms INTEGER NOT NULL,
-                message_expires_at_ms INTEGER
+                message_expires_at_ms INTEGER,
+                reply_device TEXT
             );
             CREATE INDEX IF NOT EXISTS sender_copies_history
                 ON sender_copies(conversation_id, sender, created_at_ms, message_id);
@@ -370,6 +371,12 @@ class InboxServiceCoreMixin:
             # exactly the forensic gap this column closes going forward).
             self._db.execute("ALTER TABLE inbox ADD COLUMN origin_node TEXT")
         self._create_batch_schema(inbox_columns)
+        sender_copy_columns = {
+            str(row["name"])
+            for row in self._db.execute("PRAGMA table_info(sender_copies)").fetchall()
+        }
+        if "reply_device" not in sender_copy_columns:
+            self._db.execute("ALTER TABLE sender_copies ADD COLUMN reply_device TEXT")
         outbox_columns = {
             str(row["name"])
             for row in self._db.execute("PRAGMA table_info(outbox)").fetchall()
@@ -715,13 +722,13 @@ class InboxServiceCoreMixin:
                 f"""INSERT OR IGNORE INTO sender_copies (
                        rowid, message_id, conversation_id, sender, recipient, payload,
                        intent, lifecycle, idempotency_key, created_at_ms,
-                       message_expires_at_ms, {ENVELOPE_COLUMN_LIST}
+                       message_expires_at_ms, reply_device, {ENVELOPE_COLUMN_LIST}
                    ) VALUES (
                        MAX(
                            COALESCE((SELECT MAX(rowid) FROM sender_copies), 0),
                            COALESCE((SELECT floor_position FROM history_cutover WHERE source = 'sender_copies'), 0)
                        ) + 1,
-                       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {ENVELOPE_PLACEHOLDERS})""",
+                       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {ENVELOPE_PLACEHOLDERS})""",
                 (
                     message.message_id,
                     message.conversation_id,
@@ -733,6 +740,7 @@ class InboxServiceCoreMixin:
                     message.idempotency_key,
                     message.created_at_ms,
                     message.expires_at_ms,
+                    message.reply_device,
                     *envelope_values(message),
                 ),
             )

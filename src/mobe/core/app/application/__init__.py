@@ -221,7 +221,7 @@ from mobe.core.edge.api.ipc.server import _write_ipc_response as _write_ipc_resp
 
 from mobe.core.app.application.actors.sessions.routes import _InteractiveRouteEffectGate
 from mobe.core.app.application.messaging.delivery.lark import _RouteGatewayCache
-from mobe.core.app.application.messaging.visibility import _SENDER_AUTH_ENFORCE, _SENDER_AUTH_MODE_ENV, _SENDER_AUTH_OBSERVE
+from mobe.core.app.application.messaging.visibility import _SENDER_AUTH_ENFORCE, _SENDER_AUTH_MODE_ENV
 from mobe.core.app.application.netendpoints.endpoints import _endpoint_list, _isolated_endpoints, _resolve_forwarding, network_isolated_from_environment
 from mobe.core.edge.api.ipc.params import JsonObject
 from mobe.core.edge.api.ipc.server import _IPC_MAX_CLIENTS, _IpcListener, _IpcStream
@@ -361,12 +361,8 @@ class DaemonApplication(
             mobe_home=self.mobe_home,
             settings_issuer=self.identity_issuer,
         )
-        # One rollout switch.  This PR observes by default so existing
-        # isolated/controlled scenario drivers stay usable while every
-        # unauthenticated claim is counted.  The follow-up rollout flips the
-        # default only after those callers carry real sessions.
         self._sender_auth_enforced = (
-            os.environ.get(_SENDER_AUTH_MODE_ENV, _SENDER_AUTH_OBSERVE)
+            os.environ.get(_SENDER_AUTH_MODE_ENV, _SENDER_AUTH_ENFORCE)
             .strip()
             .lower()
             == _SENDER_AUTH_ENFORCE

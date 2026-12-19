@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import replace
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,7 @@ from mobe.core.app.composition.cell_delivery import approval
 from mobe.core.domain.messaging.inbox import MemoryDeliveryTransport
 from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.identity import EncryptionKey
-from mobe.kernel import canonical_agent_uri
+from mobe.kernel import canonical_agent_uri, reply_message_id
 from tests.daemon.transport.inbox.test_direct_peer import Bus
 from tests.daemon.transport.inbox.test_user_return import ASKER, HERE, THERE, UID, answer, question
 from tests.daemon.transport.inbox.test_zenoh_inbox_integration import _actor_owned_sender
@@ -96,14 +97,22 @@ def homes(tmp_path, monkeypatch):
             app._inbox.close()
 
 
-def original(a, b, *, proof=True, origin=HERE):
-    sent = replace(question(), recipient=AGENT)
+def original(a, b, *, proof=True, origin=HERE, label="original"):
+    sent = replace(
+        question(), message_id=label, conversation_id="dialog-" + label,
+        recipient=AGENT,
+    )
     if proof:
         assert b._inbox.submit(sent, defer_direct=True).accepted
     assert a._inbox.receive(replace(sent, origin_node=origin)).accepted
     response = replace(
-        answer(), sender=AGENT, summary="sent",
-        payload=b'{"message":"ready","origin":{"via":"session"},"replyTo":"original"}',
+        answer(), sender=AGENT, message_id=reply_message_id(label),
+        idempotency_key="reply:" + label, conversation_id=sent.conversation_id,
+        summary="sent",
+        payload=(
+            b'{"message":"ready","origin":{"via":"session"},"replyTo":"'
+            + label.encode() + b'"}'
+        ),
     )
     assert a._inbox.submit(replace(response, origin_node=None), defer_direct=True).accepted
     assert a._inbox.receive(response).accepted
@@ -136,6 +145,71 @@ def test_original_device_receives_a_local_owner_reply_once_after_loss_and_restar
     assert len(bus.frames) == 4
     assert [m.message_id for m in b._inbox.pending_messages(ASKER)] == [reply.message_id]
     assert not any(secret in data for data in bus.frames for secret in (b"ready", ASKER.encode(), AGENT.encode()))
+
+
+def test_one_organization_route_failure_does_not_skip_another(homes, monkeypatch):
+    a, _b, _bus = homes
+    first, second = a.routes[0], replace(a.routes[0], org="second-org")
+    a.routes = (first, second)
+    calls = []
+
+    def returns(route):
+        calls.append(route.org)
+        if route.org == first.org:
+            raise ValueError("first route unavailable")
+
+    monkeypatch.setattr(a.exchange, "_returns", returns)
+    a.exchange.sync()
+    assert calls == [first.org, second.org]
+
+
+def test_one_return_failure_does_not_block_later_records(homes, monkeypatch):
+    a, b, bus = homes
+    reply = original(a, b)
+    digest = hashlib.sha256(reply.payload).hexdigest()
+    monkeypatch.setattr(
+        a._inbox,
+        "owner_returns",
+        lambda **_criteria: ((1, reply.message_id, "original", digest), (2, reply.message_id, "original", digest)),
+    )
+    attempts = []
+
+    def send(*_args):
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise ValueError("first return unavailable")
+
+    monkeypatch.setattr(a.exchange, "_send", send)
+    a.exchange.sync()
+    assert len(attempts) == 2
+    assert not bus.frames
+
+
+def test_pending_return_does_not_transfer_to_a_new_login_generation(homes):
+    a, b, bus = homes
+    reply = original(a, b)
+    bus.offline = True
+    a.exchange.sync()
+    assert not bus.frames
+    bus.offline = False
+    a.generation = 2
+    a.exchange.sync()
+    assert not bus.frames
+    assert not b._inbox.has_received(reply.message_id)
+
+
+def test_new_login_generation_can_return_new_reply_after_old_pending_is_fenced(homes):
+    a, b, bus = homes
+    old_reply = original(a, b, label="old-original")
+    bus.offline = True
+    a.exchange.sync()
+    bus.offline = False
+    a.generation = 2
+    new_reply = original(a, b, label="new-original")
+    a.exchange.sync()
+    assert bus.frames
+    assert b._inbox.has_received(new_reply.message_id)
+    assert not b._inbox.has_received(old_reply.message_id)
 
 
 @pytest.mark.parametrize("condition", [

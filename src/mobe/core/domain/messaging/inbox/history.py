@@ -143,7 +143,7 @@ WITH candidates AS (
     SELECT 0 AS source_rank,
            message_id, conversation_id, sender, recipient, payload, intent,
            lifecycle, idempotency_key, created_at_ms, message_expires_at_ms,
-           origin_node, thread_id, conversation_cell_id, message_class,
+           INBOX_REPLY_DEVICE, origin_node, thread_id, conversation_cell_id, message_class,
            arrival_id AS body_position, body_dropped_at_ms,
            body_payload_sha256, body_ref
       FROM inbox
@@ -155,7 +155,7 @@ WITH candidates AS (
     SELECT 1 AS source_rank,
            message_id, conversation_id, sender, recipient, payload, intent,
            lifecycle, idempotency_key, created_at_ms, message_expires_at_ms,
-           NULL AS origin_node, thread_id, conversation_cell_id, message_class,
+           OUTBOX_REPLY_DEVICE, NULL AS origin_node, thread_id, conversation_cell_id, message_class,
            NULL AS body_position, NULL AS body_dropped_at_ms,
            NULL AS body_payload_sha256, NULL AS body_ref
       FROM outbox
@@ -167,7 +167,7 @@ WITH candidates AS (
     SELECT 2 AS source_rank,
            message_id, conversation_id, sender, recipient, payload, intent,
            lifecycle, idempotency_key, created_at_ms, message_expires_at_ms,
-           NULL AS origin_node, thread_id, conversation_cell_id, message_class,
+           COPY_REPLY_DEVICE, NULL AS origin_node, thread_id, conversation_cell_id, message_class,
            rowid AS body_position, body_dropped_at_ms,
            body_payload_sha256, body_ref
       FROM sender_copies
@@ -206,6 +206,17 @@ SELECT * FROM candidates AS candidate
 """
 _HISTORY_QUERY_ASC = _HISTORY_QUERY_TEMPLATE.format(direction="ASC")
 _HISTORY_QUERY_DESC = _HISTORY_QUERY_TEMPLATE.format(direction="DESC")
+
+
+def _history_query(connection: sqlite3.Connection, *, newest_first: bool) -> str:
+    query = _HISTORY_QUERY_DESC if newest_first else _HISTORY_QUERY_ASC
+    projections = {}
+    for table, token in (("inbox", "INBOX_REPLY_DEVICE"), ("outbox", "OUTBOX_REPLY_DEVICE"), ("sender_copies", "COPY_REPLY_DEVICE")):
+        columns = {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})").fetchall()}
+        projections[token] = "reply_device" if "reply_device" in columns else "NULL AS reply_device"
+    for token, projection in projections.items():
+        query = query.replace(token, projection)
+    return query
 
 _GROUPS_QUERY = """
 WITH candidates AS (
@@ -403,7 +414,7 @@ def conversation_messages(
     copy_floor = floors[SOURCE_SENDER_COPY]
 
     rows = connection.execute(
-        _HISTORY_QUERY_DESC if newest_first else _HISTORY_QUERY_ASC,
+        _history_query(connection, newest_first=newest_first),
         (
             conversation_id,
             participant,
@@ -474,6 +485,9 @@ def history_message(row: sqlite3.Row) -> InboxMessage:
         origin_node=None if origin_node is None else str(origin_node),
         expires_at_ms=(
             None if message_expires_at_ms is None else int(message_expires_at_ms)
+        ),
+        reply_device=(
+            None if row["reply_device"] is None else str(row["reply_device"])
         ),
         **envelope_fields(row),
     )

@@ -71,8 +71,24 @@ def _link(direct, route):
     )
 
 
-def _scope(app, device, purpose):
-    return digest(canonical([app.user_issuer, app.user_id, app.node_id, device, purpose]))
+def _scope(app, device, purpose, generation, organization):
+    return digest(canonical([
+        app.user_issuer, app.user_id, app.node_id, device, purpose, generation, organization,
+    ]))
+
+
+def _legacy_scope(app, device, purpose):
+    return digest(canonical([
+        app.user_issuer, app.user_id, app.node_id, device, purpose,
+    ]))
+
+
+def _previous_progress(rows, app, device, purpose, generation, organization):
+    for previous in range(generation - 1, 0, -1):
+        state = rows.get("owner_progress", _scope(app, device, purpose, previous, organization))
+        if state is not None:
+            return state
+    return None
 
 
 def _check_question(app, link, item):
@@ -209,9 +225,23 @@ class OwnerExchange:
     def _returns(self, route):
         app = self.app
         remote = route.peer["deviceId"]
-        scope = _scope(app, remote, "return")
-        with self._store().transaction(write=False) as rows:
-            cursor, pending = rows.get("owner_progress", scope) or (0, None)
+        with self.direct.access.login() as generation:
+            scope = _scope(app, remote, "return", generation, route.org)
+        with self._store().transaction() as rows:
+            state = rows.get("owner_progress", scope)
+            if state is None:
+                previous = _previous_progress(rows, app, remote, "return", generation, route.org)
+                if previous is None:
+                    previous = rows.get(
+                        "owner_progress", _legacy_scope(app, remote, "return")
+                    )
+                if previous is not None:
+                    cursor = previous[0]
+                    if previous[1] is not None:
+                        cursor = json.loads(previous[1])[0]
+                    rows.put("owner_progress", scope, cursor, None)
+                    state = (cursor, None)
+            cursor, pending = state or (0, None)
         records = app._inbox.owner_returns(
             user=canonical_user_uri(route.local["uid"]), local=app.node_id, peer=remote, after=cursor,
             since=time.time_ns() // 1_000_000 - DEFAULT_HOLD_TTL_MS,
@@ -219,35 +249,38 @@ class OwnerExchange:
         if not records:
             return
         link = _link(self.direct, route)
+        blocked = False
         for position, mid, original, sender_digest in records:
-            require(not self.stop.is_set())
-            reply, question = app._inbox.retained_body(mid), app._inbox.retained_body(original)
-            require(reply is not None and question is not None and question.origin_node == remote)
-            require(digest(reply.payload) == sender_digest)
-            require(reply.origin_node == app.node_id and _published(app, route, reply.sender, incoming=False))
-            item = {
-                "agent": reply.sender, "conversation": reply.conversation_id, "messageId": mid,
-                "original": original, "question": digest(question.payload),
-            }
-            _check_reply(link, item, reply)
-            body = encode_delivery_frame(reply)
-            binding = digest(canonical([link.grant, item, digest(body)]))
-            if pending is not None and json.loads(pending)[0] == position:
-                require(json.loads(pending)[1] == binding)
-            with self._store().transaction() as rows:
-                rows.put("owner_progress", scope, cursor, canonical([position, binding]).decode())
-            self._send(link, "return", item, body)
-            with self._store().transaction() as rows:
-                rows.put("owner_progress", scope, position, None)
-            cursor, pending = position, None
+            try:
+                require(not self.stop.is_set())
+                reply, question = app._inbox.retained_body(mid), app._inbox.retained_body(original)
+                require(reply is not None and question is not None and question.origin_node == remote)
+                require(digest(reply.payload) == sender_digest)
+                require(reply.origin_node == app.node_id and _published(app, route, reply.sender, incoming=False))
+                item = {
+                    "agent": reply.sender, "conversation": reply.conversation_id, "messageId": mid,
+                    "original": original, "question": digest(question.payload),
+                }
+                _check_reply(link, item, reply)
+                body = encode_delivery_frame(reply)
+                binding = digest(canonical([link.grant, item, digest(body)]))
+                if pending is not None and json.loads(pending)[0] == position:
+                    require(json.loads(pending)[1] == binding)
+                if not blocked:
+                    with self._store().transaction() as rows:
+                        rows.put("owner_progress", scope, cursor, canonical([position, binding]).decode())
+                self._send(link, "return", item, body)
+                if not blocked:
+                    with self._store().transaction() as rows:
+                        rows.put("owner_progress", scope, position, None)
+                    cursor, pending = position, None
+            except FAILURES:
+                blocked = True
 
     def sync(self):
-        seen = set()
         for route in routes_for(self.app, owner_devices=True):
-            device = route.peer["deviceId"]
-            if self.stop.is_set() or device in seen:
-                continue
-            seen.add(device)
+            if self.stop.is_set():
+                return
             try:
                 self._returns(route)
             except FAILURES:

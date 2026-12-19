@@ -148,6 +148,15 @@ class KeySpace:
     def user_receipt_any(self) -> str:
         return f"{self.prefix}/user-receipt/**"
 
+    def user_status(self, owner: str, sender: str, key: str) -> str:
+        return (
+            f"{self.prefix}/user-status/{self.encode_identity(owner)}/"
+            f"{self.encode_identity(sender)}/{self.encode_identity(key)}"
+        )
+
+    def user_status_any(self) -> str:
+        return f"{self.prefix}/user-status/**"
+
     # --- owner-sovereign organization context -------------------------------
 
     def org_context(self, node: str) -> str:

@@ -100,6 +100,7 @@ class UserDeliveryActor:
                 undelivered_sink=self._undelivered,
             )
         )
+
         self._effects = actor_host.effect_lane(
             name="user-delivery-io",
             execute=self._execute,
@@ -107,6 +108,12 @@ class UserDeliveryActor:
             capacity=capacity,
             workers=4,
         )
+
+    def owns(self, owner: str) -> bool:
+        return self._receiver.owns(owner)
+
+    def status_owns(self, owner: str) -> bool:
+        return self._receiver.status_owns(owner)
 
     def admit(self, request: UserDeliveryRequest) -> AdmissionResult:
         fingerprint = request.fingerprint
@@ -321,6 +328,11 @@ class UserDeliveryActor:
         with self._guard:
             recorded = self._receipts.get((sender, attempt))
             return recorded[1] if recorded else None
+
+    def receipt_for_key(self, key: str, *, sender: str):
+        if self._ledger_owner is None:
+            return None
+        return self._ledger_owner.get(key)
 
     def snapshot(self):
         with self._guard:

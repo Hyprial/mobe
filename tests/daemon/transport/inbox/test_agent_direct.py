@@ -1,10 +1,13 @@
 """A published Agent can initiate a sealed private conversation with an organization member."""
 
 from dataclasses import replace
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network import member_agents
+from mobe.core.domain.messaging.inbox import SubmissionResult
+from mobe.core.runtime.ports.interface import LEGACY_USER_DELIVERY_ABSENT, UserDeliveryResult
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.user_target.user_target_support import conversation_entries
 from tests.daemon.transport.inbox.test_direct_peer import people as people
@@ -70,6 +73,85 @@ def test_agent_opens_and_continues_without_push(people, directory, direction):
             assert sorted((row["messageId"], row["from"], row["to"], row["message"]) for row in entries) == sorted(expected)
             app._conversation_recorder.run_once()
     assert not first._user_delivery.requests and not second._user_delivery.requests
+
+
+def test_agent_direct_reuses_a_legacy_submission_receipt(people, directory, monkeypatch):
+    first, _second = people
+    recipient = BOB
+    operation = "legacy-operation"
+    agent = first.agents.require(first.agent_name).uri
+    legacy_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{operation}:{recipient}:0"))
+    monkeypatch.setattr(
+        first._inbox,
+        "submission_result_for_message",
+        lambda message_id: SubmissionResult(message_id, accepted=True, queued=False)
+        if message_id == legacy_id else None,
+    )
+    result = send(first, recipient=recipient, key=operation)
+    assert result["deliveries"] == [{
+        "target": recipient, "messageId": legacy_id, "accepted": True, "queued": False,
+        "conversationId": result["conversationId"],
+    }]
+    assert not first._inbox.outbox_items()
+    assert not first._user_delivery.requests
+    assert result["actingPrincipal"] == agent
+
+
+def test_agent_direct_reuses_a_legacy_user_delivery_receipt(people, directory, monkeypatch):
+    first, _second = people
+    recipient = BOB
+    operation = "legacy-user-delivery"
+    legacy_key = f"{operation}:{recipient}:0"
+    legacy_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{legacy_key}"))
+    monkeypatch.setattr(
+        first._user_delivery,
+        "legacy_receipt",
+        lambda request: UserDeliveryResult(
+            request.message_id, True, native_message_id="platform-old"
+        ),
+        raising=False,
+    )
+    result = send(first, recipient=recipient, key=operation)
+    assert result["deliveries"][0] == {
+        "target": recipient, "messageId": legacy_id, "accepted": True, "queued": False,
+        "nativeMessageId": "platform-old", "duplicate": False,
+        "conversationId": result["conversationId"],
+    }
+    assert not first._inbox.outbox_items()
+
+
+def test_agent_direct_continues_without_legacy_operation_after_explicit_absence(people, directory, monkeypatch):
+    first, _second = people
+    monkeypatch.setattr(
+        first._user_delivery,
+        "legacy_receipt",
+        lambda request: UserDeliveryResult(
+            request.message_id, False, code=LEGACY_USER_DELIVERY_ABSENT,
+            definitely_not_sent=True,
+        ),
+        raising=False,
+    )
+    result = send(first, recipient=BOB, key="legacy-absent")
+    assert result["ok"] and result["deliveries"][0]["queued"]
+    assert result["deliveries"][0]["messageId"] != str(
+        uuid5(NAMESPACE_URL, f"mobe:send:legacy-absent:{BOB}:0")
+    )
+
+
+def test_agent_direct_does_not_create_new_delivery_when_legacy_status_is_unknown(people, directory, monkeypatch):
+    first, _second = people
+    monkeypatch.setattr(
+        first._user_delivery,
+        "legacy_receipt",
+        lambda request: UserDeliveryResult(
+            request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+        ),
+        raising=False,
+    )
+    result = send(first, recipient=BOB, key="legacy-unknown")
+    assert not result["ok"] and result["deliveries"][0]["queued"] is False
+    assert result["deliveries"][0]["code"] == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    assert not first._inbox.outbox_items()
 
 
 @pytest.mark.parametrize("case", ["no-organization", "unpublished", "other-space", "replaced", "duplicate", "wrong-owner", "reply"])

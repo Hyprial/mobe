@@ -408,11 +408,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   OrgFS 不可用时 attach/detach 与收发照常，`cell.state` 为 `deferred`，恢复后自动补齐 cell；
   `skipped`＝owner 不是 OrgFS 作者、不建 cell；`refused`＝cell 被拒（如已 retire），不自动重试。
   ⚠️ 读写身份（未登记会话的外部 harness）：`message batch --from <name>` / `reply --from <name>` /
-  `ack --from <name>` **只在默认 `MOBE_SENDER_AUTH_MODE=observe` 下可用**；`enforce` 下一律
+  `ack --from <name>` **只在显式 `MOBE_SENDER_AUTH_MODE=observe` 下可用**；`enforce` 下一律
   `SENDER_NOT_AUTHENTICATED`。此时 reply/ack 用操作员形式 `--from user:<owner> --on-behalf-of <name>`；
   读取（batch）目前没有操作员形式，enforce 下未登记会话的 attach harness 暂无受支持的读取路径。
-  **0.5.5.4 不支持在 `MOBE_SENDER_AUTH_MODE=enforce` 下使用 attach（默认为 `observe`）**
-  （attach is not supported under `MOBE_SENDER_AUTH_MODE=enforce` in 0.5.5.4; the default is `observe`；per Allen 2026-11-07）。
+  **0.5.5.4 不支持在 `MOBE_SENDER_AUTH_MODE=enforce` 下使用 attach（默认为 `enforce`）**
+  （attach is not supported under `MOBE_SENDER_AUTH_MODE=enforce` in 0.5.5.4; the default is `enforce`；per Allen 2026-11-07）。
   无会话时 `message read --from <name>` 被会话围栏拒绝（`STALE_SESSION`），正文以 batch 为准。
 - `mobe agent grant <actor> --capability <cap> --scope <scope> [--grant-id <id>] [--revision <n>] --json`
   记录当前 agent 化身的授权；新 id 默认 UUID、revision 默认 1，更新同一 id 必须递增。
