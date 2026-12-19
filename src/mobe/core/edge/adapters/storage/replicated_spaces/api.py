@@ -223,6 +223,7 @@ class OrgFs(Protocol):
         expect_version: str | None = None,
         create_only: bool = False,
         blocks: bool = False,
+        atomic_json: bool = False,
     ) -> NodeInfo: ...
 
     def read_bytes(self, space_id: str, node: NodeRef) -> bytes: ...

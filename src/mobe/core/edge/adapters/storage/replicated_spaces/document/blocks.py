@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 
-from pycrdt import Doc, Map
+from pycrdt import Doc, Map, Text
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import (
     OrgFsError,
 )
 
 ROOT = "blocks"
-ATOMIC_JSON_KEY = "__mobe_atomic_json__"
+ATOMIC_ROOT = "atomic_json"
+ATOMIC_VALUE_KEY = "value"
+ATOMIC_BLOCK_KEY = "__mobe_atomic_json__"
 
 
 def entry_bytes(key: str, value: str) -> int:
@@ -62,17 +64,43 @@ def inspect_doc(doc: Doc) -> tuple[dict[str, str] | None, int]:
     return values, max_bytes
 
 
+def is_atomic_json(doc: Doc) -> bool:
+    try:
+        atomic = doc.get(ATOMIC_ROOT, type=Map)
+        return type(atomic.get(ATOMIC_VALUE_KEY)) is str
+    except (TypeError, ValueError):
+        return False
+
+
 def materialize(doc: Doc) -> str:
+    if is_atomic_json(doc):
+        return str(doc.get(ATOMIC_ROOT, type=Map)[ATOMIC_VALUE_KEY])
     values = doc.get(ROOT, type=Map).to_py()
-    if set(values) == {ATOMIC_JSON_KEY}:
-        return values[ATOMIC_JSON_KEY]
     return encode(values)
+
+
+def replace_atomic_json(doc: Doc, content: str) -> None:
+    blocks = doc.get(ROOT, type=Map)
+    atomic = doc.get(ATOMIC_ROOT, type=Map)
+    text = doc.get("text", type=Text)
+    with doc.transaction():
+        if len(text):
+            del text[:]
+        for key in list(blocks.keys()):
+            del blocks[key]
+        blocks[ATOMIC_BLOCK_KEY] = ""
+        for key in list(atomic.keys()):
+            del atomic[key]
+        atomic[ATOMIC_VALUE_KEY] = content
 
 
 def replace_blocks(doc: Doc, content: str) -> None:
     values = decode(content)
     blocks = doc.get(ROOT, type=Map)
+    atomic = doc.get(ATOMIC_ROOT, type=Map)
     with doc.transaction():
+        for key in list(atomic.keys()):
+            del atomic[key]
         for key in set(blocks.keys()) - values.keys():
             del blocks[key]
         for key, value in values.items():

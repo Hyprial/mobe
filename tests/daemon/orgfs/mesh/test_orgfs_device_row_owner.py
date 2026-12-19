@@ -153,11 +153,14 @@ def test_put_device_migrates_legacy_plain_json_row(org: Org) -> None:
     path = directory_device_path(ALICE, row.device_id)
     org.fs(ALICE).mkdir(space_id, f"directory/devices/{ALICE}")
     org.fs(ALICE).write_text(space_id, path, record_text(row))
+    org.deliver()
 
     updated = replace(row, address="tcp://10.0.0.7:7447#migrated")
     OrgFsDirectoryStore(org.fs(ALICE)).put_device(ORG, updated)
+    org.deliver()
 
-    assert json.loads(org.fs(ALICE).read_text(space_id, path)[0]) == updated.as_record()
+    for user in (OWNER, ALICE, BOB):
+        assert json.loads(org.fs(user).read_text(space_id, path)[0]) == updated.as_record()
 
 
 class _OwnerApp:

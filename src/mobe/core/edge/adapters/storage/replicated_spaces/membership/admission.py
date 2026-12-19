@@ -362,7 +362,12 @@ class ResultStateAdmission:
             return Rejected("invalid-argument", {**detail, "reason": "blocks-format"})
         if before.is_block_map and not after.is_block_map:
             return Rejected("invalid-argument", {**detail, "reason": "document-kind-mismatch"})
-        if not before.is_block_map and after.is_block_map and (before.text != "" or bool(before.authors)):
+        if (
+            not before.is_block_map
+            and after.is_block_map
+            and not after.is_atomic_json
+            and (before.text != "" or bool(before.authors))
+        ):
             return Rejected("invalid-argument", {**detail, "reason": "document-kind-mismatch"})
         if changed and not advanced:
             return Rejected("invalid-argument", {**detail, "reason": "vector-not-advanced"})

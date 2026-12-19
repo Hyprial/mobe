@@ -41,7 +41,7 @@ AUTHORS_ROOT = "__orgfs_authors__"
 TEXT_ROOT = "text"
 TREE_NODES_ROOT = "nodes"
 TREE_MOVES_ROOT = "moves"
-_CONTENT_ROOTS = frozenset({TEXT_ROOT, block_map.ROOT, ORGFS_ROOT, AUTHORS_ROOT})
+_CONTENT_ROOTS = frozenset({TEXT_ROOT, block_map.ROOT, block_map.ATOMIC_ROOT, ORGFS_ROOT, AUTHORS_ROOT})
 
 
 def doc_kind(doc_id: str) -> DocKind:
@@ -189,6 +189,7 @@ class ContentValue:
     clock: int | None
     extra_roots: frozenset[str] = field(default_factory=frozenset)
     is_block_map: bool = False
+    is_atomic_json: bool = False
     blocks_valid: bool = True
     max_block_entry_bytes: int = 0
     text_valid: bool = True
@@ -351,11 +352,17 @@ def _content_value(doc: Doc) -> ContentValue:
         plain_text = ""
         text_valid = False
     is_block_map = block_map.ROOT in doc.keys()
+    is_atomic_json = block_map.is_atomic_json(doc)
     if is_block_map:
         values, max_bytes = block_map.inspect_doc(doc)
-        blocks_valid = text_valid and plain_text == "" and values is not None
-        text = block_map.encode(values) if blocks_valid and values is not None else ""
-        max_block_entry_bytes = max_bytes if blocks_valid else 0
+        if is_atomic_json:
+            text = block_map.materialize(doc)
+            blocks_valid = text_valid and plain_text == "" and type(text) is str
+            max_block_entry_bytes = len(text.encode("utf-8")) if blocks_valid else 0
+        else:
+            blocks_valid = text_valid and plain_text == "" and values is not None
+            text = block_map.encode(values) if blocks_valid and values is not None else ""
+            max_block_entry_bytes = max_bytes if blocks_valid else 0
     else:
         text = plain_text
         blocks_valid = True
@@ -371,6 +378,7 @@ def _content_value(doc: Doc) -> ContentValue:
         clock=read_clock_value(orgfs.get(CLOCK_KEY)),
         extra_roots=extra_roots,
         is_block_map=is_block_map,
+        is_atomic_json=is_atomic_json,
         blocks_valid=blocks_valid,
         max_block_entry_bytes=max_block_entry_bytes,
         text_valid=text_valid,

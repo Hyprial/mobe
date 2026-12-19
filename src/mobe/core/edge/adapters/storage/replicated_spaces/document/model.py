@@ -139,6 +139,7 @@ class _WriteText:
     expect_version: str | None
     create_only: bool
     blocks: bool
+    atomic_json: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -581,12 +582,19 @@ class _ContentDocument:
     def is_block_map(self) -> bool:
         return block_map.ROOT in self.doc.keys()
 
+    @property
+    def is_atomic_json(self) -> bool:
+        return block_map.is_atomic_json(self.doc)
+
     def value(self) -> str:
         if self.is_block_map:
             return block_map.materialize(self.doc)
         return self.text.to_py() or ""
 
-    def set(self, value: str, *, blocks: bool = False) -> None:
+    def set(self, value: str, *, blocks: bool = False, atomic_json: bool = False) -> None:
+        if atomic_json:
+            block_map.replace_atomic_json(self.doc, value)
+            return
         if blocks:
             block_map.replace_blocks(self.doc, value)
             return
