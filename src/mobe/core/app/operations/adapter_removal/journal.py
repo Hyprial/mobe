@@ -20,7 +20,7 @@ import time
 from mobe.core.edge.adapters.platform.spec import AdapterSpec
 from mobe.core.runtime.harness.runtime.ports import HarnessAdapterRegistrationProjection
 from mobe.core.app.operations.management import AdapterRegistrySnapshot
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 
 
 class RemovalPhase(StrEnum):

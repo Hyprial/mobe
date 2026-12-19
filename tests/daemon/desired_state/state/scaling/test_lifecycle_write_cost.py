@@ -13,11 +13,11 @@ from mobe.core.runtime.harness.runtime.ports import (
     EnsureHarnessCommand,
     HarnessLaunchProjection,
 )
-from mobe.core.app.lifecycle.lifecycle_receipts import (
+from mobe.core.runtime.ports import (
     StoredLifecycleReceipt,
     StoredLifecycleResource,
 )
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 from mobe.core.app.state_persistence import StatePersistenceAuthority
 from mobe.kernel import HarnessLaunchSpec, LifecycleMutationRequest, MutationProvenance
 

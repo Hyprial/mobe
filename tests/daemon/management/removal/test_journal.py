@@ -16,7 +16,7 @@ from mobe.core.app.operations.management import AdapterRegistrySnapshot
 from mobe.core.app.operations.adapter_removal.journal import (
     AdapterRemovalJournal, RemovalIntent, RemovalPhase, RemovalJournalConflict,
 )
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 from tests.support.runtime.environment import isolated_environment
 
 
@@ -176,7 +176,7 @@ def test_new_process_reads_the_durable_phase_without_advancing_it(tmp_path, phas
     probe = subprocess.run([
         sys.executable, "-c",
         "from pathlib import Path; import sys; "
-        "from mobe.core.app.state_db import StateDatabase; "
+        "from mobe.kernel import StateDatabase; "
         "from mobe.core.app.operations.adapter_removal.journal import AdapterRemovalJournal; "
         "j=AdapterRemovalJournal(StateDatabase(Path(sys.argv[1]))); "
         "r,=j.pending(); assert r.phase.value==sys.argv[2]; "

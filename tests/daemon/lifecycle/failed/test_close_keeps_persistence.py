@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.app.lifecycle.lifecycle_receipts import LifecycleMutationFailed
+from mobe.core.runtime.ports import LifecycleMutationFailed
 from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.core.runtime.harness.runtime.ports import RemoveHarnessCommand
 from mobe.kernel import (

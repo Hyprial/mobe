@@ -20,7 +20,7 @@ from mobe.core.app.lifecycle_manager.steps import (
     CELL_MEMBER_STOP,
     cell_member_effect_operation_id,
 )
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 
 from ..support import TERMINAL_WAIT_SECONDS
 

@@ -20,6 +20,22 @@ from .adapter_contracts import (
     OrganizationAuthorizationLeaseV1,
     OrgRef,
 )
+from .lifecycle.receipts import (
+    AgentLifecycleMutationPort,
+    AtomicLifecycleMutationPort,
+    ConfirmLifecycleReceiptCommand,
+    FailHarnessLifecycleCommand,
+    HarnessLifecycleFailureSettled,
+    HarnessLifecycleMutationPort,
+    HarnessLifecycleTerminalized,
+    LifecycleMutationFailed,
+    LifecycleReceiptCompleted,
+    RetireLifecycleReceiptCommand,
+    RouteLifecycleMutationPort,
+    StoredLifecycleReceipt,
+    StoredLifecycleResource,
+    TerminalizeHarnessLifecycleCommand,
+)
 from .inbox_watch import (
     Action,
     BACKOFF_CAP_MS,
@@ -337,6 +353,20 @@ def verified_local_gateway(host: _GatewayHost) -> tuple[str, int] | None:
 
 
 __all__ = [
+    "AgentLifecycleMutationPort",
+    "AtomicLifecycleMutationPort",
+    "ConfirmLifecycleReceiptCommand",
+    "FailHarnessLifecycleCommand",
+    "HarnessLifecycleFailureSettled",
+    "HarnessLifecycleMutationPort",
+    "HarnessLifecycleTerminalized",
+    "LifecycleMutationFailed",
+    "LifecycleReceiptCompleted",
+    "RetireLifecycleReceiptCommand",
+    "RouteLifecycleMutationPort",
+    "StoredLifecycleReceipt",
+    "StoredLifecycleResource",
+    "TerminalizeHarnessLifecycleCommand",
     "Action",
     "BACKOFF_CAP_MS",
     "Heartbeat",

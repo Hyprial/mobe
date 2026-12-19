@@ -444,7 +444,7 @@ def remove_lark_gateway(
 
     with _adapter_config_mutation(Path(mobe_home)):
         from mobe.core.app.operations.adapter_removal.journal import AdapterRemovalJournal
-        from mobe.core.app.state_db import StateDatabase
+        from mobe.kernel import StateDatabase
 
         database = Path(state_dir) / "lifecycle-operations.sqlite3"
         if database.exists() and AdapterRemovalJournal(StateDatabase(database)).pending():

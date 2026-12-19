@@ -20,7 +20,7 @@ from tests.daemon.desired_state.test_adapter_model import legacy_document  # noq
 from tests.daemon.desired_state.test_adapter_rollback import seed_agent_pins  # noqa: E402
 from mobe.core.edge.adapters.platform.rollback import downgrade_adapter_state  # noqa: E402
 from mobe.core.runtime.agent.desired_state import DesiredStateStore  # noqa: E402
-from mobe.core.app.state_db import StateDatabase  # noqa: E402
+from mobe.kernel import StateDatabase  # noqa: E402
 from mobe.kernel import DesiredStateError  # noqa: E402
 
 

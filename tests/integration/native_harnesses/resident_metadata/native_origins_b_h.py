@@ -597,6 +597,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/messaging/inbox/authority/turns.py": ("resident", ("new-module: typed inbox turn routes",)),
     "core/app/session_plugins/__init__.py": ("binding", ("new-module: session plugins public face (feed-recap slice 2)",)),
     "core/app/golden/__init__.py": ("binding", ("new-module: golden-case scenario executors composed from app handlers (#1332)",)),
+    "core/runtime/ports/lifecycle/__init__.py": ("binding", ("new-module: lifecycle receipt ports package entry (#1332)",)),
     "core/app/session_plugins/impl/__init__.py": ("binding", ("new-module: session plugins internal package entry (feed-recap slice 2)",)),
     "core/app/session_plugins/impl/binding.py": ("resident", ("new-module: turn event binding resolution for session plugins (feed-recap slice 2)",)),
     "core/app/session_plugins/impl/config.py": ("resident", ("new-module: per-agent session plugin config reader (feed-recap slice 2)",)),

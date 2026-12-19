@@ -17,7 +17,7 @@ import pytest
 from mobe.kernel.impl.contracts.ports import PortAdmission
 from mobe.kernel import LIFECYCLE_WAIT_MARGIN_SECONDS
 from mobe.core.app.correlation.correlation import CorrelationEventRouter
-from mobe.core.app.lifecycle.lifecycle_receipts import MutationProvenance
+from mobe.kernel import MutationProvenance
 from mobe.core.app.lifecycle_manager import LifecycleOperation, LifecycleState
 from mobe.core.edge.adapters.transport.network.route_ports import DropRouteCommand
 

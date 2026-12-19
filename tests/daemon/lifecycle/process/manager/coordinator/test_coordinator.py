@@ -694,7 +694,7 @@ def test_coordinator_retry_of_interrupted_operation_does_not_capture_a_new_fence
 ):
     from mobe.core.app.lifecycle.lifecycle_coordinator import ReservationCompleted, _StepEffects
     from mobe.core.app.lifecycle_manager import _LifecycleStore
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
 
     path = tmp_path / "interrupted.sqlite3"
     store = _LifecycleStore(StateDatabase(path))
@@ -822,7 +822,7 @@ def test_drain_racing_a_slow_reservation_keeps_consumer_alive(
 def test_start_failure_readback_uses_latest_journal_reservation(tmp_path):
     from dataclasses import replace
     from mobe.core.app.lifecycle_manager.store import _LifecycleStore
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
 
     store = _LifecycleStore(StateDatabase(tmp_path / "state.sqlite3"))
     target = _spec("model-test")
@@ -846,7 +846,7 @@ def test_start_failure_readback_uses_latest_journal_reservation(tmp_path):
 
 def test_completed_stop_is_invalidated_by_next_reservation(tmp_path):
     from mobe.core.app.lifecycle_manager.store import _LifecycleStore
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
 
     store = _LifecycleStore(StateDatabase(tmp_path / "state.sqlite3"))
     target = _spec("stop-test")

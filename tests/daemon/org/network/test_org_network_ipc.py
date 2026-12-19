@@ -19,7 +19,7 @@ from tests.support.tailnet_membership import confirm_ipc_removal
 
 from mobe.identity import DirectoryDevice
 from mobe.kernel import DaemonRequestError
-from mobe.core.app.correlation.bounded_cadence import BoundedCadence
+from mobe.core.engine import BoundedCadence
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.adapters.storage.replicated_spaces.api import MemberInfo, OrgFsError, SpaceInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime

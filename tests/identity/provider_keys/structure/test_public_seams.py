@@ -102,6 +102,13 @@ AlarmResult, audience_for_sender) moved from mobe.core.app.correlation.alarm
 to the mobe.core.domain.messaging public face.  The test asserts each current
 target exactly and projects it back to the old module before hashing, so the
 pinned digest is unchanged and still covers every other binding and the order.
+
+Decision (core boundary slice 1, 2026-12-20, #1332): the three readiness
+budget exports (START_ADMISSION_WIDTH_DEFAULT, START_TIMEOUT_SECONDS_DEFAULT,
+restore_followup_budget_seconds) moved from
+mobe.core.app.correlation.readiness_budget to the mobe.kernel public face.  The
+test asserts each current target exactly and projects it back to the old
+module before hashing, so the pinned digest is unchanged.
 """
 
 import ast
@@ -195,6 +202,12 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
     ):
         assert values["_FACADE_EXPORTS"][name] == ("mobe.core.domain.messaging.interface", name)
         values["_FACADE_EXPORTS"][name] = ("mobe.core.app.correlation.alarm", name)
+    for name in (
+        "START_ADMISSION_WIDTH_DEFAULT", "START_TIMEOUT_SECONDS_DEFAULT",
+        "restore_followup_budget_seconds",
+    ):
+        assert values["_FACADE_EXPORTS"][name] == ("mobe.kernel", name)
+        values["_FACADE_EXPORTS"][name] = ("mobe.core.app.correlation.readiness_budget", name)
     retired = {"EnvelopeError", "load_envelope", "open_envelope", "resolve_policy", "seal_envelope", "write_envelope"}
     assert retired.isdisjoint(values["__all__"])
     assert retired.isdisjoint(values["_FACADE_EXPORTS"])

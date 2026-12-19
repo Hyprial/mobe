@@ -10,7 +10,7 @@ from mobe.core.runtime.harness.runtime.ports import (
     EnsureHarnessCommand,
     HarnessLaunchProjection,
 )
-from mobe.core.app.lifecycle.lifecycle_receipts import LifecycleMutationFailed
+from mobe.core.runtime.ports import LifecycleMutationFailed
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 from mobe.kernel import (
     HarnessLaunchSpec,

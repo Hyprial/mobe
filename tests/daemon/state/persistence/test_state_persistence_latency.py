@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 from mobe.core.app.state_persistence import StatePersistenceAuthority
 
 SLOW = 0.2

@@ -20,6 +20,10 @@ if TYPE_CHECKING:
     from mobe.core.engine.policies import STATE_AUTHORITY as STATE_AUTHORITY
     from mobe.core.engine.policies import SupervisionPolicy as SupervisionPolicy
     from mobe.core.engine.off_turn_release import release_off_turn as release_off_turn
+    from mobe.core.engine.bounded_cadence import BoundedCadence as BoundedCadence
+    from mobe.core.engine.bounded_cadence import CadenceCompleted as CadenceCompleted
+    from mobe.core.engine.bounded_cadence import CadenceProjection as CadenceProjection
+    from mobe.core.engine.bounded_cadence import CadenceTick as CadenceTick
 
 _EXPORTS = {
     'ActorAdmissionError': ('mobe.core.engine.contracts', 'ActorAdmissionError'),
@@ -39,6 +43,10 @@ _EXPORTS = {
     'STATE_AUTHORITY': ('mobe.core.engine.policies', 'STATE_AUTHORITY'),
     'SupervisionPolicy': ('mobe.core.engine.policies', 'SupervisionPolicy'),
     'release_off_turn': ('mobe.core.engine.off_turn_release', 'release_off_turn'),
+    'BoundedCadence': ('mobe.core.engine.bounded_cadence', 'BoundedCadence'),
+    'CadenceCompleted': ('mobe.core.engine.bounded_cadence', 'CadenceCompleted'),
+    'CadenceProjection': ('mobe.core.engine.bounded_cadence', 'CadenceProjection'),
+    'CadenceTick': ('mobe.core.engine.bounded_cadence', 'CadenceTick'),
 }
 
 __all__ = [
@@ -59,6 +67,10 @@ __all__ = [
     "ExpectedActorError",
     "SupervisionPolicy",
     "release_off_turn",
+    "BoundedCadence",
+    "CadenceCompleted",
+    "CadenceProjection",
+    "CadenceTick",
 ]
 
 

@@ -46,7 +46,7 @@ from mobe.core.runtime.agent.desired_state import (
 
 from mobe.kernel import DesiredStateError
 from mobe.core.runtime.agent.desired_state.sqlite import DesiredStateSqliteShadow
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 
 _V1_DOCUMENT: dict[str, Any] = {
     "schemaVersion": 1,

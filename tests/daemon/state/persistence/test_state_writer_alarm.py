@@ -251,7 +251,7 @@ def test_the_real_writer_saturated_by_slow_writes_alarms(tmp_path: Path, actor_h
     import time as real_time
 
     from mobe.core.runtime.agent.desired_state import DesiredStateStore
-    from mobe.core.app.state_db import StateDatabase
+    from mobe.kernel import StateDatabase
     from mobe.core.app.state_persistence import StatePersistenceAuthority
 
     state_db = StateDatabase(tmp_path / "lifecycle-operations.sqlite3")

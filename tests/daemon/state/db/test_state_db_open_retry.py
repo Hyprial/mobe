@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app import state_db as module
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel.impl.configuration import state_db as module
+from mobe.kernel import StateDatabase
 
 
 def contended_open(tmp_path, monkeypatch, *, mode, release_on_busy):

@@ -20,8 +20,8 @@ from mobe.core.app.correlation.correlation  import (
     CorrelationRouterOverloaded,
 )
 from mobe.core.runtime.harness.runtime.ports import RemoveHarnessCommand
-from mobe.core.app.state_db  import StateDatabase
-from mobe.core.app.lifecycle.lifecycle_receipts  import (
+from mobe.kernel import StateDatabase
+from mobe.core.runtime.ports import (
     LifecycleMutationFailed,
 )
 from mobe.kernel import LifecycleMutationCompleted

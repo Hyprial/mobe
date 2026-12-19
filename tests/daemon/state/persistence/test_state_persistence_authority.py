@@ -21,7 +21,7 @@ from mobe.core.engine import ActorState, AdmissionResult
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.kernel import DesiredStateError, HarnessLaunchSpec
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
-from mobe.core.app.state_db import StateDatabase
+from mobe.kernel import StateDatabase
 from mobe.kernel import LifecycleMutationRequest
 from mobe.core.app.state_persistence import (
     DesiredQuery,
