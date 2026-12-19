@@ -42,7 +42,8 @@ pub use home::{
     APP_HOME_DIR, HOME_VARIABLE, STATE_VARIABLE,
 };
 pub use origin::{
-    allowed_main_frame, external_target, is_status_page, same_origin, status_page_url,
+    allowed_main_frame, authorization_answer, authorization_target, external_target,
+    is_status_page, same_origin, shell_request, status_page_url, ShellRequest, SHELL_CHANNEL,
 };
 #[cfg(target_os = "macos")]
 pub use platform::TerminationSignals;

@@ -10,9 +10,37 @@
 //!   system browser; everything else is denied.
 //! - The status page's error text is form-encoded into the fragment, capped,
 //!   and any `grant=` value in it is replaced, so a grant can never reach it.
+//! - Page-to-shell requests (#1301) travel as a main-frame navigation to the
+//!   reserved host `http://mobe-shell.invalid/` that `on_navigation` always
+//!   refuses: `/open?url=` hands a clicked external link to the system browser
+//!   and `/authorize?id=&url=` opens the login authorization page. An `http`
+//!   navigation reaches the navigation policy on WKWebView, WebView2 and
+//!   WebKitGTK alike, so one channel serves every desktop platform without a
+//!   Tauri IPC command or capability. `.invalid` never resolves (RFC 2606), so a
+//!   request that escaped the policy could not load anything.
+//! - An authorization target is `https` without userinfo and not the record's
+//!   own origin; everything else is refused before the system browser is asked.
+//!   No host list (coordinator ruling A on #1301, 2026-12-19): the link channel
+//!   already hands any other-origin http(s) URL to the browser, so a host list
+//!   on this path adds no boundary, the verification URI is runtime data from
+//!   the daemon, and a domain literal would hard-code one deployment.
+//! - An authorization request that parses is always answered, so the page's
+//!   promise settles: a target with userinfo reaches `authorization_target` and
+//!   is refused there rather than dropped by the channel parser.
+//! - The authorization answer is the page-facing acknowledgement: opened, or a
+//!   public code with whether a retry can help. No URL or opener message is in it.
 
 use url::form_urlencoded;
 use url::Url;
+
+pub const SHELL_CHANNEL: &str = "http://mobe-shell.invalid/";
+const MAX_REQUEST_ID_DIGITS: usize = 9;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShellRequest {
+    Link(Url),
+    Authorize { id: u32, target: Url },
+}
 
 const MAX_STATUS_ERROR_CHARS: usize = 1000;
 
@@ -50,6 +78,63 @@ pub fn external_target(candidate: &Url, origin: Option<&Url>) -> Option<Url> {
         return None;
     }
     Some(candidate.clone())
+}
+
+pub fn shell_request(request: &Url) -> Option<ShellRequest> {
+    let channel = Url::parse(SHELL_CHANNEL).expect("static shell channel URL");
+    if !same_origin(request, &channel)
+        || !request.username().is_empty()
+        || request.password().is_some()
+        || request.fragment().is_some()
+    {
+        return None;
+    }
+    let pairs: Vec<(String, String)> = request.query_pairs().into_owned().collect();
+    match (request.path(), pairs.as_slice()) {
+        ("/open", [(key, value)]) if key == "url" => Some(ShellRequest::Link(plain_url(value)?)),
+        ("/authorize", [(id_key, id), (url_key, value)]) if id_key == "id" && url_key == "url" => {
+            if id.is_empty()
+                || id.len() > MAX_REQUEST_ID_DIGITS
+                || !id.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return None;
+            }
+            Some(ShellRequest::Authorize {
+                id: id.parse().ok()?,
+                target: Url::parse(value).ok()?,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn plain_url(value: &str) -> Option<Url> {
+    let target = Url::parse(value).ok()?;
+    (target.username().is_empty() && target.password().is_none()).then_some(target)
+}
+
+pub fn authorization_target(candidate: &Url, origin: Option<&Url>) -> Option<Url> {
+    if candidate.scheme() != "https"
+        || candidate.host_str().is_none()
+        || !candidate.username().is_empty()
+        || candidate.password().is_some()
+        || origin.is_some_and(|origin| same_origin(candidate, origin))
+    {
+        return None;
+    }
+    Some(candidate.clone())
+}
+
+pub fn authorization_answer(target: Option<&Url>, opened: bool) -> &'static str {
+    match (target, opened) {
+        (None, _) => {
+            r#"{"ok":false,"opened":false,"code":"AUTHORIZATION_URL_REFUSED","retryable":false}"#
+        }
+        (Some(_), true) => r#"{"ok":true,"opened":true}"#,
+        (Some(_), false) => {
+            r#"{"ok":false,"opened":false,"code":"SYSTEM_BROWSER_UNAVAILABLE","retryable":true}"#
+        }
+    }
 }
 
 pub fn status_page_url(status_page: &Url, error: Option<&str>) -> Url {
@@ -234,6 +319,122 @@ mod tests {
             );
         }
         assert!(external_target(&url("https://example.com/a"), None).is_some());
+    }
+
+    fn channel(path: &str, pairs: &[(&str, &str)]) -> Url {
+        let mut request = url(SHELL_CHANNEL).join(path).unwrap();
+        for (key, value) in pairs {
+            request.query_pairs_mut().append_pair(key, value);
+        }
+        request
+    }
+
+    #[test]
+    fn channel_link_request_carries_the_exact_target_and_is_never_a_main_frame() {
+        let origin = url("http://127.0.0.1:41234/");
+        let target = "https://verify.example/device?code=a%2Bb&next=%2F#confirm";
+        let request = channel("open", &[("url", target)]);
+        assert_eq!(
+            shell_request(&request),
+            Some(ShellRequest::Link(url(target)))
+        );
+        assert!(!allowed_main_frame(&request, Some(&origin), &status()));
+        assert!(!allowed_main_frame(&request, None, &status()));
+        assert_eq!(shell_request(&url(target)), None);
+    }
+
+    #[test]
+    fn channel_requests_refuse_ambiguous_or_foreign_shapes() {
+        let target = "https://auth.example.test/device";
+        for request in [
+            channel(
+                "open",
+                &[("url", target), ("url", "https://other.example/")],
+            ),
+            channel("open", &[("href", target)]),
+            channel("open", &[("url", "https://user@verify.example/")]),
+            channel("other", &[("url", target)]),
+            channel("authorize", &[("url", target)]),
+            channel("authorize", &[("id", ""), ("url", target)]),
+            channel("authorize", &[("id", "-1"), ("url", target)]),
+            channel("authorize", &[("id", "1234567890"), ("url", target)]),
+            channel("authorize", &[("url", target), ("id", "1")]),
+            channel("authorize", &[("id", "1"), ("url", target), ("x", "1")]),
+            url("https://mobe-shell.invalid/open?url=https%3A%2F%2Fauth.example.test%2F"),
+            url("http://mobe-shell.invalid:8080/open?url=https%3A%2F%2Fauth.example.test%2F"),
+            url("http://user@mobe-shell.invalid/open?url=https%3A%2F%2Fauth.example.test%2F"),
+            url("http://mobe-shell.invalid/open?url=https%3A%2F%2Fauth.example.test%2F#x"),
+            url("mobe-external://open/?url=https%3A%2F%2Fauth.example.test%2F"),
+        ] {
+            assert_eq!(shell_request(&request), None, "{request}");
+        }
+        let userinfo = "https://user@auth.example.test/device";
+        assert_eq!(
+            shell_request(&channel("authorize", &[("id", "8"), ("url", userinfo)])),
+            Some(ShellRequest::Authorize {
+                id: 8,
+                target: url(userinfo)
+            })
+        );
+        assert_eq!(
+            shell_request(&channel("authorize", &[("id", "7"), ("url", target)])),
+            Some(ShellRequest::Authorize {
+                id: 7,
+                target: url(target)
+            })
+        );
+    }
+
+    #[test]
+    fn authorization_targets_are_https_without_userinfo_and_not_the_record_origin() {
+        let origin = url("https://127.0.0.1:41234/");
+        for value in [
+            "https://auth.example.test/device?user_code=ABCD",
+            "https://login.test.example:8443/device",
+            "https://127.0.0.1:41235/device",
+        ] {
+            assert_eq!(
+                authorization_target(&url(value), Some(&origin)),
+                Some(url(value)),
+                "{value}"
+            );
+        }
+        for value in [
+            "http://auth.example.test/device",
+            "https://user@auth.example.test/device",
+            "https://user:pw@auth.example.test/device",
+            "https://127.0.0.1:41234/device",
+            "javascript:alert(1)",
+            "about:blank",
+            "file:///tmp/a",
+            "data:text/plain,x",
+        ] {
+            assert!(
+                authorization_target(&url(value), Some(&origin)).is_none(),
+                "{value}"
+            );
+        }
+        assert!(authorization_target(&url("https://auth.example.test/device"), None).is_some());
+    }
+
+    #[test]
+    fn authorization_answers_carry_only_public_codes() {
+        let target = url("https://auth.example.test/device");
+        assert_eq!(
+            authorization_answer(Some(&target), true),
+            r#"{"ok":true,"opened":true}"#
+        );
+        for (answer, retryable) in [
+            (authorization_answer(None, true), false),
+            (authorization_answer(Some(&target), false), true),
+        ] {
+            let value: serde_json::Value = serde_json::from_str(answer).unwrap();
+            assert_eq!(value["ok"], false);
+            assert_eq!(value["opened"], false);
+            assert_eq!(value["retryable"], retryable);
+            assert!(value["code"].as_str().unwrap().len() > 3);
+            assert!(!answer.contains("example"));
+        }
     }
 
     #[test]
