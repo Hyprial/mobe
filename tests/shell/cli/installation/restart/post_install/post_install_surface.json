@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 486,
+  "primedModuleCount": 485,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -360,8 +360,6 @@
     "mobe.core.app.operations.service.supervisor",
     "mobe.core.app.operations.service.templates",
     "mobe.core.app.operations.service.types",
-    "mobe.core.app.pac",
-    "mobe.core.app.pac.principal",
     "mobe.core.app.processes",
     "mobe.core.app.processes.process_diagnostics",
     "mobe.core.app.state_db",
@@ -448,6 +446,7 @@
     "mobe.core.domain.messaging.dispatch",
     "mobe.core.domain.messaging.dispatch.matrix",
     "mobe.core.domain.pac",
+    "mobe.core.domain.pac.principal",
     "mobe.core.domain.pac.workflow",
     "mobe.core.domain.pac.workflow.identity",
     "mobe.core.edge",

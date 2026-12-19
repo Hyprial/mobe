@@ -95,7 +95,7 @@ def test_exact_shared_root_sources_match_live_tree_and_ledger() -> None:
         assert ambiguous_shared_root(path), path
         if path in left:
             assert not (root / path).exists(), path
-            assert not left[path].startswith("core/"), path
+            assert not left[path].startswith("core/app/"), path
             assert (root / left[path]).is_file(), path
             continue
         assert (root / path).is_file(), path

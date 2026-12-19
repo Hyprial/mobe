@@ -310,6 +310,7 @@ _EXACT_NON_DAEMON = exact_non_daemon_sources()
 
 _LEFT_SHARED_ROOT = {
     "core/app/pac/pac_errors.py": "error/pac.py",
+    "core/app/pac/principal.py": "core/domain/pac/principal.py",
 }
 
 

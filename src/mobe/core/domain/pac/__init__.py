@@ -17,6 +17,22 @@ is retired; its database is a sealed archive/write barrier, not an executor.
 
 from __future__ import annotations
 
+from mobe.core.domain.pac.principal import (
+    PRINCIPAL_KIND_AGENT as PRINCIPAL_KIND_AGENT,
+    PRINCIPAL_KIND_USER as PRINCIPAL_KIND_USER,
+    Principal as Principal,
+    parse_principal as parse_principal,
+    principal_kind as principal_kind,
+    principal_matches_local_actor as principal_matches_local_actor,
+)
 from mobe.error.pac import PacError
 
-__all__ = ["PacError"]
+__all__ = [
+    "PRINCIPAL_KIND_AGENT",
+    "PRINCIPAL_KIND_USER",
+    "PacError",
+    "Principal",
+    "parse_principal",
+    "principal_kind",
+    "principal_matches_local_actor",
+]

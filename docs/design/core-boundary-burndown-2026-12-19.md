@@ -56,7 +56,7 @@
 
 第 1 片的做法按被引用的 `core/app` 模块分两类：
 
-- **放错位置的共享词汇，下移到所属模块。** 包括 `app.pac.pac_errors`（M7 40 行、M2 34 行）、`app.identity.impl.identity_slug`、`app.configuration.identity`、`app.correlation.alarm` 的告警类型与纯函数，以及 `app.api` 中与 harness 无关的进程接缝类型。这一类只是搬家，不改行为。
+- **放错位置的共享词汇，下移到所属模块。** 线上错误码与异常类型（例如 PAC 错误码与 `PacError`）放入 `mobe.error/<领域>.py`（负责人 2026-11-19：异常类型按业务领域移到 `mobe/error/`），因为 CLI 也会导入它们，放进 domain 会产生新的 M1 身份（#1344 的 `app.pac.pac_errors`）。其余词汇包括 `app.identity.impl.identity_slug`、`app.configuration.identity`、`app.correlation.alarm` 的告警类型与纯函数，以及 `app.api` 中与 harness 无关的进程接缝类型。这一类只是搬家，不改行为。
 - **真正的实现选择，改由 `core/app` 注入。** 包括 `app.actor_custody`、`app.state_persistence.impl.desired_state_io`、`app.composition.*`、`app.state_db`、`app.inbox_watch`、`app.upgrade`，以及 `edge.api` 引用的 `app.application.*`。只有这一类属于 Rust 端口工作：注入点就是以后切换实现的地方。
 
 ## 4. 与 A1–A8 的对应
