@@ -9,9 +9,13 @@
  * - The bridge is a layout stub on `window.__MOBE_MOBILE_BRIDGE__`, as in `mobile-footer.acceptance.mjs`.
  */
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launchBrowser } from '../support/browser.mjs';
+
+const guiRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
 function unpairedBridge() {
   const state = {
@@ -39,7 +43,12 @@ function injectControls() {
 }
 
 test('text controls are at least 16px on coarse pointers so iOS does not zoom on focus', async t => {
-  const server = await createServer({ mode: 'test', server: { port: 0 } });
+  const server = await createServer({
+    root: guiRoot,
+    configFile: resolve(guiRoot, 'vite.config.ts'),
+    mode: 'test',
+    server: { port: 0 },
+  });
   t.after(() => server.close());
   await server.listen();
   const browser = await launchBrowser();
