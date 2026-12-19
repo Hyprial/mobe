@@ -44,8 +44,7 @@ from typing import Any
 
 from mobe.core.runtime.ports import AllLocal
 from mobe.kernel import DaemonRequestError, MethodError, ipc_errors
-from mobe.kernel import canonical_user_uri, parse_agent_uri
-from mobe.core.app.configuration.identity import normalize_agent_recipient
+from mobe.kernel import canonical_user_uri, normalize_agent_recipient, parse_agent_uri
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
     _optional_boolean,

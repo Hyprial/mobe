@@ -22,7 +22,7 @@ from mobe.core.runtime.agent.desired_state import DesiredStateStore
 
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.harness.runtime.ports import HarnessAdapterRegistrationProjection
-from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 
 
 class ManagementError(RuntimeError):

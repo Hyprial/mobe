@@ -96,19 +96,19 @@ def test_owner_uses_canonical_normalization_and_validation(monkeypatch, tmp_path
 
 
 def test_owner_delegates_to_real_shared_resolver(monkeypatch, tmp_path):
-    from mobe.core.app.configuration import identity
+    import mobe.kernel as kernel
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("MOBE_HOME", str(tmp_path))
     monkeypatch.setenv("MOBE_OWNER", "shared-owner")
     calls = []
-    real = identity.resolve_node_owner
+    real = kernel.resolve_node_owner
 
     def observed(*args, **kwargs):
         calls.append((args, kwargs))
         return real(*args, **kwargs)  # actual resolver, no fabricated response
 
-    monkeypatch.setattr(identity, "resolve_node_owner", observed)
+    monkeypatch.setattr(kernel, "resolve_node_owner", observed)
     assert _actor_owner() == "user:shared-owner"
     assert calls == [((), {"mobe_home": tmp_path.resolve()})]
 

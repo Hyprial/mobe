@@ -24,6 +24,9 @@
 # - is_local is the one locality predicate (owner equals app.owner)
 #   shared with the launch and legacy entry points, which give a registry agent that
 #   is not local the legacy semantics instead of letting this refusal fail it.
+# - Core boundary slice 1 (#1332, 2026-12-19): owner_context reads the U1 signer
+#   injected on app (_user_key_signer or _user_key_signer_for) instead of
+#   importing mobe.core.app.user_key.ipc directly.
 """Owner context seam: the provider-key service and agent incarnation resolution."""
 from __future__ import annotations
 
@@ -62,11 +65,19 @@ def service_for(app: Any) -> ProviderKeyService:
     return OwnerKeyService(owner_context(app))
 
 
+def _resolve_signer(app: Any) -> Any:
+    signer = getattr(app, "_user_key_signer", None)
+    if signer is not None:
+        return signer
+    resolver = getattr(app, "_user_key_signer_for", None)
+    if callable(resolver):
+        return resolver()
+    raise _unavailable()
+
+
 def owner_context(app: Any) -> OwnerContext:
     """Compose the owner context of this device behind an open gate."""
-    from mobe.core.app.user_key.ipc import signer_for
-
-    signer = signer_for(app)
+    signer = _resolve_signer(app)
     sub, device_uid = signer.store.subject, signer.store.device_uid
     if not _text(sub) or not _text(device_uid):
         raise _unavailable()

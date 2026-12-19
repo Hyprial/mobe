@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from mobe.core.app.identity.impl.identity_transaction import IdentityTransactionLock
+from mobe.kernel import IdentityTransactionLock
 from mobe.core.domain.cells.kinds.user.onboarding.credentials import oidc, refresh
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.refresh import TokenSet
 from mobe.core.domain.cells.kinds.user.onboarding.ports import (

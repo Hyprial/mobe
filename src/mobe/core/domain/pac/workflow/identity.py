@@ -21,8 +21,7 @@ def state_dir() -> Path:
 
 
 def actor_owner() -> str:
-    from mobe.daemon import resolve_node_owner
-    from mobe.kernel import configured_mobe_home
+    from mobe.kernel import configured_mobe_home, resolve_node_owner
 
     home, _source = configured_mobe_home()
     try:

@@ -8,13 +8,13 @@ import sys
 from pathlib import Path
 import pytest
 from typer.testing import CliRunner
-from mobe.kernel import DaemonLaunchResult
-from mobe.core.app.configuration.identity import write_settings_owner
-from mobe.core.app.identity.impl.identity_transaction import (
+from mobe.kernel import (
+    DaemonLaunchResult,
     EXPECTED_IDENTITY_GENERATION_ENV,
     IdentityTransactionBusy,
     IdentityTransactionLock,
 )
+from mobe.core.app.configuration.identity import write_settings_owner
 from mobe.core.app.login.generation import IDENTITY_GENERATION_STALE_EXIT_CODE
 
 from .support import (
@@ -35,7 +35,7 @@ def test_identity_transaction_is_one_os_lock_and_never_handed_over(
     home.mkdir()
     child = (
         "from pathlib import Path; import os, sys; "
-        "from mobe.core.app.identity.impl.identity_transaction import "
+        "from mobe.kernel import "
         "IdentityTransactionBusy, IdentityTransactionLock\n"
         "try:\n"
         "    IdentityTransactionLock.acquire(Path(os.environ['MOBE_HOME']), timeout=0).close()\n"

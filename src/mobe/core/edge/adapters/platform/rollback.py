@@ -66,7 +66,7 @@ def _semantic_intent(state):
 
 def downgrade_adapter_state(state_dir: Path) -> dict[str, object]:
     """Restore only under the daemon fence, and only without intervening intent."""
-    from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonStateOwnershipFence
     from mobe.core.runtime.agent.desired_state.documents import DesiredState
     from mobe.core.runtime.agent.desired_state.sqlite import DesiredStateSqliteShadow
     from mobe.core.app.state_db import StateDatabase

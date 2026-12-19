@@ -20,7 +20,7 @@ from mobe.core.app.daemon_wiring import (
     org_request_mailbox_factory,
     org_request_verifier_factory,
 )
-from mobe.core.app.identity.impl.identity_transaction import IdentityTransactionLock
+from mobe.kernel import IdentityTransactionLock
 from mobe.core.app.identity.jwks import JwksMailboxRequestVerifier, MailboxVerifierUnavailable
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox.client import (
     MailboxHttpClient,

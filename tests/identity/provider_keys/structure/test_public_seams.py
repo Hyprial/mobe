@@ -102,6 +102,14 @@ AlarmResult, audience_for_sender) moved from mobe.core.app.correlation.alarm
 to the mobe.core.domain.messaging public face.  The test asserts each current
 target exactly and projects it back to the old module before hashing, so the
 pinned digest is unchanged and still covers every other binding and the order.
+
+Decision (core boundary slice 1, 2026-12-19, #1332): DaemonStateOwnershipFence
+and wait_for_state_ownership moved from mobe.core.app.configuration.ownership
+to mobe.kernel, and resolve_node_owner moved from
+mobe.core.app.configuration.identity to mobe.kernel.  The test asserts each
+current target exactly and projects it back to its old module before hashing,
+so the pinned digest is unchanged and still covers every other binding and the
+order.
 """
 
 import ast
@@ -185,6 +193,9 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
     for name, previous_module in (
         ("OnboardingGatewayError", "mobe.core.app.application.onboarding.errors"),
         ("DaemonOwnershipBusy", "mobe.core.app.configuration.ownership"),
+        ("DaemonStateOwnershipFence", "mobe.core.app.configuration.ownership"),
+        ("wait_for_state_ownership", "mobe.core.app.configuration.ownership"),
+        ("resolve_node_owner", "mobe.core.app.configuration.identity"),
         ("GuiRuntimeHost", "mobe.core.app.application.onboarding.gui_host"),
     ):
         assert values["_FACADE_EXPORTS"][name] == ("mobe.kernel", name)

@@ -509,7 +509,7 @@ def test_remove_proceeds_when_daemon_unavailable(
 def test_remove_daemon_start_race_fails_without_offline_writes(
     monkeypatch: Any, tmp_path: Path
 ) -> None:
-    from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonStateOwnershipFence
 
     home = _isolate(monkeypatch, tmp_path)
     _seed_adapter(home)

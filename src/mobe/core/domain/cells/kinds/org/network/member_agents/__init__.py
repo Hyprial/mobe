@@ -20,11 +20,10 @@ from mobe.identity import (
     PEOPLE_DIR,
     directory_device_path,
     directory_owner_principal,
-    identity_slug,
     org_from_space_name,
     protected_directory_doc_id,
 )
-from mobe.kernel import DaemonRequestError, canonical_user_uri, is_agent_id_segment, parse_agent_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, identity_slug, is_agent_id_segment, parse_agent_uri
 
 
 _ROW_KEYS = frozenset({"agentId", "agent", "name", "owner", "deviceId"})

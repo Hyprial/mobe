@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 
-from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 from mobe.kernel import DaemonOwnershipBusy
 from mobe.core.app.operations.management import OfflineManagementLease
 

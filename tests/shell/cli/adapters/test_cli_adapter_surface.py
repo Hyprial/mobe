@@ -83,7 +83,7 @@ def test_adapter_add_without_existing_app_parameters_uses_onboarding(
 
 def test_adapter_downgrade_is_offline_and_has_stable_json(tmp_path, monkeypatch):
     from tests.daemon.desired_state.test_adapter_rollback import seed
-    from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonStateOwnershipFence
 
     state = tmp_path / "state"
     state.mkdir()
