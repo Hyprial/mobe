@@ -19,7 +19,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
-from mobe.core.app.api import HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.turn_delivery.protocol import (
     TURN_HOOK_CALLBACK_ACTOR,

@@ -37,7 +37,7 @@ from typing import Any
 import pytest
 
 from mobe.kernel.impl.contracts.daemon import ipc_errors
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.edge.adapters.harness import codex
 from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierStore
 from tests.daemon.harnesses.codex.whole_terminal.support import member_carrier

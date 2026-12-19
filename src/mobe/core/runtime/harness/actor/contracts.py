@@ -12,7 +12,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Generic, TypeVar, cast
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     HarnessResult,
     StreamingHarnessProcess,
 )

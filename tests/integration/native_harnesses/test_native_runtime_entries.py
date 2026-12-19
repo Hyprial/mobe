@@ -19,10 +19,10 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def test_process_contracts_have_one_kernel_identity():
     from mobe import kernel
-    from mobe.core.app import api
+    from mobe.core.runtime import ports
 
-    assert api.ProcessLivenessProbeError is kernel.ProcessLivenessProbeError
-    assert api.ManagedHarnessProcess is kernel.ManagedHarnessProcess
+    assert ports.ProcessLivenessProbeError is kernel.ProcessLivenessProbeError
+    assert ports.ManagedHarnessProcess is kernel.ManagedHarnessProcess
 
 
 def _load(relative: str):

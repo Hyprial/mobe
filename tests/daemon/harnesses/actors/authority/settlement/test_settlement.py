@@ -5,7 +5,7 @@ import time
 import pytest
 from mobe.core.engine import AdmissionResult
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.app.api import HarnessDelivery, HarnessResult
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResult
 from mobe.core.runtime.harness.runtime.ports import HarnessReadyObserved, WaitHarnessReadyCommand
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 

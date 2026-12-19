@@ -11,7 +11,7 @@ from dataclasses import replace
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.domain.cells.actor.contracts import (
     CellDispatchStamp,
     DISPATCH_STEER,

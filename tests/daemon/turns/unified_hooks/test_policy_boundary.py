@@ -29,7 +29,7 @@ FORBIDDEN_VOCABULARY = ("jev", "pac", "task category", "routing table", "hint te
 
 
 def test_hook_path_contains_no_embedded_policy_vocabulary() -> None:
-    from mobe.core.app import api as daemon_api
+    from mobe.core.runtime import ports as daemon_api
 
     sources = [
         path.read_text(encoding="utf-8")

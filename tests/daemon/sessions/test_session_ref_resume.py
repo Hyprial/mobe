@@ -32,7 +32,7 @@ from mobe.core.app import (
     HarnessLaunchSpec,
     ManagedHarnessRuntime,
 )
-from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess, IsolatedAgentSdkClient
 from mobe.core.edge.adapters.harness.codex.client import CodexAppServerProcess
 from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess

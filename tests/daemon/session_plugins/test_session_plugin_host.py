@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery, HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResult, HarnessResultStatus
 from mobe.core.app.hooks import DaemonHookService, DeliveryHookService, TurnObserver
 from mobe.core.app.session_plugins import (
     RecapDraft,

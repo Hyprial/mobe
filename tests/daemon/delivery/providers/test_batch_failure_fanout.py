@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 from mobe.core.app import DaemonEventBridge
-from mobe.core.app.api import HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport
 from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri

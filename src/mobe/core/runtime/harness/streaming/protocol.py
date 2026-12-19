@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Protocol, Self
 from mobe.kernel import AdmissionResult
 from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import TurnResultProjection
 from mobe.core.runtime.ports.interface import TurnRoute
-from mobe.core.app.api import (
+from mobe.core.runtime.ports import (
     HarnessDelivery,
     HarnessResult,
 )

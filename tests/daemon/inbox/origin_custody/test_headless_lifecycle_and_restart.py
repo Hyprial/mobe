@@ -396,7 +396,7 @@ def test_origin_release_and_ack_race_is_single_winner(tmp_path: Path) -> None:
 
 
 def test_headless_keep_releases_origin_claim_after_turn_end(tmp_path: Path) -> None:
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
 
     facade, _c, host = _new_facade(

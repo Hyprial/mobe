@@ -20,7 +20,7 @@ from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import (
 )
 from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime
 from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import _CompletionRelay, _RecoveryReady
 
 

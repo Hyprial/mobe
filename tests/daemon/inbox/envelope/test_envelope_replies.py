@@ -17,7 +17,7 @@ from tests.daemon.delivery.message.history_support import (
     _HistoryHarness,
 )
 
-from mobe.core.app.api import HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.domain.messaging.inbox import (
     AckResult,
     DeliveryLifecycle,

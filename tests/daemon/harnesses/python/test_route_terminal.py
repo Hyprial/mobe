@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.core.edge.adapters.harness.python_worker import (
     MAX_ROUTE_LABEL_LEN,
     MAX_TERMINAL_OUTPUT_BYTES,
@@ -195,7 +195,7 @@ def test_a_forward_frame_is_an_unknown_frame_for_every_worker_kind(kind: str) ->
 
     from dataclasses import fields
 
-    from mobe.core.app.api import HarnessResult
+    from mobe.core.runtime.ports import HarnessResult
     from mobe.core.edge.adapters.harness.python_worker import PYTHON_WORKER_KINDS
 
     assert PYTHON_WORKER_KINDS == frozenset({"jev"})

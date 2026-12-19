@@ -23,7 +23,7 @@ from typing import Any, Iterator
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess
 
 

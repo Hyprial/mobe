@@ -351,7 +351,7 @@ def test_a_huge_integer_create_time_is_omitted_not_raised() -> None:
 def test_platform_created_at_reaches_the_agent_visible_surface() -> None:
     """The end-to-end claim: a reader that only sees the stored body gets it."""
 
-    from mobe.core.app.api import visible_message_origin
+    from mobe.core.runtime.ports import visible_message_origin
 
     stored = _message_origin({"chatKind": "dm", "createTime": PLATFORM_MS})
     visible = visible_message_origin({"origin": stored}, "adapter:lark:squire")

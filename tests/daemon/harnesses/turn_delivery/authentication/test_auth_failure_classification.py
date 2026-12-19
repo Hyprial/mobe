@@ -17,7 +17,7 @@ from collections.abc import Callable
 
 import pytest
 
-from mobe.core.app.api import classify_harness_failure, harness_failure_is_permanent
+from mobe.core.runtime.ports import classify_harness_failure, harness_failure_is_permanent
 from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import EnqueueTurnCommand, TurnDeliveryProjection
 from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import (
     _TERMINAL_PROVIDER_ERROR_MARKERS,

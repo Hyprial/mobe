@@ -20,7 +20,7 @@ from mobe.kernel import (
 )
 from mobe.kernel import PortAdmission
 from mobe.kernel import ReadinessReport
-from mobe.core.app.api import HarnessResult
+from mobe.core.runtime.ports import HarnessResult
 from mobe.kernel import AdmissionResult
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence, CadenceCompleted
 from mobe.core.app.lifecycle.lifecycle_receipts  import (

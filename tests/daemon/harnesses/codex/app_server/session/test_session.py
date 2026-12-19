@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 import pytest
-from mobe.core.app.api import HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResultStatus
 from mobe.core.edge.adapters.harness.codex import THREAD_START_TIMEOUT_SECONDS_DEFAULT, _git_metadata_roots, _spawn_managed_codex, CodexAppServerProcess, _OwnedProcessGroup
 
 from ..support import (

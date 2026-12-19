@@ -1,7 +1,7 @@
 import pytest
 import time
 import threading
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxMessage,

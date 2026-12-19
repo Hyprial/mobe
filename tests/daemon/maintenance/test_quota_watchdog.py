@@ -326,7 +326,7 @@ def test_the_daemon_logs_its_quota_notices_once_and_sends_nothing(actor_host, tm
     Unified hooks H4: the watchdog is driven by bus events (usage.refreshed +
     usage-limit turn.failed), not by the two deleted callbacks."""
 
-    from mobe.core.app.api import HarnessDelivery, HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessDelivery, HarnessResult, HarnessResultStatus
     from mobe.core.app.application import DaemonApplication
     from mobe.core.app.hooks import DaemonHookService, TurnObserver
     from mobe.kernel import HookBus

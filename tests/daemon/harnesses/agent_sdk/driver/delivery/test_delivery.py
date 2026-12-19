@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 import pytest
 import mobe.core.edge.adapters.harness.agent_sdk as agent_sdk_module
-from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxMessage,

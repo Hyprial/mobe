@@ -340,7 +340,7 @@ def test_member_and_agent_messages_never_share_one_model_batch(headless, monkeyp
 
 
 def test_headless_member_recipient_is_not_delivered_to_a_different_entry():
-    from mobe.core.app.api import HarnessDelivery
+    from mobe.core.runtime.ports import HarnessDelivery
     from mobe.core.app.composition.cell_delivery.headless import HeadlessCellDelivery
     from mobe.core.domain.cells.actor.contracts import CellActorState
     from mobe.core.domain.cells.actor.snapshot import CellActorSnapshot
@@ -427,7 +427,7 @@ def test_headless_runtime_batches_a_row_queued_at_the_id_uri(headless) -> None:
 
 
 def test_headless_runtime_claims_rows_under_every_consumer_read_key(headless) -> None:
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     inbox, harnesses, runtime, deliveries = headless
     assert inbox.receive(_pre_flip_request("pre-flip", NAME_URI, 1)).accepted
@@ -537,7 +537,7 @@ def _queued_message(message_id: str, recipient: str, created_at_ms: int) -> Inbo
 def test_headless_runtime_settles_each_batch_member_under_its_own_key(
     headless, first: str, second: str
 ) -> None:
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     inbox, harnesses, runtime, deliveries = headless
     assert inbox.receive(_queued_message("m1", first, 1)).accepted
@@ -564,7 +564,7 @@ def test_headless_runtime_settles_each_batch_member_under_its_own_key(
 
 
 def test_claimed_batch_result_settles_each_member_under_its_own_key(headless) -> None:
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     inbox, _harnesses, runtime, _deliveries = headless
     assert inbox.receive(_queued_message("m1", NAME_URI, 1)).accepted
@@ -579,7 +579,7 @@ def test_claimed_batch_result_settles_each_member_under_its_own_key(headless) ->
 
 
 def _id_first_batch_result() -> object:
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     return HarnessResult(
         "m1", HEADLESS_ID_URI, HarnessResultStatus.COMPLETED, message_ids=("m1", "m2"),
@@ -610,7 +610,7 @@ def test_id_first_batch_settles_the_name_uri_member_without_a_running_worker(
 
 
 def test_claimed_batch_retry_rereads_each_member_home(headless) -> None:
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     inbox, harnesses, runtime, _deliveries = headless
     assert inbox.receive(_queued_message("m2", NAME_URI, 2)).accepted
@@ -650,7 +650,7 @@ def test_drained_batch_result_survives_an_inbox_read_failure(headless, monkeypat
 def test_mechanism_answer_to_a_pre_flip_row_speaks_from_the_official_address(
     headless, monkeypatch, mechanism: str
 ) -> None:
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     inbox, _harnesses, runtime, _deliveries = headless
     original = _pre_flip_request("pre-flip", NAME_URI, 1)

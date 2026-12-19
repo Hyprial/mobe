@@ -238,7 +238,7 @@ def test_harness_result_defaults_to_done_for_streaming_and_turn_carriers() -> No
     from dataclasses import fields
     import pytest
 
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
     from mobe.core.runtime.harness.streaming.process import SequentialTurnProcess
     from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import (
         TurnDeliveryProjection,

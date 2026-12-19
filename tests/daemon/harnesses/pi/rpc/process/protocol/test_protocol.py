@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 import pytest
-from mobe.core.app.api import HarnessResultStatus, StreamingHarnessProcess
+from mobe.core.runtime.ports import HarnessResultStatus, StreamingHarnessProcess
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,

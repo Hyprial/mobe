@@ -39,7 +39,7 @@ from mobe.kernel import (
 )
 from mobe.kernel import PortAdmission, PortCommandRejected
 from mobe.core.app.actor_custody import ActorHostCustody
-from mobe.core.app.api import classify_harness_failure
+from mobe.core.runtime.ports import classify_harness_failure
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost

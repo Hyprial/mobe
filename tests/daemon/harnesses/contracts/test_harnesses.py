@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.app.api import HarnessLauncher as HarnessLauncherProtocol
+from mobe.core.runtime.ports import HarnessLauncher as HarnessLauncherProtocol
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.harness import (
     HarnessLauncher,

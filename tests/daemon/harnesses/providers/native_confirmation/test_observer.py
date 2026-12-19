@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery, HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResult, HarnessResultStatus
 from mobe.core.runtime.harness.runtime.native_auth import native_auth_observer
 
 

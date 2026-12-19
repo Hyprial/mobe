@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, get_args
 from mobe.kernel import ActorHandle, ActorSpec, AdmissionResult
 from mobe.kernel import EffectCompleted
 from mobe.core.app.actor_custody import ActorHostCustody
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     HarnessLauncher,
     )
 from mobe.kernel  import (

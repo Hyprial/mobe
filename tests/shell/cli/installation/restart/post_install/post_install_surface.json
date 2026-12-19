@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 485,
+  "primedModuleCount": 489,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -330,7 +330,6 @@
     "mobe.core",
     "mobe.core.app",
     "mobe.core.app.actor_custody",
-    "mobe.core.app.api",
     "mobe.core.app.autoupdate",
     "mobe.core.app.autoupdate.alert",
     "mobe.core.app.bootstrap",
@@ -537,6 +536,11 @@
     "mobe.core.runtime.ports.platform.transport.effects",
     "mobe.core.runtime.ports.platform.transport.types",
     "mobe.core.runtime.ports.platform.values",
+    "mobe.core.runtime.ports.process",
+    "mobe.core.runtime.ports.process.delivery",
+    "mobe.core.runtime.ports.process.origin",
+    "mobe.core.runtime.ports.process.protocols",
+    "mobe.core.runtime.ports.process.result",
     "mobe.core.runtime.ports.storage",
     "mobe.core.runtime.ports.tailnet",
     "mobe.core.runtime.ports.tailnet.departure",

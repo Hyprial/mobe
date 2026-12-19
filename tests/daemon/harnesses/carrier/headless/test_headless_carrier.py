@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from mobe.core.app.api import HarnessResult, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyCoordinator,

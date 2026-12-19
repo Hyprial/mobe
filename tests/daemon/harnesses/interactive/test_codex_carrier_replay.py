@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierStore
 from mobe.core.runtime.harness.carrier.interactive_carrier_runtime import (
     CarrierFetched,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
-from mobe.core.app.api import published_message_origin
+from mobe.core.runtime.ports import published_message_origin
 from mobe.core.domain.messaging.inbox.batch.contract import (
     SOURCE_INBOX,
     SOURCE_NOTICE,

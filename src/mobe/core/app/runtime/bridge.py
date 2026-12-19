@@ -34,7 +34,7 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage, InboxPruneItem
 from mobe.kernel import AdmissionResult, ReadinessReport, harden_private_path
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     HarnessResult,
 )
 from mobe.core.runtime.agent.desired_state  import DesiredStateStore

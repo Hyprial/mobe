@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.core.runtime.harness.streaming.protocol import ProgressObservation
 from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess
 

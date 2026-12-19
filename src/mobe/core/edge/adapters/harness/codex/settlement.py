@@ -21,7 +21,7 @@ from enum import StrEnum
 
 from mobe.kernel import capped_exponential
 from mobe.kernel import PortAdmission
-from mobe.core.app.api import HarnessDelivery
+from mobe.core.runtime.ports import HarnessDelivery
 
 from mobe.core.runtime.harness.carrier.codex_carrier_support import HintPort
 from mobe.core.runtime.harness.carrier.codex_recovery import CarrierRecoveryMixin

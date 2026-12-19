@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.app.api import (
+from mobe.core.runtime.ports import (
     HarnessDelivery,
 )
 from mobe.kernel import HarnessLaunchSpec

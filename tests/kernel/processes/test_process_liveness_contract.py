@@ -5,7 +5,7 @@ import os
 import pytest
 
 import mobe.core.edge.adapters.harness.codex.process as codex_harness
-from mobe.core.app.api import ProcessLivenessProbeError
+from mobe.core.runtime.ports import ProcessLivenessProbeError
 from mobe.kernel import ProcessLivenessState
 from mobe.core.edge.adapters.harness.codex.process import _OwnedProcessGroup
 from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess

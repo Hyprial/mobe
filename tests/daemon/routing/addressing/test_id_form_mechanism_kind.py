@@ -97,7 +97,7 @@ def test_python_worker_kind_is_read_through_the_official_address(
 def test_python_worker_result_at_the_id_uri_is_answered_by_the_mechanism(
     worker, monkeypatch
 ) -> None:
-    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 
     harness, inbox, runtime = worker
     if harness == "pi":

@@ -28,7 +28,7 @@ from typing import Any
 
 import pytest
 
-from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
+from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
 from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
 from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess

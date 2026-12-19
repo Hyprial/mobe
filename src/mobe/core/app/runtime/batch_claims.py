@@ -17,7 +17,7 @@ import time
 if TYPE_CHECKING:
     from mobe.core.domain.cells.actor.contracts import CellDispatchStamp
 
-from mobe.core.app.api import HarnessResult
+from mobe.core.runtime.ports import HarnessResult
 from mobe.core.domain.messaging.dispatch.runtime.offers import DispatchAgentTimeout
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant

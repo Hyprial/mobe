@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 from typing import TYPE_CHECKING, cast
-from mobe.core.app.api  import (
+from mobe.core.runtime.ports import (
     HarnessResult,
 )
 from mobe.kernel import DesiredStateError
