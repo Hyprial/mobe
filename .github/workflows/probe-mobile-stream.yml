@@ -4,18 +4,18 @@
 # hosted runner and drive launch, connect and chat through the packaged UI.
 # .github/probe-mobile/reuse-run-id may name an earlier run of this workflow whose
 # packages are reused instead of rebuilding.
-name: probe-mobile-stream
+name: probe-mobile-stream-fix
 
 on:
   push:
-    branches: [probe/stream]
+    branches: [probe/stream-fix]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: probe-mobile-stream
+  group: probe-mobile-stream-fix
   cancel-in-progress: true
 
 env:
