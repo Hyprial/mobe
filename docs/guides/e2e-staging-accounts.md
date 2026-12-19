@@ -45,6 +45,13 @@
   `DEFAULT_ORG_LEFTOVER` 阻断，保留原状态。派发前注意 [KP-462](../reference/known-problems.md)
   的滚动配额，并发互斥不能恢复配额。
 
+- `.github/workflows/staging-acceptance.yml`：仅从 `dev` 手动派发，`ref` 填派发提交或其祖先的完整 40 位小写 SHA（不是分支名）。
+  产品从 `ref` 构建，验收脚本来自派发提交。`macos-desktop-login` 在托管 Mac 上安装带离线种子的 DMG，
+  通过桌面启动的 daemon 使用槽位 2 登录，核对服务、个人组织和重开后的登录状态。已有默认组织时阻断；结束时
+  核对本次默认组织清理并登出。未验证登录按钮、浏览器自动打开、像素和服务端设备撤销。
+  `two-account-webkit` 在托管 Linux 上用 Playwright WebKit 运行下述双账号流程，不代表 Safari 真机。
+  两者均使用 `staging` 环境的 `MOBE_STAGING_ACCOUNTS_JSON`，沿用上述并发组和配额限制。
+
 新增消费者时在此表追加一行。
 
 ## KP-463 派发前检查

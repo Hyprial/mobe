@@ -33,7 +33,7 @@ export function parseInput(text) {
   requireFact(Buffer.byteLength(text) <= LIMIT && !/[\r\n]/.test(text.replace(/\r?\n$/, '')));
   const value = JSON.parse(text);
   requireFact(['exchange', 'history', 'revoked'].includes(value?.phase));
-  requireFact(Object.keys(value).every(key => FIELDS.includes(key)));
+  requireFact(Object.keys(value).every(key => FIELDS.includes(key) || (key === 'browser' && value.browser === 'webkit')));
   for (const field of FIELDS) {
     const item = value[field];
     if (field === 'urlB' && value.phase === 'revoked' && (item == null || item === '')) continue;
@@ -374,13 +374,22 @@ async function exercise(browser, input, facts, openOrganisation) {
   }
 }
 
-async function launch() {
+export async function browserOptions(engine) {
+  if (engine === 'webkit') {
+    const { webkit } = await import('playwright-core');
+    return { runtime: webkit, executablePath: webkit.executablePath() };
+  }
+  requireFact(engine === undefined);
+  const executablePath = process.env.CI ? undefined : process.env.CHROMIUM_EXECUTABLE;
+  if (executablePath) requireFact(isAbsolute(executablePath));
+  return { executablePath };
+}
+
+async function launch(engine) {
   requireFact(isAbsolute(process.env.TMPDIR ?? '') && isAbsolute(process.env.HOME ?? ''));
   const { launchOwnedBrowser } = await import('../tests/acceptance/org/staging-org-request.mjs');
   const { openOrganisation } = await import('../tests/acceptance/support/browser.mjs');
-  const executablePath = process.env.CI ? undefined : process.env.CHROMIUM_EXECUTABLE;
-  if (executablePath) requireFact(isAbsolute(executablePath));
-  return { ...await launchOwnedBrowser({ executablePath }), openOrganisation };
+  return { ...await launchOwnedBrowser(await browserOptions(engine)), openOrganisation };
 }
 
 export async function closeOwned({ browser, server }) {
@@ -416,7 +425,7 @@ export async function run(text, start = launch) {
   try {
     const input = parseInput(text);
     facts.step = 'browser';
-    owned = await start();
+    owned = await start(input.browser);
     facts.status = 'FAIL';
     await exercise(owned.browser, input, facts, owned.openOrganisation);
     facts.step = 'complete';

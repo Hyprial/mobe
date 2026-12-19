@@ -1,0 +1,179 @@
+name: Staging acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Protected staging scenario
+        required: true
+        type: choice
+        options:
+          - macos-desktop-login
+          - two-account-webkit
+      ref:
+        description: Full lowercase commit SHA reachable from the dev dispatch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-org-network-e2e
+  cancel-in-progress: false
+
+jobs:
+  admit:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: verify
+        shell: bash
+        env:
+          TARGET: ${{ inputs.ref }}
+          SCENARIO: ${{ inputs.scenario }}
+        run: |
+          set -euo pipefail
+          [[ "$SCENARIO" == macos-desktop-login || "$SCENARIO" == two-account-webkit ]] || exit 1
+          [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$(git cat-file -t "$TARGET")" == commit ]] || exit 1
+          git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA" || exit 1
+          printf 'sha=%s\n' "$TARGET" >> "$GITHUB_OUTPUT"
+
+  macos-desktop-login:
+    needs: admit
+    if: github.ref == 'refs/heads/dev' && inputs.scenario == 'macos-desktop-login'
+    runs-on: macos-latest
+    environment: staging
+    timeout-minutes: 90
+    env:
+      TARGET_SHA: ${{ needs.admit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Package the selected commit with its offline wheel
+        env:
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+          RUSTUP_TOOLCHAIN: '1.93.1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          uv python install 3.12
+          bash scripts/build/package-macos-shell.sh --source-sha "$TARGET_SHA" --out "$RUNNER_TEMP/macos-out"
+      - name: Prepare the dev login verifier after packaging
+        run: |
+          git restore --source="$GITHUB_SHA" --worktree -- contract/e2e scripts/verify/dmg_visual
+          uv sync --locked --python 3.12
+      - name: Install the DMG and verify staging login
+        env:
+          MOBE_STAGING_ISSUER: ${{ vars.MOBE_STAGING_ISSUER }}
+          MOBE_PROD_ISSUER: ${{ vars.MOBE_PROD_ISSUER }}
+          MOBE_STAGING_ACCOUNTS_JSON: ${{ secrets.MOBE_STAGING_ACCOUNTS_JSON }}
+        run: .venv/bin/python contract/e2e/run-staging-desktop.py
+      - name: Upload only filtered desktop evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: staging-desktop-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-login/result.json
+          retention-days: 7
+          if-no-files-found: error
+
+  staging-user-dm:
+    needs: admit
+    if: github.ref == 'refs/heads/dev' && inputs.scenario == 'two-account-webkit'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 55
+    env:
+      MOBE_E2E_EXPECT_SHA: ${{ needs.admit.outputs.sha }}
+      MOBE_BIN: ${{ github.workspace }}/.venv/bin/mobe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Build the selected GUI and install WebKit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$MOBE_E2E_EXPECT_SHA"
+          npm --prefix gui ci --no-audit --no-fund
+          npm --prefix gui run build
+          node gui/node_modules/playwright-core/cli.js install --with-deps webkit
+      - name: Build the selected engine and sidecars, then load dev verifiers
+        run: |
+          set -euo pipefail
+          uv sync --locked --python 3.12
+          rustup toolchain install 1.93.1 --profile minimal
+          bash scripts/build/build_native_engine.sh
+          mkdir -p "$RUNNER_TEMP/sidecar-bin"
+          (
+            cd sidecar/mobe-tailcat
+            go build -mod=readonly -trimpath -o "$RUNNER_TEMP/sidecar-bin/mobe-tailcat" ./cmd/mobe-tailcat
+            go build -mod=readonly -trimpath -o "$RUNNER_TEMP/sidecar-bin/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
+          )
+          {
+            printf 'MOBE_TAILCAT_BINARY=%s/sidecar-bin/mobe-tailcat\n' "$RUNNER_TEMP"
+            printf 'MOBE_TAILCAT_LABRELAY=%s/sidecar-bin/mobe-tailcat-labrelay\n' "$RUNNER_TEMP"
+            printf 'MOBE_E2E_ARTIFACTS=%s/staging-user-dm-evidence\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+          git restore --source="$GITHUB_SHA" --worktree -- contract/e2e gui/scripts/user-dm-acceptance.mjs gui/tests/acceptance gui/tests/support/browser.mjs
+      - name: Check the previous fixture without changing it
+        env:
+          MOBE_STAGING_ISSUER: ${{ vars.MOBE_STAGING_ISSUER }}
+          MOBE_PROD_ISSUER: ${{ vars.MOBE_PROD_ISSUER }}
+          MOBE_STAGING_ACCOUNTS_JSON: ${{ secrets.MOBE_STAGING_ACCOUNTS_JSON }}
+        run: .venv/bin/python contract/e2e/run-staging-user-dm.py --webkit --recover
+      - name: Leave one device authorization window between logins
+        run: sleep 601
+      - name: Verify WebKit exchange, restart history, revocation and cleanup
+        env:
+          MOBE_STAGING_ISSUER: ${{ vars.MOBE_STAGING_ISSUER }}
+          MOBE_PROD_ISSUER: ${{ vars.MOBE_PROD_ISSUER }}
+          MOBE_STAGING_ACCOUNTS_JSON: ${{ secrets.MOBE_STAGING_ACCOUNTS_JSON }}
+        run: .venv/bin/python contract/e2e/run-staging-user-dm.py --webkit
+      - name: Upload only filtered DM evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: staging-webkit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-user-dm-evidence/result.json
+          retention-days: 7
+          if-no-files-found: error

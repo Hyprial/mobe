@@ -237,7 +237,7 @@ export async function launchOwnedBrowser({
     executablePath,
     headless: true,
     host: '127.0.0.1',
-    args: ['--no-sandbox'],
+    args: runtime === chromium ? ['--no-sandbox'] : [],
     env: chromiumEnvironment(environment),
   });
   try {
