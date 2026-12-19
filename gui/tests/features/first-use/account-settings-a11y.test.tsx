@@ -97,6 +97,11 @@ describe('account settings accessibility & responsive contracts', () => {
     expect(settingsCss).toContain('env(safe-area-inset-bottom');
     expect(settingsCss).toContain(':focus-visible');
     expect(settingsCss).toContain('overflow-wrap: anywhere');
+    expect(settingsCss).toContain('padding: var(--ui-space-2) var(--ui-space-4);');
+    expect(settingsCss).toContain('border-radius: var(--ui-radius-md);');
+    expect(settingsCss).toContain('background: var(--ui-surface-muted);');
+    expect(settingsCss).toContain('font-weight: var(--ui-weight-regular);');
+    expect(settingsCss).toContain('text-align: end;');
 
     const firstUseCssBody = firstUseCss.replace(/\/\*[\s\S]*?\*\//g, '');
     expect(firstUseCssBody).toMatch(/@media\s*\(max-width:\s*640px\)/);
