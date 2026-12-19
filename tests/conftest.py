@@ -83,6 +83,18 @@ could act on a swallowed error, so hiding one would silently keep a passed
 test's directory and turn a real failure into lost disk.  ``FileNotFoundError``
 keeps meaning "already gone".  The clock and the sleep are module-level names
 so a unit test can exhaust the window without waiting for it.
+
+Decision (2026-12-19, KP-061, #1326): the nested pytest probe in
+``test_daemon_application_test_cleanup.py`` fits its whole child process into
+30 seconds, and the Lark WebSocket warm-up was the largest single startup cost
+it paid without using it. The parent names its probe in
+``MOBE_TEST_LARK_WARMUP_SKIP_PROBE``; only when that path is the sole
+positional pytest argument and is a file inside an ``appclose-probe-*``
+directory directly under ``tests/`` does this conftest skip
+``_warm_lark_websocket_module``. Any other run, including one where the
+variable is set but the conditions do not hold, keeps the full warm-up. The
+probe keeps the real application, the owning fixture, the descriptor check and
+the 30-second limit.
 """
 
 from __future__ import annotations
@@ -99,6 +111,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Iterator
@@ -448,9 +461,24 @@ def _warm_lark_websocket_module() -> None:
         pass
 
 
+def _lark_warmup_skipped_for_cleanup_probe() -> bool:
+    named = os.environ.get("MOBE_TEST_LARK_WARMUP_SKIP_PROBE")
+    if not named:
+        return False
+    probe = Path(named)
+    positional = [arg for arg in sys.argv[1:] if not arg.startswith("-")]
+    return (
+        positional == [named]
+        and probe.is_file()
+        and probe.parent.name.startswith("appclose-probe-")
+        and probe.parent.parent.resolve() == Path(__file__).resolve().parent
+    )
+
+
 _warm_zenoh_runtime()
 _warm_threaded_http_server()
-_warm_lark_websocket_module()
+if not _lark_warmup_skipped_for_cleanup_probe():
+    _warm_lark_websocket_module()
 
 
 @pytest.fixture
