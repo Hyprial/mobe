@@ -13,6 +13,10 @@
 //! - Revocation (`CALLER_NOT_AUTHORIZED`) immediately tears down the active
 //!   session, purges the revoked bearer from `SecretVault`, advances the bridge
 //!   generation, and transitions back to `unpaired`.
+//! - (#1373, 2026-12-20) The controller wraps its transport in
+//!   `SharedTunnelTransport`, so pairing, the RPC session, its reconnects and the
+//!   `daemon.subscribe` event stream all dial over one live Tailcat client per
+//!   target. Two live clients with the same key displace each other at the server.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -21,8 +25,8 @@ use std::sync::{Arc, Mutex};
 use mobe_client_core::{
     generate_operation_key, parse_intro_carrier, poll_pair_status, submit_pair_request,
     AtomicJsonStore, ClientError, CursorKey, CursorStore, DispatchState, MobileSession,
-    PairStatusOutcome, PairingCarrier, PairingTimeouts, SessionTimeouts, StoreBackend,
-    TunnelClient, TunnelTransport, WriteLedger, WriteOutcome,
+    PairStatusOutcome, PairingCarrier, PairingTimeouts, SessionTimeouts, SharedTunnelClient,
+    SharedTunnelTransport, StoreBackend, TunnelClient, TunnelTransport, WriteLedger, WriteOutcome,
 };
 use serde_json::Value;
 
@@ -90,12 +94,17 @@ struct ControllerState<T: TunnelTransport, B: StoreBackend> {
 
 /// Thread-safe mobile bridge controller exposing the 8 narrow shell commands.
 pub struct MobileController<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> {
-    transport: T,
+    transport: SharedTunnelTransport<T>,
     vault: V,
     config: MobileControllerConfig,
-    state: Mutex<ControllerState<T, B>>,
-    streams: Arc<Mutex<StreamRegistry<T::Client, <T::Client as TunnelClient>::Stream>>>,
+    state: Mutex<ControllerState<SharedTunnelTransport<T>, B>>,
+    streams: Arc<Mutex<SharedStreamRegistry<T>>>,
 }
+
+type SharedStreamRegistry<T> = StreamRegistry<
+    SharedTunnelClient<<T as TunnelTransport>::Client>,
+    <<T as TunnelTransport>::Client as TunnelClient>::Stream,
+>;
 
 impl<T: TunnelTransport + Clone, V: SecretVault> MobileController<T, V, AtomicJsonStore> {
     /// Open or initialize durable controller stores inside `app_data_dir`.
@@ -134,7 +143,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         let cursors = CursorStore::open(cursor_store).map_err(map_client_error)?;
         let streams = Arc::new(Mutex::new(StreamRegistry::default()));
         Ok(Self {
-            transport,
+            transport: SharedTunnelTransport::new(transport),
             vault,
             config,
             state: Mutex::new(ControllerState {
@@ -457,7 +466,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
 
     fn sync_after_success_locked(
         &self,
-        guard: &mut ControllerState<T, B>,
+        guard: &mut ControllerState<SharedTunnelTransport<T>, B>,
         target_host: &str,
         daemon_generation: u64,
         now_ms: i64,
@@ -478,7 +487,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
 
     fn connect_host_locked(
         &self,
-        guard: &mut ControllerState<T, B>,
+        guard: &mut ControllerState<SharedTunnelTransport<T>, B>,
         target_host: &str,
     ) -> Result<ShellState, BridgeError> {
         teardown_active_session(guard);
@@ -595,7 +604,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
 
     fn purge_revoked_host_locked(
         &self,
-        guard: &mut ControllerState<T, B>,
+        guard: &mut ControllerState<SharedTunnelTransport<T>, B>,
         target_host: &str,
         error: BridgeError,
     ) -> Result<(), BridgeError> {
@@ -614,7 +623,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
 
     fn sync_post_call_session_locked(
         &self,
-        guard: &mut ControllerState<T, B>,
+        guard: &mut ControllerState<SharedTunnelTransport<T>, B>,
         target_host: &str,
         prev_daemon_generation: u64,
         now_ms: i64,
@@ -684,15 +693,15 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         Ok(())
     }
 
-    fn lock_state(&self) -> std::sync::MutexGuard<'_, ControllerState<T, B>> {
+    fn lock_state(
+        &self,
+    ) -> std::sync::MutexGuard<'_, ControllerState<SharedTunnelTransport<T>, B>> {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn lock_streams(
-        &self,
-    ) -> std::sync::MutexGuard<'_, StreamRegistry<T::Client, <T::Client as TunnelClient>::Stream>> {
+    fn lock_streams(&self) -> std::sync::MutexGuard<'_, SharedStreamRegistry<T>> {
         self.streams
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
