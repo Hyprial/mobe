@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -16,7 +17,8 @@ def test_assertion_failure_still_closes_owned_daemon_application() -> None:
     probe_dir = Path(tempfile.mkdtemp(prefix="appclose-probe-", dir=ROOT / "tests"))
     probe = probe_dir / "test_failure.py"
     probe.write_text(
-        """from pathlib import Path
+        """import sys
+from pathlib import Path
 
 from mobe.core.app.application import DaemonApplication
 
@@ -34,7 +36,8 @@ def test_failure(tmp_path: Path, own_daemon_application) -> None:
         **_app_injections(),
         )
     )
-    assert app.node_id == "wrong-node", "intentional assertion failure"
+    lark_ws = "lark_oapi.ws" in sys.modules
+    assert app.node_id == "wrong-node", f"intentional assertion failure lark_ws_loaded={lark_ws}"
 """,
         encoding="utf-8",
     )
@@ -45,6 +48,7 @@ def test_failure(tmp_path: Path, own_daemon_application) -> None:
             capture_output=True,
             text=True,
             timeout=30,
+            env={**os.environ, "MOBE_TEST_LARK_WARMUP_SKIP_PROBE": str(probe)},
         )
     finally:
         shutil.rmtree(probe_dir, ignore_errors=True)
@@ -53,5 +57,6 @@ def test_failure(tmp_path: Path, own_daemon_application) -> None:
     assert completed.returncode == 1, output
     assert "1 failed" in output
     assert "intentional assertion failure" in output
+    assert "lark_ws_loaded=False" in output, output
     assert "ERROR at teardown" not in output
     assert "test leaked" not in output
