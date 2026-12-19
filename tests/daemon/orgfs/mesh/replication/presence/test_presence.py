@@ -537,14 +537,6 @@ def test_round3_r4b_restart_accepts_live_peer_without_join_or_sync(tmp_path) -> 
         owner_transport.close()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=OrgFsError,
-    reason=(
-        "80a6e231: a lost create-time announce is never re-sent, so join "
-        "stays no-holder-online; remove this mark when the fix lands"
-    ),
-)
 def test_join_recovers_when_create_time_announce_is_lost(tmp_path) -> None:
     """A reader that missed the create-time announce can still join.
 
@@ -577,6 +569,7 @@ def test_join_recovers_when_create_time_announce_is_lost(tmp_path) -> None:
         return original_subscribe(key_expr, gated, *args, **kwargs)
 
     reader_transport.subscribe = late_announce_subscription
+    owner_token = None
     try:
         time.sleep(0.3)
 
@@ -585,6 +578,7 @@ def test_join_recovers_when_create_time_announce_is_lost(tmp_path) -> None:
 
         owner.bind_transport(owner_transport, supplier_online=online)
         reader.bind_transport(reader_transport, supplier_online=online)
+        owner_token = owner_transport.declare_liveliness(KeySpace().actor_liveliness("node-a"))
         space = owner.facade.create_space("team")
         owner.facade.invite(space.space_id, "user:reader", "rw")
         time.sleep(0.5)  # let the create-time announce arrive and be dropped
@@ -603,5 +597,7 @@ def test_join_recovers_when_create_time_announce_is_lost(tmp_path) -> None:
     finally:
         reader.close()
         owner.close()
+        if owner_token is not None:
+            owner_token.close()
         reader_transport.close()
         owner_transport.close()

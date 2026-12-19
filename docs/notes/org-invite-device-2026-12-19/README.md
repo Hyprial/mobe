@@ -40,3 +40,17 @@ B2 的 `org join` 随后返回 `SERVICE_UNAVAILABLE`。B2 保留为 `role=owner`
 - 未删除仍承载登录态、浏览器或其他任务未提交改动的 worktree。任何后续清理只针对确认无未提交内容且不再被任务引用的路径。
 
 原邀请在同一 B2 home 上再次执行返回 `INVITE_CONSUMED`，不会从 partial 状态恢复；随后 `org list` 仍为 `state=partial`、`authorityDevice=false`、`devices=1`。因此本轮不是短暂 ACK 延迟，当前邀请消费后的 partial checkpoint 也没有可用的自动恢复入口。该结果与 80a6e231 的已知限制一致，暂不把它混入 legacy migration，也不伪造验收通过。
+
+## 修复进展
+
+2026-12-19 修复了 80a6e231 的发现路径。`OrgFsRuntime` 在 join 时保留 announce 与注入的 holder candidates，并对 actor liveliness 做一次有界查询，将在线 host 作为候选 holder。新增的回归用例让读者延迟订阅、明确错过创建 announce，再依靠 liveliness 完成 join。
+
+验证结果：
+
+```text
+MOBE_ACTOR_BACKEND=reference-abi uv run pytest -q \
+  tests/daemon/orgfs/mesh/replication/presence/test_presence.py
+6 passed
+```
+
+该结果只证明隔离 OrgFS 焦点路径已恢复，不等同于新组织双机验收通过。原新组织现场仍需在包含修复的构建上重新执行入组、重启持久化、成员目录和 Agent→真人私聊，并在全部通过前保持 issue、Project 和 Kanban 为未完成。

@@ -279,7 +279,7 @@
 | KP-444 | E2E-001 本地诊断用 `orgfs.invite` 向组织空间添加成员，准备阶段即被拒绝 | 待修夹具（2026-12-13）。保留组织成员管理边界；核实 2026-12-14 |
 | KP-446 | 转发监督器关闭时，重启定时器可能向已关闭的状态单元提交请求 | 保留线程警告，待排查关闭竞态；核实 2026-12-14 |
 | KP-447 | GUI 会话转发测试偶发把后台 ping 当作最后一次业务调用 | 待测（2026-12-13）。新旧版本各单跑 5 次均通过，保留断言并记录调用时序；核实 2026-12-14 |
-| KP-448 | OrgFS 创建空间的通告丢失后，读者加入未能恢复 | 待修（2026-12-13）。保留原有严格 XFAIL；核实 2026-12-14 |
+| KP-448 | OrgFS 创建空间的通告丢失后，读者加入未能恢复 | 已修复（本地焦点验证 2026-12-19；待 CI 与新组织实机复验） |
 | KP-449 | PAC 旧投递扫描先截取 128 行，可能漏掉排在后面的有效投递 | 待修（2026-12-13）。由卡片 `af23508b` 跟踪；核实 2026-12-14 |
 | KP-450 | Tailnet 快速合入后，架构评审可能没有对应 PR 头的结论 | 按提交核对分片与评审，缺失结论保留 UNKNOWN；核实 2026-12-14 |
 | KP-451 | 归档的 v8 演练 #826 有 21 个 pytest 用例失败 | 已修复（unreleased (dev)，#846、#851） |
@@ -5034,12 +5034,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-448 OrgFS 创建空间的通告丢失后，读者加入未能恢复
 
-- 决定：待修（2026-12-13）。保留原有严格 XFAIL；核实 2026-12-14
-- 核实依据：`tests/daemon/orgfs/mesh/replication/presence/test_presence.py:545-553` 仍将错过创建通告的加入恢复用例标为严格 XFAIL。原失败保留，本次未重跑。
+- 决定：已修复（2026-12-19）；等待 CI 与新组织双机实机复验后归档
+- 核实依据：`tests/daemon/orgfs/mesh/replication/presence/test_presence.py::test_join_recovers_when_create_time_announce_is_lost` 已移除严格 XFAIL，并在 `MOBE_ACTOR_BACKEND=reference-abi` 下通过。修复让 join 从 transport liveliness 重新发现在线 host holder。
 
 - 现象与影响。`tests/daemon/orgfs/mesh/replication/presence/test_presence.py::test_join_recovers_when_create_time_announce_is_lost` 模拟读者晚订阅、错过创建通告。读者在测试时限内仍收到 `no-holder-online`，无法完成加入。
 - 依据。#823 运行 `49110301683`、#830 运行 `49112503677` 的 pytest (1) 报告均列为既有严格 XFAIL。#823 头本地也得到 XFAIL。该测试从本轮起点 `6404d001dd` 到 `39aaa7a2d2` 未变。
-- 原规避与决定。待修。遇到该错误先核实持有者在线及通告是否抵达，保留严格标记，由 OrgFS 同步维护者验证漏收后的恢复路径。
+- 原规避与决定。已修复。保留现有 announce/holder 快照路径，并在 join 的 holder discovery 中追加一次受限 liveliness 查询。若 transport 查询失败，仍按原 fail-closed 行为返回无 holder，不伪造成功。待 CI 通过且同一新组织实机完成入组、重启持久化、成员目录和 Agent→真人私聊后归档。
 
 ## KP-449 PAC 旧投递扫描可能漏掉排在共享表积压之后的有效投递
 
