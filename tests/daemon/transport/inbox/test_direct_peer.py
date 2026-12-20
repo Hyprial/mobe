@@ -7,6 +7,7 @@ import time
 import pytest
 from tests.support.golden.app import golden_daemon as golden_daemon
 
+from mobe.core.app.application.messaging.direct_users.peer import routes_for
 from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport
 from mobe.core.edge.adapters.transport.transport import KeySpace
 from tests.daemon.transport.inbox.test_user_direct import ALICE, BOB, question
@@ -77,7 +78,7 @@ def pair(tmp_path, monkeypatch):
         app.dm.bind_receiver(app._inbox.receive)
         app.dm.start()
         apps.append(app)
-    monkeypatch.setattr(peer, "routes_for", lambda app: app.routes)
+    monkeypatch.setattr(peer, "routes_for", lambda app, *, space_id=None: app.routes)
     try:
         yield *apps, session
     finally:
@@ -98,6 +99,51 @@ def test_sealed_two_way_and_replayed_id(pair):
     assert second.dm.deliver(back)
     assert [m.message_id for m in first._inbox.pending_messages(ALICE)] == ["return"]
     assert all(b"question" not in frame and ALICE.encode() not in frame for frame in bus.frames)
+
+
+@pytest.mark.parametrize(("delay", "expected"), [(21.0, True), (36.0, False)])
+def test_receipt_waits_for_remote_roster_checks(pair, monkeypatch, delay, expected):
+    first, second, bus = pair
+    query = bus.query
+
+    def delayed(key, frame, **options):
+        answers = query(key, frame, **options)
+        return answers if options["timeout"] >= delay else []
+
+    monkeypatch.setattr(bus, "query", delayed)
+    msg = replace(question(), reply_device=first.routes[0].pin, created_at_ms=time.time_ns() // 1_000_000)
+    confirmed = first.dm.deliver(msg)
+    assert [m.message_id for m in second._inbox.pending_messages(BOB)] == [msg.message_id]
+    assert confirmed is expected
+    assert len(bus.frames) == 1
+
+
+def test_receiver_only_rechecks_the_addressed_space(pair, monkeypatch):
+    from mobe.core.app.application.messaging.direct_users import peer
+
+    first, second, bus = pair
+    reads = []
+    spaces = [SimpleNamespace(name="group-" + key, space_id=key) for key in ("earlier", "space")]
+    fs = SimpleNamespace(spaces=lambda: spaces)
+    for app in (first, second):
+        app._require_orgfs_runtime = lambda: SimpleNamespace(facade=fs)
+        app._dm_roster = lambda network, space: None
+
+    def roster(app, facade, space, *, report_outage):
+        reads.append((app.node_id, space))
+        if space == "space":
+            return app.routes[0].view
+        return None
+
+    monkeypatch.setattr(peer, "verified_roster", roster)
+    monkeypatch.setattr(peer, "routes_for", routes_for)
+    msg = replace(question(), reply_device=first.routes[0].pin, created_at_ms=time.time_ns() // 1_000_000)
+    assert first.dm.deliver(msg)
+    assert [space for node, space in reads if node == second.node_id] == ["space"] * 3
+    assert [space for node, space in reads if node == first.node_id] == ["earlier", "space", "space"]
+    reads.clear()
+    assert list(second.dm._answer("", bus.frames[0].replace(b'"space"', b'"absent"'))) == []
+    assert reads == []
 
 
 def test_swapped_receipt_revocation_and_third_party(pair):
@@ -144,7 +190,7 @@ def people(golden_daemon, monkeypatch, request):
         app._direct_messages.start()
         app._local_delivery._direct_user = app._direct_messages.deliver
         apps.append(app)
-    monkeypatch.setattr(peer, "routes_for", lambda app: app._test_routes)
+    monkeypatch.setattr(peer, "routes_for", lambda app, *, space_id=None: app._test_routes)
     yield apps
     for app in apps:
         app._direct_messages.close()
