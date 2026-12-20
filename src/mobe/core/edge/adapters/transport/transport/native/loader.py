@@ -1,0 +1,42 @@
+"""Fail-closed loader for the Rust transport binding contract."""
+
+from __future__ import annotations
+
+import importlib
+from types import ModuleType
+
+
+NATIVE_MODULE = "mobe._core.actors"
+TRANSPORT_ABI_VERSION = 1
+_REQUIRED_EXPORTS = (
+    "TRANSPORT_ABI_VERSION",
+    "Transport",
+    "TransportClosed",
+    "TransportTimeout",
+    "TransportOverloaded",
+    "TransportKeyRejected",
+    "TransportConfigInvalid",
+    "TransportNativeError",
+)
+
+
+def load_rust_transport() -> ModuleType:
+    """Load and validate the Rust transport module without fallback."""
+    try:
+        actors = importlib.import_module("mobe._core.actors")
+    except (ImportError, ModuleNotFoundError) as error:
+        raise RuntimeError(f"{NATIVE_MODULE} is not importable: {error}") from error
+    module = getattr(actors, "transport", None)
+    if module is None:
+        raise RuntimeError(f"{NATIVE_MODULE}.transport is unavailable")
+    missing = [name for name in _REQUIRED_EXPORTS if not hasattr(module, name)]
+    if missing:
+        raise RuntimeError(
+            "transport ABI v1 exports are missing: " + ", ".join(missing)
+        )
+    version = getattr(module, "TRANSPORT_ABI_VERSION")
+    if isinstance(version, bool) or not isinstance(version, int) or version != TRANSPORT_ABI_VERSION:
+        raise RuntimeError(
+            f"transport ABI version {version!r} does not match {TRANSPORT_ABI_VERSION}"
+        )
+    return module

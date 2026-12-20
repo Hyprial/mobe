@@ -38,7 +38,10 @@ any evidence, also `unknown` and never a synthetic `online` or `down` verdict.
 the remote endpoint is down.
 
 The Zenoh endpoint projection exposes the same freshness and refresh-settlement
-fields. This generation has no tailnet status producer, so `tailnet.supported`
+fields. `ps.zenoh.transport` reports the selected implementation through `impl`,
+its selection source through `source`, the native Zenoh version when available
+through `zenohVersion`, and the runtime through `runtime`. These fields describe
+selection and runtime facts only and do not add a health verdict. This generation has no tailnet status producer, so `tailnet.supported`
 is false with reason `TAILNET_STATUS_PRODUCER_UNAVAILABLE`; it does not return
 an empty snapshot as if a probe had succeeded. The legacy
 `refreshTailnetStatus: true` request returns `refresh.accepted: false`,

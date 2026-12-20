@@ -77,6 +77,8 @@ _SAFE_DAEMON_STARTUP_EVENTS = frozenset(
         "zenoh.forwarding.start_failed",
         "zenoh.listen.derived_unavailable",
         "zenoh.endpoints.unset",
+        "zenoh.transport.impl_invalid",
+        "zenoh.transport.impl_unavailable",
         "workflow.remote_unavailable",
         # Degraded workflow startup (#708): the daemon stays up with the
         # workflow/routine capabilities disabled, and these name why.  Without

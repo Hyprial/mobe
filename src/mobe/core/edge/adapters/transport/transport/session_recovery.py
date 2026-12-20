@@ -112,54 +112,6 @@ def installed_session_closed(session) -> bool:
         return False
 
 
-class SessionRecoveryMixin:
-    """Small recovery operations mixed into the session authority."""
-
-    def session_health(self) -> dict[str, object]:
-        return session_health(self._native)
-
-    def set_endpoint_peers(self, peers) -> None:
-        update = getattr(self._native, "set_endpoint_peers", None)
-        if update is not None:
-            update(peers)
-
-    def link_diagnostic_counters(self) -> dict[str, int]:
-        snapshot = getattr(self._native, "link_diagnostic_counters", None)
-        return dict(snapshot()) if snapshot is not None else {}
-
-    def _recovery_allowed(self) -> bool:
-        health = getattr(self._native, "session_health", None)
-        if health is None:
-            return True
-        try:
-            state = health()
-        except Exception:  # noqa: BLE001 - status must not block recovery
-            return True
-        return not (isinstance(state, dict) and state.get("state") != "open")
-
-    def _replay_declarations(self, effect, error):
-        for declaration in effect.declarations:
-            old = self._native_registrations.get(declaration.token)
-            if old is not None:
-                try:
-                    old.close()
-                except BaseException as close_error:
-                    if error is None:
-                        error = close_error
-            try:
-                self._native_registrations[declaration.token] = self._declare_native(
-                    declaration, effect.generation
-                )
-            except BaseException as replay_error:
-                if error is None:
-                    error = replay_error
-                else:
-                    error.add_note(f"declaration replay failed: {replay_error}")
-                break
-        return error
-
-
-
 class TransportRecoveryMixin:
     """Degraded-session status and the unbounded reopen loop.
 

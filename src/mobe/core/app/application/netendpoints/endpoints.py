@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 import os
+import sys
 import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -31,7 +32,6 @@ from mobe.core.app.bootstrap.discovery  import (
 )
 from mobe.core.edge.adapters.transport.transport import (
     ZenohConfig,
-    ZenohTransport,
     zenoh_environment_flag,
 )
 from mobe.core.app.actor_custody import standalone_actor_host_registry
@@ -47,6 +47,11 @@ if TYPE_CHECKING:
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
 )
+
+
+_TRANSPORT_BOUNDARY = sys.modules[ZenohConfig.__module__.rsplit(".", 2)[0]]
+select_transport_impl = _TRANSPORT_BOUNDARY.select_transport_impl
+build_native_transport = _TRANSPORT_BOUNDARY.build_native_transport
 
 
 NETWORK_ISOLATED_ENV = "MOBE_NETWORK_ISOLATED"
@@ -258,12 +263,37 @@ def _open_transport(
 
     rebinds = DEFAULT_POLICIES[EXTERNAL_IO].max_restarts
     derived_error: str | None = None
+    selector = globals().get("select_transport_impl")
+    try:
+        selected = selector() if callable(selector) else None
+    except Exception as error:
+        event = getattr(error, "event", None)
+        if event_sink is not None and isinstance(event, str) and event.startswith(
+            "zenoh.transport.impl_"
+        ):
+            event_sink(event, getattr(error, "fields", {}))
+        raise
     while True:
         try:
-            native = ZenohTransport(
-                config, event_sink=event_sink, actor_host=actor_host
-            )
+            builder = globals().get("build_native_transport")
+            if callable(builder):
+                native = builder(
+                    config,
+                    selection=selected,
+                    event_sink=event_sink,
+                    actor_host=actor_host,
+                )
+            else:
+                native = globals()["ZenohTransport"](
+                    config, event_sink=event_sink, actor_host=actor_host
+                )
         except Exception as error:
+            event = getattr(error, "event", None)
+            if event_sink is not None and isinstance(event, str) and event.startswith(
+                "zenoh.transport.impl_"
+            ):
+                event_sink(event, getattr(error, "fields", {}))
+                raise
             error_text = str(error)
             if (
                 forwarding_listen

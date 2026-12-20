@@ -55,6 +55,37 @@ class Native:
         return []
 
 
+class GenerationAwareTypeErrorNative(Native):
+    def __init__(self):
+        super().__init__()
+        self.subscribe_calls = 0
+
+    def subscribe(self, key, callback, *, generation):
+        self.subscribe_calls += 1
+        raise TypeError("native declaration body failed")
+
+    def declare_liveliness(self, key, *, generation):
+        return Registration()
+
+    def close(self, deadline=None):
+        self.events.append(("close", deadline))
+
+
+def test_generation_aware_type_error_is_not_retried():
+    native = GenerationAwareTypeErrorNative()
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+    try:
+        with pytest.raises(TypeError, match="native declaration body failed"):
+            owner.subscribe("key", lambda _sample: None)
+        assert native.subscribe_calls == 1
+    finally:
+        owner.close()
+
+
 def test_liveliness_query_uses_the_data_lane_and_keeps_late_custody():
     native = Native()
     entered, release = threading.Event(), threading.Event()

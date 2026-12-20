@@ -11,7 +11,6 @@
     {"path":"sidecar/e2e-zenoh-slots/run_slots_e2e.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
     {"path":"sidecar/e2e-zenoh-slots/run_slots_e2e.py","kind":"legacy-name","subject":"ZenohTransport","count":1},
     {"path":"src/mobe/core/app/application/netendpoints/endpoints.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
-    {"path":"src/mobe/core/app/application/netendpoints/endpoints.py","kind":"legacy-name","subject":"ZenohTransport","count":1},
     {"path":"src/mobe/core/app/application/wiring/transport.py","kind":"legacy-name","subject":"ZenohConfig","count":1},
     {"path":"src/mobe/core/domain/cells/kinds/org/mesh.py","kind":"legacy-name","subject":"ZenohTransport","count":1},
     {"path":"src/mobe/core/edge/adapters/transport/transport/__init__.py","kind":"legacy-module","subject":"mobe.core.edge.adapters.transport.transport.zenoh.config","count":1},

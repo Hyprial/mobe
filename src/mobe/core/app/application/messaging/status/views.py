@@ -324,6 +324,7 @@ class _StatusViewsMixin:
                 "zenoh": {
                     "listen": list(self.zenoh_listen),
                     "connect": list(self.zenoh_connect),
+                    "transport": self._transport.transport_info(),
                     "session": self._zenoh_session_status(
                         params.get("refreshOperationId")
                         if isinstance(params.get("refreshOperationId"), str)
