@@ -94,7 +94,8 @@ def node_owner_matches(
     store: PacGraphStore, node: NodeRow | None, actor: str,
     read_agent: AgentReader | None = None,
 ) -> bool:
-    return resolved_node_owner(store, node, read_agent) == actor
+    owner = resolved_node_owner(store, node, read_agent)
+    return owner is not None and owner == actor
 
 
 def migrate_pac_agent_uris(

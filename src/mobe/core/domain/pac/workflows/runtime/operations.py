@@ -189,7 +189,7 @@ class _GraphWorkflowServiceOps:
                     "SELECT * FROM workflow_nodes WHERE graph_id=? AND node_id=?",
                     (binding["graph_id"], binding["node_id"]),
                 ).fetchone()
-                if node is None or node.owner != recipient:
+                if not node_owner_matches(store, node, recipient, self._agent_reader):
                     raise WorkflowServiceError(
                         "WORKFLOW_NOT_OWNER",
                         "native outcome recipient does not own this request",
@@ -271,7 +271,7 @@ class _GraphWorkflowServiceOps:
                     graph
                     and graph["closed_at"] is None
                     and node
-                    and node.owner == recipient
+                    and node_owner_matches(store, node, recipient, self._agent_reader)
                     and not node.flag
                     and row
                     and row["state"] == "requested"

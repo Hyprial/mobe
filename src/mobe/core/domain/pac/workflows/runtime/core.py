@@ -89,7 +89,7 @@ class _GraphWorkflowServiceCore:
         self.database = default_database_path(state_dir)
         self.database.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.owner, self.machine = owner, machine
-        self.sender = WorkflowSender(self.database, sender)
+        self.sender = WorkflowSender(self.database, sender, agent_reader=agent_reader)
         self.admit = admit
         self._load_authored = load_authored
         self._agent_reader = agent_reader
