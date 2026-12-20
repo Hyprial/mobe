@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mobe_transport::recovery::SessionOwner;
+use mobe_transport::recovery::{RecoveryClock, SessionOwner};
 use mobe_transport::{
     HealthSnapshot, Session, SessionFactory, SessionState, TransportConfig, TransportError,
     TransportEvent,
@@ -111,6 +111,15 @@ impl ScriptedFactory {
             .unwrap()
     }
 
+    fn owner_with_clock(&self, clock: Arc<dyn RecoveryClock>) -> SessionOwner {
+        SessionOwner::with_factory_and_clock(
+            TransportConfig::default(),
+            Arc::new(self.clone_for_owner()),
+            clock,
+        )
+        .unwrap()
+    }
+
     fn clone_for_owner(&self) -> Self {
         Self {
             opens: Arc::clone(&self.opens),
@@ -121,6 +130,47 @@ impl ScriptedFactory {
             open_count: Arc::clone(&self.open_count),
             puts: Arc::clone(&self.puts),
         }
+    }
+}
+
+struct RecoveryClockProbe {
+    calls: Mutex<Vec<Duration>>,
+    changed: Condvar,
+    block_until_cancel: bool,
+}
+
+impl RecoveryClockProbe {
+    fn new(block_until_cancel: bool) -> Self {
+        Self {
+            calls: Mutex::new(Vec::new()),
+            changed: Condvar::new(),
+            block_until_cancel,
+        }
+    }
+
+    fn wait_for_calls(&self, count: usize) {
+        let mut calls = self.calls.lock().unwrap();
+        while calls.len() < count {
+            calls = self.changed.wait(calls).unwrap();
+        }
+    }
+
+    fn durations(&self) -> Vec<Duration> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl RecoveryClock for RecoveryClockProbe {
+    fn wait(&self, duration: Duration, cancelled: &AtomicBool) -> bool {
+        self.calls.lock().unwrap().push(duration);
+        self.changed.notify_all();
+        if self.block_until_cancel {
+            while !cancelled.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            return false;
+        }
+        true
     }
 }
 
@@ -339,4 +389,75 @@ fn recovery_generation_is_monotonic() {
     let after = owner.health();
     assert_health_fields(&before);
     assert!(after.generation > before.generation);
+}
+
+#[test]
+fn degraded_recovery_uses_capped_exponential_backoff_and_resets_health_on_success() {
+    let factory = ScriptedFactory::new([
+        OpenOutcome::Success,
+        OpenOutcome::Failure("new failed"),
+        OpenOutcome::Failure("old failed"),
+        OpenOutcome::Failure("attempt 1"),
+        OpenOutcome::Failure("attempt 2"),
+        OpenOutcome::Failure("attempt 3"),
+        OpenOutcome::Failure("attempt 4"),
+        OpenOutcome::Failure("attempt 5"),
+        OpenOutcome::Success,
+    ]);
+    let clock = Arc::new(RecoveryClockProbe::new(false));
+    let owner = factory.owner_with_clock(Arc::clone(&clock) as Arc<dyn RecoveryClock>);
+    let config = TransportConfig {
+        connect: vec!["tcp/127.0.0.1:9010".to_owned()],
+        ..TransportConfig::default()
+    };
+
+    assert_eq!(
+        owner.reconfigure(config),
+        Err(TransportError::Native("new failed".to_owned()))
+    );
+    clock.wait_for_calls(6);
+    assert_eq!(
+        clock.durations(),
+        vec![
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(8),
+            Duration::from_secs(16),
+            Duration::from_secs(30),
+        ]
+    );
+    while owner.health().state != SessionState::Open {
+        thread::yield_now();
+    }
+    let health = owner.health();
+    assert_eq!(health.recovery_attempts, 0);
+    assert_eq!(health.recovery_last_error, None);
+    assert_eq!(owner.event_count(TransportEvent::SessionReopened), 1);
+}
+
+#[test]
+fn close_cancels_degraded_recovery_before_another_open() {
+    let factory = ScriptedFactory::new([
+        OpenOutcome::Success,
+        OpenOutcome::Failure("new failed"),
+        OpenOutcome::Failure("old failed"),
+    ]);
+    let clock = Arc::new(RecoveryClockProbe::new(true));
+    let owner = factory.owner_with_clock(Arc::clone(&clock) as Arc<dyn RecoveryClock>);
+    let config = TransportConfig {
+        connect: vec!["tcp/127.0.0.1:9011".to_owned()],
+        ..TransportConfig::default()
+    };
+
+    assert_eq!(
+        owner.reconfigure(config),
+        Err(TransportError::Native("new failed".to_owned()))
+    );
+    clock.wait_for_calls(1);
+    let open_count = factory.open_count.load(Ordering::Acquire);
+    owner.close(Some(Duration::from_secs(1))).unwrap();
+
+    assert_eq!(owner.health().state, SessionState::Closed);
+    assert_eq!(factory.open_count.load(Ordering::Acquire), open_count);
 }
