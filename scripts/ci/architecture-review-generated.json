@@ -39,5 +39,9 @@
       "scripts/ci/module_boundaries_rules.py",
       "scripts/ci/module_boundaries_scan.py"
     ]
+  },
+  "application-port-ledger": {
+    "outputs": ["scripts/ci/application-port-baseline.json"],
+    "sources": ["src/mobe/core/edge/api/", "scripts/ci/check_application_port.py"]
   }
 }
