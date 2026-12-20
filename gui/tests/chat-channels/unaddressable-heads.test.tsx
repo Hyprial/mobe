@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { ChatView, ConnectedRecents, useChatController } from '../../src/features/chat';
-import type { ChatSendApi, MessageReadApi } from '../../src/features/chat-channels';
+import { ConnectedChatController, type ChatSendApi, type MessageReadApi } from '../../src/features/chat-channels';
 import type { HostLinkPort } from '../../src/features/settings';
 import type { GuiRoute } from '../../src/state/routes';
 
@@ -49,14 +49,24 @@ const hostLink: HostLinkPort = {
   subscribe: () => () => {}, getSnapshot: () => null, switchTo: () => {}, addComputer: () => {}, disconnect: () => {},
 };
 
-function capabilities(phone: boolean): GuiCapabilities {
+type Directory = { readonly agents?: readonly unknown[]; readonly users?: readonly unknown[] | 'refused' };
+const worker = { targetKind: 'agent', targetUri: WORKER, deliverable: true, actor: WORKER, displayName: 'worker-name' };
+const listedBob = { targetKind: 'user', targetUri: BOB, deliverable: true, actor: BOB, status: 'unknown', orgs: ['org-1'] };
+
+function directory({ agents = [worker], users = [] }: Directory = {}) {
+  return async (kind: 'agent' | 'user') => {
+    if (kind === 'agent') return agents as never;
+    if (users === 'refused') throw new Error('INVALID_ARGUMENT');
+    return users as never;
+  };
+}
+
+function capabilities(phone: boolean, dir: Directory = phone ? { users: 'refused' } : {}): GuiCapabilities {
   return {
     ...createWebGuiCapabilities(),
     messageRead: read,
     chatSend: send,
-    chatTargets: async (kind) => kind === 'agent'
-      ? [{ targetKind: 'agent', targetUri: WORKER, deliverable: true, actor: WORKER, displayName: 'worker-name' }]
-      : [],
+    chatTargets: directory(dir),
     chatSession: { actor: 'user:owner', generation: phone ? 'phone' : 'desktop' },
     ...(phone ? { hostLink } : {}),
   };
@@ -100,5 +110,58 @@ describe('direct heads the connection cannot address (#1487)', () => {
     const box = await screen.findByRole('textbox', { name: '发消息' });
     expect(box).toHaveAttribute('placeholder', '给 worker-name 发消息');
     await waitFor(() => expect(screen.queryByText(/只能查看/)).toBeNull());
+  });
+
+  it('keeps a listed person sendable on the desktop', async () => {
+    render(<ChatShell caps={capabilities(false, { users: [listedBob] })} />);
+    await open(new RegExp(BOB));
+    expect(await screen.findByRole('textbox', { name: '发消息' })).toBeVisible();
+    expect(screen.queryByText(/只能查看/)).toBeNull();
+  });
+
+  it('says a person cannot be read when the desktop cannot read people', async () => {
+    render(<ChatShell caps={capabilities(false, { users: 'refused' })} />);
+    await open(new RegExp(BOB));
+    expect(await screen.findByText('当前连接读不到联系人目录，只能查看。')).toBeVisible();
+  });
+
+  it('says a listed agent cannot receive rather than calling it removed', async () => {
+    const parked = { targetKind: 'agent', targetUri: GONE, deliverable: false, actor: GONE };
+    render(<ChatShell caps={capabilities(false, { agents: [worker, parked] })} />);
+    await open(new RegExp(GONE));
+    expect(await screen.findByText('这个 Agent 现在不能接收消息，只能查看。')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+  });
+});
+
+describe('the controller with heads it cannot address (#1487)', () => {
+  async function started() {
+    const sent: unknown[] = [];
+    const controller = new ConnectedChatController({
+      targets: directory({ users: 'refused' }), query: async () => [],
+      conversations: read.conversations, history: read.history,
+      send: { ...send, send: async intent => { sent.push(intent); return send.send(intent); } },
+      identity: 'user:owner',
+    });
+    await controller.start();
+    return { controller, sent };
+  }
+
+  it('never sends to a person or a removed agent it lists read-only', async () => {
+    const { controller, sent } = await started();
+    for (const peer of [BOB, GONE]) {
+      controller.select(peer);
+      expect(controller.getSnapshot().activeTargetId).toBe(peer);
+      await controller.send(peer, 'hello');
+      controller.select(peer, 'new');
+      await controller.send(peer, 'hello');
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the person head through a target refresh', async () => {
+    const { controller } = await started();
+    await controller.refreshTargets();
+    expect(controller.getSnapshot().sessions.map(head => head.peer)).toEqual([WORKER, GONE, BOB]);
   });
 });

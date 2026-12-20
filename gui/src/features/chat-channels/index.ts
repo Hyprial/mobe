@@ -5,6 +5,7 @@ export {
   type ConnectedChatSnapshot,
 } from './impl/connected-chat';
 export { useConnectedChat } from './impl/use-connected-chat';
+export { directReadonlyReason, type DirectoryListing } from './impl/direct-targets';
 export {
   type ConversationHead,
   type ConversationKind,

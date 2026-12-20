@@ -33,6 +33,7 @@ import type { NoticeAction } from '../../../../state/types';
 import { avatarKey, useAvatar, type AvatarKey, type AvatarPorts } from '../../../avatar';
 import {
   CONNECTED_CHAT_RECOVERY_PENDING_NOTICE,
+  directReadonlyReason,
   EMPTY_GROUP_CHAT_SNAPSHOT,
   EMPTY_GROUP_SEND_SNAPSHOT,
   GROUP_POST_UNKNOWN_NOTICE,
@@ -381,10 +382,7 @@ function useChatProjection({
 
   const confirmed = directEntry?.historyStatus !== 'new' && typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
   const unaddressable = capabilities.chatTargets !== undefined && directSelected && state.status === 'ready'
-    && !state.targets.some(row => row.id === directSelected)
-    ? directSelected.startsWith('user:')
-      ? capabilities.hostLink ? '不能从手机给联系人发消息，只能查看。' : '这位联系人已不在目录中，只能查看。'
-      : '这个 Agent 已不在目录中，只能查看。'
+    ? directReadonlyReason(directSelected, state.targets, state.listing, capabilities.hostLink !== undefined)
     : null;
   const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && unaddressable === null
     && (capabilities.chatTargets !== undefined

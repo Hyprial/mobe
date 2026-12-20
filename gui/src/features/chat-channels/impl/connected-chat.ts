@@ -178,22 +178,17 @@ export class ConnectedChatController {
         this.update({ targetRefresh: undefined });
         return;
       }
-      const { eligible, localUser } = await readDirectTargets(this.port.targets, this.port.identity);
+      const { eligible, localUser, listing } = await readDirectTargets(this.port.targets, this.port.identity);
       if (epoch !== this.targetEpoch) return;
       this.eligible = eligible;
       this.localUser = localUser;
-      this.update({
-        targets: eligible.map(targetOf), targetRefresh: undefined,
-        sessions: this.snapshot.sessions.filter(head => !head.peer.startsWith('user:')
-          || eligible.some(row => row.targetUri === head.peer)),
-      });
+      this.update({ targets: eligible.map(targetOf), listing, targetRefresh: undefined });
     } catch (error) {
       if (epoch === this.targetEpoch) {
         this.eligible = this.eligible.filter(row => row.targetKind === 'agent');
         this.localUser = undefined;
         this.update({
           targets: this.eligible.map(targetOf),
-          sessions: this.snapshot.sessions.filter(head => !head.peer.startsWith('user:')),
           targetRefresh: { status: 'error', error: `聊天对象读取失败：${failureText(error)}` },
         });
       }
@@ -213,7 +208,7 @@ export class ConnectedChatController {
     const { targets, query, send } = this.port;
     let directory;
     try {
-      directory = targets ? await readDirectTargets(targets, this.port.identity) : { eligible: [] };
+      directory = targets ? await readDirectTargets(targets, this.port.identity) : { eligible: [], listing: undefined };
     } catch (error) {
       if (epoch !== this.startEpoch) return;
       this.update({
@@ -223,10 +218,10 @@ export class ConnectedChatController {
       return;
     }
     if (epoch !== this.startEpoch) return;
-    const { eligible, localUser } = directory;
+    const { eligible, localUser, listing } = directory;
     this.localUser = localUser;
     this.eligible = eligible;
-    this.update({ targets: eligible.map(targetOf), error: undefined, sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [] });
+    this.update({ targets: eligible.map(targetOf), listing, error: undefined, sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [] });
 
     let notice: string | undefined;
     let directoryNotice: string | undefined;

@@ -153,6 +153,10 @@ describe('mobile device entry (#1487)', () => {
     await waitFor(() => expect(within(recents).getAllByRole('button')).toHaveLength(3));
     expect(recents).toHaveTextContent(person);
     expect(recents).toHaveTextContent('agent:alice:node:gone');
+
+    fireEvent.click(within(recents).getByRole('button', { name: new RegExp(person) }));
+    expect(await screen.findByText('不能从手机给联系人发消息，只能查看。')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
   });
 
   it('shows one notice on the home screen while a switch is in flight', async () => {
