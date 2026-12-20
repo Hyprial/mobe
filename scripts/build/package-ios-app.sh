@@ -45,7 +45,7 @@
 #   .github/workflows/testflight.yml installs the distribution certificate and
 #   profile and runs xcodebuild -exportArchive, which
 #   re-signs and uploads with the App Store Connect API key. Export compliance
-#   (ITSAppUsesNonExemptEncryption) is left to the owner in App Store Connect.
+#   keys come from APP_STORE_EXPORT_COMPLIANCE in ios-package/app-store.sh.
 # - The app version comes from VERSION (owner ruling 2026-12-20): no
 #   tauri*.conf.json states one; client_packaging_manifest.py
 #   desktop-version-config ios turns VERSION into X.Y.Z, which the cargo build
