@@ -4738,13 +4738,12 @@
     }
    },
    {
-    "description": "the owner has not written to the device's main Agent mobe yet",
-    "kind": "empty",
+    "description": "the owner has not written to the device's main Agent mobe yet; conversationId is null and the GUI starts the first conversation with message.send",
+    "kind": "success",
     "name": "main-agent-no-conversation-yet",
     "params": {
      "target": "agent:acme:node-1:mobe"
     },
-    "reason": "the GUI starts the first conversation with the main Agent with message.send",
     "result": {
      "conversationId": null
     }
@@ -89564,6 +89563,11 @@
      "code": "USER_AGENT_IMMUTABLE",
      "dataSchema": null,
      "description": "The named agent is the owner's user agent, which is never administered; no data payload."
+    },
+    {
+     "code": "MAIN_AGENT_UNDELETABLE",
+     "dataSchema": null,
+     "description": "The named agent is this device's main Agent, which stays on its device; no data payload."
     },
     {
      "code": "TELEPORT_AGENT_EXISTS",

@@ -8118,13 +8118,12 @@
           }
         },
         {
-          "description": "the owner has not written to the device's main Agent mobe yet",
-          "kind": "empty",
+          "description": "the owner has not written to the device's main Agent mobe yet; conversationId is null and the GUI starts the first conversation with message.send",
+          "kind": "success",
           "name": "main-agent-no-conversation-yet",
           "params": {
             "target": "agent:acme:node-1:mobe"
           },
-          "reason": "the GUI starts the first conversation with the main Agent with message.send",
           "result": {
             "conversationId": null
           }
