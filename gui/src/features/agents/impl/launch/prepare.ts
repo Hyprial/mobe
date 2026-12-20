@@ -1,3 +1,10 @@
+/**
+ * Decision record (issue #1502, 2026-12-20; journey #1469 E4, vocabulary 默认 harness / 入口):
+ * - `launchBlocker` is the synchronous part of `prepareLaunch`: from the published cell alone it names why 启用 cannot
+ *   start (no harness, or several harnesses and no entry), so the panel can say it under the switch before any click.
+ *   Reasons that need the member read (model, binding, Pi directory) still come only from `prepareLaunch`.
+ * - Reason texts use the journey's words (harness, 默认 harness, 「运行」) and never 「入口成员」.
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConfirmDialogProps } from '../../../../components/primitives';
 import type { AgentStartOptions } from '../api/agent-writes';
@@ -30,8 +37,20 @@ interface LaunchInput {
 type Preparation = { readonly options: AgentStartOptions } | { readonly reason: string };
 
 export const START_REFRESH = '成员配置发生变化，请刷新后核对入口和模型再启用。';
-export const START_NO_MODEL = '请先在「成员」中为入口成员选择运行程序和模型，发布后再启用。';
-export const START_NO_ENTRY = '请先在「成员」中选择入口成员，发布后再启用。';
+export const START_NO_MODEL = '请先在「运行」中给 harness 选好程序和模型，发布后再启用。';
+export const START_NO_HARNESS = '还没有 harness，请先选一个 harness';
+
+export function startNoEntry(harnessCount: number): string {
+  return `有 ${harnessCount} 个 harness，请先选默认 harness`;
+}
+
+/** Why the published cell alone cannot start, or null when only the member read can tell. */
+export function launchBlocker(cell: CellDocument): string | null {
+  const draft = draftFromCell(cell);
+  if (effectiveEntry(draft)) return null;
+  const count = harnessRefs(draft).length;
+  return count ? startNoEntry(count) : START_NO_HARNESS;
+}
 
 export function keepCreatedEntry(initial: CellDraft, merged: CellDraft, uri?: string): CellDraft {
   const requested = harnessRefs(initial);
@@ -77,10 +96,10 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
   const { agent, name, cell, readMember, active } = input;
   const draft = draftFromCell(cell);
   const member = effectiveEntry(draft);
-  if (!member) return { reason: harnessRefs(draft).length ? START_NO_ENTRY : START_NO_MODEL };
+  if (!member) return { reason: launchBlocker(cell) ?? START_NO_HARNESS };
   const self = member === agent.uri;
   if (member === agent.actor && agent.uri && harnessRefs(draft).includes(agent.uri)) {
-    return { reason: '入口成员与 Agent 同名，请换用独立的成员名再启用。' };
+    return { reason: '入口 harness 与 Agent 同名，请换用独立的 harness 名再启用。' };
   }
   const data = draft.members.find((m) => m.ref === member)?.data;
   const kind = data?.kind;

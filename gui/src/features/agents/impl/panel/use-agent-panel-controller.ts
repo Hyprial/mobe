@@ -18,6 +18,9 @@
  * - When `ports.library` carries a catalog refusal (or rejects with a pre-dispatch refusal), zero declined calls are
  *   issued, the 资料库 tab stays visible, activating it notifies via `notifyUnavailable` (or `unavailableNotice`),
  *   and the panel never synthesizes an empty library list.
+ * Decision record (issue #1502, 2026-12-20; journey #1469 E4):
+ * - A start that cannot be sent (unread members, a `prepareLaunch` reason) keeps its reason in `launchReason`, said
+ *   under the switch by the view, never as a toast. The next attempt clears it first.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methodRefusal } from '../../../../client';
@@ -118,6 +121,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const [tab, setTab] = useState<AgentPanelTab>('settings');
   const [library, setLibrary] = useState<LibraryState | null>(() => initialLibraryState(ports?.library));
   const [toggling, setToggling] = useState<boolean | null>(null);
+  const [launchReason, setLaunchReason] = useState<string | null>(null);
   const [rename, setRename] = useState<{ value: string; busy: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const lifecycle = useRef(0);
@@ -224,6 +228,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     tab,
     library,
     toggling,
+    launchReason,
     rename,
     now: now(),
   });
@@ -235,18 +240,19 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     const current = lifecycle.current;
     togglePending.current = true;
     setToggling(on);
+    setLaunchReason(null);
     try {
       let launch;
       if (on) {
         if (!ports?.cellGet || !loaded.row || !loaded.cell) {
-          shellRef.current.notify({ tone: 'warning', text: '未能读取成员信息，请刷新后再启用。' });
+          setLaunchReason('未能读取 harness 信息，请刷新后再启用。');
           return;
         }
         launch = await prepareLaunch({ agent: loaded.row, name: agentId, cell: loaded.cell,
           readMember: ports.readMember, readCell: ports.cellGet, approve, active: () => current === lifecycle.current });
         if (current !== lifecycle.current) return;
         if ('reason' in launch) {
-          shellRef.current.notify({ tone: 'warning', text: launch.reason });
+          setLaunchReason(launch.reason);
           await reload();
           return;
         }

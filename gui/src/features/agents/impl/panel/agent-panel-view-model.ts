@@ -18,12 +18,17 @@
  * Decision record (DEV-UI-05, 2026-12-12):
  * - A `refused` library state keeps the 资料库 tab visible while projecting `library: null` and keeping the active tab
  *   on 设置, so declining `agent.library.list` never synthesizes an empty library list.
+ * Decision record (issue #1502, 2026-12-20; journey #1469 E4):
+ * - `enabled.reason` is said under the switch: the reason a start attempt returned, else, while the Agent is not
+ *   running, what the published cell alone rules out (`launchBlocker`). A cell-only reason also disables the switch,
+ *   because no click can get past it; a running Agent keeps the switch so it can be stopped.
  */
 import type { MethodRefusal } from '../../../../client';
 import type { AvatarActivity, AvatarSubject, MobeLook } from '../../../../components/avatar';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
 import type { AgentDirectoryRow } from '../api';
 import { ADAPTER_ROLE, HARNESS_ROLE, draftFromCell } from '../edit/cell-draft';
+import { launchBlocker } from '../launch/prepare';
 import type { LibraryItem } from './library-api';
 
 export type AgentPanelTab = 'library' | 'settings';
@@ -59,6 +64,7 @@ export interface AgentPanelSource {
   readonly tab: AgentPanelTab;
   readonly library: LibraryState | null;
   readonly toggling: boolean | null;
+  readonly launchReason?: string | null;
   readonly onlineEntry?: string | null;
   readonly rename: { readonly value: string; readonly busy: boolean } | null;
   readonly now: number;
@@ -88,7 +94,12 @@ export interface AgentPanelViewModel {
   readonly statusLine: string;
   readonly tab: AgentPanelTab;
   readonly tabs: readonly AgentPanelTab[];
-  readonly enabled: { readonly checked: boolean; readonly busy: boolean };
+  readonly enabled: {
+    readonly checked: boolean;
+    readonly busy: boolean;
+    readonly blocked: boolean;
+    readonly reason: string | null;
+  };
   readonly rows: AgentPanelRows;
   readonly library: { readonly status: 'loading' | 'ready' | 'empty' | 'error'; readonly items: readonly LibraryRow[]; readonly message: string | null } | null;
   readonly rename: { readonly value: string; readonly busy: boolean } | null;
@@ -176,6 +187,16 @@ function libraryOf(library: LibraryState | null, now: number): AgentPanelViewMod
   return { status, items, message: library.message };
 }
 
+function enabledOf(source: AgentPanelSource, running: boolean | null): AgentPanelViewModel['enabled'] {
+  const blocker = running !== true && source.cell ? launchBlocker(source.cell) : null;
+  return {
+    checked: source.toggling ?? running === true,
+    busy: source.toggling !== null,
+    blocked: blocker !== null,
+    reason: source.launchReason ?? blocker,
+  };
+}
+
 /** The panel's view model; pure, so the same source always gives the same rows and labels. */
 export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelViewModel {
   const title = source.row?.displayName || source.row?.actor || source.agentId;
@@ -191,7 +212,7 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
     statusLine: source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running),
     tab,
     tabs,
-    enabled: { checked: source.toggling ?? running === true, busy: source.toggling !== null },
+    enabled: enabledOf(source, running),
     rows: {
       members: memberSummary(source.cell),
       cwd: source.row?.cwd ?? null,

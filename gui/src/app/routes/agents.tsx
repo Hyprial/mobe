@@ -127,7 +127,7 @@ function useAgentSetup(ctx: Ctx, model: AgentEditViewModel) {
   return {
     action: { onOpenDevice },
     shortcut: model.mode === 'create' ? onOpenDevice : undefined,
-    dialog: open && <Dialog open title="添加 AI 引擎" onClose={() => setOpen(false)}
+    dialog: open && <Dialog open title="添加本机模型账号" onClose={() => setOpen(false)}
       actions={[{ label: '返回 Agent', onClick: () => setOpen(false) }]}>
       <EngineSetup api={api} initialEngine={initial} fixed={!!initial && model.editor?.kind === 'harness'} />
     </Dialog>,
@@ -296,7 +296,7 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
     shell,
     avatar: { look: avatar.look, image: avatar.image },
     ...(editShown ? {
-      onEdit: leave({ page: 'agent-edit', agentId }),
+      onEdit: leave({ page: 'agent-edit', agentId, tab: 'basics' }),
       onOpenMembers: leave({ page: 'agent-edit', agentId, tab: 'members' }),
     } : {}),
     ...(deviceShown ? { onOpenCredential: leave({ page: 'device', section: 'provider-keys' }) } : {}),

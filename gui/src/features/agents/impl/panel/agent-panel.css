@@ -38,6 +38,31 @@
   color: var(--ui-ink-3);
 }
 
+.agent-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+  margin-top: var(--ui-space-1);
+}
+
+.agent-panel__switch {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-space-1);
+}
+
+.agent-panel__reason {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  margin: 0;
+  font-size: var(--ui-text-sm);
+  color: var(--ui-ink-2);
+}
+
 .agent-panel__facts {
   display: grid;
   gap: var(--ui-space-2);
