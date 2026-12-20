@@ -40,7 +40,8 @@
 #   derives a service entry only from a named grant, so the Key would arrive
 #   with nothing to use it through. Without a credential a name stays
 #   optional: such a grant only admits the device.
-# - service.grants reads other grantors within the recipient's scan bounds:
+# - service.grants applies the recipient's scan bounds to all grantors,
+#   including the same account sharing from another device (#1266):
 #   a grantor over a limit is left out of "received" and named in
 #   limitedGrantors (grantor null when the whole org stopped), so the listing
 #   never answers "no grant" for what the daemon could not read either. The
@@ -748,7 +749,7 @@ class ServiceGrantService:
 
         for target_org in orgs:
             try:
-                own_items, other_items, org_limited = self._read_org(target_org)
+                own_items, candidates, org_limited = self._read_org(target_org)
                 document_count[target_org] = len(
                     self._store.service_grant_ids(target_org, self._owner)
                 )
@@ -770,7 +771,7 @@ class ServiceGrantService:
             if include_revoked:
                 matched_received = [
                     item
-                    for item in other_items
+                    for item in candidates
                     if recipient_matches(
                         item.grant,
                         bare_owner=self._owner,
@@ -780,7 +781,7 @@ class ServiceGrantService:
             else:
                 matched_received = list(
                     effective_grants_for_recipient(
-                        other_items,
+                        candidates,
                         owner=self._owner,
                         device_id=self._local_device_id,
                         now_ms=now,
@@ -818,7 +819,7 @@ class ServiceGrantService:
     ) -> tuple[
         tuple[StoredServiceGrant, ...], list[StoredServiceGrant], list[dict[str, Any]]
     ]:
-        """The caller's grants in ``org`` read whole, and other grantors' within the scan bounds."""
+        """Read the whole account for management and bounded remote services for this device."""
 
         try:
             scan = scan_org_service_grants(self._store, org, ScanLimits(self._store.orgfs))
@@ -829,13 +830,17 @@ class ServiceGrantService:
             own = load_org_service_grants(self._store, org, owner=self._owner)
         else:
             own = tuple(item for item in scan.grants if item.grantor == self._owner)
-        others = [item for item in scan.grants if item.grantor != self._owner]
+        candidates = [
+            item
+            for item in scan.grants
+            if item.grantor != self._owner
+            or (item.grant.service is not None and item.grant.service.device_id != self._local_device_id)
+        ]
         limited = [
             {"org": org, "grantor": grantor, "reason": reason}
             for grantor, reason in sorted(scan.limited.items())
-            if grantor != self._owner
         ]
-        return own, others, limited
+        return own, candidates, limited
 
     def _emit(self, level: str, event: str, **fields: Any) -> None:
         if self._logger is not None:

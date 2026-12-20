@@ -18,6 +18,7 @@ from typing import Iterator
 import pytest
 
 from mobe.core.domain.cells.service_grants.enforcement import reader
+from tests.daemon.service_grants.enforcement._support import Device
 from tests.daemon.service_grants.renewal._world import (
     BOB_NODE,
     MEMBERS,
@@ -75,3 +76,61 @@ def test_the_grantor_still_lists_its_own_documents_over_the_limit(world: World) 
 
     assert [item["grantId"] for item in listed["granted"]] == [made["grant"]["grantId"]]
     assert listed["documentCount"] == {ORG: LIMIT + 1}
+
+
+def test_another_device_of_the_grantor_discovers_and_connects_to_the_members_service(world: World, actor_host) -> None:
+    sibling = Device("alice", "device-a2")
+    grantor = world.grants()
+    grant = grantor.grant(org=ORG, port=PORT, device="@members", name="magpie")["grant"]
+    assert grantor.grants(org=ORG, include_revoked=True)["received"] == []
+    reader = world.grants(sibling)
+    source = world.consumer(sibling)
+    source.refresh()
+    manager, _controller = world.manager(source, actor_host, sibling)
+    try:
+        reader._status = manager.grant_status
+        manager.handle("service.guide", {"name": "magpie"})
+        for connected in (False, True):
+            if connected:
+                manager.handle("service.connect", {"name": "magpie"})
+            for include_revoked in (False, True):
+                listed = reader.grants(org=ORG, include_revoked=include_revoked, port=PORT)
+                assert listed["granted"] == [grant]
+                assert listed["received"] == [
+                    dict(grant, serviceName="magpie", connected=connected, keyStored=False, entryId=None)
+                ]
+                assert listed["documentCount"] == {ORG: 1}
+                assert listed["limitedGrantors"] == []
+        assert reader.grants(org=ORG, port=PORT + 1)["received"] == []
+        assert grantor.revoke(org=ORG, grant_id=grant["grantId"])["revoked"]
+        source.refresh()
+        manager.reconcile()
+        assert reader.grants(org=ORG)["received"] == []
+        revoked, = reader.grants(org=ORG, include_revoked=True)["received"]
+        assert revoked["grantId"] == grant["grantId"]
+        assert revoked["effective"] is False and revoked["connected"] is False
+        assert revoked["serviceName"] is None
+        assert grantor.grants(org=ORG, include_revoked=True)["received"] == []
+    finally:
+        manager.close(2.0)
+
+
+def test_a_sibling_device_cannot_receive_another_recipients_grant(world: World) -> None:
+    world.grants().grant(org=ORG, port=PORT, device=BOB_NODE.slug, name="magpie")
+    sibling = world.grants(Device("alice", "device-a2"))
+    for include_revoked in (False, True):
+        listed = sibling.grants(org=ORG, include_revoked=include_revoked)
+        assert len(listed["granted"]) == 1
+        assert listed["received"] == []
+
+
+def test_a_sibling_never_uses_the_unbounded_management_read_as_its_received_list(world: World) -> None:
+    grant = world.grants().grant(org=ORG, port=PORT, device="@members", name="magpie")["grant"]
+    world.fill("alice", LIMIT, revoked_at_ms=world.clock[0])
+    sibling = world.grants(Device("alice", "device-a2"))
+    listed = sibling.grants(org=ORG)
+
+    assert listed["granted"] == [grant]
+    assert listed["documentCount"] == {ORG: LIMIT + 1}
+    assert listed["received"] == []
+    assert listed["limitedGrantors"] == [{"org": ORG, "grantor": "alice", "reason": "documents"}]
