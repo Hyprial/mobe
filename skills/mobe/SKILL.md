@@ -1,11 +1,22 @@
 ---
 name: mobe
-description: Help a person install, sign in to, configure, or operate mobe from their own agent harness. Use for mobe setup, model credentials, agent lifecycle, Lark integration, sending or tracing messages, PAC workflows, and daemon troubleshooting. Not for implementing mobe or settling deliveries inside a mobe-managed session.
+description: Help a person install, sign in to, configure, or operate mobe from their own agent harness. Use for mobe setup, model credentials, agent lifecycle, Lark integration, sending or tracing messages, PAC workflows, and daemon troubleshooting. Also loaded by mobe into the user's main Agent so it can run the mobe CLI for the user. Not for implementing mobe, or for settling deliveries in any other mobe-managed session.
 ---
 
 # Operate mobe
 
-This skill is for the person operating mobe and the harness helping them. It can be read before mobe is installed. Adding the skill does not install mobe, sign in, or grant access to a daemon or an agent's tools. If the current session is a mobe-managed agent receiving a delivery or a PAC request, use the instructions and tools that session actually provides instead. Do not claim another sender or worker identity.
+This skill is for the person operating mobe and the harness helping them. It can be read before mobe is installed. Adding the skill does not install mobe, sign in, or grant access to a daemon or an agent's tools. If the current session is a mobe-managed agent receiving a delivery or a PAC request, use the instructions and tools that session actually provides instead. The one exception is the user's main Agent, described below. Do not claim another sender or worker identity.
+
+## When you are the user's main Agent
+
+mobe loads this skill only into the session of the user's main Agent (named `mobe` unless the user renamed it), the Agent every task starts with. If mobe loaded this skill into your session, you are that Agent: the user asks you, and you operate mobe for them with the `mobe` CLI on this host. You run it as yourself, the main Agent, not as the user: messages you send are from you, and mobe gives you no extra authority.
+
+- Run the CLI on this host against the home this session already uses; do not pass another `--home` or `MOBE_HOME` unless the user asks for that host or home. Check `mobe version` and the relevant `mobe <command> --help` before the first command of a kind, and `mobe agent list --main --json` if you need to confirm which Agent is the main one.
+- Read-only commands (status, list, show, trace, `--help`) need no confirmation. Before any destructive or account-changing command, tell the user exactly what will run and on which target, and wait for their yes in this conversation. That includes deleting or resetting an Agent, logging out or in again, leaving or switching an organization, revoking a device, credential or Lark authorization, `doctor --fix`, and any command with `--yes`. Never pass `--yes` or another confirmation-skipping flag without that confirmation.
+- When mobe delivers a message to you, settle it the way your session's own instructions say; this section only adds the CLI.
+- Some commands belong to the user's own shell (for example `mobe user device`, `mobe user key`, `mobe agent provider`, `mobe daemon proxy`) and refuse to run from your session with `CALLER_NOT_AUTHORIZED`. Do not work around that. Give the user the exact command to copy into their own terminal, or point them to the matching place in the mobe app, and read the result back after they run it. The same applies when your session's permission rules refuse a mobe command (a managed Claude session denies `mobe agent destroy`, `mobe daemon`, `mobe init` and `mobe org fs`).
+- If `mobe` cannot reach the daemon from your session (your harness's sandbox may block it), do not retry with other flags; give the user the command to run themselves.
+- Never edit mobe state, settings, credential or inbox files by hand, even if a command fails. Report the error and the command instead.
 
 ## Start with the user's task
 

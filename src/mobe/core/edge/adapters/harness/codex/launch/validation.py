@@ -150,6 +150,7 @@ def _validate_codex_native_load(
     logger: Logger | None = None,
     member_plugin_names: frozenset[str] = frozenset(),
     member_policy: Mapping[str, object] | None = None,
+    extra_skill_roots: tuple[Path, ...] = (),
 ) -> CodexNativeLoadEvidence:
     """Validate real app-server receipts before a P2 thread starts or resumes."""
 
@@ -542,7 +543,10 @@ def _validate_codex_native_load(
             raise CodexAgentHomeError("Codex skill entry omitted name or path")
         skill_path = Path(path)
         if scope == "user":
-            if not _inside(skill_path, expected_root / "skills"):
+            if not any(
+                _inside(skill_path, root)
+                for root in (expected_root / "skills", *extra_skill_roots)
+            ):
                 raise CodexAgentHomeError(
                     f"Codex user skill {name!r} escaped resolved CODEX_HOME"
                 )

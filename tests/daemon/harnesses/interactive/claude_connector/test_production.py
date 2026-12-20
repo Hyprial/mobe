@@ -70,7 +70,7 @@ def rig(tmp_path_factory, authority):
     tmp_path = tmp_path_factory.mktemp('hc')
     desired = DesiredStateStore(tmp_path / 'state' / 'desired.json')
     app = SimpleNamespace(
-        agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id')),
+        agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=False)),
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
         _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
         _canonical_harness_uri=lambda name, spec: 'agent:owner:node:worker',
@@ -255,7 +255,7 @@ def test_own_member_digest_uses_cell_name_env_and_launched_policy(rig, monkeypat
     from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy
 
     connector, _ = rig.boot()
-    agent = SimpleNamespace(agent_id='durable-id', actor='worker', uri='agent:owner:node:worker')
+    agent = SimpleNamespace(agent_id='durable-id', actor='worker', uri='agent:owner:node:worker', is_main=False)
     connector.app.agents.require = lambda _: agent
     spec = replace(rig.spec, member='worker')
     rig.desired.upsert_harness(spec)
