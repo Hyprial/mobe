@@ -290,7 +290,7 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
   };
   const route = ctx.shell.route;
   const conversationId = route.page === 'chat' ? route.conversationId : undefined;
-  const { model, actions, deleteDialog, directoryDialog } = useAgentPanelController({
+  const { model, actions, deleteDialog, resetDialog, directoryDialog } = useAgentPanelController({
     agentId,
     ports: ctx.ports?.agents.panel,
     shell,
@@ -310,7 +310,7 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
   });
   return (
     <>
-      <AgentPanelView agentId={agentId} model={model} actions={actions} deleteDialog={deleteDialog} />
+      <AgentPanelView agentId={agentId} model={model} actions={actions} deleteDialog={deleteDialog} resetDialog={resetDialog} />
       {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
     </>
   );

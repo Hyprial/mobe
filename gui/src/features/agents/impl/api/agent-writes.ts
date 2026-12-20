@@ -299,6 +299,17 @@ const DESTROY_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   MAIN_AGENT_UNDELETABLE: '主 Agent 不能删除，删除未执行。可以停用或重置它。',
 };
 
+const RESET_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
+  PREVIEW_UNKNOWN: '未找到该重置预览，重置未执行。请重新打开重置预览。',
+  PREVIEW_EXPIRED: '重置预览已过期，重置未执行。请重新生成预览后再确认。',
+  PREVIEW_STALE: 'Agent 状态在预览后已变化，重置未执行。请重新生成预览后再确认。',
+  OPERATION_IN_PROGRESS: '该重置操作正在进行，结果未知；请核对 Agent 状态，不要重复提交。',
+  RATE_LIMITED: '重置请求过于频繁，操作未执行。请稍后再试。',
+  SUBMIT_OUTCOME_UNKNOWN: '重置受理结果未知；请核对 Agent 状态。',
+  LIFECYCLE_OPERATION_UNSETTLED: '重置时的停止指令已发出但结果未知；请核对 Agent 状态，不要盲目重试。',
+  USER_AGENT_IMMUTABLE: '用户 Agent 不能重置，操作未执行。',
+};
+
 const ADAPTER_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   DAEMON_NOT_READY: '本机平台接入服务未就绪，操作未执行。请稍后刷新重试。',
   ADAPTER_NOT_FOUND: '未找到该平台接入，操作未完成。请刷新平台接入列表。',
@@ -331,6 +342,11 @@ export const RENAME_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
 export const DESTROY_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
   ...SHARED_DECLARED_ERROR_TEXT,
   ...DESTROY_ONLY_ERROR_TEXT,
+};
+
+export const RESET_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
+  ...SHARED_DECLARED_ERROR_TEXT,
+  ...RESET_ONLY_ERROR_TEXT,
 };
 
 export const LIST_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
@@ -381,6 +397,9 @@ function declaredErrorText(
 function outcomeUnknownLabelFor(map: Readonly<Record<string, string>>): string {
   if (map === DESTROY_DECLARED_ERROR_TEXT) {
     return '删除';
+  }
+  if (map === RESET_DECLARED_ERROR_TEXT) {
+    return '重置';
   }
   if (map === ADAPTER_DECLARED_ERROR_TEXT) {
     return '路由操作';

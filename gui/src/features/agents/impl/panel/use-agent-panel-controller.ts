@@ -21,6 +21,9 @@
  * Decision record (issue #1502, 2026-12-20; journey #1469 E4):
  * - A start that cannot be sent (unread members, a `prepareLaunch` reason) keeps its reason in `launchReason`, said
  *   under the switch by the view, never as a toast. The next attempt clears it first.
+ * - Reset: `ResetAgentDialog` from the `previewReset`/`reset` ports, offered for every Agent when both exist. After a
+ *   reset the panel stays open, toasts 「已重置 <名>」 and rereads the row and cell. Delete is not offered for the main
+ *   Agent (`row.main`).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methodRefusal } from '../../../../client';
@@ -29,6 +32,7 @@ import { unavailableNotice, type NotifyInput, type UnavailableDetail } from '../
 import type {
   AgentCellGetResult,
   AgentDestroyPreviewResult,
+  AgentResetPreviewResult,
 } from '../../../../client/generated/types';
 import type { AgentDirectoryRow } from '../api';
 import {
@@ -44,6 +48,7 @@ import type { HarnessModelPorts } from '../api/model-binding';
 import type { RuntimeActionHandler } from '../api/contract-gateway';
 import type { DeleteAgentDialogProps } from './DeleteAgentDialog';
 import type { LibraryPort } from './library-api';
+import type { ResetAgentDialogProps } from './reset/ResetAgentDialog';
 import {
   buildAgentPanelViewModel,
   type AgentPanelActions,
@@ -61,6 +66,8 @@ export interface AgentPanelPorts extends Pick<HarnessModelPorts, 'readMember'> {
   readonly rename?: (name: string, displayName: string) => Promise<void>;
   readonly previewDestroy?: (name: string) => Promise<AgentDestroyPreviewResult>;
   readonly destroy?: (operationId: string) => Promise<unknown>;
+  readonly previewReset?: (name: string) => Promise<AgentResetPreviewResult>;
+  readonly reset?: (operationId: string) => Promise<unknown>;
   readonly library?: LibraryPort;
 }
 
@@ -89,6 +96,7 @@ export interface AgentPanelController {
   readonly model: AgentPanelViewModel;
   readonly actions: AgentPanelActions;
   readonly deleteDialog: DeleteAgentDialogProps | null;
+  readonly resetDialog: ResetAgentDialogProps | null;
 }
 
 export const GONE_TEXT = '这个 Agent 已被删除';
@@ -124,6 +132,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const [launchReason, setLaunchReason] = useState<string | null>(null);
   const [rename, setRename] = useState<{ value: string; busy: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const lifecycle = useRef(0);
   const { dialog: directoryDialog, approve } = useDirectoryApproval(agentId);
   const readSeq = useRef(0);
@@ -321,6 +330,25 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     onCancel: () => setDeleting(false),
   } : null;
 
+  const previewReset = ports?.previewReset;
+  const resetPort = ports?.reset;
+  const loadResetPreview = useMemo(
+    () => (previewReset ? () => previewReset(agentId) : null),
+    [previewReset, agentId],
+  );
+  const resetDialog: ResetAgentDialogProps | null = resetting && loadResetPreview && resetPort ? {
+    name: title,
+    load: loadResetPreview,
+    confirm: resetPort,
+    now,
+    onReset: () => {
+      setResetting(false);
+      shellRef.current.toast(`已重置 ${title}`);
+      void reload();
+    },
+    onCancel: () => setResetting(false),
+  } : null;
+
   const selectTab = useCallback((next: AgentPanelTab) => {
     if (next === 'library' && library?.status === 'refused') {
       reportUnavailable('资料库', library.refusal ?? { source: 'agent.library.list' });
@@ -341,10 +369,11 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     onRenameChange: (value) => setRename((current) => (current ? { ...current, value } : current)),
     onRenameSave: () => void saveRename(),
     onRenameCancel: () => setRename((current) => (current?.busy ? current : null)),
-    ...(previewDestroy && destroy && ready ? { onDeleteOpen: () => setDeleting(true) } : {}),
+    ...(previewDestroy && destroy && ready && !model.main ? { onDeleteOpen: () => setDeleting(true) } : {}),
+    ...(previewReset && resetPort && ready ? { onResetOpen: () => setResetting(true) } : {}),
     onRetry: retry,
     onClose: () => shellRef.current.close(),
   };
 
-  return { model, actions, deleteDialog, directoryDialog };
+  return { model, actions, deleteDialog, resetDialog, directoryDialog };
 }

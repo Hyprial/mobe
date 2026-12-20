@@ -12,7 +12,8 @@
  * - The Agent's own actions sit in a row under its name and status, inside the header: 「编辑资料」 and the organisation
  *   pill. Nothing goes in the frame's bar, which keeps only 「关闭面板」, so no button floats in the corner.
  * - 「编辑资料」 is the one place to change the name and profile: it opens the edit page when the composition offers it,
- *   else the name dialog. There is no separate 「重命名」. The settings footer keeps only 「删除 Agent」.
+ *   else the name dialog. There is no separate 「重命名」. The settings footer holds 「重置」 (every Agent) and
+ *   「删除 Agent」 (not for the main Agent, whose controller leaves the action out).
  * - Under 启用 the view says `enabled.reason` in place, with 「去设置」 to the members settings when that link exists;
  *   a cell-only reason disables the switch.
  */
@@ -29,6 +30,7 @@ import {
 import { ObjectOrgPill, ObjectPanelFrame } from '../../../../components/shell';
 import { DeleteAgentDialog, type DeleteAgentDialogProps } from './DeleteAgentDialog';
 import { RenameAgentDialog } from './RenameAgentDialog';
+import { ResetAgentDialog, type ResetAgentDialogProps } from './reset/ResetAgentDialog';
 import {
   PANEL_TABS,
   type AgentPanelActions,
@@ -41,6 +43,7 @@ export interface AgentPanelViewProps {
   readonly model: AgentPanelViewModel;
   readonly actions: AgentPanelActions;
   readonly deleteDialog?: DeleteAgentDialogProps | null;
+  readonly resetDialog?: ResetAgentDialogProps | null;
 }
 
 export const RECAP_LINK_TEXT = '这个对话推送到动态的 recap →';
@@ -83,9 +86,10 @@ function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel;
       {actions.onOpenRecap ? (
         <Button variant="ghost" size="sm" onClick={actions.onOpenRecap}>{RECAP_LINK_TEXT}</Button>
       ) : null}
-      {actions.onDeleteOpen ? (
+      {actions.onResetOpen || actions.onDeleteOpen ? (
         <div className="agent-panel__footer">
-          <Button variant="danger" onClick={actions.onDeleteOpen}>删除 Agent</Button>
+          {actions.onResetOpen ? <Button variant="secondary" onClick={actions.onResetOpen}>重置</Button> : null}
+          {actions.onDeleteOpen ? <Button variant="danger" onClick={actions.onDeleteOpen}>删除 Agent</Button> : null}
         </div>
       ) : null}
     </div>
@@ -116,7 +120,7 @@ function Body({ model, actions }: { readonly model: AgentPanelViewModel; readonl
   return <SettingsBody model={model} actions={actions} />;
 }
 
-export function AgentPanelView({ agentId, model, actions, deleteDialog }: AgentPanelViewProps) {
+export function AgentPanelView({ agentId, model, actions, deleteDialog, resetDialog }: AgentPanelViewProps) {
   const ready = model.status === 'ready';
   const editProfile = ready ? actions.onEdit ?? actions.onRenameOpen : undefined;
   const header = (
@@ -161,6 +165,7 @@ export function AgentPanelView({ agentId, model, actions, deleteDialog }: AgentP
         />
       ) : null}
       {deleteDialog ? <DeleteAgentDialog {...deleteDialog} /> : null}
+      {resetDialog ? <ResetAgentDialog {...resetDialog} /> : null}
     </ObjectPanelFrame>
   );
 }

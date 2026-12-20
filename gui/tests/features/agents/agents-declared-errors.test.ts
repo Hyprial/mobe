@@ -29,6 +29,7 @@ import {
   LIBRARY_DECLARED_ERROR_TEXT,
   LIST_DECLARED_ERROR_TEXT,
   RENAME_DECLARED_ERROR_TEXT,
+  RESET_DECLARED_ERROR_TEXT,
   RESPONSIBILITY_MAX_LENGTH,
   RESPONSIBILITY_TOO_LONG_TEXT,
   START_DECLARED_ERROR_TEXT,
@@ -316,6 +317,8 @@ const P2_METHOD_TABLES = [
   ['agent.rename', declaredCodes('agent.rename'), RENAME_DECLARED_ERROR_TEXT],
   ['agent.destroy.preview', declaredCodes('agent.destroy.preview'), DESTROY_DECLARED_ERROR_TEXT],
   ['agent.destroy', declaredCodes('agent.destroy'), DESTROY_DECLARED_ERROR_TEXT],
+  ['agent.reset.preview', declaredCodes('agent.reset.preview'), RESET_DECLARED_ERROR_TEXT],
+  ['agent.reset', declaredCodes('agent.reset'), RESET_DECLARED_ERROR_TEXT],
   ['agent.list', declaredCodes('agent.list'), LIST_DECLARED_ERROR_TEXT],
   ['adapter.list', declaredCodes('adapter.list'), ADAPTER_DECLARED_ERROR_TEXT],
   ['adapter.routes.list', declaredCodes('adapter.routes.list'), ADAPTER_DECLARED_ERROR_TEXT],
@@ -454,6 +457,13 @@ describe('P2 method failure projection specifics', () => {
     );
     expect(destroyOutcome.text).toContain('结果未知');
     expect(destroyOutcome.text).toContain('op-destroy-9');
+
+    const resetOutcome = methodFailureMessage(
+      RESET_DECLARED_ERROR_TEXT,
+      new AgentRequestError('SUBMIT_OUTCOME_UNKNOWN', 'sentinel', 'dispatched', { operationId: 'op-reset-3' }),
+    );
+    expect(resetOutcome.text).toContain('重置受理结果未知');
+    expect(resetOutcome.text).toContain('op-reset-3');
   });
 
   it('none of the new P2 error tables contain 不支持', () => {
@@ -462,6 +472,7 @@ describe('P2 method failure projection specifics', () => {
       CELL_UPDATE_DECLARED_ERROR_TEXT,
       RENAME_DECLARED_ERROR_TEXT,
       DESTROY_DECLARED_ERROR_TEXT,
+      RESET_DECLARED_ERROR_TEXT,
       LIST_DECLARED_ERROR_TEXT,
       ADAPTER_DECLARED_ERROR_TEXT,
       LIBRARY_DECLARED_ERROR_TEXT,
