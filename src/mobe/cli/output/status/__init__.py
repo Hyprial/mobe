@@ -1,4 +1,9 @@
-"""Human cell diagnostics shared by agent list and top; no state derivation."""
+"""Human cell diagnostics shared by agent list and top; no state derivation.
+
+The 主 Agent label and the reset views render the daemon's ``main`` field and
+``agent.reset(.preview)`` answers as given (#1519); nothing here decides
+which Agent is main or what a reset clears.
+"""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -78,11 +83,16 @@ def agent_label(row: Mapping[str, Any]) -> str:
     return f"{display}({agent_id})" if isinstance(agent_id, str) and agent_id else str(display)
 
 
+def _list_label(row: Mapping[str, Any]) -> str:
+    label = agent_label(row)
+    return f"{label}（主 Agent）" if row.get("main") is True else label
+
+
 def render_agent_list(data: Mapping[str, Any]) -> str:
     """Keep the generic status detail, with a shared human-only run summary."""
     visible = dict(data)
     visible["agents"] = [
-        {"agent": agent_label(row), **row, "runState": format_run_state(row.get("runState"))}
+        {"agent": _list_label(row), **row, "runState": format_run_state(row.get("runState"))}
         for row in data["agents"]
     ]
     return render_generic(visible)
@@ -95,3 +105,40 @@ def render_agent_row(data: Mapping[str, Any]) -> str:
     if isinstance(row, Mapping):
         visible["agent"] = {"agent": agent_label(row), **row}
     return render_generic(visible)
+
+
+_RESET_ITEMS = {
+    "harness": "harness 与成员", "modelBindings": "模型绑定", "launchSpecs": "启动配置",
+    "harnessArgs": "启动参数", "cwd": "工作目录（回到默认）", "preferredHarness": "默认 harness",
+    "provider": "provider", "model": "模型", "lastHarness": "上次使用的 harness",
+    "address": "地址", "displayName": "名字", "avatar": "头像", "memory": "记忆",
+    "conversations": "对话历史", "groups": "群成员身份", "main": "主 Agent 标记",
+}
+
+
+def _reset_items(values: object) -> str:
+    if not isinstance(values, list) or not values:
+        return "-"
+    return "、".join(_RESET_ITEMS.get(str(value), str(value)) for value in values)
+
+
+def render_reset_preview(preview: Mapping[str, Any]) -> str:
+    """What ``agent.reset.preview`` says a reset clears and keeps, for the stderr prompt."""
+    lines = [f"重置 {preview.get('agent') or '-'}" + ("（主 Agent）" if preview.get("main") is True else "")]
+    if preview.get("running") is True:
+        lines.append("  先停止：它正在运行")
+    lines.append(f"  清除：{_reset_items(preview.get('clears'))}")
+    lines.append(f"  保留：{_reset_items(preview.get('keeps'))}")
+    lines.append("  之后需要重新选择 harness。")
+    return "\n".join(lines)
+
+
+def render_agent_reset(data: Mapping[str, Any]) -> str:
+    """The ``agent.reset`` answer: what was stopped, cleared and kept."""
+    stopped = data.get("stopped")
+    return "\n".join((
+        f"已重置 {data.get('agent') or '-'}，现在没有 harness",
+        f"  已停止：{', '.join(map(str, stopped)) if isinstance(stopped, list) and stopped else '-'}",
+        f"  已清除：{_reset_items(data.get('cleared'))}",
+        f"  已保留：{_reset_items(data.get('kept'))}",
+    ))

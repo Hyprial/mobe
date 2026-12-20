@@ -29,6 +29,7 @@ _ORDER = {
             "teleport",
             "unblock",
             "rename",
+            "reset",
             "cell",
             "restore",
             "grant",
