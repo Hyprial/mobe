@@ -21,6 +21,7 @@ from typer.testing import CliRunner
 from mobe.cli.commands.common import daemon_start
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.daemon import service as daemon_service
+from mobe.cli.help_panels import GETTING_STARTED
 from mobe.cli.runtime import entry as cli
 from mobe.kernel import DaemonLaunchResult
 
@@ -137,7 +138,7 @@ def test_each_exception_registers_why_and_owner() -> None:
 def test_root_app_prints_help_and_exits_two() -> None:
     exit_code, printed = _bare_output(CliRunner(), ())
     assert exit_code == 2, printed
-    assert HELP_COMMANDS_HEADING in printed, printed
+    assert GETTING_STARTED in printed, printed
 
 
 def test_exception_table_names_real_groups() -> None:
