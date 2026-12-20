@@ -165,11 +165,11 @@ def _check_operator_peer(app, peer_pid):
     This is a process topology guard, not authorization: it keeps a managed
     member terminal from attaching to itself and forming a loop.  R29 removed
     caller classification by identity binding; this check stays (coordinator
-    2026-12-09).  The refusal still carries CALLER_NOT_AUTHORIZED, see KP-308.
+    2026-12-09).  The refusal carries LOCAL_OPERATOR_REQUIRED (#1582, KP-308).
     """
     connector = getattr(app, "_member_terminal_connector", None)
     if connector is not None and peer_pid is not None and connector.owns_peer(peer_pid):
-        raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Terminal viewer requires a local operator.")
+        raise DaemonRequestError(ipc_errors.LOCAL_OPERATOR_REQUIRED, "Terminal viewer requires a local operator.")
 
 
 def started_member_refs(app, spec):

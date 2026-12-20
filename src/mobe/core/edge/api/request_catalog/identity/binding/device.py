@@ -31,6 +31,7 @@ def _spec(name, mutates, parameters, result=_STATE, *, optional=()):
         result_schema=_object(result),
         errors=tuple(MethodError(code=code, description=message) for code, message in (
             (ipc_errors.CALLER_NOT_AUTHORIZED, "A local owner operator with a current bound login is required."),
+            (ipc_errors.LOCAL_OPERATOR_REQUIRED, "The calling process is not the local operator topology."),
             (ipc_errors.INVALID_ARGUMENT, "The signed device event or its subject is invalid."),
             (ipc_errors.DAEMON_UNAVAILABLE, "The owner-home device history could not be confirmed."),
         )),

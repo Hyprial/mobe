@@ -59,7 +59,7 @@ RESULT = obj({
     "cleanupPending": {"type": "boolean"}, "runtime": {"const": "not-verified"},
 })
 ERRORS = tuple(MethodError(code) for code in (
-    codes.INVALID_ARGUMENT, codes.CALLER_NOT_AUTHORIZED, codes.TARGET_NOT_AUTHORIZED,
+    codes.INVALID_ARGUMENT, codes.CALLER_NOT_AUTHORIZED, codes.LOCAL_OPERATOR_REQUIRED, codes.TARGET_NOT_AUTHORIZED,
     codes.AGENT_NOT_FOUND, codes.USER_AGENT_IMMUTABLE, codes.ORG_SOURCE_UNREACHABLE,
     codes.DAEMON_ERROR,
 )) + (MethodError(codes.MODEL_CONFIGURATION_INVALID, {**obj({"phase": TEXT, "reason": TEXT}), "oneOf": [

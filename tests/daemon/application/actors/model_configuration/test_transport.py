@@ -17,6 +17,7 @@ from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.shell.request_http.test_server import _config, _entries, _fake, _http
 from .test_service import configured as configured, app as app, params
 from .test_service import _isolated_environment as _isolated_environment
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configured, tmp_path, monkeypatch):

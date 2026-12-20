@@ -17,6 +17,7 @@ from mobe.kernel import (
     ipc_errors,
     validate_method_example_sets,
 )
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def _sample_catalog():

@@ -10365,6 +10365,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "AGENT_NOT_FOUND"
                         },
                         "message": {
@@ -10937,6 +10953,22 @@
                       "properties": {
                         "code": {
                           "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -13692,6 +13724,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "TARGET_NOT_AUTHORIZED"
                         },
                         "message": {
@@ -14803,6 +14851,22 @@
                       "properties": {
                         "code": {
                           "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -15956,6 +16020,22 @@
                       "properties": {
                         "code": {
                           "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -19874,6 +19954,22 @@
                             "reason"
                           ],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -46634,6 +46730,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
                         "message": {
@@ -55936,6 +56048,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "ADAPTER_NOT_FOUND"
                         },
                         "message": {
@@ -56318,6 +56446,22 @@
                       "properties": {
                         "code": {
                           "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -108361,6 +108505,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_AUTH_UNAVAILABLE"
                         },
                         "message": {
@@ -108967,6 +109127,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_AUTH_UNAVAILABLE"
                         },
                         "message": {
@@ -109498,6 +109674,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_AUTH_UNAVAILABLE"
                         },
                         "message": {
@@ -109956,6 +110148,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_AUTH_UNAVAILABLE"
                         },
                         "message": {
@@ -110293,6 +110501,22 @@
                       "properties": {
                         "code": {
                           "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -110658,6 +110882,22 @@
                       "properties": {
                         "code": {
                           "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -111088,6 +111328,22 @@
                       "properties": {
                         "code": {
                           "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -111607,6 +111863,22 @@
                       "properties": {
                         "code": {
                           "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -112228,6 +112500,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_AUTH_UNAVAILABLE"
                         },
                         "message": {
@@ -112766,6 +113054,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_AUTH_UNAVAILABLE"
                         },
                         "message": {
@@ -113154,6 +113458,22 @@
                       "properties": {
                         "code": {
                           "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -113562,6 +113882,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_AUTH_UNAVAILABLE"
                         },
                         "message": {
@@ -113932,6 +114268,22 @@
                       "properties": {
                         "code": {
                           "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -114670,6 +115022,22 @@
                       "properties": {
                         "code": {
                           "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -123043,6 +123411,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "AGENT_NOT_FOUND",
           "dataSchema": null,
           "description": ""
@@ -123345,6 +123718,11 @@
         },
         {
           "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -129914,6 +130292,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "TARGET_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": ""
@@ -130560,6 +130943,11 @@
         },
         {
           "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -131492,6 +131880,11 @@
         },
         {
           "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -134977,6 +135370,11 @@
             "type": "object"
           },
           "description": "The HTTP readiness gate refused dispatch."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         }
       ],
       "httpBinding": {
@@ -138764,6 +139162,11 @@
       "errors": [
         {
           "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -153617,6 +154020,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "SERVICE_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
@@ -160120,6 +160528,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "ADAPTER_NOT_FOUND",
           "dataSchema": null,
           "description": ""
@@ -160297,6 +160710,11 @@
         },
         {
           "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -160759,6 +161177,11 @@
       "errors": [
         {
           "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -206251,6 +206674,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -206672,6 +207100,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -207011,6 +207444,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -207380,6 +207818,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -207577,6 +208020,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -207731,6 +208179,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -207877,6 +208330,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -208047,6 +208505,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -208470,6 +208933,11 @@
         },
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -209170,6 +209638,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "MODEL_AUTH_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
@@ -209417,6 +209890,11 @@
         },
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -209786,6 +210264,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "MODEL_AUTH_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
@@ -209994,6 +210477,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "MODEL_AUTH_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
@@ -210170,6 +210658,11 @@
         },
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -210373,6 +210866,11 @@
         },
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -210655,6 +211153,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "MODEL_AUTH_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
@@ -210933,6 +211436,11 @@
         },
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -211335,6 +211843,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "MODEL_AUTH_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
@@ -211541,6 +212054,11 @@
         },
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -211776,6 +212294,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "MODEL_AUTH_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
@@ -211992,6 +212515,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "MODEL_AUTH_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
@@ -212198,6 +212726,11 @@
         },
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -212740,6 +213273,11 @@
           "description": "Known agent or non-operator caller refused."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "USER_KEY_ABSENT",
           "dataSchema": null,
           "description": "No local user key."
@@ -212821,6 +213359,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "Known agent or non-operator caller refused."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         },
         {
           "code": "USER_KEY_ABSENT",
@@ -212914,6 +213457,11 @@
           "description": "Known agent or non-operator caller refused."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "USER_KEY_ABSENT",
           "dataSchema": null,
           "description": "No local user key."
@@ -212995,6 +213543,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "Known agent or non-operator caller refused."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         },
         {
           "code": "USER_KEY_ABSENT",
@@ -213095,6 +213648,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "Known agent or non-operator caller refused."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         },
         {
           "code": "USER_KEY_ABSENT",

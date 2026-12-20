@@ -7,6 +7,7 @@ import pytest
 
 from mobe.core.app import composition
 from mobe.core.edge.adapters.provider.magpie import service
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 @pytest.fixture(autouse=True)

@@ -20,6 +20,7 @@ from mobe.kernel import (
     project_http_params_schema,
     validate_method_example_sets,
 )
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 METHOD = "user.provider.setEnabled"
 EXISTING = (

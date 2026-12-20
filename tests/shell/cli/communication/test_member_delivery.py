@@ -75,7 +75,8 @@ def test_denied_peers_cannot_inspect_or_authorize(tmp_path, monkeypatch, origin,
     assert "memberDeliveries" not in inbox
     with pytest.raises(DaemonRequestError) as denied:
         app.handle(METHOD, {**PARAMS, **extra}, _trusted_message_origin=origin)
-    assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    topology = origin == "ipc" and not extra
+    assert denied.value.code == (ipc_errors.LOCAL_OPERATOR_REQUIRED if topology else ipc_errors.CALLER_NOT_AUTHORIZED)
     read.assert_not_called()
     write.assert_not_called()
 

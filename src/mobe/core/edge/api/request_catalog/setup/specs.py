@@ -100,7 +100,11 @@ SECRET_PROVIDER_LIST_SPEC = MethodSpec(
                 "fieldNames": {"type": "array", "items": _STRING}, "routes": MODEL_ROUTES, "connections": MODEL_CONNECTIONS},
             "required": ["entryId", "fieldNames"], "additionalProperties": False}}},
         "required": ["ok", "entries"], "additionalProperties": False},
-    errors=_ERRORS, mode="unary", mutates=False, retry="safe",
+    errors=_ERRORS + (MethodError(
+        ipc_errors.LOCAL_OPERATOR_REQUIRED,
+        description="The calling process is not the local operator topology.",
+    ),),
+    mode="unary", mutates=False, retry="safe",
     audience=("local-operator",), http_exposed=True,
     http_binding=HttpBinding(IdentityBinding("none")), confirmation="none",
     idempotency=IdempotencySpec(mode="safe", scope="agent-secret-catalog"),

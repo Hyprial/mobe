@@ -29,8 +29,7 @@ class _MemberDeliveryRecoveryMixin:
         return result
 
     def _admit_member_delivery_retry(self, params, origin):
-        if not self._is_local_operator(params, origin):
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Delivery retry requires local operator IPC.")
+        self._require_local_operator(params, origin, "Delivery retry requires local operator IPC.")
 
     def _ipc_member_delivery_retry(self, params):
         actor = params["recipient"]

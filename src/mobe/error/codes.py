@@ -316,6 +316,12 @@ Rules:
 - ``FEED_REF_INVALID`` (feed/recap #746, Slice 4c, 2026-12-13): raised by
   ``feed.blocks.ref.resolve`` when ``ref`` does not match the
   ``mobe://feed/<conversationId>/<blockId>`` grammar.
+- ``LOCAL_OPERATOR_REQUIRED`` (#1582, 2026-12-21): a process-topology refusal,
+  not an authorization decision.  An owner-only method reached over local IPC
+  by a peer that is not the local operator topology (a process this home's
+  daemon manages, one of its descendants, or a peer whose ancestry cannot be
+  read) is refused with this code.  Refusals for a worker origin or for
+  identity params stay ``CALLER_NOT_AUTHORIZED``.  See KP-308.
 """
 
 USER_KEY_ABSENT = "USER_KEY_ABSENT"
@@ -472,6 +478,7 @@ IDENTITY_UNBOUND = "IDENTITY_UNBOUND"
 IDENTITY_CONFLICT = "IDENTITY_CONFLICT"
 IDENTITY_SOURCE_UNAVAILABLE = "IDENTITY_SOURCE_UNAVAILABLE"
 CALLER_NOT_AUTHORIZED = "CALLER_NOT_AUTHORIZED"
+LOCAL_OPERATOR_REQUIRED = "LOCAL_OPERATOR_REQUIRED"
 TARGET_NOT_FOUND = "TARGET_NOT_FOUND"
 HOST_BRIDGE_TRANSPORT_ERROR = "HOST_BRIDGE_TRANSPORT_ERROR"
 AGENT_INCARNATION_MISMATCH = "AGENT_INCARNATION_MISMATCH"
