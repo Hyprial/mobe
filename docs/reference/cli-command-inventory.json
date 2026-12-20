@@ -17547,22 +17547,40 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.mobile.commands",
-      "help": "Confirm a pending mobile pairing request for the specified client nodekey.",
+      "help": "Allow the phone that is waiting to pair with this computer.",
       "params": [
         {
           "opts": [
             "client_public"
           ],
           "secondaryOpts": [],
-          "required": true,
+          "required": false,
           "isFlag": false,
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Pending mobile client nodekey to confirm.",
+          "help": "Pending mobile client nodekey; omit to confirm the waiting phone.",
           "nargs": 1,
           "metavar": null,
           "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--yes"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Allow the waiting phone without an interactive prompt.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
           "choices": [],
           "min": null,
           "max": null
