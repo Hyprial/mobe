@@ -32,6 +32,17 @@ Decision notes (cell model OC1a, contract OC0 §1.4.7):
   or another device's OrgFS principal), not a cell authority.  The
   conversation placement passes the local OrgFS author positionally.
 
+Decision notes (#1547 G0, design gui-polls-and-write-locks §B.5 item 1):
+
+- Home matching reads kind, owner and members of a space through the
+  facade's ``placement_view``: one space-lock hold that also returns the
+  meta document's committed revision.  The answer is cached per space and
+  reused while ``placement_revision`` (read without the space lock) still
+  equals the cached revision; every local and remote meta commit moves it.
+  Because the revision comes from the same hold as the data, a commit that
+  lands between two placement reads can only make the next read miss.
+- A facade without ``placement_view`` (test stand-ins) keeps the two reads.
+
 Decision notes (slice HS1):
 
 - One daemon has several ``CellSpaces`` over one facade (the cell runtime's
@@ -95,6 +106,8 @@ class CellSpaces:
     ) -> None:
         self._fs = fs
         self._left_orgs = left_orgs
+        self._cache_lock = threading.Lock()
+        self._placements: dict[str, tuple[bytes, object, frozenset[str]]] = {}
 
     def read_spaces(self) -> tuple[SpaceRef, ...]:
         refs = list(self.org_spaces().values())
@@ -148,14 +161,29 @@ class CellSpaces:
 
     def _matches_home(self, info: SpaceInfo, kind: str | None) -> bool:
         try:
-            return (
-                self._fs.space_meta(info.space_id).get("kind") == kind
-                and {row.user for row in self._fs.members(info.space_id)} == {info.owner}
-            )
+            found, members = self._placement(info.space_id)
         except OrgFsError as error:
             if error.code == "unknown-space":
                 return False
             raise
+        return found == kind and members == {info.owner}
+
+    def _placement(self, space_id: str) -> tuple[object, frozenset[str]]:
+        view = getattr(self._fs, "placement_view", None)
+        if view is None:
+            return (
+                self._fs.space_meta(space_id).get("kind"),
+                frozenset(row.user for row in self._fs.members(space_id)),
+            )
+        revision = self._fs.placement_revision(space_id)
+        with self._cache_lock:
+            cached = self._placements.get(space_id)
+        if cached is not None and revision is not None and cached[0] == revision:
+            return cached[1], cached[2]
+        placement = view(space_id)
+        with self._cache_lock:
+            self._placements[space_id] = (placement.revision, placement.kind, placement.members)
+        return placement.kind, placement.members
 
     def private_space(self, owner: str) -> SpaceRef | None:
         """The owner-home write target; created for the local author on demand."""
