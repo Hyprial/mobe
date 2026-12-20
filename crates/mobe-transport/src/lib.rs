@@ -5,6 +5,7 @@ use std::time::Duration;
 
 pub mod config;
 pub mod diagnostics;
+mod events;
 mod keys;
 mod lanes;
 mod query;
@@ -62,7 +63,7 @@ pub struct TransportSample {
     pub generation: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum TransportEvent {
     SessionOpened,
     SessionClosed,
@@ -357,6 +358,14 @@ impl Transport {
                     .as_ref()
                     .map(|session| session.callback_overflow_count())
             })
+            .unwrap_or(0)
+    }
+
+    pub fn event_count(&self, event: TransportEvent) -> usize {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|session| session.as_ref().map(|session| session.event_count(event)))
             .unwrap_or(0)
     }
 

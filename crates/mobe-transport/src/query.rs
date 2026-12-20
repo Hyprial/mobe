@@ -17,10 +17,12 @@ enum QueryTask {
     Single {
         query: zenoh::query::Query,
         handler: SingleHandler,
+        events: crate::events::EventRecorder,
     },
     Multi {
         query: zenoh::query::Query,
         handler: MultiHandler,
+        events: crate::events::EventRecorder,
     },
 }
 
@@ -54,8 +56,16 @@ fn query_worker(receiver: Arc<Mutex<Receiver<QueryTask>>>) {
             Err(_) => return,
         };
         match task {
-            Ok(QueryTask::Single { query, handler }) => process_single(query, handler),
-            Ok(QueryTask::Multi { query, handler }) => process_multi(query, handler),
+            Ok(QueryTask::Single {
+                query,
+                handler,
+                events,
+            }) => process_single(query, handler, events),
+            Ok(QueryTask::Multi {
+                query,
+                handler,
+                events,
+            }) => process_multi(query, handler, events),
             Err(_) => return,
         }
     }
@@ -64,13 +74,15 @@ fn query_worker(receiver: Arc<Mutex<Receiver<QueryTask>>>) {
 struct QueryGuard {
     query: Option<zenoh::query::Query>,
     complete: bool,
+    events: crate::events::EventRecorder,
 }
 
 impl QueryGuard {
-    fn new(query: zenoh::query::Query) -> Self {
+    fn new(query: zenoh::query::Query, events: crate::events::EventRecorder) -> Self {
         Self {
             query: Some(query),
             complete: false,
+            events,
         }
     }
 
@@ -94,16 +106,37 @@ impl QueryGuard {
 
 impl Drop for QueryGuard {
     fn drop(&mut self) {
-        if !self.complete {
-            let _ = self.reply_error();
+        if self.complete {
+            return;
         }
+        for _ in 0..2 {
+            if self.reply_error() {
+                self.complete = true;
+                return;
+            }
+        }
+        self.events
+            .record(crate::TransportEvent::QueryableDropFailed);
     }
 }
 
-fn process_single(query: zenoh::query::Query, handler: SingleHandler) {
+fn fail_query(guard: &mut QueryGuard) {
+    guard
+        .events
+        .record(crate::TransportEvent::QueryableCallbackFailed);
+    if guard.reply_error() {
+        guard.finish();
+    }
+}
+
+fn process_single(
+    query: zenoh::query::Query,
+    handler: SingleHandler,
+    events: crate::events::EventRecorder,
+) {
     use zenoh::Wait;
 
-    let mut guard = QueryGuard::new(query);
+    let mut guard = QueryGuard::new(query, events);
     let reply_key = guard.query().key_expr().as_str().to_owned();
     match handler(&reply_key) {
         Ok(Some(payload)) => {
@@ -118,18 +151,18 @@ fn process_single(query: zenoh::query::Query, handler: SingleHandler) {
             }
         }
         Ok(None) => guard.finish(),
-        Err(_) => {
-            if guard.reply_error() {
-                guard.finish();
-            }
-        }
+        Err(_) => fail_query(&mut guard),
     }
 }
 
-fn process_multi(query: zenoh::query::Query, handler: MultiHandler) {
+fn process_multi(
+    query: zenoh::query::Query,
+    handler: MultiHandler,
+    events: crate::events::EventRecorder,
+) {
     use zenoh::Wait;
 
-    let mut guard = QueryGuard::new(query);
+    let mut guard = QueryGuard::new(query, events);
     let query_key = guard.query().key_expr().as_str().to_owned();
     let payload = guard
         .query()
@@ -138,9 +171,7 @@ fn process_multi(query: zenoh::query::Query, handler: MultiHandler) {
     let replies = match handler(&query_key, payload.as_deref()) {
         Ok(replies) => replies,
         Err(_) => {
-            if guard.reply_error() {
-                guard.finish();
-            }
+            fail_query(&mut guard);
             return;
         }
     };
@@ -148,9 +179,7 @@ fn process_multi(query: zenoh::query::Query, handler: MultiHandler) {
         let reply_expr = match zenoh::key_expr::KeyExpr::new(reply_key.as_str()) {
             Ok(reply_expr) => reply_expr,
             Err(_) => {
-                if guard.reply_error() {
-                    guard.finish();
-                }
+                fail_query(&mut guard);
                 return;
             }
         };
@@ -189,6 +218,10 @@ impl Session for ZenohSession {
     fn callback_overflow_count(&self) -> u64 {
         self.overflow_count
             .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn event_count(&self, event: crate::TransportEvent) -> usize {
+        self.events.count(event)
     }
 
     fn put(&mut self, key: &str, payload: &[u8]) -> TransportResult<()> {
@@ -276,6 +309,8 @@ impl Session for ZenohSession {
         let handler: SingleHandler = handler.into();
         let sender = self.query_pool.sender();
         let overflow_count = Arc::clone(&self.overflow_count);
+        let events = self.events.clone();
+        let overflow_key = key_expr.to_owned();
         let queryable = self
             .session
             .declare_queryable(key_expr)
@@ -284,9 +319,11 @@ impl Session for ZenohSession {
                 let task = QueryTask::Single {
                     query,
                     handler: Arc::clone(&handler),
+                    events: events.clone(),
                 };
                 if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(task) {
                     overflow_count.fetch_add(1, Ordering::Relaxed);
+                    events.record_overflow(crate::TransportEvent::QueryableOverflow, &overflow_key);
                 }
             })
             .wait()
@@ -310,6 +347,8 @@ impl Session for ZenohSession {
         let handler: MultiHandler = handler.into();
         let sender = self.query_pool.sender();
         let overflow_count = Arc::clone(&self.overflow_count);
+        let events = self.events.clone();
+        let overflow_key = key_expr.to_owned();
         let queryable = self
             .session
             .declare_queryable(key_expr)
@@ -318,9 +357,11 @@ impl Session for ZenohSession {
                 let task = QueryTask::Multi {
                     query,
                     handler: Arc::clone(&handler),
+                    events: events.clone(),
                 };
                 if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(task) {
                     overflow_count.fetch_add(1, Ordering::Relaxed);
+                    events.record_overflow(crate::TransportEvent::QueryableOverflow, &overflow_key);
                 }
             })
             .wait()

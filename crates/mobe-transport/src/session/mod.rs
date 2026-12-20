@@ -11,6 +11,10 @@ pub trait Session: Send {
         0
     }
 
+    fn event_count(&self, _event: crate::TransportEvent) -> usize {
+        0
+    }
+
     fn put(&mut self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
         Err(TransportError::Native(
             "session operation unavailable".to_owned(),
@@ -158,11 +162,13 @@ impl SessionFactory for ZenohSessionFactory {
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
         let overflow_count = Arc::new(AtomicU64::new(0));
+        let events = crate::events::EventRecorder::default();
         let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new()?);
         let query_pool = Arc::new(crate::query::QueryPool::new()?);
         Ok(Box::new(ZenohSession {
             session,
             overflow_count,
+            events,
             callback_lanes,
             query_pool,
         }))
@@ -180,6 +186,7 @@ impl SessionFactory for ZenohSessionFactory {
 pub(crate) struct ZenohSession {
     pub(crate) session: zenoh::Session,
     pub(crate) overflow_count: Arc<AtomicU64>,
+    pub(crate) events: crate::events::EventRecorder,
     pub(crate) callback_lanes: Arc<crate::lanes::CallbackLanes>,
     pub(crate) query_pool: Arc<crate::query::QueryPool>,
 }
