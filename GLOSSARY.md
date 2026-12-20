@@ -49,7 +49,7 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | update track | 更新轨道，脚本安装的安装回执所选 stable、nightly 或 internal | 同一安装的所有 home 共享，下次升级生效，切换不会自动降级 | src/mobe/core/app/updates/receipt.py |
 | daily update schedule | 每日计划：daemon 自动升级调度器按本机时间安排的触发时刻，当前为 03:17 / 15:17 | 有计划不等于开启自动升级；执行仍检查当前 home 的 `autoUpgrade`，脚本安装可在设备设置中修改 | src/mobe/core/app/autoupdate/__init__.py |
 | legacy launcher process count | 系统范围旧进程数：`upgrade.steps.status` 返回的旧 mobe MCP 启动命令进程条目数量 | 来自实时 `ps` 扫描，不是日志、不代表所有旧版本进程；不限当前 home；扫描失败目前也返回空数组 | src/mobe/core/app/upgrade/steps/mcp_entry.py |
-| `daemon.subscribe`（变更订阅） | Daemon Request 的只读 `server-stream` 方法。GUI 经 SSE 接收目录和已获准的对话变更提示，再按历史游标读取 | 不传正文、不确认发送或已读，流序号不是历史游标 | [订阅设计](docs/design/gui-sse-2026-12-18.md)（#1286，待实现） |
+| `daemon.subscribe`（变更订阅） | Daemon Request 的只读 `server-stream` 方法。GUI 经 SSE 接收目录、Agent 目录（`agents` 帧）和已获准的对话变更提示，再按历史游标或 `agent.list` 读取 | 不传正文或 Agent 行数据、不确认发送或已读，流序号不是历史游标；手机订阅不发 `agents` | [订阅设计](docs/design/gui-sse-2026-12-18.md)（#1286）、[轮询改订阅](docs/design/gui-polls-and-write-locks-2026-12-20.md)（#1540，`agents` 帧待实现） |
 | GUI login prerequisite | GUI 登录前置：账号状态确认后才挂载业务内容及其读取控制器，退出后移除；未登录业务页提示先登录 | 本机服务会话不等于账号登录；界面门槛不替代后端授权；账号未知不能当作已登录 | gui/src/app/AppShell.tsx、gui/src/features/account/impl/useAccountSettings.ts |
 | runtime diagnostics | 运行诊断：`top.snapshot` 的观测时间、Agent 条目数和滞留收件人条目数 | 替代设备页“在线诊断”；条目数不等于在线数、异常数或健康结论 | gui/src/features/settings/impl/diagnostic/api.ts |
 | log event summary | 日志事件摘要：`log.page` 返回的时间、级别、组件和事件安全投影 | 每页 20 条，沿 cursor 翻页，显示页码和上一页/下一页；不宣称已知总页数；不包含消息正文，按文件分页而非全局时间顺序；adapter 组件称“平台接入” | gui/src/features/settings/impl/logs/LogsSection.tsx |

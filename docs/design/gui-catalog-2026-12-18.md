@@ -29,6 +29,8 @@
 
 ## 与 #1286 的分工
 
+2026-12-20 起，派发前探测在 host 自持订阅流健康时由流代替，见[轮询改订阅](../reference/decisions.md#d-gui-push-polls)。身份、就绪、契约与逐次授权检查仍保留，就绪变化改由流上的终止性 `catalog` 帧送达。
+
 `daemon.subscribe` 的 `event: catalog` 使用下面的扁平数据，`event` 与 `type` 一致，`seq` 是本连接内的正整数。
 
 ```json
