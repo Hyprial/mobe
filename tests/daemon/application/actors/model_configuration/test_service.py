@@ -10,6 +10,7 @@ from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from tests.daemon.application.actors.model_binding.test_connection import configured as configured
 from tests.daemon.application.actors.model_binding.test_destroy import app as app
 from tests.identity.agents.home.roots.lifecycle.support import _isolated_environment as _isolated_environment
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def params(configured):
