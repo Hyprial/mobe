@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.daemon import audience_for_sender
+from mobe.core.domain.messaging.interface import audience_for_sender
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
     lark_alarm_destination,
     lark_reply_adapter,

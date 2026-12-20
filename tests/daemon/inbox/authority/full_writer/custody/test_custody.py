@@ -29,7 +29,9 @@ from pathlib import Path
 import pytest
 from mobe.core.engine import ActorState, AdmissionResult
 from mobe.kernel.impl.contracts.ports import PortAdmission, PortCommandRejected
-from mobe.daemon import ALARM_THROTTLE_WINDOW_MS, Alarm, AlarmResult
+from mobe.core.domain.messaging.interface import AlarmResult
+from mobe.core.domain.messaging.interface import Alarm
+from mobe.core.domain.messaging.interface import ALARM_THROTTLE_WINDOW_MS
 from mobe.core.domain.messaging.inbox import DeliveryCustodyCoordinator, DeliveryCustodyFacade, DeliveryLifecycle, InboxMessage, MemoryDeliveryTransport
 from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent
 from mobe.core.domain.messaging.inbox.service import InboxService

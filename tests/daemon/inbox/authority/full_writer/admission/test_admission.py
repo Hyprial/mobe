@@ -6,7 +6,8 @@ import threading
 from pathlib import Path
 import pytest
 from mobe.core.engine import ActorState
-from mobe.daemon import Alarm, AlarmResult
+from mobe.core.domain.messaging.interface import AlarmResult
+from mobe.core.domain.messaging.interface import Alarm
 from mobe.core.app.application import DaemonApplication
 from mobe.core.domain.messaging.inbox import DEFAULT_HOLD_TTL_MS, ActorAlarmEmitter, DeliveryCustodyCoordinator, DeliveryCustodyFacade, DeliveryLifecycle, InboxMessage, MemoryDeliveryTransport
 from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent

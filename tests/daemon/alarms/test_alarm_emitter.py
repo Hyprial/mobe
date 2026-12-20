@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mobe.daemon import Alarm, AlarmEmitter
+from mobe.core.domain.messaging.interface import AlarmEmitter
+
+from mobe.core.domain.messaging.interface import Alarm
 from mobe.kernel.impl.log import Logger
 
 

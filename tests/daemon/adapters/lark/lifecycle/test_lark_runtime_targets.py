@@ -407,7 +407,8 @@ def test_worker_rejects_unsafe_or_oversized_runtime_target_fields(
 def test_worker_alarms_give_the_adapter_an_emitter_exactly_when_a_logger_is_given(
     tmp_path: Path, actor_host
 ) -> None:
-    from mobe.daemon import Alarm, AlarmEmitter
+    from mobe.core.domain.messaging.interface import AlarmEmitter
+    from mobe.core.domain.messaging.interface import Alarm
     from mobe.kernel import Logger
 
     built: list[tuple[LarkAdapter, _InboundLark]] = []

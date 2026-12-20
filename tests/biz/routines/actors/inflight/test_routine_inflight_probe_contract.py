@@ -29,7 +29,9 @@ from tests.biz.routines.actors.inflight.test_routine_paused_completion_orphan im
 def _store_with_graph(state: Path) -> str:
     """Create one real graph row and return its id (the probe reads this row)."""
 
-    from mobe.daemon import PacGraphStore, create_graph
+    from mobe.core.domain.pac.interface import PacGraphStore
+
+    from mobe.core.domain.pac.interface import create_graph
 
     store = PacGraphStore(default_graph_db(state))
     try:
@@ -44,7 +46,7 @@ def _store_with_graph(state: Path) -> str:
 
 
 def default_graph_db(state: Path):
-    from mobe.daemon import default_database_path
+    from mobe.core.domain.pac.interface import default_database_path
 
     return default_database_path(state)
 

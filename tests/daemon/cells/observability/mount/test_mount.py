@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.daemon import cell_observation
+from mobe.core.domain.cells.interface import cell_observation
 from mobe.core.app.composition import AgentIdentityProjectionView, CorrelatedDomainEvents, HarnessPortClient
 from mobe.core.app.composition.cell_observation import CellObservationView
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
