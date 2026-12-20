@@ -8,15 +8,16 @@
 Submitted-by: agent:<URI>
 
 <!-- Declaration lines are matched per line, so they follow this comment fine.
-     skill-declaration accepts EXACTLY two forms:
+     The rules live in CONTRIBUTING.md「提交与 Pull Request」.
+     Skill-Impact (CLI or skill changes; a reminder, never red), exactly one of:
          Skill-Impact: updated
          Skill-Impact: not-needed: <reason>
-     Do NOT append free text after `updated` -- `Skill-Impact: updated: <reason>`
-     is rejected (#1310); put the reason on `not-needed` instead.
-     contract-impact is per line too: use
+     Contract-Impact (blocking check in contributing-rules), only when published
+     field semantics change without a same-PR `contract/` sync:
          Contract-Impact: <why this release is safe>
-     only when published field semantics change without a same-PR `contract/`
-     sync. See AGENTS.md, section 提交与 PR. -->
+     Changelog (a reminder, never red): a user-facing change adds a line under
+     `## [Next]` in CHANGELOG.md; when a product path changed but no line is needed:
+         Changelog: not-needed: <reason> -->
 
 ## Summary
 
@@ -24,7 +25,8 @@ Submitted-by: agent:<URI>
 
 ## Evidence
 
-<!-- Separate measured results from inference and unverified assumptions. -->
+<!-- Verification commands and their results. Separate measured results from
+     inference and unverified assumptions; write UNKNOWN or BLOCKED for what was not run. -->
 
 ## Architecture
 
@@ -41,11 +43,6 @@ Submitted-by: agent:<URI>
 - 生成物：
 - 契约影响：
 - actor turn 等待：
-
-## Local gates:
-
-<!-- Required for PRs targeting intg/batch-*: list each local command, test paths,
-its PASS/FAIL/BLOCKED/NOT_RUN result, and exact pass/skip counts. -->
 
 ## Checklist
 

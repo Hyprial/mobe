@@ -62,14 +62,6 @@
         "count": 1
       }
     },
-    ".agents/skills/mobe-e2e/references/verifier-protocol.md": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
     ".github/CODEOWNERS": {
       "Hyprial": {
         "categories": [

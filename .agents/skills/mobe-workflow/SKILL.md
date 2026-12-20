@@ -41,23 +41,16 @@ execute requires a headless actor; interactive actors may plan, dispatch or
 review. State the branch/worktree and the first verifiable output checkpoint.
 Metadata is not an executable approval gate: an approval must be a graph node.
 
-For repository work, land into `dev` first. Work that needs several layers goes
-through one integration branch per line, `intg/<line>`: the line lead merges each
-layer into it once local gates pass (every test file that calls the changed code,
-plus the static gates) without waiting for public CI, and opens a node pull
-request to `dev` only at a milestone, when another line depends on the work, or
-at a release cut; the node pull request runs the full CI and is merged by the
-coordinator. See the [integration-branch workflow](../intg-workflow/SKILL.md).
-When its handwritten diff exceeds the architecture review budget, the review runs
-against the node PR's declared `## Architecture` section; no split is required.
-Record generator inputs for generated
-outputs. For mechanical replay, commit the LibCST manifest and put
-`/architecture-review replay <manifest.json>` on its own line in the PR body.
-Set `baseline_commit` to the exact PR base and rerun review after retargeting.
+For repository work, land into `dev` first. Layered work goes through one
+integration branch per line; see the [integration-branch workflow](../intg-workflow/SKILL.md).
+PR body, ready comment and merge rules live in
+[CONTRIBUTING.md](../../../CONTRIBUTING.md#提交与-pull-request); the Architecture section and
+LibCST replay rules live in [AGENTS.md](../../../AGENTS.md#提交与-pr).
 Release and stable tags select reviewed commit heads; a cleanup or integration task does not
 authorize publishing a version. Check the current release hold and workflow
-policy before a separately authorized release. Changes under
-`.github/workflows/` need an Allen merge gate.
+policy before a separately authorized release. Only signing, credential and release
+workflow changes need the owner to merge them
+([d-workflow-merge](../../../docs/reference/decisions.md#d-workflow-merge)).
 
 Work tracking documents under an organization's `work/` directory are ordinary
 OrgFS text. `mobe org work ls/show` are read shortcuts; use `org fs read`
