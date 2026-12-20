@@ -39,10 +39,10 @@ def test_registered_maintenance_reads_keep_legacy_params_and_result(app, monkeyp
     from mobe.core.app.upgrade.steps import mcp_entry
 
     monkeypatch.setattr(mcp_entry, 'legacy_processes', lambda: [])
-    app._ipc_upgrade_steps_status = lambda: {
+    app.upgrade_steps_status = lambda: {
         **upgrade_step_status(app.state_dir), 'legacyProcesses': mcp_entry.legacy_processes(),
     }
-    assert app.handle('autoupdate.status', params) == app._ipc_autoupdate_status()
+    assert app.handle('autoupdate.status', params) == app.autoupdate_status()
     assert app.handle('upgrade.steps.status', params) == {
         **upgrade_step_status(app.state_dir), 'legacyProcesses': [],
     }

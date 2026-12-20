@@ -260,7 +260,7 @@ def test_missing_scheduler_preserves_legacy_attribute_error_and_wire_daemon_erro
             del app._autoupdate
 
         with pytest.raises(AttributeError) as producer_error:
-            app._ipc_autoupdate_trigger()
+            app.autoupdate_trigger()
         with pytest.raises(AttributeError) as registry_error:
             METHOD_REGISTRY.invoke(app, "autoupdate.trigger", {})
         assert str(registry_error.value) == str(producer_error.value)

@@ -26,6 +26,7 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.application_port import FakeMaintenancePort
 
 CONTROL_METHODS = ("autoupdate.trigger", "down")
 DOWN_PARAM_FIELDS = frozenset({"all", "agentsOnly", "target", "provider"})
@@ -247,7 +248,7 @@ class RecordingLifecycleManager:
         return True
 
 
-class ProxyApp:
+class ProxyApp(FakeMaintenancePort):
     def __init__(
         self,
         *,
@@ -275,7 +276,7 @@ class ProxyApp:
             else None
         )
 
-    def _ipc_autoupdate_trigger(self) -> Any:
+    def autoupdate_trigger(self) -> Any:
         self.calls.append(("autoupdate.trigger", None))
         if self.error is not None:
             raise self.error

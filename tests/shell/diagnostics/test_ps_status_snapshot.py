@@ -270,7 +270,7 @@ def test_ps_exposes_hook_lane_overflow_counters(tmp_path: Path) -> None:
         "HookStatus", (), {"projection": lambda self: (lane,)}
     )()
 
-    assert app._ipc_ps({})["daemon"]["hooks"] == [
+    assert app.ps({})["daemon"]["hooks"] == [
         {
             "name": "consumer:test",
             "events": ["turn.completed"],

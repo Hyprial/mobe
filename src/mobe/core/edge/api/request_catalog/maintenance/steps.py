@@ -7,6 +7,8 @@ from mobe.kernel import IdempotencySpec, MethodError, MethodExample, MethodExamp
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import MaintenancePort
+
 
 _JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}
 
@@ -55,8 +57,8 @@ UPGRADE_STEP_EXAMPLES = (MethodExampleSet(
 ),)
 
 
-def upgrade_steps_status(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
-    return app._ipc_upgrade_steps_status()
+def upgrade_steps_status(app: MaintenancePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
+    return app.upgrade_steps_status()
 
 
 UPGRADE_STEP_BINDINGS = ((UPGRADE_STEPS_STATUS_SPEC, upgrade_steps_status),)
