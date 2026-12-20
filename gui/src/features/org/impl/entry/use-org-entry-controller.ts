@@ -215,7 +215,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     ? parseOrgAddressInput(draft)?.orgId
     : undefined;
   const existingMembership = requestedId === undefined ? undefined : domain.snapshot.orgs?.find((org) =>
-    org.id === `group-${requestedId}` && org.spaceId === requestedId && org.lifecycle === 'active'
+    org.id === `group-${requestedId}` && org.spaceId === requestedId && org.lifecycle === 'active' && !org.legacyActive
     && (org.role === 'owner' || org.role === 'member') && !org.namePending
     && org.authority?.syncState !== 'waiting-for-sync' && org.authority?.syncState !== 'pending',
   );

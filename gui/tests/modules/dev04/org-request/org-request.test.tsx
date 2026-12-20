@@ -58,6 +58,7 @@ describe('org request mailbox: request join flow', () => {
   it.each([
     ['a legacy directory', { org: 'group-old' }],
     ['a different space', { spaceId: 'ddddddda-1234-4234-8234-123456789abc' }],
+    ['a canonical directory with a legacy status', { state: 'legacy-active' }],
     ['an unfinished membership', { state: 'partial' }],
     ['a pending sync', { authority: {
       policy: 'owner-grant', authorities: [], eligibleDevices: [], syncState: 'waiting-for-sync',
