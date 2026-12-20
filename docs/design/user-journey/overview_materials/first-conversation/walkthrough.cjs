@@ -2,7 +2,7 @@ const { chromium } = require(
   require.resolve("playwright", {
     paths: [
       process.env.MOBE_DEPENDENCIES ||
-        require("path").resolve(__dirname, "../recording/withdraw-post"),
+        require("path").resolve(__dirname, "../../recording/withdraw-post"),
     ],
   }),
 );

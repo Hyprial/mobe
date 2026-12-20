@@ -35,7 +35,7 @@
 
 ## 研发需补充的能力
 
-[打包说明](../../../../packaging/legal/README.md)已将 Magpie 排除在安装包外。[现有网关服务](../../../../src/mobe/core/edge/adapters/provider/magpie/service.py)调用本机的 Magpie 程序安装或启动后台服务。程序缺失时返回 `service_missing`。下载安装程序与启动后台服务是两个独立步骤。
+[打包说明](../../../../../packaging/legal/README.md)已将 Magpie 排除在安装包外。[现有网关服务](../../../../../src/mobe/core/edge/adapters/provider/magpie/service.py)调用本机的 Magpie 程序安装或启动后台服务。程序缺失时返回 `service_missing`。下载安装程序与启动后台服务是两个独立步骤。
 
 | 环节 | 正式产品的要求与验收条件 |
 | --- | --- |

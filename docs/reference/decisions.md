@@ -63,7 +63,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
-| <a id="d-device-tools"></a>当前设备的第三方依赖按需检测和安装 | 2026-12-17 | Issue #912、[双人演示交接](../design/user-journey/dual-demo-522/README.md)（#1177）、[四个本机操作员方法与安装契约](../../contract/identity/device-tools.md) | 提交评审，合入后约束实现 | 登录与协作不依赖个人 AI。仅本机操作员可发起检测、批准安装、查询和取消。每个 daemon 同时一个任务，安装与服务、授权和模型绑定分开核对 | 逐项确认 Magpie 固定资产、适用条款和平台。回执失效后复检，禁止自动重发。未确认的资产仅提供手动指引 |
+| <a id="d-device-tools"></a>当前设备的第三方依赖按需检测和安装 | 2026-12-17 | Issue #912、[双人演示交接](../design/user-journey/overview_materials/dual-demo-522/README.md)（#1177）、[四个本机操作员方法与安装契约](../../contract/identity/device-tools.md) | 提交评审，合入后约束实现 | 登录与协作不依赖个人 AI。仅本机操作员可发起检测、批准安装、查询和取消。每个 daemon 同时一个任务，安装与服务、授权和模型绑定分开核对 | 逐项确认 Magpie 固定资产、适用条款和平台。回执失效后复检，禁止自动重发。未确认的资产仅提供手动指引 |
 | <a id="d-org-authority-recovery"></a>多授权方的凭据刷新与复归设备成员补齐 | 2026-12-18 | [恢复设计](../design/org-authority-refresh-and-rejoin.md)（#1224） | 提交评审，合入后约束实现 | 由凭据层完成已开始的刷新。复归授权方从已信任的授权方补齐传输记录，再应用组织文档中的授权列表 | #1221、#1222。核对刷新中断、三端传输就绪与托管冷启动 |
 | <a id="d-daemon"></a>daemon 作为唯一常驻后端，GUI 先确保 daemon | 2026-11-15 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | bootstrap、GUI launcher | 关闭界面不停止 daemon |
 | <a id="d-login"></a>init 不登录，登录统一由 daemon 托管 | 2026-11-18 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | init、login、auth.relogin | 检查历史 CLI 和 HTTP 登录说明 |

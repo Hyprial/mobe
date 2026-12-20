@@ -18,8 +18,8 @@ journey:
   - 陈瑞华于 2026-12-08 确认 D01–D04、帖子分享和个人点赞收藏筛选。
   - 本轮确认的提及、手动总结、发布提示原帖入口及普通评论展示。
   - 84 秒全屏无声版中的演示数据
-  recording_prototypes: prototype/manifest.json
-  workflow: 流程.md
+  recording_prototypes: ../prototype/manifest.json
+  workflow: ../流程.md
   handoff_checks:
   - B08
   - B09

@@ -10,18 +10,18 @@
 | --- | --- |
 | Build 课堂 | [课堂六步与课后观察](scenarios/build-classroom/README.md) · [角色泳道图](scenarios/build-classroom/build-swimlane.svg) |
 
-### 通用环节的案例与验证材料
+## 总旅程的验证材料
 
-以下四项沿用原路径，供演示和录制脚本复用。通用规则以总旅程为准。
+[overview_materials](overview_materials/) 存放以下四项材料。通用规则以总旅程为准。
 
 | 案例 | 验证材料 |
 | --- | --- |
-| 首次使用与个人问答（P0–P2） | [首次对话](first-conversation/journey.yaml) · [操作卡片](first-conversation/guide-cards.md) |
-| [外部用户加入服务群并获得回复 · Issue #1279](https://github.com/Hyprial/mobe/issues/1279)（P3–P5） | [双人演示](dual-demo-522/README.md) · [Issue #1265](https://github.com/Hyprial/mobe/issues/1265) |
-| 群聊与动态（P5） | [下方验收清单](#群聊与动态) · [场景数据](group-feed.yaml) · [分享](recording/share-via-feishu/README.md) · [删除](recording/withdraw-post/SCRIPT.md) · [回复恢复](recording/reply-recovery/journey.yaml) |
-| 跨成员接力（P5、P6） | [任务交接](member-agent-handoff.yaml) · [录制脚本](recording/member-agent-handoff/SCRIPT.md) |
+| 首次使用与个人问答（P0–P2） | [首次对话](overview_materials/first-conversation/journey.yaml) · [操作卡片](overview_materials/first-conversation/guide-cards.md) |
+| [外部用户加入服务群并获得回复 · Issue #1279](https://github.com/Hyprial/mobe/issues/1279)（P3–P5） | [双人演示](overview_materials/dual-demo-522/README.md) · [Issue #1265](https://github.com/Hyprial/mobe/issues/1265) |
+| 群聊与动态（P5） | [下方验收清单](#群聊与动态) · [场景数据](overview_materials/group-feed.yaml) · [分享](recording/share-via-feishu/README.md) · [删除](recording/withdraw-post/SCRIPT.md) · [回复恢复](recording/reply-recovery/journey.yaml) |
+| 跨成员接力（P5、P6） | [任务交接](overview_materials/member-agent-handoff.yaml) · [录制脚本](recording/member-agent-handoff/SCRIPT.md) |
 
-新场景放在 `scenarios/<场景名>/`，说明和配图放在同一目录。场景引用总旅程编号，只补充角色、交接条件和例外。已有场景保留原路径，供脚本和旧链接继续使用。维护方法见[制作流程](流程.md)。
+新场景放在 `scenarios/<场景名>/`，说明和配图放在同一目录。场景引用总旅程编号，只补充角色、交接条件和例外。维护方法见[制作流程](流程.md)。
 
 <a id="群聊与动态"></a>
 
@@ -31,7 +31,7 @@ Alice 在设计评审群把一张小结发成动态。读者可以从动态继�
 
 **12 月 8 日交接入口**　下载[最新演示 HTML](prototype/current.html)后用浏览器打开。交接版使用示例组织 Acme。要复现某支片，从[录制原型索引](prototype/README.md)按片名取回对应版本。复演第 3 支的新流程，请打开[飞书演示对话说明](recording/share-via-feishu/README.md)。第 3 支为 66 秒全屏无声的飞书消息流程；旧 54 秒版保留为历史记录。
 
-**阅读顺序**　先读主线和下方两项固定交接验收，再看[规则表](#规则表)。共 10 个主线场景、58 个其他场景。D01–D04、D11 已确认。D05–D10、D12 共 7 项待决定。[完整 YAML 清单](group-feed.yaml) · [制作流程与复用模板](流程.md)
+**阅读顺序**　先读主线和下方两项固定交接验收，再看[规则表](#规则表)。共 10 个主线场景、58 个其他场景。D01–D04、D11 已确认。D05–D10、D12 共 7 项待决定。[完整 YAML 清单](overview_materials/group-feed.yaml) · [制作流程与复用模板](流程.md)
 
 ## 视频后期
 
@@ -54,7 +54,7 @@ npm run studio
 | 分享原帖与找回 | `ShareAndFind` | `npm run render:share` | 66 秒 |
 | 已有回复时更新结论 | `UpdateConclusion` | `npm run render:update` | 108 秒 |
 
-导出文件位于 `remotion/out/`。Git 保存无字幕素材、字幕时间和镜头参数，忽略 MP4。第 3 支飞书消息流程与旧片分别使用下方对应的录制说明。第 4 支沿用原录制脚本与匹配版本。每支片的采集版本和成片摘要见 [group-feed.yaml](group-feed.yaml)。
+导出文件位于 `remotion/out/`。Git 保存无字幕素材、字幕时间和镜头参数，忽略 MP4。第 3 支飞书消息流程与旧片分别使用下方对应的录制说明。第 4 支沿用原录制脚本与匹配版本。每支片的采集版本和成片摘要见 [group-feed.yaml](overview_materials/group-feed.yaml)。
 
 ### 重录第 3 支
 
@@ -84,7 +84,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 1. 继续使用刚才的 `scene` 和 `tools_dir`。运行 `node "$scene/build-film.cjs" "$tools_dir/take"`。脚本核对素材帧数和时长，然后把根据这次操作时间生成的字幕和场景写入 `$tools_dir/take/film.json`。
 2. 打开新生成的 `film.json`，读取 `asset` 文件名。把本次录制目录里的同名 WebM 复制到 `docs/design/user-journey/remotion/public/`。第 3 支使用 `share.webm`，第 4 支使用 `update-conclusion.webm`。
 3. 打开 `remotion/src/films.json`。按 `id` 找到 `ShareAndFind` 或 `UpdateConclusion`，用刚生成的完整对象替换该条目并保存。其余三支影片沿用原来的素材和字幕。
-4. 进入 `docs/design/user-journey/remotion`，运行 `npm run typecheck`，再用 `npm run studio` 核对字幕与动作。第 3 支运行 `npm run render:share`，得到 `out/share-and-find.mp4`；第 4 支运行 `npm run render:update`，得到 `out/update-conclusion.mp4`。成片验收通过后，在 `group-feed.yaml` 的对应影片条目更新实际时间、录制版本和文件摘要。
+4. 进入 `docs/design/user-journey/remotion`，运行 `npm run typecheck`，再用 `npm run studio` 核对字幕与动作。第 3 支运行 `npm run render:share`，得到 `out/share-and-find.mp4`；第 4 支运行 `npm run render:update`，得到 `out/update-conclusion.mp4`。成片验收通过后，在 `overview_materials/group-feed.yaml` 的对应影片条目更新实际时间、录制版本和文件摘要。
 
 ## 视频计划
 
@@ -221,7 +221,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 ## 规则表
 
-此表与场景表从 [group-feed.yaml](group-feed.yaml) 读取。更正规则时先改 YAML，再同步首页。
+此表与场景表从 [group-feed.yaml](overview_materials/group-feed.yaml) 读取。更正规则时先改 YAML，再同步首页。
 
 ### 已确认
 
@@ -354,7 +354,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 产品决定见交接决定，接口与动作分别见动作表和待补能力。组织内可见、卡内发布、发布后标签固定和回来源卡均有交接依据。系统通知、动态小点、互动数字和跨入口已读按 D01、D02 验收；引用对象和后续结论按 D03、D04 验收。小结由成员请求生成；撤回规则仍待选择。预置消息和本地模拟回复只用于演示。
 
-原型验收 覆盖提及、手动总结、发布提示和普通评论。Alice 主片验收 对应提及与小结版。上版成片验收 保留了小周短片与首版 Alice 主片的检查结果。机器可读的分镜、操作、断言和实际时标在 [group-feed.yaml](group-feed.yaml) 的 `recordings` 中。
+原型验收 覆盖提及、手动总结、发布提示和普通评论。Alice 主片验收 对应提及与小结版。上版成片验收 保留了小周短片与首版 Alice 主片的检查结果。机器可读的分镜、操作、断言和实际时标在 [group-feed.yaml](overview_materials/group-feed.yaml) 的 `recordings` 中。
 
 ## 用户旅程的写法
 

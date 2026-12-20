@@ -7,9 +7,9 @@ P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一�
 | 可复用环节 | 电脑 | 手机配对路径 |
 | --- | --- | --- |
 | 取得应用、确认身份与设备 | P0、P1、P8 | M0、M1、M2 |
-| [首次问答](first-conversation/journey.yaml)与创建 Agent | P2、P6 | 已有会话的读写见 M3 |
-| [加入组织与私聊](dual-demo-522/README.md)、[课堂任务查询](scenarios/build-classroom/README.md) | P3、P4 | 已有私聊见 M3 |
-| [群聊与动态](README.md)、[跨成员接力](member-agent-handoff.yaml)与[服务授权](../service-grant-2026-11-27.md) | P5、P7 | M3、M4 |
+| [首次问答](overview_materials/first-conversation/journey.yaml)与创建 Agent | P2、P6 | 已有会话的读写见 M3 |
+| [加入组织与私聊](overview_materials/dual-demo-522/README.md)、[课堂任务查询](scenarios/build-classroom/README.md) | P3、P4 | 已有私聊见 M3 |
+| [群聊与动态](README.md)、[跨成员接力](overview_materials/member-agent-handoff.yaml)与[服务授权](../service-grant-2026-11-27.md) | P5、P7 | M3、M4 |
 | 切换设备、恢复连接、撤销配对 | P8 | M2、M5，另查第 4 节 |
 
 **继承规则。** 通用操作和恢复方式只在本页维护。场景引用稳定编号，补充角色、对象、交接条件和例外。通用标准变化时，同次检查所有引用场景和泳道图。新增独立操作使用新编号，停用编号保留去向，不挪给其他操作。
@@ -22,7 +22,8 @@ P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一�
 
 | 日期 | 修改摘要 | 关联 Issue | 版本 |
 | --- | --- | --- | --- |
-| 2026-12-20 | 按已确认的手机首版方案更新电脑分流、配对与跨端验收 | [#1340](https://github.com/Hyprial/mobe/issues/1340) | 当前页 |
+| 2026-12-20 | 将四项通用验证材料归入 overview_materials，操作和通过标准不变 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | 当前页 |
+| 2026-12-20 | 按已确认的手机首版方案更新电脑分流、配对与跨端验收 | [#1340](https://github.com/Hyprial/mobe/issues/1340) | [278af9ff6](https://github.com/Hyprial/mobe/blob/278af9ff6bbffe727685f10412eee84823e50ebf/docs/design/user-journey/overview.md) |
 | 2026-12-20 | 明确总旅程与场景的维护方式，更新课堂入口 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [6d9d79e1f](https://github.com/Hyprial/mobe/blob/6d9d79e1f7d825dfe361f487e9151141108c1661/docs/design/user-journey/overview.md) |
 | 2026-12-20 | 补充 P7 找回服务并用于新任务的路径 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [80a1a022e](https://github.com/Hyprial/mobe/blob/80a1a022e0995d0a25122d3b8195ebde5e156b49/docs/design/user-journey/overview.md) |
 | 2026-12-19 | 分开通用操作与课堂场景，六项取舍恢复为待确认 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [bfbf24ad4](https://github.com/Hyprial/mobe/blob/bfbf24ad48013080ca5e3c90db283585e8e2d37b/docs/design/user-journey/overview.md) |
