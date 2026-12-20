@@ -1,5 +1,11 @@
 """IPC network methods bound to the existing forwarding operations."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from mobe.core.edge.api.ports import NetworkPort
 from mobe.kernel import EXPOSURE_KINDS, UNREVOKED_CODES, HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
 _JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}
@@ -87,24 +93,49 @@ MODEL_GATEWAY = _spec("network.modelGateway", _GATEWAY, {}, mutates=False)
 PEER_KEY = _spec("network.peerKey", _PEER_RESULT, {"addr": {"type": "string"}}, mutates=True)
 
 
-def expose(app, params, *, trusted_message_origin=None):
-    return app._ipc_network_expose(params)
+def expose(
+    app: NetworkPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    return app.network_expose(params)
 
 
-def unexpose(app, params, *, trusted_message_origin=None):
-    return app._ipc_network_unexpose(params)
+def unexpose(
+    app: NetworkPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    return app.network_unexpose(params)
 
 
-def exposures(app, params, *, trusted_message_origin=None):
-    return app._ipc_network_exposures()
+def exposures(
+    app: NetworkPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    return app.network_exposures()
 
 
-def model_gateway(app, params, *, trusted_message_origin=None):
-    return app._ipc_network_model_gateway()
+def model_gateway(
+    app: NetworkPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    return app.network_model_gateway()
 
 
-def peer_key(app, params, *, trusted_message_origin=None):
-    return app._ipc_network_peer_key(params)
+def peer_key(
+    app: NetworkPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    return app.network_peer_key(params)
 
 
 NETWORK_BINDINGS = ((EXPOSE, expose), (UNEXPOSE, unexpose), (EXPOSURES, exposures), (MODEL_GATEWAY, model_gateway), (PEER_KEY, peer_key))

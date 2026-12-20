@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "dc350f9c404daee10735b8a51959bca9d4cc30a2",
+  "rules": [
+    {
+      "rule_id": "port-network.member-rename.network_expose",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication network-domain members to public NetworkPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_network_expose",
+      "new_name": "network_expose",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/network/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-network.member-rename.network_unexpose",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication network-domain members to public NetworkPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_network_unexpose",
+      "new_name": "network_unexpose",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/network/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-network.member-rename.network_exposures",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication network-domain members to public NetworkPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_network_exposures",
+      "new_name": "network_exposures",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/network/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-network.member-rename.network_model_gateway",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication network-domain members to public NetworkPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_network_model_gateway",
+      "new_name": "network_model_gateway",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/network/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-network.member-rename.network_peer_key",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication network-domain members to public NetworkPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_network_peer_key",
+      "new_name": "network_peer_key",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/network/__init__.py"
+      ]
+    }
+  ]
+}

@@ -6,6 +6,7 @@ from typing import Protocol, runtime_checkable
 
 from .adapter import AdapterPort, AdapterRemoval
 from .maintenance import MaintenancePort
+from .network import NetworkPort
 from .routine import RoutinePort
 from .workflow import WorkflowPort
 
@@ -19,6 +20,7 @@ __all__ = [
     "AdapterPort",
     "AdapterRemoval",
     "MaintenancePort",
+    "NetworkPort",
     "RoutinePort",
     "RoutineWorkflowPort",
     "WorkflowPort",

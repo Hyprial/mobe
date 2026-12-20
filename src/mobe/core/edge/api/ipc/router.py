@@ -399,7 +399,7 @@ class _IpcDispatchMixin:
             inner_method, inner_params, _trusted_message_origin="worker"
         )
 
-    def _ipc_network_exposures(self) -> Any:
+    def network_exposures(self) -> Any:
         return {
             "exposures": self._exposure_store.list(),
             "rejected": self._exposure_store.rejected(),
@@ -421,14 +421,14 @@ class _IpcDispatchMixin:
             return None
         return target, port, matches[0] if matches else None
 
-    def _ipc_network_model_gateway(self) -> dict[str, object]:
+    def network_model_gateway(self) -> dict[str, object]:
         gateway = self._verified_model_gateway()
         if gateway is None:
             return {"ready": False, "port": None, "exposurePort": None}
         _, port, exposure_port = gateway
         return {"ready": True, "port": port, "exposurePort": exposure_port}
 
-    def _ipc_network_expose(self, params) -> Any:
+    def network_expose(self, params) -> Any:
         port = params.get("port")
         target = params.get("target")
         proxy_protocol = params.get("proxyProtocol", "v2")
@@ -579,7 +579,7 @@ class _IpcDispatchMixin:
         remove()
         return []
 
-    def _ipc_network_unexpose(self, params) -> Any:
+    def network_unexpose(self, params) -> Any:
         port = params.get("port")
         if (
             not isinstance(port, int)
@@ -606,7 +606,7 @@ class _IpcDispatchMixin:
             raise DaemonRequestError(code, str(error)) from error
         return {"port": port, "removed": True, "unrevoked": unrevoked}
 
-    def _ipc_network_peer_key(self, params) -> Any:
+    def network_peer_key(self, params) -> Any:
         address = params.get("addr")
         if not isinstance(address, str) or not address:
             raise DaemonRequestError(
