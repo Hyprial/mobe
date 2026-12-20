@@ -159,10 +159,12 @@ impl SessionFactory for ZenohSessionFactory {
             .map_err(|error| TransportError::Native(error.to_string()))?;
         let overflow_count = Arc::new(AtomicU64::new(0));
         let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new()?);
+        let query_pool = Arc::new(crate::query::QueryPool::new()?);
         Ok(Box::new(ZenohSession {
             session,
             overflow_count,
             callback_lanes,
+            query_pool,
         }))
     }
 
@@ -179,4 +181,5 @@ pub(crate) struct ZenohSession {
     pub(crate) session: zenoh::Session,
     pub(crate) overflow_count: Arc<AtomicU64>,
     pub(crate) callback_lanes: Arc<crate::lanes::CallbackLanes>,
+    pub(crate) query_pool: Arc<crate::query::QueryPool>,
 }

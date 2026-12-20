@@ -1,6 +1,180 @@
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
 use crate::session::{Registration, Session, ZenohSession};
 use crate::{QueryHandler, QueryableHandler, TransportError, TransportResult, TransportSample};
-use std::time::Duration;
+
+const QUERY_WORKER_COUNT: usize = 4;
+const QUERY_QUEUE_CAPACITY: usize = 256;
+
+type SingleHandler = Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
+type MultiHandler =
+    Arc<dyn Fn(&str, Option<&[u8]>) -> TransportResult<Vec<(String, Vec<u8>)>> + Send + Sync>;
+
+enum QueryTask {
+    Single {
+        query: zenoh::query::Query,
+        handler: SingleHandler,
+    },
+    Multi {
+        query: zenoh::query::Query,
+        handler: MultiHandler,
+    },
+}
+
+pub(crate) struct QueryPool {
+    sender: SyncSender<QueryTask>,
+}
+
+impl QueryPool {
+    pub(crate) fn new() -> TransportResult<Self> {
+        let (sender, receiver) = sync_channel::<QueryTask>(QUERY_QUEUE_CAPACITY);
+        let receiver = Arc::new(Mutex::new(receiver));
+        for worker in 0..QUERY_WORKER_COUNT {
+            let receiver = Arc::clone(&receiver);
+            thread::Builder::new()
+                .name(format!("mobe-transport-query-{worker}"))
+                .spawn(move || query_worker(receiver))
+                .map_err(|error| TransportError::Native(error.to_string()))?;
+        }
+        Ok(Self { sender })
+    }
+
+    fn sender(&self) -> SyncSender<QueryTask> {
+        self.sender.clone()
+    }
+}
+
+fn query_worker(receiver: Arc<Mutex<Receiver<QueryTask>>>) {
+    loop {
+        let task = match receiver.lock() {
+            Ok(receiver) => receiver.recv(),
+            Err(_) => return,
+        };
+        match task {
+            Ok(QueryTask::Single { query, handler }) => process_single(query, handler),
+            Ok(QueryTask::Multi { query, handler }) => process_multi(query, handler),
+            Err(_) => return,
+        }
+    }
+}
+
+struct QueryGuard {
+    query: Option<zenoh::query::Query>,
+    complete: bool,
+}
+
+impl QueryGuard {
+    fn new(query: zenoh::query::Query) -> Self {
+        Self {
+            query: Some(query),
+            complete: false,
+        }
+    }
+
+    fn query(&self) -> &zenoh::query::Query {
+        self.query.as_ref().expect("query guard owns a query")
+    }
+
+    fn finish(&mut self) {
+        self.complete = true;
+    }
+
+    fn reply_error(&self) -> bool {
+        use zenoh::Wait;
+
+        self.query()
+            .reply_err(b"QUERY_HANDLER_FAILED")
+            .wait()
+            .is_ok()
+    }
+}
+
+impl Drop for QueryGuard {
+    fn drop(&mut self) {
+        if !self.complete {
+            let _ = self.reply_error();
+        }
+    }
+}
+
+fn process_single(query: zenoh::query::Query, handler: SingleHandler) {
+    use zenoh::Wait;
+
+    let mut guard = QueryGuard::new(query);
+    let reply_key = guard.query().key_expr().as_str().to_owned();
+    match handler(&reply_key) {
+        Ok(Some(payload)) => {
+            if guard
+                .query()
+                .reply(reply_key, payload)
+                .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+                .wait()
+                .is_ok()
+            {
+                guard.finish();
+            }
+        }
+        Ok(None) => guard.finish(),
+        Err(_) => {
+            if guard.reply_error() {
+                guard.finish();
+            }
+        }
+    }
+}
+
+fn process_multi(query: zenoh::query::Query, handler: MultiHandler) {
+    use zenoh::Wait;
+
+    let mut guard = QueryGuard::new(query);
+    let query_key = guard.query().key_expr().as_str().to_owned();
+    let payload = guard
+        .query()
+        .payload()
+        .map(|value| value.to_bytes().to_vec());
+    let replies = match handler(&query_key, payload.as_deref()) {
+        Ok(replies) => replies,
+        Err(_) => {
+            if guard.reply_error() {
+                guard.finish();
+            }
+            return;
+        }
+    };
+    for (reply_key, reply_payload) in replies {
+        let reply_expr = match zenoh::key_expr::KeyExpr::new(reply_key.as_str()) {
+            Ok(reply_expr) => reply_expr,
+            Err(_) => {
+                if guard.reply_error() {
+                    guard.finish();
+                }
+                return;
+            }
+        };
+        if !guard.query().key_expr().intersects(&reply_expr) {
+            if guard.reply_error() {
+                guard.finish();
+            }
+            return;
+        }
+        if guard
+            .query()
+            .reply(reply_key, reply_payload)
+            .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+            .wait()
+            .is_err()
+        {
+            if guard.reply_error() {
+                guard.finish();
+            }
+            return;
+        }
+    }
+    guard.finish();
+}
 
 impl Session for ZenohSession {
     fn close(&mut self, _deadline: Option<Duration>) -> TransportResult<()> {
@@ -25,37 +199,6 @@ impl Session for ZenohSession {
             .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))
-    }
-
-    fn subscribe(
-        &mut self,
-        key_expr: &str,
-        sink: std::sync::Arc<dyn crate::Sink>,
-        generation: u64,
-    ) -> TransportResult<Registration> {
-        crate::lanes::subscribe(self, key_expr, sink, generation)
-    }
-
-    fn get_liveliness(
-        &mut self,
-        key_expr: &str,
-        timeout: Duration,
-    ) -> TransportResult<Vec<TransportSample>> {
-        crate::lanes::get_liveliness(self, key_expr, timeout)
-    }
-
-    fn declare_liveliness(&mut self, key: &str, _generation: u64) -> TransportResult<Registration> {
-        crate::lanes::declare_liveliness(self, key)
-    }
-
-    fn observe_liveliness(
-        &mut self,
-        key_expr: &str,
-        sink: std::sync::Arc<dyn crate::Sink>,
-        history: bool,
-        generation: u64,
-    ) -> TransportResult<Registration> {
-        crate::lanes::observe_liveliness(self, key_expr, sink, history, generation)
     }
 
     fn get(
@@ -112,64 +255,46 @@ impl Session for ZenohSession {
         collect_replies(replies, errors)
     }
 
+    fn subscribe(
+        &mut self,
+        key_expr: &str,
+        sink: Arc<dyn crate::Sink>,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        crate::lanes::subscribe(self, key_expr, sink, generation)
+    }
+
     fn declare_queryable(
         &mut self,
         key_expr: &str,
         handler: QueryableHandler,
         _generation: u64,
     ) -> TransportResult<Registration> {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::mpsc::sync_channel;
-        use std::sync::Arc;
-        use std::thread;
+        use std::sync::atomic::Ordering;
         use zenoh::Wait;
 
-        let (sender, receiver) = sync_channel(256);
+        let handler: SingleHandler = handler.into();
+        let sender = self.query_pool.sender();
         let overflow_count = Arc::clone(&self.overflow_count);
         let queryable = self
             .session
             .declare_queryable(key_expr)
             .complete(true)
             .callback(move |query| {
-                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(query) {
+                let task = QueryTask::Single {
+                    query,
+                    handler: Arc::clone(&handler),
+                };
+                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(task) {
                     overflow_count.fetch_add(1, Ordering::Relaxed);
                 }
             })
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
-        let stopped = Arc::new(AtomicBool::new(false));
-        let thread_stopped = Arc::clone(&stopped);
-        let callback_thread = thread::Builder::new()
-            .name("mobe-transport-queryable".to_owned())
-            .spawn(move || {
-                while !thread_stopped.load(Ordering::Acquire) {
-                    let query = match receiver.recv_timeout(Duration::from_millis(50)) {
-                        Ok(query) => query,
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
-                    let reply_key = query.key_expr().as_str().to_owned();
-                    match handler(&reply_key) {
-                        Ok(Some(payload)) => {
-                            let _ = query
-                                .reply(reply_key, payload)
-                                .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
-                                .wait();
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
-                            let _ = query.reply_err(b"QUERY_HANDLER_FAILED").wait();
-                        }
-                    }
-                }
-            })
-            .map_err(|error| TransportError::Native(error.to_string()))?;
         Ok(Registration::with_close_action(move || {
             use zenoh::Wait;
 
-            stopped.store(true, Ordering::Release);
             let _ = queryable.undeclare().wait();
-            let _ = callback_thread.join();
         }))
     }
 
@@ -179,81 +304,54 @@ impl Session for ZenohSession {
         handler: QueryHandler,
         _generation: u64,
     ) -> TransportResult<Registration> {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::mpsc::sync_channel;
-        use std::sync::Arc;
-        use std::thread;
+        use std::sync::atomic::Ordering;
         use zenoh::Wait;
 
-        let (sender, receiver) = sync_channel(256);
+        let handler: MultiHandler = handler.into();
+        let sender = self.query_pool.sender();
         let overflow_count = Arc::clone(&self.overflow_count);
         let queryable = self
             .session
             .declare_queryable(key_expr)
             .complete(true)
             .callback(move |query| {
-                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(query) {
+                let task = QueryTask::Multi {
+                    query,
+                    handler: Arc::clone(&handler),
+                };
+                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(task) {
                     overflow_count.fetch_add(1, Ordering::Relaxed);
                 }
             })
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
-        let stopped = Arc::new(AtomicBool::new(false));
-        let thread_stopped = Arc::clone(&stopped);
-        let callback_thread = thread::Builder::new()
-            .name("mobe-transport-query-handler".to_owned())
-            .spawn(move || {
-                while !thread_stopped.load(Ordering::Acquire) {
-                    let query = match receiver.recv_timeout(Duration::from_millis(50)) {
-                        Ok(query) => query,
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
-                    let query_key = query.key_expr().as_str().to_owned();
-                    let payload = query.payload().map(|value| value.to_bytes().to_vec());
-                    let replies = match handler(&query_key, payload.as_deref()) {
-                        Ok(replies) => replies,
-                        Err(_) => {
-                            let _ = query.reply_err(b"QUERY_HANDLER_FAILED").wait();
-                            continue;
-                        }
-                    };
-                    let mut failed = false;
-                    for (reply_key, reply_payload) in replies {
-                        let reply_expr = match zenoh::key_expr::KeyExpr::new(reply_key.as_str()) {
-                            Ok(reply_expr) => reply_expr,
-                            Err(_) => {
-                                failed = true;
-                                break;
-                            }
-                        };
-                        if !query.key_expr().intersects(&reply_expr) {
-                            failed = true;
-                            break;
-                        }
-                        if query
-                            .reply(reply_key, reply_payload)
-                            .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
-                            .wait()
-                            .is_err()
-                        {
-                            failed = true;
-                            break;
-                        }
-                    }
-                    if failed {
-                        let _ = query.reply_err(b"QUERY_HANDLER_FAILED").wait();
-                    }
-                }
-            })
-            .map_err(|error| TransportError::Native(error.to_string()))?;
         Ok(Registration::with_close_action(move || {
             use zenoh::Wait;
 
-            stopped.store(true, Ordering::Release);
             let _ = queryable.undeclare().wait();
-            let _ = callback_thread.join();
         }))
+    }
+
+    fn get_liveliness(
+        &mut self,
+        key_expr: &str,
+        timeout: Duration,
+    ) -> TransportResult<Vec<TransportSample>> {
+        crate::lanes::get_liveliness(self, key_expr, timeout)
+    }
+
+    fn declare_liveliness(&mut self, key: &str, _generation: u64) -> TransportResult<Registration> {
+        crate::lanes::declare_liveliness(self, key)
+    }
+
+    fn observe_liveliness(
+        &mut self,
+        key_expr: &str,
+        sink: Arc<dyn crate::Sink>,
+        history: bool,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        crate::lanes::observe_liveliness(self, key_expr, sink, history, generation)
     }
 }
 
