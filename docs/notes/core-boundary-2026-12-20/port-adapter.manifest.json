@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "baseline_commit": "3c04d881b36b47a61ad35c01176e0dc234ce9b23",
+  "baseline_commit": "36b4467dcc137e118947fc30b7bd1d098af09083",
   "rules": [
     {
       "rule_id": "port-adapter.member-rename.adapter_list",
