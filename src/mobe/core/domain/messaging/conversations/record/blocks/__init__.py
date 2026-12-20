@@ -16,11 +16,14 @@
 #   the commit's lock hold. A mismatch is stale-write and the retry re-reads.
 #   Reads in other spaces are not guarded: remote copies converge by CRDT.
 # - Admission: at most ADMISSION_LIMIT update_blocks run at once. Waiting for
-#   the conversation lock is not budgeted; the slot wait and the
-#   resource-exhausted retries (RETRY_DELAYS_SECONDS plus up to half again of
-#   jitter) share ADMISSION_DEADLINE_SECONDS from the moment the conversation
-#   lock is held. Retries stop as soon as the facade reports _effect_closed.
-#   After the budget the last resource-exhausted is raised unchanged.
+#   the conversation lock or for an admission slot has no deadline, as the
+#   old global lock had none (a slow burst queues, it does not fail); the slot
+#   wait polls in _SLOT_POLL_SECONDS slices and ends with unavailable once the
+#   facade reports _effect_closed. Only resource-exhausted retries are
+#   budgeted: at most len(RETRY_DELAYS_SECONDS) retries (plus up to half again
+#   of jitter) within ADMISSION_DEADLINE_SECONDS of holding the slot, stopped
+#   at once on _effect_closed; after the budget the last resource-exhausted is
+#   raised unchanged.
 """One OrgFS content CRDT per conversation, shared by direct and group writes.
 
 Values are individually serialized so a concurrent change to a different
@@ -59,6 +62,7 @@ ADMISSION_LIMIT = 16
 ADMISSION_DEADLINE_SECONDS = 2.0
 RETRY_DELAYS_SECONDS = (0.02, 0.04, 0.08, 0.16)
 _CLOSE_POLL_SECONDS = 0.01
+_SLOT_POLL_SECONDS = 0.05
 type BlockMap = dict[str, str]
 
 
@@ -139,6 +143,13 @@ def _closed(fs: Any) -> bool:
     return getattr(fs, "_effect_closed", False) is True
 
 
+def _admit(fs: Any) -> None:
+    """Take an admission slot; give up only when the daemon closes."""
+    while not _ADMISSION.acquire(timeout=_SLOT_POLL_SECONDS):
+        if _closed(fs):
+            raise StorageError("unavailable", {"message": "orgfs is closing"})
+
+
 def _pause(fs: Any, seconds: float) -> bool:
     """Sleep in short steps; False as soon as the daemon closes."""
     until = time.monotonic() + seconds
@@ -193,9 +204,8 @@ def update_blocks(
         deadline = time.monotonic() + ADMISSION_DEADLINE_SECONDS
         return _commit_admitted(fs, space, conversation_id, path, change, retry, expected_version, deadline)
     with _conversation_lock(conversation_id):
+        _admit(fs)
         deadline = time.monotonic() + ADMISSION_DEADLINE_SECONDS
-        if not _ADMISSION.acquire(timeout=max(0.0, deadline - time.monotonic())):
-            raise StorageError("resource-exhausted", {"message": "conversation write admission is full"})
         try:
             return _commit_admitted(fs, space, conversation_id, path, change, retry, expected_version, deadline)
         finally:

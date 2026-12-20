@@ -1,14 +1,14 @@
 """Admission for concurrent block writes (#1546, design §B.4).
 
-- At most ``ADMISSION_LIMIT`` (16) ``update_blocks`` run at once; waiting for
-  a slot counts against the 2 s budget, waiting for the conversation's own
-  lock does not.
+- At most ``ADMISSION_LIMIT`` (16) ``update_blocks`` run at once. Waiting for
+  a slot has no deadline (a slow burst queues as it did on the old global
+  lock); daemon close ends the wait.
 - ``resource-exhausted`` is retried at most four times (20/40/80/160 ms plus
-  jitter) inside the budget; after it the same error is raised unchanged.
+  jitter) inside the 2 s budget; after it the same error is raised unchanged.
 - Daemon close (the facade's ``_effect_closed``) ends the retries at once.
 
-``CapacityFs`` stands in for the space actor's admission so the tests are
-deterministic on a loaded host.
+``CapacityFs`` stands in for the space actor's admission; ``MemoryFs`` makes
+the budget path independent of the host's fsync speed.
 """
 
 from __future__ import annotations
@@ -37,26 +37,44 @@ def _cid(index: int) -> str:
     return f"c.admission{index:019d}"
 
 
-def test_more_than_64_writers_on_different_conversations_all_succeed_within_capacity() -> None:
-    fs = CapacityFs(MemoryFs(), capacity=32, latency=0.01)
+def _burst(fs) -> tuple[str, list]:
     space = private_space(fs)
     barrier = threading.Barrier(WRITERS)
 
     def write(index: int):
         def run():
-            barrier.wait(10)
+            barrier.wait(30)
             return update_blocks(fs, space, _cid(index), lambda v: v.update(key=str(index)))
 
         return run
 
     writers = [start(write(index)) for index in range(WRITERS)]
-    assert all(writer.join(30) for writer in writers)
+    assert all(writer.join(120) for writer in writers)
     assert [writer.error for writer in writers if writer.error is not None] == []
-    assert fs.refused == 0
-    assert fs.peak <= blocks_module.ADMISSION_LIMIT
     for index in range(WRITERS):
         assert read_blocks(fs, space, _cid(index)) == {"key": str(index)}
     assert blocks_module._LOCKS == {}
+    return space, writers
+
+
+def test_more_than_64_writers_on_the_real_store_all_succeed() -> None:
+    fs = CapacityFs(local_fs(), capacity=32)
+    _burst(fs)
+    assert fs.refused == 0
+    assert fs.peak <= blocks_module.ADMISSION_LIMIT
+
+
+def test_more_than_64_writers_stay_under_a_capacity_below_the_writer_count() -> None:
+    fs = CapacityFs(MemoryFs(), capacity=32, latency=0.01)
+    _burst(fs)
+    assert fs.refused == 0
+    assert fs.peak <= blocks_module.ADMISSION_LIMIT
+
+
+def test_a_shrunken_capacity_is_absorbed_by_the_retry_budget() -> None:
+    fs = CapacityFs(MemoryFs(), capacity=8, latency=0.01)
+    _burst(fs)
+    assert fs.refused > 0
 
 
 def test_resource_exhausted_is_retried_four_times_then_raised_unchanged() -> None:
@@ -89,9 +107,9 @@ def test_a_transient_resource_exhausted_is_absorbed() -> None:
     assert update_blocks(fs, space, _cid(1), lambda v: v.update(key="1")) == {"key": "1"}
 
 
-def test_a_writer_past_the_budget_waiting_for_a_slot_gets_resource_exhausted(monkeypatch) -> None:
+def test_a_writer_waiting_for_a_slot_past_the_budget_still_writes(monkeypatch) -> None:
     monkeypatch.setattr(blocks_module, "_ADMISSION", threading.BoundedSemaphore(1))
-    monkeypatch.setattr(blocks_module, "ADMISSION_DEADLINE_SECONDS", 0.2)
+    monkeypatch.setattr(blocks_module, "ADMISSION_DEADLINE_SECONDS", 0.1)
     fs = local_fs()
     space = private_space(fs)
     parked, release = threading.Event(), threading.Event()
@@ -104,14 +122,41 @@ def test_a_writer_past_the_budget_waiting_for_a_slot_gets_resource_exhausted(mon
     holder = start(lambda: update_blocks(fs, space, _cid(1), park))
     try:
         assert parked.wait(5)
-        started = time.monotonic()
-        with pytest.raises(StorageError) as raised:
-            update_blocks(fs, space, _cid(2), lambda v: v.update(key="2"))
-        assert raised.value.code == "resource-exhausted"
-        assert 0.15 <= time.monotonic() - started < 2.0
+        waiter = start(lambda: update_blocks(fs, space, _cid(2), lambda v: v.update(key="2")))
+        time.sleep(0.3)
+        assert waiter.alive, "the slot wait ended before a slot was free"
     finally:
         release.set()
     assert holder.join(5) and holder.error is None
+    assert waiter.join(5) and waiter.error is None
+    assert read_blocks(fs, space, _cid(2)) == {"key": "2"}
+    assert blocks_module._LOCKS == {}
+
+
+def test_closing_the_daemon_ends_a_slot_wait(monkeypatch) -> None:
+    monkeypatch.setattr(blocks_module, "_ADMISSION", threading.BoundedSemaphore(1))
+    fs = CapacityFs(local_fs())
+    space = private_space(fs)
+    parked, release = threading.Event(), threading.Event()
+
+    def park(values):
+        parked.set()
+        assert release.wait(10)
+        values["held"] = "1"
+
+    holder = start(lambda: update_blocks(fs, space, _cid(1), park))
+    try:
+        assert parked.wait(5)
+        waiter = start(lambda: update_blocks(fs, space, _cid(2), lambda v: v.update(key="2")))
+        time.sleep(0.1)
+        closed_at = time.monotonic()
+        fs._effect_closed = True
+        assert waiter.join(5)
+        assert isinstance(waiter.error, StorageError) and waiter.error.code == "unavailable"
+        assert waiter.finished_at - closed_at < 0.5
+    finally:
+        release.set()
+    assert holder.join(5)
     assert read_blocks(fs, space, _cid(2)) == {}
     assert blocks_module._LOCKS == {}
 
