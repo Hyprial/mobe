@@ -134,7 +134,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
       </> : <>
         <h2 className="user-settings__heading">模型网关</h2>
         <div className="device-tools__group">{render('magpie')}</div>
-        <h2 className="user-settings__heading">AI 引擎</h2>
+        <h2 className="user-settings__heading">Harness</h2>
         <div className="device-tools__group">{tools.slice(1).map(render)}</div>
         <p>按需安装即可。登录、加入组织和参与群聊无需安装这些工具。安装程序不会授权账号。</p>
       </>}

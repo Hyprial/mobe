@@ -4,7 +4,7 @@
  */
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../../../src/App';
@@ -14,7 +14,7 @@ import type { RouteContext } from '../../../src/app/routes/types';
 import { ThemeProvider } from '../../../src/app/theme';
 import { AccountSessionProvider, type AccountActions, type AccountSnapshot } from '../../../src/features/account';
 import type { DeviceApis } from '../../../src/features/settings';
-import type { ProviderAccountsApi } from '../../../src/features/model';
+import { ProviderRequestError, type ProviderAccountsApi } from '../../../src/features/model';
 import type { GuiRoute } from '../../../src/state/routes';
 import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
 
@@ -131,100 +131,46 @@ function setupTools(service: 'running' | 'stopped' = 'running', automatic = true
 }
 
 describe('device dependencies and first-use provider authorization', () => {
-  it('enters AI and tools independently from current device and preserves the return path', async () => {
+  it('opens 本机模型账号 and 第三方依赖 from 本机 without reading accounts on the landing page', async () => {
     const { user, inspect, missing, list, navigate } = setupTools('running', false);
-    const group = await screen.findByRole('region', { name: '当前设备' });
+    const group = await screen.findByRole('region', { name: '本机' });
     expect(inspect).not.toHaveBeenCalled();
-    await user.click(within(group).getByRole('button', { name: /接入 AI/ }));
-    expect(await screen.findByText('还没有接入 AI 引擎')).toBeVisible();
+    expect(list).not.toHaveBeenCalled();
+    expect(screen.queryByText(/AI 引擎|接入 AI/)).toBeNull();
+    await user.click(within(group).getByRole('button', { name: /本机模型账号/ }));
+    expect(await screen.findByRole('heading', { name: '本机模型账号', level: 1 })).toBeVisible();
+    expect(await screen.findByText('还没有本机模型账号')).toBeVisible();
+    expect(list).toHaveBeenCalled();
     expect(inspect).not.toHaveBeenCalled();
+    expect(document.body).not.toHaveTextContent(/AI 引擎|接入 AI|已接入/);
     await user.click(screen.getByRole('button', { name: '添加' }));
-    expect(await screen.findByRole('heading', { name: '添加 AI 引擎' })).toBeVisible();
-    await user.click(screen.getByRole('radio', { name: 'Pi' }));
-    await user.click(screen.getByRole('radio', { name: '账号登录' }));
-    await user.click(await screen.findByRole('radio', { name: 'Anthropic' }));
-    expect(await screen.findByRole('button', { name: '使用 Anthropic 账号登录' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '返回接入 AI' }));
+    const dialog = await screen.findByRole('dialog', { name: '选择模型服务商' });
+    expect(within(dialog).queryByRole('radio', { name: /Codex|Claude Code|Pi|Antigravity/ })).toBeNull();
+    expect(within(dialog).getByRole('region', { name: '账号登录' })).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
     await user.click(screen.getByRole('button', { name: '返回用户设置' }));
     missing.add('pi');
     list.mockClear();
     await user.click(screen.getByRole('button', { name: /第三方依赖.*按需检测/ }));
     expect(await screen.findByText('未安装')).toBeVisible();
     expect(screen.getByRole('heading', { name: '模型网关' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Harness' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: '返回用户设置' }));
     expect(screen.getByRole('button', { name: /第三方依赖.*4 项已安装/ })).toBeVisible();
     expect(list).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('shows only confirmed member bindings and distinguishes partial reads from an empty list', async () => {
-    const inspect = vi.fn();
-    const accountActions: AccountActions = {
-      getAccountState: async () => snapshotOf({ status: 'authenticated', owner: 'alice' }, { status: 'ready' }),
-    };
-    const list = vi.fn(async () => [{ agentId: 'local', displayName: 'Code' }]);
-    const readMember = vi.fn(async ({ member }) => ({
-      agentId: 'local', member, cell: { intentMatches: member !== 'stale', revision: 7 },
-      binding: { configuration: { harness: member === 'stale' ? 'claude' : 'pi', model: 'example' } },
-    }));
-    mountSettings({ authenticated: true, accountActions, providerApi: { list: vi.fn(), tools: { inspect } },
-      agentPorts: { edit: { list, cellGet: async () => ({ cell: { revision: 7, members: [
-        { role: 'harness', ref: 'worker' }, { role: 'harness', ref: 'stale' }, { role: 'adapter', ref: 'other' },
-      ] } }) }, model: { readMember } },
-    });
-    const group = await screen.findByRole('region', { name: '当前设备' });
-    await userEvent.click(within(group).getByRole('button', { name: /接入 AI/ }));
-    expect(await screen.findByText(/部分绑定尚未确认/)).toBeVisible();
-    expect(screen.queryByText('Claude Code')).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: /Pi/ }));
-    expect(screen.getByText(/Code.*worker/)).toBeVisible();
-    expect(screen.getByText('example')).toBeVisible();
-    expect(readMember).toHaveBeenCalledTimes(2);
-    expect(inspect).not.toHaveBeenCalled();
-  });
-
-  it('keeps Pi and Anthropic selected when both programs are missing and one recheck fails', async () => {
-    const { user, missing, list, beginLogin } = setupTools('running', false);
-    missing.add('magpie');
-    missing.add('pi');
-    await user.click(await screen.findByRole('radio', { name: 'Pi' }));
-    await user.click(screen.getByRole('radio', { name: '账号登录' }));
-    await user.click(screen.getByRole('button', { name: '接入 AI' }));
-    const select = await screen.findByRole('combobox', { name: '模型服务商' });
-    window.HTMLElement.prototype.scrollIntoView ??= () => {};
-    fireEvent.keyDown(select, { key: 'Enter' });
-    fireEvent.keyDown(await screen.findByRole('option', { name: /Anthropic/ }), { key: 'Enter' });
-    expect(list).not.toHaveBeenCalled();
-    expect(screen.getAllByText('未安装')).toHaveLength(2);
-    await user.click(screen.getAllByRole('button', { name: '查看安装指引' })[1]);
-    missing.delete('magpie');
-    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
-    await waitFor(() => expect(screen.getAllByText('未安装')).toHaveLength(1));
-    expect(screen.getByText(/将 pi 加入/)).toBeVisible();
-    missing.clear();
-    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
-    expect(await screen.findByRole('button', { name: '使用 Anthropic 账号登录' })).toBeEnabled();
-    expect(screen.queryByText(/将 pi 加入/)).toBeNull();
-    expect(beginLogin).not.toHaveBeenCalled();
-  });
-
-  it('retains the provider chosen from a live catalog if Magpie is missing on recheck', async () => {
-    const { user, missing, beginLogin } = setupTools('running', false);
-    missing.add('pi');
-    const group = await screen.findByRole('region', { name: '当前设备' });
-    await user.click(within(group).getByRole('button', { name: /接入 AI/ }));
-    await user.click(await screen.findByRole('button', { name: '添加' }));
-    await user.click(screen.getByRole('radio', { name: 'Pi' }));
-    await user.click(screen.getByRole('radio', { name: '账号登录' }));
-    await user.click(await screen.findByRole('radio', { name: 'Anthropic' }));
-    missing.add('magpie');
-    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
-    await waitFor(() => expect(screen.getAllByText('未安装')).toHaveLength(2));
-    expect(screen.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
-    missing.clear();
-    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
-    expect(await screen.findByRole('button', { name: '使用 Anthropic 账号登录' })).toBeEnabled();
-    expect(beginLogin).not.toHaveBeenCalled();
+  it('reports an unreachable gateway on 本机模型账号 with 重新检查 instead of an empty list', async () => {
+    const { user, list } = setupTools();
+    list.mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'not-dispatched'));
+    const group = await screen.findByRole('region', { name: '本机' });
+    await user.click(within(group).getByRole('button', { name: /本机模型账号/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('模型网关 Magpie 没有响应');
+    expect(screen.queryByText('还没有本机模型账号')).toBeNull();
+    await user.click(within(alert).getByRole('button', { name: '重新检查' }));
+    expect(await screen.findByText('还没有本机模型账号')).toBeVisible();
   });
 
   it('opens installed versions without registering services or reading credentials', async () => {
@@ -235,86 +181,22 @@ describe('device dependencies and first-use provider authorization', () => {
     expect(list).not.toHaveBeenCalled();
   });
 
-  it('defers probes and writes, rechecks missing tools, reads back enabled keys and stays on settings', async () => {
-    const { user, inspect, missing, importKey, list, navigate } = setupTools();
-    missing.add('pi');
-    await user.click(await screen.findByRole('radio', { name: 'Pi' }));
-    expect(inspect).not.toHaveBeenCalled();
+  it('adds local model accounts inline on the first-use card, provider first, and reads them only on request', async () => {
+    const { user, list, importKey, beginLogin, navigate } = setupTools();
+    expect(await screen.findByRole('heading', { name: '本机模型账号', level: 3 })).toBeVisible();
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByText(/为 mobe 配置|AI 引擎|接入 AI/)).toBeNull();
     expect(list).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '接入 AI' }));
-    expect(await screen.findByText('还需安装')).toBeVisible();
-    expect(screen.queryByLabelText('API Key')).toBeNull();
-    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
-    expect(await screen.findByText('还需安装')).toBeVisible();
-    missing.clear();
-    await user.click(await screen.findByRole('button', { name: '我已安装，重新检测' }));
-    const field = await screen.findByLabelText('API Key');
-    expect(screen.getByRole('radio', { name: 'Pi' })).toBeChecked();
-    expect(screen.getByRole('combobox', { name: '模型服务商' })).toHaveTextContent('OpenAI');
-    await user.type(field, 'sample-value');
-    list.mockResolvedValue([{ provider: 'openai', enabled: true, accounts: [], keys: [{ keyId: 'k', enabled: true }] }]);
-    await user.click(screen.getByRole('button', { name: '保存 API Key' }));
-    expect(field).toHaveValue('');
-    expect(importKey).toHaveBeenCalledWith({ provider: 'openai', secret: 'sample-value', createOnly: true });
-    expect(await screen.findByText(/OpenAI.*密钥已启用/)).toBeVisible();
-    expect(screen.queryByText(/已接入/)).toBeNull();
+    const card = screen.getByRole('region', { name: '首次设置' });
+    await user.click(within(card).getByRole('button', { name: '添加本机模型账号' }));
+    expect(await within(card).findByText('还没有本机模型账号')).toBeVisible();
+    expect(list).toHaveBeenCalled();
+    await user.click(within(card).getByRole('button', { name: '添加' }));
+    expect(await screen.findByRole('dialog', { name: '选择模型服务商' })).toBeVisible();
+    expect(importKey).not.toHaveBeenCalled();
+    expect(beginLogin).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
-
-  it('does not require a gateway for native Antigravity', async () => {
-    const { user, inspect, list, missing } = setupTools();
-    missing.add('magpie');
-    await user.click(await screen.findByRole('radio', { name: 'Antigravity' }));
-    await user.click(screen.getByRole('button', { name: '接入 AI' }));
-    expect(await screen.findByText(/原生 Google 登录/)).toBeVisible();
-    expect(inspect).toHaveBeenCalledTimes(1);
-    expect(inspect).toHaveBeenCalledWith({ tool: 'agy' });
-    expect(list).not.toHaveBeenCalled();
-  });
-
-  it('retains the chosen provider across a manual engine check without collecting a key early', async () => {
-    const { user, missing, importKey } = setupTools();
-    missing.add('claude');
-    await user.click(await screen.findByRole('radio', { name: 'Claude Code' }));
-    await user.click(screen.getByRole('button', { name: '接入 AI' }));
-    const select = await screen.findByRole('combobox', { name: '模型服务商' });
-    window.HTMLElement.prototype.scrollIntoView ??= () => {};
-    fireEvent.keyDown(select, { key: 'Enter' });
-    fireEvent.keyDown(await screen.findByRole('option', { name: /DeepSeek/ }), { key: 'Enter' });
-    expect(screen.queryByLabelText('API Key')).toBeNull();
-    await user.click(screen.getByRole('button', { name: '查看安装指引' }));
-    missing.clear();
-    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
-    expect(await screen.findByLabelText('API Key')).toBeVisible();
-    expect(screen.getByRole('combobox', { name: '模型服务商' })).toHaveTextContent('DeepSeek');
-    expect(importKey).not.toHaveBeenCalled();
-  });
-
-  it('keeps service registration separate from device inspection', async () => {
-    const { user, list, install } = setupTools('stopped');
-    await user.click(await screen.findByRole('button', { name: '接入 AI' }));
-    const approve = await screen.findByRole('button', { name: '允许并读取服务商' });
-    expect(list).not.toHaveBeenCalled();
-    expect(install).not.toHaveBeenCalled();
-    await user.click(approve);
-    expect(await screen.findByLabelText('API Key')).toBeVisible();
-    expect(list).toHaveBeenCalledOnce();
-  });
-
-  it.each([['Codex', 'codex'], ['Claude Code', 'claude'], ['Pi', 'codex'], ['Antigravity', 'antigravity']])(
-    'uses an advertised subscription for %s and never equates waiting with authorization', async (engine, provider) => {
-      const { user, beginLogin, importKey } = setupTools();
-      await user.click(await screen.findByRole('radio', { name: engine }));
-      await user.click(screen.getByRole('radio', { name: '账号登录' }));
-      await user.click(screen.getByRole('button', { name: '接入 AI' }));
-      if (engine === 'Antigravity') await user.click(await screen.findByRole('button', { name: '另行授权 Magpie' }));
-      await user.click(await screen.findByRole('button', { name: /使用.+账号登录/ }));
-      expect(beginLogin).toHaveBeenCalledWith(provider);
-      expect(screen.queryByLabelText('API Key')).toBeNull();
-      expect(screen.queryByText(/已接入/)).toBeNull();
-      expect(importKey).not.toHaveBeenCalled();
-    },
-  );
 
   it('keeps an unapproved asset on the manual guide and recheck path', async () => {
     const { user, missing, install, list } = setupTools('running', false);
@@ -416,7 +298,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
   });
 
-  it('tracks real device readiness (not-ready -> initialize) without faking engine readiness', async () => {
+  it('tracks real device readiness (not-ready -> initialize) without faking account readiness', async () => {
     const user = userEvent.setup();
     let ready = false;
     const getAccountState = vi.fn(async () =>
@@ -437,14 +319,14 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
 
     expect(await screen.findByText('设备准备未完成')).toBeInTheDocument();
     expect(screen.getByText('设备尚未完成初始化。')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: '本机模型账号' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: '准备当前设备' }));
 
     expect(initializeDevice).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '本机模型账号' })).toBeInTheDocument();
     const stepper = screen.getByRole('navigation', { name: '首次设置进度' });
-    expect(stepper.querySelector('[aria-current="step"]')).toHaveTextContent('接入引擎');
+    expect(stepper.querySelector('[aria-current="step"]')).toHaveTextContent('本机模型账号');
   });
 
   it('checks read-only state and never resends device write when device readiness is unknown (B01)', async () => {
@@ -470,7 +352,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(initializeDevice).not.toHaveBeenCalled();
   });
 
-  it('offers four harnesses, account vs API key, real provider-keys navigation, and missing assistant warning (F04 / B02)', async () => {
+  it('names the step 本机模型账号, links to the account page and keeps the missing assistant warning (F04 / B02)', async () => {
     const user = userEvent.setup();
     const { navigate } = mountSettings({
       authenticated: true,
@@ -483,27 +365,16 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
       },
     });
 
-    expect(await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
-
-    const harnessGroup = screen.getByRole('radiogroup', { name: 'AI 引擎' });
-    for (const label of ['Codex', 'Claude Code', 'Pi', 'Antigravity']) {
-      expect(within(harnessGroup).getByRole('radio', { name: label })).toBeInTheDocument();
-    }
-
-    const modeGroup = screen.getByRole('radiogroup', { name: '授权方式' });
-    expect(within(modeGroup).getByRole('radio', { name: 'API key' })).toBeChecked();
-    expect(within(modeGroup).getByRole('radio', { name: '账号登录' })).not.toBeChecked();
-
-    await user.click(within(harnessGroup).getByRole('radio', { name: 'Claude Code' }));
-    await user.click(within(modeGroup).getByRole('radio', { name: '账号登录' }));
-    expect(within(harnessGroup).getByRole('radio', { name: 'Claude Code' })).toBeChecked();
-    expect(within(modeGroup).getByRole('radio', { name: '账号登录' })).toBeChecked();
-
+    expect(await screen.findByRole('heading', { name: '本机模型账号' })).toBeInTheDocument();
+    const stepper = screen.getByRole('navigation', { name: '首次设置进度' });
+    expect(stepper.querySelector('[aria-current="step"]')).toHaveTextContent('本机模型账号');
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByText(/AI 引擎|为 mobe 配置|我还没有这些引擎/)).toBeNull();
+    expect(screen.getByText(/本机所有 Agent 共用/)).toBeVisible();
     expect(screen.queryByLabelText(/API 密钥|登录文件/)).toBeNull();
-    expect(screen.queryByRole('button', { name: /示例/ })).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: '选择供应商登录' }));
-    expect(navigate).toHaveBeenCalledWith({ page: 'device', section: 'provider-keys', providerSetup: 'subscription' });
+    await user.click(screen.getByRole('button', { name: '添加本机模型账号' }));
+    expect(navigate).toHaveBeenCalledWith({ page: 'device', section: 'provider-keys' });
 
     await user.click(screen.getByRole('button', { name: '开始与 mobe 对话' }));
     expectUnavailableToast('启动内置 mobe 助手暂不可用。');
@@ -522,12 +393,12 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
       },
     });
 
-    await user.click(await screen.findByRole('button', { name: '选择供应商并添加密钥' }));
+    await user.click(await screen.findByRole('button', { name: '添加本机模型账号' }));
     expect(navigate).not.toHaveBeenCalled();
-    expectUnavailableToast('配置模型服务商 Key暂不可用。');
+    expectUnavailableToast('添加本机模型账号暂不可用。');
   });
 
-  it('shows 3-step Pi guide with official link references, returns to Pi on 使用 Pi, and preserves choice on Escape (F03 / B03)', async () => {
+  it('lets signed-in users step back from the account step to inspect device readiness (B01)', async () => {
     const user = userEvent.setup();
     mountSettings({
       authenticated: true,
@@ -538,62 +409,13 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
       },
     });
 
-    await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' });
-    const harnessGroup = screen.getByRole('radiogroup', { name: 'AI 引擎' });
-    const modeGroup = screen.getByRole('radiogroup', { name: '授权方式' });
-
-    await user.click(within(harnessGroup).getByRole('radio', { name: 'Antigravity' }));
-    await user.click(within(modeGroup).getByRole('radio', { name: '账号登录' }));
-
-    const trigger = screen.getByRole('button', { name: '我还没有这些引擎' });
-    await user.click(trigger);
-
-    const dialog = await screen.findByRole('dialog', { name: '准备 Pi' });
-    expect(within(dialog).getAllByRole('listitem')).toHaveLength(3);
-    expect(dialog).toHaveTextContent('pi.dev');
-    expect(dialog).toHaveTextContent('docs.pi.dev/latest/quickstart');
-    expect(dialog).toHaveTextContent('/login');
-
-    await user.click(within(dialog).getByRole('button', { name: 'Pi 官网' }));
-    expectUnavailableToast('打开 Pi 官网暂不可用。');
-    await user.click(within(dialog).getByRole('button', { name: '安装指南' }));
-    const warningToasts = Array.from(document.querySelectorAll('.toast.toast-warning .toast-text')).map(
-      (node) => node.textContent,
-    );
-    expect(warningToasts).toContain('打开 Pi 官网暂不可用。');
-    expect(warningToasts).toContain('打开安装指南暂不可用。');
-
-    await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '准备 Pi' })).toBeNull());
-    expect(within(harnessGroup).getByRole('radio', { name: 'Antigravity' })).toBeChecked();
-    expect(within(modeGroup).getByRole('radio', { name: '账号登录' })).toBeChecked();
-    expect(trigger).toHaveFocus();
-
-    await user.click(trigger);
-    const reopened = await screen.findByRole('dialog', { name: '准备 Pi' });
-    await user.click(within(reopened).getByRole('button', { name: '使用 Pi' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '准备 Pi' })).toBeNull());
-    expect(within(harnessGroup).getByRole('radio', { name: 'Pi' })).toBeChecked();
-    expect(within(modeGroup).getByRole('radio', { name: '账号登录' })).toBeChecked();
-  });
-
-  it('lets signed-in users step back from engine setup to inspect device readiness (B01)', async () => {
-    const user = userEvent.setup();
-    mountSettings({
-      authenticated: true,
-      accountActions: {
-        getAccountState: vi.fn(async () =>
-          snapshotOf({ status: 'authenticated', owner: 'alice@example.invalid' }, { status: 'ready' }),
-        ),
-      },
-    });
-
-    await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' });
+    await screen.findByRole('heading', { name: '本机模型账号' });
     await user.click(screen.getByRole('button', { name: '返回上一步' }));
     expect(screen.getByText('当前设备已就绪')).toBeInTheDocument();
+    expect(screen.queryByText(/AI 引擎/)).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: '继续配置 AI 引擎' }));
-    expect(screen.getByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '继续添加本机模型账号' }));
+    expect(screen.getByRole('heading', { name: '本机模型账号' })).toBeInTheDocument();
   });
 
   it('shows ErrorState and retries when device preparation fails', async () => {
@@ -662,7 +484,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(within(dialog).getByRole('button', { name: '安装指南' })).toBeInTheDocument();
   });
 
-  it('connects LoginRequiredPage welcome transition into real App settings sign-in and ready engine guidance', async () => {
+  it('connects LoginRequiredPage welcome transition into real App settings sign-in and ready account step', async () => {
     const user = userEvent.setup();
     let authenticated = false;
     const accountActions: AccountActions = {
@@ -685,6 +507,6 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     await user.click(screen.getByRole('button', { name: '去登录' }));
 
     await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
-    expect(await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '本机模型账号' })).toBeInTheDocument();
   });
 });

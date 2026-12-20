@@ -137,7 +137,7 @@ describe('provider list', () => {
     expect(within(row).getByText('E')).toBeInTheDocument();
     expect(row.querySelector('img')).toBeNull();
     expect(row).toHaveAttribute('aria-expanded', 'false');
-    expect(row).toHaveTextContent('0 个订阅账号 · 1 把 Key');
+    expect(row).toHaveTextContent('账号登录 0 · Key 1');
     fireEvent.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('sample-key-id')).toBeInTheDocument();
@@ -156,24 +156,24 @@ describe('provider list', () => {
 
   it('says the list is empty only when the read succeeded with no provider', async () => {
     renderWithNotifications(<Page api={fakeApi([])} />);
-    expect(await screen.findByText('还没有 provider。添加一个订阅账号或 API Key，Agent 就能调用模型。')).toBeInTheDocument();
+    expect(await screen.findByText('添加一个账号登录或 API Key。账号和 Key 属于这台设备，本机所有 Agent 共用。')).toBeInTheDocument();
   });
 
   it('draws a read failure as unknown, never as empty, and reads again on request', async () => {
     const api = fakeApi([openai], { list: vi.fn().mockRejectedValueOnce(failure('DAEMON_ERROR', 'list')).mockResolvedValue([openai]) });
     renderWithNotifications(<Page api={api} />);
     expect(await screen.findByText('读取失败，列表状态未知')).toBeInTheDocument();
-    expect(screen.queryByText(/还没有 provider/)).toBeNull();
+    expect(screen.queryByText(/还没有本机模型账号/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
     expect(await screen.findByRole('button', { name: /openai/ })).toBeInTheDocument();
   });
 
   it('names a silent model service and a caller who may not manage providers', async () => {
     const { unmount } = renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('SERVICE_UNAVAILABLE', 'list'); }) })} />);
-    expect(await screen.findByText(/模型账号服务没有响应/)).toBeInTheDocument();
+    expect(await screen.findByText(/模型网关 Magpie 没有响应/)).toBeInTheDocument();
     unmount();
     renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('CALLER_NOT_AUTHORIZED', 'list'); }) })} />);
-    expect(await screen.findByText('当前身份不能管理 provider。')).toBeInTheDocument();
+    expect(await screen.findByText('当前身份不能管理本机模型账号。')).toBeInTheDocument();
   });
 });
 
@@ -337,8 +337,8 @@ describe('removing a credential', () => {
     });
     renderWithNotifications(<Page api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
-    fireEvent.click(screen.getByRole('button', { name: '订阅账号 acct-1 操作菜单' }));
-    fireEvent.click(within(screen.getByRole('menu', { name: '订阅账号 acct-1 操作菜单' })).getByRole('menuitem', { name: '退出账号' }));
+    fireEvent.click(screen.getByRole('button', { name: '账号登录 acct-1 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: '账号登录 acct-1 操作菜单' })).getByRole('menuitem', { name: '退出账号' }));
     const dialog = await screen.findByRole('dialog', { name: '退出账号' });
     fireEvent.click(within(dialog).getByRole('button', { name: '退出账号' }));
     expect(await within(dialog).findByText('这是正在使用的最后一把 Key。请先启用另一把，再删除它。')).toBeInTheDocument();
@@ -404,8 +404,8 @@ describe('writes that answer after the page went away', () => {
 
 describe('a gateway that is not running', () => {
   it.each([
-    ['SERVICE_UNAVAILABLE', '模型账号服务没有响应'],
-    ['CALLER_NOT_AUTHORIZED', '没有管理 provider 的权限'],
+    ['SERVICE_UNAVAILABLE', '模型网关 Magpie 没有响应'],
+    ['CALLER_NOT_AUTHORIZED', '没有管理本机模型账号的权限'],
     ['DAEMON_ERROR', '读取失败，列表状态未知'],
   ])('disables adding and drops the running sentence after %s', async (code, title) => {
     renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure(code, 'list'); }) })} />);
@@ -416,11 +416,11 @@ describe('a gateway that is not running', () => {
 
   it('keeps the failed-read title for a failed read only', async () => {
     const { unmount } = renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('SERVICE_UNAVAILABLE', 'list'); }) })} />);
-    expect(await screen.findByText(/模型网关可能没有安装或没有运行/)).toBeInTheDocument();
+    expect(await screen.findByText(/Magpie 可能没有安装或没有运行/)).toBeInTheDocument();
     expect(screen.queryByText('读取失败，列表状态未知')).toBeNull();
     unmount();
     renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('CALLER_NOT_AUTHORIZED', 'list'); }) })} />);
-    expect(await screen.findByText('当前身份不能管理 provider。')).toBeInTheDocument();
+    expect(await screen.findByText('当前身份不能管理本机模型账号。')).toBeInTheDocument();
     expect(screen.queryByText('读取失败，列表状态未知')).toBeNull();
   });
 
@@ -465,7 +465,7 @@ describe('a provider row', () => {
     fireEvent.click(screen.getByRole('button', { name: '再登录一个账号' }));
     const dialog = await screen.findByRole('dialog', { name: '添加 provider' });
     expect(within(dialog).getByLabelText('Provider 名')).toHaveValue('openai');
-    expect(within(dialog).getByRole('tab', { name: '订阅账号' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(dialog).getByRole('tab', { name: '账号登录' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('keeps row add entries reachable and notifies unavailable when a write port is absent', async () => {
@@ -474,7 +474,7 @@ describe('a provider row', () => {
     fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
     expect(screen.getByRole('button', { name: '再添加一把 Key' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '再登录一个账号' }));
-    expectUnavailableToast('订阅账号登录暂不可用。');
+    expectUnavailableToast('账号登录暂不可用。');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
@@ -485,7 +485,7 @@ describe('ports the catalog does not admit', () => {
     renderWithNotifications(<Page api={rest} />);
     fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
-    expectUnavailableToast('添加模型服务商暂不可用。');
+    expectUnavailableToast('添加本机模型账号暂不可用。');
     expect(screen.queryByRole('dialog')).toBeNull();
     for (const close of screen.queryAllByRole('button', { name: '关闭提示' })) fireEvent.click(close);
     fireEvent.click(screen.getByRole('button', { name: 'Key key-1 操作菜单' }));

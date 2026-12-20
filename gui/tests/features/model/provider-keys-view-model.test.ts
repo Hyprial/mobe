@@ -29,13 +29,13 @@ describe('provider rows', () => {
       new Set(['anthropic']),
     );
     expect(rows.map((row) => row.provider)).toEqual(['anthropic', 'openai']);
-    expect(rows[0]).toMatchObject({ initial: 'A', summary: '1 个订阅账号 · 2 把 Key', expanded: true });
+    expect(rows[0]).toMatchObject({ initial: 'A', summary: '账号登录 1 · Key 2', expanded: true });
     expect(rows[0].credentials).toEqual([
       { kind: 'account', id: 'a1', enabled: true },
       { kind: 'key', id: 'k2', enabled: false },
       { kind: 'key', id: 'k3', enabled: true },
     ]);
-    expect(rows[1]).toMatchObject({ summary: '0 个订阅账号 · 1 把 Key', expanded: false });
+    expect(rows[1]).toMatchObject({ summary: '账号登录 0 · Key 1', expanded: false });
   });
 });
 
@@ -99,9 +99,9 @@ describe('failure copy', () => {
     expect(failureCopy({ code: 'MODEL_UPSTREAM_ERROR', action: 'import-key', dispatch: 'dispatched' }).text)
       .toBe('模型服务拒绝了这个请求。请核对后重试。');
     expect(failureCopy({ code: 'SERVICE_UNAVAILABLE', action: 'remove', dispatch: 'dispatched' }).text)
-      .toBe('模型账号服务没有响应。');
+      .toBe('模型网关 Magpie 没有响应。');
     expect(failureCopy({ code: 'CALLER_NOT_AUTHORIZED', action: 'remove', dispatch: 'dispatched' }).text)
-      .toBe('当前身份不能管理 provider。');
+      .toBe('当前身份不能管理本机模型账号。');
   });
 });
 

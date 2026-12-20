@@ -165,7 +165,7 @@ export function toProviderRows(
       enabled: entry.enabled,
       accountCount: entry.accounts.length,
       keyCount: entry.keys.length,
-      summary: `${entry.accounts.length} 个订阅账号 · ${entry.keys.length} 把 Key`,
+      summary: `账号登录 ${entry.accounts.length} · Key ${entry.keys.length}`,
       expanded: expanded.has(entry.provider),
       credentials: credentialsOf(entry),
     }));

@@ -120,7 +120,7 @@ describe('device provider-keys V1 route', () => {
     expect(providers.list).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
-    expectUnavailableToast('添加模型服务商暂不可用。');
+    expectUnavailableToast('添加本机模型账号暂不可用。');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByLabelText('Key')).toBeNull();
     expect(providers.list).toHaveBeenCalledTimes(1);

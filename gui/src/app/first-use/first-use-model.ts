@@ -3,28 +3,17 @@
  * - Pure data and state derivation for the first-use setup flow. Steps and device
  *   readiness come strictly from the real account/device snapshot; nothing invents
  *   credentials, login files, installation state, progress timers or engine bindings.
+ * - Update (本机模型账号, journey M1–M3, #1521, 2026-12-20): the third step is 本机模型账号, not
+ *   「接入引擎」. The harness and auth-mode choices left this flow: accounts are added by provider, and a
+ *   harness is chosen per Agent. The Pi guide data stays for the guide dialog.
  * - Official Pi link references carry only host/path labels without absolute URLs so
  *   GUI request-path rules stay intact; validated external URLs may be injected by a host.
  */
 import type { StepDefinition } from '../../components/primitives';
 import type { AccountActionResult, DeviceActionResult } from '../../features/account';
 
-export type FirstUseStepId = 'account' | 'device' | 'engine';
-export type FirstUseHarnessId = 'codex' | 'claude-code' | 'pi' | 'antigravity';
-export type FirstUseAuthMode = 'key' | 'account';
+export type FirstUseStepId = 'account' | 'device' | 'accounts';
 export type PiOfficialLinkId = 'home' | 'quickstart';
-
-export interface FirstUseHarnessOption {
-  readonly id: FirstUseHarnessId;
-  readonly label: string;
-  readonly keyGuidance: string;
-  readonly accountGuidance: string;
-}
-
-export interface FirstUseAuthModeOption {
-  readonly id: FirstUseAuthMode;
-  readonly label: string;
-}
 
 export interface PiOfficialLink {
   readonly id: PiOfficialLinkId;
@@ -37,38 +26,6 @@ export interface FirstUseExternalLinks {
   readonly piHome?: string;
   readonly piQuickstart?: string;
 }
-
-export const FIRST_USE_HARNESSES: readonly FirstUseHarnessOption[] = [
-  {
-    id: 'codex',
-    label: 'Codex',
-    keyGuidance: '在当前设备的「模型服务商 Key」中添加 DeepSeek 或 mobe 服务商密钥，再在对应 Agent 中选择 Codex。',
-    accountGuidance: '在当前设备的「模型服务商 Key」中完成对应服务商账号授权，或先在本地 Codex 完成登录后核对设备配置。',
-  },
-  {
-    id: 'claude-code',
-    label: 'Claude Code',
-    keyGuidance: '在当前设备的「模型服务商 Key」中添加 Anthropic、DeepSeek 或 mobe 服务商密钥，再在对应 Agent 中选择 Claude Code。',
-    accountGuidance: '在当前设备的「模型服务商 Key」中发起对应服务商账号授权，或先在本地 Claude Code 登录后核对设备配置。',
-  },
-  {
-    id: 'pi',
-    label: 'Pi',
-    keyGuidance: '在当前设备的「模型服务商 Key」中添加 OpenAI、Anthropic、DeepSeek、Kimi Coding 或 Moonshot AI 密钥，再在对应 Agent 中选择 Pi。',
-    accountGuidance: '在本地 Pi 中运行 /login 连接模型服务，或通过当前设备的「模型服务商 Key」发起对应服务商账号授权。',
-  },
-  {
-    id: 'antigravity',
-    label: 'Antigravity',
-    keyGuidance: '在当前设备的「模型服务商 Key」中添加 Google 服务商密钥，再在对应 Agent 中选择 Antigravity。',
-    accountGuidance: '在当前设备的「模型服务商 Key」中发起 Google 服务商账号授权，或先在本地 Antigravity 完成登录后核对设备配置。',
-  },
-];
-
-export const FIRST_USE_AUTH_MODES: readonly FirstUseAuthModeOption[] = [
-  { id: 'key', label: 'API key' },
-  { id: 'account', label: '账号登录' },
-];
 
 export const PI_OFFICIAL_LINKS: readonly PiOfficialLink[] = [
   {
@@ -94,20 +51,12 @@ export const PI_GUIDE_STEPS: readonly string[] = [
 export const SIGNED_OUT_STEPS: readonly StepDefinition[] = [
   { id: 'account', label: '账号登录', status: 'active' },
   { id: 'device', label: '设备准备', status: 'pending' },
-  { id: 'engine', label: '接入引擎', status: 'pending' },
+  { id: 'accounts', label: '本机模型账号', status: 'pending' },
 ];
 
 export interface FirstUseProgress {
   readonly currentId: FirstUseStepId;
   readonly steps: readonly StepDefinition[];
-}
-
-export function harnessOptionById(id: FirstUseHarnessId): FirstUseHarnessOption {
-  return FIRST_USE_HARNESSES.find((item) => item.id === id) ?? FIRST_USE_HARNESSES[0]!;
-}
-
-export function authModeLabel(mode: FirstUseAuthMode): string {
-  return mode === 'key' ? 'API key' : '账号登录';
 }
 
 export function deriveFirstUseProgress(input: {
@@ -131,15 +80,15 @@ export function deriveFirstUseProgress(input: {
         : input.device.status === 'unknown' || input.device.status === 'unavailable'
           ? 'blocked'
           : 'active';
-  const engineReadyToConfigure = !input.deviceBusy && input.device.status === 'ready';
-  const engineStatus: StepDefinition['status'] = engineReadyToConfigure ? 'active' : 'pending';
-  const currentId: FirstUseStepId = !engineReadyToConfigure || input.inspectingDevice ? 'device' : 'engine';
+  const accountsOpen = !input.deviceBusy && input.device.status === 'ready';
+  const accountsStatus: StepDefinition['status'] = accountsOpen ? 'active' : 'pending';
+  const currentId: FirstUseStepId = !accountsOpen || input.inspectingDevice ? 'device' : 'accounts';
   return {
     currentId,
     steps: [
       { id: 'account', label: '账号登录', status: 'completed' },
       { id: 'device', label: '设备准备', status: deviceStatus },
-      { id: 'engine', label: '接入引擎', status: engineStatus },
+      { id: 'accounts', label: '本机模型账号', status: accountsStatus },
     ],
   };
 }
