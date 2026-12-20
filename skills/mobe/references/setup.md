@@ -62,16 +62,17 @@ Script installs follow a track (stable, nightly or internal) and upgrade automat
 
 ## Pair a phone
 
-Pairing lets the user's phone read and send through this computer; the phone cannot work without a paired, running computer. The user installs the phone app first (TestFlight on iPhone, the release APK on Android).
+Pairing lets the user's phone read and send through this computer; the phone cannot work without a paired, running computer. The user installs the phone app first (TestFlight on iPhone, the release APK on Android). The main path is the desktop app: Settings → Device → 连接手机 → 配对手机 shows a QR code, the phone scans it with 扫码配对, and the user allows the phone in the same window. The CLI follows the same steps:
 
 ```text
 mobe mobile pair
+mobe mobile confirm --json
+mobe mobile confirm ID --json
 mobe mobile status --json
-mobe mobile confirm CLIENT_PUBLIC --json
 mobe mobile revoke --binding-id BINDING_ID --json
 ```
 
-`pair` prints a short code, its expiry (5 minutes) and the codes the phone imports. The user enters them on the phone. When the phone asks to pair, `status` shows a pending request with the phone's `installationName` and `clientPublic`. Show the name to the user and let them decide: confirm only after the user has checked that it is their phone, using the `clientPublic` from that pending request. Never confirm on the user's behalf or for a name the user did not recognize. `status` also lists paired phones; `revoke` removes one with its `bindingId`. If the code expires or is used up, run `pair` again.
+`pair` prints the 8-digit short code and its expiry (5 minutes), then draws the QR code in the terminal; `--json` also returns the intro and pairing codes for the phone's manual fallback (手动配对). The user scans the code with 扫码配对 in the phone app. `confirm` with no argument only reads: it lists each waiting phone with its name, request expiry and a short id, plus the exact `mobe mobile confirm ID` command, and an empty list when nothing is waiting. Show the name to the user and let them decide. Run `mobe mobile confirm ID` only after the user has checked that it is their phone, with the id from that listing. Never confirm on the user's behalf or for a name the user did not recognize. If confirm reports `AMBIGUOUS_TARGET`, allow the phone with its full `clientPublic` from `status`; `PREVIEW_EXPIRED` means the request lapsed, so run `pair` again. `status` also lists paired phones; `revoke` removes one with its `bindingId`.
 
 ## Diagnose without changing state
 
