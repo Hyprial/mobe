@@ -121,7 +121,9 @@ class _HistoryAuthority:
             if event is None:
                 raise HandoffError("missing owner device approval")
             members.append([name, event.generation, event.key_id])
-        self.binding = delivery_digest([identity.issuer, identity.authority, pairing.fingerprint, members, link.grant])
+        pair = [identity.issuer, identity.authority, pairing.fingerprint, members]
+        self.pair_id = delivery_digest(pair)
+        self.binding = delivery_digest([*pair, link.grant])
         self._registry = registry
         self._local, self._peer = device, link.remote_uid
         self._keys = keys

@@ -143,16 +143,17 @@ def _confirm(cursor, spans, start, end):
 def sync(exchange, link):
     recorder = _recorder(exchange.app)
     with exchange.direct.access.history(link) as auth:
-        binding = auth.binding
+        binding, pair_id = auth.binding, auth.pair_id
     agents = _agents(exchange.app, link, False)
     if not agents:
         return
-    scope = _hash([OFFER, binding, link.local, link.remote, link.generation, agents])
+    scope = _hash([OFFER, pair_id, link.local, link.remote, link.generation, agents])
+    path = (scope, binding)
     store = exchange._store()
     with store.transaction(write=False) as rows:
         cursor, saved = rows.get("owner_progress", scope) or (0, None)
     spans = json.loads(saved) if saved else []
-    frontier, revisit, limit, retry = exchange.scans.pop(scope, (cursor, cursor, cursor, False))
+    frontier, revisit, limit, retry = exchange.scans.pop(path, (cursor, cursor, cursor, False))
     if retry and max(cursor, revisit) >= limit:
         revisit, limit = cursor, frontier
     after = max(cursor, revisit if retry else frontier)
@@ -174,6 +175,6 @@ def sync(exchange, link):
     if cursor < max(frontier, previous):
         if len(exchange.scans) >= 128:
             exchange.scans.pop(next(iter(exchange.scans)))
-        exchange.scans[scope] = (
+        exchange.scans[path] = (
             max(frontier, previous), previous if retry else revisit, limit, not retry and frontier > cursor,
         )
