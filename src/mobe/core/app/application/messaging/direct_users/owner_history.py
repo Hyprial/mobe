@@ -72,6 +72,7 @@ def handle(exchange, link, request):
             auth.verify(offer, request["proof"])
             if not any(_hash(agent) == offer["agent"] for agent in _agents(exchange.app, link, True)):
                 return {"unconfirmed": _hash(offer)}
+            require(not exchange.stop.is_set())
             grant = {
                 "purpose": _GRANT, "offer": _hash(offer), "generation": link.generation,
                 "token": exchange.challenges.grant(link, offer),
@@ -89,6 +90,7 @@ def handle(exchange, link, request):
         auth.verify(_commit(offer, grant), request["proof"])
         exchange.challenges.consume(link, offer, grant["token"])
         require(_published(exchange.app, link.route, body["agent"], incoming=True))
+        require(not exchange.stop.is_set())
         try:
             recorder.recover_owner_message(_user(link), body["agent"], body)
         except RecordUnavailable:
@@ -115,6 +117,7 @@ def _send(exchange, link, binding, body):
         require(auth.binding == binding and not exchange.stop.is_set())
         auth.verify(grant, answer["proof"])
         require(_published(exchange.app, link.route, body["agent"], incoming=False))
+        require(not exchange.stop.is_set())
         proof = auth.sign(_commit(offer, grant))
     request = {"offer": offer, "grant": grant, "proof": proof, "body": body}
     receipt = exchange._ask(link, request)
@@ -149,7 +152,10 @@ def sync(exchange, link):
     with store.transaction(write=False) as rows:
         cursor, saved = rows.get("owner_progress", scope) or (0, None)
     spans = json.loads(saved) if saved else []
-    after = max(cursor, exchange.scans.pop(scope, 0))
+    frontier, revisit, limit, retry = exchange.scans.pop(scope, (cursor, cursor, cursor, False))
+    if retry and max(cursor, revisit) >= limit:
+        revisit, limit = cursor, frontier
+    after = max(cursor, revisit if retry else frontier)
     page = recorder.owner_history(_user(link), after=after)
     previous = after
     for position, body in page:
@@ -165,7 +171,9 @@ def sync(exchange, link):
             require(auth.binding == binding and not exchange.stop.is_set())
             with store.transaction() as rows:
                 rows.put("owner_progress", scope, cursor, canonical(spans).decode() if spans else None)
-    if page and cursor < previous:
+    if cursor < max(frontier, previous):
         if len(exchange.scans) >= 128:
             exchange.scans.pop(next(iter(exchange.scans)))
-        exchange.scans[scope] = previous
+        exchange.scans[scope] = (
+            max(frontier, previous), previous if retry else revisit, limit, not retry and frontier > cursor,
+        )

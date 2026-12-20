@@ -287,3 +287,90 @@ def test_revoked_after_first_commit_stops_the_page(devices):
     a.exchange.sync()
     assert list(doc(b.home)) == ["sample-1"]
     assert b.home.commits == [DOC]
+
+
+def test_transient_failure_retried_while_unrelated_arrivals_keep_the_tail_nonempty(devices, monkeypatch):
+    a, b, _ = devices
+    record(a.home, entry(1))
+
+    def unavailable(*args):
+        raise owner.RecordUnavailable("temporarily unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(b.home.recorder, "recover_owner_message", unavailable)
+        a.exchange.sync()
+        assert not b.home.commits
+    for pos in range(2, 6):
+        record(a.home, replace(entry(pos), message_class="system"))
+        a.exchange.sync()
+    assert b.home.commits == [DOC]
+    assert sorted(doc(b.home)) == ["sample-1"]
+
+
+def test_budget_includes_receiver_membership_lookups(devices, monkeypatch):
+    a, b, bus = devices
+    record(a.home, entry(1))
+    original, routes = bus.query, owner.routes_for
+    elapsed = 0
+    times = []
+
+    def timed_routes(app, **kwargs):
+        nonlocal elapsed
+        if app is b:
+            elapsed += 2.1
+        return routes(app, **kwargs)
+
+    def timed_query(*args, **kwargs):
+        start = elapsed
+        answers = original(*args, **kwargs)
+        times.append(elapsed - start)
+        return answers if times[-1] < kwargs["timeout"] else []
+
+    monkeypatch.setattr(owner, "routes_for", timed_routes)
+    monkeypatch.setattr(bus, "query", timed_query)
+    a.exchange.sync()
+    assert len(times) == 2 and min(times) > 4
+    assert b.home.commits == [DOC]
+    a.exchange.sync()
+    assert len(times) == 2
+
+
+@pytest.mark.parametrize("side", [0, 1])
+def test_shutdown_during_last_publication_read_prevents_commit(devices, side, monkeypatch):
+    a, b, bus = devices
+    record(a.home, entry(1))
+    current = devices[side]
+    read = current._published_chat_directory
+
+    def stop_on_second():
+        if len(bus.frames) == side + 1:
+            current.exchange.stop.set()
+        return read()
+
+    monkeypatch.setattr(current, "_published_chat_directory", stop_on_second)
+    a.exchange.sync()
+    assert current.exchange.stop.is_set()
+    assert not b.home.commits
+    assert len(bus.frames) == side + 1
+
+
+def test_permanent_first_conflict_does_not_starve_later_hole_with_a_live_tail(devices, monkeypatch):
+    a, b, _ = devices
+    record(b.home, entry(1, text="conflict"))
+    for pos in range(1, 33):
+        item = entry(pos)
+        record(a.home, item if pos in (1, 17) else replace(item, message_class="system"))
+
+    def unavailable(*args):
+        raise owner.RecordUnavailable("temporarily unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(b.home.recorder, "recover_owner_message", unavailable)
+        a.exchange.sync()
+        a.exchange.sync()
+    assert list(doc(b.home)) == ["sample-1"]
+    for pos in range(33, 39):
+        record(a.home, replace(entry(pos), message_class="system"))
+        a.exchange.sync()
+    assert set(doc(b.home)) == {"sample-1", "sample-17"}
+    assert len(b.home.commits) == 2

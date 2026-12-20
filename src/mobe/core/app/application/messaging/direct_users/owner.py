@@ -16,7 +16,9 @@ from mobe.core.domain.messaging.interface import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.identity import EncryptionKey, UserKey, machine_fingerprint
-from mobe.kernel import DaemonRequestError, canonical_user_uri, is_group_id_segment, reply_message_id
+from mobe.kernel import (
+    MEMBERSHIP_BUDGETS, DaemonRequestError, canonical_user_uri, is_group_id_segment, reply_message_id,
+)
 
 from . import owner_history
 from .owner_channel import Challenges, Link, canonical, digest, packet, require
@@ -148,9 +150,9 @@ class OwnerExchange:
         keys = self.direct.keys
         return f"{keys.prefix}/owner-direct/v1/{keys.encode_identity(device)}"
 
-    def _current(self, device, pin):
+    def _current(self, device, pin, *, space_id=None):
         require(not self.stop.is_set())
-        for route in routes_for(self.app, owner_devices=True):
+        for route in routes_for(self.app, owner_devices=True, space_id=space_id):
             if route.peer["deviceId"] == device:
                 link = _link(self.direct, route)
                 if link.pin == pin:
@@ -158,7 +160,8 @@ class OwnerExchange:
         raise ValueError("owner delivery unavailable")
 
     def _recheck(self, link):
-        require(self._current(link.remote, link.pin) == link)
+        require(self._current(link.remote, link.pin, space_id=link.route.view["spaceId"]) == link)
+        require(not self.stop.is_set())
 
     def _answer(self, selector, payload):
         try:
@@ -198,8 +201,11 @@ class OwnerExchange:
         return {"committed": digest(canonical(request))}
 
     def _ask(self, link, request):
+        timeout = MEMBERSHIP_BUDGETS["dm-roster"].seconds if request["offer"]["purpose"] == owner_history.OFFER else 4.0
+        payload = link.seal(request)
+        require(not self.stop.is_set())
         samples = self.direct.session.query(
-            self._key(link.remote), link.seal(request), timeout=4.0, all_replies=True,
+            self._key(link.remote), payload, timeout=timeout, all_replies=True,
         )
         for sample in samples:
             try:
