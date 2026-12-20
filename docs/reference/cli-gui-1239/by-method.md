@@ -4,6 +4,8 @@
 
 状态行指自动对账方案。以下为 `711da4aa4` 的逐行审阅结果。[全字段](current/methods.csv) · [另一张简表](by-command.md) · [对账口径](01-methods.md) · [问题](02-findings.md) · [增量](08-delta.md) · [验证账](07-evidence.md)
 
+**跨版本入口。** 请查[最新的 277 个方法](latest-methods.csv)、[232 个命令动作](latest-cli.csv)与[85 项调查记录](findings.csv)。[第 30 篇](30-main.md)新增 M276、M277 以及 13 个原方法的声明复核。正文保留各次取样时的数目与证据。
+
 这是固定快照。[第 29 篇](29-controls.md)改正了 C129 的删除范围与 C140 对 M166 的主次关系。当前定位与新增实测请按首列编号查[逐方法清单](latest-methods.csv)。
 
 后续版本另列[命令](latest-cli.csv)、[方法](latest-methods.csv)、[分层证据](10-proof.md)、[设备和安装](14-close.md)、[逐项复采](17-changes.md)和[任务验证](18-journeys.md)。[最新复核](23-observations.md)含真实页面请求观察。另有[规则试算](rules.csv)和[按方法查页面证据](page-evidence.csv)。这里的版本号与运行结论保留原样。

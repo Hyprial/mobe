@@ -1,0 +1,13 @@
+版本,冷启动,允许拉起时隐式安装,显式参数,退出,拉起阶段 install 次数,显式安装阶段次数,独立拉起次数,JSON 有 service 段,环境
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,是,是,init --json,0,1,1,0,是,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,是,是,init --service --json,0,1,1,0,是,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,是,是,init --no-service --json,0,1,0,0,否,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,是,否,init --json,0,0,1,1,是,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,是,否,init --service --json,0,0,1,1,是,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,是,否,init --no-service --json,0,0,0,1,否,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,否,是,init --json,0,0,1,0,是,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,否,是,init --service --json,0,0,1,0,是,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,否,是,init --no-service --json,0,0,0,0,否,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,否,否,init --json,0,0,1,0,是,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,否,否,init --service --json,0,0,1,0,是,CliRunner 和 FakeServiceManager，拒绝创建系统子进程
+2c0c52b317f39f1a05130c11d4c903f9b5d46c25,否,否,init --no-service --json,0,0,0,0,否,CliRunner 和 FakeServiceManager，拒绝创建系统子进程

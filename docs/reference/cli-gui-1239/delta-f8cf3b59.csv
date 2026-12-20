@@ -1,0 +1,16 @@
+编号,方法,对 a1610288e 的 x-mobe-methods 变化,对应 HTTP path 是否变化,独立实测 f8cf3b59f,OpenAPI 行,IPC 实现位置
+M022,agent.cell.get,x-mobe-examples,是,真实 IPC 读出初始一位成员。更改后再读两位，重置后仅一位,122433,src/mobe/core/edge/api/request_catalog/agent/cell/__init__.py:25
+M025,agent.create,"resultSchema, x-mobe-examples",是,真实 IPC 新建普通对象与同名重建均为 main=false,123991,src/mobe/core/edge/api/request_catalog/agent/lifecycle.py:692
+M026,agent.destroy,errors,是,主对象 CLI 确认后拒绝。普通对象经过 IPC 预览确认并删除，复查 AGENT_NOT_FOUND,125518,src/mobe/core/edge/api/request_catalog/agent/destroy/__init__.py:106
+M027,agent.destroy.preview,"errors, x-mobe-examples",是,主对象 GUI 单击只发预览，500，主对象保留。普通对象 IPC 返回预览号,125839,src/mobe/core/edge/api/request_catalog/agent/destroy/__init__.py:59
+M029,agent.get,resultSchema,无 HTTP,主、普通分别 get，标记真、假。删除普通对象后读不到,126235,src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py:31
+M034,agent.harness-args.clear,resultSchema,无 HTTP,两类对象分别清除 pi 启动参数，再读无该键,127897,src/mobe/core/edge/api/request_catalog/agent/harness_args/__init__.py:551
+M035,agent.harness-args.get,resultSchema,无 HTTP,两类对象分别读到空、写入的 --offline 和清除后的空,128630,src/mobe/core/edge/api/request_catalog/agent/harness_args/__init__.py:475
+M036,agent.harness-args.set,resultSchema,无 HTTP,两类对象分别 set，changed 为真，get 符合。未启动执行器,129525,src/mobe/core/edge/api/request_catalog/agent/harness_args/__init__.py:509
+M040,agent.list,"resultSchema, x-mobe-examples",是,两类同在，读出主标记。--main 在此版本退出 2,131026,src/mobe/core/edge/api/request_catalog/agent/__init__.py:284
+M050,agent.rename,"resultSchema, x-mobe-examples",是,改两个对象的显示名，主标记和主地址未变,135616,src/mobe/core/edge/api/request_catalog/agent/rename.py:127
+M277,agent.reset,新增,是,直调主和普通对象 200。重放同结果且不二次清除。IPC 同名重建后旧预览 PREVIEW_STALE,136457,src/mobe/core/edge/api/request_catalog/agent/reset/__init__.py:45
+M276,agent.reset.preview,新增,是,直调有效主与普通对象 200，预览 11 项清除和 7 项保留。不存在对象 404,136724,src/mobe/core/edge/api/request_catalog/agent/reset/__init__.py:33
+M082,conversations.find,x-mobe-examples,是,契约样例变，真实 IPC 传目标地址为 METHOD_NOT_FOUND。缺 target 的首个输入是 INVALID_ARGUMENT,148975,src/mobe/core/edge/api/request_catalog/daemon/declared.py:196
+M224,targets,x-mobe-examples,是,真实 IPC 查询两目标，新增并同名重建一对象后为三目标,207945,src/mobe/core/edge/api/request_catalog/message/directory.py:91
+M225,teleport.run,errors,无 HTTP,主对象真实 IPC dryRun MAIN_AGENT_NOT_MOVABLE。未发起移动,208455,src/mobe/core/edge/api/request_catalog/teleport/__init__.py:31
