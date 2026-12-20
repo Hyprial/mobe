@@ -156,6 +156,18 @@ jobs:
           fi
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_module_boundaries.py \
             --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
+      - name: Application port (edge.api)
+        env:
+          APPLICATION_PORT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${APPLICATION_PORT_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${APPLICATION_PORT_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid application port base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${APPLICATION_PORT_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_application_port.py \
+            --base-ref "${APPLICATION_PORT_BASE_SHA}"
       - name: Additional static gates
         run: |
           set -euo pipefail
