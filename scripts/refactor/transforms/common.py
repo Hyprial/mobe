@@ -24,6 +24,7 @@ RULE_KINDS = (
     "symbol_extract",
     "class_member_extract",
     "facade_export",
+    "member_rename",
     "reference_rule",
     "layout_move",
 )

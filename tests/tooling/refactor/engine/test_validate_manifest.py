@@ -170,6 +170,55 @@ class ValidationTests(unittest.TestCase):
         rule["expected_matches"] = 1
         self.assertEqual(self.validate(manifest(rule)), [])
 
+    def test_member_rename_valid_and_invalid_rules(self):
+        good = {
+            "rule_id": "mr1",
+            "kind": "member_rename",
+            "stage": "S1",
+            "status": "approved",
+            "expected_matches": 2,
+            "reason": "rename helper",
+            "class_path": "src/mobe/app.py",
+            "class_name": "App",
+            "old_name": "_old",
+            "new_name": "new_name",
+            "paths": ["src/mobe/app.py", "tests/test_app.py"],
+        }
+        self.assertEqual(self.validate(manifest(good)), [])
+
+        for missing in ("class_path", "class_name", "old_name", "new_name", "paths"):
+            bad = dict(good)
+            del bad[missing]
+            errors = self.validate(manifest(bad))
+            self.assertTrue(any(missing in e for e in errors), (missing, errors))
+
+        for field in ("class_name", "old_name", "new_name"):
+            bad = dict(good)
+            bad[field] = "not-an-ident"
+            errors = self.validate(manifest(bad))
+            self.assertTrue(errors, f"expected error for non-identifier {field}")
+
+        same_name = dict(good, new_name="_old")
+        self.assertTrue(self.validate(manifest(same_name)))
+
+        zero_count = dict(good, expected_matches=0)
+        self.assertTrue(self.validate(manifest(zero_count)))
+
+        neg_count = dict(good, expected_matches=-1)
+        self.assertTrue(self.validate(manifest(neg_count)))
+
+        empty_paths = dict(good, paths=[])
+        self.assertTrue(self.validate(manifest(empty_paths)))
+
+        dup_paths = dict(good, paths=["src/mobe/app.py", "src/mobe/app.py"])
+        self.assertTrue(self.validate(manifest(dup_paths)))
+
+        too_many_paths = dict(good, paths=[f"tests/t_{i}.py" for i in range(501)])
+        self.assertTrue(self.validate(manifest(too_many_paths)))
+
+        non_py = dict(good, paths=["src/mobe/app.txt"])
+        self.assertTrue(self.validate(manifest(non_py)))
+
     def test_unknown_verification_stage(self):
         errors = self.validate(
             manifest(base_rule(), verification={"S0": [{"check": "command", "argv": ["x"]}]})

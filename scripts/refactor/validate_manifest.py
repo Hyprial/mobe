@@ -31,6 +31,7 @@ KIND_FIELDS = {
         "wiring",
     ),
     "facade_export": ("facade_path", "facade_module", "provider_module", "symbol"),
+    "member_rename": ("class_path", "class_name", "old_name", "new_name", "paths"),
     "reference_rule": ("source_path", "format", "operations"),
     "layout_move": ("moves",),
 }
@@ -114,8 +115,8 @@ def validate_manifest(manifest: dict, require_approved: bool = False) -> list[st
         expected = rule.get("expected_matches")
         if not isinstance(expected, int) or isinstance(expected, bool) or expected < 0:
             err(f"{where}: expected_matches must be a non-negative integer")
-        if kind in ("import_module", "import_symbol") and expected == 0:
-            err(f"{where}: import rules must expect at least one site")
+        if kind in ("import_module", "import_symbol", "member_rename") and expected == 0:
+            err(f"{where}: {kind} rules must expect at least one site")
         if kind == "symbol_extract" and expected != len(rule.get("symbols") or []):
             err(f"{where}: symbol_extract expected_matches must equal len(symbols)")
         if kind == "class_member_extract" and expected != len(rule.get("symbols") or []):
@@ -161,6 +162,33 @@ def validate_manifest(manifest: dict, require_approved: bool = False) -> list[st
                     f"{previous[1]!r} and {rule.get('provider_module')!r}"
                 )
             facade_exports[symbol] = (rule.get("facade_path"), rule.get("provider_module"))
+        if kind == "member_rename":
+            class_path = rule.get("class_path")
+            if not isinstance(class_path, str) or not class_path.endswith(".py"):
+                err(f"{where}: class_path must be a .py path")
+            for field in ("class_name", "old_name", "new_name"):
+                value = rule.get(field)
+                if not isinstance(value, str) or not value.isidentifier():
+                    err(f"{where}: {field} must be a valid Python identifier")
+            if (
+                isinstance(rule.get("old_name"), str)
+                and rule.get("old_name") == rule.get("new_name")
+            ):
+                err(f"{where}: old_name equals new_name")
+            paths = rule.get("paths")
+            if not isinstance(paths, list) or not paths:
+                err(f"{where}: paths must be a non-empty list")
+            else:
+                if len(paths) > 500:
+                    err(f"{where}: paths may contain at most 500 entries")
+                seen_paths: set[str] = set()
+                for entry in paths:
+                    if not isinstance(entry, str) or not entry.endswith(".py"):
+                        err(f"{where}: every entry in paths must be a .py path")
+                        continue
+                    if entry in seen_paths:
+                        err(f"{where}: duplicate path {entry!r} in paths")
+                    seen_paths.add(entry)
         if kind == "reference_rule":
             fmt = rule.get("format")
             if fmt not in ("python", "json", "toml", "text"):
