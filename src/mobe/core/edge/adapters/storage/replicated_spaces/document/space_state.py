@@ -81,7 +81,7 @@ class FacadeSpaceState:
                 values["space_id"], values["node"], values["content"],
                 values["base_version"], values["expect_version"],
                 bool(values["create_only"]), bool(values["blocks"]),
-                bool(values["atomic_json"]),
+                bool(values["atomic_json"]), _frozen_guards(values["guards"]),
             )
         if name == "write_bytes":
             return _WriteBytes(
@@ -202,7 +202,7 @@ class FacadeSpaceState:
                 self, operation.space_id, operation.node, operation.content,
                 base_version=operation.base_version, expect_version=operation.expect_version,
                 create_only=operation.create_only, blocks=operation.blocks,
-                atomic_json=operation.atomic_json,
+                atomic_json=operation.atomic_json, guards=operation.guards,
             )
         if isinstance(operation, _WriteBytes):
             return type(self).write_bytes.__wrapped__(
@@ -522,3 +522,20 @@ class FacadeSpaceState:
                 raise error_type(error.message)
             raise RuntimeError(error.message)
         return waiter.value
+
+
+def _frozen_guards(guards: object) -> tuple[tuple[str, str | None], ...]:
+    """Freeze ``write_text``'s ``(path, expected_version)`` guards; ``None`` means absent."""
+
+    if guards is None:
+        return ()
+    try:
+        pairs = tuple(tuple(pair) for pair in guards)  # type: ignore[union-attr]
+    except TypeError:
+        raise OrgFsError("invalid-argument", {"message": "guards must be (path, version) pairs"}) from None
+    if any(
+        len(pair) != 2 or type(pair[0]) is not str or (pair[1] is not None and type(pair[1]) is not str)
+        for pair in pairs
+    ):
+        raise OrgFsError("invalid-argument", {"message": "guards must be (path, version) pairs"})
+    return tuple((pair[0], pair[1]) for pair in pairs)

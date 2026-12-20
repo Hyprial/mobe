@@ -14,6 +14,13 @@
 #   the point where ``current`` inserted goes after it.  A requested hunk that
 #   spans several current hunks replaces all of them; two requested hunks that
 #   land on one current hunk are joined into one replacement.
+# Decision record (#1547, design gui-polls-and-write-locks §B.4 item 1, root
+# version guard for #1546):
+# - ``write_text(guards=((path, expected_version), ...))`` checks every guard
+#   in the write's own space command, before any change, so check and commit
+#   share one space-lock hold.  ``expected_version=None`` means the path must
+#   still be absent.  A mismatch fails the whole write with ``stale-write`` and
+#   commits nothing.
 from __future__ import annotations
 
 
@@ -152,6 +159,28 @@ class FacadeContent:
         return space, item, content.value()
 
 
+    def _check_guards(self, space: _Space, guards: tuple[tuple[str, str | None], ...]) -> None:
+        """Fail with ``stale-write`` unless every guarded path still has its version.
+
+        Runs inside the write's space command, so the check and the commit share
+        one space-lock hold.  An expected version of ``None`` means the path must
+        still be absent.
+        """
+
+        for path, expected in guards:
+            try:
+                current: str | None = self._one(space, path).version
+            except OrgFsError as error:
+                if error.code != "unknown-doc":
+                    raise
+                current = None
+            if current != expected:
+                raise OrgFsError(
+                    "stale-write",
+                    {"reason": "guard", "path": path, "expectedVersion": expected, "currentVersion": current},
+                )
+
+
     def _three_way(self, base: str, current: str, requested: str) -> str:
         if current == base:
             return requested
@@ -183,9 +212,11 @@ class FacadeContent:
         create_only: bool = False,
         blocks: bool = False,
         atomic_json: bool = False,
+        guards: tuple[tuple[str, str | None], ...] | None = (),
     ) -> NodeInfo:
         space = self._space(space_id)
         self._ensure_writable(space)
+        self._check_guards(space, guards or ())
         if atomic_json and blocks:
             raise OrgFsError("invalid-argument", {"message": "atomic JSON cannot be a block map"})
         if atomic_json:
