@@ -426,3 +426,71 @@ def test_doctor_still_fails_every_other_lost_shape(
     monkeypatch: pytest.MonkeyPatch, overrides: dict[str, object]
 ) -> None:
     assert _doctor(monkeypatch, **overrides)["status"] == "fail"
+
+
+def test_doctor_fix_repairs_an_older_module_entry_unit_that_also_drifted(
+    launchd_entries, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #1453: a module-entry unit written by an earlier build, before the
+    proxy keys were rendered, seen by a console-entry CLI (the 0.5.6.2 field case).
+    It is mobe's own: inspect attributes it, and `mobe doctor --fix` backs it up,
+    rewrites it and reloads it, so the daemon restarts on the installed build.
+    The supervisor restart that the upgrade apply path uses is not refused either."""
+
+    manager, prepare, _commands = launchd_entries
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(key, raising=False)
+    path = prepare(False)
+    older = path.read_bytes()
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost,::1")
+    cli = manager(True)
+    state = {"loaded": True, "pid": 1234}
+    calls: list[str] = []
+
+    def launchctl(command, *, timeout=None):  # type: ignore[no-untyped-def]
+        verb = command[1]
+        calls.append(verb)
+        if verb == "bootout":
+            state.update(loaded=False, pid=None)
+        elif verb == "bootstrap":
+            state.update(loaded=True, pid=5678)
+        elif verb == "kickstart":
+            state.update(pid=2345)
+        if verb != "print":
+            return service_module.subprocess.CompletedProcess(command, 0, "", "")
+        if not state["loaded"]:
+            label = command[2].rsplit("/", 1)[1]
+            missing = f'Could not find service "{label}" in domain for user gui: {cli.uid}'
+            return service_module.subprocess.CompletedProcess(command, 113, "", missing)
+        out = f"path = {cli.unit_path}\nstate = running\n  pid = {state['pid']}\n"
+        return service_module.subprocess.CompletedProcess(command, 0, out, "")
+
+    cli.runner = launchctl
+    cli.await_startup = None
+    cli.sleep = lambda _seconds: None
+
+    before = cli.inspect(serving_pid=1234)
+    assert before.attributed is True
+    assert before.template_matches is False
+    assert before.ownership_reason is None
+    restarted = cli.restart(lambda *_a: state["pid"])
+    assert restarted.supervision == "supervised" and restarted.pid == 2345
+    assert "kickstart" in calls
+    calls.clear()
+
+    monkeypatch.setattr(service_module, "_service_manager", lambda: cli)
+    monkeypatch.setattr(service_module, "_serving_daemon_pid", lambda *_a: state["pid"])
+    monkeypatch.setattr(service_module, "_stop_stray_daemon", lambda pid: calls.append(f"stop:{pid}"))
+
+    check = service_module.daemon_service_doctor_check(serving_pid=state["pid"], fix=True)
+
+    assert check is not None and check["status"] == "ok", check
+    metrics = check["metrics"]
+    assert metrics["attributed"] and metrics["templateMatches"]
+    assert metrics["supervision"] == "supervised"
+    assert metrics["servingPid"] == 5678
+    assert Path(metrics["backupPath"]).read_bytes() == older
+    assert path.read_bytes() == cli._rendered().encode()
+    assert plistlib.loads(path.read_bytes())["ProgramArguments"][1:] == list(MODULE_ARGS)
+    assert "NO_PROXY" in plistlib.loads(path.read_bytes())["EnvironmentVariables"]
+    assert [call for call in calls if call != "print"] == ["bootout", "bootstrap"]
