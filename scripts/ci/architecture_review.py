@@ -25,6 +25,8 @@
 # characters, so the 4096-character body cut never removes it. contributing-rules requires the section exactly
 # when section_required is true, i.e. when this review would hand the PR to the model. The model may
 # still return split-required when implementation and normative changes are mixed.
+# Decision 2026-12-20 (#1357): run_replay logs the replay subprocess wall time, completed or not, through
+# note(), so the review log and step summary give an exact CI number against the 100 s timeout.
 # Decision 2026-12-08: the PR API refreshes base.sha only when the PR is pushed, while GitHub recomputes
 # merge_commit_sha on the current base tip. gate_run therefore accepts a two-parent merge whose second
 # parent is the head and whose first parent is base.sha or lies in the history of the base branch tip
@@ -40,6 +42,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import Any
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
@@ -437,12 +440,17 @@ def run_replay(path, pull, files):
                'merge': pull.get('merge_commit_sha'), 'files': paths}
     env = {key: os.environ[key] for key in ('PATH', 'LANG', 'HOME', 'TMPDIR') if key in os.environ}
     env['GIT_TERMINAL_PROMPT'] = '0'
+    start = time.monotonic()
+    outcome = 'did not complete'
     try:
         proc = subprocess.run([sys.executable, '-I', str(ROOT / 'scripts/ci/architecture_review_replay.py')],
                               input=json.dumps(request), env=env, text=True, capture_output=True, timeout=100, check=True)
         result = json.loads(proc.stdout)
+        outcome = 'completed'
     except (subprocess.SubprocessError, OSError, json.JSONDecodeError):
         raise ValueError('LibCST replay did not complete for the pinned PR data') from None
+    finally:
+        note(f'LibCST replay wall time: {time.monotonic() - start:.1f} s ({outcome})')
     if 'error' in result:
         raise ValueError(result['error'])
     return result
