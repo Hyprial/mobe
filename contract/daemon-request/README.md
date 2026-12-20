@@ -320,6 +320,16 @@ access. The [direct transport](../sidecar-tailcat/dm-messages.md) retains
 the Agent as author, queues the original once and makes no platform copy.
 An older or unavailable receiver may leave the send pending.
 
+For a session send to a user without an explicit key, current CLI and MCP
+clients allocate an opaque IPC request ID in the `dm1.<uuid4>` namespace.
+The daemon uses the same implicit key on reconnect. A worker relay still
+binds its key to the actor, session, daemon epoch and request ID. For an
+admitted remote Agent send, an existing local submission receipt takes
+precedence. A new implicit direct operation does not depend on a legacy
+platform status query. Older request IDs, recorded operations and explicit
+`idempotencyKey` values (even with that prefix) retain the prior receipt
+checks. The request ID grants no authority.
+
 Over IPC, `message.send` to this node's bound `user:u.<sub>` still records
 the canonical recipient in the durable inbox. `accepted` and `queued`
 describe local custody. A legacy user Agent cannot act as a fallback route.

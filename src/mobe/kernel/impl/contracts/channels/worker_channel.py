@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from typing import Any, Literal
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from mobe.kernel.impl.contracts.daemon import ipc_errors
 from mobe.kernel.impl.primitives.uri import parse_agent_uri
@@ -87,6 +87,32 @@ class WorkerBinding:
         }
 
 
+class DirectSendKey(str):
+    """An implicit IPC key from the direct-send request ID space, never a caller's explicit key."""
+
+    _prefix = "dm1."
+
+    @classmethod
+    def request_id(cls, method: str, params: dict[str, Any] | None, nonce: str) -> str:
+        if method != "message.send" or not params or not params.get("sessionRef") or "idempotencyKey" in params:
+            return nonce
+        targets = params.get("to")
+        if isinstance(targets, list) and any(isinstance(t, str) and t.startswith("user:") for t in targets):
+            return cls._prefix + nonce
+        return nonce
+
+    @classmethod
+    def implicit(cls, request_id: str, key: str) -> str:
+        if not request_id.startswith(cls._prefix):
+            return key
+        nonce = request_id[len(cls._prefix):]
+        try:
+            value = UUID(nonce)
+        except ValueError:
+            return key
+        return cls(key) if value.version == 4 and str(value) == nonce else key
+
+
 def bound_request(
     request: object, binding: WorkerBinding
 ) -> tuple[str, dict[str, Any]]:
@@ -141,5 +167,6 @@ def bound_request(
             [binding.actor, binding.session_ref, binding.daemon_epoch, request_id],
             separators=(",", ":"),
         )
-        forwarded["idempotencyKey"] = str(uuid5(NAMESPACE_URL, "worker-channel:" + key))
+        operation = str(uuid5(NAMESPACE_URL, "worker-channel:" + key))
+        forwarded["idempotencyKey"] = DirectSendKey.implicit(request_id, operation)
     return method, forwarded

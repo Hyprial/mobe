@@ -59,7 +59,7 @@ import time
 from functools import partial
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment
+from mobe.kernel import DaemonRequestError, DirectSendKey, canonical_user_uri, ipc_errors, is_group_id_segment
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxAuthorityTimeout,
@@ -452,7 +452,9 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     source=source, text=text, conversation=conversation,
                 )
                 legacy_receipt = getattr(self._user_delivery, "legacy_receipt", None)
-                if callable(legacy_receipt):
+                if callable(legacy_receipt) and (
+                    recorded_message_id is not None or not isinstance(operation_key, DirectSendKey)
+                ):
                     previous = legacy_receipt(legacy_request)
                     if previous is not None and previous.code != LEGACY_USER_DELIVERY_ABSENT:
                         deliveries.append({
