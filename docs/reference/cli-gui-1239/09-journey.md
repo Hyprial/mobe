@@ -4,6 +4,8 @@
 
 状态指下述对账办法。目标体验分别来自 [#1533 合入的产品决定](../decisions.md#d-mobe-first)、[确认规则](../decisions.md#d-confirm-request)、[Agent 配置蓝图](../../design/user-journey/agent-config/blueprint.md)。本页核对版本为 `711da4aa4`。用户的入口可以是一句话。一件事要不要做专属按钮，取决于它的步骤与风险。
 
+**读表指引。** 以下表格保留当时的判断。AC-12 见本篇末尾新加的两对象启停、空结果、丢回复和重启记录。AC-14 见[第 30 篇](30-main.md)新增主标记、受保护删除和重置方法实测。
+
 后续 #1593 在本机入口复验了删除的确认与重启。AC-13 的主 Agent 可协助核对对象，预览与确认由本机操作者执行。详见[删除路径实测](27-topology.md)。
 
 后续版本另列[命令](latest-cli.csv)、[方法](latest-methods.csv)、[分层证据](10-proof.md)与[最新对账](14-close.md)。这里的版本号与运行结论保留原样。
@@ -84,3 +86,37 @@ C、M 指向[命令索引](by-command.md)和[方法索引](by-method.md)。这�
 ## 建议在 #1239 里怎样判断一条“缺 GUI”
 
 先让每个动作回答三个问题。用户从哪里表达意图，在哪里看到影响并作决定，在哪里看到最终对象和失败恢复。明确要求一键操作的旅程，缺快捷入口才算该项缺失。明确主 Agent 优先的旅程，缺可执行入口、确认、结果导航或失败恢复中的任一环，都进入问题队列。没有约定的保留待裁定。页面只存在一个按钮、命令和网页恰好同名、模型答应“已经办好”，均不能抵扣缺少的证据。
+
+## AC-12 补验　先让两个 Agent 都在运行，再停一个
+
+2026-12-21 上海时间，在 `dev@2c0c52b317f39f1a05130c11d4c903f9b5d46c25` 追加 [12 组独立环境观察](../../notes/cli-gui-1239-2026-12-20/launch-2c0c52b3.csv)。前表保留原始旅程判断。本节回答 C086、C087 和 A15。[CLI 停止](../../../src/mobe/cli/commands/agent/runtime/down.py) 走 M104 `down`，传 `agentsOnly=true`，单个对象传 target，全部传 all。[网页开关](../../../gui/src/features/agents/impl/panel/use-agent-panel-controller.ts)关闭时走 M060 `agent.stop`，其[处理器](../../../src/mobe/core/edge/api/request_catalog/agent/lifecycle.py)第 705 行起也转到同一处理逻辑，固定 `all=false`。目标范围解释了为什么“方法不一样”与“只能部分对应”可以同时成立。
+
+**实际停一个。** 在一份临时 home 建 A、B 两个普通 Agent，入口成员分别取 review 和 other。用 CLI 先启动 B，从 1440 宽度的真实网页通讯录打开 A，打开“启用”，刷新重进，再关掉。按 `targets` 中的成员身份和 `ps.connectors` 读回，B → AB → B，重启 daemon 后仍为 B。此时 CLI 停全部，剩 0 个在线成员。两条网页写请求各一次，均为 HTTP 200。只证明该组合里单对象生效且其他对象保留。
+
+**用 CLI 交叉验证。** 390 宽度先通过 GUI 启停 A 并重启，再在相同 home 执行以下操作。命令使用隔离测试对象，目录为专用的临时工作树。表中的 A 指 local-duo，B 指 peer-control。最后一步只在可丢弃的独立 daemon 里执行。
+
+| 命令去掉固定前缀 `mobe` 和尾部 `--json` | 独立在线成员 | 运行中连接器 |
+| --- | --- | ---: |
+| `agent start codex --name local-duo --member review --cwd <临时目录> --headless` | 未单独采集 | 未单独采集 |
+| `agent start codex --name peer-control --member other --cwd <临时目录> --headless` | A、B | 2 |
+| `agent stop local-duo` | B | 1 |
+| 重复第一行 | A、B | 2 |
+| `agent stop --all` | 无 | 0 |
+| 关闭隔离 daemon 后同 home 拉起 | 无 | 0 |
+
+第一行只核验命令回报，在线成员与连接器在第二条启动后才一起采集。两组独立对照的计数均为 0、2、1、2、0、0，后一次另按成员核对保留的是 B。这里未验证交互进程和外部平台。
+
+**真正丢掉一次成功回执。** 使用仓库已有的 [IPC 代理](../../../gui/tests/acceptance/support/ipc-proxy.mjs)，让上游真实处理成功后只丢弃第一次指定响应。另用未经过代理的 socket 读回。在 1440 宽度丢启动结果，在 390 宽度丢停止结果。两次 HTTP 均为 503 `DAEMON_DISCONNECTED`，`dispatch=unknown`。两组都只观察到一次启动和一次停止。前一组刷新后可见“入口成员 review 在线”且开关为开，后一组提示核对结果、开关为关，重启后也无运行中连接器。重启后两次试验都再次通过 `agent.stop` 和 CLI 单停同一对象，两边均返回空移除列表。协调者遇到未知结果应先读回。
+
+**为什么列表会误导检查。** 入口 review 运行时，A 的 `agent.list` 和 `agent.get` 仍给出 `status=offline`，`runState.state=unknown` 且 `reason=source-unavailable`。同时 `targets {kind: "agent"}` 能读到该 Agent 的在线成员，`ps` 有运行中的连接器。刷新详情后开关仍开，显示的是入口成员在线。可对照[入口匹配](../../../gui/src/features/agents/impl/launch/online-entry.ts)及[面板取值](../../../gui/src/features/agents/impl/panel/agent-panel-view-model.ts)第 203 行。观察对象不同，不能直接登记为界面造假，也不能由“进程启动”推出“模型能回答”。
+
+### U24　开始条件和异常样本要保留
+
+| 编号 | 定位 | 观察 | 建议评审 |
+| --- | --- | --- | --- |
+| U24 | C086、C087，启停01–12 | 缺少程序支持、配置文件或指定了已占用的成员引用时，不能仅凭提交成功断言可运行 | 单列环境、成员、连接器和回复证据 |
+
+- Pi 确认框取消后没有启动请求。允许后客户端带 `approve=true` 和工作目录发出一次 M059。一般临时目录不满足[项目目录条件](../../../src/mobe/core/edge/adapters/harness/pi/loader.py)，得到 `HARNESS_LAUNCH_UNTRUSTED`。换成隔离 Git 工作树但只有命令替身、没有完整 SDK，得到 `HARNESS_START_FAILED`。两种都读回离线。Pi 成功启动未测。
+- Codex 替身首次缺少指定的测试配置，网页请求一次，HTTP 504 `IPC_TIMEOUT`。复验见协议端在 `config/read` 时发生 `FileNotFoundError`，进程拉起计数大于一。不要把一次 HTTP 等同于只启动一次进程。按[仓库测试准备](../../../contract/e2e/_fake_codex_member.py)给新建对象指定配置目录，才得到 `accepted=true`、`running=true`。这两项准备失败未归为真实提供者故障。
+- 首次给 A、B 选择同一 harness 和成员引用 review，第二次启动得到 `AGENT_ALREADY_RUNNING`。这符合[成员占用检查](../../../src/mobe/core/runtime/agent/desired_state/documents.py)的约束。分别用 review 和 other 后可同时运行。
+- 复验范围为 macOS、Chromium、本地 GUI host、原生 actor 后端、真实 daemon，网络隔离。使用 [GUI 验收准备](../../../gui/tests/acceptance/support/daemon.mjs)和[成员启动案例](../../../gui/tests/acceptance/agents/member-start.acceptance.mjs)的入口。给临时对象显式配置测试程序，把独立 PATH 的 codex 指向[仓库协议替身](../../../tests/fixtures/harnesses/fake_codex_app_server.py)，不启真实模型。代理仅用于两条丢回复对照。额外观察脚本在仓库外，未改变测试。以上结果单列，未回填第 23、28、29 篇固定的 112 项计数。

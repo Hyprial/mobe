@@ -1,0 +1,13 @@
+样本,dev,宽度,起点及改动,页面启动 HTTP,页面停止 HTTP,代理丢弃的响应,独立读回与变动,解释,范围
+启停01,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,1440,Pi 普通临时目录，先取消再确认,500 HARNESS_LAUNCH_UNTRUSTED,未操作,—,详情见第 09 篇,目录未通过策略校验，未执行测试进程,预期拒绝，只做负例
+启停02,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,390,Pi 临时 Git 目录，仅有命令替身,500 HARNESS_START_FAILED,未操作,—,详情见第 09 篇,程序未就绪，未执行测试进程,BLOCKED 缺完整 SDK
+启停03,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,1440,Pi 临时 Git 目录，第二次,500 HARNESS_START_FAILED,未操作,—,详情见第 09 篇,程序未就绪，未执行测试进程,BLOCKED 缺完整 SDK
+启停04,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,1440,Codex 协议替身未提供指定测试配置,504 IPC_TIMEOUT,未操作,—,详情见第 09 篇,请求超时，观测到多次拉起尝试，关闭隔离进程,BLOCKED 替身准备不足
+启停05,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,390,Codex 未配置，增加协议观测,504 IPC_TIMEOUT,未操作,—,详情见第 09 篇,替身在 config/read 时缺文件，状态未知,BLOCKED 替身准备不足
+启停06,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,1440,配置 Codex、入口 review,200,200,—,详情见第 09 篇,启动与停用，重启无活跃连接器,PASS 单 Agent
+启停07,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,390,同上，CLI 另加同名成员,200,200,—,restart 0,界面启停完成。CLI 第二个对象使用相同成员名被拒,原脚本 FAIL，出现 AGENT_ALREADY_RUNNING
+启停08,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,1440,不同成员名，补两对象 CLI,200,200,—,restart 0 / both 2 / narrow 1 / both_again 2 / all 0 / after_cli_restart 0,活跃连接器数量在点名后为 1，全部停止后为 0,PASS 数量，下一行核对具体对象
+启停09,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,390,不同成员名，补在线成员身份核对,200,200,—,before none / afterstart A / stable A / reenter A / afterstop none / restart none / restart none / both AB / narrow B / both_again AB / all none / after_cli_restart none,界面先启停 A，再用 CLI 逐个启动、停 A、再启 A、全部停止、重启,PASS 单对象与全部
+启停10,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,1440,丢失启动成功回执，停止正常,503 DAEMON_DISCONNECTED,200,agent.start,before none / afterstart A / stable A / reenter A / afterstop none / restart none / stopped_again none,上游启动已成功，重进后开关开启，停止后重启，再走两个空停,PASS 结果未知场景
+启停11,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,390,启动正常，丢失停止成功回执,200,503 DAEMON_DISCONNECTED,agent.stop,before none / afterstart A / stable A / reenter A / afterstop none / restart none / stopped_again none,上游停止已成功，重启无运行实例，再走两个空停,PASS 结果未知场景
+启停12,2c0c52b317f39f1a05130c11d4c903f9b5d46c25,1440,B 在运行，界面启停 A,200,200,—,before B / afterstart AB / stable AB / reenter AB / afterstop B / B_remains B / other_check B / restart B / other_after_restart B / all none,停 A 后只剩 B，重启后也只剩 B，CLI 全停,PASS 目标隔离

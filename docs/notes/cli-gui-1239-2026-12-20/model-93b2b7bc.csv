@@ -1,0 +1,17 @@
+样本,版本,harness,mode,连接来源,CLI 退出码,CLI 错误码,本机 GUI 会话直调 HTTP 状态,HTTP 错误码,IPC 错误码,IPC 原因（无则留空）,各路后读回修订为1且无绑定、无在办操作,隔离条件
+选型01,93b2b7bc47085dcd08084703be948a1b40633344,pi,headless,逻辑模型，无连接参数,2,INVALID_ARGUMENT,500,SERVICE_UNAVAILABLE,SERVICE_UNAVAILABLE,gateway-unavailable,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型02,93b2b7bc47085dcd08084703be948a1b40633344,pi,headless,指定不存在的已存连接,1,MODEL_AUTH_UNAVAILABLE,403,MODEL_AUTH_UNAVAILABLE,MODEL_AUTH_UNAVAILABLE,missing,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型03,93b2b7bc47085dcd08084703be948a1b40633344,pi,interactive,逻辑模型，无连接参数,2,INVALID_ARGUMENT,500,SERVICE_UNAVAILABLE,SERVICE_UNAVAILABLE,gateway-unavailable,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型04,93b2b7bc47085dcd08084703be948a1b40633344,pi,interactive,指定不存在的已存连接,1,MODEL_COMBINATION_UNSUPPORTED,400,MODEL_COMBINATION_UNSUPPORTED,MODEL_COMBINATION_UNSUPPORTED,mode,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型05,93b2b7bc47085dcd08084703be948a1b40633344,claude,headless,逻辑模型，无连接参数,2,INVALID_ARGUMENT,500,SERVICE_UNAVAILABLE,SERVICE_UNAVAILABLE,gateway-unavailable,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型06,93b2b7bc47085dcd08084703be948a1b40633344,claude,headless,指定不存在的已存连接,1,MODEL_COMBINATION_UNSUPPORTED,400,MODEL_COMBINATION_UNSUPPORTED,MODEL_COMBINATION_UNSUPPORTED,runtime-option,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型07,93b2b7bc47085dcd08084703be948a1b40633344,claude,interactive,逻辑模型，无连接参数,2,INVALID_ARGUMENT,500,SERVICE_UNAVAILABLE,SERVICE_UNAVAILABLE,gateway-unavailable,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型08,93b2b7bc47085dcd08084703be948a1b40633344,claude,interactive,指定不存在的已存连接,1,MODEL_COMBINATION_UNSUPPORTED,400,MODEL_COMBINATION_UNSUPPORTED,MODEL_COMBINATION_UNSUPPORTED,runtime-option,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型09,93b2b7bc47085dcd08084703be948a1b40633344,codex,headless,逻辑模型，无连接参数,2,INVALID_ARGUMENT,500,SERVICE_UNAVAILABLE,SERVICE_UNAVAILABLE,gateway-unavailable,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型10,93b2b7bc47085dcd08084703be948a1b40633344,codex,headless,指定不存在的已存连接,1,MODEL_COMBINATION_UNSUPPORTED,400,MODEL_COMBINATION_UNSUPPORTED,MODEL_COMBINATION_UNSUPPORTED,runtime-option,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型11,93b2b7bc47085dcd08084703be948a1b40633344,codex,interactive,逻辑模型，无连接参数,2,INVALID_ARGUMENT,500,SERVICE_UNAVAILABLE,SERVICE_UNAVAILABLE,gateway-unavailable,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型12,93b2b7bc47085dcd08084703be948a1b40633344,codex,interactive,指定不存在的已存连接,1,MODEL_COMBINATION_UNSUPPORTED,400,MODEL_COMBINATION_UNSUPPORTED,MODEL_COMBINATION_UNSUPPORTED,runtime-option,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型13,93b2b7bc47085dcd08084703be948a1b40633344,jev,headless,逻辑模型，无连接参数,1,SERVICE_UNAVAILABLE,500,SERVICE_UNAVAILABLE,SERVICE_UNAVAILABLE,gateway-unavailable,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型14,93b2b7bc47085dcd08084703be948a1b40633344,jev,headless,指定不存在的已存连接,2,INVALID_ARGUMENT,400,INVALID_ARGUMENT,INVALID_ARGUMENT,,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型15,93b2b7bc47085dcd08084703be948a1b40633344,jev,interactive,逻辑模型，无连接参数,2,INVALID_ARGUMENT,400,INVALID_ARGUMENT,INVALID_ARGUMENT,,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
+选型16,93b2b7bc47085dcd08084703be948a1b40633344,jev,interactive,指定不存在的已存连接,2,INVALID_ARGUMENT,400,INVALID_ARGUMENT,INVALID_ARGUMENT,,是,本机操作员，临时绑定的 home，未提供有效模型网关地址。直接调用非界面提交
