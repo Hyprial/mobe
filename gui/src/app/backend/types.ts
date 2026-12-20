@@ -46,12 +46,6 @@ export interface BackendConnection {
 export interface ManagedBackendConnection extends BackendConnection {
   /** Reject new calls through retained adapters. Does not retry/cancel in-flight writes. */
   retire(): void;
-  /**
-   * Present only when this connection keeps a live daemon.subscribe stream.
-   * The session watcher installs one check; it runs after every stream end
-   * and on page return. True reopens with the stream backoff, false stops.
-   */
-  readonly superviseStream?: (check: () => Promise<boolean>) => () => void;
 }
 
 export type BackendState =

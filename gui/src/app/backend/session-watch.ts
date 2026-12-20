@@ -16,6 +16,7 @@ import {
   BrowserBootstrapError, connectBrowserBackend, requestSessionStatus,
   type BrowserBackendBootstrap, type BrowserSession, type BrowserSessionOptions,
 } from './browser-session';
+import { superviseStream } from './connection';
 import type { BackendTransition } from './types';
 
 const MAX_TIMER_MS = 2_147_483_647;
@@ -129,7 +130,7 @@ export function watchBrowserSession(
   };
   const attach = () => {
     unsubscribe = current.subscribeTransition(transition);
-    unsupervise = current.connection.superviseStream?.(check);
+    unsupervise = superviseStream(current.connection, check);
     clearTimeout(expiryTimer);
     expiryTimer = streaming()
       ? setTimeout(() => { void check(); }, Math.min(MAX_TIMER_MS, Math.max(0, current.session.expiresAt - Date.now())))

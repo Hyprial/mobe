@@ -25,7 +25,21 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * waits for its status check: a current session reopens with the subscription
  * backoff, any other answer stops the stream (#1542). A refusal or terminal
  * catalog frame that arrives before supervision is checked when it starts.
+ * Supervision is looked up by the connection's own watchHistory, so the
+ * connection object keeps its fail-closed shape (mobile GUI boundary guard).
  */
+type StreamCheck = () => Promise<boolean>;
+const streamSupervisors = new WeakMap<object, (check: StreamCheck) => () => void>();
+
+/** Install the session check on a live stream; undefined means no stream to supervise. */
+export function superviseStream(
+  connection: Pick<ManagedBackendConnection, 'watchHistory'>,
+  check: StreamCheck,
+): (() => void) | undefined {
+  const watch = connection.watchHistory;
+  return watch ? streamSupervisors.get(watch)?.(check) : undefined;
+}
+
 export function createBackendConnection(
   transport: Pick<HttpTransport, 'invoke'> & Partial<Pick<HttpTransport, 'stream'>> & {
     observeCatalog?: (epoch: string, phase: string) => boolean;
@@ -165,7 +179,6 @@ export function createBackendConnection(
   return Object.freeze({
     descriptor: snapshot,
     watchHistory: streamable ? history.watchHistory : undefined,
-    ...(history.superviseStream ? { superviseStream: history.superviseStream } : {}),
     client,
     methods,
     methodStatus,
@@ -208,7 +221,7 @@ function createHistoryWatcher(
   let selection: { documentId?: string; directPeer?: string; notify: Parameters<Watch>[1] } | undefined;
   let close: (() => void) | undefined;
   let revision = 0;
-  let check: (() => Promise<boolean>) | undefined;
+  let check: StreamCheck | undefined;
   let orphaned = false;
   const visible = () => typeof document !== 'undefined' && document.visibilityState !== 'hidden';
   function recheck() {
@@ -285,7 +298,7 @@ function createHistoryWatcher(
     update();
     if (visible()) void check?.();
   };
-  const superviseStream = (next: () => Promise<boolean>) => {
+  const supervise = (next: StreamCheck) => {
     check = next;
     if (orphaned) {
       orphaned = false;
@@ -295,12 +308,12 @@ function createHistoryWatcher(
   };
   const supervised = typeof document !== 'undefined' && enabled;
   if (supervised) {
+    streamSupervisors.set(watchHistory, supervise);
     document.addEventListener('visibilitychange', returned);
     update();
   }
   return {
     watchHistory,
-    superviseStream: supervised ? superviseStream : undefined,
     retire() {
       retired = true;
       revision++;
