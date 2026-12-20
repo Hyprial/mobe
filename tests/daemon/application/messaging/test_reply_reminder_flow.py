@@ -195,12 +195,12 @@ def test_w1_turn_completion_writes_one_reminder_notice(actor_host, tmp_path: Pat
 
 
 def test_w2_notice_does_not_trigger_another_notice(actor_host, tmp_path: Path) -> None:
-    import mobe.biz as biz
+    from mobe.core.app.biz_hooks.reminder import REPLY_REMINDER_EVENTS
     from mobe.core.app.application.wiring.reply_reminder_hooks import (
         REPLY_REMINDER_EVENT_NAMES,
     )
 
-    assert REPLY_REMINDER_EVENT_NAMES == biz.REPLY_REMINDER_EVENTS
+    assert REPLY_REMINDER_EVENT_NAMES == REPLY_REMINDER_EVENTS
 
     inbox = _inbox(tmp_path)
     app = _app(tmp_path, inbox)

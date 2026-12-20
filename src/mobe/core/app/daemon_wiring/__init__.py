@@ -63,7 +63,8 @@ def org_request_verifier_factory(*, home, keys_source=None, timeout: float = 15.
 def daemon_dependencies():
     """Constructor callbacks; usage_factory belongs only to from_environment."""
     from .onboarding.org_mailbox import OrgRequestAdmission
-    from mobe.biz import ServiceDiscoveryError, discover_installed_services
+    from mobe.core.app.service.discovery import discover_installed_services
+    from mobe.core.app.service.discovery import ServiceDiscoveryError
     from mobe.daemon import ServiceConnectError
     from mobe.kernel import ipc_errors
 

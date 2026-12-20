@@ -28,11 +28,12 @@ def test_upper_composition_uses_only_public_lower_faces():
 
 
 def test_real_composition_symbols_have_canonical_public_bindings():
-    from mobe import biz, daemon
+    from mobe import daemon
+    from mobe.core.domain.pac import interface as pac_interface
     from mobe.core.domain.pac.routine.execution.service import RoutineService
     from mobe.core.app.application.ports import RoutinePortError, RoutineRuntime
 
-    assert biz.RoutineService is RoutineService
+    assert pac_interface.RoutineService is RoutineService
     assert daemon.RoutinePortError is RoutinePortError
     assert daemon.RoutineRuntime is RoutineRuntime
 
@@ -49,7 +50,7 @@ def test_real_composition_symbols_have_canonical_public_bindings():
     ("submit_timer", {"observed_at_ms": 123}),
 ])
 def test_service_adapter_preserves_code_data_chain_and_arguments(method, arguments):
-    from mobe.biz import RoutineServiceError
+    from mobe.core.domain.pac.interface import RoutineServiceError
     from mobe.daemon import RoutinePortError
     from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter
 
@@ -85,7 +86,7 @@ def test_service_close_does_not_invent_success_and_unrelated_errors_propagate():
 
 
 def test_coordinator_timeout_is_canonical_and_close_forwards_timeout():
-    from mobe.biz import RoutineCoordinatorTimeout
+    from mobe.core.domain.pac.interface import RoutineCoordinatorTimeout
     from mobe.daemon import RoutinePortError, RoutinePortTimeout
     from mobe.core.app.daemon_wiring.routine_coordinator import RoutineCoordinatorAdapter
 
@@ -122,7 +123,7 @@ def test_real_usage_factory_never_allocates_collectors_when_disabled_or_isolated
 
 
 def test_enabled_factory_constructs_real_usage_authority_without_starting_collectors(monkeypatch):
-    from mobe.biz import UsageAuthority
+    from mobe.core.app.usage.actor import UsageAuthority
     from mobe.core.app.usage import collection as policy
     from mobe.core.app.daemon_wiring.usage import usage_factory
 
@@ -143,7 +144,7 @@ def test_enabled_factory_constructs_real_usage_authority_without_starting_collec
 
 
 def test_routine_schema_errors_are_not_leaked_up_the_daemon_port():
-    from mobe.biz import RoutineSchemaError
+    from mobe.core.domain.pac.interface import RoutineSchemaError
     from mobe.daemon import RoutineSchemaPortError
     from mobe.core.app.daemon_wiring.routines import routine_text_loader
 
@@ -154,7 +155,7 @@ def test_routine_schema_errors_are_not_leaked_up_the_daemon_port():
 
 
 def test_real_quota_evaluator_does_not_commit_before_daemon_settlement(tmp_path):
-    from mobe.biz import QuotaWatchdog
+    from mobe.core.app.biz_hooks.quota.policy import QuotaWatchdog
     from mobe.core.app.usage.collection import QuotaWindow, SourceSnapshot
     from mobe.daemon import QuotaWatchdogDeps
     from mobe.core.app.daemon_wiring.quota import quota_evaluator_factory
@@ -176,7 +177,7 @@ def test_real_quota_evaluator_does_not_commit_before_daemon_settlement(tmp_path)
 
 
 def test_real_workflow_and_routine_service_factory(tmp_path):
-    from mobe.biz import RoutineService
+    from mobe.core.domain.pac.interface import RoutineService
     from mobe.daemon import RoutineRuntimeDeps
     from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
     from mobe.core.app.daemon_wiring.routines import routine_runtime_factory
@@ -255,7 +256,7 @@ def test_allocated_real_service_is_closed_if_coordinator_construction_fails(tmp_
 
 
 def test_real_coordinator_uses_underlying_service_with_real_pac_authority(tmp_path):
-    from mobe.biz import RoutineCoordinator
+    from mobe.core.domain.pac.interface import RoutineCoordinator
     from mobe.daemon import RoutineRuntimeDeps
     from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
     from mobe.core.domain.pac.storage.store import default_database_path
@@ -330,7 +331,7 @@ def test_routine_factory_hands_the_binding_key_to_service_and_coordinator(
 def test_quota_hook_consumer_factory_wraps_the_authority():
     """H4: the shell hands the daemon a biz consumer around its watchdog."""
 
-    from mobe.biz import QuotaHookConsumer
+    from mobe.core.app.biz_hooks.quota.consumer import QuotaHookConsumer
     from mobe.core.app.daemon_wiring.quota import quota_hook_consumer_factory
 
     class _Watchdog:

@@ -185,7 +185,7 @@ def test_real_routine_probe_preserves_presence_facts(application, monkeypatch, p
     assert application._routine_service is not None
     name = "wiring-presence-probe"
     if present:
-        from mobe.biz import render_template
+        from mobe.core.domain.pac.interface import render_template
 
         text = render_template(
             "agent-home-setup", name=name,
@@ -201,7 +201,7 @@ def test_real_routine_probe_preserves_presence_facts(application, monkeypatch, p
 
 
 def test_real_routine_probe_read_failure_remains_unknown(application, monkeypatch):
-    from mobe.biz import RoutineStore
+    from mobe.core.domain.pac.interface import RoutineStore
 
     _start_native_runtime(application, monkeypatch)
     error = OSError("synthetic routine read failure")

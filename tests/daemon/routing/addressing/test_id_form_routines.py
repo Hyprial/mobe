@@ -241,7 +241,8 @@ def test_legacy_routine_add_sees_a_coordinator_owned_under_its_id_uri(
 
 
 def _real_routine_service(app, state_dir: Path, produces: str) -> None:
-    from mobe.biz import RoutineService, render_template
+    from mobe.core.domain.pac.interface import render_template
+    from mobe.core.domain.pac.interface import RoutineService
     from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter
 
     service = RoutineService(
@@ -265,7 +266,7 @@ def _real_routine_service(app, state_dir: Path, produces: str) -> None:
 def test_routine_set_through_the_real_service_resolves_either_spelling(
     coordinator, tmp_path: Path, stored: str, requested: str
 ) -> None:
-    from mobe.biz import render_template
+    from mobe.core.domain.pac.interface import render_template
 
     app, id_uri = coordinator
     _real_routine_service(app, tmp_path / "routines", _produces(stored, id_uri))
@@ -288,7 +289,7 @@ def test_remove_preserves_another_routine_bound_to_an_alias(
 ) -> None:
     """Removing one registration preserves the other spelling of the Agent URI."""
 
-    from mobe.biz import render_template
+    from mobe.core.domain.pac.interface import render_template
 
     app, id_uri = coordinator
     _real_routine_service(app, tmp_path / "routines", _produces(stored, id_uri))
@@ -498,7 +499,7 @@ def publishing_routine(composed):
 @pytest.mark.parametrize("spelling", ["name", "id"])
 def test_owned_routine_publishes_official_owner_and_keeps_stored_spec(publishing_routine, spelling):
     import yaml
-    from mobe.biz import RoutineStore
+    from mobe.core.domain.pac.interface import RoutineStore
     from mobe.core.domain.pac.storage.store import PacGraphStore
 
     app, service, workflow, logical, agent, _launch, _clock, raw, launcher = publishing_routine
@@ -575,7 +576,7 @@ def test_owned_publication_requires_current_registration_and_process(publishing_
 
 
 def test_routine_dispatch_without_owned_target_port_keeps_strict_resolver(publishing_routine):
-    from mobe.biz import PacRoutineDispatch
+    from mobe.core.domain.pac.interface import PacRoutineDispatch
     from mobe.kernel import DaemonRequestError
 
     app, _service, workflow, logical, _agent, _launch, clock, _raw, _launcher = publishing_routine

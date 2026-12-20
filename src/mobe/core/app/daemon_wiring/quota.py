@@ -1,6 +1,8 @@
 """Business quota evaluation; daemon still owns persistence and delivery."""
 
-from mobe.biz import QuotaHookConsumer, QuotaWatchdog
+from mobe.core.app.biz_hooks.quota.policy import QuotaWatchdog
+
+from mobe.core.app.biz_hooks.quota.consumer import QuotaHookConsumer
 from mobe.daemon import QuotaWatchdogDeps
 
 
