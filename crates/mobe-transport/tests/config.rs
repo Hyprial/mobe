@@ -93,7 +93,7 @@ impl mobe_transport::SessionFactory for UnusedFactory {
 
     fn close(
         &self,
-        _session: &mut dyn mobe_transport::Session,
+        _session: Box<dyn mobe_transport::Session>,
         _deadline: Option<std::time::Duration>,
     ) -> Result<(), TransportError> {
         panic!("factory must not be used for invalid config");
