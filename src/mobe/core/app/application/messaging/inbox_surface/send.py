@@ -356,7 +356,8 @@ class _MessageSendMixin(_SendReceiptsMixin):
         explicit_conversation = (
             str(params["conversationId"]) if params.get("conversationId") else None
         )
-        operation_id = str(params.get("idempotencyKey") or uuid4())
+        operation_key = params.get("idempotencyKey")
+        operation_id = str(operation_key or uuid4())
         gate_conversation = explicit_conversation or f"operation:{operation_id}"
         # Gate condition (a) (spec-dispatch-gate-classifier-2026-09-04):
         # only a send that OPENS its conversation can dispatch; later
@@ -441,7 +442,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             message_id = recorded_message_id or legacy_message_id
             request = None
             direct_pin = direct_pins.get(target)
-            if direct_pin is not None and agent_direct:
+            if direct_pin is not None and agent_direct and (operation_key or recorded_message_id is not None):
                 legacy_replay = self._replay_delivery(legacy_message_id, target=target)
                 if legacy_replay is not None:
                     deliveries.append(legacy_replay)

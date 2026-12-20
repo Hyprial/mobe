@@ -138,6 +138,32 @@ def test_agent_direct_continues_without_legacy_operation_after_explicit_absence(
     )
 
 
+def test_fresh_agent_send_does_not_depend_on_legacy_lookup(people, directory, monkeypatch):
+    first, second = people
+    source = first.agents.require(first.agent_name).uri
+    looked_up = []
+
+    def unknown(request):
+        looked_up.append(request.message_id)
+        return UserDeliveryResult(request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
+
+    monkeypatch.setattr(first._user_delivery, "legacy_receipt", unknown, raising=False)
+    result = first.handle("message.send", {
+        "from": source, "sessionRef": SESSIONS[first.agent_name], "to": [BOB],
+        "summary": "question", "message": "new question",
+    }, _trusted_message_origin="ipc")
+    assert result["ok"] and result["deliveries"][0]["queued"]
+    assert not looked_up and not first._user_delivery.requests
+    expected = str(uuid5(NAMESPACE_URL, f"mobe:dm:{source}:{result['operationId']}:{BOB}:0"))
+    assert result["messageId"] == expected
+    retry(first)
+    assert not first._inbox.outbox_items()
+    entry, = conversation_entries(second, BOB, result["conversationId"], origin=None)
+    assert (entry["messageId"], entry["from"], entry["to"], entry["message"]) == (
+        expected, source, BOB, "new question",
+    )
+
+
 def test_agent_direct_does_not_create_new_delivery_when_legacy_status_is_unknown(people, directory, monkeypatch):
     first, _second = people
     monkeypatch.setattr(
