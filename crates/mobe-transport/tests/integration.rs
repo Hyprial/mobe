@@ -180,6 +180,10 @@ fn unix_query_handler_error_replies_once_without_rerunning_handler() {
     assert!(samples.is_empty());
     assert_eq!(errors, vec!["QUERY_HANDLER_FAILED"]);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        listener.event_count(mobe_transport::TransportEvent::QueryableCallbackFailed),
+        1
+    );
 
     registration.close();
     client.close(Some(Duration::from_secs(5))).unwrap();
@@ -222,6 +226,10 @@ fn unix_query_handler_reports_disjoint_reply_after_valid_reply() {
     assert_eq!(samples[0].key, "mobe/v1/org/fs/blob/one");
     assert_eq!(samples[0].payload, b"one");
     assert_eq!(errors, vec!["QUERY_HANDLER_FAILED"]);
+    assert_eq!(
+        listener.event_count(mobe_transport::TransportEvent::QueryableCallbackFailed),
+        1
+    );
 
     registration.close();
     client.close(Some(Duration::from_secs(5))).unwrap();

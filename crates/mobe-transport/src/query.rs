@@ -148,6 +148,8 @@ fn process_single(
                 .is_ok()
             {
                 guard.finish();
+            } else {
+                fail_query(&mut guard);
             }
         }
         Ok(None) => guard.finish(),
@@ -184,9 +186,7 @@ fn process_multi(
             }
         };
         if !guard.query().key_expr().intersects(&reply_expr) {
-            if guard.reply_error() {
-                guard.finish();
-            }
+            fail_query(&mut guard);
             return;
         }
         if guard
@@ -196,9 +196,7 @@ fn process_multi(
             .wait()
             .is_err()
         {
-            if guard.reply_error() {
-                guard.finish();
-            }
+            fail_query(&mut guard);
             return;
         }
     }
