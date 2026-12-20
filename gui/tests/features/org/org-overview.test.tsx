@@ -349,8 +349,11 @@ describe('organisation overview page', () => {
     await openOrg(port, { page: 'org', tab });
     const reload = await screen.findByRole('button', { name: '重新读取成员身份' });
     expect(screen.getByText(/联系组织所有者/)).toBeTruthy();
-    verified = true;
     fireEvent.click(reload);
+    expect(await screen.findByText(/重新读取不能核验账号/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '给 bob 发消息' })).toBeNull();
+    verified = true;
+    fireEvent.click(screen.getByRole('button', { name: '重新读取成员身份' }));
     expect(await screen.findByRole('button', { name: '给 bob 发消息' })).toBeTruthy();
     expect(screen.queryByText('重新读取成员身份')).toBeNull();
     expect(harnessRoute()?.page).toBe('org');

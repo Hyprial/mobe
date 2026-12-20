@@ -47,6 +47,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
     if (preview) title.current?.focus();
   }, [preview]);
   const fieldId = useId();
+  const inviteHintId = useId();
   if (modes.length === 0) return null;
   const create = mode === 'create';
   const request = mode === 'request';
@@ -100,7 +101,23 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
               核对组织 <bdi>{preview.name}</bdi>
               <span>目录 ID <bdi dir="ltr">{preview.spaceId}</bdi></span>
             </h3>
-            <Button type="button" variant="primary" disabled={busy} onClick={onConfirm}>确认加入</Button>
+            {controller.deviceOnly ? (
+              <Notice tone="warning">
+                <span id={inviteHintId}>
+                  这条邀请只登记设备，不核验账号。需要私聊时，请先取消，向组织所有者索取账号核验邀请。
+                  {modes.includes('request') ? '若组织已开放申请，也可以用组织地址「申请加入」。' : null}
+                </span>
+              </Notice>
+            ) : null}
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy}
+              aria-describedby={controller.deviceOnly ? inviteHintId : undefined}
+              onClick={onConfirm}
+            >
+              确认加入
+            </Button>
           </div>
         ) : joined ? (
           <Button type="button" variant="primary" onClick={onClose}>完成</Button>

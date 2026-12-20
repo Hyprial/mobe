@@ -49,6 +49,18 @@ export interface OrgEntryShell {
 
 export type OrgDialogMode = 'create' | 'join' | 'request';
 
+function invitationVersion(raw: string): 'v3' | 'v4' | null {
+  const link = raw.trim();
+  const quoted = (link.startsWith("'") || link.startsWith('"')) && link.endsWith(link[0]);
+  const code = quoted ? link.slice(1, -1).trim() : link;
+  for (const version of ['v3', 'v4'] as const) {
+    if ([`mobe://join#${version}.`, `mobe-invite:${version}:`, `${version}.`].some(prefix => code.startsWith(prefix))) {
+      return version;
+    }
+  }
+  return null;
+}
+
 function useDialogModes(): readonly OrgDialogMode[] {
   const domain = useOrgDomain();
   const modes: OrgDialogMode[] = [];
@@ -172,6 +184,7 @@ export interface OrgDialogController {
   readonly onMode: (mode: OrgDialogMode) => void;
   readonly onDraft: (text: string) => void;
   readonly preview: InvitePreview | null;
+  readonly deviceOnly: boolean;
   readonly checking: boolean;
   readonly checkUnavailable: boolean;
   readonly onConfirm: () => void;
@@ -249,9 +262,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
         const unsupported = !result || result.kind === 'unavailable' ||
           (result.kind === 'failed' && result.code === 'SERVICE_UNAVAILABLE');
         setCheckUnavailable(unsupported);
-        const quoted = (link.startsWith("'") || link.startsWith('"')) && link.endsWith(link[0]);
-        const code = quoted ? link.slice(1, -1).trim() : link;
-        if (unsupported && ['mobe://join#v4.', 'mobe-invite:v4:', 'v4.'].some(prefix => code.startsWith(prefix))) {
+        if (unsupported && invitationVersion(link) === 'v4') {
           setOutcome({ tone: 'error', text: '当前版本无法核对这条账号核验邀请。请取消并联系组织所有者，核实双方版本和新邀请。原设备无需退出组织。' });
           return;
         }
@@ -440,6 +451,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
       }
     },
     preview,
+    deviceOnly: preview !== null && invitationVersion(draft) === 'v3',
     checking,
     checkUnavailable,
     onConfirm: () => {
