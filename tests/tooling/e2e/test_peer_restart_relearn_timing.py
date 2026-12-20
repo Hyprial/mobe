@@ -45,20 +45,30 @@ def test_failed_probe_cannot_satisfy_a_truthy_success_predicate():
         scenario["_wait"]("probe", failed, bool, timeout=0.01)
 
 
-def test_case_specific_a_directory_record_keeps_the_roster_identity():
+@pytest.mark.parametrize("field", [None, "serverPublic", "clientPublic", "owner", "deviceId", "address", "keyGeneration"])
+def test_case_specific_a_directory_record_keeps_the_roster_identity(field):
     import json
 
     scenario = runpy.run_path(str(RUNNER))
     calls = []
+    member = scenario["_LOCAL_MEMBER"]("case-owner", "orgfs-redial-a-case", "tc-e2e-unix:/tmp/proxy.sock")
+    row = {
+        "owner": "case-owner", "deviceId": "orgfs-redial-a-case",
+        "serverPublic": "nodekey:" + "01" * 32, "clientPublic": "nodekey:" + "02" * 32,
+        "address": "tc-e2e-unix:/tmp/private.sock", "keyGeneration": 1,
+    }
+    if field is not None:
+        row[field] = "different"
 
     class Daemon:
         def command(self, *args):
             calls.append(args)
+            return {"text": json.dumps(row)}
 
-    member = scenario["_LOCAL_MEMBER"]("case-owner", "orgfs-redial-a-case", "tc-e2e-unix:/tmp/private.sock")
-    scenario["plant_device"](Daemon(), "space", member)
-    directory = json.loads(calls[1][5])
-    assert directory["serverPublic"] == member["serverPublic"] == "nodekey:" + "01" * 32
-    assert directory["clientPublic"] == member["masterPublic"] == "nodekey:" + "02" * 32
-    assert directory["deviceId"] == "orgfs-redial-a-case"
-    assert calls[1][4] == "directory/devices/case-owner/orgfs-redial-a-case.json"
+    verify = scenario["verify_device"]
+    if field is None:
+        verify(Daemon(), "space", member, "tc-e2e-unix:/tmp/private.sock")
+    else:
+        with pytest.raises(AssertionError, match=field):
+            verify(Daemon(), "space", member, "tc-e2e-unix:/tmp/private.sock")
+    assert calls == [("org", "fs", "read", "space", "directory/devices/case-owner/orgfs-redial-a-case.json", "--json")]
