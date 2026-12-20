@@ -36,6 +36,7 @@ operator value passes it in the launch environment it builds.
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import pytest
 
@@ -245,7 +246,7 @@ def test_codex_never_receives_claude_variables() -> None:
         spec("codex"),
         command=("/fake/codex",),
         env=environment(),
-    )
+    recorded_codex_versions=recorded_codex_versions)
     assert WINDOW_ENV not in client.command
     assert MAX_CONTEXT_ENV not in client.command
 

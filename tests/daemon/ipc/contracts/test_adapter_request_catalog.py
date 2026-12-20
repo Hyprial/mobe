@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from collections.abc import Mapping
 
 import pytest
 
@@ -11,6 +11,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.edge.adapters.platform.lark.contracts.lifecycle import ADAPTER_START_TIMEOUT
 from mobe.gui.request.request_http.catalog import build_view
 from mobe.daemon import daemon_catalog
+from tests.support.application_port import FakeAdapterPort
 
 
 ADAPTER = {
@@ -41,7 +42,11 @@ def test_adapter_mock_cases_are_exported_from_the_same_method_specs() -> None:
 
 
 def test_adapter_list_uses_existing_projection_and_rejects_extra_params() -> None:
-    app = SimpleNamespace(_ipc_adapter_list=lambda: {"ok": True, "adapters": [ADAPTER]})
+    class _App(FakeAdapterPort):
+        def adapter_list(self) -> dict[str, object]:
+            return {"ok": True, "adapters": [ADAPTER]}
+
+    app = _App()
     assert METHOD_REGISTRY.invoke(app, "adapter.list", {}) == {
         "ok": True, "adapters": [ADAPTER]
     }
@@ -51,12 +56,13 @@ def test_adapter_list_uses_existing_projection_and_rejects_extra_params() -> Non
 
 
 def test_adapter_status_preserves_not_found_and_requires_name() -> None:
-    def status(params: dict[str, object]) -> dict[str, object]:
-        if params["name"] == "missing":
-            raise DaemonRequestError(ipc_errors.ADAPTER_NOT_FOUND, "missing")
-        return {"ok": True, "adapter": ADAPTER}
+    class _App(FakeAdapterPort):
+        def adapter_status(self, params: Mapping[str, object]) -> dict[str, object]:
+            if params["name"] == "missing":
+                raise DaemonRequestError(ipc_errors.ADAPTER_NOT_FOUND, "missing")
+            return {"ok": True, "adapter": ADAPTER}
 
-    app = SimpleNamespace(_ipc_adapter_status=status)
+    app = _App()
     assert METHOD_REGISTRY.invoke(app, "adapter.status", {"name": "lark-main"}) == {
         "ok": True, "adapter": ADAPTER
     }
@@ -70,14 +76,21 @@ def test_adapter_status_preserves_not_found_and_requires_name() -> None:
 
 def test_adapter_lifecycle_writes_use_real_handlers_and_never_retry_http() -> None:
     calls: list[tuple[str, object]] = []
-    app = SimpleNamespace(
-        _ipc_adapter_start=lambda params: calls.append(("start", params)) or
-        {"ok": True, "changed": True, "adapter": ADAPTER},
-        _ipc_adapter_stop=lambda params: calls.append(("stop", params)) or
-        {"ok": True, "changed": True, "adapter": ADAPTER},
-        _ipc_adapter_reload=lambda: calls.append(("reload", None)) or
-        {"ok": True, "added": [], "updated": [], "removed": [], "removedRunning": []},
-    )
+
+    class _App(FakeAdapterPort):
+        def adapter_start(self, params: Mapping[str, object]) -> dict[str, object]:
+            calls.append(("start", params))
+            return {"ok": True, "changed": True, "adapter": ADAPTER}
+
+        def adapter_stop(self, params: Mapping[str, object]) -> dict[str, object]:
+            calls.append(("stop", params))
+            return {"ok": True, "changed": True, "adapter": ADAPTER}
+
+        def adapter_reload(self) -> dict[str, object]:
+            calls.append(("reload", None))
+            return {"ok": True, "added": [], "updated": [], "removed": [], "removedRunning": []}
+
+    app = _App()
     for name, params in (("adapter.start", {"name": "lark-main"}),
                          ("adapter.stop", {"name": "lark-main"}),
                          ("adapter.reload", {})):
@@ -111,17 +124,22 @@ def test_adapter_lifecycle_routes_are_admitted_by_h03() -> None:
 def test_detached_stop_keeps_existing_success_projection() -> None:
     result = {"ok": True, "changed": True,
               "adapter": {"name": "lark-main", "status": "stopped", "configured": False}}
-    app = SimpleNamespace(_ipc_adapter_stop=lambda _params: result)
+
+    class _App(FakeAdapterPort):
+        def adapter_stop(self, _params: Mapping[str, object]) -> dict[str, object]:
+            return result
+
+    app = _App()
     assert METHOD_REGISTRY.invoke(app, "adapter.stop", {"name": "lark-main"}) == result
 
 
 def test_start_preserves_lifecycle_timeout_code() -> None:
-    def timeout(_params: dict[str, object]) -> None:
-        raise DaemonRequestError(ADAPTER_START_TIMEOUT, "start timed out")
+    class _App(FakeAdapterPort):
+        def adapter_start(self, _params: Mapping[str, object]) -> None:
+            raise DaemonRequestError(ADAPTER_START_TIMEOUT, "start timed out")
 
     with pytest.raises(DaemonRequestError) as caught:
-        METHOD_REGISTRY.invoke(SimpleNamespace(_ipc_adapter_start=timeout),
-                               "adapter.start", {"name": "lark-main"})
+        METHOD_REGISTRY.invoke(_App(), "adapter.start", {"name": "lark-main"})
     assert caught.value.code == ADAPTER_START_TIMEOUT
 
 
@@ -134,10 +152,15 @@ def test_retired_pin_methods_are_absent_from_registry_and_openapi() -> None:
 @pytest.mark.parametrize("history", ["unknown", "checking", "restricted", "complete", "incomplete"])
 def test_history_results_are_closed_and_optional_on_status_and_list(history):
     row = {**ADAPTER, "historyHealth": history}
-    app = SimpleNamespace(
-        _ipc_adapter_list=lambda: {"ok": True, "adapters": [row]},
-        _ipc_adapter_status=lambda params: {"ok": True, "adapter": row},
-    )
+
+    class _App(FakeAdapterPort):
+        def adapter_list(self) -> dict[str, object]:
+            return {"ok": True, "adapters": [row]}
+
+        def adapter_status(self, params: Mapping[str, object]) -> dict[str, object]:
+            return {"ok": True, "adapter": row}
+
+    app = _App()
     assert METHOD_REGISTRY.invoke(app, "adapter.list", {})["adapters"] == [row]
     assert METHOD_REGISTRY.invoke(app, "adapter.status", {"name": row["name"]})["adapter"] == row
     row["historyHealth"] = "oc_private"

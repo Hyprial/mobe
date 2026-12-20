@@ -10,6 +10,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { DomainError, TransportError } from '../../../../src/client';
 import { ShellLayoutContext } from '../../../../src/components/shell';
 import { AgentEditView } from '../../../../src/features/agents/impl/edit/AgentEditView';
 import {
@@ -19,6 +20,11 @@ import {
   type AgentEditViewModel,
 } from '../../../../src/features/agents/impl/edit/agent-edit-view-model';
 import { draftFromCell, emptyDraft, setResponsibility, type CellDocument } from '../../../../src/features/agents/impl/edit/cell-draft';
+
+const diagnostics = {
+  method: 'user.provider.models', requestId: 'request-1', status: 503, dispatch: 'dispatched' as const,
+  catalogDigest: null, attempts: 1, startedAt: 0, durationMs: 1,
+};
 
 const SHELL_NAMES = /^(新建|返回|返回对话|设备|动态|我的账号)$/;
 
@@ -258,7 +264,7 @@ describe('AgentEditView', () => {
         saveBlocked: null,
       },
     })} actions={actions({ onSetHarnessKind: vi.fn(), onSetModel, onSetModelMode,
-      readModelChoices: vi.fn(async () => [{ kind: 'model' as const, id: 'typesafe/jev-latest', name: 'Jev', provider: 'typesafe', label: 'TypeSafe' }]),
+      readModelChoices: vi.fn(async () => ({ models: [{ kind: 'model' as const, id: 'typesafe/jev-latest', name: 'Jev', provider: 'typesafe', label: 'TypeSafe' }] })),
     })} />);
     const dialog = within(screen.getByRole('dialog', { name: 'harness 成员 lead' }));
     expect(dialog.queryByRole('textbox', { name: '模型 ID' })).toBeNull();
@@ -275,11 +281,11 @@ describe('AgentEditView', () => {
     const onSetModel = vi.fn();
     const onPublish = vi.fn();
     const onOpenDevice = vi.fn();
-    const readModelChoices = vi.fn(async () => [
+    const readModelChoices = vi.fn(async () => ({ models: [
       { kind: 'group' as const, id: 'auto/demo', name: 'Demo' },
       { kind: 'model' as const, id: 'one/demo', name: 'Demo', provider: 'one', label: 'One', context: 8192 },
       { kind: 'model' as const, id: 'two/demo', name: 'Demo', provider: 'two', label: 'Two' },
-    ]);
+    ] }));
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
       modelEditor: { selection: { harness: 'pi', mode: 'headless', model: '' }, active: null, saveBlocked: null },
@@ -302,16 +308,16 @@ describe('AgentEditView', () => {
 
   it('keeps failed, empty and stale catalogs separate and never posts a typed query', async () => {
     const onSetModel = vi.fn();
-    const readModelChoices = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ kind: 'group', id: 'group/new', name: 'New' }]);
+    const readModelChoices = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ models: [] })
+      .mockResolvedValueOnce({ models: [{ kind: 'group', id: 'group/new', name: 'New' }] });
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
       modelEditor: { selection: { harness: 'pi', mode: 'headless', model: 'group/old' }, active: null, saveBlocked: null },
     })} actions={actions({ onSetModel, readModelChoices })} />);
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.click(dialog.getByRole('button', { name: /切换模型/ }));
-    expect(await dialog.findByText('模型目录读取失败。')).toBeVisible();
-    fireEvent.click(dialog.getByText('刷新模型'));
+    expect(await dialog.findByText('模型目录读取失败：请求失败。')).toBeVisible();
+    fireEvent.click(dialog.getByText('重试'));
     expect(await dialog.findByText('当前引擎没有可用模型。')).toBeVisible();
     fireEvent.click(dialog.getByText('刷新模型'));
     expect(await dialog.findByText(/当前选择已不在/)).toBeVisible();
@@ -322,6 +328,48 @@ describe('AgentEditView', () => {
     fireEvent.keyDown(search, { key: 'Escape' });
     expect(onSetModel).not.toHaveBeenCalled();
     expect(dialog.getByRole('button', { name: /切换模型/ })).toHaveFocus();
+  });
+
+  it.each([
+    ['gateway-timeout', '模型网关未及时响应'],
+    ['authorization-rejected', 'Magpie 拒绝了 mobe 的管理密钥'],
+    ['gateway-offline', '模型网关没有运行'],
+    ['directory-invalid', '模型网关返回的目录格式无法识别'],
+    ['unknown', '模型服务返回了未登记的错误'],
+  ])('names the daemon reason %s and retries the same read', async (reason, text) => {
+    const refusal = new DomainError('SERVICE_UNAVAILABLE', 'unavailable', { reason }, diagnostics);
+    const readModelChoices = vi.fn().mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce({ models: [{ kind: 'group', id: 'group/new', name: 'New' }], partial: true });
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+    })} actions={actions({ onSetModel: vi.fn(), readModelChoices })} />);
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent(`模型目录读取失败：${text}（${reason}）。`);
+    fireEvent.click(dialog.getByRole('button', { name: '重试' }));
+    expect(await dialog.findByText('group/new')).toBeVisible();
+    expect(dialog.getByText('部分服务商或模型的数据格式不符，已跳过。')).toBeVisible();
+    expect(readModelChoices).toHaveBeenCalledTimes(2);
+    expect(readModelChoices).toHaveBeenLastCalledWith('codex', expect.any(AbortSignal));
+  });
+
+  it('names other codes, transport timeouts and a malformed catalog separately', async () => {
+    const readModelChoices = vi.fn()
+      .mockRejectedValueOnce(new DomainError('TARGET_NOT_FOUND', 'gone', undefined, diagnostics))
+      .mockRejectedValueOnce(new TransportError('timeout', 'REQUEST_TIMEOUT', 'slow', diagnostics))
+      .mockResolvedValueOnce({ models: [{ kind: 'model', id: 'no-provider', name: 'Bad' }] });
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'pi', mode: 'headless', model: '' }, active: null, saveBlocked: null },
+    })} actions={actions({ onSetModel: vi.fn(), readModelChoices })} />);
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('请求被拒绝（TARGET_NOT_FOUND）');
+    fireEvent.click(dialog.getByRole('button', { name: '重试' }));
+    expect(await dialog.findByText(/请求超时，模型网关可能响应较慢（REQUEST_TIMEOUT）/)).toBeVisible();
+    fireEvent.click(dialog.getByRole('button', { name: '重试' }));
+    expect(await dialog.findByText('模型目录读取失败：目录数据格式不符。')).toBeVisible();
   });
 
   it('disables the publish button and explains an unavailable Cell', () => {

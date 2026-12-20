@@ -1,6 +1,14 @@
 """Shared CLI runtime: error envelope, daemon IPC, home/socket selection.
 
 The implicit daemon start and the login next step live in ``common/ensure``.
+
+Issue #1453 (2026-12-20): ``METHOD_NOT_FOUND`` from a daemon whose ``ping``
+version differs from this CLI's is reported as version skew with the restart
+command. Same code; the original text stays in the message. The probe goes to
+the kernel client directly (never the ensure path, so it cannot start a
+daemon), is bounded to 1 s with no restore wait, and any failure returns the
+original error. ``ping`` and ``ps`` are the probes themselves and are never
+re-probed.
 """
 
 from __future__ import annotations
@@ -243,11 +251,47 @@ def _daemon_request(
         # paths differently: a malformed frame chained the decode error
         # (``from error``), every other refusal was raised bare. A single
         # "clean" mapping would change one of them.
+        skew = _version_skew(services, method, error)
+        if skew is not None:
+            raise skew from error
         translated = services.CliError(error.code, str(error), error.data)
         translated.response_missing = error.response_missing
         if error.code == "INVALID_JSON" and isinstance(error.__cause__, BaseException):
             raise translated from error.__cause__
         raise translated
+
+
+def _version_skew(services: Any, method: str, error: RequestPortError) -> Exception | None:
+    """A METHOD_NOT_FOUND from an older or newer daemon, explained; else None."""
+
+    if error.code != codes.METHOD_NOT_FOUND or method in ("ping", "ps"):
+        return None
+    from mobe import __version__
+
+    try:
+        probe = daemon_request(
+            "ping",
+            None,
+            socket_path=_service_socket_path,
+            timeout=1.0,
+            restore_wait=0.0,
+            clock=_service_clock,
+            uuid4=_service_uuid4,
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    daemon = probe.get("version") if isinstance(probe, dict) else None
+    if not isinstance(daemon, str) or daemon == __version__:
+        return None
+    data = error.data if isinstance(error.data, dict) else {}
+    return services.CliError(
+        error.code,
+        f"{error}: the running daemon is version {daemon} but this CLI is "
+        f"{__version__}, so the daemon does not know this request. Restart it "
+        "onto the installed version: `mobe daemon restart`",
+        {**data, "daemonVersion": daemon, "cliVersion": __version__,
+         "nextSteps": ["mobe daemon restart"]},
+    )
 
 
 def _service_clock() -> object:

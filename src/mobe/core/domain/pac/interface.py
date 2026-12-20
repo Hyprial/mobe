@@ -1,11 +1,20 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Dedicated PAC public face for cross-domain consumers (such as domain/messaging),
-#   keeping mobe.core.domain.pac.__init__ import-light so principal-only importers
+# - Dedicated PAC public face for cross-domain consumers (such as domain/messaging)
+#   and composition-root delivery-currency injection (#1334), keeping
+#   mobe.core.domain.pac.__init__ import-light so principal-only importers
 #   do not pull graph/reactor modules into AST reachability checks.
-"""Public PAC graph, expansion, workflow and view contracts."""
+"""Public PAC graph, expansion, workflow, view and delivery-currency contracts."""
 
 from __future__ import annotations
 
+from .contracts.bindings import RemoteWorkflowUnavailable
+from .contracts.delivery import (
+    ALREADY_CONSUMED,
+    EXPIRED,
+    TERMINALLY_FAILED,
+    WITHDRAWN,
+    delivery_current,
+)
 from .contracts.expansion.document import MAX_EXPANSION_TEXT, expansion_digest
 from .graphs.authority.expansion import expansion_preview, prepare_expansion
 from .graphs.reactor import PacReactor
@@ -37,11 +46,14 @@ from .workflows.outputs import validate_workflow_output_text
 from .workflows.runtime.types import WorkflowServiceError
 
 __all__ = [
+    "ALREADY_CONSUMED",
     "AgentCreationCompensation",
+    "EXPIRED",
     "MAX_EXPANSION_TEXT",
     "PacGraphStore",
     "PacReactor",
     "PacRoutineDispatch",
+    "RemoteWorkflowUnavailable",
     "RoutineCoordinator",
     "RoutineCoordinatorError",
     "RoutineCoordinatorTimeout",
@@ -49,9 +61,12 @@ __all__ = [
     "RoutineService",
     "RoutineServiceError",
     "RoutineStore",
+    "TERMINALLY_FAILED",
+    "WITHDRAWN",
     "WorkflowServiceError",
     "add_command",
     "default_database_path",
+    "delivery_current",
     "expansion_deadline_ms",
     "expansion_digest",
     "expansion_preview",

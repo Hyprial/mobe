@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, get_args
 
-from mobe.core.domain.cells.interface import (
+from mobe.core.runtime.ports.interface import (
     BaseRunState, ObservationHealth, RunCertainty, RunScope, RunState,
 )
 from mobe.identity import AgentError, AgentHomeError

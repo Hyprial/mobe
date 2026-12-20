@@ -3,7 +3,7 @@ import asyncio
 import math
 import time
 
-from mobe.core.runtime.harness.streaming.protocol import ProgressObservation
+from mobe.core.runtime.ports.interface import ProgressObservation
 from mobe.core.edge.adapters.harness.codex.process import _codex_progress_observation, _notification_turn_id
 
 

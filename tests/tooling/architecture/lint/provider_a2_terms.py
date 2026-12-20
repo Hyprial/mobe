@@ -42,11 +42,11 @@ _ACCOUNT_TERMS = {
     APP_APPLICATION: (
         'return model_catalog_report(self, self.model_provider.list_models)',
         'build_provider_accounts,',
-        'self.provider_accounts = build_provider_accounts(self.state_dir)',
+        'self.provider_accounts = build_provider_accounts(self.state_dir, log=self._log)',
     ),
     APP_COMPOSITION: (
         'from mobe.core.edge.adapters.provider.magpie.interface import DeviceToolManager, MagpieAccounts, MagpieGrantGateways, MagpieManagement, MagpieMutationPolicy, MagpieProvider',
-        'def build_provider_accounts(state_dir: Path) -> MagpieAccounts:',
+        'def build_provider_accounts(state_dir: Path, *, log=None) -> MagpieAccounts:',
         'def _magpie_service(state_dir: Path) -> MagpieProvider:',
         '"build_provider_accounts",',
     ),

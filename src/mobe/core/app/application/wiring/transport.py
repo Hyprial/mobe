@@ -70,7 +70,7 @@ from mobe.core.runtime.harness.turn_delivery.service  import (
     InboxTurnHookInvoker,
     )
 from mobe.core.app.application.ports import HookConsumersDeps
-from mobe.core.app.application.wiring.delivery_hooks import wire_delivery_hooks, wire_session_writes
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions, wire_delivery_hooks, wire_session_writes
 from mobe.core.app.hooks import (
     DaemonHookService,
     TurnObserver,
@@ -731,7 +731,7 @@ class _WiringTransportMixin:
                 state_dir=self.state_dir,
                 turn_failure_observer=provider_auth.handle_turn_failure if provider_auth is not None else None,
                 turn_completed_observer=turn_observer,
-                process_observer=self._cell_member_policies.record_launch_process,
+                process_observer=self._cell_member_policies.record_launch_process, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions,
                 actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
             ),
             # A dead child is first exposed as stopped/error and its actor

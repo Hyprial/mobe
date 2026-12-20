@@ -1,4 +1,4 @@
-"""The App Store stage reads the Xcode version without piping xcodebuild into a reader that stops early.
+"""The App Store stage reads the Xcode version safely and writes the export-compliance keys.
 
 Decisions (2026-12-20, mobile-guard runs 50577921284 and 50585565356):
 - ``xcodebuild -version | awk '...; exit'`` let awk close the pipe after the
@@ -9,13 +9,21 @@ Decisions (2026-12-20, mobile-guard runs 50577921284 and 50585565356):
   bash's printf then dies of SIGPIPE, as xcodebuild did.
 - The control runs the old pipeline with the same fake and must fail, so the
   test can tell the two forms apart on any host, Linux CI included.
+- Export compliance (owner approved 2026-12-20): app_store_export_compliance
+  writes the keys of export_compliance.py into the bundle's Info.plist and
+  mobile-guard checks the archived copy; the check rejects a missing key and
+  a key of the wrong type (Apple reads a boolean, not the string "NO"). The
+  declared value is exactly what Apple recorded for build 0.5.6 (1.1): uses
+  non-exempt encryption = No, and no compliance code.
 """
 
 from __future__ import annotations
 
 import os
+import plistlib
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -53,3 +61,60 @@ def test_no_apple_tool_is_piped_into_an_early_exit() -> None:
     text = APP_STORE.read_text(encoding="utf-8")
     assert "xcodebuild -version |" not in text
     assert OLD_PIPELINE not in text
+
+
+EXPORT_COMPLIANCE = ROOT / "scripts" / "build" / "ios-package" / "export_compliance.py"
+MOBILE_GUARD = ROOT / ".github" / "workflows" / "mobile-guard.yml"
+
+
+def _export_compliance_keys() -> dict[str, object]:
+    namespace: dict[str, object] = {}
+    exec(compile(EXPORT_COMPLIANCE.read_text(encoding="utf-8"), str(EXPORT_COMPLIANCE), "exec"), namespace)
+    return dict(namespace["EXPORT_COMPLIANCE"])
+
+
+def _plist(tmp_path: Path, extra: dict[str, object]) -> Path:
+    path = tmp_path / "Info.plist"
+    path.write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.mobe.mobile", **extra}, fmt=plistlib.FMT_XML))
+    return path
+
+
+def _check(path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, str(EXPORT_COMPLIANCE), "--check", str(path)], capture_output=True, text=True, check=False)
+
+
+def test_the_export_compliance_keys_are_apples_info_plist_keys() -> None:
+    keys = _export_compliance_keys()
+    assert keys
+    assert all(key.startswith("ITS") for key in keys), keys
+    assert keys == {"ITSAppUsesNonExemptEncryption": False}
+
+
+def test_the_app_store_stage_writes_the_export_compliance_keys(tmp_path: Path) -> None:
+    plist = _plist(tmp_path, {})
+    script = (
+        f'SCRIPT_DIR="{APP_STORE.parent.parent}"\n'
+        f'run_python() {{ "{sys.executable}" "$@"; }}\n'
+        'fail() { echo "$*" >&2; exit 1; }\n'
+        f'source "{APP_STORE}"\n'
+        f'app_store_export_compliance "{plist}"'
+    )
+    run = _bash(script, dict(os.environ))
+    assert run.returncode == 0, run.stderr
+    info = plistlib.loads(plist.read_bytes())
+    assert info["CFBundleIdentifier"] == "app.mobe.mobile"
+    assert {key: info.get(key) for key in _export_compliance_keys()} == _export_compliance_keys()
+    assert _check(plist).returncode == 0
+
+
+def test_the_check_rejects_a_missing_or_retyped_key(tmp_path: Path) -> None:
+    keys = _export_compliance_keys()
+    assert _check(_plist(tmp_path, {})).returncode == 1
+    retyped = {key: str(value) for key, value in keys.items()}
+    assert _check(_plist(tmp_path, retyped)).returncode == 1
+
+
+def test_mobile_guard_checks_the_archived_info_plist() -> None:
+    text = MOBILE_GUARD.read_text(encoding="utf-8")
+    assert 'export_compliance.py --check "$app/Info.plist"' in text
+    assert "app_store_export_compliance \"$plist\"" in APP_STORE.read_text(encoding="utf-8")

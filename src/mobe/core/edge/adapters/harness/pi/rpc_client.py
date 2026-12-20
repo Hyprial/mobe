@@ -28,16 +28,18 @@ from mobe.kernel import ipc_errors
 from mobe.kernel import HarnessLaunchSpec
 from mobe.kernel import Logger
 
-from mobe.core.runtime.harness.protocol.common  import summarize_stderr
 from mobe.core.edge.adapters.harness.pi.session  import pi_session_id as _pi_session_id
 from mobe.core.edge.adapters.harness.pi.stderr_warnings import PiStderrTail
-from mobe.core.runtime.harness.streaming.protocol  import (
+from mobe.core.runtime.ports.interface import (
+    AgentRuntimeContext,
+    ChildEnvironmentLaunch,
     ProgressObservation,
+    SteerRejected,
+    SteerUnknown,
+    WorkerChannel,
+    pi_model_args,
+    summarize_stderr,
 )
-from mobe.core.runtime.harness.worker_channel  import WorkerChannel
-from mobe.identity import ChildEnvironmentLaunch
-from mobe.identity import AgentRuntimeContext
-from mobe.core.runtime.harness.model_provider  import pi_model_args
 from mobe.core.edge.adapters.harness.pi.loader  import (
     PiProjectTrustReceipt,
     pi_sdk_launch_from_spec,
@@ -466,15 +468,10 @@ class PiRpcClient:
             or unclassifiable response is UNKNOWN, never a fallback.
             """
 
-            from mobe.core.runtime.harness.streaming.turn_io import (
-                _SteerRejected,
-                _SteerUnknown,
-            )
-
             if self._process is None or self._process.returncode is not None:
-                raise _SteerRejected("pi RPC process is not running")
+                raise SteerRejected("pi RPC process is not running")
             if not self._reading_response:
-                raise _SteerRejected("pi RPC has no active run to steer")
+                raise SteerRejected("pi RPC has no active run to steer")
             steer_id = f"mobe-steer-{uuid4().hex}"
             loop = asyncio.get_running_loop()
             waiter: asyncio.Future[dict[str, object]] = loop.create_future()
@@ -486,20 +483,20 @@ class PiRpcClient:
                 try:
                     response = await asyncio.wait_for(waiter, timeout)
                 except TimeoutError as error:
-                    raise _SteerUnknown(
+                    raise SteerUnknown(
                         "pi steer response never arrived; the write may have"
                         " landed"
                     ) from error
             finally:
                 self._steer_waiters.pop(steer_id, None)
             if response.get("success") is not True:
-                raise _SteerRejected(
+                raise SteerRejected(
                     str(response.get("error") or "pi rejected the steer")
                 )
             data = response.get("data")
             disposition = data.get("disposition") if isinstance(data, dict) else None
             if disposition not in {"queued", "handled"}:
-                raise _SteerUnknown(
+                raise SteerUnknown(
                     "pi steer response carries no provable disposition"
                 )
             return "steered"

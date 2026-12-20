@@ -509,3 +509,26 @@ def test_custom_invalid_endpoint_never_sends_a_management_request(policy, url):
             "label": "Sample", "protocol": "chat", "baseUrl": url, "models": [],
         })
     assert not mgmt.calls
+
+
+@pytest.mark.parametrize(("reply", "reason", "detail"), [
+    (TimeoutError("timed out"), "gateway_response", "timeout"),
+    ((200, {"providers": [], "gateway": {}, "fileError": "x"}), "gateway_response", "directory_file_error"),
+    ((401, b"raw-secret"), "authorization_rejected", None),
+])
+def test_picker_reads_keep_the_failed_step_through_the_admin_session(fake_http, policy, reply, reason, detail):
+    calls = []
+
+    def handler(method, path, body):
+        if path == "/":
+            return 200, {"name": "magpie", "pid": 801, "version": PINNED}
+        calls.append(path)
+        if len(calls) == 1:
+            return 200, {"providers": [], "gateway": {}}
+        return reply
+
+    mgmt, _ = fake_http(handler, lambda: Gateway("localhost", 3425, 801))
+    with pytest.raises(ModelProviderError) as caught:
+        MagpieAccounts(mgmt, policy=policy).model_choices("codex")
+    assert (caught.value.reason, caught.value.detail) == (reason, detail)
+    assert calls == ["/v1/magpie/admin/providers"] * 2

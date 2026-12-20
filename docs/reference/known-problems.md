@@ -302,7 +302,9 @@
 | KP-468 | Discord 网关收到关闭码 4002 后，测试等待第二次连接超时 | 待查，原因 UNKNOWN，2026-12-17 |
 | KP-469 | macOS 上 TTY 交接测试超时、主端查询报错与描述符清理失败 | 待测，2026-12-18 |
 | KP-470 | Zenoh detach 测试第三个监听器绑定时报端口占用 | 单次观察，待复核，2026-12-19 |
+| KP-471 | restore gate 用例在 adapter restore 开始前报 SQLITE_CANTOPEN | 单次观察，待复核，2026-12-20 |
 | KP-473 | 旧候选 APK 换用持久签名密钥后不能覆盖升级 | 一次性，不修，2026-12-20 |
+| KP-474 | Windows 套件 harness 自测 `test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet` 偶发只记到 `worker-unconfigure`：pytest unraisableexception 清理的 5 次全量 GC 超过 2 秒泄漏计时 | 已修复（只改测试），2026-12-20 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5276,9 +5278,34 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定与规避。待复核。截至运行 `50502773382`，最近 100 个 gate 共 109 次尝试，抓取时 50 个失败和 28 个取消的 pytest 分片日志中仅上述一例。保留首轮日志并单独重跑失败分片。再次出现同一错误时，优先验证让监听器直接绑定端口 0 并回读实际地址的测试方案。
 - 负责人。转发与 Zenoh 集成测试维护者。
 
+## KP-471 restore gate 用例在 adapter restore 开始前报 SQLITE_CANTOPEN
+
+- 现象与依据：
+  - 2026-12-20，#1399 的 pytest (3)（运行 `50571156650`，作业 `156043164431`）在 `a7e3a360de` 上，`tests/daemon/application/restore/test_daemon_restore_gate.py::test_heavy_methods_rejected_while_restoring` 失败，报 `AssertionError: restore never started`（`blocked.started.wait(2.0)`）。
+  - 同一用例的清理阶段另报 `test leaked 9 file descriptor(s)`（另有 2 个在报告时已关闭）。
+  - 失败前 daemon 线程输出 `daemon.storage.unavailable`：打开 `inbox.sqlite3` 与 `pac-graph.sqlite3` 均为 `OperationalError`，`sqliteErrorCode` 14（`SQLITE_CANTOPEN`）。
+  - 与 KP-206（shutdown 响应读超时，已由 #1365 处理）症状不同。
+- 影响与原因：
+  - 该分片失败。daemon 在存储打开阶段失败，没有进入被测的 adapter restore，因此 2 秒等待超时；泄漏的描述符来自未完成启动的 daemon 线程。
+  - 本地 macOS 上，该测试文件在 `acc7be9d83` 与未改动的 dev `ab13cda570` 上各连续运行 5 次，全部通过。
+  - #1399 只把 domain 对 `_cell_runtime` 的读取改为 `current_cell_runtime()`，返回值不变；该用例使用真实 `DaemonApplication`，失败点在任何 cell runtime 读取之前。
+  - 托管环境下 `SQLITE_CANTOPEN` 的直接原因 UNKNOWN（state 目录在打开时不可用，或并发清理/描述符压力，均未证实）。
+- 决定与规避：
+  - 待复核。保留首轮日志并单独重跑失败分片。
+  - 再次出现时，先收集该 state 目录在失败时刻的存在性、权限与进程描述符数，再判断是夹具问题还是产品存储打开问题。不放宽 2 秒等待，也不跳过该用例。
+- 负责人：core-boundary 线（t329）登记；restore 与存储打开的维护者复核。
+
 ## KP-473 旧候选 APK 换用持久签名密钥后不能覆盖升级
 
 - 现象与依据。2026-12-20 之前 `package-clients.yml` 的 Android 候选包由每次运行临时生成的密钥签名，每个 APK 的证书都不同。改用持久密钥（[决策](decisions.md#d-android-persistent-key)）后，新 APK 的证书与设备上已装的旧候选包不同，Android 拒绝覆盖安装（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
 - 影响与原因。装过旧候选包的测试设备第一次安装持久密钥签名的 APK 时失败。之后的候选包证书相同，versionCode 递增，可以直接覆盖升级。
 - 决定与规避。不修：旧包本来就互不兼容，无法补救。先卸载旧候选包（`adb uninstall app.mobe.mobile` 或在系统设置中卸载）再安装一次；卸载会清掉该应用的本地数据，需要重新配对。密钥按 owner 裁定不做备份，丢失后同样需要所有设备卸载一次。
 - 负责人。移动端打包维护者。
+
+## KP-474 Windows 套件 harness 自测偶发缺少 `worker-cleanup`
+
+- 现象。`tests/tooling/isolation/windows/test_windows_suite_harness.py::test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet` 在 gate pytest (1) 偶发失败：worker 关停记录只有 `worker-sessionfinish`、`worker-unconfigure`，缺 `worker-cleanup`（#1431 的 run 50595111368 第 1 次尝试，重跑通过；#1445 head b93d006206 再次出现）。两个 PR 都没改该 harness。
+- 原因（实测）。探针把泄漏计时设为 2 秒，从 worker 的 sessionfinish 开始计。`worker-unconfigure` 与 `worker-cleanup` 之间，pytest 8.4 的 unraisableexception 清理对 worker 整个堆（根 conftest 的导入）做 5 次 `gc.collect()`。本机实测这段间隔约 0.34 秒，对 worker 做 cProfile 只见这 5 次 GC；CI 负载下超过 2 秒，计时先到，worker 以 97 退出，`worker-cleanup` 没写出。harness 本身的行为正确，只是测试的时间预算没有覆盖 pytest 自己的清理。
+- 修复。探针以 `-p no:unraisableexception` 运行，窗口里不再有全量 GC。探针还让 worker 在 unconfigure 之后开始的每次全量 GC 多花 0.5 秒，使竞态每次都朝同一方向判定：插件开着时 5 次 GC 至少 2.5 秒，测试每次失败（与 CI 相同的断言），关掉后每次通过。
+- 负责人。测试基础设施维护者。
+

@@ -20,7 +20,6 @@ if TYPE_CHECKING:
     from mobe.core.runtime.harness.probe import RuntimeProber as RuntimeProber
     from mobe.core.runtime.harness.probe import classify_run as classify_run
     from mobe.core.runtime.harness.probe import probe_combinations as probe_combinations
-    from mobe.core.runtime.harness.protocol.common import HarnessStartError as HarnessStartError
     from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher as HarnessLauncher
     from mobe.core.runtime.harness.runtime.ports import ConfirmHarnessMemberObservationCommand as ConfirmHarnessMemberObservationCommand
     from mobe.core.runtime.harness.runtime.ports import HarnessFailureNotice as HarnessFailureNotice
@@ -29,11 +28,8 @@ if TYPE_CHECKING:
     from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient as PiRpcClient
     from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess as PiRpcProcess
     from mobe.core.edge.adapters.harness.python_worker import PythonHarnessProcess as PythonHarnessProcess
-    from mobe.core.runtime.harness.streaming.base import BaseTurnProcess as BaseTurnProcess
-    from mobe.core.runtime.harness.streaming.base import ConcurrentTurnProcess as ConcurrentTurnProcess
     from mobe.core.runtime.harness.streaming.process import SequentialTurnProcess as SequentialTurnProcess
     from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess as StreamingTurnProcess
-    from mobe.core.runtime.harness.streaming.protocol import TurnClient as TurnClient
     from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime as TurnRuntime
 
 _EXPORTS = {
@@ -54,7 +50,6 @@ _EXPORTS = {
     'RuntimeProber': ('mobe.core.runtime.harness.probe', 'RuntimeProber'),
     'classify_run': ('mobe.core.runtime.harness.probe', 'classify_run'),
     'probe_combinations': ('mobe.core.runtime.harness.probe', 'probe_combinations'),
-    'HarnessStartError': ('mobe.core.runtime.harness.protocol.common', 'HarnessStartError'),
     'HarnessLauncher': ('mobe.core.runtime.harness.runtime.launcher', 'HarnessLauncher'),
     'ConfirmHarnessMemberObservationCommand': ('mobe.core.runtime.harness.runtime.ports', 'ConfirmHarnessMemberObservationCommand'),
     'HarnessFailureNotice': ('mobe.core.runtime.harness.runtime.ports', 'HarnessFailureNotice'),
@@ -63,11 +58,8 @@ _EXPORTS = {
     'PiRpcClient': ('mobe.core.edge.adapters.harness.pi.rpc_client', 'PiRpcClient'),
     'PiRpcProcess': ('mobe.core.edge.adapters.harness.pi.rpc_process', 'PiRpcProcess'),
     'PythonHarnessProcess': ('mobe.core.edge.adapters.harness.python_worker', 'PythonHarnessProcess'),
-    'BaseTurnProcess': ('mobe.core.runtime.harness.streaming.base', 'BaseTurnProcess'),
-    'ConcurrentTurnProcess': ('mobe.core.runtime.harness.streaming.base', 'ConcurrentTurnProcess'),
     'SequentialTurnProcess': ('mobe.core.runtime.harness.streaming.process', 'SequentialTurnProcess'),
     'StreamingTurnProcess': ('mobe.core.runtime.harness.streaming.process', 'StreamingTurnProcess'),
-    'TurnClient': ('mobe.core.runtime.harness.streaming.protocol', 'TurnClient'),
     'TurnRuntime': ('mobe.core.runtime.harness.turn_delivery.turn.turn_runtime', 'TurnRuntime'),
 }
 
@@ -75,18 +67,15 @@ __all__ = [
     "MemberCarrierBinding",
     "MemberCarrierReports",
     "ClaudeAgentSdkProcess",
-    "BaseTurnProcess",
     "CodexAppServerClient",
     "CodexAppServerProcess",
     "CodexInteractiveAppServer",
     "CodexInteractiveCarrier",
     "ComboSpec",
-    "ConcurrentTurnProcess",
     "ConfirmHarnessMemberObservationCommand",
     "HarnessFailureNotice",
     "HarnessLauncher",
     "HarnessMemberObservationConfirmed",
-    "HarnessStartError",
     "PiRpcClient",
     "PiRpcProcess",
     "ProbeRun",
@@ -95,7 +84,6 @@ __all__ = [
     "RuntimeProber",
     "SequentialTurnProcess",
     "StreamingTurnProcess",
-    "TurnClient",
     "TurnRuntime",
     "classify_run",
     "is_streaming_spec",

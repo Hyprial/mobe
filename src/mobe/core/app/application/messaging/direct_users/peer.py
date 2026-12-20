@@ -117,7 +117,7 @@ def agent_author(app, caller):
     return author
 
 
-def _published(app, route, author, *, incoming):
+def _published(app, route, author, *, incoming, targets=None):
     device = route.peer if incoming else route.local
     address = parse_agent_uri(author)
     if (
@@ -126,8 +126,10 @@ def _published(app, route, author, *, incoming):
         or (not incoming and not _registered(app, author))
     ):
         return False
+    if targets is None:
+        targets = app._published_chat_directory()["targets"]
     rows = [
-        row for row in app._published_chat_directory()["targets"]
+        row for row in targets
         if route.org in row["orgs"] and row["agentId"] == address[2]
     ]
     return (

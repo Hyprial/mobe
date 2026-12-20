@@ -2,6 +2,12 @@
 
 PIN guards.  Each scans product code for a squire branch that the ruling
 retires; each carries a synthetic red case so the scan itself is proven.
+
+Decision (2026-12-20, #1334 slice 3): ``pi_provider_environment`` and
+``require_deepseek_key`` moved from ``core/runtime/harness/model_provider.py``
+to ``core/runtime/ports/model_provider/selection.py``; the old module only
+re-exports them.  The pin follows the definition, so the scan still reads the
+function body: no squire branch, and the DeepSeek key is required there.
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ PROVIDER_GRANT_SITES = {
     ),
     "core/edge/adapters/provider/provider_key_management/legacy.py": ("_grant", "service.allow"),
     "core/edge/adapters/provider/provider_key_management/ops/grants.py": ("allow", "commit"),
-    "core/runtime/harness/model_provider.py": ("pi_provider_environment", "require_deepseek_key"),
+    "core/runtime/ports/model_provider/selection.py": ("pi_provider_environment", "require_deepseek_key"),
 }
 
 

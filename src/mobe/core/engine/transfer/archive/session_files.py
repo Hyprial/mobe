@@ -32,14 +32,18 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mobe.core.runtime.ports.interface import (
+    SessionFileAmbiguous as SessionFileAmbiguous,
+    SessionFileError as SessionFileError,
+    SessionFileNotFound as SessionFileNotFound,
+    SessionFileOutsideCwd as SessionFileOutsideCwd,
+    claude_project_dir_name as claude_project_dir_name,
+)
+
 if TYPE_CHECKING:
     from mobe.identity import AgentRuntimeContext
 
 TRANSFERABLE_HARNESSES = frozenset({"pi", "codex", "claude"})
-
-#: claude encodes a project dir by mapping every non-alphanumeric character
-#: to '-' (observed: /private/tmp/mobe-q1-a → -private-tmp-mobe-q1-a).
-_CLAUDE_NON_ALNUM = re.compile(r"[^A-Za-z0-9]")
 
 #: pi encodes a cwd as ``--`` + path with the leading separator stripped and
 #: every remaining `/`, `\\`, `:` mapped to '-' + ``--`` (pi's
@@ -48,30 +52,6 @@ _CLAUDE_NON_ALNUM = re.compile(r"[^A-Za-z0-9]")
 _PI_UNSAFE = re.compile(r"[/\\:]")
 
 _HEADER_SCAN_BYTES = 1024 * 1024
-
-
-class SessionFileError(RuntimeError):
-    """Base class for session-file location failures (always fail-loud)."""
-
-    reason = "unusable"
-
-
-class SessionFileNotFound(SessionFileError):
-    """No session file for the ref — a transfer would cold-start silently."""
-
-    reason = "not-found"
-
-
-class SessionFileAmbiguous(SessionFileError):
-    """More than one candidate — never guess which file holds the context."""
-
-    reason = "ambiguous"
-
-
-class SessionFileOutsideCwd(SessionFileError):
-    """The exact native session exists, but not for the requested project."""
-
-    reason = "outside-cwd"
 
 
 def _real_cwd(cwd: str) -> str:
@@ -84,12 +64,6 @@ def _real_cwd(cwd: str) -> str:
     """
 
     return str(Path(cwd).expanduser().resolve())
-
-
-def claude_project_dir_name(cwd: str) -> str:
-    """The ``projects/`` subdirectory claude uses for one working directory."""
-
-    return _CLAUDE_NON_ALNUM.sub("-", _real_cwd(cwd))
 
 
 def claude_session_file(config_home: Path, cwd: str, session_id: str) -> Path:

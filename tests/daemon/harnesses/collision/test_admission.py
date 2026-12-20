@@ -84,7 +84,7 @@ def test_adapter_start_refuses_agent_before_start(tmp_path):
         desired_state=SimpleNamespace(load=DesiredState), _lark_client=object(),
     )
     with pytest.raises(DaemonRequestError, match="sprite-feishu") as error:
-        _AdapterAdminMixin._ipc_adapter_start(app, {"name": "sprite"})
+        _AdapterAdminMixin.adapter_start(app, {"name": "sprite"})
     assert error.value.code == "INVALID_ARGUMENT"
 
 

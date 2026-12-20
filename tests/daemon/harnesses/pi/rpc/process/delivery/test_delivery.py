@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
@@ -7,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.runtime.ports import HarnessResultStatus
-from mobe.core.runtime.harness import HarnessLauncher, HarnessStartError
+from mobe.core.runtime.ports import HarnessResultStatus, HarnessStartError
+from mobe.core.runtime.harness import HarnessLauncher
 
 from ..support import (
     _prompt,
@@ -183,7 +184,7 @@ def test_default_launcher_gives_headless_pi_a_streaming_process() -> None:
     process = FakeRpcProcess()
     launcher = HarnessLauncher(
         pi_rpc_factory=lambda launch: launched.append(launch) or process, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
     launch = spec(args=("--model", "opus"))
 
     assert launcher.start(launch) is process
@@ -215,7 +216,7 @@ def test_default_launcher_refuses_headless_pi_that_never_became_ready() -> None:
             self.stopped = True
 
     process = NotReadyProcess()
-    launcher = HarnessLauncher(pi_rpc_factory=lambda _launch: process, actor_host_fallback=standalone_actor_host_registry)
+    launcher = HarnessLauncher(pi_rpc_factory=lambda _launch: process, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
 
     with pytest.raises(HarnessStartError) as raised:
         launcher.start(spec(args=("--approve",)))
@@ -248,7 +249,7 @@ def test_default_launcher_refuses_a_p2_cwd_outside_its_own_workspace(
         ),
     )
     assert channel.runtime_context is not None
-    launcher = HarnessLauncher(worker_channel_factory=lambda _spec: channel, actor_host_fallback=standalone_actor_host_registry)
+    launcher = HarnessLauncher(worker_channel_factory=lambda _spec: channel, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
     launch = HarnessLaunchSpec(
         harness="pi", name="pi-worker", headless=True, cwd=str(tmp_path)
     )
@@ -273,7 +274,7 @@ def test_launcher_keeps_a_definite_configuration_refusal():
             self.stopped = True
 
     process = Refused()
-    launcher = HarnessLauncher(pi_rpc_factory=lambda _launch: process, actor_host_fallback=standalone_actor_host_registry)
+    launcher = HarnessLauncher(pi_rpc_factory=lambda _launch: process, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
     with pytest.raises(PiStartPreconditionError) as error:
         launcher.start(spec(args=("--approve",)))
     assert error.value is process.last_failure

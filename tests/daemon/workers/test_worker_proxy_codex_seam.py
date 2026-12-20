@@ -10,6 +10,7 @@ Decision record (owner 2026-11-27, provider-magpie design item 21; C2 2026-12-08
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import asyncio
 import json
@@ -101,8 +102,8 @@ def seam(tmp_path: Path):
             environ=daemon_environ,
         )
         client = CodexAppServerClient(
-            spec, command=(str(fake),), complete_launch=launch
-        )
+            spec, command=(str(fake),), complete_launch=launch, 
+        recorded_codex_versions=recorded_codex_versions)
         dump.unlink(missing_ok=True)
 
         async def spawn() -> None:

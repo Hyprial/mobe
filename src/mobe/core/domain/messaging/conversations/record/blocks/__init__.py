@@ -11,6 +11,7 @@ import json
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import Any
 
 from mobe.core.domain.messaging.conversations.record.contracts import (
@@ -19,6 +20,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordUnavailable,
 )
 from mobe.core.domain.messaging.conversations.record.kinds import parse_block_overlays
+from mobe.core.domain.messaging.conversations.record.owner import OWNER_HISTORY_SOURCE
 from mobe.core.runtime.ports import StorageError
 from mobe.kernel import is_agent_id_segment, parse_user_uri
 
@@ -243,23 +245,34 @@ def parse_records(content: str) -> dict[str, RecordEntry]:
 _SOURCE_FIELDS = {"source", "position", "key", "recordedAtMs"}
 
 
-def _record(values: BlockMap, entry: RecordEntry) -> None:
+def _record(values: BlockMap, entry: RecordEntry) -> bool:
+    """Report new or corrected content, excluding changes to source bookkeeping."""
     value = values.get(entry.message_id)
     if value is None:
         values[entry.message_id] = entry.to_line().rstrip()
-        return
+        return True
     stored = RecordEntry.from_line(value)
+    if (
+        stored is not None and stored.source == OWNER_HISTORY_SOURCE
+        and entry.source != OWNER_HISTORY_SOURCE and not json.loads(value).get("sources")
+        and stored != replace(
+            entry, key=stored.key, source=stored.source, position=stored.position, recorded_at_ms=stored.recorded_at_ms,
+        )
+    ):
+        values[entry.message_id] = entry.to_line().rstrip()
+        return True
     if stored is None or (stored.sender, stored.recipient, stored.cell_id) != (
         entry.sender, entry.recipient, entry.cell_id
     ):
         raise RecordUnavailable("conflicting-block")
     if stored.key == entry.key or stored.body != entry.body or stored.payload_sha256 != entry.payload_sha256:
-        return
+        return False
     raw = json.loads(value)
     sources = raw.setdefault("sources", [])
     if all(source["key"] != entry.key for source in sources):
         sources.append({k: v for k, v in entry.to_json().items() if k in _SOURCE_FIELDS})
         values[entry.message_id] = json.dumps(raw, sort_keys=True, separators=(",", ":"))
+    return False
 
 
 class BlockStore:
@@ -277,6 +290,7 @@ class BlockStore:
 
     def append(
         self, authority: str, cell_id: str, entries: Sequence[RecordEntry],
+        *, only_missing: bool = False,
     ) -> dict[str, tuple[RecordRef, RecordEntry]]:
         try:
             fs, space = self._fs(), self._space_for(authority)
@@ -287,11 +301,14 @@ class BlockStore:
 
             def record(values: BlockMap) -> None:
                 nonlocal added
-                added = any(entry.message_id not in values for entry in entries)
+                added = False
                 for entry in entries:
                     if entry.cell_id != cell_id:
                         raise ValueError("wrong conversation")
-                    _record(values, entry)
+                    if only_missing and entry.message_id in values:
+                        continue
+                    if _record(values, entry):
+                        added = True
 
             stored = update_blocks(fs, space, cell_id, record)
             result = {}

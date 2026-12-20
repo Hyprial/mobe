@@ -159,12 +159,27 @@ function ConversationStrip({ subject, tabs, closed }: {
   </>;
 }
 
+function DeviceHistoryHelp() {
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  return <>
+    <IconButton icon="devices" label="跨设备记录" onClick={() => setOpen(true)} />
+    {open && <Dialog open title="跨设备查看 Agent 消息" onClose={close} closeOnBackdrop
+      description="要在另一台设备上看到本人的 Agent 消息，请先在两台设备上完成设备核验和配对。"
+      actions={[{ label: '知道了', onClick: close }]}>
+      <p>在两端分别运行 <code>mobe user device status &lt;设备编号&gt;</code>，核对对方设备的批准和配对状态。</p>
+      <p>本机有配对记录不代表对方已收件。若两端都已核验，请让设备保持在线，稍后刷新消息。</p>
+    </Dialog>}
+  </>;
+}
+
 export interface ChatViewProps {
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
 }
 
 export function ChatView({ model, actions }: ChatViewProps) {
+  const agentHistory = model.subject?.kind === 'direct' && model.subject.avatar.kind === 'agent';
   const closed = model.membership === 'not-member' || model.membership === 'removed' ? model.membership : null;
   const root = useRef<HTMLElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
@@ -180,8 +195,9 @@ export function ChatView({ model, actions }: ChatViewProps) {
       <header className="chat-view__head">
         <ShellBackButton />
         <SubjectPill model={model} onOpenPanel={actions.onOpenPanel} />
-        {(actions.onRefreshHistory || actions.onNewGroup) && (
+        {(agentHistory || actions.onRefreshHistory || actions.onNewGroup) && (
           <div className="chat-view__actions">
+            {agentHistory && <DeviceHistoryHelp key={model.subject?.id} />}
             {actions.onRefreshHistory && <IconButton icon="arrow-clockwise" label="刷新消息" onClick={actions.onRefreshHistory} />}
             {actions.onNewGroup && (
               <Button size="sm" variant="ghost" className="chat-view__new-group" onClick={actions.onNewGroup}

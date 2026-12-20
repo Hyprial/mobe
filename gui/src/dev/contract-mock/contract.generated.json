@@ -21565,6 +21565,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -21777,6 +21780,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -21944,6 +21950,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -22090,6 +22099,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -22177,6 +22189,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -22264,6 +22279,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -22388,6 +22406,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -22446,6 +22467,9 @@
       "paramsSchema": {
         "additionalProperties": false,
         "examples": [
+          {
+            "harness": "pi"
+          },
           {
             "harness": "pi"
           },
@@ -22521,12 +22545,42 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
           "name": "unavailable",
           "params": {
             "harness": "pi"
+          }
+        },
+        {
+          "description": "Malformed directory rows were skipped.",
+          "kind": "success",
+          "name": "partial",
+          "params": {
+            "harness": "pi"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ],
+            "partial": true
           }
         },
         {
@@ -22712,6 +22766,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -22911,6 +22968,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -23006,6 +23066,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -23099,6 +23162,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -23189,6 +23255,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -23606,6 +23675,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",

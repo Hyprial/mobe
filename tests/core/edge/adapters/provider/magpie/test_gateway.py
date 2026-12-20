@@ -138,3 +138,27 @@ def test_unsafe_address_is_rejected_before_io(addr, monkeypatch, tmp_path):
     monkeypatch.setenv("MAGPIE_ADDR", addr)
     with pytest.raises(ModelProviderError, match="gateway_address"):
         composition.build_model_provider(tmp_path).list_models()
+
+
+def test_admin_reads_get_their_own_timeout_and_a_timeout_is_named(monkeypatch):
+    from mobe.core.edge.adapters.provider.magpie import gateway as module
+
+    seen = []
+
+    class Conn:
+        def __init__(self, host, port, timeout):
+            seen.append(timeout)
+
+        def request(self, *_args, **_kwargs):
+            raise TimeoutError("timed out")
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(module.http.client, "HTTPConnection", Conn)
+    target = module.Gateway("127.0.0.1", 3425)
+    for kwargs in ({"token": None}, {"token": "admin"}, {"token": "admin", "payload": {}}):
+        with pytest.raises(module.ModelProviderError) as caught:
+            target.request("/v1/magpie/admin/providers", **kwargs)
+        assert (caught.value.reason, caught.value.detail) == ("gateway_response", "timeout")
+    assert seen == [2, 6, 15]

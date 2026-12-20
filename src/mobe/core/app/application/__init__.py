@@ -22,7 +22,7 @@ import time
 import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import Registration, UserDeliveryPort
@@ -325,7 +325,7 @@ class DaemonApplication(
     ) -> None:
         self.state_dir = Path(state_dir)
         self.model_provider = build_model_provider(self.state_dir)
-        self.provider_accounts = build_provider_accounts(self.state_dir)
+        self.provider_accounts = build_provider_accounts(self.state_dir, log=self._log)
         self._exposure_store = ExposureStore(self.state_dir / "network-exposures.json")
         self._mobile_access_store = open_mobile_access_store(
             self.state_dir / "mobile-access.json", log=self._log
@@ -993,8 +993,3 @@ class DaemonApplication(
         )
         app.network_isolated = isolated
         return app
-
-if TYPE_CHECKING:
-    from mobe.core.edge.api.interface import RoutinePort, WorkflowPort
-    _check_routine_port: RoutinePort = cast("DaemonApplication", None)
-    _check_workflow_port: WorkflowPort = cast("DaemonApplication", None)

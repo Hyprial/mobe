@@ -5,6 +5,7 @@ resolver, and ambient provider keys default-denied.
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
@@ -184,7 +185,7 @@ def test_codex_process_forwards_complete_launch(tmp_path, monkeypatch):
     launcher = HarnessLauncher(
         worker_channel_factory=factory,
         child_environment_factory=lambda spec, channel: _launch(channel),
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
     process = launcher._codex_app_server_factory(_spec())
     try:
         assert len(minted) == 1  # single mint
@@ -205,7 +206,7 @@ def test_codex_client_spawn_environment(tmp_path, monkeypatch):
         _spec(),
         command=("true",),
         complete_launch=launch,
-    )
+    recorded_codex_versions=recorded_codex_versions)
     monkeypatch.setenv(AMBIENT, "leak")
     environment = client._spawn_environment()
     frozen = launch.environment.for_exec()
@@ -328,7 +329,7 @@ def test_codex_app_server_spawn_env_carries_the_provider_key(tmp_path):
         _spec(model_provider="deepseek"),
         command=("codex",),
         complete_launch=launch,
-    )
+    recorded_codex_versions=recorded_codex_versions)
     assert 'model_providers.deepseek.env_key="DEEPSEEK_API_KEY"' in client.command
     environment = client._spawn_environment()
     assert environment is not None

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import AdapterPort
 from mobe.kernel import (
     HttpBinding,
     IdentityBinding,
@@ -86,12 +87,12 @@ ADAPTER_STATUS_SPEC = MethodSpec(
 )
 
 
-def adapter_list(app: Any, _params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
-    return app._ipc_adapter_list()
+def adapter_list(app: AdapterPort, _params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
+    return app.adapter_list()
 
 
-def adapter_status(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
-    return app._ipc_adapter_status(dict(params))
+def adapter_status(app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
+    return app.adapter_status(dict(params))
 
 
 ADAPTER_BINDINGS = (

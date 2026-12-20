@@ -1,4 +1,5 @@
 """The actual daemon composition publishes native homes through real preparers."""
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import time
 
@@ -207,7 +208,7 @@ def test_codex_client_uses_the_selected_worker_and_its_owning_home(
         runtime_context=context, agent_home_profile_applied=True,
         model_execution=ModelExecution(spec.model, "http://127.0.0.1:1"),
     )
-    client = CodexAppServerClient(spec, worker_channel=channel, complete_launch=launch)
+    client = CodexAppServerClient(spec, worker_channel=channel, complete_launch=launch, recorded_codex_versions=recorded_codex_versions)
     assert client._runtime_context is context
     assert client._env["MOBE_WORKER_ACTOR"] == expected
     if member == agent.actor:
@@ -241,9 +242,9 @@ def test_codex_client_uses_the_selected_worker_and_its_owning_home(
             CodexAppServerClient(
                 spec, worker_channel=replace(channel, runtime_context=rejected),
                 complete_launch=replace(launch, runtime_context=rejected),
-            )
+            recorded_codex_versions=recorded_codex_versions)
     with pytest.raises(CodexAgentHomeError):
-        CodexAppServerClient(replace(spec, pinned_owner="other"), worker_channel=channel, complete_launch=launch)
+        CodexAppServerClient(replace(spec, pinned_owner="other"), worker_channel=channel, complete_launch=launch, recorded_codex_versions=recorded_codex_versions)
     for other in (
         agent.uri,
         canonical_agent_uri(app.owner, app.node_id, member_actor_uri(agent.actor, "sibling")),
@@ -254,10 +255,10 @@ def test_codex_client_uses_the_selected_worker_and_its_owning_home(
         with pytest.raises(CodexAgentHomeError):
             CodexAppServerClient(
                 spec, worker_channel=replace(channel, actor=other), complete_launch=replace(launch, actor=other),
-            )
+            recorded_codex_versions=recorded_codex_versions)
     with pytest.raises(CodexAgentHomeError):
-        CodexAppServerClient(spec, worker_channel=replace(channel, actor=agent.uri), complete_launch=launch)
+        CodexAppServerClient(spec, worker_channel=replace(channel, actor=agent.uri), complete_launch=launch, recorded_codex_versions=recorded_codex_versions)
     with pytest.raises(CodexAgentHomeError):
-        CodexAppServerClient(spec, complete_launch=launch)
+        CodexAppServerClient(spec, complete_launch=launch, recorded_codex_versions=recorded_codex_versions)
     with pytest.raises(CodexAgentHomeError):
-        CodexAppServerClient(replace(spec, member="sibling"), worker_channel=channel, complete_launch=launch)
+        CodexAppServerClient(replace(spec, member="sibling"), worker_channel=channel, complete_launch=launch, recorded_codex_versions=recorded_codex_versions)

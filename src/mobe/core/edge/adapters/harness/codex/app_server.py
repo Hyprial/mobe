@@ -19,13 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from mobe import __version__
-from mobe.identity import (
-    whitelist_replacement_environment,
-)
-from mobe.identity import (
+from mobe.core.runtime.ports.interface import (
     SharedCredentialBinding,
     validate_shared_credential_binding,
     validate_shared_credential_environment,
+    whitelist_replacement_environment,
 )
 from mobe.kernel import (
     OwnedProcessGroup,
@@ -783,7 +781,7 @@ def _option_values(args: tuple[str, ...], *options: str) -> list[str]:
 def _thread_execution_params(args: tuple[str, ...]) -> dict[str, object]:
     """Translate Codex CLI execution-policy flags to app-server fields."""
 
-    from mobe.core.runtime.harness.model_provider import split_effort_args
+    from mobe.core.runtime.ports.interface import split_effort_args
 
     args, effort = split_effort_args("codex", args)
     value_options = {

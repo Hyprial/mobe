@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import asyncio
 import json
@@ -365,7 +366,7 @@ def test_t08_codex_consumes_p22_resolved_context_without_deriving_roots(
                 ),
                 command=("codex",),
                 complete_launch=mismatched_launch,
-            )
+            recorded_codex_versions=recorded_codex_versions)
         # A completed real Codex 0.157 turn writes this runtime database.
         # The next launch must keep it for strict resume, not reject it as C.
         for suffix in ("", "-wal", "-shm"):
@@ -423,7 +424,7 @@ def test_t08_codex_consumes_p22_resolved_context_without_deriving_roots(
                 runtime_context=context,
                 agent_home_profile_applied=True,
             ),
-        )
+        recorded_codex_versions=recorded_codex_versions)
         # Launched as given: argv[0] is codex's own arg0 dispatch input.
         assert client.command[0] == "codex"
         unresolved_environment = context.environment()
@@ -613,7 +614,7 @@ def test_t08_codex_home_without_p22_context_is_refused(tmp_path: Path) -> None:
             ),
             command=("/fake/codex",),
             complete_launch=launch,
-        )
+        recorded_codex_versions=recorded_codex_versions)
 
 
 def test_t04_thread_start_and_resume_pin_the_approved_tool_environment(
@@ -762,7 +763,7 @@ def test_t04_t05_t07_t13_real_codex_load_and_resume_failure(
             ),
             command=(codex_bin,),
             complete_launch=launch,
-            logger=version_logger,
+            logger=version_logger, recorded_codex_versions={row.key.version for row in load_packaged_support_matrix().rows if row.key.harness == "codex"},
         )
         async with first:
             thread_id = first.session_ref
@@ -785,7 +786,7 @@ def test_t04_t05_t07_t13_real_codex_load_and_resume_failure(
             session_ref=thread_id,
             command=(codex_bin,),
             complete_launch=launch,
-        )
+        recorded_codex_versions=recorded_codex_versions)
         with pytest.raises(CodexAgentHomeError, match="resume target.*not found"):
             async with resumed:
                 pass
@@ -800,7 +801,7 @@ def test_t04_t05_t07_t13_real_codex_load_and_resume_failure(
             session_ref="01999999-9999-7999-8999-999999999999",
             command=(codex_bin,),
             complete_launch=launch,
-        )
+        recorded_codex_versions=recorded_codex_versions)
         with pytest.raises(CodexAgentHomeError, match="resume target.*not found"):
             async with missing:
                 pass
@@ -986,7 +987,7 @@ def test_t07_real_codex_ephemeral_custom_provider_needs_no_openai_login(
             ),
             command=(codex_bin,),
             complete_launch=launch,
-        )
+        recorded_codex_versions=recorded_codex_versions)
         assert sentinel not in client.command
         async with client:
             evidence = client.native_load_evidence

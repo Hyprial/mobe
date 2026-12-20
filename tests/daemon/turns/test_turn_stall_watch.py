@@ -11,6 +11,7 @@ turn at least one of these red.
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
@@ -94,7 +95,7 @@ def run_to_terminal_result(
         env={"FAKE_CODEX_MODE": mode, "FAKE_CODEX_LOG": str(wire_log)},
         reconnect_delay_seconds=0.01,
         max_delivery_attempts=1,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
     try:
         assert process.wait_ready(timeout=5.0)
         assert process.enqueue(delivery())
@@ -182,7 +183,7 @@ def test_persistent_silence_refires_stalled_each_threshold(
         env={"FAKE_CODEX_MODE": "hold-inprogress"},
         reconnect_delay_seconds=0.01,
         max_delivery_attempts=1,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
     try:
         assert process.wait_ready(timeout=5.0)
         assert process.enqueue(delivery())
@@ -301,7 +302,7 @@ def test_legacy_turn_timeout_spec_loads_and_is_ignored() -> None:
     assert spec.turn_timeout_seconds == 900.0
     # Round-trip preserved for older daemons across the version boundary.
     assert spec.to_json()["turnTimeoutSeconds"] == 900.0
-    client = CodexAppServerClient(spec)
+    client = CodexAppServerClient(spec, recorded_codex_versions=recorded_codex_versions)
     # The retired cap leaves no enforcement state behind ...
     assert not hasattr(client, "_turn_timeout_seconds")
     # ... while the quiet-watch sensitivity still resolves from the spec.
@@ -310,24 +311,24 @@ def test_legacy_turn_timeout_spec_loads_and_is_ignored() -> None:
 
 def test_sensitivity_resolution_and_zero_disable(monkeypatch) -> None:
     assert (
-        CodexAppServerClient(codex_spec())._turn_idle_timeout_seconds
+        CodexAppServerClient(codex_spec(), recorded_codex_versions=recorded_codex_versions)._turn_idle_timeout_seconds
         == MANAGED_TURN_IDLE_TIMEOUT_SECONDS
         == 900.0
     )
     monkeypatch.setenv(TURN_IDLE_TIMEOUT_ENV, "120")
     assert (
-        CodexAppServerClient(codex_spec())._turn_idle_timeout_seconds == 120.0
+        CodexAppServerClient(codex_spec(), recorded_codex_versions=recorded_codex_versions)._turn_idle_timeout_seconds == 120.0
     )
     assert (
         CodexAppServerClient(
-            codex_spec(idle_timeout_seconds=5.0)
-        )._turn_idle_timeout_seconds
+            codex_spec(idle_timeout_seconds=5.0), 
+        recorded_codex_versions=recorded_codex_versions)._turn_idle_timeout_seconds
         == 5.0
     )
     monkeypatch.setenv(TURN_IDLE_TIMEOUT_ENV, "0")
     assert CodexAppServerClient(
-        codex_spec()
-    )._turn_idle_timeout_seconds == math.inf
+        codex_spec(), 
+    recorded_codex_versions=recorded_codex_versions)._turn_idle_timeout_seconds == math.inf
     monkeypatch.setenv(TURN_IDLE_TIMEOUT_ENV, "soon")
     with pytest.raises(ValueError, match="must be a number"):
         resolve_turn_timeout_seconds(

@@ -24,11 +24,20 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 from uuid import uuid4
 
-from mobe.identity import (
+from mobe.core.runtime.ports.interface import (
+    PROCESS_FORCE_JOIN_SECONDS,
+    AgentRuntimeContext,
     ChildEnvironmentLaunch,
+    ProgressObservation,
+    TurnClient,
+    TurnClientFactory,
+    TurnCompletedObserver,
+    TurnFailureSpecObserver,
+    WorkerChannel,
+    claude_provider_environment,
+    summarize_stderr,
     whitelist_replacement_environment,
 )
-from mobe.identity import AgentRuntimeContext
 from mobe.kernel import (
     HarnessLaunchSpec,
     OwnedProcessGroup,
@@ -42,7 +51,6 @@ from mobe.kernel import Logger
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost
 
-from mobe.core.edge.adapters.harness.codex.process import PROCESS_FORCE_JOIN_SECONDS
 from mobe.core.edge.adapters.harness.claude.runtime  import (
     CLAUDE_RUNTIME_ENVIRONMENT,
     ClaudeRuntimeError,
@@ -50,19 +58,9 @@ from mobe.core.edge.adapters.harness.claude.runtime  import (
     validate_claude_auth_environment,
     validate_legacy_claude_auth,
 )
-from mobe.core.runtime.harness.protocol.common  import summarize_stderr
-from mobe.core.runtime.harness.model_provider  import claude_provider_environment
-from mobe.core.runtime.harness.streaming.protocol  import (
-    ProgressObservation,
-    TurnClient,
-    TurnClientFactory,
-    TurnCompletedObserver,
-    TurnFailureSpecObserver,
-)
 from mobe.core.runtime.harness.streaming.process  import (
     StreamingTurnProcess,
     )
-from mobe.core.runtime.harness.worker_channel  import WorkerChannel
 from .readiness import observe_readiness
 
 # The turn-client seam predates the shared pump under these names; retain

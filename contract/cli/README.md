@@ -49,6 +49,12 @@ stays exactly one JSON object.
   declares but cannot serve yet with `ACCOUNT_REQUIRED` itself; the CLI keeps
   that text and adds `data.nextSteps: ["mobe login"]`. A method name the
   bootstrap daemon does not know stays `METHOD_NOT_FOUND`.
+- A `METHOD_NOT_FOUND` for any method but `ping` and `ps` costs one `ping`
+  (1 s, no restore wait, never starts a daemon). When that daemon reports a
+  `version` different from the CLI's, the code stays `METHOD_NOT_FOUND`, the
+  message keeps the daemon's text and names both versions, and `data` gains
+  `daemonVersion`, `cliVersion` and `nextSteps: ["mobe daemon restart"]`. Any
+  other probe outcome returns the daemon's answer unchanged.
 - `daemon restart` on a bootstrap daemon restarts it; `before` and `after`
   carry `phase: "bootstrap"`.
 - `mobe init` never logs in. On a home with no owner it starts the bootstrap

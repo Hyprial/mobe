@@ -15,6 +15,7 @@ FIELDS = {
     'layout_move': {'moves', 'sync_imports'},
     'symbol_extract': {'source_path', 'source_sha256', 'symbols', 'target_path', 'target_mode', 'dependencies'},
     'facade_export': {'facade_path', 'facade_module', 'provider_module', 'symbol'},
+    'member_rename': {'class_path', 'class_name', 'old_name', 'new_name', 'paths'},
 }
 
 
@@ -78,6 +79,18 @@ def validate_replay(manifest, base):
             safe_path(rule['facade_path'])
             if not all(identifier(rule[key], dotted=True) for key in ('facade_module', 'provider_module')) or not identifier(rule['symbol']):
                 raise ValueError('Replay facade parameters must be static names')
+        if kind == 'member_rename':
+            class_path = safe_path(rule['class_path'])
+            if not class_path.endswith('.py'):
+                raise ValueError('Replay member_rename class_path must be a Python file')
+            if not all(identifier(rule[key]) for key in ('class_name', 'old_name', 'new_name')) or rule['old_name'] == rule['new_name']:
+                raise ValueError('Replay member_rename requires distinct identifier names')
+            paths = rule['paths']
+            if not isinstance(paths, list) or not paths or len(paths) > 500 or len(set(paths)) != len(paths):
+                raise ValueError('Replay member_rename paths must be a unique non-empty list of at most 500 files')
+            for path in paths:
+                if not safe_path(path).endswith('.py'):
+                    raise ValueError('Replay member_rename paths must be Python files')
     return [stage for stage in STAGES if any(rule['stage'] == stage for rule in manifest['rules'])]
 
 
@@ -133,7 +146,7 @@ def structural_summary(manifest, outcomes, moves, before, after, base_index, rep
     facts_before = {path: ast_facts(path, data, base_index) for path, data in before.items()}
     facts_after = {path: ast_facts(path, data, replay_index) for path, data in after.items()}
     rules = {rule['rule_id']: rule for rule in manifest['rules']}
-    mappings, rewrites, relative_rewrites = [], [], []
+    mappings, rewrites, relative_rewrites, member_renames = [], [], [], []
     for outcome in outcomes:
         rule = rules[outcome['rule_id']]
         kind = rule['kind']
@@ -152,6 +165,16 @@ def structural_summary(manifest, outcomes, moves, before, after, base_index, rep
             for symbol in rule['symbols']:
                 mappings.append({'from': f'{base_index.module_of(source)}.{symbol}',
                                  'to': f'{replay_index.module_of(target)}.{symbol}'})
+        if kind == 'member_rename':
+            module = base_index.module_of(rule['class_path']) or replay_index.module_of(rule['class_path'])
+            owner = f'{module}.{rule["class_name"]}' if module else rule['class_name']
+            mappings.append({'from': f'{owner}.{rule["old_name"]}', 'to': f'{owner}.{rule["new_name"]}'})
+            member_renames.append({
+                'class': owner,
+                'from': rule['old_name'],
+                'to': rule['new_name'],
+                'matches': outcome['matches'],
+            })
     origins = {}
     for source, target in moves:
         origins[target] = origins.pop(source, source)
@@ -170,4 +193,4 @@ def structural_summary(manifest, outcomes, moves, before, after, base_index, rep
 
     return {'tool': 'LibCST', 'file_moves': [{'from': old, 'to': new} for old, new in moves],
             'symbol_mappings': mappings, 'import_rewrites': rewrites, 'relative_import_rewrites': relative_rewrites,
-            'module_boundaries': delta(1), 'public_surface': delta(2)}
+            'member_renames': member_renames, 'module_boundaries': delta(1), 'public_surface': delta(2)}

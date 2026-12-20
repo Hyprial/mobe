@@ -145,6 +145,7 @@ def test_report_reviews_summary_and_counts_only_handwritten_patches(monkeypatch,
     handmade = {'filename': 'docs/changed.md', 'status': 'modified', 'additions': 1, 'deletions': 0, 'patch': '+manual'}
     aligned = {'status': 'aligned', 'summary': 'Reviewed replay and residual.', 'findings': []}
     structure = {'symbol_mappings': [{'from': OLD, 'to': NEW}] * (3000 if oversized_summary else 1),
+                 'member_renames': [{'class': 'mobe.core.old.App', 'from': '_x', 'to': 'x', 'matches': 2}],
                  'residual_paths': []}
 
     def run_replay(path, pr, files):
@@ -155,6 +156,7 @@ def test_report_reviews_summary_and_counts_only_handwritten_patches(monkeypatch,
         assert not oversized_summary
         payload = json.loads(content)
         assert payload['mechanical']['symbol_mappings'] == structure['symbol_mappings']
+        assert payload['mechanical']['member_renames'] == structure['member_renames']
         assert payload['mechanical']['residual_paths'] == [handmade['filename']]
         assert payload['changes'] == [review.checked_patch(handmade)]
         return aligned
@@ -173,3 +175,123 @@ def test_report_reviews_summary_and_counts_only_handwritten_patches(monkeypatch,
         assert 'summary' in report['summary'].lower()
     else:
         assert report == aligned
+
+
+def test_validate_replay_member_rename_accepts_good_and_rejects_bad():
+    from scripts.ci.architecture_review_structure import validate_replay
+
+    base = 'a' * 40
+
+    def make_manifest(**overrides):
+        rule = {
+            'rule_id': 'rename.op',
+            'kind': 'member_rename',
+            'stage': 'S1',
+            'status': 'approved',
+            'expected_matches': 2,
+            'reason': 'expose application port method',
+            'class_path': 'src/mobe/core/app.py',
+            'class_name': 'App',
+            'old_name': '_op',
+            'new_name': 'op',
+            'paths': ['src/mobe/core/app.py', 'tests/test_app.py'],
+        }
+        rule.update(overrides)
+        return {'schema_version': 1, 'baseline_commit': base, 'rules': [rule]}
+
+    assert validate_replay(make_manifest(), base) == ['S1']
+
+    bad_cases = [
+        {'extra': 'nope'},
+        {'class_name': '1bad'},
+        {'old_name': 'a.b'},
+        {'new_name': 'a-b'},
+        {'new_name': '_op'},
+        {'class_path': '../escape.py'},
+        {'class_path': '/abs/app.py'},
+        {'class_path': 'src/mobe/core/app.txt'},
+        {'paths': ['../escape.py']},
+        {'paths': ['tests/notes.txt']},
+        {'paths': []},
+        {'paths': ['tests/a.py', 'tests/a.py']},
+        {'paths': [f'tests/t_{i}.py' for i in range(501)]},
+    ]
+    for overrides in bad_cases:
+        with pytest.raises(ValueError):
+            validate_replay(make_manifest(**overrides), base)
+
+
+def test_replay_member_rename_summary_and_residual(tmp_path):
+    from scripts.ci.architecture_review_replay import replay
+
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'config', 'user.name', 'Fixture')
+    git(tmp_path, 'config', 'user.email', 'fixture@example.invalid')
+    app_before = (
+        'class App:\n'
+        '    def _op(self):\n'
+        '        """Doc mentions _op."""\n'
+        '        return 1\n'
+    )
+    test_before = (
+        'def run(app):\n'
+        '    return app._op(), getattr(app, "_op")\n'
+    )
+    base = commit(tmp_path, {'src/mobe/core/app.py': app_before, 'tests/test_app.py': test_before})
+    manifest = {
+        'schema_version': 1,
+        'baseline_commit': base,
+        'rules': [
+            {
+                'rule_id': 'rename.op',
+                'kind': 'member_rename',
+                'stage': 'S1',
+                'status': 'approved',
+                'expected_matches': 3,
+                'reason': 'expose port method',
+                'class_path': 'src/mobe/core/app.py',
+                'class_name': 'App',
+                'old_name': '_op',
+                'new_name': 'op',
+                'paths': ['src/mobe/core/app.py', 'tests/test_app.py'],
+            }
+        ],
+    }
+    app_after = app_before.replace('def _op(self):', 'def op(self):').replace(
+        'Doc mentions _op.', 'Doc mentions op.'
+    )
+    test_after = test_before.replace('app._op()', 'app.op()').replace('"_op"', '"op"')
+    head = commit(
+        tmp_path,
+        {
+            'src/mobe/core/app.py': app_after,
+            'tests/test_app.py': test_after,
+            MANIFEST: json.dumps(manifest),
+        },
+    )
+    tree = git(tmp_path, 'rev-parse', 'HEAD^{tree}')
+    merge = git(tmp_path, 'commit-tree', tree, '-p', base, '-p', head, '-m', 'merge fixture')
+    request = {
+        'base': base,
+        'head': head,
+        'merge': merge,
+        'manifest': MANIFEST,
+        'files': [
+            {'filename': MANIFEST},
+            {'filename': 'src/mobe/core/app.py'},
+            {'filename': 'tests/test_app.py'},
+        ],
+    }
+
+    result = replay(tmp_path, request)
+    summary = result['summary']
+    assert summary['symbol_mappings'] == [
+        {'from': 'mobe.core.app.App._op', 'to': 'mobe.core.app.App.op'}
+    ]
+    assert summary['member_renames'] == [
+        {'class': 'mobe.core.app.App', 'from': '_op', 'to': 'op', 'matches': 3}
+    ]
+    assert result['patches']['tests/test_app.py'] == []
+    assert summary['residual_paths'] == ['src/mobe/core/app.py']
+    assert len(result['patches']['src/mobe/core/app.py']) == 1
+    assert 'Doc mentions op.' in result['patches']['src/mobe/core/app.py'][0]

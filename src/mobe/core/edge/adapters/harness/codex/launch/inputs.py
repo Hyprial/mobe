@@ -7,9 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from mobe.core.runtime.harness.model_provider import (
-    codex_provider_configuration,
-)
+from mobe.core.runtime.ports.interface import codex_provider_configuration
 from mobe.kernel import HarnessLaunchSpec, parse_codex_config_args
 
 MOBE_MCP_SERVER_NAME = "mobe"
@@ -84,14 +82,14 @@ def _interactive_server(
     mobe_home: Path,
     state_dir: Path,
 ) -> dict[str, object]:
-    from mobe.core.runtime.harness.worker_channel import build_worker_channel
+    from mobe.core.runtime.ports.interface import worker_mcp_server_config
 
-    server = build_worker_channel(
+    server = worker_mcp_server_config(
         actor=actor,
         session_ref="pending",
         mobe_home=mobe_home,
         state_dir=state_dir,
-    ).mcp_server
+    )
     raw_args = server.get("args")
     raw_env = server.get("env")
     command = server.get("command")

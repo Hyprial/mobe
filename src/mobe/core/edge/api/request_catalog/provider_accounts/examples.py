@@ -128,10 +128,16 @@ def examples(action, params, result):
             "Account service unavailable.",
             params,
             error=MethodExampleError(
-                ipc_errors.SERVICE_UNAVAILABLE, "Model account service unavailable."
+                ipc_errors.SERVICE_UNAVAILABLE, "Model account service unavailable.",
+                {"reason": "gateway-timeout"},
             ),
         ),
     ]
+    if action == "models":
+        cases.append(MethodExample(
+            "partial", "success", "Malformed directory rows were skipped.", params,
+            result={**result, "partial": True},
+        ))
     cases.append(
         MethodExample(
             "denied",

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon } from '../../../../../components/primitives';
 import type { UserProviderModelsResult } from '../../../../../client/generated/types';
 import { ProviderIcon } from '../../../../model';
+import { INVALID_CATALOG, describeCatalogFailure } from './failure';
 import type { AgentModelHarness, HarnessModelPorts } from '../../api/model-binding';
 import './model-picker.css';
 
@@ -23,7 +24,7 @@ function sourceId(item: Model) {
   return item.kind === 'group' ? 'group/' : item.provider ?? item.id;
 }
 
-function validChoices(rows: Model[], harness: AgentModelHarness): boolean {
+function validChoices(rows: Model[] | undefined, harness: AgentModelHarness): boolean {
   return Array.isArray(rows) && rows.every((item) =>
     item && typeof item.name === 'string' && typeof item.id === 'string' && item.id.length > 0
     && (item.kind === 'group'
@@ -43,14 +44,22 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
   const [filter, setFilter] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [models, setModels] = useState<Model[] | null>();
+  const [failure, setFailure] = useState('');
+  const [partial, setPartial] = useState(false);
   useEffect(() => {
     if (!read || !open) return;
     const controller = new AbortController();
     const { signal } = controller;
-    read(harness, signal).then((rows) => {
-      if (!signal.aborted) setModels(validChoices(rows, harness) ? rows : null);
-    }).catch(() => {
-      if (!signal.aborted) setModels(null);
+    read(harness, signal).then((result) => {
+      if (signal.aborted) return;
+      const valid = validChoices(result?.models, harness);
+      setFailure(valid ? '' : INVALID_CATALOG);
+      setPartial(valid && result.partial === true);
+      setModels(valid ? result.models : null);
+    }).catch((error: unknown) => {
+      if (signal.aborted) return;
+      setFailure(describeCatalogFailure(error));
+      setModels(null);
     });
     return () => controller.abort();
   }, [read, open, harness, attempt]);
@@ -108,9 +117,10 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
             placeholder="筛选模型或供应商" value={query} onChange={(e) => setQuery(e.target.value)}
           />
           {models === undefined ? <p role="status">正在读取模型目录</p>
-            : models === null ? <p role="alert">模型目录读取失败。</p>
+            : models === null ? <p role="alert">模型目录读取失败：{failure}。</p>
               : models.length === 0 ? <p>当前引擎没有可用模型。</p> : (
                 <>
+                  {partial && <p role="status">部分服务商或模型的数据格式不符，已跳过。</p>}
                   {current && !models.some((item) => item.id === current) && <p>当前选择已不在可用目录中，请重新选择。</p>}
                   <div className="member-model__body">
                     <div className="member-model__sources" role="group" aria-label="按来源筛选">
@@ -144,7 +154,7 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
               )}
           {models !== undefined && (
             <Button size="compact" variant="ghost" onClick={() => { setModels(undefined); setFilter(''); setAttempt(attempt + 1); }}>
-              刷新模型
+              {models === null ? '重试' : '刷新模型'}
             </Button>
           )}
         </div>

@@ -39,12 +39,10 @@ from mobe.core.runtime.harness.streaming.protocol import (
 )
 
 
-class _SteerRejected(RuntimeError):
-    """A client proved the native adapter did NOT accept the steer input."""
-
-
-class _SteerUnknown(RuntimeError):
-    """The native write may have landed; acceptance is unprovable."""
+from mobe.core.runtime.ports.interface import (
+    SteerRejected as _SteerRejected,
+    SteerUnknown as _SteerUnknown,
+)
 
 
 class _SequentialTurnIoMixin:

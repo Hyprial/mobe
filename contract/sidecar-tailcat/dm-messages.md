@@ -96,3 +96,57 @@ the existing retention window. A local commit alone acknowledges local storage.
 
 This exchange grants access to that specific reply. Receiving unsolicited
 messages or conversation history on another device requires separate authority.
+
+### History between approved devices of the same user
+
+A reply grant cannot authorize a history transfer. The existing encrypted
+owner-direct/v1 query channel uses a separate, versioned history exchange.
+It does not relax the distinct-user constraint on v8 direct messages. Both
+homes need the same confirmed User Cell pairing, matching active device
+events, the current login for that issuer and user, and current organization
+seats for both devices. The Agent must be registered on the sending device
+and published in that organization. The owner approves the devices explicitly
+as described in [first device pairing](../identity/user-cell.md#first-device-pairing).
+Logging in or publishing an Agent does not approve a device.
+
+1. The Agent host signs a `mobe-owner-history-offer/v1` header with its
+   registered device key. The offer carries a fresh nonce, login generation,
+   the approved device binding and hashes of the Agent and the original entry.
+   The binding covers the pairing fingerprint, identity, device keys and
+   generations and both organization seats. The protected channel also
+   binds the current route revision and direction.
+2. The other home verifies the offer against its own approval records and
+   directory. Its `mobe-owner-history-grant/v1` signature binds the offer
+   digest to its own login generation and a single-use challenge. A grant
+   expires after 30 seconds or on endpoint shutdown. Missing, older or
+   incompatible peers do not authorize a body.
+3. Only after verifying that signature and rechecking the route, approvals
+   and publication may the sender disclose the entry. Its
+   `mobe-owner-history-commit/v1` signature covers both offer and grant.
+   The entry includes canonical author, recipient, owner and Agent, original
+   message and conversation identifiers, creation time, intent, original
+   payload and payload digest. The receiver checks the live grant, signatures,
+   direction, digest and local authority before writing. It derives its
+   own direct thread and document identifiers. It never accepts a storage
+   reference, group message, edited body, or an entry from another account.
+4. Only an encrypted `committed` answer naming the digest of the entire
+   request confirms a durable matching entry. A conflict keeps the local
+   delivery intact. An `unconfirmed` answer cannot advance confirmed progress.
+   If history arrived first, a subsequent local delivery has precedence.
+   Retries use fresh signed offers and never replay delivery or a prior grant.
+
+The background exchange reads bounded pages of committed local records.
+An exact receipt advances history progress for the approved device pair,
+direction, local login generation and set of eligible Agent addresses.
+Another shared organization with the same eligible addresses can skip
+the entries that device already confirmed. An unsuccessful attempt on one
+route does not suppress another route. The receiver can use the previously
+matched space to narrow its search for a route pin. It must still verify
+the current roster, device keys, signed approval and Agent publication.
+
+History repair fills missing entries only, without a new inbox delivery,
+outbound push, Agent wakeup or read receipt. A local acknowledgement does
+not attest to another device's history or a person's attention. A disconnected
+device can catch up from the last confirmed position under current approvals.
+Revocation prevents further transfers without deleting already visible records.
+No login material or private storage space is shared.

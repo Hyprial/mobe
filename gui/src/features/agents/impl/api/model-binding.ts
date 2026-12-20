@@ -65,7 +65,7 @@ export interface AgentModelStatusRequest {
 }
 
 export interface HarnessModelPorts {
-  readonly readModelChoices?: (harness: AgentModelHarness, signal: AbortSignal) => Promise<UserProviderModelsResult['models']>;
+  readonly readModelChoices?: (harness: AgentModelHarness, signal: AbortSignal) => Promise<UserProviderModelsResult>;
   readonly readMember?: (request: AgentModelStatusRequest) => Promise<AgentModelStatus>;
   readonly configureMember?: (request: AgentModelConfigureRequest) => Promise<AgentModelStatus>;
 }

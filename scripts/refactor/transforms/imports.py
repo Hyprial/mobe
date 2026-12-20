@@ -1,3 +1,10 @@
+# Decision 2026-12-20 (#1357, CI replay budget): a file is parsed only if it can contain a token that a
+# match, count, refusal or diagnostic needs. The planner needs `import`, the symbol (symbol mode) and a
+# reachable spelling of the old module (relative imports by package position). The new-form count needs
+# a reachable spelling of the new module. The parent map is built only when a usage or render needs it.
+# The output must stay byte-identical: all committed import and layout manifests replay the same on their
+# baselines with old and new engine (equivalence table in the PR). Before this, one mobe.daemon rule
+# took about 190 s and #1422 replayed in about 170 s, against the review driver's 100 s timeout.
 """Import rewrite transform with binding-aware usage updates.
 
 Supported rule kinds:
@@ -20,6 +27,8 @@ affected file.
 
 from __future__ import annotations
 
+import re
+
 import libcst as cst
 from libcst.metadata.scope_provider import BaseAssignment, ImportAssignment
 
@@ -37,6 +46,103 @@ from .parsing import (
 
 KINDS = ("import_module", "import_symbol")
 _REFLECT_FUNCS = {"getattr", "hasattr", "setattr", "delattr"}
+_STAR_IMPORT_RE = re.compile(rb"import(?:[ \t\f]|\\\r?\n)*\*")
+_REL_FROM_RE = re.compile(rb"from(?:[ \t\f]|\\\r?\n)*\.")
+
+
+class _ModuleMatcher:
+    """Necessary byte matcher for absolute and relative references to a module."""
+
+    def __init__(self, module: str) -> None:
+        self.parts = tuple(module.split("."))
+        self.is_ascii = all(part.isascii() for part in self.parts)
+        self.seg_bytes = (
+            tuple(part.encode("ascii") for part in self.parts) if self.is_ascii else ()
+        )
+        self._exact: tuple[bytes, ...] = (
+            tuple(b".".join(self.seg_bytes[i:]) for i in range(len(self.seg_bytes)))
+            if self.is_ascii
+            else ()
+        )
+        self._regex: tuple[re.Pattern[bytes] | None, ...] = (
+            tuple(
+                re.compile(
+                    rb"(?:\s|\\)*\.(?:\s|\\)*".join(
+                        re.escape(seg) for seg in self.seg_bytes[i:]
+                    )
+                )
+                if len(self.seg_bytes) - i > 1
+                else None
+                for i in range(len(self.seg_bytes))
+            )
+            if self.is_ascii
+            else ()
+        )
+
+    def matches_suffix(self, data: bytes, start: int) -> bool:
+        if not self.is_ascii or start >= len(self.seg_bytes):
+            return True
+        if self._exact[start] in data:
+            return True
+        pattern = self._regex[start]
+        if pattern is None:
+            return False
+        if not all(seg in data for seg in self.seg_bytes[start:]):
+            return False
+        return pattern.search(data) is not None
+
+    def can_reference(self, data: bytes, package: str) -> bool:
+        if not self.is_ascii:
+            return True
+        if self.matches_suffix(data, 0):
+            return True
+        if b"from" not in data or b"." not in data or not _REL_FROM_RE.search(data):
+            return False
+        pkg_parts = package.split(".") if package else []
+        common = 0
+        for left, right in zip(pkg_parts, self.parts):
+            if left != right:
+                break
+            common += 1
+        if common == 0:
+            return False
+        if common >= len(self.parts):
+            return True
+        return self.matches_suffix(data, common)
+
+
+def _may_match_old(
+    data: bytes,
+    package: str,
+    old_matcher: _ModuleMatcher,
+    symbol_mode: bool,
+    old_sym_bytes: bytes | None,
+) -> bool:
+    if b"import" not in data:
+        return False
+    if symbol_mode:
+        if old_sym_bytes is None or old_sym_bytes in data:
+            return old_matcher.can_reference(data, package)
+        if b"*" not in data or b"from" not in data or not _STAR_IMPORT_RE.search(data):
+            return False
+        return old_matcher.can_reference(data, package)
+    return old_matcher.can_reference(data, package)
+
+
+def _may_have_new_form(
+    data: bytes,
+    package: str,
+    new_matcher: _ModuleMatcher,
+    symbol_mode: bool,
+    new_sym_bytes: bytes | None,
+) -> bool:
+    if b"import" not in data:
+        return False
+    if new_matcher.matches_suffix(data, 0):
+        return True
+    if symbol_mode and new_sym_bytes is not None and new_sym_bytes not in data:
+        return False
+    return new_matcher.can_reference(data, package)
 
 
 class _Refusal(Exception):
@@ -160,7 +266,13 @@ class _FilePlanner:
         self.warnings: list[Diagnostic] = []
         self._from_bindings: set[str] = set()
         self._dangling_roots: set[str] = set()
-        self._parents: dict[int, cst.CSTNode] = {}
+        self._parents: dict[int, cst.CSTNode] | None = None
+        self._import_stmts: list[cst.Import | cst.ImportFrom] | None = None
+
+    def _parent_map(self) -> dict[int, cst.CSTNode]:
+        if self._parents is None:
+            self._parents = self.parsed.build_parent_map()
+        return self._parents
 
     # -- helpers ---------------------------------------------------------
     def _resolve_from_base(self, stmt: cst.ImportFrom) -> str | None:
@@ -185,18 +297,21 @@ class _FilePlanner:
             return self.new_module
         return self.new_module + name[len(self.old_module) :]
 
-    def _iter_import_statements(self):
-        stack = [self.parsed.module]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, (cst.Import, cst.ImportFrom)):
-                yield node
-            for child in node.children:
-                stack.append(child)
+    def _iter_import_statements(self) -> list[cst.Import | cst.ImportFrom]:
+        if self._import_stmts is None:
+            stmts: list[cst.Import | cst.ImportFrom] = []
+            stack = [self.parsed.module]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, (cst.Import, cst.ImportFrom)):
+                    stmts.append(node)
+                for child in node.children:
+                    stack.append(child)
+            self._import_stmts = stmts
+        return self._import_stmts
 
     # -- import statements -------------------------------------------------
     def plan(self) -> None:
-        self._parents = self.parsed.build_parent_map()
         self._plan_import_statements()
         self._plan_usages()
         self._check_reflection()
@@ -366,8 +481,9 @@ class _FilePlanner:
     def _plan_access(self, access, binding: str, kind: str) -> None:
         node = access.node
         root = node
+        parents = self._parent_map()
         while True:
-            parent = self._parents.get(id(root))
+            parent = parents.get(id(root))
             if isinstance(parent, cst.Attribute) and parent.value is root:
                 root = parent
             else:
@@ -452,7 +568,7 @@ class _FilePlanner:
 
     def _check_reflection(self) -> None:
         """getattr-family calls on a renamed symbol must be provable or refused."""
-        if self.mode != "symbol" or self.new_symbol == self.old_symbol:
+        if self.mode != "symbol" or self.new_symbol == self.old_symbol or not self._from_bindings:
             return
         stack = [self.parsed.module]
         while stack:
@@ -524,21 +640,23 @@ class _FilePlanner:
         line_new: dict[int, list[cst.BaseSmallStatement]] = {}
         suite_inline: dict[int, dict[int, list[cst.BaseSmallStatement]]] = {}
         suite_new: dict[int, list[cst.BaseSmallStatement]] = {}
-        for stmt_id, payload in self.stmt_edits.items():
-            parent = self._parents.get(stmt_id)
-            if isinstance(parent, cst.SimpleStatementLine):
-                line_inline.setdefault(id(parent), {})[stmt_id] = payload["inline"]
-                if payload["newline"]:
-                    line_new.setdefault(id(parent), []).extend(payload["newline"])
-            elif isinstance(parent, cst.SimpleStatementSuite):
-                suite_inline.setdefault(id(parent), {})[stmt_id] = payload["inline"]
-                if payload["newline"]:
-                    suite_new.setdefault(id(parent), []).extend(payload["newline"])
-            else:
-                self._refuse(
-                    "UNSUPPORTED-STATEMENT-CONTEXT",
-                    "matched import is not inside a simple statement line or suite",
-                )
+        if self.stmt_edits:
+            parents = self._parent_map()
+            for stmt_id, payload in self.stmt_edits.items():
+                parent = parents.get(stmt_id)
+                if isinstance(parent, cst.SimpleStatementLine):
+                    line_inline.setdefault(id(parent), {})[stmt_id] = payload["inline"]
+                    if payload["newline"]:
+                        line_new.setdefault(id(parent), []).extend(payload["newline"])
+                elif isinstance(parent, cst.SimpleStatementSuite):
+                    suite_inline.setdefault(id(parent), {})[stmt_id] = payload["inline"]
+                    if payload["newline"]:
+                        suite_new.setdefault(id(parent), []).extend(payload["newline"])
+                else:
+                    self._refuse(
+                        "UNSUPPORTED-STATEMENT-CONTEXT",
+                        "matched import is not inside a simple statement line or suite",
+                    )
 
         name_map = self.name_map
         chain_map = self.chain_map
@@ -680,30 +798,51 @@ def apply_rule(rule: Rule, ctx: TransformContext) -> RuleOutcome:
     total_matches = 0
     total_new_form = 0
     changed: list[str] = []
-    last_seg = old_module.rsplit(".", 1)[-1].encode()
-    new_bytes = new_module.encode()
+    old_matcher = _ModuleMatcher(old_module)
+    new_matcher = _ModuleMatcher(new_module)
+    old_sym_str = str(old_symbol) if symbol_mode else ""
+    new_sym_str = str(new_symbol) if symbol_mode else None
+    old_sym_bytes = (
+        old_sym_str.encode("ascii") if symbol_mode and old_sym_str.isascii() else None
+    )
+    new_sym_bytes = (
+        new_sym_str.encode("ascii")
+        if new_sym_str is not None and new_sym_str.isascii()
+        else None
+    )
 
     scope_excluded_snapshot = list(ctx.scope_excluded)
     for path in ws.iter_python():
         if not ctx.writable(path):
             continue
         data = ws.read(path)
-        if old_module.encode() not in data and last_seg not in data and new_bytes not in data:
+        package = ws.index.file_package(path)
+        may_match_old = _may_match_old(
+            data, package, old_matcher, symbol_mode, old_sym_bytes
+        )
+        may_have_new = _may_have_new_form(
+            data, package, new_matcher, symbol_mode, new_sym_bytes
+        )
+        if not may_match_old and not may_have_new:
             continue
         try:
             parsed = ctx.parse(path)
-            planner = _FilePlanner(parsed, old_module, new_module, old_symbol, new_symbol, ctx)
-            planner.plan()
-            if planner.stmt_edits or planner.name_map or planner.chain_map or planner.string_map:
-                new_code = planner.render()
-                if new_code != parsed.source:
-                    ws.write(path, new_code.encode(parsed.encoding))
-                    changed.append(path)
-            total_matches += planner.matched_statements + planner.chain_sites
-            total_new_form += _count_new_form(
-                parsed, new_module, str(new_symbol) if symbol_mode else None, ctx
-            )
-            outcome.diagnostics.extend(planner.warnings)
+            if may_match_old:
+                planner = _FilePlanner(
+                    parsed, old_module, new_module, old_symbol, new_symbol, ctx
+                )
+                planner.plan()
+                if planner.stmt_edits or planner.name_map or planner.chain_map or planner.string_map:
+                    new_code = planner.render()
+                    if new_code != parsed.source:
+                        ws.write(path, new_code.encode(parsed.encoding))
+                        changed.append(path)
+                total_matches += planner.matched_statements + planner.chain_sites
+                outcome.diagnostics.extend(planner.warnings)
+            if may_have_new:
+                total_new_form += _count_new_form(
+                    parsed, new_module, new_sym_str, ctx
+                )
         except _Refusal as exc:
             refusals.append(Diagnostic(exc.code, exc.message, path, exc.line, ERROR))
             continue

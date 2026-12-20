@@ -71,7 +71,7 @@ class _AdapterAdminMixin:
                 )
             return self._lark_authorization
 
-    def _ipc_adapter_authorization_operation(self, params, *, action, trusted_message_origin=None):
+    def adapter_authorization_operation(self, params, *, action, trusted_message_origin=None):
         from mobe.core.edge.adapters.platform.lark.credentials.authorization.receipts import AuthorizationReceiptError
 
         if action == "begin":
@@ -109,7 +109,7 @@ class _AdapterAdminMixin:
             **({"errorCode": result["errorCode"]} if "errorCode" in result else {}),
         }
 
-    def _ipc_adapter_register(self, params, *, trusted_message_origin=None) -> Any:
+    def adapter_register(self, params, *, trusted_message_origin=None) -> Any:
         name = _required_string(params.get("name"), "name")
         return self._register_adapter_configuration(name, params["appId"], params["appSecret"])
 
@@ -133,7 +133,7 @@ class _AdapterAdminMixin:
             raise DaemonRequestError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "adapter registration outcome unknown; reload and inspect configuration") from error
         reloaded = False
         try:
-            self._ipc_adapter_reload()
+            self.adapter_reload()
             projection = self._lark_client.read_adapter(name)
             reloaded = projection is not None and projection.configured
         except Exception:
@@ -144,7 +144,7 @@ class _AdapterAdminMixin:
             "configured": True, "reloaded": reloaded, "nextAction": "none" if reloaded else "reload",
         }
 
-    def _ipc_adapter_onboard(self, params, *, action, trusted_message_origin=None):
+    def adapter_onboard(self, params, *, action, trusted_message_origin=None):
         from mobe.core.edge.adapters.platform.lark.credentials.onboard import LarkOnboardingService
         from mobe.core.edge.adapters.platform.lark.credentials.onboard.journal import OnboardingReceiptError
         from mobe.core.app.bootstrap.adapter_registration import (
@@ -190,7 +190,7 @@ class _AdapterAdminMixin:
     def _admit_configured_adapter(self, params, *, trusted_message_origin=None) -> str:
         return self._require_adapter(params.get("name"))
 
-    def _ipc_adapter_routes(self, params, *, action, trusted_message_origin=None):
+    def adapter_routes(self, params, *, action, trusted_message_origin=None):
         from mobe.core.edge.adapters.platform.lark.credentials.chat_names import read_chat_names
         from mobe.core.edge.adapters.platform.lark.credentials.identities import adapter_namespace
         from mobe.core.edge.adapters.platform.lark.state.readers import observed_chats
@@ -241,13 +241,13 @@ class _AdapterAdminMixin:
             return result
         reloaded = False
         try:
-            self._ipc_adapter_reload()
+            self.adapter_reload()
             reloaded = True
         except Exception:
             pass
         return {**result, "configured": True, "reloaded": reloaded, "nextAction": "none" if reloaded else "reload"}
 
-    def _ipc_adapter_routes_send(self, params, *, trusted_message_origin=None) -> Any:
+    def adapter_routes_send(self, params, *, trusted_message_origin=None) -> Any:
         from uuid import uuid4
 
         from mobe.core.edge.adapters.transport.network.route_push import PushFailure, push_to_route_name
@@ -300,7 +300,7 @@ class _AdapterAdminMixin:
             {"sender": actor},
         )
 
-    def _ipc_adapter_identities_list(self, params, *, trusted_message_origin=None) -> Any:
+    def adapter_identities_list(self, params, *, trusted_message_origin=None) -> Any:
         from mobe.core.edge.adapters.platform.lark.credentials.identities import open_identity_store
 
         name = self._admit_configured_adapter(params, trusted_message_origin=trusted_message_origin)
@@ -321,7 +321,7 @@ class _AdapterAdminMixin:
         except (OSError, sqlite3.Error, ValueError) as error:
             raise DaemonRequestError(ipc_errors.DAEMON_ERROR, "platform identity records unavailable") from error
 
-    def _ipc_adapter_authorization_status(self, params, *, trusted_message_origin=None) -> Any:
+    def adapter_authorization_status(self, params, *, trusted_message_origin=None) -> Any:
         from mobe.core.edge.adapters.platform.lark.credentials.authorization.inventory import scope_inventory
 
         name = self._admit_configured_adapter(params, trusted_message_origin=trusted_message_origin)
@@ -340,7 +340,7 @@ class _AdapterAdminMixin:
             **({"reason": result["reason"]} if "reason" in result else {}),
         }
 
-    def _ipc_adapter_identities_sync(self, params, *, trusted_message_origin=None) -> Any:
+    def adapter_identities_sync(self, params, *, trusted_message_origin=None) -> Any:
         from mobe.core.edge.adapters.platform.lark.credentials.identities import (
             configured_identity_gateway, open_identity_store, sync_identities,
         )
@@ -364,7 +364,7 @@ class _AdapterAdminMixin:
                 "platform identity sync incomplete; read recorded identities before retrying",
             ) from error
 
-    def _ipc_adapter_reload(self) -> Any:
+    def adapter_reload(self) -> Any:
         assert self._lark_client is not None
         completed = self._call_lark_reload()
         summary = (
@@ -379,7 +379,7 @@ class _AdapterAdminMixin:
         )
         return {"ok": True, **summary}
 
-    def _ipc_adapter_list(self) -> Any:
+    def adapter_list(self) -> Any:
         assert self._lark_client is not None
         routed = self._adapter_routed_agents()
         return {
@@ -426,7 +426,7 @@ class _AdapterAdminMixin:
                 routed[adapter] = agent.uri
         return routed
 
-    def _ipc_adapter_status(self, params) -> Any:
+    def adapter_status(self, params) -> Any:
         assert self._lark_client is not None
         name = _required_string(params.get("name"), "name")
         status = self._lark_client.read_adapter(name)
@@ -436,7 +436,7 @@ class _AdapterAdminMixin:
             )
         return {"ok": True, "adapter": status.to_payload()}
 
-    def _ipc_adapter_start(self, params) -> Any:
+    def adapter_start(self, params) -> Any:
         assert self._lark_client is not None
         name = _required_string(params.get("name"), "name")
         from mobe.core.app.bootstrap.names import require_adapter_name_available
@@ -469,7 +469,7 @@ class _AdapterAdminMixin:
             "adapter": projection.to_payload(),
         }
 
-    def _ipc_adapter_stop(self, params) -> Any:
+    def adapter_stop(self, params) -> Any:
         assert self._lark_client is not None
         name = _required_string(params.get("name"), "name")
         event = self._lark_client.stop(name)

@@ -12,6 +12,24 @@ from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import PrivateAccessUnsupported, read_private_file
 
 
+PROBE_TIMEOUT = 2
+ADMIN_READ_TIMEOUT = 6
+WRITE_TIMEOUT = 15
+
+
+def request_timeout(token: str | None, payload: dict | None) -> int:
+    """Seconds one gateway exchange may take.
+
+    Writes keep the long bound. Authenticated admin reads such as the provider
+    directory may wait on upstream discovery, so they get their own bound; two of
+    them plus the quick probes still fit the GUI host's 15 second request budget.
+    Unauthenticated probes stay short.
+    """
+    if payload is not None:
+        return WRITE_TIMEOUT
+    return PROBE_TIMEOUT if token is None else ADMIN_READ_TIMEOUT
+
+
 @dataclass(frozen=True, slots=True)
 class Gateway:
     host: str
@@ -27,7 +45,7 @@ class Gateway:
         return self.request(path, token=token)
 
     def request(self, path: str, *, token: str | None, payload: dict | None = None) -> dict:
-        connection = http.client.HTTPConnection(self.host, self.port, timeout=15 if payload is not None else 2)
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=request_timeout(token, payload))
         headers = {"Accept": "application/json"}
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
@@ -62,6 +80,8 @@ class Gateway:
             return data
         except ConnectionRefusedError:
             raise ModelProviderError("gateway_offline") from None
+        except TimeoutError:
+            raise ModelProviderError("gateway_response", detail="timeout") from None
         except (http.client.HTTPException, OSError, ValueError, RecursionError):
             raise ModelProviderError("gateway_response") from None
         finally:

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mobe.core.edge.adapters.platform.lark.interface import ADAPTER_START_TIMEOUT
+from mobe.core.edge.api.ports import AdapterPort
 from mobe.kernel import HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
 from . import _ADAPTER, _ERRORS, _STRING
@@ -76,16 +77,16 @@ ADAPTER_RELOAD_SPEC = MethodSpec(
 )
 
 
-def adapter_start(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
-    return app._ipc_adapter_start(dict(params))
+def adapter_start(app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
+    return app.adapter_start(dict(params))
 
 
-def adapter_stop(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
-    return app._ipc_adapter_stop(dict(params))
+def adapter_stop(app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
+    return app.adapter_stop(dict(params))
 
 
-def adapter_reload(app: Any, _params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
-    return app._ipc_adapter_reload()
+def adapter_reload(app: AdapterPort, _params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
+    return app.adapter_reload()
 
 
 ADAPTER_LIFECYCLE_BINDINGS = (

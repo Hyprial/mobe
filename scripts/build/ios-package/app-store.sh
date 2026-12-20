@@ -27,12 +27,23 @@
 #   script already declares (such as UILaunchScreen) is overwritten, not
 #   duplicated or refused.
 # - No credential is read and nothing is signed with a real identity here.
+# - Export compliance (owner, 2026-12-20): Apple recorded build 0.5.6 (1.1) as
+#   using no non-exempt encryption (standard algorithms only, France = No), so
+#   the bundle declares ITSAppUsesNonExemptEncryption false and later uploads
+#   skip the questionnaire. The keys and their basis live in
+#   ios-package/export_compliance.py; app_store_export_compliance writes them,
+#   and mobile-guard checks the archived Info.plist carries them.
 # - xcodebuild -version is captured whole and parsed afterwards, never piped
 #   into a reader that stops early (mobile-guard runs 50577921284 and
 #   50585565356, 2026-12-20): when awk exited after the first line, xcodebuild
 #   wrote its second line into a closed pipe and aborted with
 #   NSFileHandleOperationException (Broken pipe), which pipefail turned into a
 #   failed app-store build.
+
+app_store_export_compliance() {
+    run_python "$SCRIPT_DIR/ios-package/export_compliance.py" --apply "$1" || \
+        fail "cannot write the export-compliance keys"
+}
 
 app_store_need_tools() {
     need sips
@@ -92,6 +103,7 @@ add_app_store_bundle_keys() {
     plutil -replace BuildMachineOSBuild -string "$(sw_vers -buildVersion)" "$plist"
     plutil -replace UILaunchScreen -json '{}' "$plist"
     plutil -replace UIRequiredDeviceCapabilities -json '["arm64"]' "$plist"
+    app_store_export_compliance "$plist"
     plutil -replace UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' "$plist"
     app_store_compile_icon
 }
