@@ -1,3 +1,4 @@
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from unittest.mock import Mock
 
@@ -36,7 +37,7 @@ def test_legacy_headless_factories_still_dispatch_and_wait(harness, factory_name
     process.wait_ready.return_value = True
     factory = Mock(return_value=process)
     observer = Mock()
-    launcher = HarnessLauncher(actor_host_fallback=standalone_actor_host_registry, **{factory_name: factory}, process_observer=observer)
+    launcher = HarnessLauncher(actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions, **{factory_name: factory}, process_observer=observer)
     spec = HarnessLaunchSpec(harness, "agent", True)
 
     assert launcher.start(spec) is process
@@ -81,7 +82,7 @@ def test_interactive_dispatch_passes_gateway_environment(harness, with_resolutio
         child_environment_factory=resolve if with_resolution else None,
         env=None if with_resolution else {**runtime, **gateway, **excluded},
         interactive_connectors={harness: connector},
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
     spec = HarnessLaunchSpec(harness, "agent", False)
 
     assert launcher.start(spec) is connector.return_value
@@ -106,7 +107,7 @@ def test_interactive_dispatch_passes_gateway_environment(harness, with_resolutio
 )
 def test_unavailable_interactive_dispatch_reports_typed_failure(harness, code):
     with pytest.raises(HarnessStartError) as exc:
-        HarnessLauncher(actor_host_fallback=standalone_actor_host_registry).start(HarnessLaunchSpec(harness, "agent", False))
+        HarnessLauncher(actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions).start(HarnessLaunchSpec(harness, "agent", False))
     assert exc.value.harness == harness
     assert exc.value.code == code == getattr(codes, code)
     assert code in ipc_errors.ALL_CODES
@@ -146,7 +147,7 @@ def test_interactive_key_material_is_refused_before_connector(source, channel):
         child_environment_factory=None if source == "explicit-env" else Mock(return_value=launch),
         env=env if source == "explicit-env" else None,
         interactive_connectors={"pi": connector},
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
 
     with pytest.raises(HarnessStartError) as exc:
         launcher.start(spec)
@@ -181,7 +182,7 @@ def test_interactive_gateway_must_be_loopback(with_resolution, unsafe_gateway, c
         env=None if with_resolution else unsafe_gateway,
         interactive_connectors={"pi": connector},
         process_observer=observer,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
 
     with pytest.raises(HarnessStartError) as exc:
         launcher.start(HarnessLaunchSpec("pi", "agent", False))

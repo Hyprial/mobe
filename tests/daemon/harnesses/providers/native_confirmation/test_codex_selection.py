@@ -1,4 +1,5 @@
 """Actual Codex app-server native selection is separate from a successful model turn."""
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import asyncio
 import json
@@ -44,7 +45,7 @@ def test_real_codex_file_selection_does_not_confirm_before_a_response(provider_a
 
     async def exercise():
         spec = HarnessLaunchSpec("codex", ACTOR, True, cwd=str(workspace))
-        client = CodexAppServerClient(spec, command=(shutil.which("codex"),), complete_launch=launch)
+        client = CodexAppServerClient(spec, command=(shutil.which("codex"),), complete_launch=launch, recorded_codex_versions=recorded_codex_versions)
         async with client:
             assert client.native_load_evidence.auth_store == "file"
             assert client.native_load_evidence.account_type == "apiKey"

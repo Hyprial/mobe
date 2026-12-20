@@ -57,7 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator, Literal, Mapping
 
-from mobe.core.runtime.harness.model_provider import pi_model_definitions
+from mobe.core.runtime.ports.interface import pi_model_definitions
 from .bindings import PiModelBinding, validated_snapshot
 from .bindings.launch import bind_launch
 from mobe.kernel import HarnessLaunchSpec, find_npm_package_root, git_subprocess_environment
@@ -66,7 +66,7 @@ from mobe.kernel import path_is_reparse
 from mobe.kernel import private_tree_violation
 
 if TYPE_CHECKING:
-    from mobe.identity import AgentRuntimeContext
+    from mobe.core.runtime.ports.interface import AgentRuntimeContext
 
 PI_CONTROLLED_LOADER = Path(__file__).parent / "resources" / "pi_controlled_loader.mjs"
 PI_LOADER_RECEIPT_SCHEMA = "mobe-pi-loader-v1"

@@ -1,4 +1,5 @@
 """The private launch data controls the decision worker's model and credentials."""
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 import json
 import os
@@ -45,4 +46,4 @@ def test_bound_launch_rejects_a_custom_command_before_spawn(tmp_path):
 
     spec = bound_spec(HarnessLaunchSpec("jev", "decision", True, cwd=str(tmp_path), command=("custom-worker",)))
     with pytest.raises(HarnessStartError, match="packaged command"):
-        PythonHarnessProcess(spec, complete_launch=child_launch({"HOME": str(tmp_path)}))
+        PythonHarnessProcess(spec, complete_launch=child_launch({"HOME": str(tmp_path)}), delivery_gate=python_worker_delivery_gate)

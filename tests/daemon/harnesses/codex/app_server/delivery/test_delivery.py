@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import asyncio
 import sys
@@ -180,7 +181,7 @@ def test_turn_steer_uses_active_turn_precondition(tmp_path: Path) -> None:
             spec(),
             command=(sys.executable, str(FAKE_CODEX)),
             env={"FAKE_CODEX_MODE": "hold", "FAKE_CODEX_LOG": str(log_path)},
-        )
+        recorded_codex_versions=recorded_codex_versions)
         async with client:
             await client.query("first")
             turn_id = client.active_turn_id
@@ -209,7 +210,7 @@ def test_steer_is_native_and_never_starts_or_interrupts_a_turn(
             spec(),
             command=(sys.executable, str(FAKE_CODEX)),
             env={"FAKE_CODEX_MODE": "hold", "FAKE_CODEX_LOG": str(log_path)},
-        )
+        recorded_codex_versions=recorded_codex_versions)
         async with client:
             await client.query("first")
             assert await client.steer("hold the old name") == "steered"
@@ -234,7 +235,7 @@ def test_steer_stale_expected_turn_is_a_safe_reject(tmp_path: Path) -> None:
                 "FAKE_CODEX_LOG": str(log_path),
                 "FAKE_CODEX_STEER_MODE": "stale",
             },
-        )
+        recorded_codex_versions=recorded_codex_versions)
         async with client:
             await client.query("first")
             with pytest.raises(_SteerRejected):
@@ -262,7 +263,7 @@ def test_steer_write_then_silence_is_unknown_not_accepted(tmp_path: Path) -> Non
                 "FAKE_CODEX_LOG": str(log_path),
                 "FAKE_CODEX_STEER_MODE": "silent",
             },
-        )
+        recorded_codex_versions=recorded_codex_versions)
         async with client:
             await client.query("first")
             with pytest.raises(_SteerUnknown):
@@ -286,7 +287,7 @@ def test_steer_different_returned_turn_is_unknown_not_accepted(
                 "FAKE_CODEX_LOG": str(log_path),
                 "FAKE_CODEX_STEER_MODE": "different",
             },
-        )
+        recorded_codex_versions=recorded_codex_versions)
         async with client:
             await client.query("first")
             with pytest.raises(_SteerUnknown):
@@ -304,7 +305,7 @@ def test_steer_idle_is_a_safe_reject_without_wire_writes(tmp_path: Path) -> None
             spec(),
             command=(sys.executable, str(FAKE_CODEX)),
             env={"FAKE_CODEX_MODE": "hold", "FAKE_CODEX_LOG": str(log_path)},
-        )
+        recorded_codex_versions=recorded_codex_versions)
         async with client:
             with pytest.raises(_SteerRejected):
                 await client.steer("nobody is running")

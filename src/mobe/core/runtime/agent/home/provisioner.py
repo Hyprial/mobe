@@ -25,9 +25,9 @@ import stat
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Self
 from uuid import uuid4
 
+from mobe.core.runtime.ports.interface import HomeReceipt
 from mobe.kernel import (
     PrivateAccessUnsupported,
     current_uid,
@@ -69,53 +69,6 @@ class AgentHomeError(RuntimeError):
         self.phase = phase
         super().__init__(
             f"agent home {category}: actor={actor!r} phase={phase!r}"
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class HomeReceipt:
-    """Non-secret provisioning metadata mirrored under ``A/state``."""
-
-    actor: str
-    entity_token: str
-    resource_token: str
-    path: str
-    owner_uid: int
-    status: str = "ready"
-
-    def __post_init__(self) -> None:
-        if not self.actor or not self.entity_token or not self.resource_token:
-            raise ValueError("home receipt identity must not be blank")
-        if self.status not in {"ready", "revoked", "cleaned"}:
-            raise ValueError("invalid home receipt status")
-        if not Path(self.path).is_absolute():
-            raise ValueError("home receipt path must be absolute")
-
-    def to_json(self) -> dict[str, object]:
-        return {
-            "schemaVersion": _RECEIPT_SCHEMA,
-            "actor": self.actor,
-            "entityToken": self.entity_token,
-            "resourceToken": self.resource_token,
-            "path": self.path,
-            "ownerUid": self.owner_uid,
-            "status": self.status,
-        }
-
-    @classmethod
-    def from_json(cls, value: object) -> Self:
-        if not isinstance(value, dict) or value.get("schemaVersion") != _RECEIPT_SCHEMA:
-            raise ValueError("unsupported home receipt")
-        owner_uid = value.get("ownerUid")
-        if not isinstance(owner_uid, int):
-            raise ValueError("home receipt ownerUid must be an integer")
-        return cls(
-            actor=_nonempty(value.get("actor"), "actor"),
-            entity_token=_nonempty(value.get("entityToken"), "entityToken"),
-            resource_token=_nonempty(value.get("resourceToken"), "resourceToken"),
-            path=_nonempty(value.get("path"), "path"),
-            owner_uid=owner_uid,
-            status=_nonempty(value.get("status"), "status"),
         )
 
 

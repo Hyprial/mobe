@@ -4,6 +4,7 @@
 # with ``os.killpg`` where it exists and the leader pid otherwise, because a
 # Windows process has no process group to probe.
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import importlib
@@ -123,7 +124,7 @@ def fake_process(
         command=(sys.executable, str(FAKE_CODEX)),
         env=environment,
         reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
 
 
 def wait_for_results(
@@ -460,7 +461,7 @@ for line in sys.stdin:
         thread_start_timeout_seconds=thread_start_timeout,
         process_group=_OwnedProcessGroup(),
         logger=Logger.worker(tmp_path / "state", runtime="codex", name="codex-slow"),
-    )
+    recorded_codex_versions=recorded_codex_versions)
 
 
 

@@ -1,11 +1,21 @@
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import asyncio
 import json
 import sys
 from pathlib import Path
 
-from mobe.core.edge.adapters.harness.codex import CodexAppServerClient
+import pytest
+
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.edge.adapters.harness.codex import (
+    CodexAppServerClient,
+    CodexAppServerProcess,
+)
+from mobe.core.edge.adapters.harness.codex.projection.version import (
+    warn_if_unrecorded_codex_version,
+)
 from mobe.kernel.impl.log import Logger
 
 from ..support import spec
@@ -49,6 +59,7 @@ for line in sys.stdin:
             command=(sys.executable, "-c", code),
             process_group=_ProcessGroup(),  # type: ignore[arg-type]
             logger=logger,
+            recorded_codex_versions=recorded_codex_versions,
         )
         async with client:
             assert client.session_ref == "thread-version"
@@ -67,3 +78,15 @@ for line in sys.stdin:
         assert warnings[0]["version"] == "9.9.9"
 
     asyncio.run(drive())
+
+
+def test_codex_version_seams_require_recorded_versions() -> None:
+    with pytest.raises(TypeError, match="recorded_versions"):
+        warn_if_unrecorded_codex_version({}, None)  # type: ignore[call-arg]
+    with pytest.raises(TypeError, match="recorded_codex_versions"):
+        CodexAppServerClient(spec())  # type: ignore[call-arg]
+    with pytest.raises(TypeError, match="recorded_codex_versions"):
+        CodexAppServerProcess(  # type: ignore[call-arg]
+            spec(),
+            actor_host_fallback=standalone_actor_host_registry,
+        )

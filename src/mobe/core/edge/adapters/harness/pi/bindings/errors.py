@@ -5,7 +5,7 @@ stderr and lifecycle diagnostics never become structured model failure data.
 """
 
 from mobe.error import codes
-from mobe.core.runtime.agent.model_routes.errors import MODEL_BINDING_FAILURES
+from mobe.core.runtime.ports.interface import MODEL_BINDING_FAILURES
 
 MODEL_START_FAILURES = {
     **MODEL_BINDING_FAILURES,

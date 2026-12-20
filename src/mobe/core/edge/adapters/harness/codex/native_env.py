@@ -32,21 +32,20 @@ from collections.abc import Mapping
 from collections.abc import Callable
 from pathlib import Path
 
-from mobe.identity import (
-    AgentRuntimeNotice,
-    whitelist_replacement_environment,
-)
-from mobe.kernel import PrivateAccessUnsupported, harden_private_path, manysys, read_private_file
-from mobe.identity import ConfigProjectionReceipt, verify_native_projection
-from mobe.identity import (
+from mobe.core.runtime.ports.interface import (
     AgentRuntimeContext,
+    AgentRuntimeNotice,
+    ConfigProjectionReceipt,
     SharedCredentialBinding,
+    WorkerChannel,
     native_secrets_root,
     preflight_codex_credential,
     validate_shared_credential_binding,
+    verify_native_projection,
+    whitelist_replacement_environment,
 )
+from mobe.kernel import PrivateAccessUnsupported, harden_private_path, manysys, read_private_file
 
-from mobe.core.runtime.harness.worker_channel  import WorkerChannel
 from mobe.core.edge.adapters.harness.codex.process import (
     CodexExecutableResolutionError,
     codex_launch_executables,

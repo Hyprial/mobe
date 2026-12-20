@@ -1,4 +1,5 @@
 """Official effort selection must reach both harnesses and survive restart."""
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 from dataclasses import replace
 import asyncio
@@ -103,7 +104,7 @@ def test_effort_config_reaches_thread_start_and_resume(tmp_path, args):
     from mobe.core.edge.adapters.harness.codex import CodexAppServerClient
 
     spec = HarnessLaunchSpec("codex", "worker", True, cwd=str(tmp_path), args=args)
-    client = CodexAppServerClient(spec, command=("/fake/codex",), env={})
+    client = CodexAppServerClient(spec, command=("/fake/codex",), env={}, recorded_codex_versions=recorded_codex_versions)
     calls = []
 
     async def request(method, params, **kwargs):

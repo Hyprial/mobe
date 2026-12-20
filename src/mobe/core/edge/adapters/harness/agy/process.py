@@ -24,13 +24,14 @@ from mobe.core.edge.adapters.harness.agy.protocol import (
     ACP_REQUEST_TIMEOUT_SECONDS_DEFAULT,
 )
 from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess
-from mobe.core.runtime.harness.streaming.protocol import (
+from mobe.core.runtime.ports.interface import (
+    AgentRuntimeContext,
+    ChildEnvironmentLaunch,
     TurnClientFactory,
     TurnCompletedObserver,
     TurnFailureSpecObserver,
+    WorkerChannel,
 )
-from mobe.core.runtime.harness.worker_channel import WorkerChannel
-from mobe.identity import AgentRuntimeContext, ChildEnvironmentLaunch
 from mobe.kernel import HarnessLaunchSpec, Logger
 
 if TYPE_CHECKING:

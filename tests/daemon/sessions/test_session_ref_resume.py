@@ -14,6 +14,7 @@ is deleted with it.
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
@@ -585,7 +586,7 @@ def _codex_process(
         command=(sys.executable, str(FAKE_CODEX)),
         env=_with_system_root({"FAKE_CODEX_MODE": mode, "FAKE_CODEX_LOG": str(log_path)}),
         reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
 
 
 def _wire_methods(log_path: Path) -> list[str]:

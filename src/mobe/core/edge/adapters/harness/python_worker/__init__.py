@@ -34,11 +34,15 @@ from mobe.kernel import HarnessLaunchSpec
 from mobe.kernel import Logger
 from .binding import LAUNCH_ENV, WorkerBinding
 
-from mobe.core.runtime.harness.capabilities  import concurrency
-from mobe.core.runtime.harness.protocol.common  import HarnessStartError, summarize_stderr
-from mobe.core.runtime.harness.streaming.base  import ConcurrentTurnProcess
-from mobe.core.runtime.harness.streaming.protocol  import TurnCompletedObserver
-from mobe.core.runtime.harness.worker_channel  import WorkerChannel
+from mobe.core.runtime.ports.interface import (
+    ConcurrentTurnProcess,
+    DeliveryEnqueueGate,
+    HarnessStartError,
+    TurnCompletedObserver,
+    WorkerChannel,
+    concurrency,
+    summarize_stderr,
+)
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_LINE_BYTES = 8 * 1024 * 1024
@@ -119,6 +123,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         stop_timeout_seconds: float = 5.0,
         logger: Logger | None = None,
         on_turn_completed: TurnCompletedObserver | None = None,
+        delivery_gate: DeliveryEnqueueGate,
     ) -> None:
         if spec.harness not in PYTHON_WORKER_KINDS or not spec.headless:
             raise ValueError("python worker requires a managed headless jev spec")
@@ -159,6 +164,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         elif self.command == _DEFAULT_COMMAND or complete_launch is not None:
             raise HarnessStartError(self.kind, self.command, "decision model binding is required")
         self._logger = logger or self._make_logger()
+        self._delivery_gate = delivery_gate
         self._delivery_projection_failure_kinds: set[str] = set()
         self._on_turn_completed = on_turn_completed
         self._stop_timeout_seconds = stop_timeout_seconds
@@ -252,58 +258,14 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
             if self.in_flight >= self.max_in_flight:
                 return False
             if self.worker_channel is not None:
-                from mobe.core.domain.pac.contracts.delivery import (
-                    ALREADY_CONSUMED,
-                    EXPIRED,
-                    TERMINALLY_FAILED,
-                    WITHDRAWN,
-                    delivery_current,
+                verdict, reason = self._delivery_gate(
+                    self.worker_channel.state_dir,
+                    delivery,
+                    warn=self._warn_delivery_projection_once,
                 )
-                from mobe.core.domain.messaging.inbox.authority.read import delivery_pending
-                from mobe.core.domain.messaging.inbox.service.state import ConsumptionState
-                from mobe.core.domain.pac.contracts.bindings import RemoteWorkflowUnavailable
-
-                try:
-                    current = delivery_current(
-                        self.worker_channel.state_dir, delivery.delivery_id
-                    )
-                except RemoteWorkflowUnavailable:
+                if verdict == "defer":
                     return False
-                if not current:
-                    self._records[delivery.delivery_id] = _DeliveryState(
-                        delivery,
-                        time.monotonic(),
-                        time.time_ns() // 1_000_000,
-                        terminal=True,
-                    )
-                    self._results.put(
-                        HarnessResult(
-                            delivery.delivery_id,
-                            delivery.recipient,
-                            HarnessResultStatus.INTERRUPTED,
-                            failure_code=WITHDRAWN,
-                        )
-                    )
-                    return True
-                state = (
-                    ConsumptionState.PENDING
-                    if delivery.notice
-                    else delivery_pending(
-                        self.worker_channel.state_dir / "inbox.sqlite3",
-                        delivery.recipient,
-                        delivery.delivery_id,
-                        warn=self._warn_delivery_projection_once,
-                    )
-                )
-                if state in {
-                    ConsumptionState.CONSUMED,
-                    ConsumptionState.EXPIRED,
-                    ConsumptionState.FAILED,
-                }:
-                    reason = {
-                        ConsumptionState.EXPIRED: EXPIRED,
-                        ConsumptionState.FAILED: TERMINALLY_FAILED,
-                    }.get(state, ALREADY_CONSUMED)
+                if verdict in {"withdrawn", "skipped"}:
                     self._records[delivery.delivery_id] = _DeliveryState(
                         delivery,
                         time.monotonic(),
@@ -318,11 +280,12 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
                             failure_code=reason,
                         )
                     )
-                    self._log_turn(
-                        "worker.turn.skipped",
-                        delivery,
-                        reason=reason,
-                    )
+                    if verdict == "skipped":
+                        self._log_turn(
+                            "worker.turn.skipped",
+                            delivery,
+                            reason=reason,
+                        )
                     return True
             payload: object
             try:

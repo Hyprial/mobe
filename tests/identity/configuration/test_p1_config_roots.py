@@ -12,6 +12,7 @@ claude.fresh-session-id was BLOCKED every night.
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import asyncio
 import sys
@@ -157,7 +158,7 @@ def test_p1_codex_launch_uses_the_operator_inherited_root(tmp_path: Path) -> Non
         ),
         process_group=ProcessGroup(),  # type: ignore[arg-type]
         complete_launch=launch,
-    )
+    recorded_codex_versions=recorded_codex_versions)
 
     assert client._spawn_environment()["CODEX_HOME"] == str(native_root)
     assert client._native_root == native_root

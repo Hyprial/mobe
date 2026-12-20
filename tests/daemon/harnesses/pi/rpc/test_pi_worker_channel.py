@@ -14,6 +14,7 @@ plus the identity environment the launcher injects.  These tests fence:
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import sys
@@ -245,7 +246,7 @@ def test_launcher_feeds_the_worker_channel_to_the_pi_factory(
         minted.append(spec.name)
         return _channel()
 
-    process = HarnessLauncher(worker_channel_factory=factory, actor_host_fallback=standalone_actor_host_registry).start(_spec())
+    process = HarnessLauncher(worker_channel_factory=factory, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions).start(_spec())
 
     assert isinstance(process, RecordingPiRpcProcess)
     assert process.worker_channel is not None
@@ -258,7 +259,7 @@ def test_launcher_without_factory_leaves_pi_worker_unmanaged(
 ) -> None:
     monkeypatch.setattr(launcher_module, "PiRpcProcess", RecordingPiRpcProcess)
 
-    process = HarnessLauncher(actor_host_fallback=standalone_actor_host_registry).start(_spec())
+    process = HarnessLauncher(actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions).start(_spec())
 
     assert isinstance(process, RecordingPiRpcProcess)
     assert process.worker_channel is None

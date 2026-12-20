@@ -5,6 +5,7 @@ the shadowed-package negative test still omits PYTHONPATH deliberately.
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 import json
 import os
@@ -207,7 +208,7 @@ def test_a_worker_that_never_readies_says_so_in_the_log() -> None:
             startup_timeout_seconds=0.5,
             stop_timeout_seconds=0.5,
             logger=events,  # type: ignore[arg-type]
-        )
+        delivery_gate=python_worker_delivery_gate)
     failed = [f for e, f in events.items if e == "worker.start_failed"]
     assert len(failed) == 1
     assert failed[0]["budgetMs"] == 500
@@ -239,7 +240,7 @@ def test_a_started_worker_logs_how_long_ready_took(tmp_path: Path) -> None:
         ),
         complete_launch=child_launch(env),
         logger=events,  # type: ignore[arg-type]
-    )
+    delivery_gate=python_worker_delivery_gate)
     try:
         started = [f for e, f in events.items if e == "worker.started"]
     finally:

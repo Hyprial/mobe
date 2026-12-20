@@ -16,14 +16,15 @@ if TYPE_CHECKING:
 from mobe.core.runtime.harness.streaming.process  import (
     StreamingTurnProcess,
     )
-from mobe.core.runtime.harness.streaming.protocol  import (
+from mobe.core.runtime.ports.interface import (
+    AgentRuntimeContext,
+    ChildEnvironmentLaunch,
     TurnClientFactory,
     TurnCompletedObserver,
     TurnFailureSpecObserver,
+    WorkerChannel,
+    pi_provider_environment,
 )
-from mobe.core.runtime.harness.worker_channel  import WorkerChannel
-from mobe.identity import ChildEnvironmentLaunch
-from mobe.identity import AgentRuntimeContext
 from mobe.core.edge.adapters.harness.pi.loader import (
     PiProjectTrustReceipt,
     resolve_approved_pi_project,
@@ -31,7 +32,6 @@ from mobe.core.edge.adapters.harness.pi.loader import (
 from mobe.core.edge.adapters.harness.pi.rpc_client import (
     PiRpcClient,
 )
-from mobe.core.runtime.harness.model_provider import pi_provider_environment
 from .bindings import KEY_ENV, PiModelBinding
 
 
