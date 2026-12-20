@@ -4,6 +4,8 @@
 
 状态行指自动对账方案。以下为 `711da4aa4` 的逐行审阅结果。[全字段](current/cli.csv) · [另一张简表](by-method.md) · [对账口径](01-methods.md) · [问题](02-findings.md) · [增量](08-delta.md) · [验证账](07-evidence.md)
 
+这是固定快照。当前定位与新增实测请按首列编号查[逐命令清单](latest-cli.csv)。
+
 **勘误**　C123、C142 实为不指定收件人的同一处理函数，默认均不要求核验。组织邀请弹窗会要求核验，两条现均记部分对应。详见 [A20](15-actions.md)。另据 [A21](17-changes.md)，C131 旧组织的列表提示仅部分对应。以下表格保留当时的检索结果。
 
 后续版本另列[命令](latest-cli.csv)、[方法](latest-methods.csv)、[分层证据](10-proof.md)、[设备和安装](14-close.md)、[逐项复采](17-changes.md)和[任务验证](18-journeys.md)。[最新复核](23-observations.md)含真实页面请求观察。另有[规则试算](rules.csv)和[按方法查页面证据](page-evidence.csv)。这里的版本号与运行结论保留原样。

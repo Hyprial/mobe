@@ -4,6 +4,8 @@
 
 状态行指 #1239 的自动对账提案。下列数字为调研快照，产品已存在的能力按行查证。本章字段、首轮 CSV 及统计以 `35ad2673f` 为准。后续逐项复采见[增量](08-delta.md)和[当前方法表](current/methods.csv)，各轮边界见[验证账](07-evidence.md)。
 
+追到 `276af4724` 的[命令表](latest-cli.csv)与[方法表](latest-methods.csv)已刷新定位。K 和 R 的含义见[网页对照](28-mock.md)。不同进程来源见[38 项复查](27-topology.md)。
+
 [按主方法补查用户操作](25-screens.md)查到 9 条只有客户端线索、1 条已测面板没有移除按钮。用[规则表](rules.csv)末四列与原命令编号对照。[第 23 篇](23-observations.md)区分主动构造请求和页面实点。
 
 快速入口　[按当前命令查](latest-cli.csv) · [按当前方法查](latest-methods.csv) · [当前浏览器观察](page-evidence.csv) · [核对规则实算](24-rules.md)。历史章节的统计不随目标分支重新计名。

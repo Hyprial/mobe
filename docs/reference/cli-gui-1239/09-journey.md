@@ -4,6 +4,8 @@
 
 状态指下述对账办法。目标体验分别来自 [#1533 合入的产品决定](../decisions.md#d-mobe-first)、[确认规则](../decisions.md#d-confirm-request)、[Agent 配置蓝图](../../design/user-journey/agent-config/blueprint.md)。本页核对版本为 `711da4aa4`。用户的入口可以是一句话。一件事要不要做专属按钮，取决于它的步骤与风险。
 
+后续 #1593 在本机入口复验了删除的确认与重启。AC-13 的主 Agent 可协助核对对象，预览与确认由本机操作者执行。详见[删除路径实测](27-topology.md)。
+
 后续版本另列[命令](latest-cli.csv)、[方法](latest-methods.csv)、[分层证据](10-proof.md)与[最新对账](14-close.md)。这里的版本号与运行结论保留原样。
 
 ## 先区分能调用、能让用户办成和需要什么界面
