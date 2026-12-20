@@ -95,6 +95,7 @@
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
 | <a id="d-webview-floor"></a>GUI Web API 以 WebView 下限为界：Chrome/Android WebView 113（实测模拟器），Safari/iOS 16（iOS 部署目标提高到 16.0），由 BCD 门禁核对 | 2026-12-20 | 协调者裁定（#1373 后续）、[前端组件规范](../guides/frontend-components.md#3-依赖生成与构建) | 生效中 | gui/src、scripts/ci/gui-webview-floor.json、scripts/build/package-ios-app.sh、gate 的 gui-unit | 存量 Object.hasOwn、Array.prototype.at、crypto.randomUUID 在 Safari 16 下可用，不改写 |
+| 产品目标与用户目标 | 2026-12-20 | [#1345](https://github.com/Hyprial/mobe/issues/1345) · [数据需求](../design/data-requirements.md#新增实际使用人数) | 阶段目标已确认，新增用户统计口径待预演 | 分开核对新增用户和教学效果。课后复用另验。服务经营未排期 | [#1346](https://github.com/Hyprial/mobe/issues/1346) 跟踪实测 |
 | Build 课堂教学观察 | 2026-12-20 | [#1345](https://github.com/Hyprial/mobe/issues/1345) · [课堂旅程](../design/user-journey/scenarios/build-classroom/README.md) | 产品目标已确认，待实测 | 0.5.7 沿用六步，补充 P6 试问、学生试改和老师抽查 | 按 [#1346](https://github.com/Hyprial/mobe/issues/1346) 分开核对首问和教学效果。0.6.0 范围不变 |
 | <a id="d-legacy-gui"></a>独立 src/gui 和旧 app 桌面壳 | 2026-10-27 | [设计记录](../design/gui-retirement-restore-ledger-2026-10-27.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | 旧前端和打包路径 | 旧目录已移除，工具测试中的假路径保留 |
 | <a id="d-shell"></a>第一版原生壳和配套打包线 | 2026-11-14 | [设计记录](../design/core-power-pack-architecture-2026-10-19.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | clients/native、packaging/clients | 后续最小壳复用目录，不恢复旧实现 |
