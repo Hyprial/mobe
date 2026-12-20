@@ -27,7 +27,7 @@ def admit(app, params, *, trusted_message_origin=None):
 
 def _snapshot(app, agent):
     receipt = app._agent_registry.home_receipt(agent.actor, require_ready=False, validate_mirror=False)
-    routines = app._routines_bound_to(agent.actor)
+    routines = app.routines_bound_to(agent.actor)
     counts, digest = app._model_binding_cleanup_summary(agent)
     return {
         "name": agent.actor,

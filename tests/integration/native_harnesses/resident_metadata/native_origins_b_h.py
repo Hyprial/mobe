@@ -678,6 +678,9 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/observation/__init__.py": ("binding", ("new-module: read-only lifecycle observation package entry (#1332)",)),
     "core/edge/services/__init__.py": ("binding", ("new-module: edge/services package public face (#1332)",)),
     "core/edge/services/forwarding/slots/endpoints.py": ("resident", ("relocated from core/app/bootstrap/discovery.py: forwarding slot locator helpers and fixed-pool endpoint port contracts (#1332)",)),
+    "core/edge/api/ports/__init__.py": ("resident", ("new-module: edge.api consumer-owned application ports package and combined RoutineWorkflowPort (#1357, #1414)",)),
+    "core/edge/api/ports/routine.py": ("resident", ("new-module: edge.api consumer-owned RoutinePort Protocol (#1357, #1414)",)),
+    "core/edge/api/ports/workflow.py": ("resident", ("new-module: edge.api consumer-owned WorkflowPort Protocol (#1357, #1414)",)),
     "core/app/application/messaging/direct_users/owner_history.py": ("resident", ("new-module: exchange approved Agent history between paired devices of one account (#1254)",)),
     "core/domain/messaging/conversations/record/owner.py": ("resident", ("new-module: project and restore verified Agent conversation entries for a paired owner device (#1254)",)),
 }

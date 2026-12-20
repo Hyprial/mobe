@@ -40,6 +40,16 @@ workflows deleted:
   runs in that job and, without any credential (placeholder team), in
   ``mobile-guard.yml::package-ios-unsigned`` only. Shape checks:
   ``policy/test_app_store_upload.py``.
+- Android persistent key (owner ruling 2026-12-20): only
+  ``package-clients.yml::mobile-android`` holds the Android signing key, in the
+  non-gated environment ``android-candidate`` (dev only, no reviewers; no
+  backup of the key). ``check_android_signing_secrets`` sees only whether each
+  value is set; ``build_android_apk`` runs ``--build-only`` with no key;
+  ``sign_android_apk`` alone holds the two ``ANDROID_KEYSTORE_*`` secrets, the
+  ``ANDROID_KEY_ALIAS`` variable and the pinned certificate SHA-256 and runs
+  ``--sign-staged``; the ``always()`` step ``cleanup_android_signing`` deletes
+  the key directory. No other job may name an Android secret, use the
+  environment or sign staged. Shape checks: ``policy/test_android_signing.py``.
 
 Signing still has exactly one tool door: ``package-macos-shell.sh --developer-id``
 with an explicit identity and notary profile, which calls
@@ -179,6 +189,35 @@ APP_STORE_STEP_TOKENS = {
     APP_STORE_BUILD_STEP: frozenset({APP_STORE_PACKAGE}),
     APP_STORE_UPLOAD_STEP: frozenset(APP_STORE_UPLOAD_TOKENS),
 }
+ANDROID_JOB = "mobile-android"
+ANDROID_ENVIRONMENT = "android-candidate"
+ANDROID_RUNNER = "ubuntu-24.04"
+ANDROID_GUARD = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && needs.admit.outputs.run_android == 'true'"
+ANDROID_CHECK_STEP = "check_android_signing_secrets"
+ANDROID_BUILD_STEP = "build_android_apk"
+ANDROID_SIGN_STEP = "sign_android_apk"
+ANDROID_CLEANUP_STEP = "cleanup_android_signing"
+ANDROID_CERT_SHA256 = "8d6254deb4775d8b0d24551b717ab22e3f6105ca39b7ee36f24b4d4ae52bc0cc"
+ANDROID_SECRET_NAMES = ("ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD")
+ANDROID_STEP_ENVS = {
+    ANDROID_CHECK_STEP: {
+        **{f"HAS_{name}": "${{ secrets." + name + " != '' }}" for name in ANDROID_SECRET_NAMES},
+        "HAS_ANDROID_KEY_ALIAS": "${{ vars.ANDROID_KEY_ALIAS != '' }}",
+    },
+    ANDROID_SIGN_STEP: {
+        **{name: "${{ secrets." + name + " }}" for name in ANDROID_SECRET_NAMES},
+        "MOBE_ANDROID_KEY_ALIAS": "${{ vars.ANDROID_KEY_ALIAS }}",
+        "MOBE_ANDROID_CERT_SHA256": ANDROID_CERT_SHA256,
+    },
+}
+ANDROID_STEP_ORDER = [ANDROID_CHECK_STEP, ANDROID_BUILD_STEP, ANDROID_SIGN_STEP, ANDROID_CLEANUP_STEP]
+ANDROID_SIGN_SHAPE = (
+    "umask 077", "export -n ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD", 'chmod 600 "$keystore"',
+    'trap \'rm -f "$keystore"\' EXIT', "base64 -d", "bash scripts/build/package-android-apk.sh --sign-staged arm64",
+)
+ANDROID_KEY_DIR = '"$RUNNER_TEMP/mobe-android-signing"'
+ANDROID_KEY_REFERENCE = re.compile(r"""\b(?:secrets|vars)\s*(?:\.\s*|\[\s*['"])ANDROID_""", re.I)
+ANDROID_SIGN_SWITCH = "--sign-staged"
 PREPARE_CREDENTIALS = "prepare_signing_credentials"
 CLEANUP_CREDENTIALS = "cleanup_signing_credentials"
 SIGNING_NOTARY_PROFILE = "mobe-notary"
@@ -394,6 +433,41 @@ def _unprivileged_signing_offenders(
     return offenders
 
 
+def _android_job_offenders(job: dict[str, Any], where: str) -> list[str]:
+    offenders: list[str] = []
+    if job.get("environment") != ANDROID_ENVIRONMENT or job.get("runs-on") != ANDROID_RUNNER:
+        offenders.append(f"{where}: must run on {ANDROID_RUNNER} in environment {ANDROID_ENVIRONMENT}")
+    if " ".join(str(job.get("if", "")).split()) != ANDROID_GUARD:
+        offenders.append(f"{where}: must keep the dev dispatch guard {ANDROID_GUARD!r}")
+    steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+    if [step.get("id") for step in steps if step.get("id")] != ANDROID_STEP_ORDER:
+        offenders.append(f"{where}: expected the check, build, sign and cleanup steps once each, in order")
+    for step in steps:
+        step_id = step.get("id")
+        run = str(step.get("run") or "")
+        expected_env = ANDROID_STEP_ENVS.get(step_id)
+        if expected_env is not None and (step.get("env") or {}) != expected_env:
+            offenders.append(f"{where}: expected exactly the registered Android env in {step_id}")
+        body = {key: value for key, value in step.items() if key != "env"} if expected_env is not None else step
+        if any(ANDROID_KEY_REFERENCE.search(text) for text in _strings_of(body)):
+            offenders.append(f"{where}: Android secrets and variables are allowed only in the registered step env")
+        if (ANDROID_SIGN_SWITCH in run) != (step_id == ANDROID_SIGN_STEP):
+            offenders.append(f"{where}: {ANDROID_SIGN_SWITCH} runs only in {ANDROID_SIGN_STEP}")
+        if re.search(r"\b(?:set\s+-[^\s]*x|set\s+-o\s+xtrace|bash\s+-[^\s]*x)\b", run):
+            offenders.append(f"{where}: Android steps cannot trace commands")
+    by_id = {step.get("id"): step for step in steps if step.get("id")}
+    build = str((by_id.get(ANDROID_BUILD_STEP) or {}).get("run") or "")
+    if "package-android-apk.sh --build-only arm64" not in build or "MOBE_ANDROID_KEYSTORE" in build or "MOBE_ANDROID_STORE_PASS" in build:
+        offenders.append(f"{where}: {ANDROID_BUILD_STEP} must build with --build-only and no key")
+    sign = str((by_id.get(ANDROID_SIGN_STEP) or {}).get("run") or "")
+    if not all(needle in sign for needle in ANDROID_SIGN_SHAPE) or f"dir={ANDROID_KEY_DIR}" not in sign:
+        offenders.append(f"{where}: {ANDROID_SIGN_STEP} must decode a mode-600 key under {ANDROID_KEY_DIR} and remove it on exit")
+    cleanup = by_id.get(ANDROID_CLEANUP_STEP) or {}
+    if cleanup.get("if") != "always()" or str(cleanup.get("run") or "").strip() != f"rm -rf {ANDROID_KEY_DIR}":
+        offenders.append(f"{where}: {ANDROID_CLEANUP_STEP} must always delete {ANDROID_KEY_DIR}")
+    return offenders
+
+
 def _signing_job_shape_offenders(workflow_name: str, job_name: str, job: dict[str, Any]) -> list[str]:
     offenders: list[str] = []
     job_env = job.get("env") or {}
@@ -435,11 +509,21 @@ def signing_workflow_offenders(document: dict[str, Any], workflow_name: str) -> 
             continue
         is_signing_job = (workflow_name, job_name) == (SIGNING_WORKFLOW, SIGNING_JOB)
         is_app_store_job = (workflow_name, job_name) == (APP_STORE_WORKFLOW, APP_STORE_JOB)
+        is_android_job = (workflow_name, job_name) == (SIGNING_WORKFLOW, ANDROID_JOB)
         where = f"{workflow_name}::{job_name}"
+        if is_android_job:
+            offenders.extend(_android_job_offenders(job, where))
+        else:
+            if job.get("environment") == ANDROID_ENVIRONMENT or (isinstance(job.get("environment"), dict) and job["environment"].get("name") == ANDROID_ENVIRONMENT):
+                offenders.append(f"{where}: only {SIGNING_WORKFLOW}::{ANDROID_JOB} may use {ANDROID_ENVIRONMENT}")
+            if any(ANDROID_KEY_REFERENCE.search(text) or ANDROID_SIGN_SWITCH in text for text in _strings_of(job)):
+                offenders.append(f"{where}: Android signing is allowed only in {SIGNING_WORKFLOW}::{ANDROID_JOB}")
         non_steps = {key: value for key, value in job.items() if key != "steps"}
         offenders.extend(_unprivileged_signing_offenders(non_steps, where))
         for idx, step in enumerate(job.get("steps") or []):
             if isinstance(step, dict):
+                if is_android_job and step.get("id") in ANDROID_STEP_ENVS:
+                    step = {key: value for key, value in step.items() if key != "env"}
                 offenders.extend(_step_signing_offenders(
                     step, f"{where} step[{idx}]", signing=is_signing_job, app_store=is_app_store_job,
                     tokens=frozenset({APP_STORE_PACKAGE}) if (workflow_name, job_name) == APP_STORE_ARCHIVE_CHECK_JOB else frozenset(),
@@ -609,7 +693,7 @@ def test_no_repository_file_names_an_apple_secret_or_holds_key_material() -> Non
     files = _repository_files()
     assert PACKAGE_SCRIPT in files and set(_workflows()) <= set(files)
     assert APPLE_SECRET.search("${{ secrets.ASC_API_KEY_P8_BASE64 }}") and APPLE_SECRET.search("secrets['APPSTORE_KEY']")
-    expected_secrets = {SIGNING_WORKFLOW: SIGNING_SECRET_NAMES, APP_STORE_WORKFLOW: APP_STORE_SECRET_NAMES * 2}
+    expected_secrets = {SIGNING_WORKFLOW: (*SIGNING_SECRET_NAMES, "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEYSTORE_PASSWORD"), APP_STORE_WORKFLOW: APP_STORE_SECRET_NAMES * 2}
     for path in files:
         text = path.read_text(encoding="utf-8", errors="ignore")
         if path.parent == WORKFLOW_DIRS[0] and path.name in expected_secrets:

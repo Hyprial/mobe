@@ -33,35 +33,81 @@
   font-weight: var(--ui-weight-medium);
   margin-inline: var(--ui-space-1);
 }
-.device-tools,
-.device-tools__row {
+.ui-dialog.device-tools-dialog {
+  width: min(100%, 640px);
+}
+
+.device-tools-dialog .ui-dialog__body {
+  margin-top: var(--ui-space-5);
+}
+
+.device-tools {
   display: grid;
-  gap: var(--ui-space-3);
+  gap: var(--ui-space-5);
+  width: 100%;
+  max-width: var(--ui-measure-content);
   min-width: 0;
+  margin-inline: auto;
   overflow-wrap: anywhere;
   color: var(--ui-ink-1);
   font-size: var(--ui-text-sm);
 }
+
+.device-tools > h2,
+.device-tools > strong {
+  margin: 0;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-md);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.device-tools > p,
+.device-tools__detail,
+.device-tools__row p {
+  line-height: var(--ui-leading-relaxed);
+}
+
 .device-tools__group {
   min-width: 0;
-  background: var(--ui-surface-muted);
+  overflow: hidden;
+  border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
 }
+
 .device-tools__row {
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(9rem, auto);
   align-items: center;
+  gap: var(--ui-space-3);
+  min-width: 0;
+  min-height: var(--ui-control-height-lg);
   padding: var(--ui-space-4);
+  overflow-wrap: anywhere;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
 }
-.device-tools__detail,
-.device-tools__row:has(.device-tools__actions > :nth-child(2)) > .device-tools__actions {
+
+.device-tools__row + .device-tools__row {
+  border-top: 1px solid var(--ui-border);
+}
+
+.device-tools__detail {
   grid-column: 1 / -1;
+  margin: 0;
+  padding-top: var(--ui-space-3);
+  border-top: 1px solid var(--ui-border);
 }
+
 .device-tools__row strong {
   font-weight: var(--ui-weight-medium);
 }
+
 .device-tools__row p {
-  font-size: var(--ui-text-xs);
+  margin: 0;
   padding-top: var(--ui-space-1);
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
 }
 .ai-setup__panel {
   display: grid;
@@ -124,6 +170,7 @@
 .device-tools__actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--ui-space-2);
   align-items: center;
   min-width: 0;
@@ -134,4 +181,19 @@
 .device-tools a {
   color: var(--ui-ink-1);
   text-decoration: underline;
+}
+
+@media (max-width: 640px) {
+  .ui-dialog.device-tools-dialog {
+    width: 100%;
+  }
+
+  .device-tools__row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .device-tools__actions {
+    justify-content: flex-start;
+  }
 }

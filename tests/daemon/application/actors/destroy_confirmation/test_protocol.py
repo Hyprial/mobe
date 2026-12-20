@@ -118,7 +118,7 @@ def test_changed_dependencies_require_new_preview(app, monkeypatch, change):
         cells.bound[app.agents.require('worker').cell_id] = ('lark-isolated-test',)
         monkeypatch.setattr(app._cell_runtime, 'lookup', cells.lookup)
     else:
-        monkeypatch.setattr(app, '_routines_bound_to', lambda actor: [{'name': 'new', 'registrationId': 'r1'}])
+        monkeypatch.setattr(app, 'routines_bound_to', lambda actor: [{'name': 'new', 'registrationId': 'r1'}])
     effects = []
     monkeypatch.setattr(app, '_stop_agent_runtime', lambda *a, **kw: effects.append('stop'))
     with pytest.raises(DaemonRequestError) as refused:

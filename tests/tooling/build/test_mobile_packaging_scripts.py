@@ -32,6 +32,7 @@ ANDROID_SCRIPT = ROOT / "scripts" / "build" / "package-android-apk.sh"
 IOS_SCRIPT = ROOT / "scripts" / "build" / "package-ios-app.sh"
 TAILCAT_MOBILE_SCRIPT = ROOT / "scripts" / "build" / "build-tailcat-mobile.sh"
 TAILCAT_GO_MOD = ROOT / "sidecar" / "mobe-tailcat" / "go.mod"
+ANDROID_SIGN = ROOT / "scripts" / "build" / "android-package" / "sign.sh"
 PACKAGE_CLIENTS = ROOT / ".github" / "workflows" / "package-clients.yml"
 
 
@@ -148,7 +149,7 @@ def test_android_version_name_is_read_from_the_version_file(tmp_path: Path) -> N
         bad = _android_script_under(tmp_path / f"bad-{bad_version}", bad_version)
         res = _run(bad, _env(tmp_path))
         assert res.returncode != 0 and "VERSION must be three or four" in res.stderr, bad_version
-    text = ANDROID_SCRIPT.read_text(encoding="utf-8")
+    text = ANDROID_SCRIPT.read_text(encoding="utf-8") + ANDROID_SIGN.read_text(encoding="utf-8")
     assert "0.2.0" not in text
     assert 'versionCode = $VERSION_CODE; versionName = "$VERSION_NAME"' in text
     assert '"versionName": version_name, "versionCode": int(version_code),' in text
@@ -167,11 +168,41 @@ def test_android_version_code_is_a_bounded_positive_integer(tmp_path: Path) -> N
         assert res.returncode != 0 and "MOBE_ANDROID_OUT is required" in res.stderr, good
 
 
+def test_android_build_and_sign_stages_keep_the_key_out_of_the_build(tmp_path: Path) -> None:
+    """--build-only refuses any key input; --sign-staged needs all of it and a pinned certificate, and never falls back to a generated key."""
+
+    script = _android_script_under(tmp_path / "root", "0.5.6.3")
+    pin = {"MOBE_ANDROID_CERT_SHA256": "8d6254deb4775d8b0d24551b717ab22e3f6105ca39b7ee36f24b4d4ae52bc0cc"}
+    for extra in ({"MOBE_ANDROID_KEYSTORE": "/k.p12"}, {"MOBE_ANDROID_STORE_PASS": "p"}):
+        res = _run(script, _env(tmp_path, extra), "--build-only", "arm64")
+        assert res.returncode != 0 and "--build-only refuses" in res.stderr, extra
+    full = {"MOBE_ANDROID_KEYSTORE": "/k.p12", "MOBE_ANDROID_STORE_PASS": "p", "MOBE_ANDROID_KEY_ALIAS": "mobe-mobile", **pin}
+    for missing in full:
+        partial = {k: v for k, v in full.items() if k != missing}
+        res = _run(script, _env(tmp_path, partial), "--sign-staged", "arm64")
+        assert res.returncode != 0 and f"--sign-staged needs {missing}" in res.stderr, missing
+    for bad in ("8D6254DEB4775D8B0D24551B717AB22E3F6105CA39B7EE36F24B4D4AE52BC0CC", "8d:62", "0" * 63):
+        res = _run(script, _env(tmp_path, {**full, "MOBE_ANDROID_CERT_SHA256": bad}), "--sign-staged", "arm64")
+        assert res.returncode != 0 and "64 lowercase hex digits" in res.stderr, bad
+    for args in (("--build-only", "arm64"), ("--sign-staged", "arm64")):
+        res = _run(script, _env(tmp_path, full if args[0] == "--sign-staged" else {}), *args)
+        assert res.returncode != 0 and "MOBE_ANDROID_OUT is required" in res.stderr, args
+    out, sdk, ndk, jdk = _fake_android(tmp_path)
+    keystore = tmp_path / "k.p12"
+    keystore.write_bytes(b"")
+    staged = _run(script, _env(tmp_path, {**full, "MOBE_ANDROID_KEYSTORE": str(keystore), "MOBE_ANDROID_OUT": str(out), "ANDROID_SDK_ROOT": str(sdk), "ANDROID_NDK_ROOT": str(ndk), "JAVA_HOME": str(jdk)}), "--sign-staged", "arm64")
+    assert staged.returncode != 0
+    text = ANDROID_SCRIPT.read_text(encoding="utf-8")
+    sign_branch = text[text.index('if [[ "$STAGE" == "sign" ]]; then\n    [[ -f "$STAGED_ENV" ]]') : text.index("sign_verify_and_record\n    exit 0\nfi")]
+    assert 'SIGNING_METHOD="persistent-keystore"' in sign_branch and "genkeypair" not in sign_branch
+    assert 'fail "MOBE_ANDROID_CERT_SHA256 pins a key, so it needs MOBE_ANDROID_KEYSTORE"' in text
+
+
 def test_package_clients_gives_each_android_build_a_higher_version_code() -> None:
     """A later candidate APK must install as an upgrade over an earlier one."""
 
     workflow = PACKAGE_CLIENTS.read_text(encoding="utf-8")
-    step = workflow[workflow.index("Package Android arm64 APK") : workflow.index("bash scripts/build/package-android-apk.sh arm64")]
+    step = workflow[workflow.index("id: build_android_apk") : workflow.index("bash scripts/build/package-android-apk.sh --build-only arm64")]
     assert 'test "$GITHUB_RUN_ATTEMPT" -le 99' in step
     assert 'export MOBE_ANDROID_VERSION_CODE="$(( GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT ))"' in step
 

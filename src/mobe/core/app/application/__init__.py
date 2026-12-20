@@ -22,7 +22,7 @@ import time
 import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import Registration, UserDeliveryPort
@@ -993,3 +993,8 @@ class DaemonApplication(
         )
         app.network_isolated = isolated
         return app
+
+if TYPE_CHECKING:
+    from mobe.core.edge.api.interface import RoutinePort, WorkflowPort
+    _check_routine_port: RoutinePort = cast("DaemonApplication", None)
+    _check_workflow_port: WorkflowPort = cast("DaemonApplication", None)

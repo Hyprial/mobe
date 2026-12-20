@@ -204,7 +204,7 @@ def test_recovered_add_accepts_the_persisted_status_projection(
 def _legacy_remove_app(service: Any, authority: Any = None) -> DaemonApplication:
     app = object.__new__(DaemonApplication)
     app.owner = "op"
-    app._workflow_caller = lambda _params: "user:op"
+    app.workflow_caller = lambda _params: "user:op"
     app._routine_service = service
     app._routine_coordinator = None
     app._transport = None

@@ -102,7 +102,7 @@ def _app() -> tuple[DaemonApplication, _Workflows]:
     app._presence = object()
     app._workflow_service = workflows
     app._routine_service = _Routines()
-    app._workflow_caller = caller
+    app.workflow_caller = caller
     return app, workflows
 
 

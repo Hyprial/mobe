@@ -233,7 +233,7 @@ class _PreviewApplication(_WorkflowSurfaceMixin):
             prepare_expansion=lambda **_facts: context
         )
 
-    def _workflow_caller(self, _params):
+    def workflow_caller(self, _params):
         return PLANNER
 
     def _workflow_admit(self, spec, _source):

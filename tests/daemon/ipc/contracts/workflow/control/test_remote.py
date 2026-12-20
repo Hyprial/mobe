@@ -34,7 +34,7 @@ class RemoteStartApplication(_WorkflowSurfaceMixin):
         self._workflow_service = origin._workflow_service
         self._remote_workflow = origin.remote
 
-    def _workflow_caller(self, _params):
+    def workflow_caller(self, _params):
         return "user:test"
 
     def _workflow_creator(self, source, graph_id=None):

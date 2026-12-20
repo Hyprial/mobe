@@ -29,6 +29,9 @@ const agentPanelSource = read('src/features/agents/impl/panel/AgentPanelView.tsx
 const contactsCss = read('src/features/account/impl/contacts/contacts.css');
 const orgOverviewCss = read('src/features/org/impl/overview/org-overview.css');
 const orgManageCss = read('src/features/org/impl/manage/org-manage.css');
+const orgEntryCss = read('src/features/org/impl/entry/org-entry.css');
+const chatNewCss = read('src/features/chat/impl/new/new.css');
+const deviceToolsCss = read('src/features/model/impl/views/device-tools.css');
 
 const escape = (selector: string) => selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -193,5 +196,33 @@ describe('Batch 4 member directory surfaces', () => {
       expect(list).toContain('border-radius: var(--ui-radius-row);');
       expect(list).toContain('background: var(--ui-surface-muted);');
     }
+  });
+});
+
+describe('Batch 4 join and group form surfaces', () => {
+  it('keeps the join dialog narrow while retaining tokenized form spacing', () => {
+    expect(block(orgEntryCss, '.org-dialog')).toContain('width: min(100%, 460px);');
+    expect(block(orgEntryCss, '.org-dialog__form')).toContain('gap: var(--ui-space-4);');
+  });
+
+  it('gives the group form the readable content measure and stable vertical rhythm', () => {
+    expect(chatNewCss).toContain('.chat-entry-page[data-page="group-new"] .chat-entry-page__content');
+    expect(block(chatNewCss, '.group-new__form')).toContain('gap: var(--ui-space-5);');
+    expect(block(chatNewCss, '.group-new__form')).toContain('min-width: 0;');
+  });
+});
+
+describe('Batch 4 engine and dependency surfaces', () => {
+  it('keeps engine and dependency rows readable across states and widths', () => {
+    const tools = block(deviceToolsCss, '.device-tools');
+    const rows = block(deviceToolsCss, '.device-tools__row');
+    const actions = block(deviceToolsCss, '.device-tools__actions');
+    expect(deviceToolsCss).toContain('.ui-dialog.device-tools-dialog');
+    expect(tools).toContain('max-width: var(--ui-measure-content);');
+    expect(rows).toContain('grid-template-columns: minmax(0, 1fr) minmax(9rem, auto);');
+    expect(rows).toContain('min-height: var(--ui-control-height-lg);');
+    expect(actions).toContain('justify-content: flex-end;');
+    expect(deviceToolsCss).toContain('@media (max-width: 640px)');
+    expect(deviceToolsCss).toMatch(/\.device-tools__row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);/s);
   });
 });
