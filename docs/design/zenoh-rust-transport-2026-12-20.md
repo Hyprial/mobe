@@ -144,7 +144,7 @@ authority 本身对外的控制面，今天按 `getattr` 取用：`session_healt
 - 模块：`config`（配置、JSON5、端点校验）、`session`（打开、操作、声明登记、代数）、`query`（查询托管）、`lanes`（原生回调通道）、`keys`（键族校验）、`recovery`（重开、重拨、degraded、重放）、`close`、`diagnostics`（链路、会话事件监听、计数器）、`events`。每目录最多 7 个文件，每文件最多 1000 行（`crates/` 不在结构门禁扫描根内，仍照此执行）。
 - 配置：`mode=peer`、listen/connect、多播与 gossip 开关、lease 30 秒、keep-alive 4、重试 500 ms 起 8 秒封顶倍数 2.0、共享内存关闭；生成的 JSON5 与 Python `ZenohConfig.build()` 逐字节相同（黄金样例）。
 - 端点校验（PD-1）：打开和重拨前都校验，失败返回 `ConfigInvalid`，不接触网络。只接受 `tcp/<host>:<port>` 与 `unixsock-stream/<绝对路径>`；后者在非 unix 目标上拒绝；带 `?`/`#` 选项的端点拒绝（产品不生成）。daemon 启动时由 Python 端点解析先做同样校验，给出可读错误（2.6 节）。
-- 键族校验：允许列表由 1.5 节盘点生成，存为 `contract/transport-wire/families.json`，每族列出允许的操作。它是唯一来源：S3 的 `scripts/ci/gen_transport_families.py` 调用 `KeySpace` 的全部构造器和六个业务自建构造器（1.5 节所列文件），按样例身份生成键并归类，`--check` 模式在 `gate` 的 static job 运行，生成结果与 `contract/transport-wire/families.json` 及 crate 内副本 `crates/mobe-transport/src/keys/families.json` 都必须逐字节相同；任一构造器增删改键族而未更新盘点，或 crate 副本不同，即失败。S1 的 Rust 校验用 `include_str!` 读 crate 副本，不手写第二份列表。Rust 按（键族, 操作）检查，列表外一律 `KeyRejected`，不做规范化或解码。键的构造仍由 Python 完成。
+- 键族校验：允许列表由 1.5 节盘点生成，存为 `contract/transport-wire/families.json`，每族列出允许的操作。它是唯一来源：S3 的 `scripts/ci/gen_transport_families.py` 调用 `KeySpace` 的全部构造器和六个业务自建构造器（1.5 节所列文件），按样例身份生成键并归类，`--check` 模式在 `gate` 的 static job 运行，生成结果与 `contract/transport-wire/families.json` 及 crate 内副本 `crates/mobe-transport/src/keys/families.json` 都必须逐字节相同；任一构造器增删改键族而未更新盘点，或 crate 副本不同，即失败。两份文件只由该生成器写出（S3 是唯一写入者）。`--check` 区分两种情况：`crates/mobe-transport/` 不存在（S1 合入前）时只比对契约文件并输出一行提示，结果通过；crate 目录存在而副本缺失或内容不同时失败。S1 的 Rust 校验用 `include_str!` 读 crate 副本，不手写第二份列表。Rust 按（键族, 操作）检查，列表外一律 `KeyRejected`，不做规范化或解码。键的构造仍由 Python 完成。
 - 运行时：zenoh 公开 API 不能接收外部 Tokio 运行时（`zenoh::init(DynamicRuntime)` 在 `internal` 后面），所以不共享引擎运行时。进程入口在启动任何线程之前设置 `ZENOH_RUNTIME='(app:(worker_threads:2),acc:(handover:app),tx:(handover:app),rx:(handover:app),net:(handover:app))'`；外部已设置时保持不变。位置与 umask 相同：`cli/runtime/entry.py:main`（覆盖 `daemon run`）。crate 自己的任务跑在 `ZRuntime::Application` 上。spike：连上对端时 zenoh 线程从 7 条降到 3 条，互通 32/32。
 
 ### 2.2 绑定：`mobe._core.actors` 的 `transport` 子模块
@@ -220,7 +220,9 @@ Rust 会话所有者持有状态 `Open(gen)`、`Rebuilding(since)`、`Degraded(a
 | Closing / Closed | 再次 `close` | 前者重试未完成的步骤，后者立即返回，不重复发 closed | Closed |
 | Rebuilding / Degraded | close 与恢复竞争 | 恢复在安装前再查状态；已 Closing 则立即关掉刚开的会话，原因记 `recovery-race-close` | Closed |
 
-deadline：`NativeTransport.close(deadline: float | None = None)`，参数是剩余秒数，`None` 取 5 秒，覆盖排空、关闭和线程退出。authority 的 `close(timeout)` 先排空自己的回调池，再把剩余预算放进 `CloseSession` 命令（新增字段 `deadline`，单调时钟绝对值），control effect 执行时换算成剩余秒数传给原生 close；今天无参调用（`session_actor.py:841`）随之改掉。Rust 实现满足：超时抛 `TimeoutError`，状态停在 Closing，已接收的托管不释放，下一次 `close` 从未完成的步骤继续，不重复已完成的步骤、不重复发 closed；Python 实现（N3 删除）由 `native/python_impl.py` 包装 `ZenohTransport` 提供同一签名，不改 `zenoh/transport.py`：它保持今天按各步自身超时执行的行为，返回后若已超出预算再抛 `TimeoutError`，重复 close 的幂等性沿用今天（`test_zenoh_transport_lock.py:249-276`）；精确的预算测试只对 Rust 实现。测试：预算耗尽在排空查询时、在原生 close 时、在线程退出时各一个，每个之后再 close 成功且只发一次 closed；authority 剩余预算为 0 时原生 close 立即超时而不阻塞。
+deadline：`NativeTransport.close(deadline: float | None = None)`，参数是剩余秒数，`None` 取 5 秒，覆盖排空、关闭和线程退出。authority 的 `close(timeout)` 先排空自己的回调池，再把剩余预算放进 `CloseSession` 命令（新增字段 `deadline`，单调时钟绝对值），control effect 执行时换算成剩余秒数传给原生 close；今天无参调用（`session_actor.py:841`）随之改掉。Rust 实现满足：超时抛 `TimeoutError`，状态停在 Closing，已接收的托管不释放，下一次 `close` 从未完成的步骤继续，不重复已完成的步骤、不重复发 closed；Python 实现（N3 删除）由 `native/python_impl.py` 包装 `ZenohTransport` 提供 `NativeTransport` 的全部签名，不改 `zenoh/transport.py`。四个声明方法接受 `generation=` 关键字，不传给 `ZenohTransport`，而是包住回调，把该代数写入交给 authority 的每个样本的 `generation` 字段（今天 authority 的闭包也是这样做的），原生重放时沿用。close：它保持今天按各步自身超时执行的行为，返回后若已超出预算再抛 `TimeoutError`，重复 close 的幂等性沿用今天（`test_zenoh_transport_lock.py:249-276`）；精确的预算测试只对 Rust 实现。测试：预算耗尽在排空查询时、在原生 close 时、在线程退出时各一个，每个之后再 close 成功且只发一次 closed；authority 剩余预算为 0 时原生 close 立即超时而不阻塞。
+
+回退兼容测试（S4a）：`tests/daemon/transport/**` 的参数化夹具对 `python` 与 `rust` 两种实现都跑声明、样本代数、重放、关闭；N1（默认 `python`）与 N2（默认 `rust`，显式选 `python`）各跑一次，证明 Python 路径接受 `generation=` 且样本代数与 authority 一致。
 
 代数竞争（S2 Rust 测试加 S4 参数化测试，用替身让样本卡在通道里再推进状态）：首次打开期间声明并收到样本；`RefreshCallbacks` 代数加一时通道中旧代数样本被丢弃并计入 `stale_callbacks`、不计 rejected；重拨后旧闭包样本被丢弃、新声明样本送达；degraded 恢复重放后样本仍带原 authority 代数并送达；close 之后到达的样本不调用业务回调；回调在 authority 代数前进之后才出队（迟到回调）时被丢弃。
 
@@ -231,7 +233,7 @@ deadline：`NativeTransport.close(deadline: float | None = None)`，参数是剩
 | 项 | 规定 |
 |---|---|
 | 取值 | `python`、`rust`，大小写敏感 |
-| 未设置 | N1 阶段为 `python`，N2 起为 `rust`（`native/selection.py` 中一个常量，由 S4 的第二个 PR 修改，见第 6 节） |
+| 未设置 | N1 阶段为 `python`，N2 起为 `rust`（`native/selection.py` 中一个常量，由 S4b 修改，见第 6 节） |
 | 非法值 | daemon 拒绝启动，发 `zenoh.transport.impl_invalid`（含收到的值），退出码与其他启动配置错误相同 |
 | 选 `rust` 但扩展或子模块不可用、ABI 不符 | 拒绝启动，发 `zenoh.transport.impl_unavailable`（含原因），不退回 Python |
 | N3 之后选 `python` | 拒绝启动，发 `zenoh.transport.impl_unavailable`，原因说明 Python 实现已移除 |
@@ -247,7 +249,7 @@ deadline：`NativeTransport.close(deadline: float | None = None)`，参数是剩
 - 协议：两边都是 zenoh 1.9.0。以后升级 zenoh，必须先通过第 3 节的互通测试。
 - 键：逐字节相同，Rust 只校验。
 - 载荷：字节原样透传；put 与查询应答的 encoding 为 `application/octet-stream`；带载荷的 get 不设 encoding（对端看到 zenoh 默认值，spike 实测），与今天的 Python 一致；不使用 attachment、QoS、拥塞控制、优先级、可靠性参数。
-- 查询：`QueryTarget::All`；consolidation 为 `Auto`，`all_replies=True` 时为 `None`；无样本的错误应答只在调用方传入 `errors` 时记录；queryable 声明为 complete；应答键为具体键（zenoh 拒绝与查询键不相交的应答键）。
+- 查询：`QueryTarget::All`；consolidation 为 `Auto`，`all_replies=True` 时为 `None`；无样本的错误应答只在调用方传入 `errors` 时记录；queryable 声明为 complete；单结果应答的键是查询键表达式原文（去掉参数，可为通配表达式），多结果应答的键须与查询键相交，否则按处理函数失败处理（细则见 2.3 节应答键规则）。
 - liveliness：token 键相同，观察带 history。
 - 配置 JSON5 逐字节相同。
 
@@ -284,10 +286,10 @@ deadline：`NativeTransport.close(deadline: float | None = None)`，参数是剩
 
 | 切片 | 议题 | 文件（独占） | 依赖 |
 |---|---|---|---|
-| S1 crate 核心 | #1557 | `crates/mobe-transport/**`（除 `src/recovery/`、`src/close.rs`、`src/diagnostics/`）、`crates/Cargo.toml` members、`crates/Cargo.lock`、`crates/mobe-transport/src/keys/families.json`（由 S3 的生成器写出）、`packaging/legal/manifest.json`、`packaging/legal/wheel/**`、新工作流 `.github/workflows/transport-crate.yml` | 无；先合只含公开类型的骨架 |
+| S1 crate 核心 | #1557 | `crates/mobe-transport/**`（除 `src/recovery/`、`src/close.rs`、`src/diagnostics/`）、`crates/Cargo.toml` members、`crates/Cargo.lock`、`packaging/legal/manifest.json`、`packaging/legal/wheel/**`、新工作流 `.github/workflows/transport-crate.yml` | 无；先合只含公开类型的骨架 |
 | S2 恢复、关闭、诊断 | #1558 | `crates/mobe-transport/src/{recovery/**,close.rs,diagnostics/**}` 及对应 tests；`tests/daemon/transport/transport/test_link_diagnostics_matrix.py`（新，六种组合对 Python 实现） | S1 骨架 |
-| S3 黄金样例与门禁 | #1560 | `contract/transport-wire/**`、`scripts/ci/gen_transport_families.py`、`scripts/ci/check_no_python_zenoh.py` 与账本、`scripts/ci/check_rust_zenoh_deps.py`、`tests/tooling/ci/zenoh_guard/**`、`gate.yml` static job 中新增一步 | 无（Rust 检查用样例 crate 测试） |
-| S4 绑定、适配器、开关 | #1562 | `crates/mobe-py/src/transport/**`、`crates/mobe-py/src/lib.rs`（注册子模块）、`crates/mobe-py/Cargo.toml`、`runtime/ports/transport/api.py`、`transport/transport/native/**`（含 `selection.py` 的全部三次改动：N1 建立并默认 `python`；N2 把默认改为 `rust`，作为 S4 的第二个 PR，在 S5、S6 合入后合入；N3 删除 `python` 分支，作为 S4 的第三个 PR，与 S7 同一节点）、`transport/transport/session_control.py`（新，自 `session_recovery.py` 移入）、`transport/transport/session_recovery.py`（只删去移走的 `SessionRecoveryMixin`）、`transport/transport/session_actor.py`（只改原生类型与声明 `TransportControl`）、`netendpoints/endpoints.py`、`process_status/__init__.py` 的 zenoh 段、`contract/daemon-lifecycle/storage-restart.md`、`cli/commands/common/daemon_start.py` 事件表、`cli/commands/doctor/zenoh.py`（显示 impl）、`scripts/ci/check_module_boundaries.py`（`NATIVE_MODULE_IMPORTERS`）、`scripts/build/build_native_engine.sh` 导入检查、`scripts/ci/{assemble_native_prebuilt,verify_tailcat_wheels}.py`、`tests/daemon/transport/{native,interop}/**`、`tests/daemon/transport/conftest.py`（两种实现的参数化夹具） | S1、S2 |
+| S3 黄金样例与门禁 | #1560 | `contract/transport-wire/**`、`scripts/ci/gen_transport_families.py`、两份 `families.json`（契约文件与 crate 副本 `crates/mobe-transport/src/keys/families.json`，S3 是唯一写入者；S1 合入后由 S3 的生成器补写 crate 副本）、`scripts/ci/check_no_python_zenoh.py` 与账本、`scripts/ci/check_rust_zenoh_deps.py`、`tests/tooling/ci/zenoh_guard/**`、`gate.yml` static job 中新增一步 | 无（Rust 检查用样例 crate 测试） |
+| S4 绑定、适配器、开关 | #1562 | `crates/mobe-py/src/transport/**`、`crates/mobe-py/src/lib.rs`（注册子模块）、`crates/mobe-py/Cargo.toml`、`runtime/ports/transport/api.py`、`transport/transport/native/**`（含 `selection.py` 的全部三次改动，分为 S4a、S4b、S4c 三个任务，见下方波次表）、`transport/transport/session_control.py`（新，自 `session_recovery.py` 移入）、`transport/transport/session_recovery.py`（只删去移走的 `SessionRecoveryMixin`）、`transport/transport/session_actor.py`（只改原生类型与声明 `TransportControl`）、`netendpoints/endpoints.py`、`process_status/__init__.py` 的 zenoh 段、`contract/daemon-lifecycle/storage-restart.md`、`cli/commands/common/daemon_start.py` 事件表、`cli/commands/doctor/zenoh.py`（显示 impl）、`scripts/ci/check_module_boundaries.py`（`NATIVE_MODULE_IMPORTERS`）、`scripts/build/build_native_engine.sh` 导入检查、`scripts/ci/{assemble_native_prebuilt,verify_tailcat_wheels}.py`、`tests/daemon/transport/{native,interop}/**`、`tests/daemon/transport/conftest.py`（两种实现的参数化夹具） | S1、S2 |
 | S5 调用方切换 | #1563 | `wiring/transport.py`（先拆分再改）、`netendpoints/forwarding.py`、`messaging/maintenance.py`、`messaging/status/refresh.py`、`cells/kinds/org/mesh.py`、`replicated_spaces/composition/directory.py`、`replicated_spaces/sync/space.py`、`transport/transport/zenoh/presence.py` → `transport/transport/presence_directory.py`（移动；同时改 `zenoh/__init__.py` 中重新导出 presence 的那一行）、`transport/transport/__init__.py`、`cli/runtime/entry.py`（`ZENOH_RUNTIME`） | S4；t329 #1338 与 t35p #1545 先合 |
 | S6 测试与脚本 | #1565 | `tests/conftest.py` 预热段、`tests/daemon/transport/**` 中除 S2、S4 新文件外的测试（参数化）、`sidecar/e2e-zenoh-slots/**`、`contract/e2e/run-*.py` 中导入 Python 适配器的部分、`scripts/verify/zenoh-capability/**`（删除） | S4；与 S5 并行 |
 | S7 删除与收尾 | #1566 | `transport/transport/zenoh/{__init__,config,dispatchers,link_diagnostics,locks,transport}.py`、`transport/transport/session_recovery.py`、`transport/transport/query_actor.py`（无其他使用者时）、`pyproject.toml` 第 30 行、`uv.lock`、门禁账本收零与 `--final` 启用、`docs/guides/{zenoh-two-machine,wheel-distribution,network-isolation}.md`、`docs/reference/known-problems.md`、`CHANGELOG.md`、`contract/e2e/run-transport-mixed-fleet.py` | S4 的 `session_control.py` 移动、S5（presence 移出及 `zenoh/__init__.py` 的修改）、S6，且 N2 已随一个发布版运行；先改后删：S7 删除的每个文件，此前由其他切片做的修改都已合入 |
@@ -304,9 +306,18 @@ deadline：`NativeTransport.close(deadline: float | None = None)`，参数是剩
 | S6 | 参数化后的旧测试对 Rust 实现通过；`sidecar/e2e-zenoh-slots` 改用适配器 | 焦点测试；`./contract/run-all.sh --isolated-only` 中受影响场景 | 测试输出 |
 | S7 | `--final` 门禁先红后绿；混合机群场景 | 全部静态门；五平台 wheel；混合机群 e2e | wheel 前后对比表；混合机群结果 |
 
-并行波次（本机同时最多 3 个 worker，Rust 构建放 Linux 构建节点）：① S1、S3，S1 骨架合入后 S2；② S4；③ S5、S6；④ S7。
+并行波次与依赖（本机同时最多 3 个 worker，Rust 构建放 Linux 构建节点）：
 
-节点 PR：N1 = S1–S4（Rust 路径在 wheel 中，默认 Python，行为不变）；N2 = S5、S6 与 S4 的第二个 PR（默认 Rust）；N3 = S7 与 S4 的第三个 PR（含 N2 的发布版运行至少一个发布周期后）。
+| 波次 | 任务 | 依赖 | 节点 |
+|---|---|---|---|
+| ① | S1、S3；S1 骨架合入后 S2 | 设计批准 | N1 |
+| ② | S4a：绑定、适配器、开关（`selection.py` 建立，默认 `python`） | S1、S2、S3；依赖 PD-1、PD-2 的部分等负责人裁定 | N1 |
+| ③ | S5、S6 | S4a | N2 |
+| ③′ | S4b：`selection.py` 默认改为 `rust` | S5、S6 合入且 Rust 默认下第 6 节 S5 测试通过 | N2 |
+| ④ | S7 | N2 已随一个发布版运行 | N3 |
+| ④′ | S4c：删除 `selection.py` 的 `python` 分支与 `native/python_impl.py` | S7 删除 `zenoh/` 的 PR 同时合入 | N3 |
+
+节点 PR：N1 = S1、S2、S3、S4a（Rust 路径在 wheel 中，默认 Python，行为不变）；N2 = S5、S6、S4b（默认 Rust）；N3 = S7、S4c（含 N2 的发布版运行至少一个发布周期后）。
 
 与其他线的共享文件：`pyproject.toml`（主 Agent 线在第 86 行后加两行，本线 S7 删第 30 行）；`wiring/transport.py`（#1338、#1545 先合，之后正好 1000 行，S5 先拆分）。daemon-concurrency 线的其余文件与本线不重叠。
 
@@ -375,3 +386,12 @@ spike 用的是合成键，不是产品级证据；产品级互通由 S4 的测�
 | 11 | 两个代数 | 2.3 节：authority 代数是唯一权威，经声明参数传入并原样回写样本；原生计数只用于健康字段；2.5 节代数竞争测试 |
 | 12 | close 签名不一致 | 1.2、2.5 节：`close(deadline: float \| None = None)`，authority 传剩余预算，可重试，三个超时点测试 |
 | 13 | 通配查询的应答键 | 2.3 节应答键规则与三个测试 |
+
+第三轮评审（2026-12-21）的处理：
+
+| # | 问题 | 处理 |
+|---|---|---|
+| 8 | Python 回退不接受 `generation=` | 2.5 节：`python_impl.py` 接受并写入样本；N1、N2 参数化回退测试 |
+| 9 | 两个切片写同一生成物 | 2.1、6 节：S3 是两份 `families.json` 的唯一写入者；`--check` 区分 S1 前缺 crate（通过并提示）与副本过期（失败） |
+| 10 | S4 跨三个节点却只占一个波次 | 6 节波次表：S4a（N1）、S4b（N2）、S4c（N3）各有依赖 |
+| 13 | 3 节线路摘要与应答键规则不一致 | 3 节已对齐 2.3 节 |
