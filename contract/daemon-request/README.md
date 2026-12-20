@@ -328,7 +328,9 @@ admitted remote Agent send, an existing local submission receipt takes
 precedence. A new implicit direct operation does not depend on a legacy
 platform status query. Older request IDs, recorded operations and explicit
 `idempotencyKey` values (even with that prefix) retain the prior receipt
-checks. The request ID grants no authority.
+checks. An explicit key for a remote Agent-to-user send must be a nonblank
+string. Invalid keys return `INVALID_ARGUMENT` before queuing or sending.
+The request ID grants no authority.
 
 Over IPC, `message.send` to this node's bound `user:u.<sub>` still records
 the canonical recipient in the durable inbox. `accepted` and `queued`

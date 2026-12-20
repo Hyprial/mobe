@@ -11,8 +11,12 @@ from mobe.core.domain.cells.kinds.org.network import member_agents
 from mobe.core.domain.messaging.inbox import SubmissionResult
 from mobe.core.runtime.ports.interface import LEGACY_USER_DELIVERY_ABSENT, UserDeliveryResult
 from mobe.core.edge.api.mcp import StatelessDaemonProxy
+from mobe.core.edge.api.mcp.api import DaemonDisconnected
 from mobe.kernel import DaemonRequestError, WorkerBinding, bound_request, ipc_errors
-from tests.daemon.channels.mcp.contracts.test_mcp_daemon_alignment import DaemonWireBridgeFactory
+from tests.daemon.channels.mcp.contracts.test_mcp_daemon_alignment import (
+    DaemonWireBridgeConnection,
+    DaemonWireBridgeFactory,
+)
 from tests.daemon.conversations.user_target.user_target_support import conversation_entries
 from tests.daemon.transport.inbox.test_direct_peer import people as people
 from tests.daemon.transport.inbox.test_user_direct import ALICE, BOB
@@ -193,11 +197,23 @@ def test_agent_send_wire_replay_with_unavailable_legacy_owner(people, directory,
 
     monkeypatch.setattr(first._user_delivery, "legacy_receipt", unknown, raising=False)
     if path == "mcp":
+        calls = []
+        dispatch = DaemonWireBridgeConnection.request
+
+        async def drop_first_response(connection, method, params, *, request_id):
+            reply = await dispatch(connection, method, params, request_id=request_id)
+            calls.append((request_id, reply["messageId"]))
+            if len(calls) == 1:
+                raise DaemonDisconnected("response lost after local submission")
+            return reply
+
+        monkeypatch.setattr(DaemonWireBridgeConnection, "request", drop_first_response)
         result = asyncio.run(StatelessDaemonProxy(DaemonWireBridgeFactory(first)).call(
             actor=source, session_ref=session, method="message.send", params=params, mutation=True,
         ))
         request_id = result["operationId"]
         assert request_id.startswith("dm1.")
+        assert calls == [(request_id, result["messageId"])] * 2
     if path == "explicit":
         params["idempotencyKey"] = request_id
     frame = {"version": 1, "id": request_id, "method": "message.send", "params": {
@@ -224,6 +240,22 @@ def test_agent_send_wire_replay_with_unavailable_legacy_owner(people, directory,
     assert not looked_up and not first._user_delivery.requests and not first._inbox.outbox_items()
     row, = conversation_entries(second, BOB, result["conversationId"], origin=None)
     assert row["messageId"] == result["messageId"]
+
+
+@pytest.mark.parametrize("invalid", [None, "", "   ", False, 0, 1, [], {}])
+def test_agent_send_refuses_invalid_explicit_key_on_each_ipc_replay(people, directory, monkeypatch, invalid):
+    first, _second = people
+    frame = json.dumps({
+        "version": 1, "id": "previous-request", "method": "message.send", "params": {
+            "from": first.agents.require(first.agent_name).uri, "sessionRef": SESSIONS[first.agent_name],
+            "to": [BOB], "summary": "question", "message": "no copy", "idempotencyKey": invalid,
+        },
+    }).encode()
+    activity = []
+    monkeypatch.setattr(first, "_queue_agent_activity", activity.append)
+    responses = [first._response(frame) for _ in range(2)]
+    assert [row.get("error", {}).get("code") for row in responses] == [ipc_errors.INVALID_ARGUMENT] * 2
+    assert not activity and not first._inbox.outbox_items() and not first._user_delivery.requests
 
 
 def test_agent_direct_does_not_create_new_delivery_when_legacy_status_is_unknown(people, directory, monkeypatch):

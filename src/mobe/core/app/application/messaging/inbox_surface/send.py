@@ -316,12 +316,15 @@ class _MessageSendMixin(_SendReceiptsMixin):
         agent_direct = caller.via != "adapter" and parse_agent_uri(source) is not None and any(
             target != local_target for target in user_targets
         )
+        operation_key = params.get("idempotencyKey")
         if agent_direct:
             from ..direct_users.peer import agent_author
 
             if reply_to is not None:
                 raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "reply from the original request")
             source = agent_author(self, caller)
+            if "idempotencyKey" in params and (not isinstance(operation_key, str) or not operation_key.strip()):
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "idempotencyKey must be a nonblank string")
         text = _required_string(params.get("message"), "message")
         self._queue_agent_activity(caller.subject)
         reply_to = self._link_reply_to_param(params.get("replyTo"))
@@ -356,7 +359,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
         explicit_conversation = (
             str(params["conversationId"]) if params.get("conversationId") else None
         )
-        operation_key = params.get("idempotencyKey")
         operation_id = str(operation_key or uuid4())
         gate_conversation = explicit_conversation or f"operation:{operation_id}"
         # Gate condition (a) (spec-dispatch-gate-classifier-2026-09-04):
