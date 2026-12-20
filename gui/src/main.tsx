@@ -84,7 +84,7 @@ function BootstrapUnavailable({ error }: { readonly error: unknown }) {
       <p className="bootstrap-card__body" role="alert">
         {recoveryTimeout
           ? '请重新检查；若仍未恢复，请重新打开 mobe。'
-          : '请从 mobe 桌面应用或启动器打开界面，以连接本机服务。打开后，如果此页面仍未恢复，请点击“重新检查”。'}
+          : '请回到 mobe gui 打开的那个标签页。如果它已经关闭，请在终端重新运行 mobe gui（若上一次仍在运行，先在那个终端按 Ctrl-C 停止）。'}
       </p>
       <Button variant="primary" className="bootstrap-primary-layout" onClick={() => window.location.reload()}>
         重新检查
