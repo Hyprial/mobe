@@ -158,7 +158,7 @@ describe('edit controller against the Contract Mock', () => {
     act(() => result.current.actions.onCwd?.('/work/ops'));
     await act(async () => { result.current.actions.onCreate?.(); });
 
-    await waitFor(() => expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'worker', focusTitle: true }));
+    await waitFor(() => expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.worker' + 'a'.repeat(20), focusTitle: true }));
     expect(ports.drafts.creation).toMatchObject({ title: '已创建 worker' });
     expect(shell.toast).not.toHaveBeenCalled();
     expect(ports.drafts.get('agent:worker')).toBeUndefined();

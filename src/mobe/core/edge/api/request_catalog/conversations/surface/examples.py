@@ -105,6 +105,13 @@ EXAMPLES = (
                 {"target": REVIEWER_ID}, {"conversationId": None},
                 "the GUI starts the first conversation with message.send",
             ),
+            success(
+                "main-agent-no-conversation-yet",
+                "the owner has not written to the device's main Agent mobe yet; "
+                "conversationId is null and the GUI starts the first conversation "
+                "with message.send",
+                {"target": "agent:acme:node-1:mobe"}, {"conversationId": None},
+            ),
             invalid_case(
                 "empty-target", "target is a non-empty string",
                 {"target": ""}, "target is too short",

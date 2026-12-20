@@ -24,6 +24,25 @@ _CELL_SNIPPET = {
     },
 }
 
+_TWO_HARNESS_CELL = {
+    "cellId": "c.example000000000000000002",
+    "revision": 3,
+    "members": [
+        {"ref": "pair-claude", "role": "harness"},
+        {"ref": "pair-codex", "role": "harness"},
+    ],
+    "params": {
+        "cell.members": {"pair-claude": {"kind": "claude"}, "pair-codex": {"kind": "codex"}},
+    },
+}
+
+_MAIN_NO_HARNESS_CELL = {
+    "cellId": "c.example000000000000000003",
+    "revision": 1,
+    "members": [{"ref": "agent:acme:node-1:mobe", "role": "harness"}],
+    "params": {},
+}
+
 CELL_EXAMPLES = (
     MethodExampleSet(
         method=AGENT_CELL_GET,
@@ -35,6 +54,50 @@ CELL_EXAMPLES = (
                 description="Read an active agent cell document fragment and actor snapshot.",
                 params={"name": _AGENT_NAME},
                 result={"ok": True, "cell": _CELL_SNIPPET, "snapshot": None},
+            ),
+            MethodExample(
+                name="active-cell-by-agent-id",
+                kind="success",
+                description=(
+                    "The same agent read by its agentId (as agent.list reports it), "
+                    "the form a client navigates by after agent.create."
+                ),
+                params={"name": "a.worker" + "a" * 20},
+                result={"ok": True, "cell": _CELL_SNIPPET, "snapshot": None},
+            ),
+            MethodExample(
+                name="two-harnesses-no-entry",
+                kind="success",
+                description=(
+                    "Two harness members and no cell.entry: the Agent cannot start "
+                    "until one member is chosen as its entry."
+                ),
+                params={"name": "pair"},
+                result={"ok": True, "cell": _TWO_HARNESS_CELL, "snapshot": None},
+            ),
+            MethodExample(
+                name="two-harnesses-no-entry-by-agent-id",
+                kind="success",
+                description="The two-harnesses-no-entry cell read by the agentId agent.list reports.",
+                params={"name": "a.pair" + "a" * 22},
+                result={"ok": True, "cell": _TWO_HARNESS_CELL, "snapshot": None},
+            ),
+            MethodExample(
+                name="main-agent-no-harness",
+                kind="success",
+                description=(
+                    "The main Agent mobe as created and after agent.reset: one harness "
+                    "member named by its address with no kind or model, no cell.entry."
+                ),
+                params={"name": "mobe"},
+                result={"ok": True, "cell": _MAIN_NO_HARNESS_CELL, "snapshot": None},
+            ),
+            MethodExample(
+                name="main-agent-no-harness-by-agent-id",
+                kind="success",
+                description="The main-agent-no-harness cell read by the agentId agent.list reports.",
+                params={"name": "a.mobe" + "a" * 22},
+                result={"ok": True, "cell": _MAIN_NO_HARNESS_CELL, "snapshot": None},
             ),
             MethodExample(
                 name="missing-name",

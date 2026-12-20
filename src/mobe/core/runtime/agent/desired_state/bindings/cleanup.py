@@ -1,4 +1,9 @@
-"""Incarnation-scoped destroy fencing; identity deletion is owned by PR4 callers."""
+"""Incarnation-scoped destroy fencing; identity deletion is owned by PR4 callers.
+
+``clear_bindings`` serves ``agent.reset`` (#1518): the Agent stays, so it is
+not fenced by a destroy attempt; it refuses while a destroy cleanup marker
+exists, because that Agent is being deleted and its rows belong to the purge.
+"""
 
 from .models import Cleanup, fail
 from .schema import activate
@@ -22,6 +27,17 @@ def mark(db, agent_id, entity_token, attempt, expected_attempt):
         (agent_id, entity_token, attempt),
     )
     return Cleanup(agent_id, entity_token, attempt)
+
+
+def clear_bindings(db, agent_id):
+    if db.execute(
+        "SELECT 1 FROM model_agent_lifecycle WHERE agent_id=?", (agent_id,)
+    ).fetchone():
+        fail("revision-mismatch")
+    removed = 0
+    for table in ("model_bindings", "model_binding_operations"):
+        removed += db.execute(f"DELETE FROM {table} WHERE agent_id=?", (agent_id,)).rowcount
+    return removed
 
 
 def clear(db, agent_id, entity_token, attempt, *, purge=False):

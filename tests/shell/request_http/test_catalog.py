@@ -130,6 +130,8 @@ def test_only_eligible_operator_routes_become_routes() -> None:
         "agent.create",
         "agent.destroy.preview",
         "agent.destroy",
+        "agent.reset",
+        "agent.reset.preview",
         "agent.stop",
         "agent.start",
         "agent.rename",

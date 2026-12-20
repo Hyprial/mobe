@@ -16,7 +16,7 @@ const agentEntity = {
   uri: 'agent:owner@example.test:test-node:worker', capabilities: {},
   config: null, createdAtMs: 10, cwd: null, harness: null, harnessArgs: {},
   heartbeatAgeSeconds: null, lastActiveAtMs: null,
-  lastHarness: null, lastSessionId: null, model: null,
+  lastHarness: null, lastSessionId: null, main: false, model: null,
   preferredHarness: null, provider: null, runtime: null, sessionId: null, status: 'created',
   activityHints: { agentHomeMtimeMs: null, createdAtMs: 10, hasLastSessionId: false },
 } satisfies AgentListResult['agents'][number] & AgentCreateResult['agent'];

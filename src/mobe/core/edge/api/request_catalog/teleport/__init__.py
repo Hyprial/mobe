@@ -23,7 +23,9 @@ from mobe.core.engine.interface import (
     TeleportRunError,
     source_service,
 )
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, ipc_errors
+
+from ..agent.entity import refuse_main_agent_target
 
 
 def teleport_run(
@@ -34,7 +36,12 @@ def teleport_run(
 ) -> dict[str, Any]:
     from mobe.core.domain.cells.interface import refuse_user_agent_target
 
-    refuse_user_agent_target(getattr(app, "agents", None), params["agent"], "teleport")
+    agents = getattr(app, "agents", None)
+    refuse_user_agent_target(agents, params["agent"], "teleport")
+    refuse_main_agent_target(
+        agents, params["agent"], "teleport",
+        code=ipc_errors.MAIN_AGENT_NOT_MOVABLE,
+    )
     try:
         return source_service(app).run(
             params["agent"], to=params["to"], dry_run=params.get("dryRun", False)

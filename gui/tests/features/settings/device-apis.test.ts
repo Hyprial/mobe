@@ -26,7 +26,7 @@ describe('device ports against the Contract Mock', () => {
     expect(devices).toHaveLength(3);
     expect(devices[0]).toMatchObject({ deviceId: 'host-studio-0001', name: 'studio', current: true, presence: 'online', platform: 'macos', agentCount: 3 });
     expect(await apis.status!()).toEqual({ phase: 'serving', running: true, version: '0.5.5.3' });
-    expect((await apis.agents!()).map((agent) => agent.agentId)).toEqual(['worker']);
+    expect((await apis.agents!()).map((agent) => agent.agentId)).toEqual(['a.mobe' + 'a'.repeat(22), 'a.worker' + 'a'.repeat(20), 'a.pair' + 'a'.repeat(22)]);
     expect((await apis.history!()).map((entry) => entry.kind)).toEqual(['migration', 'auto-update', 'install']);
     expect(await apis.diagnostic!()).toEqual({ observedAtMs: 1762075800000, actorCount: 0, strandedCount: 0 });
     expect((await apis.logs!()).entries).toHaveLength(1);

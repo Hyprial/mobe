@@ -752,6 +752,7 @@ class _WiringServicesMixin:
             # Bindings are per daemon generation; re-derive them from desired
             # state so the A1 uniqueness gate survives a restart.
             self._seed_agent_bindings()
+            self._startup_ensure_main_agent()
             # The registry imported any pre-sqlite agents/*.json records at
             # construction; the registry itself has no logging seam, so the
             # import is reported here where it can be seen.

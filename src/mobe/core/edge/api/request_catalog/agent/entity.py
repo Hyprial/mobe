@@ -330,6 +330,14 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
         "createdAtMs": {"type": "integer"},
         "agentId": {"type": ["string", "null"]},
         "displayName": {"type": ["string", "null"]},
+        "main": {
+            "type": "boolean",
+            "description": (
+                "True on this device's main Agent (at most one per device). "
+                "Daemon-owned: agent.create and edits cannot set or clear it; "
+                "a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE."
+            ),
+        },
         "activityHints": _ACTIVITY_HINTS,
         "status": {"type": "string", "minLength": 1},
         "harness": {"type": ["string", "null"]},
@@ -382,6 +390,7 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
         "lastSessionId",
         "lastActiveAtMs",
         "createdAtMs",
+        "main",
         "activityHints",
         "status",
         "harness",
@@ -430,6 +439,19 @@ def translated_agent_errors() -> Iterator[None]:
         raise DaemonRequestError(AgentError.code, str(error)) from error
 
 
+def refuse_main_agent_target(
+    agents: Any, name: str, verb: str, *, code: str = ipc_errors.MAIN_AGENT_UNDELETABLE
+) -> None:
+    """Refuse *verb* with *code* when *name* is the main Agent."""
+
+    try:
+        agent = agents.get(name)
+    except Exception:  # noqa: BLE001 - the verb's own path reports a bad name
+        return
+    if agent is not None and getattr(agent, "is_main", False) is True:
+        raise DaemonRequestError(code, f"the main Agent cannot be the target of {verb}")
+
+
 def call_with_legacy_agent_errors(produce: Callable[[], Any]) -> Any:
     with translated_agent_errors():
         return produce()
@@ -439,5 +461,6 @@ __all__ = [
     "AGENT_IDENTITY_SNAPSHOT",
     "agent_status_row",
     "call_with_legacy_agent_errors",
+    "refuse_main_agent_target",
     "translated_agent_errors",
 ]
