@@ -48,10 +48,9 @@ class SubscriptionHub:
         authorize: Callable[[], None], authorize_document: Callable[[], None] | None = None,
         direct: frozenset[str] | None = None, internal: bool = False,
     ) -> Iterator[Subscription]:
-        current = self._readiness() if self._readiness is not None and self._readiness_value is _UNREAD else _UNREAD
         with self._changed:
-            if current is not _UNREAD and self._readiness_value is _UNREAD:
-                self._readiness_value = current
+            if self._readiness is not None and self._readiness_value is _UNREAD:
+                self._readiness_value = self._readiness()
             used = sum(1 for item in self._active if item.internal == internal)
             if self._sealed or used >= (self._internal_capacity if internal else self._capacity):
                 raise ipc_errors.DaemonUnavailableError("Subscription capacity unavailable")
@@ -94,8 +93,8 @@ class SubscriptionHub:
         """Called by a readiness owner after it changed catalog readiness."""
         if self._readiness is None:
             return
-        current = self._readiness()
         with self._changed:
+            current = self._readiness()
             previous, self._readiness_value = self._readiness_value, current
             if previous is not _UNREAD and previous != current:
                 self._readiness_revision += 1

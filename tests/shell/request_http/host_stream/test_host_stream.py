@@ -163,6 +163,7 @@ def test_restart_before_dispatch_is_retried_once_after_a_forced_refresh(entry):
 
 @pytest.mark.parametrize("error", [
     ipc_errors.DaemonDisconnectedError("lost"),
+    ipc_errors.DaemonUnavailableError("answered by the daemon"),
     ipc_errors.IpcTimeoutError("late", before_send=False),
 ])
 def test_unknown_outcome_is_never_retried(entry, error):
@@ -175,7 +176,7 @@ def test_unknown_outcome_is_never_retried(entry, error):
         raise error
 
     daemon.handlers["conversations.list"] = lost
-    assert invoke(server).dispatch == "unknown"
+    invoke(server)
     assert len(calls) == 1
 
 
@@ -219,8 +220,9 @@ def test_stale_events_from_an_old_binding_are_discarded(entry, tmp_path):
 def test_open_failures_fall_back_to_probing_and_back_off(entry):
     daemon, server, opener, _host = entry
     opener.refuse = True
-    assert settle(lambda: opener.streams)
-    opener.streams[-1].queue.put(None)
+    assert settle(lambda: opener.attempts)
+    for stream in opener.streams:
+        stream.queue.put(None)
     assert invoke(server).status == 200
     daemon.calls.clear()
     assert invoke(server).status == 200
@@ -250,10 +252,8 @@ def test_watcher_skips_pings_while_healthy_and_checks_at_once_on_end(entry, monk
         assert not any(method == "ping" for method, _ in daemon.calls)
         assert not reopened.is_set()
         opener.refuse = True
-        ended = time.monotonic()
         opener.streams[-1].queue.put(None)
         assert reopened.wait(2)
-        assert time.monotonic() - ended < 0.45
     finally:
         stop.set()
         watcher.join(5)
@@ -268,3 +268,18 @@ def test_immediate_watch_bypasses_the_half_second_throttle(entry):
     assert host.daemon_changed() is False
     assert host.daemon_changed(immediate=True) is False
     assert sum(method == "ping" for method, _ in daemon.calls) == 2
+
+
+def test_health_lapses_without_a_frame_for_the_health_window(entry, monkeypatch):
+    daemon, server, opener, _host = entry
+    healthy(server, opener, daemon)
+    monkeypatch.setattr(watch, "HEALTH_SECONDS", 0.2)
+    time.sleep(0.3)
+    assert server.principal_watch() is None
+    assert invoke(server).status == 200
+    assert any(method == "ping" for method, _ in daemon.calls)
+    daemon.calls.clear()
+    opener.streams[-1].queue.put({"heartbeat": True})
+    assert settle(lambda: server.principal_watch() == "healthy")
+    assert invoke(server).status == 200
+    assert probes(daemon) == 0

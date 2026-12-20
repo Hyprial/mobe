@@ -129,6 +129,7 @@ class _Envelope:
     code: str | None = None
     dispatch: str | None = None
     backend: Backend | None = None
+    resend: bool = False
 
 
 class Rebound(NamedTuple):
@@ -706,6 +707,7 @@ class RequestHttpServer:
         expected_digest: str | None,
         stream: bool = False,
     ) -> _Envelope | StreamAdmission:
+        """Resend once after a forced refresh only what provably never left (#1545)."""
         original = dict(params)
         retry = True
         while True:
@@ -716,8 +718,7 @@ class RequestHttpServer:
             except HttpFailure as failure:
                 return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
             result = self._dispatch(admitted, view, name, request_id, started, params, expected_digest, stream)
-            if not (retry and isinstance(result, _Envelope) and result.dispatch == "not-dispatched"
-                    and result.code in {ipc_errors.DAEMON_UNAVAILABLE, ipc_errors.DAEMON_RESTORING}):
+            if not (retry and isinstance(result, _Envelope) and result.resend):
                 return replace(result, backend=view.backend) if isinstance(result, _Envelope) else result
             retry, params = False, dict(original)
 
@@ -907,7 +908,9 @@ class RequestHttpServer:
             outcome=code,
             dispatch=dispatch,
         )
-        return _Envelope(status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
+        resend = isinstance(error, ipc_errors.DaemonRestoringError) or (
+            isinstance(error, ipc_errors.DaemonUnavailableError) and error.before_send)
+        return _Envelope(status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch, resend=resend)
 
     def _log(self, event: str, **fields: Any) -> None:
         record = {"event": event, **fields}

@@ -13,6 +13,8 @@ from mobe.gui.request.request_http.streams.watch import open_frames
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.group_messages.group_message_support import OWNER as MEMBER, group_daemon
 from tests.daemon.ipc.subscription.test_subscription import serving
+from tests.daemon.onboarding.wire.wire_support import OwnerlessHome, ServedWire
+from mobe.core.app.application.onboarding.bootstrap import wire as bootstrap_wire
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 OWNER = "user:u.ou_" + "b" * 32
@@ -178,3 +180,23 @@ def test_onboarding_registration_pushes_readiness_to_open_streams(golden_daemon,
         assert subscription.next_frame(within(1))["result"]["reason"] == "open"
         app.install_onboarding(port)
         assert subscription.next_frame(within(1))["result"]["type"] == "catalog"
+
+
+def test_bootstrap_wire_admits_the_host_stream_as_internal(monkeypatch):
+    monkeypatch.delenv("MOBE_OWNER", raising=False)
+    monkeypatch.delenv("MOBE_USER_ID", raising=False)
+    home = OwnerlessHome()
+    monkeypatch.setattr(bootstrap_wire._WireApplication, "_is_local_operator", lambda *_, **_desktop: True)
+    try:
+        with bootstrap_wire.BootstrapWireHost.open(home.home) as host:
+            running = ServedWire(host)
+            monkeypatch.setattr(host._subscriptions, "_capacity", 0)
+            frames = open_frames(host.socket_path, {}, 2)
+            try:
+                assert frames.read(2)["result"]["phase"] == "bootstrap"
+                assert [item.internal for item in host._subscriptions._active] == [True]
+            finally:
+                frames.close()
+                running.stop()
+    finally:
+        home.cleanup()
