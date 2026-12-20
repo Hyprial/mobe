@@ -715,6 +715,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 else {}
             ),
             **user_agent_row_fields(agent),
+            "main": agent.is_main,
         }
 
     def _restore_agent_projection(

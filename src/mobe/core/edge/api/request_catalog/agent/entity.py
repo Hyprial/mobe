@@ -330,6 +330,14 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
         "createdAtMs": {"type": "integer"},
         "agentId": {"type": ["string", "null"]},
         "displayName": {"type": ["string", "null"]},
+        "main": {
+            "type": "boolean",
+            "description": (
+                "True on this device's main Agent (at most one per device). "
+                "Daemon-owned: agent.create and edits cannot set or clear it; "
+                "a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE."
+            ),
+        },
         "activityHints": _ACTIVITY_HINTS,
         "status": {"type": "string", "minLength": 1},
         "harness": {"type": ["string", "null"]},
@@ -382,6 +390,7 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
         "lastSessionId",
         "lastActiveAtMs",
         "createdAtMs",
+        "main",
         "activityHints",
         "status",
         "harness",

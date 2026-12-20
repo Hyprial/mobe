@@ -231,8 +231,70 @@ Methods under this rule: `user.provider.*`, `agent.model.configure`,
 `agent.model.status`, `agent.model.cancel`, `doctor.model-catalog`,
 `agent.secret.provider-list`, `userKey.*`, and every method that confirms
 through the daemon preview protocol (`agent.destroy.preview`,
-`agent.destroy`, `management.adapter.remove.preview`,
-`management.adapter.remove`). Each declares `LOCAL_OPERATOR_REQUIRED`.
+`agent.destroy`, `agent.reset.preview`, `agent.reset`,
+`management.adapter.remove.preview`, `management.adapter.remove`). Each
+declares `LOCAL_OPERATOR_REQUIRED`.
+
+### Main Agent and Agent reset
+
+Each logged-in device has one main Agent: an ordinary visible Agent the daemon
+creates for the owner (decision `d-main-agent-impl`, #1518). Every row built by
+`agent_status_row` (`agent.list`, `agent.get`, `agent.create`, `agent.rename`,
+harness-args and admin results) carries a required boolean `main`; it is
+`true` on that Agent only. The daemon owns the marker: `agent.create` and
+every edit neither accept nor clear it, rename keeps it, and `Agent.to_json()`
+(the durable, teleport and landing payload) never carries it, so an imported
+record cannot claim it. At most one Agent per device is main.
+
+Creation. On startup of a home with a committed owner, before `agent.list` is
+served, the daemon creates the main Agent if no Agent carries the marker. It
+is named `mobe`; when a user's own Agent already uses that name the daemon
+uses `mobe-2`, `mobe-3`, … and leaves the user's Agent alone. It never adopts
+an existing Agent. A failed attempt is logged, startup continues and the next
+`agent.list` retries; until then the list has no `main: true` row, which a
+client renders as a retryable read error, not as a placeholder card.
+
+No harness. The fresh main Agent and an Agent after `agent.reset` are in
+exactly the state `agent.create {name}` without harness, provider or model
+produces today (measured on dev `f18af14059b`):
+
+- `agent.list` row: `preferredHarness`, `lastHarness`, `provider`, `model`,
+  `harness`, `runtime` and `sessionId` are `null`; `status` is `"offline"`;
+  `runState.state` is `"unknown"` (reason `source-unavailable`).
+- `agent.cell.get`: one member with role `harness` whose `ref` is the Agent's
+  own address, no `cell.entry`, and no `cell.members[<ref>].kind` or `model`
+  (`params` is `{}`); the snapshot member has `kind: null`.
+- `message.send` from the owner to it is accepted (`accepted: true`,
+  `queued: false`) and held as a pending inbox message until a harness starts;
+  it is not refused.
+
+Setting a member kind or model with `agent.cell.update` changes no
+`agent.list` row field, so the row alone cannot say a harness was chosen. A
+client shows 「给 mobe 选一个 harness」 when the row's `preferredHarness` is
+`null` and `agent.cell.get` gives no `kind` for the entry member (or, without
+`cell.entry`, for any harness member). The examples carry this state: the
+`agent.list` case `with-main-agent` (the Contract Mock default) and the
+`agent.cell.get` case `main-agent-no-harness`; `two-harnesses-no-entry` is an
+Agent with two harness members and no entry, which cannot start until one is
+chosen.
+
+Undeletable. `agent.destroy.preview` and `agent.destroy` refuse the main
+Agent with `MAIN_AGENT_UNDELETABLE`; PAC GC, landing destroy and teleport-away
+refuse or skip it with the same code.
+
+Reset. `agent.reset.preview({name})` and `agent.reset({operationId})` are a
+confirmation pair with the same binding and replay rules as destruction
+(300-second preview, one daemon epoch, caller, transport session and Agent
+incarnation; execute accepts only the `operationId` and answers
+`PREVIEW_STALE` when the Agent changed). The preview lists `clears`
+(`harness`, `modelBindings`, `launchSpecs`, `harnessArgs`, `cwd`,
+`preferredHarness`, `provider`, `model`, `lastHarness`) and `keeps`
+(`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`,
+`main`), and whether the Agent is `running`. Execute stops the runtime first,
+then clears the member kind and model in the cell, stored model bindings,
+launch specs and the listed record fields; `cwd` returns to the daemon's
+default workspace for that Agent. Reset is open to every ordinary Agent; the
+owner's user agent is refused with `USER_AGENT_IMMUTABLE`.
 
 ### HTTP-only parameter constraints
 

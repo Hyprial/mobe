@@ -18,6 +18,7 @@ EXAMPLES = (
         MethodExample(name="ready", kind="success", description="Review the impact before confirming.", params={"name": "worker"}, result=_PREVIEW),
         MethodExample(name="missing-name", kind="invalid-params", description="A target is required.", params={}, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "Target required.")),
         MethodExample(name="missing-agent", kind="domain-error", description="The target no longer exists.", params={"name": "missing"}, error=MethodExampleError(ipc_errors.AGENT_NOT_FOUND, "Agent missing.")),
+        MethodExample(name="main-agent", kind="domain-error", description="The device's main Agent is never deleted; reset it instead.", params={"name": "mobe"}, error=MethodExampleError(ipc_errors.MAIN_AGENT_UNDELETABLE, "The main Agent cannot be deleted.")),
     )),
     MethodExampleSet(method="agent.destroy", empty_not_applicable="Confirmation must identify an existing preview operation.", cases=(
         MethodExample(name="deleted", kind="success", description="Confirmed deletion completed.", params={"operationId": _PREVIEW["operationId"]}, result=_EXECUTE),

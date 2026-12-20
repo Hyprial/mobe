@@ -7089,6 +7089,20 @@
                     "name": "worker"
                   }
                 },
+                "main-agent-no-harness": {
+                  "description": "The main Agent mobe as created and after agent.reset: one harness member named by its address with no kind or model, no cell.entry.",
+                  "summary": "main-agent-no-harness",
+                  "value": {
+                    "name": "mobe"
+                  }
+                },
+                "two-harnesses-no-entry": {
+                  "description": "Two harness members and no cell.entry: the Agent cannot start until one member is chosen as its entry.",
+                  "summary": "two-harnesses-no-entry",
+                  "value": {
+                    "name": "pair"
+                  }
+                },
                 "unknown-agent": {
                   "description": "The requested agent is not registered on this machine.",
                   "summary": "unknown-agent",
@@ -7102,6 +7116,12 @@
                 "examples": [
                   {
                     "name": "worker"
+                  },
+                  {
+                    "name": "pair"
+                  },
+                  {
+                    "name": "mobe"
                   },
                   {
                     "name": "missing"
@@ -7147,6 +7167,49 @@
                           }
                         },
                         "revision": 7
+                      },
+                      "ok": true,
+                      "snapshot": null
+                    },
+                    {
+                      "cell": {
+                        "cellId": "c.example000000000000000002",
+                        "members": [
+                          {
+                            "ref": "pair-claude",
+                            "role": "harness"
+                          },
+                          {
+                            "ref": "pair-codex",
+                            "role": "harness"
+                          }
+                        ],
+                        "params": {
+                          "cell.members": {
+                            "pair-claude": {
+                              "kind": "claude"
+                            },
+                            "pair-codex": {
+                              "kind": "codex"
+                            }
+                          }
+                        },
+                        "revision": 3
+                      },
+                      "ok": true,
+                      "snapshot": null
+                    },
+                    {
+                      "cell": {
+                        "cellId": "c.example000000000000000003",
+                        "members": [
+                          {
+                            "ref": "agent:acme:node-1:mobe",
+                            "role": "harness"
+                          }
+                        ],
+                        "params": {},
+                        "revision": 1
                       },
                       "ok": true,
                       "snapshot": null
@@ -7637,6 +7700,65 @@
                   }
                 },
                 "revision": 7
+              },
+              "ok": true,
+              "snapshot": null
+            }
+          },
+          {
+            "description": "Two harness members and no cell.entry: the Agent cannot start until one member is chosen as its entry.",
+            "kind": "success",
+            "name": "two-harnesses-no-entry",
+            "params": {
+              "name": "pair"
+            },
+            "result": {
+              "cell": {
+                "cellId": "c.example000000000000000002",
+                "members": [
+                  {
+                    "ref": "pair-claude",
+                    "role": "harness"
+                  },
+                  {
+                    "ref": "pair-codex",
+                    "role": "harness"
+                  }
+                ],
+                "params": {
+                  "cell.members": {
+                    "pair-claude": {
+                      "kind": "claude"
+                    },
+                    "pair-codex": {
+                      "kind": "codex"
+                    }
+                  }
+                },
+                "revision": 3
+              },
+              "ok": true,
+              "snapshot": null
+            }
+          },
+          {
+            "description": "The main Agent mobe as created and after agent.reset: one harness member named by its address with no kind or model, no cell.entry.",
+            "kind": "success",
+            "name": "main-agent-no-harness",
+            "params": {
+              "name": "mobe"
+            },
+            "result": {
+              "cell": {
+                "cellId": "c.example000000000000000003",
+                "members": [
+                  {
+                    "ref": "agent:acme:node-1:mobe",
+                    "role": "harness"
+                  }
+                ],
+                "params": {},
+                "revision": 1
               },
               "ok": true,
               "snapshot": null
@@ -8338,6 +8460,7 @@
                         "lastHarness": "claude",
                         "lastSessionId": null,
                         "machine": "node-1",
+                        "main": false,
                         "model": null,
                         "owner": "acme",
                         "preferredHarness": "claude",
@@ -8364,6 +8487,7 @@
                         "lastHarness": "claude",
                         "lastSessionId": null,
                         "machine": "node-1",
+                        "main": false,
                         "model": null,
                         "owner": "acme",
                         "preferredHarness": "claude",
@@ -8400,6 +8524,7 @@
                         "lastHarness": "claude",
                         "lastSessionId": null,
                         "machine": "node-1",
+                        "main": false,
                         "model": null,
                         "owner": "acme",
                         "preferredHarness": "claude",
@@ -8554,6 +8679,10 @@
                         "machine": {
                           "minLength": 1,
                           "type": "string"
+                        },
+                        "main": {
+                          "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                          "type": "boolean"
                         },
                         "model": {
                           "type": [
@@ -9010,6 +9139,7 @@
                         "lastHarness",
                         "lastSessionId",
                         "createdAtMs",
+                        "main",
                         "status",
                         "harness",
                         "runtime",
@@ -9986,6 +10116,7 @@
                 "lastHarness": "claude",
                 "lastSessionId": null,
                 "machine": "node-1",
+                "main": false,
                 "model": null,
                 "owner": "acme",
                 "preferredHarness": "claude",
@@ -10021,6 +10152,7 @@
                 "lastHarness": "claude",
                 "lastSessionId": null,
                 "machine": "node-1",
+                "main": false,
                 "model": null,
                 "owner": "acme",
                 "preferredHarness": "claude",
@@ -10065,6 +10197,7 @@
                 "lastHarness": "claude",
                 "lastSessionId": null,
                 "machine": "node-1",
+                "main": false,
                 "model": null,
                 "owner": "acme",
                 "preferredHarness": "claude",
@@ -10639,6 +10772,22 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MAIN_AGENT_UNDELETABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -10735,6 +10884,13 @@
           "content": {
             "application/json": {
               "examples": {
+                "main-agent": {
+                  "description": "The device's main Agent is never deleted; reset it instead.",
+                  "summary": "main-agent",
+                  "value": {
+                    "name": "mobe"
+                  }
+                },
                 "missing-agent": {
                   "description": "The target no longer exists.",
                   "summary": "missing-agent",
@@ -10758,6 +10914,9 @@
                   },
                   {
                     "name": "missing"
+                  },
+                  {
+                    "name": "mobe"
                   }
                 ],
                 "properties": {
@@ -11247,6 +11406,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "MAIN_AGENT_UNDELETABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "USER_AGENT_IMMUTABLE"
                         },
                         "message": {
@@ -11330,6 +11505,18 @@
             "name": "missing-agent",
             "params": {
               "name": "missing"
+            }
+          },
+          {
+            "description": "The device's main Agent is never deleted; reset it instead.",
+            "error": {
+              "code": "MAIN_AGENT_UNDELETABLE",
+              "message": "The main Agent cannot be deleted."
+            },
+            "kind": "domain-error",
+            "name": "main-agent",
+            "params": {
+              "name": "mobe"
             }
           }
         ],
@@ -12362,6 +12549,11 @@
                   "summary": "registry-unavailable",
                   "value": {}
                 },
+                "with-main-agent": {
+                  "description": "the device's main Agent mobe (main: true, no harness yet: preferredHarness, provider and harness are null), one ordinary agent, and pair, whose cell has two harnesses and no entry (agent.cell.get two-harnesses-no-entry)",
+                  "summary": "with-main-agent",
+                  "value": {}
+                },
                 "zero-duration": {
                   "description": "the legacy handler rejects a non-positive duration",
                   "summary": "zero-duration",
@@ -12382,6 +12574,7 @@
                   ]
                 },
                 "examples": [
+                  {},
                   {},
                   {
                     "inactiveSince": null
@@ -12431,6 +12624,34 @@
                             "createdAtMs": 1760000000000,
                             "hasLastSessionId": false
                           },
+                          "actor": "mobe",
+                          "capabilities": {},
+                          "config": null,
+                          "createdAtMs": 1760000000000,
+                          "cwd": "/work/mobe",
+                          "harness": null,
+                          "harnessArgs": {},
+                          "heartbeatAgeSeconds": null,
+                          "lastActiveAtMs": null,
+                          "lastHarness": null,
+                          "lastSessionId": null,
+                          "machine": "node-1",
+                          "main": true,
+                          "model": null,
+                          "owner": "acme",
+                          "preferredHarness": null,
+                          "provider": null,
+                          "runtime": null,
+                          "sessionId": null,
+                          "status": "offline",
+                          "uri": "agent:acme:node-1:mobe"
+                        },
+                        {
+                          "activityHints": {
+                            "agentHomeMtimeMs": null,
+                            "createdAtMs": 1760000000000,
+                            "hasLastSessionId": false
+                          },
                           "actor": "worker",
                           "capabilities": {},
                           "config": null,
@@ -12443,6 +12664,69 @@
                           "lastHarness": "claude",
                           "lastSessionId": null,
                           "machine": "node-1",
+                          "main": false,
+                          "model": null,
+                          "owner": "acme",
+                          "preferredHarness": "claude",
+                          "provider": "claude",
+                          "runtime": null,
+                          "sessionId": null,
+                          "status": "ready",
+                          "uri": "agent:acme:node-1:worker"
+                        },
+                        {
+                          "activityHints": {
+                            "agentHomeMtimeMs": null,
+                            "createdAtMs": 1760000000000,
+                            "hasLastSessionId": false
+                          },
+                          "actor": "pair",
+                          "capabilities": {},
+                          "config": null,
+                          "createdAtMs": 1760000000000,
+                          "cwd": "/work/pair",
+                          "harness": null,
+                          "harnessArgs": {},
+                          "heartbeatAgeSeconds": null,
+                          "lastActiveAtMs": null,
+                          "lastHarness": null,
+                          "lastSessionId": null,
+                          "machine": "node-1",
+                          "main": false,
+                          "model": null,
+                          "owner": "acme",
+                          "preferredHarness": null,
+                          "provider": null,
+                          "runtime": null,
+                          "sessionId": null,
+                          "status": "offline",
+                          "uri": "agent:acme:node-1:pair"
+                        }
+                      ],
+                      "agentsWithoutRoutine": [],
+                      "ok": true
+                    },
+                    {
+                      "agents": [
+                        {
+                          "activityHints": {
+                            "agentHomeMtimeMs": null,
+                            "createdAtMs": 1760000000000,
+                            "hasLastSessionId": false
+                          },
+                          "actor": "worker",
+                          "capabilities": {},
+                          "config": null,
+                          "createdAtMs": 1760000000000,
+                          "cwd": "/work/worker",
+                          "harness": "claude",
+                          "harnessArgs": {},
+                          "heartbeatAgeSeconds": null,
+                          "lastActiveAtMs": null,
+                          "lastHarness": "claude",
+                          "lastSessionId": null,
+                          "machine": "node-1",
+                          "main": false,
                           "model": null,
                           "owner": "acme",
                           "preferredHarness": "claude",
@@ -12625,6 +12909,10 @@
                           "machine": {
                             "minLength": 1,
                             "type": "string"
+                          },
+                          "main": {
+                            "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                            "type": "boolean"
                           },
                           "model": {
                             "type": [
@@ -13082,6 +13370,7 @@
                           "lastSessionId",
                           "lastActiveAtMs",
                           "createdAtMs",
+                          "main",
                           "activityHints",
                           "status",
                           "harness",
@@ -13171,6 +13460,102 @@
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
           {
+            "description": "the device's main Agent mobe (main: true, no harness yet: preferredHarness, provider and harness are null), one ordinary agent, and pair, whose cell has two harnesses and no entry (agent.cell.get two-harnesses-no-entry)",
+            "kind": "success",
+            "name": "with-main-agent",
+            "params": {},
+            "result": {
+              "agents": [
+                {
+                  "activityHints": {
+                    "agentHomeMtimeMs": null,
+                    "createdAtMs": 1760000000000,
+                    "hasLastSessionId": false
+                  },
+                  "actor": "mobe",
+                  "capabilities": {},
+                  "config": null,
+                  "createdAtMs": 1760000000000,
+                  "cwd": "/work/mobe",
+                  "harness": null,
+                  "harnessArgs": {},
+                  "heartbeatAgeSeconds": null,
+                  "lastActiveAtMs": null,
+                  "lastHarness": null,
+                  "lastSessionId": null,
+                  "machine": "node-1",
+                  "main": true,
+                  "model": null,
+                  "owner": "acme",
+                  "preferredHarness": null,
+                  "provider": null,
+                  "runtime": null,
+                  "sessionId": null,
+                  "status": "offline",
+                  "uri": "agent:acme:node-1:mobe"
+                },
+                {
+                  "activityHints": {
+                    "agentHomeMtimeMs": null,
+                    "createdAtMs": 1760000000000,
+                    "hasLastSessionId": false
+                  },
+                  "actor": "worker",
+                  "capabilities": {},
+                  "config": null,
+                  "createdAtMs": 1760000000000,
+                  "cwd": "/work/worker",
+                  "harness": "claude",
+                  "harnessArgs": {},
+                  "heartbeatAgeSeconds": null,
+                  "lastActiveAtMs": null,
+                  "lastHarness": "claude",
+                  "lastSessionId": null,
+                  "machine": "node-1",
+                  "main": false,
+                  "model": null,
+                  "owner": "acme",
+                  "preferredHarness": "claude",
+                  "provider": "claude",
+                  "runtime": null,
+                  "sessionId": null,
+                  "status": "ready",
+                  "uri": "agent:acme:node-1:worker"
+                },
+                {
+                  "activityHints": {
+                    "agentHomeMtimeMs": null,
+                    "createdAtMs": 1760000000000,
+                    "hasLastSessionId": false
+                  },
+                  "actor": "pair",
+                  "capabilities": {},
+                  "config": null,
+                  "createdAtMs": 1760000000000,
+                  "cwd": "/work/pair",
+                  "harness": null,
+                  "harnessArgs": {},
+                  "heartbeatAgeSeconds": null,
+                  "lastActiveAtMs": null,
+                  "lastHarness": null,
+                  "lastSessionId": null,
+                  "machine": "node-1",
+                  "main": false,
+                  "model": null,
+                  "owner": "acme",
+                  "preferredHarness": null,
+                  "provider": null,
+                  "runtime": null,
+                  "sessionId": null,
+                  "status": "offline",
+                  "uri": "agent:acme:node-1:pair"
+                }
+              ],
+              "agentsWithoutRoutine": [],
+              "ok": true
+            }
+          },
+          {
             "description": "one registered agent is returned",
             "kind": "success",
             "name": "one-agent",
@@ -13195,6 +13580,7 @@
                   "lastHarness": "claude",
                   "lastSessionId": null,
                   "machine": "node-1",
+                  "main": false,
                   "model": null,
                   "owner": "acme",
                   "preferredHarness": "claude",
@@ -17625,6 +18011,7 @@
                         "lastHarness": "claude",
                         "lastSessionId": null,
                         "machine": "node-1",
+                        "main": false,
                         "model": null,
                         "owner": "acme",
                         "preferredHarness": "claude",
@@ -17799,6 +18186,10 @@
                         "machine": {
                           "minLength": 1,
                           "type": "string"
+                        },
+                        "main": {
+                          "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                          "type": "boolean"
                         },
                         "model": {
                           "type": [
@@ -18255,6 +18646,7 @@
                         "lastHarness",
                         "lastSessionId",
                         "createdAtMs",
+                        "main",
                         "status",
                         "harness",
                         "runtime",
@@ -18421,6 +18813,7 @@
                 "lastHarness": "claude",
                 "lastSessionId": null,
                 "machine": "node-1",
+                "main": false,
                 "model": null,
                 "owner": "acme",
                 "preferredHarness": "claude",
@@ -18469,6 +18862,1059 @@
         "x-mobe-mode": "unary",
         "x-mobe-mutates": true,
         "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/agent.reset": {
+      "post": {
+        "operationId": "agent.reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "reset": {
+                  "description": "Confirmed reset completed; the Agent has no harness.",
+                  "summary": "reset",
+                  "value": {
+                    "operationId": "example-reset-operation"
+                  }
+                },
+                "stale": {
+                  "description": "The Agent changed after the preview; preview again.",
+                  "summary": "stale",
+                  "value": {
+                    "operationId": "stale"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "operationId": "example-reset-operation"
+                  },
+                  {
+                    "operationId": "stale"
+                  }
+                ],
+                "properties": {
+                  "operationId": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "operationId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "actor": "agent:example:host:mobe",
+                      "agent": "mobe",
+                      "cleared": [
+                        "harness",
+                        "modelBindings",
+                        "launchSpecs",
+                        "harnessArgs",
+                        "cwd",
+                        "preferredHarness",
+                        "provider",
+                        "model",
+                        "lastHarness"
+                      ],
+                      "kept": [
+                        "address",
+                        "displayName",
+                        "avatar",
+                        "memory",
+                        "conversations",
+                        "groups",
+                        "main"
+                      ],
+                      "main": true,
+                      "ok": true,
+                      "reset": true,
+                      "stopped": [
+                        "agent:example:host:mobe"
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "actor": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "agent": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "cleared": {
+                      "items": {
+                        "enum": [
+                          "harness",
+                          "modelBindings",
+                          "launchSpecs",
+                          "harnessArgs",
+                          "cwd",
+                          "preferredHarness",
+                          "provider",
+                          "model",
+                          "lastHarness"
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "kept": {
+                      "items": {
+                        "enum": [
+                          "address",
+                          "displayName",
+                          "avatar",
+                          "memory",
+                          "conversations",
+                          "groups",
+                          "main"
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "main": {
+                      "type": "boolean"
+                    },
+                    "ok": {
+                      "const": true
+                    },
+                    "reset": {
+                      "const": true
+                    },
+                    "stopped": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "reset",
+                    "actor",
+                    "agent",
+                    "main",
+                    "stopped",
+                    "cleared",
+                    "kept"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "agent.reset result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PREVIEW_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PREVIEW_EXPIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PREVIEW_STALE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "OPERATION_IN_PROGRESS"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "RATE_LIMITED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_LAUNCH_IN_PROGRESS"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_RUNTIME_CONTEXT_STALE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DOMAIN_COMMAND_TIMEOUT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LIFECYCLE_OPERATION_UNSETTLED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "USER_AGENT_IMMUTABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.agent: agent.reset",
+        "tags": [
+          "daemon.agent"
+        ],
+        "x-mobe-audience": [
+          "local-operator",
+          "internal"
+        ],
+        "x-mobe-confirmation": "execute",
+        "x-mobe-example-gaps": {
+          "empty": "Confirmation must identify an existing preview operation."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Confirmed reset completed; the Agent has no harness.",
+            "kind": "success",
+            "name": "reset",
+            "params": {
+              "operationId": "example-reset-operation"
+            },
+            "result": {
+              "actor": "agent:example:host:mobe",
+              "agent": "mobe",
+              "cleared": [
+                "harness",
+                "modelBindings",
+                "launchSpecs",
+                "harnessArgs",
+                "cwd",
+                "preferredHarness",
+                "provider",
+                "model",
+                "lastHarness"
+              ],
+              "kept": [
+                "address",
+                "displayName",
+                "avatar",
+                "memory",
+                "conversations",
+                "groups",
+                "main"
+              ],
+              "main": true,
+              "ok": true,
+              "reset": true,
+              "stopped": [
+                "agent:example:host:mobe"
+              ]
+            }
+          },
+          {
+            "description": "Direct name execution is refused.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Preview required."
+            },
+            "kind": "invalid-params",
+            "name": "name-refused",
+            "params": {
+              "name": "mobe"
+            }
+          },
+          {
+            "description": "The Agent changed after the preview; preview again.",
+            "error": {
+              "code": "PREVIEW_STALE",
+              "message": "Preview again."
+            },
+            "kind": "domain-error",
+            "name": "stale",
+            "params": {
+              "operationId": "stale"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/agent.reset.preview": {
+      "post": {
+        "operationId": "agent.reset.preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "missing-agent": {
+                  "description": "The target no longer exists.",
+                  "summary": "missing-agent",
+                  "value": {
+                    "name": "missing"
+                  }
+                },
+                "ready": {
+                  "description": "Review what reset clears and keeps before confirming.",
+                  "summary": "ready",
+                  "value": {
+                    "name": "mobe"
+                  }
+                },
+                "user-agent": {
+                  "description": "The owner's user agent is never administered.",
+                  "summary": "user-agent",
+                  "value": {
+                    "name": "mobe-user"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "name": "mobe"
+                  },
+                  {
+                    "name": "missing"
+                  },
+                  {
+                    "name": "mobe-user"
+                  }
+                ],
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "actor": "agent:example:host:mobe",
+                      "agent": "mobe",
+                      "clears": [
+                        "harness",
+                        "modelBindings",
+                        "launchSpecs",
+                        "harnessArgs",
+                        "cwd",
+                        "preferredHarness",
+                        "provider",
+                        "model",
+                        "lastHarness"
+                      ],
+                      "expiresAt": 4102444800000,
+                      "keeps": [
+                        "address",
+                        "displayName",
+                        "avatar",
+                        "memory",
+                        "conversations",
+                        "groups",
+                        "main"
+                      ],
+                      "main": true,
+                      "ok": true,
+                      "operationId": "example-reset-operation",
+                      "running": true,
+                      "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+                    }
+                  ],
+                  "properties": {
+                    "actor": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "agent": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "clears": {
+                      "items": {
+                        "enum": [
+                          "harness",
+                          "modelBindings",
+                          "launchSpecs",
+                          "harnessArgs",
+                          "cwd",
+                          "preferredHarness",
+                          "provider",
+                          "model",
+                          "lastHarness"
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "expiresAt": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "keeps": {
+                      "items": {
+                        "enum": [
+                          "address",
+                          "displayName",
+                          "avatar",
+                          "memory",
+                          "conversations",
+                          "groups",
+                          "main"
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "main": {
+                      "type": "boolean"
+                    },
+                    "ok": {
+                      "const": true
+                    },
+                    "operationId": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "running": {
+                      "type": "boolean"
+                    },
+                    "summary": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "actor",
+                    "agent",
+                    "main",
+                    "operationId",
+                    "expiresAt",
+                    "summary",
+                    "running",
+                    "clears",
+                    "keeps"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "agent.reset.preview result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PREVIEW_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PREVIEW_EXPIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PREVIEW_STALE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "OPERATION_IN_PROGRESS"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "RATE_LIMITED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_LAUNCH_IN_PROGRESS"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_RUNTIME_CONTEXT_STALE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DOMAIN_COMMAND_TIMEOUT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LIFECYCLE_OPERATION_UNSETTLED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "USER_AGENT_IMMUTABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.agent: agent.reset.preview",
+        "tags": [
+          "daemon.agent"
+        ],
+        "x-mobe-audience": [
+          "local-operator",
+          "internal"
+        ],
+        "x-mobe-confirmation": "preview",
+        "x-mobe-example-gaps": {
+          "empty": "A target is required; a missing Agent is refused."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Review what reset clears and keeps before confirming.",
+            "kind": "success",
+            "name": "ready",
+            "params": {
+              "name": "mobe"
+            },
+            "result": {
+              "actor": "agent:example:host:mobe",
+              "agent": "mobe",
+              "clears": [
+                "harness",
+                "modelBindings",
+                "launchSpecs",
+                "harnessArgs",
+                "cwd",
+                "preferredHarness",
+                "provider",
+                "model",
+                "lastHarness"
+              ],
+              "expiresAt": 4102444800000,
+              "keeps": [
+                "address",
+                "displayName",
+                "avatar",
+                "memory",
+                "conversations",
+                "groups",
+                "main"
+              ],
+              "main": true,
+              "ok": true,
+              "operationId": "example-reset-operation",
+              "running": true,
+              "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+            }
+          },
+          {
+            "description": "A target is required.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Target required."
+            },
+            "kind": "invalid-params",
+            "name": "missing-name",
+            "params": {}
+          },
+          {
+            "description": "The target no longer exists.",
+            "error": {
+              "code": "AGENT_NOT_FOUND",
+              "message": "Agent missing."
+            },
+            "kind": "domain-error",
+            "name": "missing-agent",
+            "params": {
+              "name": "missing"
+            }
+          },
+          {
+            "description": "The owner's user agent is never administered.",
+            "error": {
+              "code": "USER_AGENT_IMMUTABLE",
+              "message": "The user agent is never reset."
+            },
+            "kind": "domain-error",
+            "name": "user-agent",
+            "params": {
+              "name": "mobe-user"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
       }
     },
     "/daemon/request/agent.secret.grant": {
@@ -121024,6 +122470,65 @@
           }
         },
         {
+          "description": "Two harness members and no cell.entry: the Agent cannot start until one member is chosen as its entry.",
+          "kind": "success",
+          "name": "two-harnesses-no-entry",
+          "params": {
+            "name": "pair"
+          },
+          "result": {
+            "cell": {
+              "cellId": "c.example000000000000000002",
+              "members": [
+                {
+                  "ref": "pair-claude",
+                  "role": "harness"
+                },
+                {
+                  "ref": "pair-codex",
+                  "role": "harness"
+                }
+              ],
+              "params": {
+                "cell.members": {
+                  "pair-claude": {
+                    "kind": "claude"
+                  },
+                  "pair-codex": {
+                    "kind": "codex"
+                  }
+                }
+              },
+              "revision": 3
+            },
+            "ok": true,
+            "snapshot": null
+          }
+        },
+        {
+          "description": "The main Agent mobe as created and after agent.reset: one harness member named by its address with no kind or model, no cell.entry.",
+          "kind": "success",
+          "name": "main-agent-no-harness",
+          "params": {
+            "name": "mobe"
+          },
+          "result": {
+            "cell": {
+              "cellId": "c.example000000000000000003",
+              "members": [
+                {
+                  "ref": "agent:acme:node-1:mobe",
+                  "role": "harness"
+                }
+              ],
+              "params": {},
+              "revision": 1
+            },
+            "ok": true,
+            "snapshot": null
+          }
+        },
+        {
           "description": "Agent name is required.",
           "error": {
             "code": "INVALID_ARGUMENT",
@@ -122297,6 +123802,10 @@
                 "minLength": 1,
                 "type": "string"
               },
+              "main": {
+                "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                "type": "boolean"
+              },
               "model": {
                 "type": [
                   "string",
@@ -122752,6 +124261,7 @@
               "lastHarness",
               "lastSessionId",
               "createdAtMs",
+              "main",
               "status",
               "harness",
               "runtime",
@@ -123244,6 +124754,7 @@
               "lastHarness": "claude",
               "lastSessionId": null,
               "machine": "node-1",
+              "main": false,
               "model": null,
               "owner": "acme",
               "preferredHarness": "claude",
@@ -123279,6 +124790,7 @@
               "lastHarness": "claude",
               "lastSessionId": null,
               "machine": "node-1",
+              "main": false,
               "model": null,
               "owner": "acme",
               "preferredHarness": "claude",
@@ -123323,6 +124835,7 @@
               "lastHarness": "claude",
               "lastSessionId": null,
               "machine": "node-1",
+              "main": false,
               "model": null,
               "owner": "acme",
               "preferredHarness": "claude",
@@ -123511,6 +125024,11 @@
             "type": "object"
           },
           "description": "Model cleanup is unresolved; entityDeleted is null when registry state is unknown."
+        },
+        {
+          "code": "MAIN_AGENT_UNDELETABLE",
+          "dataSchema": null,
+          "description": ""
         }
       ],
       "httpBinding": {
@@ -123824,6 +125342,11 @@
           "description": "Model cleanup is unresolved; entityDeleted is null when registry state is unknown."
         },
         {
+          "code": "MAIN_AGENT_UNDELETABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "USER_AGENT_IMMUTABLE",
           "dataSchema": null,
           "description": "The named agent is the owner's user agent, which is never administered; no data payload."
@@ -124046,6 +125569,18 @@
           "name": "missing-agent",
           "params": {
             "name": "missing"
+          }
+        },
+        {
+          "description": "The device's main Agent is never deleted; reset it instead.",
+          "error": {
+            "code": "MAIN_AGENT_UNDELETABLE",
+            "message": "The main Agent cannot be deleted."
+          },
+          "kind": "domain-error",
+          "name": "main-agent",
+          "params": {
+            "name": "mobe"
           }
         }
       ]
@@ -124381,6 +125916,10 @@
               "machine": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "main": {
+                "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                "type": "boolean"
               },
               "model": {
                 "type": [
@@ -124846,6 +126385,7 @@
               "lastHarness",
               "lastSessionId",
               "createdAtMs",
+              "main",
               "status",
               "harness",
               "runtime",
@@ -126064,6 +127604,10 @@
                 "minLength": 1,
                 "type": "string"
               },
+              "main": {
+                "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                "type": "boolean"
+              },
               "model": {
                 "type": [
                   "string",
@@ -126519,6 +128063,7 @@
               "lastHarness",
               "lastSessionId",
               "createdAtMs",
+              "main",
               "status",
               "harness",
               "runtime",
@@ -126757,6 +128302,10 @@
               "machine": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "main": {
+                "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                "type": "boolean"
               },
               "model": {
                 "type": [
@@ -127222,6 +128771,7 @@
               "lastHarness",
               "lastSessionId",
               "createdAtMs",
+              "main",
               "status",
               "harness",
               "runtime",
@@ -127685,6 +129235,10 @@
                 "minLength": 1,
                 "type": "string"
               },
+              "main": {
+                "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                "type": "boolean"
+              },
               "model": {
                 "type": [
                   "string",
@@ -128140,6 +129694,7 @@
               "lastHarness",
               "lastSessionId",
               "createdAtMs",
+              "main",
               "status",
               "harness",
               "runtime",
@@ -129187,6 +130742,10 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "main": {
+                  "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                  "type": "boolean"
+                },
                 "model": {
                   "type": [
                     "string",
@@ -129643,6 +131202,7 @@
                 "lastSessionId",
                 "lastActiveAtMs",
                 "createdAtMs",
+                "main",
                 "activityHints",
                 "status",
                 "harness",
@@ -129676,6 +131236,102 @@
       "retry": "safe",
       "x-mobe-examples": [
         {
+          "description": "the device's main Agent mobe (main: true, no harness yet: preferredHarness, provider and harness are null), one ordinary agent, and pair, whose cell has two harnesses and no entry (agent.cell.get two-harnesses-no-entry)",
+          "kind": "success",
+          "name": "with-main-agent",
+          "params": {},
+          "result": {
+            "agents": [
+              {
+                "activityHints": {
+                  "agentHomeMtimeMs": null,
+                  "createdAtMs": 1760000000000,
+                  "hasLastSessionId": false
+                },
+                "actor": "mobe",
+                "capabilities": {},
+                "config": null,
+                "createdAtMs": 1760000000000,
+                "cwd": "/work/mobe",
+                "harness": null,
+                "harnessArgs": {},
+                "heartbeatAgeSeconds": null,
+                "lastActiveAtMs": null,
+                "lastHarness": null,
+                "lastSessionId": null,
+                "machine": "node-1",
+                "main": true,
+                "model": null,
+                "owner": "acme",
+                "preferredHarness": null,
+                "provider": null,
+                "runtime": null,
+                "sessionId": null,
+                "status": "offline",
+                "uri": "agent:acme:node-1:mobe"
+              },
+              {
+                "activityHints": {
+                  "agentHomeMtimeMs": null,
+                  "createdAtMs": 1760000000000,
+                  "hasLastSessionId": false
+                },
+                "actor": "worker",
+                "capabilities": {},
+                "config": null,
+                "createdAtMs": 1760000000000,
+                "cwd": "/work/worker",
+                "harness": "claude",
+                "harnessArgs": {},
+                "heartbeatAgeSeconds": null,
+                "lastActiveAtMs": null,
+                "lastHarness": "claude",
+                "lastSessionId": null,
+                "machine": "node-1",
+                "main": false,
+                "model": null,
+                "owner": "acme",
+                "preferredHarness": "claude",
+                "provider": "claude",
+                "runtime": null,
+                "sessionId": null,
+                "status": "ready",
+                "uri": "agent:acme:node-1:worker"
+              },
+              {
+                "activityHints": {
+                  "agentHomeMtimeMs": null,
+                  "createdAtMs": 1760000000000,
+                  "hasLastSessionId": false
+                },
+                "actor": "pair",
+                "capabilities": {},
+                "config": null,
+                "createdAtMs": 1760000000000,
+                "cwd": "/work/pair",
+                "harness": null,
+                "harnessArgs": {},
+                "heartbeatAgeSeconds": null,
+                "lastActiveAtMs": null,
+                "lastHarness": null,
+                "lastSessionId": null,
+                "machine": "node-1",
+                "main": false,
+                "model": null,
+                "owner": "acme",
+                "preferredHarness": null,
+                "provider": null,
+                "runtime": null,
+                "sessionId": null,
+                "status": "offline",
+                "uri": "agent:acme:node-1:pair"
+              }
+            ],
+            "agentsWithoutRoutine": [],
+            "ok": true
+          }
+        },
+        {
           "description": "one registered agent is returned",
           "kind": "success",
           "name": "one-agent",
@@ -129700,6 +131356,7 @@
                 "lastHarness": "claude",
                 "lastSessionId": null,
                 "machine": "node-1",
+                "main": false,
                 "model": null,
                 "owner": "acme",
                 "preferredHarness": "claude",
@@ -133659,6 +135316,10 @@
                 "minLength": 1,
                 "type": "string"
               },
+              "main": {
+                "description": "True on this device's main Agent (at most one per device). Daemon-owned: agent.create and edits cannot set or clear it; a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE.",
+                "type": "boolean"
+              },
               "model": {
                 "type": [
                   "string",
@@ -134114,6 +135775,7 @@
               "lastHarness",
               "lastSessionId",
               "createdAtMs",
+              "main",
               "status",
               "harness",
               "runtime",
@@ -134160,6 +135822,7 @@
               "lastHarness": "claude",
               "lastSessionId": null,
               "machine": "node-1",
+              "main": false,
               "model": null,
               "owner": "acme",
               "preferredHarness": "claude",
@@ -134195,6 +135858,550 @@
           "params": {
             "displayName": "builder",
             "name": "worker"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator",
+        "internal"
+      ],
+      "confirmation": "execute",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PREVIEW_UNKNOWN",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PREVIEW_EXPIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PREVIEW_STALE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "OPERATION_IN_PROGRESS",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "RATE_LIMITED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_LAUNCH_IN_PROGRESS",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_RUNTIME_CONTEXT_STALE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DOMAIN_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_UNSETTLED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "USER_AGENT_IMMUTABLE",
+          "dataSchema": null,
+          "description": "The named agent is the owner's user agent, which is never administered; no data payload."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "agent-reset-confirmation"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "agent.reset",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "type": "object"
+      },
+      "previewOf": "agent.reset.preview",
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "agent": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "cleared": {
+            "items": {
+              "enum": [
+                "harness",
+                "modelBindings",
+                "launchSpecs",
+                "harnessArgs",
+                "cwd",
+                "preferredHarness",
+                "provider",
+                "model",
+                "lastHarness"
+              ]
+            },
+            "type": "array"
+          },
+          "kept": {
+            "items": {
+              "enum": [
+                "address",
+                "displayName",
+                "avatar",
+                "memory",
+                "conversations",
+                "groups",
+                "main"
+              ]
+            },
+            "type": "array"
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "ok": {
+            "const": true
+          },
+          "reset": {
+            "const": true
+          },
+          "stopped": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "reset",
+          "actor",
+          "agent",
+          "main",
+          "stopped",
+          "cleared",
+          "kept"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "Confirmation must identify an existing preview operation."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Confirmed reset completed; the Agent has no harness.",
+          "kind": "success",
+          "name": "reset",
+          "params": {
+            "operationId": "example-reset-operation"
+          },
+          "result": {
+            "actor": "agent:example:host:mobe",
+            "agent": "mobe",
+            "cleared": [
+              "harness",
+              "modelBindings",
+              "launchSpecs",
+              "harnessArgs",
+              "cwd",
+              "preferredHarness",
+              "provider",
+              "model",
+              "lastHarness"
+            ],
+            "kept": [
+              "address",
+              "displayName",
+              "avatar",
+              "memory",
+              "conversations",
+              "groups",
+              "main"
+            ],
+            "main": true,
+            "ok": true,
+            "reset": true,
+            "stopped": [
+              "agent:example:host:mobe"
+            ]
+          }
+        },
+        {
+          "description": "Direct name execution is refused.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Preview required."
+          },
+          "kind": "invalid-params",
+          "name": "name-refused",
+          "params": {
+            "name": "mobe"
+          }
+        },
+        {
+          "description": "The Agent changed after the preview; preview again.",
+          "error": {
+            "code": "PREVIEW_STALE",
+            "message": "Preview again."
+          },
+          "kind": "domain-error",
+          "name": "stale",
+          "params": {
+            "operationId": "stale"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator",
+        "internal"
+      ],
+      "confirmation": "preview",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PREVIEW_UNKNOWN",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PREVIEW_EXPIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PREVIEW_STALE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "OPERATION_IN_PROGRESS",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "RATE_LIMITED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_LAUNCH_IN_PROGRESS",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_RUNTIME_CONTEXT_STALE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DOMAIN_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_UNSETTLED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "USER_AGENT_IMMUTABLE",
+          "dataSchema": null,
+          "description": "The named agent is the owner's user agent, which is never administered; no data payload."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "agent-reset-preview"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "agent.reset.preview",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "preview": {
+        "binds": [
+          "caller",
+          "method",
+          "paramsDigest",
+          "expiry"
+        ],
+        "expiresField": "expiresAt",
+        "operationField": "operationId",
+        "summaryField": "summary",
+        "ttlSeconds": 300
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "agent": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "clears": {
+            "items": {
+              "enum": [
+                "harness",
+                "modelBindings",
+                "launchSpecs",
+                "harnessArgs",
+                "cwd",
+                "preferredHarness",
+                "provider",
+                "model",
+                "lastHarness"
+              ]
+            },
+            "type": "array"
+          },
+          "expiresAt": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keeps": {
+            "items": {
+              "enum": [
+                "address",
+                "displayName",
+                "avatar",
+                "memory",
+                "conversations",
+                "groups",
+                "main"
+              ]
+            },
+            "type": "array"
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "ok": {
+            "const": true
+          },
+          "operationId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "summary": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "actor",
+          "agent",
+          "main",
+          "operationId",
+          "expiresAt",
+          "summary",
+          "running",
+          "clears",
+          "keeps"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "empty": "A target is required; a missing Agent is refused."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Review what reset clears and keeps before confirming.",
+          "kind": "success",
+          "name": "ready",
+          "params": {
+            "name": "mobe"
+          },
+          "result": {
+            "actor": "agent:example:host:mobe",
+            "agent": "mobe",
+            "clears": [
+              "harness",
+              "modelBindings",
+              "launchSpecs",
+              "harnessArgs",
+              "cwd",
+              "preferredHarness",
+              "provider",
+              "model",
+              "lastHarness"
+            ],
+            "expiresAt": 4102444800000,
+            "keeps": [
+              "address",
+              "displayName",
+              "avatar",
+              "memory",
+              "conversations",
+              "groups",
+              "main"
+            ],
+            "main": true,
+            "ok": true,
+            "operationId": "example-reset-operation",
+            "running": true,
+            "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+          }
+        },
+        {
+          "description": "A target is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Target required."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "The target no longer exists.",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "Agent missing."
+          },
+          "kind": "domain-error",
+          "name": "missing-agent",
+          "params": {
+            "name": "missing"
+          }
+        },
+        {
+          "description": "The owner's user agent is never administered.",
+          "error": {
+            "code": "USER_AGENT_IMMUTABLE",
+            "message": "The user agent is never reset."
+          },
+          "kind": "domain-error",
+          "name": "user-agent",
+          "params": {
+            "name": "mobe-user"
           }
         }
       ]

@@ -224,6 +224,10 @@ class Agent:
     Contains no runtime state whatsoever: not the harness currently running it,
     not its pid, not whether it is online.  Those belong to the daemon
     generation that owns the binding.
+
+    ``is_main`` marks this device's main Agent (at most one per device).  It
+    is daemon-owned and local: :meth:`to_json` leaves it out, so durable,
+    teleport and landing payloads never carry it and an import cannot claim it.
     """
 
     # -- identity (this class is the sole owner; no other layer composes it) --
@@ -257,6 +261,7 @@ class Agent:
     # -- lifecycle: existing is active, destroy is deletion (no retired state) --
     created_at_ms: int = 0
     display_name: str | None = None
+    is_main: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "capabilities", normalize_capabilities(self.capabilities))

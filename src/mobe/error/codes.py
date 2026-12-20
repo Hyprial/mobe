@@ -305,6 +305,11 @@ Rules:
   identity on its machine: no harness, never renamed, destroyed, started or
   given work.  Every agent administration and scheduled-work admission aimed
   at it answers this code.
+- ``MAIN_AGENT_UNDELETABLE`` (main Agent, #1518, 2026-12-20): the device's main
+  Agent (``main: true`` on its ``agent.list`` row) is never deleted.
+  ``agent.destroy.preview``, ``agent.destroy`` and every other delete path
+  (PAC GC, landing and teleport-away) refuse or skip it with this code;
+  ``agent.reset`` is its way back to an unconfigured state.
 - ``CONVERSATION_NOT_FOUND`` and ``CONVERSATION_NOT_MEMBER`` (slice GC2):
   a group conversation (``g.`` id) that no readable chat space holds, and
   a caller that is not a current member of the group it names.  Both were
@@ -385,6 +390,7 @@ MCP_CHANNEL_STALE = "MCP_CHANNEL_STALE"
 AGENT_EXISTS = "AGENT_EXISTS"
 AGENT_NOT_FOUND = "AGENT_NOT_FOUND"
 USER_AGENT_IMMUTABLE = "USER_AGENT_IMMUTABLE"
+MAIN_AGENT_UNDELETABLE = "MAIN_AGENT_UNDELETABLE"
 CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
 CONVERSATION_NOT_MEMBER = "CONVERSATION_NOT_MEMBER"
 MESSAGE_NOT_IN_CONVERSATION = "MESSAGE_NOT_IN_CONVERSATION"
