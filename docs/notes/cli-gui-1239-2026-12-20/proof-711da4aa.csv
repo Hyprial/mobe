@@ -1,0 +1,276 @@
+方法号,方法,作用,优先列示的一类证据,直接请求返回 RESULT 的条件,逐文件真实浏览器结果包次数,通过用例中的应用对象返回示例,通过用例中的替身返回示例,CLI 请求关联,主请求出现且 CLI ok（非方法成功证明）,处理器,输入类型,后续应核对（建议）,通过用例中 HTTP 200 且有 result 示例
+M001,adapter.authorization.begin,启动平台授权,应用对象返回,—,—,tests/daemon/application/adapters/authorization/test_operations.py::test_daemon_close_reaps_pending_authorization,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M002,adapter.authorization.cancel,取消平台授权,应用对象返回,—,—,tests/daemon/application/adapters/authorization/test_operations.py::test_request_begin_poll_cancel_keeps_one_worker,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M003,adapter.authorization.operation,查看授权操作进度,应用对象返回,—,—,tests/daemon/application/adapters/authorization/test_operations.py::test_request_begin_poll_cancel_keeps_one_worker,—,—,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M004,adapter.authorization.status,读取授权状态,应用对象返回,—,—,tests/daemon/application/adapters/authorization/test_status.py::test_failed_observation_is_not_misreported_as_no_permissions,—,—,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M005,adapter.identities.list,列已有平台身份,应用对象返回,—,—,tests/daemon/application/adapters/test_platform_identities.py::test_identity_list_does_not_classify_a_worker_origin,—,—,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M006,adapter.identities.sync,同步平台身份,应用对象返回,—,—,tests/daemon/application/adapters/test_platform_identities.py::test_real_http_lists_and_syncs_with_operator_admission,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M007,adapter.list,查看适配器列表,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,13,tests/daemon/application/adapters/test_daemon_adapter_routing.py::test_a_cross_cell_conflict_fails_closed,—,command-004 C015,command-004 C015,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M008,adapter.onboard.begin,开始平台接入,应用对象返回,—,—,tests/daemon/application/adapters/onboard/test_onboard_operations.py::test_cancel_reaps_worker_without_claiming_remote_rollback,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M009,adapter.onboard.cancel,取消平台接入,应用对象返回,—,—,tests/daemon/application/adapters/onboard/test_onboard_operations.py::test_cancel_reaps_worker_without_claiming_remote_rollback,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M010,adapter.onboard.operation,查询平台接入进度,应用对象返回,—,—,tests/daemon/application/adapters/onboard/test_onboard_operations.py::test_cancel_write_failure_still_reaps_worker,—,—,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M011,adapter.register,登记平台适配器,应用对象返回,—,—,tests/daemon/application/adapters/authorization/test_operations.py::test_admission_precedes_effect,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M012,adapter.reload,重载适配器,应用对象返回,—,—,tests/daemon/application/adapters/test_daemon_adapter_reload.py::test_detached_worker_stays_visible_and_stoppable_over_ipc,—,extra-004 C014,extra-004 C014,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M013,adapter.routes.add,增加投递路线,应用对象返回,—,—,tests/daemon/application/adapters/routes/test_methods.py::test_default_route_removal_requires_explicit_clear,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M014,adapter.routes.candidates,查找可用路线,应用对象返回,—,—,tests/daemon/application/adapters/routes/test_methods.py::test_candidates_are_namespaced_observed_chats,—,command-041 C017 / followup-003 C017,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M015,adapter.routes.list,查看外部投递路线,直接或页面结果,—,4,tests/daemon/application/adapters/routes/test_methods.py::test_app_replacement_invalidates_route_expectation,—,command-040 C016 / followup-002 C016,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M016,adapter.routes.remove,删除投递路线,应用对象返回,—,—,tests/daemon/application/adapters/routes/test_methods.py::test_default_route_removal_requires_explicit_clear,—,extra-006 C019,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M017,adapter.routes.send,沿指定路线发送,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M018,adapter.start,启动适配器,应用对象返回,—,—,tests/daemon/application/adapters/test_daemon_adapter_reload.py::test_detached_worker_stays_visible_and_stoppable_over_ipc,—,extra-002 C011,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M019,adapter.status,查看适配器状态,应用对象返回,—,—,tests/daemon/application/adapters/test_daemon_adapter_reload.py::test_detached_worker_stays_visible_and_stoppable_over_ipc,—,command-039 C013 / followup-001 C013 / extra-001 C010,—,注册,absent-fixture,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M020,adapter.stop,停止适配器,应用对象返回,—,—,tests/daemon/application/adapters/test_daemon_adapter_reload.py::test_detached_worker_stays_visible_and_stoppable_over_ipc,—,extra-003 C012,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M021,agent.attach,挂接外部 Agent,应用对象返回,—,—,tests/daemon/attach/custody/test_launch_guard.py::test_reusing_an_attached_identity_preserves_external_home_custody,—,extra-015 C074,extra-015 C074,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M022,agent.cell.get,查看 Agent Cell,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,32,—,—,command-081 C105 / followup-043 C105,command-081 C105 / followup-043 C105,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M023,agent.cell.update,应用 Agent Cell,直接或页面结果,—,7,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M024,agent.config.rebind,重新绑定 Agent 配置,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M025,agent.create,新建 Agent,直接或页面结果,—,2,tests/daemon/adapters/lark/inbound/test_lark_pending_notice_claim.py::test_unknown_notice_attempt_survives_audit_eviction_clock_and_rebuild,—,command-079 C073 / command-094 C073 / command-095 C073 / followup-041 C073 / followup-070 C073 / followup-071 C073 / followup-086 C073 / verify3-011 C073 / verify3-012 C073 / grants4-001 C073 / grants4-002 C073,command-079 C073 / command-094 C073 / command-095 C073 / followup-041 C073 / followup-070 C073 / followup-071 C073 / followup-086 C073 / verify3-011 C073 / verify3-012 C073 / grants4-001 C073 / grants4-002 C073,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M026,agent.destroy,删除 Agent,应用对象返回,—,—,tests/daemon/application/actors/destroy_confirmation/test_protocol.py::test_preview_does_not_delete_and_confirmation_replays_once,—,command-091 C084 / followup-055 C084,command-091 C084 / followup-055 C084,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M027,agent.destroy.preview,预览删除 Agent 的影响,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,tests/daemon/application/actors/destroy_confirmation/test_protocol.py::test_changed_dependencies_require_new_preview,—,command-091 C084 / followup-055 C084,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M028,agent.detach,解除外部挂接,应用对象返回,—,—,tests/daemon/attach/custody/test_registrar_cycles.py::test_a_failed_cell_write_is_healed_without_a_restart,—,command-090 C075 / followup-054 C075,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M029,agent.get,按标识读单个 Agent,直接或页面结果,服务 IPC / 设置 IPC,—,tests/daemon/ipc/contracts/agent/test_provider_specs.py::test_other_agent_methods_still_reach_the_legacy_handler,—,—,—,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M030,agent.grant,授予 Agent 通信权,应用对象返回,—,—,tests/daemon/application/ports/test_daemon_capability_wiring.py::test_a_foreign_owner_cannot_reuse_a_local_members_grants_and_session,—,verify3-013 C082 / grants4-003 C082,grants4-003 C082,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M031,agent.grant.check,模拟检查权限,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,followup-051 C082,followup-051 C082,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M032,agent.grant.visibility,检查可见范围,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,followup-050 C082,followup-050 C082,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M033,agent.grants,列 Agent 通信授权,直接或页面结果,服务 IPC / 设置 IPC,—,tests/daemon/application/ports/test_daemon_capability_wiring.py::test_a_stored_retired_channel_grant_changes_no_answer,—,command-016 C083 / verify3-014 C082 / verify3-016 C082 / grants4-004 C082 / grants4-006 C082,command-016 C083 / verify3-014 C082 / verify3-016 C082 / grants4-004 C082 / grants4-006 C082,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M034,agent.harness-args.clear,清除运行器启动参数,应用对象返回,—,—,tests/daemon/application/actors/harness_args_lifecycle/test_start.py::test_clear_turns_invalid_restore_into_success,—,followup-049 C114,followup-049 C114,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M035,agent.harness-args.get,查运行器启动参数,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,command-083 C111 / followup-045 C111 / followup-049 C114 / extra-035 C113,command-083 C111 / followup-045 C111,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M036,agent.harness-args.set,保存运行器启动参数,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M037,agent.harness-args.validate,验证运行器启动参数,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,command-066 C112 / followup-028 C112 / extra-035 C113,command-066 C112 / followup-028 C112,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M038,agent.home-census,盘点 Agent home,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,command-018 C096,command-018 C096,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M039,agent.library.list,查 Agent 库,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M040,agent.list,查看 Agent 列表,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,158,—,—,command-015 C076 / command-080 C076 / followup-042 C076,command-015 C076 / command-080 C076 / followup-042 C076,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M041,agent.migrate.execute,执行 home 迁移,本轮未见结果,—,—,—,—,extra-026 C098,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M042,agent.migrate.preflight,预检 home 迁移,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M043,agent.migrate.rollback,回滚 home 迁移,本轮未见结果,—,—,—,—,extra-027 C099,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M044,agent.model.cancel,取消模型配置,应用对象返回,—,—,tests/daemon/application/actors/model_configuration/test_transport.py::test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime,—,extra-033 C109,—,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M045,agent.model.configure,配置 Agent 模型,应用对象返回,—,—,tests/daemon/application/actors/model_configuration/test_gateway.py::test_agent_start_requires_and_uses_saved_jev_binding,tests/daemon/application/actors/model_configuration/test_gateway.py::test_public_jev_configuration_reports_sanitized_refusal_and_replays,parse2-003 C107,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M046,agent.model.status,查模型配置状态,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,4,tests/daemon/application/actors/model_configuration/test_gateway.py::test_agent_start_requires_and_uses_saved_jev_binding,tests/daemon/application/actors/model_configuration/test_gateway.py::test_public_jev_configuration_reports_sanitized_refusal_and_replays,command-082 C108 / followup-044 C108,command-082 C108 / followup-044 C108,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M047,agent.provider.default,选择 Agent 默认提供者,应用对象返回,—,—,tests/daemon/ipc/contracts/agent/test_provider_specs.py::test_default_legacy_value_domain_matches_the_old_handler,—,extra-030 C104,extra-030 C104,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M048,agent.provider.login,为 Agent 引用本机提供者登录,应用对象返回,—,—,tests/daemon/ipc/contracts/agent/test_provider_specs.py::test_default_truthy_non_boolean_clear_with_captured_reference,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M049,agent.readiness,检查 Agent 就绪性,应用对象返回,—,—,tests/daemon/application/actors/harness_args_lifecycle/test_policy_reconcile_real_manager.py::test_readiness_managed_start_repairs_same_identity_before_teleport,—,extra-016 C077,—,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M050,agent.rename,改 Agent 名,命令关联,—,—,—,—,command-086 C080 / followup-048 C080,followup-048 C080,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M051,agent.resolve,解析 Agent 地址,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,—,—,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M052,agent.restore-policy,查或改恢复策略,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,command-065 C081 / followup-027 C081,command-065 C081 / followup-027 C081,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M053,agent.restore-threshold,设置恢复阈值,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M054,agent.revoke,撤销 Agent 通信权,应用对象返回,—,—,tests/daemon/application/ports/test_daemon_capability_wiring.py::test_a_stored_retired_channel_grant_changes_no_answer,—,verify3-015 C082 / grants4-005 C082,verify3-015 C082 / grants4-005 C082,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M055,agent.secret.grant,授予密钥使用权,本轮未见结果,—,—,—,—,extra-022 C092,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M056,agent.secret.list,列密钥授予,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,extra-023 C093,extra-023 C093,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M057,agent.secret.provider-list,查看可选密钥提供者,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,—,—,注册,query,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M058,agent.secret.revoke,撤销密钥使用权,命令关联,—,—,—,—,extra-024 C095,extra-024 C095,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M059,agent.start,启动 Agent,应用对象返回,—,—,tests/daemon/application/actors/harness_args_lifecycle/test_own_member_restore.py::test_a_held_own_member_starts_only_on_an_operator_start,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M060,agent.stop,停止单个 Agent,应用对象返回,—,—,tests/daemon/application/actors/harness_args_lifecycle/test_policy_reconcile_real_manager.py::test_a_member_kept_unacknowledged_stays_degraded_across_an_unrelated_edit_and_restart,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M061,agent.tui.attach,挂接 Agent 终端流,命令关联,—,—,—,—,extra-034 C110,extra-034 C110,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M062,agent.unblock,解除 Agent 阻塞,命令关联,—,—,—,—,command-088 C079 / followup-052 C079,command-088 C079 / followup-052 C079,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M063,auth.login.begin,开始设备登录,直接或页面结果,—,2,—,tests/daemon/onboarding/first_login/test_first_login_device_failure.py::test_a_claimed_run_with_the_device_not_ready_never_completes_initialize,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M064,auth.logout,退出账号,测试替身返回,—,—,—,tests/daemon/onboarding/stop_races/test_bootstrap_empty_logout.py::test_an_empty_bootstrap_home_logs_out_with_nothing_removed,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M065,auth.operation.cancel,取消登录操作,测试替身返回,—,—,—,tests/daemon/onboarding/first_login/test_first_login_driver.py::test_cancel_after_the_identity_committed_answers_as_today_and_the_daemon_finishes,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M066,auth.operation.get,读取登录操作,测试替身返回,—,—,—,tests/daemon/onboarding/first_login/test_first_login_device_failure.py::test_committed_login_has_a_zero_member_cell_before_device_readiness,—,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M067,auth.relogin,同一账号重登,测试替身返回,—,—,—,tests/daemon/onboarding/wire/test_bootstrap_wire.py::test_relogin_alias_begins_a_login,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M068,autoupdate.configure,配置自动更新与渠道,本轮未见结果,—,—,—,—,command-052 C072 / command-054 C072 / followup-014 C072 / followup-016 C072,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M069,autoupdate.history,查升级历史,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M070,autoupdate.status,查自动更新设置和执行状态,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,command-006 C037,command-006 C037,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M071,autoupdate.trigger,触发后台自动升级检查,应用对象返回,—,—,tests/daemon/application/transport/test_daemon_autoupdate.py::test_never_finishing_update_does_not_block_accept,—,—,—,注册,bootstrap-only,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M072,avatar.image.read,读头像图片,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M073,avatar.image.upload.append,上传头像分片,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M074,avatar.image.upload.begin,发起头像上传,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M075,avatar.image.upload.commit,提交头像,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M076,avatar.list,查可选头像,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M077,avatar.set,选择头像,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M078,config.get,读取配置,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,command-014 C071 / command-045 C071 / command-047 C071 / command-049 C071 / command-051 C071 / command-053 C071 / command-055 C071 / followup-007 C071 / followup-009 C071 / followup-011 C071 / followup-013 C071 / followup-015 C071 / followup-017 C071,command-014 C071 / command-045 C071 / command-047 C071 / command-049 C071 / command-051 C071 / command-053 C071 / command-055 C071 / followup-007 C071 / followup-009 C071 / followup-011 C071 / followup-013 C071 / followup-015 C071 / followup-017 C071,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M079,conversations.admission,会话准入申请、列举、批准及撤销,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M080,conversations.block.edit,编辑会话块,直接或页面结果,—,1,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M081,conversations.create,创建群聊会话,直接或页面结果,—,2,tests/daemon/ipc/subscription/test_subscription.py::test_group_append_wakes_only_its_document_and_leaves_unary_ipc_available,—,command-096 C066 / followup-072 C066,command-096 C066 / followup-072 C066,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M082,conversations.find,查找会话,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M083,conversations.get,读取会话详情,直接或页面结果,—,34,tests/daemon/mobile/test_wire_admission.py::test_bound_owner_reads_and_posts_to_the_same_group,tests/daemon/mobile/test_listener_e2e.py::test_authenticated_rpc_stream_all_methods_security_and_live_revoke,command-098 C067 / followup-074 C067 / followup-088 C070,command-098 C067 / followup-074 C067,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M084,conversations.group.create,建会话分组,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M085,conversations.group.list,列会话分组,直接或页面结果,—,13,—,—,—,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M086,conversations.history,查会话历史,直接或页面结果,服务 HTTP / 设置 HTTP,124,tests/daemon/acceptance/test_body_after_retention_acceptance.py::test_acked_bodies_leave_the_queue_and_history_reads_them_from_the_cell,tests/daemon/mobile/test_listener_e2e.py::test_authenticated_rpc_stream_all_methods_security_and_live_revoke,followup-079 C055 / followup-089 C055,followup-089 C055,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M087,conversations.list,列会话,直接或页面结果,服务 HTTP / 设置 HTTP,111,tests/daemon/mobile/test_wire_admission.py::test_bound_owner_reads_and_posts_to_the_same_group,tests/daemon/mobile/test_listener_e2e.py::test_authenticated_rpc_stream_all_methods_security_and_live_revoke,command-012 C065 / command-013 C068 / command-097 C068 / command-102 C065 / followup-073 C068 / followup-078 C065,command-012 C065 / command-013 C068 / command-097 C068 / command-102 C065 / followup-073 C068 / followup-078 C065,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M088,conversations.members.add,增加群成员,直接或页面结果,—,1,—,—,followup-087 C069,followup-087 C069,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M089,conversations.members.publish.set,设置成员发布资格,直接或页面结果,—,1,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M090,conversations.members.remove,移除群成员,命令关联,—,—,—,—,followup-088 C070,followup-088 C070,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M091,conversations.post,向会话发帖,直接或页面结果,—,9,tests/daemon/ipc/subscription/test_subscription.py::test_group_append_wakes_only_its_document_and_leaves_unary_ipc_available,tests/daemon/mobile/test_listener_e2e.py::test_authenticated_rpc_stream_all_methods_security_and_live_revoke,—,—,注册,negative,本人和手机分别校验范围，撤销后拒绝，另端读回,—
+M092,conversations.read.mark,标记已读,直接或页面结果,—,11,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M093,conversations.title.set,设会话标题,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M094,conversations.unread.list,查未读,直接或页面结果,服务 HTTP / 设置 HTTP,31,—,—,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M095,daemon.catalog,查运行中方法目录,直接或页面结果,引导 IPC / 服务 IPC / 设置 IPC,—,—,—,—,—,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M096,daemon.proxy.get,读取代理设置,直接或页面结果,引导 IPC / 引导 HTTP / 服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,command-007 C040 / command-057 C040 / command-059 C040 / command-061 C040 / command-063 C040 / followup-019 C040 / followup-021 C040 / followup-023 C040 / followup-025 C040,command-007 C040 / command-057 C040 / command-059 C040 / command-061 C040 / command-063 C040 / followup-019 C040 / followup-021 C040 / followup-023 C040 / followup-025 C040,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M097,daemon.proxy.set,写代理模式或重置,命令关联,—,—,—,—,command-056 C044 / command-060 C043 / command-062 C041 / followup-018 C044 / followup-020 C045 / followup-022 C043 / followup-024 C041,command-056 C044 / command-060 C043 / command-062 C041 / followup-018 C044 / followup-020 C045 / followup-022 C043 / followup-024 C041,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M098,daemon.proxy.test,测试代理,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M099,daemon.restart,重启 daemon,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M100,daemon.status,查询 daemon 状态,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,48,—,tests/daemon/mobile/stream/test_mobile_stream.py::test_mobile_stream_quota_real_time_peer_check_and_unblocked_unary_writes,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M101,daemon.subscribe,订阅视图变化流,本轮未见结果,—,—,—,—,—,—,注册,stream,验证初始帧、断流恢复、重放、关闭和并发上限,—
+M102,dispatch.matrix.resolve,解析运行器与模型组合,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M103,doctor.model-catalog,诊断模型目录,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,tests/daemon/application/actors/model_configuration/test_gateway.py::test_doctor_checks_saved_binding_before_first_launch,—,—,注册,query,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M104,down,停止目标运行实例,应用对象返回,—,—,tests/daemon/application/actors/harness_args_lifecycle/test_start.py::test_one_shot_ignore_does_not_mutate_stored_args,—,command-089 C087 / followup-053 C087,command-089 C087 / followup-053 C087,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M105,feed.blocks.get,取动态块,直接或页面结果,—,1,—,—,—,—,注册,negative,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M106,feed.blocks.like.set,点赞或取消,直接或页面结果,—,1,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M107,feed.blocks.list,列动态块,直接或页面结果,服务 HTTP / 设置 HTTP,—,—,—,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M108,feed.blocks.publish,发布动态块,直接或页面结果,—,6,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M109,feed.blocks.read,标记动态已读,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M110,feed.blocks.recover,恢复动态发布记录,直接或页面结果,设置 HTTP,7,—,—,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M111,feed.blocks.ref.resolve,解析动态引用,直接或页面结果,—,2,—,—,—,—,注册,negative,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M112,feed.blocks.related.list,列关联动态,直接或页面结果,服务 HTTP / 设置 HTTP,—,—,—,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M113,feed.blocks.replies.list,列动态回复,直接或页面结果,—,2,—,—,—,—,注册,negative,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M114,feed.blocks.save.set,收藏或取消,直接或页面结果,—,1,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M115,feed.blocks.status,查动态状态,直接或页面结果,服务 HTTP / 设置 HTTP,61,—,—,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M116,hosts,查主机列表,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,35,—,—,command-029 C182,command-029 C182,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M117,identity.users.add,添加本地用户,直接或页面结果,—,1,tests/integration/identity/contracts/test_person_registry_without_binding.py::test_name_only_registry_works_on_a_home_with_the_old_binding_files,—,extra-093 C215,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M118,identity.users.list,列本地成员与访客,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,42,tests/integration/identity/contracts/test_person_registry_without_binding.py::test_name_only_registry_works_on_a_home_with_the_old_binding_files,tests/integration/identity/contracts/test_person_registry_without_binding.py::test_listing_users_on_a_fresh_home_creates_no_store,command-036 C214 / command-072 C216 / followup-034 C216,command-036 C214,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M119,identity.whoami,查询当前身份,应用对象返回,—,—,tests/daemon/workers/test_worker_relay.py::test_busy_relay_bounds_admission_and_recovers,—,—,—,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M120,log.page,翻页读日志,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M121,management.adapter.remove,移除适配器,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M122,management.adapter.remove.preview,预览移除适配器,本轮未见结果,—,—,—,—,extra-001 C010,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M123,message.ack,确认收到消息,应用对象返回,—,—,tests/daemon/acceptance/test_body_after_retention_acceptance.py::test_acked_bodies_leave_the_queue_and_history_reads_them_from_the_cell,—,followup-084 C052,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M124,message.member_delivery.retry,重试成员投递,应用对象返回,—,—,tests/shell/cli/communication/test_member_delivery.py::test_authority_read_and_retry_use_original_scoped_record,—,verify3-010 C058,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M125,message.pending.batch,批量取待办,应用对象返回,—,—,tests/daemon/application/transport/channel/summary/batch/test_pending_batch.py::test_batch_orders_class_then_durable_fifo,—,command-103 C056 / followup-085 C056,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M126,message.pending.list,列待收消息,应用对象返回,—,—,tests/daemon/acceptance/test_body_after_retention_acceptance.py::test_acked_bodies_leave_the_queue_and_history_reads_them_from_the_cell,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M127,message.pending.wait,等待待收消息,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M128,message.query,按角色与条件查消息,直接或页面结果,服务 HTTP / 设置 HTTP,92,tests/shell/cli/communication/test_member_delivery.py::test_authority_read_and_retry_use_original_scoped_record,—,command-101 C057 / followup-077 C057,command-101 C057 / followup-077 C057,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M129,message.read_body,读取消息正文,应用对象返回,—,—,tests/daemon/acceptance/test_body_after_retention_acceptance.py::test_acked_bodies_leave_the_queue_and_history_reads_them_from_the_cell,—,followup-082 C054,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M130,message.reply,回复原消息,应用对象返回,—,—,tests/daemon/acceptance/test_body_after_retention_acceptance.py::test_acked_bodies_leave_the_queue_and_history_reads_them_from_the_cell,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M131,message.send,提交消息,直接或页面结果,—,9,tests/daemon/acceptance/test_body_after_retention_acceptance.py::test_acked_bodies_leave_the_queue_and_history_reads_them_from_the_cell,tests/daemon/mobile/test_listener_e2e.py::test_authenticated_rpc_stream_all_methods_security_and_live_revoke,followup-075 C050,followup-075 C050,注册,negative,本人和手机分别校验范围，撤销后拒绝，另端读回,—
+M132,message.send.key_lookup,按发送键查结果,直接或页面结果,服务 HTTP / 设置 HTTP,2,—,tests/daemon/mobile/test_listener_e2e.py::test_authenticated_rpc_stream_all_methods_security_and_live_revoke,—,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M133,message.send.lookup,查发送结果,本轮未见结果,—,—,—,—,—,—,注册,negative,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M134,message.settle_hint,读取消息结算提示,应用对象返回,—,—,tests/daemon/application/transport/channel/summary/test_settle_hint.py::test_owner_on_behalf_of_asks_about_the_named_consumers_message,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M135,message.status,查询消息投递状态,命令关联,—,—,—,—,followup-080 C059 / followup-081 C064 / followup-083 C061,followup-080 C059 / followup-081 C064,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M136,mobile.pair.confirm,确认指定手机的配对请求,测试替身返回,—,—,—,tests/daemon/mobile/stream/test_listener_stream.py::test_listener_subscription_release,—,—,注册,negative,在受控转发和专用手机上核对等待、本人确认、失效及撤销,—
+M137,mobile.pair.create,发起移动端配对,应用对象返回,—,—,tests/daemon/mobile/test_methods.py::test_real_daemon_application_wires_mobile_store_and_trusted_owner_uid,tests/daemon/mobile/stream/test_listener_stream.py::test_listener_subscription_release,—,—,注册,negative,在受控转发和专用手机上核对等待、本人确认、失效及撤销,—
+M138,mobile.pair.revoke,撤销移动端配对,测试替身返回,—,—,—,tests/daemon/mobile/stream/test_listener_stream.py::test_listener_subscription_release,—,—,注册,negative,在受控转发和专用手机上核对等待、本人确认、失效及撤销,—
+M139,mobile.pair.status,查移动端配对,直接或页面结果,设置 IPC / 设置 HTTP,—,tests/daemon/mobile/test_methods.py::test_real_daemon_application_wires_mobile_store_and_trusted_owner_uid,tests/daemon/mobile/test_methods.py::test_confirm_accepts_the_short_request_id_from_status_and_nothing_ambiguous,command-038 C230,—,注册,query,在受控转发和专用手机上核对等待、本人确认、失效及撤销,—
+M140,network.expose,暴露本机服务,本轮未见结果,—,—,—,—,parse2-006 C150,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M141,network.exposures,查暴露的端口,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,tests/daemon/network/test_network_exposure.py::test_skipped_exposures_are_visible_to_the_operator,—,command-025 C152,command-025 C152,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M142,network.modelGateway,查询模型网关,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M143,network.peerKey,查询连接对端,应用对象返回,—,—,tests/daemon/network/test_network_exposure.py::test_network_peer_key_ipc_round_trip,—,command-076 C153 / followup-038 C153,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M144,network.unexpose,停止暴露服务,本轮未见结果,—,—,—,—,parse2-007 C151,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M145,notifications.list,列通知,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,4,—,—,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M146,notifications.seen,标记通知已看,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M147,notifications.status,读取通知状态,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,55,—,—,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M148,onboarding.device.ensure,保证引导设备就绪,测试替身返回,—,—,—,tests/daemon/onboarding/wire/test_bootstrap_wire.py::test_device_ensure_is_refused_before_the_commit_and_succeeds_after_it,—,—,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M149,onboarding.initialize,初始化引导环境,测试替身返回,—,—,—,tests/daemon/onboarding/first_login/test_first_login_driver.py::test_a_gui_initialize_that_wins_leaves_the_driven_run_serving_not_stopped,—,—,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M150,onboarding.status,读取引导进度,直接或页面结果,引导 IPC / 引导 HTTP / 服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,57,—,tests/daemon/onboarding/first_login/test_first_login_device_failure.py::test_committed_login_has_a_zero_member_cell_before_device_readiness,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M151,org.acl.grant,增加组织 ACL,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M152,org.acl.ls,列组织 ACL,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M153,org.acl.revoke,撤销组织 ACL,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M154,org.address,查看组织地址,本轮未见结果,—,—,—,—,—,—,注册,negative,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M155,org.authority.configure,配置组织权威端,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M156,org.create,创建组织,直接或页面结果,—,4,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M157,org.delete,删除组织,直接或页面结果,—,2,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M158,org.fetch,获取组织上下文,应用对象返回,—,—,tests/daemon/application/ports/test_daemon_org_context.py::test_daemon_org_fetch_enumerates_online_targets_and_normalizes_selected_source,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M159,org.invite,生成组织邀请,测试替身返回,—,—,—,tests/daemon/org/network/request_mailbox/test_policy_and_address.py::test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M160,org.join,加入组织,本轮未见结果,—,—,—,—,extra-042 C124,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M161,org.join.confirm,确认加入组织,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M162,org.join.preview,预览加入组织,本轮未见结果,—,—,—,—,—,—,注册,negative,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M163,org.leave,退出组织,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M164,org.list,查看组织列表,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,89,—,—,command-020 C131,command-020 C131,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M165,org.network,查看组织网络,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,35,—,—,command-021 C132,command-021 C132,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M166,org.publish,发布组织上下文,应用对象返回,—,—,tests/daemon/application/ports/test_daemon_org_context.py::test_daemon_org_publish_delegates_to_accepted_only_endpoint,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M167,org.remove,移除组织成员,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M168,org.rename,改组织名,直接或页面结果,—,1,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M169,org.repair,修复组织,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M170,org.request,提交加入申请,本轮未见结果,—,—,—,—,extra-043 C126,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M171,org.request_policy.set,设置组织申请策略,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M172,org.resolve,解析组织对象,应用对象返回,—,—,tests/shell/cli/work/test_work_cli.py::test_ls_returns_the_standard_listing_without_task_filtering,—,command-073 C119 / command-074 C125 / command-075 C135 / followup-035 C119 / followup-036 C125 / followup-037 C135 / extra-039 C120 / extra-040 C121 / extra-041 C123 / extra-044 C127 / extra-045 C128 / extra-046 C129 / extra-048 C133 / extra-049 C134 / extra-054 C142 / extra-060 C154 / extra-061 C155 / extra-081 C197 / extra-082 C198,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M173,org.use,选择当前组织,应用对象返回,—,—,tests/shell/cli/work/test_work_cli.py::test_org_choice_stays_daemon_owned_for_default_explicit_and_current,—,extra-047 C130,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M174,orgfs.checkout,检出空间内容,命令关联,—,—,—,—,extra-066 C171,extra-066 C171,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M175,orgfs.create,建空间,应用对象返回,—,—,tests/daemon/orgfs/runtime_state/wire/test_request_surface.py::test_status_answers_the_state_fields_through_the_registry,—,command-092 C167 / followup-056 C167 / parse2-014 C167 / verify3-001 C167,command-092 C167 / followup-056 C167 / parse2-014 C167 / verify3-001 C167,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M176,orgfs.export,导出到本机,命令关联,—,—,—,—,extra-063 C165 / parse2-017 C165 / verify3-004 C165 / verify3-007 C165,parse2-017 C165 / verify3-004 C165 / verify3-007 C165,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M177,orgfs.import,导入本机文件,命令关联,—,—,—,—,parse2-016 C164 / verify3-003 C164,parse2-016 C164 / verify3-003 C164,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M178,orgfs.invite,邀请空间成员,本轮未见结果,—,—,—,—,extra-067 C172,—,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M179,orgfs.join,加入空间,本轮未见结果,—,—,—,—,extra-064 C168,—,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M180,orgfs.ls,列空间目录项,直接或页面结果,—,33,tests/shell/cli/work/test_work_cli.py::test_ls_returns_the_standard_listing_without_task_filtering,—,followup-058 C156 / extra-082 C198,followup-058 C156,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M181,orgfs.members,列空间成员,直接或页面结果,—,35,—,—,followup-060 C174,followup-060 C174,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M182,orgfs.mkdir,建目录,命令关联,—,—,—,—,followup-062 C160 / extra-082 C198,followup-062 C160,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M183,orgfs.move,移动或改名,命令关联,—,—,—,—,followup-066 C161,followup-066 C161,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M184,orgfs.read,读空间文件内容,应用对象返回,—,—,tests/daemon/application/ports/test_daemon_capability_wiring.py::test_a_stored_retired_channel_grant_changes_no_answer,—,followup-064 C158,followup-064 C158,注册,absent-fixture,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M185,orgfs.remove,删除文件,命令关联,—,—,—,—,followup-067 C162 / parse2-018 C162 / verify3-005 C162,followup-067 C162 / parse2-018 C162 / verify3-005 C162,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M186,orgfs.remove_member,移除空间成员,本轮未见结果,—,—,—,—,extra-068 C173,—,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M187,orgfs.resolve,解析文件标识,命令关联,—,—,—,—,followup-065 C157,followup-065 C157,注册,absent-fixture,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M188,orgfs.restore,恢复回收站条目,命令关联,—,—,—,—,extra-069 C176 / verify3-006 C176,verify3-006 C176,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M189,orgfs.space_purge,执行空间清理,本轮未见结果,—,—,—,—,—,—,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M190,orgfs.spaces,列空间,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,35,—,—,command-026 C166 / command-093 C166 / followup-057 C166 / parse2-015 C166 / verify3-002 C166,command-026 C166 / command-093 C166 / followup-057 C166 / parse2-015 C166 / verify3-002 C166,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M191,orgfs.stat,查文件元信息,本轮未见结果,—,—,—,—,—,—,注册,absent-fixture,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M192,orgfs.status,查空间状态,直接或页面结果,—,34,tests/daemon/orgfs/runtime_state/wire/test_request_surface.py::test_status_answers_the_state_fields_through_the_registry,—,followup-059 C170,followup-059 C170,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M193,orgfs.trash,查回收站,命令关联,—,—,—,—,followup-061 C175 / followup-068 C175,followup-061 C175 / followup-068 C175,注册,absent-fixture,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M194,orgfs.watch,按版本查空间变化,命令关联,—,—,—,—,followup-069 C163,followup-069 C163,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M195,orgfs.write,写文件,应用对象返回,—,—,tests/daemon/orgfs/runtime_state/wire/test_request_surface.py::test_status_answers_the_state_fields_through_the_registry,—,followup-063 C159,followup-063 C159,注册,negative,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M196,outbox.list,读发件记录,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,command-011 C062,command-011 C062,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M197,outbox.prune,清理发件箱,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,command-064 C063 / followup-026 C063,command-064 C063 / followup-026 C063,注册,dry-run,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M198,pac.actor.stop,停止受管执行者,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M199,pac.flag.reset,让当前请求重新执行,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M200,pac.flag.set,设置工作标记,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M201,pac.gc.preview,预览工作流清理,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,—,—,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M202,pac.graph.activate,激活任务图,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M203,pac.graph.close,关闭任务图,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M204,ping,探测 daemon 存活和阶段,直接或页面结果,引导 IPC / 服务 IPC / 设置 IPC,—,tests/daemon/application/restore/test_daemon_restore_gate.py::test_ping_answers_during_restore,—,—,—,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M205,progress.list,查询进度清单,直接或页面结果,服务 HTTP / 设置 HTTP,—,—,—,—,—,注册,query,确认使用者和是否承诺网页入口，若承诺从界面触发并独立读回,—
+M206,ps,查进程、成员与运行状态,直接或页面结果,服务 IPC / 设置 IPC,—,tests/daemon/application/messaging/test_notice_ack_surfaces.py::test_daemon_status_exposes_notice_counts_read_only,—,command-005 C028 / extra-081 C197 / extra-082 C198,command-005 C028,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M207,routine.add,登记例行任务,应用对象返回,—,—,tests/daemon/application/routines/test_home_routine_inventory.py::test_inventory_distinguishes_content_from_registration_history,tests/daemon/ipc/contracts/routine/control/test_control_declarations.py::test_add_coordinator_detail_remains_producer_owned,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M208,routine.audit,查询例行任务审计,本轮未见结果,—,—,—,—,—,—,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M209,routine.list,列例行任务,应用对象返回,—,—,tests/daemon/application/reconcile/test_daemon_reconcile_resilience.py::test_routine_remove_bypasses_external_io_and_cannot_be_resurrected,—,command-034 C205 / extra-025 C097 / extra-026 C098 / extra-027 C099 / extra-081 C197 / extra-082 C198,command-034 C205,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M210,routine.pause,暂停例行任务,本轮未见结果,—,—,—,—,extra-091 C209,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M211,routine.plan,校验例行任务计划,测试替身返回,—,—,—,tests/shell/cli/workflows/test_cli_routine.py::test_plan_validates_and_expands,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M212,routine.remove,移除例行任务,应用对象返回,—,—,tests/daemon/application/reconcile/test_daemon_reconcile_resilience.py::test_routine_remove_bypasses_external_io_and_cannot_be_resurrected,tests/daemon/ipc/contracts/routine/control/test_control_declarations.py::test_caller_admission_precedes_the_business_handler,extra-089 C207,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M213,routine.resume,恢复例行任务,本轮未见结果,—,—,—,—,extra-092 C210,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M214,routine.set,替换例行任务,应用对象返回,—,—,tests/daemon/application/routines/test_home_routine_inventory.py::test_inventory_distinguishes_content_from_registration_history,tests/daemon/ipc/contracts/routine/control/test_control_declarations.py::test_caller_admission_precedes_the_business_handler,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M215,routine.status,查看例行任务状态,应用对象返回,—,—,tests/daemon/application/routines/test_home_routine_inventory.py::test_inventory_distinguishes_content_from_registration_history,—,command-071 C206 / followup-033 C206,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M216,service.connect,使用组织服务,本轮未见结果,—,—,—,—,extra-055 C143,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M217,service.disconnect,断开组织服务,命令关联,—,—,—,—,extra-056 C144,extra-056 C144,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M218,service.grant,授予服务使用权,本轮未见结果,—,—,—,—,parse2-005 C147,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M219,service.grants,查服务授权,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,command-024 C149,command-024 C149,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M220,service.guide,获取服务使用说明,本轮未见结果,—,—,—,—,extra-057 C146,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M221,service.list,查看组织服务,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,command-023 C145,command-023 C145,注册,query,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M222,service.revoke,撤销服务使用权,本轮未见结果,—,—,—,—,command-078 C148 / followup-040 C148,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M223,shutdown,请求当前 daemon 有序停机,应用对象返回,—,—,tests/daemon/application/restore/test_daemon_restore_gate.py::test_shutdown_is_served_while_restore_is_blocked,—,—,—,注册,epoch-check,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M224,targets,查可联系目标,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,227,tests/daemon/application/ports/test_daemon_capability_wiring.py::test_a_stored_retired_channel_grant_changes_no_answer,tests/daemon/mobile/test_wire_admission.py::test_targets_is_admitted_read_only_for_agents_with_the_caller_supplied_by_the_pc,command-010 C060 / command-100 C060 / followup-076 C060,command-010 C060 / command-100 C060 / followup-076 C060,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M225,teleport.run,迁移 Agent 及会话,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M226,top.inspect,检查单项运行数据,直接或页面结果,服务 IPC / 设置 IPC,—,—,—,—,—,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M227,top.snapshot,取运行情况快照,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,command-017 C085,command-017 C085,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M228,upgrade.steps.run,执行升级后的迁移步骤,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M229,upgrade.steps.status,查迁移步骤,直接或页面结果,服务 IPC / 服务 HTTP / 设置 IPC / 设置 HTTP,—,—,—,command-006 C037,command-006 C037,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M230,user.device.approve,批准设备,应用对象返回,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_serving_application_composes_owner_orgfs_from_the_bound_home,tests/daemon/cells/user/devices/test_device_operator.py::test_corrupt_replicated_event_fails_as_unavailable,parse2-008 C218,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M231,user.device.list,列个人设备,占位拒绝,—,—,—,—,—,—,占位拒绝,declared-only,保留不可用提示，先决定是否提供，再要求业务正例,—
+M232,user.device.pairing.confirm,确认设备配对,测试替身返回,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_pairing_cli_transports_public_records_and_explicit_fingerprints,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M233,user.device.pairing.join,加入设备配对,测试替身返回,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_pairing_cli_transports_public_records_and_explicit_fingerprints,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M234,user.device.pairing.propose,发起设备配对,测试替身返回,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_pairing_cli_transports_public_records_and_explicit_fingerprints,extra-096 C220,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M235,user.device.receiver.select,选择接收设备,测试替身返回,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_receiver_cli_passes_the_exact_vote_for_one_route_and_revision,parse2-013 C224,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M236,user.device.receiver.vote,为接收设备投票,测试替身返回,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_receiver_cli_passes_the_exact_vote_for_one_route_and_revision,parse2-012 C223,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M237,user.device.registerLocal,登记本机设备,测试替身返回,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_register_local_signs_only_the_confirmed_device_key_and_generation,parse2-009 C219,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M238,user.device.status,查用户设备,应用对象返回,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_serving_application_composes_owner_orgfs_from_the_bound_home,tests/daemon/cells/user/devices/test_device_operator.py::test_history_requires_both_local_approval_and_confirmed_pairing,command-067 C217 / followup-029 C217,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M239,user.profile.get,取个人资料,测试替身返回,—,—,—,tests/daemon/cells/user/test_profile.py::test_display_name_survives_reopen_and_only_changes_the_owner_cell_name,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M240,user.profile.set,写个人资料,测试替身返回,—,—,—,tests/daemon/cells/user/test_profile.py::test_display_name_survives_reopen_and_only_changes_the_owner_cell_name,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M241,user.provider.catalog,查提供者目录,测试替身返回,—,—,—,tests/core/edge/api/provider/test_account_requests.py::test_managed_provider_error_maps_to_conflict_and_allows_read_recovery,—,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M242,user.provider.list,查看个人模型提供者,测试替身返回,—,—,—,tests/core/edge/api/provider/test_account_requests.py::test_enumeration_uses_composed_accounts_without_owner_store,command-009 C047,—,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M243,user.provider.login,登录个人模型提供者,测试替身返回,—,—,—,tests/core/edge/api/provider/test_account_requests.py::test_two_create_only_requests_in_one_daemon_save_once,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M244,user.provider.login.callback,提交提供者登录回调,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M245,user.provider.login.cancel,取消提供者登录,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M246,user.provider.login.status,查提供者登录进度,测试替身返回,—,—,—,tests/core/edge/api/provider/test_login_status_wait.py::test_wait_seconds_reaches_the_accounts_wait,—,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M247,user.provider.logout,登出个人模型提供者,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M248,user.provider.models,查提供者模型,测试替身返回,—,—,—,tests/core/edge/api/provider/test_account_requests.py::test_model_choices_are_a_separate_read_with_no_credential_authority,—,—,注册,negative,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M249,user.provider.setEnabled,启用或禁用提供者,测试替身返回,—,—,—,tests/core/edge/api/provider/test_switch_requests.py::test_set_enabled_valid_targets_pass_ipc_and_http,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M250,user.provider.tools.cancel,取消工具安装,测试替身返回,—,—,—,tests/core/edge/api/provider/test_device_tool_ownership.py::test_concurrent_installs_share_only_their_daemon_and_stop_before_publication,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M251,user.provider.tools.inspect,检查提供者工具,测试替身返回,—,—,—,tests/core/edge/api/provider/test_device_tools.py::test_operator_only_and_fixed_arguments,—,—,注册,negative,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M252,user.provider.tools.install,安装提供者工具,测试替身返回,—,—,—,tests/core/edge/api/provider/test_device_tool_ownership.py::test_concurrent_installs_share_only_their_daemon_and_stop_before_publication,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M253,user.provider.tools.operation,查工具操作进度,测试替身返回,—,—,—,tests/core/edge/api/provider/test_device_tool_ownership.py::test_concurrent_installs_share_only_their_daemon_and_stop_before_publication,—,—,注册,absent-fixture,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M254,user.provider.update,更新提供者配置,本轮未见结果,—,—,—,—,—,—,注册,negative,确认影响和取消不写，验证一次执行、重复请求与独立读回,—
+M255,userKey.renew,续期用户密钥,本轮未见结果,—,—,—,—,rest-003 C226,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M256,userKey.revoke,撤销用户密钥,本轮未见结果,—,—,—,—,extra-101 C228,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M257,userKey.rotate,轮换用户密钥,本轮未见结果,—,—,—,—,rest-004 C227,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M258,userKey.sign,按允许用途签名,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M259,userKey.status,查用户密钥,直接或页面结果,服务 IPC / 设置 IPC,—,tests/daemon/user_key/test_policy_ipc.py::test_ipc_reserved_purpose_and_lifecycle_refuse,—,command-037 C225,command-037 C225,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M260,worker.channel.request,请求执行者通道,应用对象返回,—,—,tests/daemon/workers/test_worker_relay.py::test_busy_relay_bounds_admission_and_recovers,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M261,workflow.cancel,取消工作流,本轮未见结果,—,—,—,—,extra-075 C189,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M262,workflow.complete,完成节点,本轮未见结果,—,—,—,—,extra-078 C192,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M263,workflow.expansion.plan,展开工作流计划,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M264,workflow.fail,报告节点失败,本轮未见结果,—,—,—,—,extra-079 C193,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M265,workflow.history.list,列旧工作流历史,命令关联,—,—,—,—,command-033 C195,command-033 C195,注册,query,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M266,workflow.history.status,查旧工作流状态,本轮未见结果,—,—,—,—,command-069 C196 / followup-031 C196,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M267,workflow.list,列工作流,命令关联,—,—,—,—,command-032 C187 / extra-081 C197 / extra-082 C198,command-032 C187,注册,query,核对用户可见字段、权限、空态、失败和刷新后一致性,—
+M268,workflow.node.context,查节点执行上下文,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M269,workflow.node.inspect,查节点详情,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M270,workflow.plan,校验工作流计划,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M271,workflow.remote.current,查远端当前任务,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M272,workflow.start,启动任务图,本轮未见结果,—,—,—,—,—,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M273,workflow.status,查工作流状态,应用对象返回,—,—,tests/daemon/application/reconcile/test_daemon_reconcile_resilience.py::test_workflow_status_waiting_for_tick_does_not_convoy_adapter_ipc,—,command-070 C188 / followup-032 C188,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M274,workflow.worker.restart,重启执行者,本轮未见结果,—,—,—,—,extra-084 C200,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—
+M275,workflow.worker.stop,停止执行者,本轮未见结果,—,—,—,—,extra-083 C199,—,注册,negative,核实身份和本机调用前提，验证授权、拒绝及最终状态，先明确是否需要网页,—

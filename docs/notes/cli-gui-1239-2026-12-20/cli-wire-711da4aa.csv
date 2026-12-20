@@ -1,0 +1,341 @@
+批次和次序,编号,命令,条件,退出码,ok,结果或错误类,观察到的请求顺序（重复保留）,其中主 IPC,其中辅助或分支
+command-001,C003,help,smoke,0,True,ok,—,—,—
+command-002,C004,version,smoke,0,True,ok,—,—,—
+command-003,C006,log,smoke,0,True,ok,—,—,—
+command-004,C015,adapter list,smoke,0,True,ok,adapter.list,M007,—
+command-005,C028,daemon status,smoke,0,True,ok,ps,M206,—
+command-006,C037,daemon upgrade status,smoke,0,True,ok,autoupdate.status → upgrade.steps.status,M070 / M229,—
+command-007,C040,daemon proxy show,smoke,0,True,ok,daemon.proxy.get,M096,—
+command-008,C046,socialware install,smoke,1,False,COMING_SOON,—,—,—
+command-009,C047,provider list,smoke,1,False,SERVICE_UNAVAILABLE,user.provider.list,M242,—
+command-010,C060,message targets,smoke,0,True,ok,targets,M224,—
+command-011,C062,message outbox list,smoke,0,True,ok,outbox.list,M196,—
+command-012,C065,message conversation list,smoke,0,True,ok,conversations.list,M087,—
+command-013,C068,message group list,smoke,0,True,ok,conversations.list,M087,—
+command-014,C071,config get,smoke,0,True,ok,config.get,M078,—
+command-015,C076,agent list,smoke,0,True,ok,agent.list,M040,—
+command-016,C083,agent grants,smoke,0,True,ok,agent.grants,M033,—
+command-017,C085,agent top,smoke,0,True,ok,top.snapshot,M227,—
+command-018,C096,agent home census,smoke,0,True,ok,agent.home-census,M038,—
+command-019,C101,agent tiers,smoke,0,True,ok,—,—,—
+command-020,C131,org list,smoke,0,True,ok,org.list,M164,—
+command-021,C132,org network,smoke,0,True,ok,org.network,M165,—
+command-022,C138,org context status,smoke,0,True,ok,—,—,—
+command-023,C145,org service list,smoke,0,True,ok,service.list,M221,—
+command-024,C149,org service grants,smoke,0,True,ok,service.grants,M219,—
+command-025,C152,org service exposures,smoke,0,True,ok,network.exposures,M141,—
+command-026,C166,org fs space list,smoke,0,True,ok,orgfs.spaces,M190,—
+command-027,C178,profile list,smoke,0,True,ok,—,—,—
+command-028,C179,profile show,smoke,0,True,ok,—,—,—
+command-029,C182,host list,smoke,0,True,ok,hosts,M116,—
+command-030,C183,host status,smoke,1,False,COMING_SOON,—,—,—
+command-031,C184,host create,smoke,1,False,COMING_SOON,—,—,—
+command-032,C187,workflow list,smoke,0,True,ok,workflow.list,M267,—
+command-033,C195,workflow history list,smoke,0,True,ok,workflow.history.list,M265,—
+command-034,C205,routine list,smoke,0,True,ok,routine.list,M209,—
+command-035,C211,routine templates,smoke,0,True,ok,—,—,—
+command-036,C214,user list,smoke,0,True,ok,identity.users.list,M118,—
+command-037,C225,user key status,smoke,0,True,ok,userKey.status,M259,—
+command-038,C230,mobile status,smoke,1,False,TARGET_UNRESOLVED,mobile.pair.status,M139,—
+command-039,C013,adapter status,absent,1,False,ADAPTER_NOT_FOUND,adapter.status,M019,—
+command-040,C016,adapter route list,absent,1,False,ADAPTER_NOT_FOUND,adapter.routes.list,M015,—
+command-041,C017,adapter route candidates,absent,1,False,ADAPTER_NOT_FOUND,adapter.routes.candidates,M014,—
+command-042,C021,adapter identities list,absent,0,True,ok,—,—,—
+command-043,C022,adapter identities find,absent,1,False,INVALID_ARGUMENT,—,—,—
+command-044,C072,config set,forwarding.mode,0,True,ok,—,—,—
+command-045,C071,config get,forwarding.mode,0,True,ok,config.get,M078,—
+command-046,C072,config set,org.fetchSource,0,True,ok,—,—,—
+command-047,C071,config get,org.fetchSource,0,True,ok,config.get,M078,—
+command-048,C072,config set,dispatch.reminder,0,True,ok,—,—,—
+command-049,C071,config get,dispatch.reminder,0,True,ok,config.get,M078,—
+command-050,C072,config set,modelBinding.operationLimit,1,False,INVALID_CONFIGURATION,—,—,—
+command-051,C071,config get,modelBinding.operationLimit,0,True,ok,config.get,M078,—
+command-052,C072,config set,autoUpgrade,1,False,INVALID_CONFIGURATION,autoupdate.configure,M068,—
+command-053,C071,config get,autoUpgrade,0,True,ok,config.get,M078,—
+command-054,C072,config set,updateTrack,1,False,INVALID_CONFIGURATION,autoupdate.configure,M068,—
+command-055,C071,config get,updateTrack,0,True,ok,config.get,M078,—
+command-056,C044,daemon proxy set off,off,0,True,ok,daemon.proxy.set,M097,—
+command-057,C040,daemon proxy show,smoke,0,True,ok,daemon.proxy.get,M096,—
+command-058,C045,daemon proxy set custom,custom,2,False,INVALID_ARGUMENT,—,—,—
+command-059,C040,daemon proxy show,smoke,0,True,ok,daemon.proxy.get,M096,—
+command-060,C043,daemon proxy set auto,auto,0,True,ok,daemon.proxy.set,M097,—
+command-061,C040,daemon proxy show,smoke,0,True,ok,daemon.proxy.get,M096,—
+command-062,C041,daemon proxy reset,auto,0,True,ok,daemon.proxy.set,M097,—
+command-063,C040,daemon proxy show,smoke,0,True,ok,daemon.proxy.get,M096,—
+command-064,C063,message outbox prune,dry-run,0,True,ok,outbox.prune,M197,—
+command-065,C081,agent restore,smoke,0,True,ok,agent.restore-policy,M052,—
+command-066,C112,agent args validate,smoke,0,True,ok,agent.harness-args.validate,M037,—
+command-067,C217,user device status,absent,1,False,INVALID_ARGUMENT,user.device.status,M238,—
+command-068,C212,routine templates show,absent,1,False,TEMPLATE_NOT_FOUND,—,—,—
+command-069,C196,workflow history status,absent,1,False,WORKFLOW_NOT_FOUND,workflow.history.status,M266,—
+command-070,C188,workflow inspect,absent,1,False,WORKFLOW_NOT_FOUND,workflow.status,M273,—
+command-071,C206,routine status,absent,1,False,ROUTINE_NOT_FOUND,routine.status,M215,—
+command-072,C216,user show,absent,1,False,USER_NOT_FOUND,identity.users.list,M118,—
+command-073,C119,org resolve,absent,1,False,INVALID_ARGUMENT,org.resolve,M172,—
+command-074,C125,org address,absent,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+command-075,C135,org acl ls,absent,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+command-076,C153,org service whois,invalid,1,False,INVALID_ARGUMENT,network.peerKey,M143,—
+command-077,C151,org service unexpose,invalid,2,False,INVALID_ARGUMENT,—,—,—
+command-078,C148,org service revoke,absent,1,False,INVALID_ARGUMENT,service.revoke,M222,—
+command-079,C073,agent create,smoke,0,True,ok,agent.create,M025,—
+command-080,C076,agent list,smoke,0,True,ok,agent.list,M040,—
+command-081,C105,agent cell show,smoke,0,True,ok,agent.cell.get,M022,—
+command-082,C108,agent model status,smoke,0,True,ok,agent.model.status,M046,—
+command-083,C111,agent args show,smoke,0,True,ok,agent.harness-args.get,M035,—
+command-084,C091,agent secret history,smoke,0,True,ok,—,—,—
+command-085,C094,agent secret list,smoke,0,True,ok,—,—,—
+command-086,C080,agent rename,smoke,1,False,INVALID_AGENT_NAME,agent.rename,M050,—
+command-087,C114,agent args clear,smoke,1,False,INVALID_ARGUMENT,—,—,—
+command-088,C079,agent unblock,smoke,0,True,ok,agent.unblock,M062,—
+command-089,C087,agent stop,smoke,0,True,ok,down,M104,—
+command-090,C075,agent detach,smoke,1,False,INVALID_ARGUMENT,agent.detach,M028,—
+command-091,C084,agent destroy,smoke,0,True,ok,agent.destroy.preview → agent.destroy,M026,M027
+command-092,C167,org fs space create,smoke,0,True,ok,orgfs.create,M175,—
+command-093,C166,org fs space list,smoke,0,True,ok,orgfs.spaces,M190,—
+command-094,C073,agent create,smoke,0,True,ok,agent.create,M025,—
+command-095,C073,agent create,smoke,0,True,ok,agent.create,M025,—
+command-096,C066,message group create,smoke,0,True,ok,conversations.create,M081,—
+command-097,C068,message group list,smoke,0,True,ok,conversations.list,M087,—
+command-098,C067,message group show,smoke,0,True,ok,conversations.get,M083,—
+command-099,C050,message send,smoke,1,False,INVALID_ARGUMENT,—,—,—
+command-100,C060,message targets,smoke,0,True,ok,targets,M224,—
+command-101,C057,message inbox,smoke,0,True,ok,message.query,M128,—
+command-102,C065,message conversation list,smoke,0,True,ok,conversations.list,M087,—
+command-103,C056,message batch,smoke,1,False,SENDER_NOT_AUTHENTICATED,message.pending.batch,M125,—
+followup-001,C013,adapter status,absent,1,False,ADAPTER_NOT_FOUND,adapter.status,M019,—
+followup-002,C016,adapter route list,absent,1,False,ADAPTER_NOT_FOUND,adapter.routes.list,M015,—
+followup-003,C017,adapter route candidates,absent,1,False,ADAPTER_NOT_FOUND,adapter.routes.candidates,M014,—
+followup-004,C021,adapter identities list,absent,0,True,ok,—,—,—
+followup-005,C022,adapter identities find,absent,1,False,INVALID_ARGUMENT,—,—,—
+followup-006,C072,config set,forwarding.mode,0,True,ok,—,—,—
+followup-007,C071,config get,forwarding.mode,0,True,ok,config.get,M078,—
+followup-008,C072,config set,org.fetchSource,0,True,ok,—,—,—
+followup-009,C071,config get,org.fetchSource,0,True,ok,config.get,M078,—
+followup-010,C072,config set,dispatch.reminder,0,True,ok,—,—,—
+followup-011,C071,config get,dispatch.reminder,0,True,ok,config.get,M078,—
+followup-012,C072,config set,modelBinding.operationLimit,0,True,ok,—,—,—
+followup-013,C071,config get,modelBinding.operationLimit,0,True,ok,config.get,M078,—
+followup-014,C072,config set,autoUpgrade,1,False,INVALID_CONFIGURATION,autoupdate.configure,M068,—
+followup-015,C071,config get,autoUpgrade,0,True,ok,config.get,M078,—
+followup-016,C072,config set,updateTrack,1,False,INVALID_CONFIGURATION,autoupdate.configure,M068,—
+followup-017,C071,config get,updateTrack,0,True,ok,config.get,M078,—
+followup-018,C044,daemon proxy set off,off,0,True,ok,daemon.proxy.set,M097,—
+followup-019,C040,daemon proxy show,smoke,0,True,ok,daemon.proxy.get,M096,—
+followup-020,C045,daemon proxy set custom,custom,0,True,ok,daemon.proxy.set,M097,—
+followup-021,C040,daemon proxy show,smoke,0,True,ok,daemon.proxy.get,M096,—
+followup-022,C043,daemon proxy set auto,auto,0,True,ok,daemon.proxy.set,M097,—
+followup-023,C040,daemon proxy show,smoke,0,True,ok,daemon.proxy.get,M096,—
+followup-024,C041,daemon proxy reset,auto,0,True,ok,daemon.proxy.set,M097,—
+followup-025,C040,daemon proxy show,smoke,0,True,ok,daemon.proxy.get,M096,—
+followup-026,C063,message outbox prune,dry-run,0,True,ok,outbox.prune,M197,—
+followup-027,C081,agent restore,smoke,0,True,ok,agent.restore-policy,M052,—
+followup-028,C112,agent args validate,smoke,0,True,ok,agent.harness-args.validate,M037,—
+followup-029,C217,user device status,absent,1,False,INVALID_ARGUMENT,user.device.status,M238,—
+followup-030,C212,routine templates show,absent,1,False,TEMPLATE_NOT_FOUND,—,—,—
+followup-031,C196,workflow history status,absent,1,False,WORKFLOW_NOT_FOUND,workflow.history.status,M266,—
+followup-032,C188,workflow inspect,absent,1,False,WORKFLOW_NOT_FOUND,workflow.status,M273,—
+followup-033,C206,routine status,absent,1,False,ROUTINE_NOT_FOUND,routine.status,M215,—
+followup-034,C216,user show,absent,1,False,USER_NOT_FOUND,identity.users.list,M118,—
+followup-035,C119,org resolve,absent,1,False,INVALID_ARGUMENT,org.resolve,M172,—
+followup-036,C125,org address,absent,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+followup-037,C135,org acl ls,absent,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+followup-038,C153,org service whois,invalid,1,False,INVALID_ARGUMENT,network.peerKey,M143,—
+followup-039,C151,org service unexpose,invalid,2,False,INVALID_ARGUMENT,—,—,—
+followup-040,C148,org service revoke,absent,1,False,INVALID_ARGUMENT,service.revoke,M222,—
+followup-041,C073,agent create,smoke,0,True,ok,agent.create,M025,—
+followup-042,C076,agent list,smoke,0,True,ok,agent.list,M040,—
+followup-043,C105,agent cell show,smoke,0,True,ok,agent.cell.get,M022,—
+followup-044,C108,agent model status,smoke,0,True,ok,agent.model.status,M046,—
+followup-045,C111,agent args show,smoke,0,True,ok,agent.harness-args.get,M035,—
+followup-046,C091,agent secret history,smoke,0,True,ok,—,—,—
+followup-047,C094,agent secret list,smoke,0,True,ok,—,—,—
+followup-048,C080,agent rename,smoke,0,True,ok,agent.rename,M050,—
+followup-049,C114,agent args clear,smoke,0,True,ok,agent.harness-args.get → agent.harness-args.clear,M034,M035
+followup-050,C082,agent grant,smoke,0,True,ok,agent.grant.visibility,M032,—
+followup-051,C082,agent grant,smoke,0,True,ok,agent.grant.check,M031,—
+followup-052,C079,agent unblock,smoke,0,True,ok,agent.unblock,M062,—
+followup-053,C087,agent stop,smoke,0,True,ok,down,M104,—
+followup-054,C075,agent detach,smoke,1,False,INVALID_ARGUMENT,agent.detach,M028,—
+followup-055,C084,agent destroy,smoke,0,True,ok,agent.destroy.preview → agent.destroy,M026,M027
+followup-056,C167,org fs space create,smoke,0,True,ok,orgfs.create,M175,—
+followup-057,C166,org fs space list,smoke,0,True,ok,orgfs.spaces,M190,—
+followup-058,C156,org fs ls,smoke,0,True,ok,orgfs.ls,M180,—
+followup-059,C170,org fs space status,smoke,0,True,ok,orgfs.status,M192,—
+followup-060,C174,org fs member list,smoke,0,True,ok,orgfs.members,M181,—
+followup-061,C175,org fs trash list,smoke,0,True,ok,orgfs.trash,M193,—
+followup-062,C160,org fs mkdir,smoke,0,True,ok,orgfs.mkdir,M182,—
+followup-063,C159,org fs write,smoke,0,True,ok,orgfs.write,M195,—
+followup-064,C158,org fs read,smoke,0,True,ok,orgfs.read,M184,—
+followup-065,C157,org fs resolve,smoke,0,True,ok,orgfs.resolve,M187,—
+followup-066,C161,org fs mv,smoke,0,True,ok,orgfs.move,M183,—
+followup-067,C162,org fs rm,smoke,0,True,ok,orgfs.remove,M185,—
+followup-068,C175,org fs trash list,smoke,0,True,ok,orgfs.trash,M193,—
+followup-069,C163,org fs watch,smoke,0,True,ok,orgfs.watch,M194,—
+followup-070,C073,agent create,smoke,0,True,ok,agent.create,M025,—
+followup-071,C073,agent create,smoke,0,True,ok,agent.create,M025,—
+followup-072,C066,message group create,smoke,0,True,ok,conversations.create,M081,—
+followup-073,C068,message group list,smoke,0,True,ok,conversations.list,M087,—
+followup-074,C067,message group show,smoke,0,True,ok,conversations.get,M083,—
+followup-075,C050,message send,smoke,0,True,ok,message.send,M131,—
+followup-076,C060,message targets,smoke,0,True,ok,targets,M224,—
+followup-077,C057,message inbox,smoke,0,True,ok,message.query,M128,—
+followup-078,C065,message conversation list,smoke,0,True,ok,conversations.list,M087,—
+followup-079,C055,message history,smoke,1,False,INVALID_ARGUMENT,conversations.history,M086,—
+followup-080,C059,message status,smoke,0,True,ok,message.status,M135,—
+followup-081,C064,message delivery status,smoke,0,True,ok,message.status,M135,—
+followup-082,C054,message read,smoke,1,False,SENDER_NOT_AUTHENTICATED,message.read_body,M129,—
+followup-083,C061,message trajectory,smoke,0,True,ok,message.status,—,M135
+followup-084,C052,message ack,smoke,1,False,SENDER_NOT_AUTHENTICATED,message.ack,M123,—
+followup-085,C056,message batch,smoke,1,False,SENDER_NOT_AUTHENTICATED,message.pending.batch,M125,—
+followup-086,C073,agent create,smoke,0,True,ok,agent.create,M025,—
+followup-087,C069,message group members add,smoke,0,True,ok,conversations.members.add,M088,—
+followup-088,C070,message group members remove,smoke,0,True,ok,conversations.get → conversations.members.remove,M090,M083
+followup-089,C055,message history,smoke,0,True,ok,conversations.history,M086,—
+extra-001,C010,adapter remove,extra-isolated,1,False,ADAPTER_NOT_FOUND,adapter.status → management.adapter.remove.preview,—,M019 / M122
+extra-002,C011,adapter start,extra-isolated,1,False,ADAPTER_NOT_FOUND,adapter.start,M018,—
+extra-003,C012,adapter stop,extra-isolated,1,False,ADAPTER_NOT_FOUND,adapter.stop,M020,—
+extra-004,C014,adapter reload,extra-isolated,0,True,ok,adapter.reload,M012,—
+extra-005,C018,adapter route add,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-006,C019,adapter route remove,extra-isolated,1,False,ADAPTER_NOT_FOUND,adapter.routes.remove,M016,—
+extra-007,C020,adapter identities sync,extra-isolated,1,False,ADAPTER_NOT_FOUND,—,—,—
+extra-008,C023,adapter media get,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-009,C024,adapter scopes check,extra-isolated,1,False,ADAPTER_NOT_FOUND,—,—,—
+extra-010,C025,adapter scopes authorize,extra-isolated,1,False,ADAPTER_NOT_FOUND,—,—,—
+extra-011,C048,provider login,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-012,C049,provider logout,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-013,C053,message reply,extra-isolated,1,False,SUMMARY_REQUIRED,—,—,—
+extra-014,C058,message retry-member-delivery,extra-isolated,2,False,INVALID_ARGUMENT,—,—,—
+extra-015,C074,agent attach,extra-isolated,0,True,ok,agent.attach,M021,—
+extra-016,C077,agent readiness,extra-isolated,1,False,INVALID_ARGUMENT,agent.readiness,M049,—
+extra-017,C078,agent teleport,extra-isolated,1,False,CONFIRMATION_REQUIRED,—,—,—
+extra-018,C086,agent start,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-019,C088,agent secret set,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-020,C089,agent secret rotate,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-021,C090,agent secret remove,extra-isolated,0,True,ok,—,—,—
+extra-022,C092,agent secret grant,extra-isolated,1,False,INVALID_ARGUMENT,agent.secret.grant,M055,—
+extra-023,C093,agent secret ls,extra-isolated,0,True,ok,agent.secret.list,M056,—
+extra-024,C095,agent secret revoke,extra-isolated,0,True,ok,agent.secret.revoke,M058,—
+extra-025,C097,agent home migrate preflight,extra-isolated,1,False,INVALID_ARGUMENT,routine.list,—,M209
+extra-026,C098,agent home migrate execute,extra-isolated,1,False,INVALID_ARGUMENT,routine.list → agent.migrate.execute,M041,M209
+extra-027,C099,agent home migrate rollback,extra-isolated,1,False,INVALID_ARGUMENT,routine.list → agent.migrate.rollback,M043,M209
+extra-028,C100,agent config rebind,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-029,C103,agent provider login,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-030,C104,agent provider default,extra-isolated,0,True,ok,agent.provider.default,M047,—
+extra-031,C106,agent cell apply,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-032,C107,agent model configure,extra-isolated,2,False,INVALID_ARGUMENT,—,—,—
+extra-033,C109,agent model cancel,extra-isolated,1,False,MODEL_CONFIGURATION_CONFLICT,agent.model.cancel,M044,—
+extra-034,C110,agent tui attach,extra-isolated,0,True,ok,agent.tui.attach,M061,—
+extra-035,C113,agent args set,extra-isolated,1,—,non_json,agent.harness-args.get → agent.harness-args.validate,—,M035 / M037
+extra-036,C115,org repin,extra-isolated,1,False,NETWORK_NOT_QUIESCENT,—,—,—
+extra-037,C116,org pin-authority,extra-isolated,1,False,SPACE_UNKNOWN,—,—,—
+extra-038,C117,org migration-status,extra-isolated,0,True,ok,—,—,—
+extra-039,C120,org authority,extra-isolated,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+extra-040,C121,org rename,extra-isolated,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+extra-041,C123,org invite,extra-isolated,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+extra-042,C124,org join,extra-isolated,1,False,INVITE_MALFORMED,org.join,M160,—
+extra-043,C126,org request,extra-isolated,1,False,INVALID_ARGUMENT,org.request,M170,—
+extra-044,C127,org leave,extra-isolated,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+extra-045,C128,org remove,extra-isolated,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+extra-046,C129,org delete,extra-isolated,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+extra-047,C130,org use,extra-isolated,1,False,INVALID_ARGUMENT,org.use,M173,—
+extra-048,C133,org acl grant,extra-isolated,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+extra-049,C134,org acl revoke,extra-isolated,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+extra-050,C136,org context validate,extra-isolated,1,False,ORG_CONTEXT_ABSENT,—,—,—
+extra-051,C137,org context show,extra-isolated,0,True,ok,—,—,—
+extra-052,C140,org context import,extra-isolated,2,False,INVALID_ARGUMENT,—,—,—
+extra-053,C141,org request-policy set,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-054,C142,org group invite,extra-isolated,1,False,INVALID_ARGUMENT,org.resolve,—,M172
+extra-055,C143,org service connect,extra-isolated,1,False,SERVICE_NOT_REGISTERED,service.connect,M216,—
+extra-056,C144,org service disconnect,extra-isolated,0,True,ok,service.disconnect,M217,—
+extra-057,C146,org service guide,extra-isolated,1,False,SERVICE_NOT_REGISTERED,service.guide,M220,—
+extra-058,C147,org service grant,extra-isolated,2,False,INVALID_ARGUMENT,—,—,—
+extra-059,C150,org service expose,extra-isolated,2,False,INVALID_ARGUMENT,—,—,—
+extra-060,C154,org work ls,extra-isolated,1,False,ORG_REQUIRED,org.resolve,—,M172
+extra-061,C155,org work show,extra-isolated,1,False,ORG_REQUIRED,org.resolve,—,M172
+extra-062,C164,org fs import,extra-isolated,2,False,INVALID_ARGUMENT,—,—,—
+extra-063,C165,org fs export,extra-isolated,1,False,unknown-space,orgfs.export,M176,—
+extra-064,C168,org fs space join,extra-isolated,1,False,unknown-space,orgfs.join,M179,—
+extra-065,C169,org fs space web,extra-isolated,1,False,无顶层码,—,—,—
+extra-066,C171,org fs space checkout,extra-isolated,0,True,ok,orgfs.checkout,M174,—
+extra-067,C172,org fs member invite,extra-isolated,1,False,unknown-space,orgfs.invite,M178,—
+extra-068,C173,org fs member remove,extra-isolated,1,False,unknown-space,orgfs.remove_member,M186,—
+extra-069,C176,org fs trash restore,extra-isolated,1,False,unknown-space,orgfs.restore,M188,—
+extra-070,C177,org fs purge run,extra-isolated,1,False,USER_ACTION_REQUIRED,—,—,—
+extra-071,C180,profile use,extra-isolated,1,False,PROFILE_NOT_FOUND,—,—,—
+extra-072,C181,profile create,extra-isolated,1,False,无顶层码,—,—,—
+extra-073,C185,workflow plan,extra-isolated,1,False,WORKFLOW_SCHEMA_ERROR,—,—,—
+extra-074,C186,workflow run,extra-isolated,1,False,WORKFLOW_SCHEMA_ERROR,—,—,—
+extra-075,C189,workflow cancel,extra-isolated,1,False,WORKFLOW_NOT_OWNER,workflow.cancel,M261,—
+extra-076,C190,workflow events,extra-isolated,1,—,non_json,—,—,—
+extra-077,C191,workflow reset,extra-isolated,1,False,PAC_GRAPH_NOT_FOUND,—,—,—
+extra-078,C192,workflow complete,extra-isolated,1,False,PAC_GRAPH_NOT_FOUND,workflow.complete,M262,—
+extra-079,C193,workflow fail,extra-isolated,1,False,WORKFLOW_NOT_OWNER,workflow.fail,M264,—
+extra-080,C194,workflow gc,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-081,C197,workflow overview show,extra-isolated,0,True,ok,ps → workflow.list → routine.list → org.resolve,—,M206 / M267 / M209 / M172
+extra-082,C198,workflow overview publish,extra-isolated,1,False,unknown-space,ps → workflow.list → routine.list → org.resolve → orgfs.ls → orgfs.mkdir,M182,M206 / M267 / M209 / M172 / M180
+extra-083,C199,workflow worker stop,extra-isolated,1,False,WORKFLOW_NOT_FOUND,workflow.worker.stop,M275,—
+extra-084,C200,workflow worker restart,extra-isolated,1,False,WORKFLOW_NOT_FOUND,workflow.worker.restart,M274,—
+extra-085,C201,workflow notify resend,extra-isolated,1,False,PAC_GRAPH_NOT_FOUND,—,—,—
+extra-086,C202,workflow migration status,extra-isolated,0,True,ok,—,—,—
+extra-087,C203,routine plan,extra-isolated,1,False,ROUTINE_SCHEMA_ERROR,—,—,—
+extra-088,C204,routine add,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-089,C207,routine remove,extra-isolated,1,False,INVALID_RESPONSE,routine.remove,M212,—
+extra-090,C208,routine set,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-091,C209,routine pause,extra-isolated,1,False,ROUTINE_NOT_FOUND,routine.pause,M210,—
+extra-092,C210,routine resume,extra-isolated,1,False,ROUTINE_NOT_FOUND,routine.resume,M213,—
+extra-093,C215,user add,extra-isolated,1,False,INVALID_ARGUMENT,identity.users.add,M117,—
+extra-094,C218,user device approve,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-095,C219,user device register-local,extra-isolated,2,False,INVALID_ARGUMENT,—,—,—
+extra-096,C220,user device pairing propose,extra-isolated,1,False,INVALID_ARGUMENT,user.device.pairing.propose,M234,—
+extra-097,C221,user device pairing confirm,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-098,C222,user device pairing join,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-099,C223,user device receiver vote,extra-isolated,2,False,INVALID_ARGUMENT,—,—,—
+extra-100,C224,user device receiver select,extra-isolated,2,False,INVALID_ARGUMENT,—,—,—
+extra-101,C228,user key revoke,extra-isolated,1,False,USER_KEY_UNBOUND,userKey.revoke,M256,—
+extra-102,C231,mobile confirm,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+extra-103,C232,mobile revoke,extra-isolated,1,False,INVALID_ARGUMENT,—,—,—
+rest-001,C026,adapter user-auth check,fake-lark-unavailable,1,False,LARK_CLI_FAILED,—,—,—
+rest-002,C027,adapter user-auth complete,fake-lark-unavailable,0,True,ok,—,—,—
+rest-003,C226,user key renew,isolated-no-key,1,False,USER_KEY_UNBOUND,userKey.renew,M255,—
+rest-004,C227,user key rotate,isolated-no-key,1,False,USER_KEY_UNBOUND,userKey.rotate,M257,—
+parse2-001,C058,message retry-member-delivery,typed-negative,1,False,INVALID_ARGUMENT,—,—,—
+parse2-002,C106,agent cell apply,typed-negative,1,False,INVALID_ARGUMENT,—,—,—
+parse2-003,C107,agent model configure,typed-negative,1,False,AGENT_NOT_FOUND,agent.model.configure,M045,—
+parse2-004,C140,org context import,typed-negative,1,False,无顶层码,—,—,—
+parse2-005,C147,org service grant,typed-negative,1,False,INVALID_ARGUMENT,service.grant,M218,—
+parse2-006,C150,org service expose,typed-negative,1,False,INVALID_ARGUMENT,network.expose,M140,—
+parse2-007,C151,org service unexpose,typed-negative,1,False,FORWARDING_UNAVAILABLE,network.unexpose,M144,—
+parse2-008,C218,user device approve,typed-negative,1,False,INVALID_ARGUMENT,user.device.approve,M230,—
+parse2-009,C219,user device register-local,typed-negative,1,False,INVALID_ARGUMENT,user.device.registerLocal,M237,—
+parse2-010,C221,user device pairing confirm,typed-negative,1,False,INVALID_ARGUMENT,—,—,—
+parse2-011,C222,user device pairing join,typed-negative,1,False,INVALID_ARGUMENT,—,—,—
+parse2-012,C223,user device receiver vote,typed-negative,1,False,INVALID_ARGUMENT,user.device.receiver.vote,M236,—
+parse2-013,C224,user device receiver select,typed-negative,1,False,INVALID_ARGUMENT,user.device.receiver.select,M235,—
+parse2-014,C167,org fs space create,smoke,0,True,ok,orgfs.create,M175,—
+parse2-015,C166,org fs space list,smoke,0,True,ok,orgfs.spaces,M190,—
+parse2-016,C164,org fs import,local-copy,0,True,ok,orgfs.import,M177,—
+parse2-017,C165,org fs export,local-copy,0,True,ok,orgfs.export,M176,—
+parse2-018,C162,org fs rm,local-copy,0,True,ok,orgfs.remove,M185,—
+parse2-019,C211,routine templates,smoke,0,True,ok,—,—,—
+verify3-001,C167,org fs space create,smoke,0,True,ok,orgfs.create,M175,—
+verify3-002,C166,org fs space list,smoke,0,True,ok,orgfs.spaces,M190,—
+verify3-003,C164,org fs import,local-copy,0,True,ok,orgfs.import,M177,—
+verify3-004,C165,org fs export,local-copy,0,True,ok,orgfs.export,M176,—
+verify3-005,C162,org fs rm,local-copy,0,True,ok,orgfs.remove,M185,—
+verify3-006,C176,org fs trash restore,restore-same,0,True,ok,orgfs.restore,M188,—
+verify3-007,C165,org fs export,export-after-restore,0,True,ok,orgfs.export,M176,—
+verify3-008,C211,routine templates,smoke,0,True,ok,—,—,—
+verify3-009,C212,routine templates show,builtin-listed,0,True,ok,—,—,—
+verify3-010,C058,message retry-member-delivery,absent-id,1,False,INVALID_ARGUMENT,message.member_delivery.retry,M124,—
+verify3-011,C073,agent create,temp,0,True,ok,agent.create,M025,—
+verify3-012,C073,agent create,temp,0,True,ok,agent.create,M025,—
+verify3-013,C082,agent grant,temp-visibility,1,False,INVALID_ARGUMENT,agent.grant,M030,—
+verify3-014,C082,agent grant,after-add,0,True,ok,agent.grants,M033,—
+verify3-015,C082,agent grant,temp-revoke,0,True,ok,agent.revoke,M054,—
+verify3-016,C082,agent grant,after-revoke,0,True,ok,agent.grants,M033,—
+grants4-001,C073,agent create,temp,0,True,ok,agent.create,M025,—
+grants4-002,C073,agent create,temp,0,True,ok,agent.create,M025,—
+grants4-003,C082,agent grant,temp-visibility,0,True,ok,agent.grant,M030,—
+grants4-004,C082,agent grant,after-add,0,True,ok,agent.grants,M033,—
+grants4-005,C082,agent grant,temp-revoke,0,True,ok,agent.revoke,M054,—
+grants4-006,C082,agent grant,after-revoke,0,True,ok,agent.grants,M033,—

@@ -1,0 +1,276 @@
+方法号,方法,功能,两批合看优先证据,711da4aa4 类别,e113d0735 轮次.序号和 IPC 类别,页面专项（默认 e113d0735，另标版本除外）,HTTP 200 且有 result 的用例示例,应用对象注册表返回示例,直接调用 OrgFS 桥示例,测试替身注册表返回示例,测试 HTTP 观察数（去参数变体）,测试应用对象进入数（去参数变体）,测试替身进入数（去参数变体）
+M001,adapter.authorization.begin,启动平台授权,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M002,adapter.authorization.cancel,取消平台授权,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M003,adapter.authorization.operation,查看授权操作进度,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M004,adapter.authorization.status,读取授权状态,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M005,adapter.identities.list,列已有平台身份,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M006,adapter.identities.sync,同步平台身份,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M007,adapter.list,查看适配器列表,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/adapter/test_adapter_removal_http.py::test_preview_confirm_remove_and_reread_preserves_other_platforms,—,—,—,2,0,0
+M008,adapter.onboard.begin,开始平台接入,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M009,adapter.onboard.cancel,取消平台接入,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M010,adapter.onboard.operation,查询平台接入进度,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M011,adapter.register,登记平台适配器,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M012,adapter.reload,重载适配器,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M013,adapter.routes.add,增加投递路线,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M014,adapter.routes.candidates,查找可用路线,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M015,adapter.routes.list,查看外部投递路线,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M016,adapter.routes.remove,删除投递路线,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M017,adapter.routes.send,沿指定路线发送,应用对象返回,本轮未见结果,—,—,—,tests/daemon/routing/route_send/test_route_send_request.py::test_a_route_name_posts_to_its_one_adapter_with_attribution,—,—,0,7,0
+M018,adapter.start,启动适配器,真实进程结果,应用对象返回,—,—,tests/integration/request_http/adapter/test_adapter_removal_http.py::test_http_running_preview_requires_explicit_stop,—,—,—,1,0,0
+M019,adapter.status,查看适配器状态,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M020,adapter.stop,停止适配器,真实进程结果,应用对象返回,—,—,tests/integration/request_http/adapter/test_adapter_removal_http.py::test_http_running_preview_requires_explicit_stop,—,—,—,1,0,0
+M021,agent.attach,挂接外部 Agent,应用对象返回,应用对象返回,—,—,—,—,—,—,0,2,0
+M022,agent.cell.get,查看 Agent Cell,真实进程结果,直接或页面结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M023,agent.cell.update,应用 Agent Cell,真实进程结果,直接或页面结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M024,agent.config.rebind,重新绑定 Agent 配置,测试替身返回,本轮未见结果,1.9 INVALID_ARGUMENT / 2.9 INVALID_ARGUMENT,—,—,—,—,tests/daemon/ipc/contracts/agent/migration/test_migration_specs.py::test_real_dry_run_rebind_result_survives_with_open_nested_receipt,0,2,3
+M025,agent.create,新建 Agent,真实进程结果,直接或页面结果,1.3 RESULT / 2.3 RESULT,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,29,0
+M026,agent.destroy,删除 Agent,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M027,agent.destroy.preview,预览删除 Agent 的影响,真实进程结果,直接或页面结果,1.12 RESULT / 2.14 RESULT,—,—,—,—,—,0,3,0
+M028,agent.detach,解除外部挂接,应用对象返回,应用对象返回,—,—,—,—,—,—,0,2,0
+M029,agent.get,按标识读单个 Agent,真实进程结果,直接或页面结果,1.11 RESULT / 2.13 RESULT,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,tests/daemon/ipc/contracts/agent/admin/test_admin_specs.py::test_legal_legacy_results_pass_through_unchanged,0,2,1
+M030,agent.grant,授予 Agent 通信权,应用对象返回,应用对象返回,—,—,—,—,—,tests/daemon/ipc/contracts/agent/admin/test_admin_specs.py::test_legal_legacy_results_pass_through_unchanged,0,2,1
+M031,agent.grant.check,模拟检查权限,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M032,agent.grant.visibility,检查可见范围,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M033,agent.grants,列 Agent 通信授权,真实进程结果,直接或页面结果,—,—,—,tests/daemon/user_agent/admin/test_admin_refusals.py::test_reads_stay_allowed,—,tests/daemon/ipc/contracts/agent/admin/test_admin_specs.py::test_grants_audit_and_inventory_results_are_distinct_shapes,0,1,2
+M034,agent.harness-args.clear,清除运行器启动参数,应用对象返回,应用对象返回,—,—,—,tests/daemon/ipc/contracts/agent/harness_args/test_requests.py::test_clear_all_requires_confirmation_and_clears_historical_groups,—,—,0,5,0
+M035,agent.harness-args.get,查运行器启动参数,真实进程结果,直接或页面结果,2.11 RESULT,—,—,tests/daemon/ipc/contracts/agent/harness_args/test_requests.py::test_get_returns_sorted_previews_and_never_fails_on_historical_args,—,—,0,2,0
+M036,agent.harness-args.set,保存运行器启动参数,真实进程结果,本轮未见结果,1.10 RESULT / 2.10 RESULT,—,—,tests/daemon/ipc/contracts/agent/harness_args/test_requests.py::test_set_requires_dangerous_confirmation_then_writes_through_command,—,—,0,7,0
+M037,agent.harness-args.validate,验证运行器启动参数,真实进程结果,直接或页面结果,—,—,—,tests/daemon/ipc/contracts/agent/harness_args/test_requests.py::test_validate_reports_semantic_issues_and_always_lists_dangerous,—,—,0,3,0
+M038,agent.home-census,盘点 Agent home,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M039,agent.library.list,查 Agent 库,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M040,agent.list,查看 Agent 列表,真实进程结果,直接或页面结果,1.5 RESULT / 2.5 RESULT,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,3,0
+M041,agent.migrate.execute,执行 home 迁移,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/ipc/contracts/agent/migration/test_migration_specs.py::test_every_migration_record_phase_survives_result_validation,0,2,3
+M042,agent.migrate.preflight,预检 home 迁移,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/ipc/contracts/agent/migration/test_migration_specs.py::test_preflight_result_is_the_persisted_producer_shape,0,2,3
+M043,agent.migrate.rollback,回滚 home 迁移,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/ipc/contracts/agent/migration/test_migration_specs.py::test_every_migration_record_phase_survives_result_validation,0,2,3
+M044,agent.model.cancel,取消模型配置,应用对象返回,应用对象返回,—,—,—,—,—,—,0,2,0
+M045,agent.model.configure,配置 Agent 模型,应用对象返回,应用对象返回,—,—,—,—,—,—,0,2,0
+M046,agent.model.status,查模型配置状态,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M047,agent.provider.default,选择 Agent 默认提供者,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M048,agent.provider.login,为 Agent 引用本机提供者登录,真实进程结果,应用对象返回,—,—,tests/integration/request_http/test_http_entry_live.py::test_agent_provider_login_write_reaches_the_real_handler,—,—,—,1,2,0
+M049,agent.readiness,检查 Agent 就绪性,应用对象返回,应用对象返回,—,—,—,—,—,tests/daemon/ipc/contracts/agent/admin/test_admin_specs.py::test_legal_legacy_results_pass_through_unchanged,0,0,1
+M050,agent.rename,改 Agent 名,真实进程结果,命令关联,1.4 INVALID_AGENT_NAME / 2.4 INVALID_AGENT_NAME,中文不符合命名规则，合法名 HTTP 200 并读回，原名和地址分开核对,—,tests/daemon/user_agent/admin/test_admin_refusals.py::test_an_unauthorized_caller_keeps_its_authorization_refusal,—,—,0,3,0
+M051,agent.resolve,解析 Agent 地址,真实进程结果,直接或页面结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M052,agent.restore-policy,查或改恢复策略,真实进程结果,直接或页面结果,—,—,—,tests/daemon/user_agent/admin/test_admin_refusals.py::test_an_unauthorized_caller_keeps_its_authorization_refusal,—,tests/daemon/ipc/contracts/agent/admin/test_admin_specs.py::test_legal_legacy_results_pass_through_unchanged,0,3,1
+M053,agent.restore-threshold,设置恢复阈值,真实进程结果,本轮未见结果,1.7 RESULT / 2.7 RESULT,—,—,—,—,tests/daemon/ipc/contracts/agent/admin/test_admin_specs.py::test_legal_legacy_results_pass_through_unchanged,0,0,1
+M054,agent.revoke,撤销 Agent 通信权,应用对象返回,应用对象返回,—,—,—,—,—,tests/daemon/ipc/contracts/agent/admin/test_admin_specs.py::test_legal_legacy_results_pass_through_unchanged,0,0,1
+M055,agent.secret.grant,授予密钥使用权,真实进程结果,本轮未见结果,—,—,tests/integration/request_http/setup/test_setup_secret_http.py::test_saved_model_service_grant_over_real_http,—,—,—,2,2,0
+M056,agent.secret.list,列密钥授予,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M057,agent.secret.provider-list,查看可选密钥提供者,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/setup/test_setup_secret_http.py::test_saved_model_service_grant_over_real_http,—,—,—,2,0,0
+M058,agent.secret.revoke,撤销密钥使用权,真实进程结果,命令关联,—,—,tests/integration/request_http/setup/test_setup_secret_http.py::test_setup_secret_authority_and_unsupported_fence_over_http,—,—,—,1,0,0
+M059,agent.start,启动 Agent,应用对象返回,应用对象返回,—,—,—,tests/daemon/user_agent/admin/test_admin_refusals.py::test_an_unauthorized_caller_keeps_its_authorization_refusal,—,—,0,8,0
+M060,agent.stop,停止单个 Agent,应用对象返回,应用对象返回,—,—,—,tests/daemon/user_agent/admin/test_admin_refusals.py::test_an_unauthorized_caller_keeps_its_authorization_refusal,—,—,0,2,0
+M061,agent.tui.attach,挂接 Agent 终端流,命令关联,命令关联,—,—,—,—,—,—,0,0,0
+M062,agent.unblock,解除 Agent 阻塞,真实进程结果,命令关联,1.8 RESULT / 2.8 RESULT,—,—,tests/daemon/user_agent/admin/test_admin_refusals.py::test_an_unauthorized_caller_keeps_its_authorization_refusal,—,tests/daemon/ipc/contracts/agent/admin/test_admin_specs.py::test_legal_legacy_results_pass_through_unchanged,0,2,2
+M063,auth.login.begin,开始设备登录,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M064,auth.logout,退出账号,测试替身返回,测试替身返回,—,—,—,—,—,—,0,0,0
+M065,auth.operation.cancel,取消登录操作,测试替身返回,测试替身返回,—,—,—,—,—,—,0,0,0
+M066,auth.operation.get,读取登录操作,测试替身返回,测试替身返回,—,—,—,—,—,—,0,0,0
+M067,auth.relogin,同一账号重登,测试替身返回,测试替身返回,—,—,—,—,—,—,0,0,0
+M068,autoupdate.configure,配置自动更新与渠道,真实进程结果,本轮未见结果,1.17 UNSUPPORTED_CAPABILITY / 2.19 UNSUPPORTED_CAPABILITY,—,tests/integration/request_http/maintenance/test_update_settings_http.py::test_script_preferences_over_http,—,—,—,1,0,0
+M069,autoupdate.history,查升级历史,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M070,autoupdate.status,查自动更新设置和执行状态,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/maintenance/test_update_settings_http.py::test_script_preferences_over_http,—,—,tests/daemon/ipc/contracts/settings_assembly/test_legacy_reads.py::test_registered_maintenance_reads_keep_legacy_params_and_result,1,0,1
+M071,autoupdate.trigger,触发后台自动升级检查,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M072,avatar.image.read,读头像图片,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M073,avatar.image.upload.append,上传头像分片,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M074,avatar.image.upload.begin,发起头像上传,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M075,avatar.image.upload.commit,提交头像,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M076,avatar.list,查可选头像,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M077,avatar.set,选择头像,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M078,config.get,读取配置,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M079,conversations.admission,会话准入申请、列举、批准及撤销,应用对象返回,本轮未见结果,—,—,—,tests/daemon/conversations/group_requests/admission/test_application_http.py::test_apply_as_local_operator,—,—,0,1,0
+M080,conversations.block.edit,编辑会话块,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle,—,—,0,1,0
+M081,conversations.create,创建群聊会话,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/group_sharing/test_group_sharing.py::test_group_conversations,tests/daemon/feed/test_feed_local_orgfs.py::test_direct_can_unpublish_and_private_save_conflict_rechecks_acl_via_app_handle,—,—,1,3,0
+M082,conversations.find,查找会话,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M083,conversations.get,读取会话详情,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/group_sharing/test_group_sharing.py::test_group_conversations,—,—,—,1,0,0
+M084,conversations.group.create,建会话分组,真实进程结果,本轮未见结果,—,—,tests/integration/request_http/group_sharing/test_group_sharing.py::test_group_conversations,—,—,—,1,0,0
+M085,conversations.group.list,列会话分组,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/group_sharing/test_group_sharing.py::test_group_conversations,—,—,—,1,0,0
+M086,conversations.history,查会话历史,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/group_sharing/test_group_sharing.py::test_group_conversations,tests/daemon/ipc/subscription/test_subscription.py::test_direct_receive_wakes_after_the_backfill_is_readable,—,—,3,2,0
+M087,conversations.list,列会话,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/test_http_entry_live.py::test_epoch_change_without_a_connection_error_is_rehandshaken,—,—,—,4,0,0
+M088,conversations.members.add,增加群成员,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M089,conversations.members.publish.set,设置成员发布资格,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_direct_can_unpublish_and_private_save_conflict_rechecks_acl_via_app_handle,—,—,0,2,0
+M090,conversations.members.remove,移除群成员,应用对象返回,命令关联,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_direct_can_unpublish_and_private_save_conflict_rechecks_acl_via_app_handle,—,—,0,2,0
+M091,conversations.post,向会话发帖,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/group_sharing/test_group_sharing.py::test_group_conversations,tests/daemon/ipc/subscription/test_subscription.py::test_group_append_wakes_only_its_document_and_leaves_unary_ipc_available,—,—,1,1,0
+M092,conversations.read.mark,标记已读,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/group_sharing/test_group_sharing.py::test_group_conversations,—,—,—,1,0,0
+M093,conversations.title.set,设会话标题,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M094,conversations.unread.list,查未读,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/group_sharing/test_group_sharing.py::test_group_conversations,—,—,—,1,0,0
+M095,daemon.catalog,查运行中方法目录,真实进程结果,直接或页面结果,—,—,—,—,—,—,1,0,0
+M096,daemon.proxy.get,读取代理设置,真实进程结果,直接或页面结果,—,—,—,—,—,tests/core/edge/api/daemon_proxy/test_requests.py::test_get_distinguishes_auto_sources_without_leaking_inherited_address,0,0,7
+M097,daemon.proxy.set,写代理模式或重置,真实进程结果,命令关联,—,711da4aa4 专项补列。页面写入，独立 CLI 和 IPC 确认 off 与 auto 及修订,—,—,—,tests/core/edge/api/daemon_proxy/test_requests.py::test_real_wrapped_service_roundtrip_and_conflict,0,0,7
+M098,daemon.proxy.test,测试代理,测试替身返回,本轮未见结果,—,—,—,—,—,tests/core/edge/api/daemon_proxy/test_requests.py::test_valid_results_pass_through_registry_and_adapter,0,0,6
+M099,daemon.restart,重启 daemon,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M100,daemon.status,查询 daemon 状态,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M101,daemon.subscribe,订阅视图变化流,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,0,0
+M102,dispatch.matrix.resolve,解析运行器与模型组合,应用对象返回,本轮未见结果,—,—,—,tests/daemon/ipc/contracts/workflow/control/test_producers.py::test_real_matrix_resolution_and_invalid_tier,—,—,0,8,0
+M103,doctor.model-catalog,诊断模型目录,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/test_http_entry_live.py::test_model_catalog_reports_offline_and_unbound_over_http,—,—,tests/core/edge/adapters/provider/magpie/test_gateway.py::test_doctor_reads_only_public_directory,1,0,1
+M104,down,停止目标运行实例,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M105,feed.blocks.get,取动态块,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_direct_can_unpublish_and_private_save_conflict_rechecks_acl_via_app_handle,—,—,0,2,0
+M106,feed.blocks.like.set,点赞或取消,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle,—,—,0,1,0
+M107,feed.blocks.list,列动态块,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle,—,—,0,1,0
+M108,feed.blocks.publish,发布动态块,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_direct_can_unpublish_and_private_save_conflict_rechecks_acl_via_app_handle,—,—,0,2,0
+M109,feed.blocks.read,标记动态已读,应用对象返回,本轮未见结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle,—,—,0,1,0
+M110,feed.blocks.recover,恢复动态发布记录,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M111,feed.blocks.ref.resolve,解析动态引用,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle,—,—,0,1,0
+M112,feed.blocks.related.list,列关联动态,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle,—,—,0,1,0
+M113,feed.blocks.replies.list,列动态回复,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle,—,—,0,1,0
+M114,feed.blocks.save.set,收藏或取消,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_direct_can_unpublish_and_private_save_conflict_rechecks_acl_via_app_handle,—,—,0,2,0
+M115,feed.blocks.status,查动态状态,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle,—,—,0,1,0
+M116,hosts,查主机列表,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M117,identity.users.add,添加本地用户,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M118,identity.users.list,列本地成员与访客,真实进程结果,直接或页面结果,—,—,—,—,—,tests/daemon/ipc/contracts/settings_assembly/test_legacy_reads.py::test_registered_identity_reads_keep_legacy_ipc_params,0,0,1
+M119,identity.whoami,查询当前身份,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M120,log.page,翻页读日志,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M121,management.adapter.remove,移除适配器,真实进程结果,本轮未见结果,—,—,tests/integration/request_http/adapter/test_adapter_removal_http.py::test_preview_confirm_remove_and_reread_preserves_other_platforms,—,—,—,3,0,0
+M122,management.adapter.remove.preview,预览移除适配器,真实进程结果,本轮未见结果,—,—,tests/integration/request_http/adapter/test_adapter_removal_http.py::test_http_different_preview_version_cannot_delete_new_config,—,—,—,3,0,0
+M123,message.ack,确认收到消息,应用对象返回,应用对象返回,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_direct_can_unpublish_and_private_save_conflict_rechecks_acl_via_app_handle,—,—,0,2,0
+M124,message.member_delivery.retry,重试成员投递,应用对象返回,应用对象返回,—,—,—,—,—,—,1,0,0
+M125,message.pending.batch,批量取待办,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_message_golden.py::test_message_golden,—,—,0,1,0
+M126,message.pending.list,列待收消息,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,2,0
+M127,message.pending.wait,等待待收消息,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_message_golden.py::test_message_golden,—,—,0,1,0
+M128,message.query,按角色与条件查消息,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/test_http_entry_live.py::test_health_ready_catalog_and_two_link_reads,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,4,2,0
+M129,message.read_body,读取消息正文,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_control_golden.py::test_agent_exchanges_messages_after_its_final_routine_is_removed,—,—,0,3,0
+M130,message.reply,回复原消息,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_control_golden.py::test_agent_exchanges_messages_after_its_final_routine_is_removed,—,—,0,3,0
+M131,message.send,提交消息,真实进程结果,直接或页面结果,—,—,—,tests/daemon/feed/test_feed_local_orgfs.py::test_direct_can_unpublish_and_private_save_conflict_rechecks_acl_via_app_handle,—,—,0,13,0
+M132,message.send.key_lookup,按发送键查结果,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M133,message.send.lookup,查发送结果,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_message_golden.py::test_message_golden,—,—,1,1,0
+M134,message.settle_hint,读取消息结算提示,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_message_golden.py::test_message_golden,—,—,0,1,0
+M135,message.status,查询消息投递状态,应用对象返回,命令关联,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,2,0
+M136,mobile.pair.confirm,确认指定手机的配对请求,测试替身返回,测试替身返回,—,—,—,—,—,tests/daemon/mobile/test_methods.py::test_confirm_accepts_the_short_request_id_from_status_and_nothing_ambiguous,0,0,7
+M137,mobile.pair.create,发起移动端配对,应用对象返回,应用对象返回,—,—,—,tests/daemon/mobile/test_methods.py::test_real_daemon_application_wires_mobile_store_and_trusted_owner_uid,—,tests/daemon/mobile/test_methods.py::test_confirm_accepts_the_short_request_id_from_status_and_nothing_ambiguous,0,1,7
+M138,mobile.pair.revoke,撤销移动端配对,测试替身返回,测试替身返回,—,—,—,—,—,tests/daemon/mobile/test_methods.py::test_pair_create_wires_mobile_expose_and_rejects_unsupported_or_busy,0,0,4
+M139,mobile.pair.status,查移动端配对,真实进程结果,直接或页面结果,—,—,—,tests/daemon/mobile/test_methods.py::test_real_daemon_application_wires_mobile_store_and_trusted_owner_uid,—,tests/daemon/mobile/test_methods.py::test_confirm_accepts_the_short_request_id_from_status_and_nothing_ambiguous,0,1,3
+M140,network.expose,暴露本机服务,真实进程结果,本轮未见结果,—,—,tests/integration/request_http/network_sharing/test_network.py::test_controlled_expose_repeats_without_disclosing_target,tests/daemon/service_grants/gateway_kind/test_admission_by_kind.py::test_a_general_grant_left_by_an_unexpose_does_not_open_a_model_gateway,—,—,2,3,0
+M141,network.exposures,查暴露的端口,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/network_sharing/test_network.py::test_http_exposures_preserve_rejected_count_and_hide_details,—,—,—,1,0,0
+M142,network.modelGateway,查询模型网关,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/network_sharing/test_network.py::test_controlled_expose_repeats_without_disclosing_target,—,—,—,2,0,0
+M143,network.peerKey,查询连接对端,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M144,network.unexpose,停止暴露服务,应用对象返回,本轮未见结果,—,—,—,tests/daemon/service_grants/gateway_kind/test_admission_by_kind.py::test_a_general_grant_left_by_an_unexpose_does_not_open_a_model_gateway,—,—,0,7,0
+M145,notifications.list,列通知,真实进程结果,直接或页面结果,—,—,—,—,—,tests/daemon/ipc/contracts/declared_only/test_notifications.py::test_account_switch_cannot_list_or_acknowledge_another_inbox,0,0,10
+M146,notifications.seen,标记通知已看,真实进程结果,本轮未见结果,1.16 INVALID_ARGUMENT / 2.18 RESULT,—,—,—,—,tests/daemon/ipc/contracts/declared_only/test_notifications.py::test_account_switch_cannot_list_or_acknowledge_another_inbox,0,0,3
+M147,notifications.status,读取通知状态,真实进程结果,直接或页面结果,—,—,—,—,—,tests/daemon/ipc/contracts/declared_only/test_notifications.py::test_account_switch_cannot_list_or_acknowledge_another_inbox,0,0,5
+M148,onboarding.device.ensure,保证引导设备就绪,测试替身返回,测试替身返回,—,—,—,—,—,—,0,0,0
+M149,onboarding.initialize,初始化引导环境,测试替身返回,测试替身返回,—,—,—,—,—,—,0,0,0
+M150,onboarding.status,读取引导进度,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M151,org.acl.grant,增加组织 ACL,应用对象返回,本轮未见结果,—,—,—,tests/daemon/org/acl_entry_gate/test_org_acl_entry_gate.py::test_grant_revoke_ls_and_until_expiry_drive_the_gate,—,—,0,4,0
+M152,org.acl.ls,列组织 ACL,应用对象返回,本轮未见结果,—,—,—,tests/daemon/org/acl_entry_gate/test_org_acl_entry_gate.py::test_grant_revoke_ls_and_until_expiry_drive_the_gate,—,—,0,1,0
+M153,org.acl.revoke,撤销组织 ACL,应用对象返回,本轮未见结果,—,—,—,tests/daemon/org/acl_entry_gate/test_org_acl_entry_gate.py::test_grant_revoke_ls_and_until_expiry_drive_the_gate,—,—,0,2,0
+M154,org.address,查看组织地址,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,0,0
+M155,org.authority.configure,配置组织权威端,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/org/network/uuid_claim/test_authority_interface.py::test_owner_changes_the_set_and_network_status_shows_both_devices,0,0,1
+M156,org.create,创建组织,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/service_sharing/test_grant_http_live.py::test_gateway_grant_read_revoke_and_readback,tests/daemon/org/acl_entry_gate/test_org_acl_entry_gate.py::test_a_self_reported_user_proxy_name_does_not_open_the_gate,—,tests/daemon/ipc/contracts/org/test_org_write_specs.py::test_every_handler_forwards_to_the_real_ipc_entry,10,10,4
+M157,org.delete,删除组织,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/test_org_http_live.py::test_batch_one_member_lifecycle_methods_are_http_routed,—,—,—,1,0,0
+M158,org.fetch,获取组织上下文,真实进程结果,应用对象返回,—,—,tests/integration/request_http/test_org_http_live.py::test_org_fetch_orgfs_success_uses_the_declared_write_route,—,—,tests/daemon/ipc/contracts/org/test_org_specs.py::test_org_fetch_handler_forwards_to_the_real_app_entry,8,0,6
+M159,org.invite,生成组织邀请,真实进程结果,测试替身返回,—,—,tests/integration/request_http/test_org_http_live.py::test_org_invite_success_returns_the_three_real_link_forms,tests/daemon/org/test_org_join_identity.py::test_first_join_through_two_daemon_applications,—,tests/daemon/ipc/contracts/org/test_org_write_specs.py::test_every_handler_forwards_to_the_real_ipc_entry,3,2,3
+M160,org.join,加入组织,应用对象返回,本轮未见结果,—,—,—,tests/daemon/org/test_org_join_identity.py::test_first_join_through_two_daemon_applications,—,tests/daemon/ipc/contracts/org/test_org_write_specs.py::test_every_handler_forwards_to_the_real_ipc_entry,2,3,16
+M161,org.join.confirm,确认加入组织,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,0,0
+M162,org.join.preview,预览加入组织,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,0,0
+M163,org.leave,退出组织,未见正常结果,本轮未见结果,—,—,—,—,—,—,1,0,0
+M164,org.list,查看组织列表,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/test_org_http_live.py::test_batch_one_member_lifecycle_methods_are_http_routed,—,—,tests/daemon/ipc/contracts/org/test_org_specs.py::test_org_list_handler_forwards_to_the_real_ipc_entry,5,0,6
+M165,org.network,查看组织网络,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/test_org_http_live.py::test_batch_two_network_repair_and_publish_are_http_routed,—,—,tests/daemon/ipc/contracts/org/test_org_network_specs.py::test_each_network_handler_forwards_to_its_ipc_entry,1,0,2
+M166,org.publish,发布组织上下文,真实进程结果,应用对象返回,—,—,tests/integration/request_http/test_org_http_live.py::test_batch_two_network_repair_and_publish_are_http_routed,—,—,tests/daemon/ipc/contracts/org/test_org_network_specs.py::test_publish_forwards_to_the_real_application_entry,1,0,2
+M167,org.remove,移除组织成员,真实进程结果,本轮未见结果,—,—,tests/integration/request_http/test_org_http_live.py::test_batch_one_member_lifecycle_methods_are_http_routed,—,—,—,1,0,0
+M168,org.rename,改组织名,真实进程结果,直接或页面结果,—,—,—,—,—,tests/daemon/ipc/contracts/org/test_org_specs.py::test_rename_handler_forwards_to_the_new_daemon_entry,1,0,2
+M169,org.repair,修复组织,真实进程结果,本轮未见结果,—,—,tests/integration/request_http/test_org_http_live.py::test_batch_two_network_repair_and_publish_are_http_routed,—,—,tests/daemon/ipc/contracts/org/test_org_network_specs.py::test_each_network_handler_forwards_to_its_ipc_entry,1,0,1
+M170,org.request,提交加入申请,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,12,0
+M171,org.request_policy.set,设置组织申请策略,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,0,0
+M172,org.resolve,解析组织对象,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M173,org.use,选择当前组织,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M174,orgfs.checkout,检出空间内容,真实进程结果,命令关联,1.39 RESULT / 1.40 RESULT / 2.41 RESULT / 2.42 RESULT,—,—,—,tests/integration/orgfs/commands/test_orgfs_checkout_cli.py::test_checkout_cli_end_to_end,—,0,0,0
+M175,orgfs.create,建空间,真实进程结果,应用对象返回,1.18 RESULT / 1.42 RESULT / 2.20 RESULT / 2.45 RESULT,—,—,—,tests/daemon/orgfs/addressing/test_orgfs_uri.py::test_cross_space_and_malformed_uris_are_typed_errors,—,0,0,0
+M176,orgfs.export,导出到本机,真实进程结果,命令关联,—,—,tests/integration/request_http/test_http_entry_live.py::test_orgfs_export_and_import_use_the_trusted_local_owner,—,—,—,1,0,0
+M177,orgfs.import,导入本机文件,真实进程结果,命令关联,—,—,tests/integration/request_http/test_http_entry_live.py::test_orgfs_export_and_import_use_the_trusted_local_owner,—,—,—,1,0,0
+M178,orgfs.invite,邀请空间成员,真实进程结果,本轮未见结果,1.19 RESULT / 2.21 RESULT,—,—,—,tests/integration/orgfs/commands/test_orgfs_checkout_cli.py::test_checkout_cli_end_to_end,—,0,0,0
+M179,orgfs.join,加入空间,真实进程结果,本轮未见结果,1.41 RESULT / 2.44 RESULT,—,—,—,—,—,0,0,0
+M180,orgfs.ls,列空间目录项,真实进程结果,直接或页面结果,1.31 RESULT / 2.33 RESULT,—,tests/integration/request_http/test_org_http_live.py::test_orgfs_ls_recursive_returns_nested_paths_over_authenticated_http,—,tests/daemon/orgfs/addressing/test_orgfs_uri.py::test_orgfs_ls_recursive_returns_descendants_through_the_daemon_entry,—,1,0,0
+M181,orgfs.members,列空间成员,真实进程结果,直接或页面结果,1.20 RESULT / 1.22 RESULT / 2.22 RESULT / 2.24 RESULT,—,—,—,—,—,0,0,0
+M182,orgfs.mkdir,建目录,真实进程结果,命令关联,1.24 RESULT / 2.26 RESULT,—,tests/integration/request_http/test_org_http_live.py::test_orgfs_ls_recursive_returns_nested_paths_over_authenticated_http,—,tests/daemon/orgfs/addressing/test_orgfs_uri.py::test_orgfs_ls_recursive_returns_descendants_through_the_daemon_entry,—,1,0,0
+M183,orgfs.move,移动或改名,真实进程结果,命令关联,1.30 RESULT / 2.32 RESULT,—,—,—,tests/daemon/orgfs/addressing/test_orgfs_uri.py::test_uri_is_stable_across_move_trash_and_restore,—,0,0,0
+M184,orgfs.read,读空间文件内容,真实进程结果,应用对象返回,1.26 RESULT / 1.35 unknown-doc / 2.28 RESULT / 2.37 RESULT,—,tests/integration/request_http/test_http_entry_live.py::test_orgfs_write_create_only_is_rejected_for_binary_writes,—,tests/integration/orgfs/commands/test_orgfs_cli_daemon.py::test_daemon_orgfs_surface_and_local_ro_gate,—,3,0,0
+M185,orgfs.remove,删除文件,真实进程结果,命令关联,1.32 RESULT / 2.34 RESULT,—,—,—,tests/daemon/orgfs/addressing/test_orgfs_uri.py::test_uri_is_stable_across_move_trash_and_restore,—,0,1,0
+M186,orgfs.remove_member,移除空间成员,真实进程结果,本轮未见结果,1.21 RESULT / 2.23 RESULT,—,—,—,—,—,0,0,0
+M187,orgfs.resolve,解析文件标识,真实进程结果,命令关联,1.28 RESULT / 2.30 RESULT,—,—,—,tests/daemon/orgfs/addressing/test_orgfs_uri.py::test_stat_and_resolve_round_trip_through_daemon,—,0,0,0
+M188,orgfs.restore,恢复回收站条目,真实进程结果,命令关联,1.34 unknown-doc / 2.36 RESULT,—,tests/integration/request_http/test_http_entry_live.py::test_orgfs_restore_takes_the_trash_node_without_a_version,—,tests/daemon/orgfs/addressing/test_orgfs_uri.py::test_uri_is_stable_across_move_trash_and_restore,—,2,0,0
+M189,orgfs.space_purge,执行空间清理,真实进程结果,本轮未见结果,1.44 RESULT / 2.47 RESULT,—,—,—,—,—,0,0,0
+M190,orgfs.spaces,列空间,真实进程结果,直接或页面结果,1.43 RESULT / 1.45 RESULT / 2.46 RESULT / 2.48 RESULT,—,—,—,—,—,1,0,0
+M191,orgfs.stat,查文件元信息,真实进程结果,本轮未见结果,1.27 RESULT / 2.29 RESULT,—,—,—,tests/daemon/orgfs/addressing/test_orgfs_uri.py::test_stat_and_resolve_round_trip_through_daemon,—,0,0,0
+M192,orgfs.status,查空间状态,真实进程结果,直接或页面结果,1.38 RESULT / 2.40 RESULT,—,—,—,—,—,0,0,0
+M193,orgfs.trash,查回收站,真实进程结果,命令关联,1.33 RESULT / 2.35 RESULT,—,—,—,tests/daemon/orgfs/addressing/test_orgfs_uri.py::test_uri_is_stable_across_move_trash_and_restore,—,0,0,0
+M194,orgfs.watch,按版本查空间变化,真实进程结果,命令关联,1.37 RESULT / 2.39 RESULT,—,—,—,tests/integration/orgfs/commands/test_orgfs_cli_daemon.py::test_daemon_orgfs_surface_and_local_ro_gate,—,0,0,0
+M195,orgfs.write,写文件,真实进程结果,应用对象返回,1.25 RESULT / 2.27 RESULT,—,tests/integration/request_http/test_http_entry_live.py::test_orgfs_write_create_only_never_clears_existing_text,tests/daemon/org/acl_entry_gate/test_org_acl_entry_gate.py::test_grant_revoke_ls_and_until_expiry_drive_the_gate,tests/daemon/org/acl_entry_gate/test_org_acl_entry_gate.py::test_grant_revoke_ls_and_until_expiry_drive_the_gate,—,5,6,0
+M196,outbox.list,读发件记录,真实进程结果,直接或页面结果,—,—,—,tests/daemon/golden/test_message_golden.py::test_message_golden,—,—,0,1,0
+M197,outbox.prune,清理发件箱,真实进程结果,直接或页面结果,—,—,—,tests/daemon/golden/test_message_golden.py::test_message_golden,—,—,0,1,0
+M198,pac.actor.stop,停止受管执行者,应用对象返回,本轮未见结果,—,—,—,tests/daemon/ipc/contracts/pac/pac_write_contracts/test_pac_control_real_results.py::test_producer_control_graph_activate_close_and_actor_stop,—,—,0,3,0
+M199,pac.flag.reset,让当前请求重新执行,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,7,0
+M200,pac.flag.set,设置工作标记,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,8,0
+M201,pac.gc.preview,预览工作流清理,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,1,0
+M202,pac.graph.activate,激活任务图,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,3,0
+M203,pac.graph.close,关闭任务图,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,4,0
+M204,ping,探测 daemon 存活和阶段,真实进程结果,直接或页面结果,1.1 RESULT / 1.47 RESULT / 2.1 RESULT / 2.50 RESULT,—,—,tests/daemon/ipc/subscription/test_subscription.py::test_group_append_wakes_only_its_document_and_leaves_unary_ipc_available,—,—,0,1,0
+M205,progress.list,查询进度清单,真实进程结果,直接或页面结果,—,—,—,tests/daemon/golden/test_message_golden.py::test_message_golden,—,—,3,1,0
+M206,ps,查进程、成员与运行状态,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M207,routine.add,登记例行任务,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_control_golden.py::test_agent_exchanges_messages_after_its_final_routine_is_removed,—,—,0,2,0
+M208,routine.audit,查询例行任务审计,应用对象返回,本轮未见结果,1.13 PAC_PRINCIPAL_UNVERIFIED / 2.15 PAC_PRINCIPAL_UNVERIFIED,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M209,routine.list,列例行任务,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_control_golden.py::test_agent_exchanges_messages_after_its_final_routine_is_removed,—,—,0,4,0
+M210,routine.pause,暂停例行任务,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,3,0
+M211,routine.plan,校验例行任务计划,应用对象返回,测试替身返回,—,—,—,tests/daemon/ipc/contracts/routine/test_routine_plan_relay.py::test_worker_relay_plans_through_daemon_and_cli,—,—,0,2,0
+M212,routine.remove,移除例行任务,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_control_golden.py::test_agent_exchanges_messages_after_its_final_routine_is_removed,—,—,0,2,0
+M213,routine.resume,恢复例行任务,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M214,routine.set,替换例行任务,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,2,0
+M215,routine.status,查看例行任务状态,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M216,service.connect,使用组织服务,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/service_grants/requests/test_grant_origin_status.py::test_grant_blocked_by_both_names_has_no_status,1,0,3
+M217,service.disconnect,断开组织服务,真实进程结果,命令关联,—,—,tests/integration/request_http/service_sharing/test_service_http.py::test_service_admission_and_redaction,—,—,—,1,0,0
+M218,service.grant,授予服务使用权,真实进程结果,本轮未见结果,—,—,tests/integration/request_http/service_sharing/test_grant_http_live.py::test_gateway_grant_read_revoke_and_readback,tests/daemon/service_grants/gateway_kind/test_admission_by_kind.py::test_a_general_grant_left_by_an_unexpose_does_not_open_a_model_gateway,—,—,3,7,0
+M219,service.grants,查服务授权,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/service_sharing/test_grant_http_live.py::test_gateway_grant_read_revoke_and_readback,tests/daemon/service_grants/gateway_kind/test_admission_by_kind.py::test_a_general_grant_left_by_an_unexpose_does_not_open_a_model_gateway,—,tests/daemon/service_grants/requests/test_grant_origin_status.py::test_grant_blocked_by_both_names_has_no_status,3,4,5
+M220,service.guide,获取服务使用说明,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/service_grants/requests/test_grant_origin_status.py::test_grant_blocked_by_both_names_has_no_status,1,0,3
+M221,service.list,查看组织服务,真实进程结果,直接或页面结果,—,—,tests/integration/request_http/service_sharing/test_service_http.py::test_service_admission_and_redaction,—,—,—,1,0,0
+M222,service.revoke,撤销服务使用权,真实进程结果,本轮未见结果,—,—,tests/integration/request_http/service_sharing/test_grant_http_live.py::test_gateway_grant_read_revoke_and_readback,—,—,—,2,0,0
+M223,shutdown,请求当前 daemon 有序停机,应用对象返回,应用对象返回,—,—,—,—,—,—,0,0,0
+M224,targets,查可联系目标,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M225,teleport.run,迁移 Agent 及会话,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/teleport/source/surface/test_handler.py::test_run_and_dry_run_reach_the_same_service,0,0,5
+M226,top.inspect,检查单项运行数据,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M227,top.snapshot,取运行情况快照,真实进程结果,直接或页面结果,—,—,—,—,—,—,0,0,0
+M228,upgrade.steps.run,执行升级后的迁移步骤,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/ipc/contracts/settings_assembly/test_legacy_reads.py::test_upgrade_apply_validation_remains_with_its_handler,0,0,1
+M229,upgrade.steps.status,查迁移步骤,真实进程结果,直接或页面结果,—,—,—,—,—,tests/daemon/ipc/contracts/settings_assembly/test_legacy_reads.py::test_registered_maintenance_reads_keep_legacy_params_and_result,0,0,1
+M230,user.device.approve,批准设备,应用对象返回,应用对象返回,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_serving_application_composes_owner_orgfs_from_the_bound_home,—,tests/daemon/cells/user/devices/test_device_operator.py::test_corrupt_replicated_event_fails_as_unavailable,0,1,14
+M231,user.device.list,列个人设备,占位拒绝,占位拒绝,—,—,—,—,—,—,0,0,0
+M232,user.device.pairing.confirm,确认设备配对,测试替身返回,测试替身返回,—,—,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_pairing_cli_transports_public_records_and_explicit_fingerprints,0,0,4
+M233,user.device.pairing.join,加入设备配对,测试替身返回,测试替身返回,—,—,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_pairing_cli_transports_public_records_and_explicit_fingerprints,0,0,4
+M234,user.device.pairing.propose,发起设备配对,测试替身返回,测试替身返回,—,—,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_pairing_cli_transports_public_records_and_explicit_fingerprints,0,0,4
+M235,user.device.receiver.select,选择接收设备,测试替身返回,测试替身返回,—,—,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_receiver_cli_passes_the_exact_vote_for_one_route_and_revision,0,0,2
+M236,user.device.receiver.vote,为接收设备投票,测试替身返回,测试替身返回,—,—,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_receiver_cli_passes_the_exact_vote_for_one_route_and_revision,0,0,2
+M237,user.device.registerLocal,登记本机设备,测试替身返回,测试替身返回,—,—,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_register_local_signs_only_the_confirmed_device_key_and_generation,0,0,4
+M238,user.device.status,查用户设备,应用对象返回,应用对象返回,—,—,—,tests/daemon/cells/user/devices/test_device_operator.py::test_serving_application_composes_owner_orgfs_from_the_bound_home,—,tests/daemon/cells/user/devices/test_device_operator.py::test_history_requires_both_local_approval_and_confirmed_pairing,0,1,10
+M239,user.profile.get,取个人资料,测试替身返回,测试替身返回,1.2 CALLER_NOT_AUTHORIZED / 2.2 CALLER_NOT_AUTHORIZED,—,—,—,—,—,0,0,0
+M240,user.profile.set,写个人资料,测试替身返回,测试替身返回,—,—,—,—,—,—,0,0,0
+M241,user.provider.catalog,查提供者目录,测试替身返回,测试替身返回,—,—,—,—,—,tests/core/edge/api/provider/test_account_requests.py::test_managed_provider_error_maps_to_conflict_and_allows_read_recovery,0,0,9
+M242,user.provider.list,查看个人模型提供者,应用对象返回,测试替身返回,—,—,—,tests/daemon/provider_keys/ipc/test_preauthorize.py::test_a_stored_interactive_row_no_longer_marks_the_peer,—,tests/core/edge/api/provider/test_account_requests.py::test_enumeration_uses_composed_accounts_without_owner_store,1,7,2
+M243,user.provider.login,登录个人模型提供者,应用对象返回,测试替身返回,—,—,—,tests/daemon/provider_keys/ipc/test_handlers.py::test_write_only_value_inside_utf8_byte_bounds_reaches_the_service,—,tests/core/edge/api/provider/test_account_requests.py::test_two_create_only_requests_in_one_daemon_save_once,1,9,6
+M244,user.provider.login.callback,提交提供者登录回调,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,0,1
+M245,user.provider.login.cancel,取消提供者登录,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,0,0
+M246,user.provider.login.status,查提供者登录进度,测试替身返回,测试替身返回,—,—,—,—,—,tests/core/edge/api/provider/test_login_status_wait.py::test_wait_seconds_reaches_the_accounts_wait,0,0,3
+M247,user.provider.logout,登出个人模型提供者,应用对象返回,本轮未见结果,—,—,—,tests/daemon/provider_keys/ipc/test_preauthorize.py::test_interactive_session_peer_is_refused,—,—,1,6,2
+M248,user.provider.models,查提供者模型,测试替身返回,测试替身返回,—,—,—,—,—,tests/core/edge/api/provider/test_account_requests.py::test_model_choices_are_a_separate_read_with_no_credential_authority,0,0,1
+M249,user.provider.setEnabled,启用或禁用提供者,测试替身返回,测试替身返回,—,—,—,—,—,tests/core/edge/api/provider/test_switch_requests.py::test_set_enabled_valid_targets_pass_ipc_and_http,0,0,4
+M250,user.provider.tools.cancel,取消工具安装,测试替身返回,测试替身返回,—,—,—,—,—,tests/core/edge/api/provider/test_device_tool_ownership.py::test_concurrent_installs_share_only_their_daemon_and_stop_before_publication,0,0,1
+M251,user.provider.tools.inspect,检查提供者工具,测试替身返回,测试替身返回,—,—,—,—,—,tests/core/edge/api/provider/test_device_tools.py::test_operator_only_and_fixed_arguments,0,0,2
+M252,user.provider.tools.install,安装提供者工具,测试替身返回,测试替身返回,—,—,—,—,—,tests/core/edge/api/provider/test_device_tool_ownership.py::test_concurrent_installs_share_only_their_daemon_and_stop_before_publication,0,0,4
+M253,user.provider.tools.operation,查工具操作进度,测试替身返回,测试替身返回,—,—,—,—,—,tests/core/edge/api/provider/test_device_tool_ownership.py::test_concurrent_installs_share_only_their_daemon_and_stop_before_publication,0,0,2
+M254,user.provider.update,更新提供者配置,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,0,1
+M255,userKey.renew,续期用户密钥,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,3,0
+M256,userKey.revoke,撤销用户密钥,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,3,0
+M257,userKey.rotate,轮换用户密钥,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,3,0
+M258,userKey.sign,按允许用途签名,未见正常结果,本轮未见结果,—,—,—,—,—,—,0,3,0
+M259,userKey.status,查用户密钥,真实进程结果,直接或页面结果,—,—,—,tests/daemon/user_key/test_policy_ipc.py::test_ipc_reserved_purpose_and_lifecycle_refuse,—,—,0,2,0
+M260,worker.channel.request,请求执行者通道,应用对象返回,应用对象返回,—,—,—,tests/daemon/ipc/contracts/routine/test_routine_plan_relay.py::test_worker_relay_plans_through_daemon_and_cli,—,—,0,4,0
+M261,workflow.cancel,取消工作流,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M262,workflow.complete,完成节点,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,tests/daemon/ipc/contracts/workflow/control/test_remote.py::test_remote_outcome_requires_its_own_receipt_keys,0,8,2
+M263,workflow.expansion.plan,展开工作流计划,应用对象返回,本轮未见结果,—,—,—,tests/daemon/pac/authority/test_managed_owner.py::test_managed_expansion_checks_live_identity_at_preflight_and_commit,—,—,0,1,0
+M264,workflow.fail,报告节点失败,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,tests/daemon/ipc/contracts/workflow/control/test_remote.py::test_remote_outcome_requires_its_own_receipt_keys,0,5,2
+M265,workflow.history.list,列旧工作流历史,应用对象返回,命令关联,1.15 PAC_PRINCIPAL_UNVERIFIED / 2.17 PAC_PRINCIPAL_UNVERIFIED,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,3,0
+M266,workflow.history.status,查旧工作流状态,应用对象返回,本轮未见结果,—,—,—,tests/daemon/ipc/contracts/workflow/workflow_state_contracts/test_history_status_and_compat.py::test_real_history_status_minimal_and_dynamic_sqlite_scalars_registered,—,—,0,5,0
+M267,workflow.list,列工作流,应用对象返回,命令关联,1.14 PAC_PRINCIPAL_UNVERIFIED / 2.16 PAC_PRINCIPAL_UNVERIFIED,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M268,workflow.node.context,查节点执行上下文,应用对象返回,本轮未见结果,—,—,—,tests/daemon/ipc/contracts/workflow/test_node_context.py::test_actor_association_uses_daemon_identity_not_client_environment,—,—,0,7,0
+M269,workflow.node.inspect,查节点详情,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M270,workflow.plan,校验工作流计划,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,7,0
+M271,workflow.remote.current,查远端当前任务,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/ipc/contracts/workflow/control/test_remote.py::test_native_consumer_round_trips_actual_unexpired_grant,0,1,3
+M272,workflow.start,启动任务图,应用对象返回,本轮未见结果,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,6,1
+M273,workflow.status,查工作流状态,应用对象返回,应用对象返回,—,—,—,tests/daemon/golden/test_control_golden.py::test_control_golden,—,—,0,1,0
+M274,workflow.worker.restart,重启执行者,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/ipc/contracts/workflow/control/test_worker_outcomes.py::test_worker_owner_success,0,2,2
+M275,workflow.worker.stop,停止执行者,测试替身返回,本轮未见结果,—,—,—,—,—,tests/daemon/ipc/contracts/workflow/control/test_worker_outcomes.py::test_worker_owner_success,0,2,2
