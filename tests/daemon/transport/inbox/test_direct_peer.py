@@ -180,6 +180,42 @@ def test_verified_accounts_share_both_directions_and_history(people):
         assert not app._inbox.outbox_items()
 
 
+@pytest.mark.parametrize("other_receipt", [False, True])
+def test_human_dm_does_not_consult_legacy_agent_delivery(people, monkeypatch, other_receipt):
+    from uuid import NAMESPACE_URL, uuid5
+
+    from mobe.core.domain.messaging.inbox import SubmissionResult
+    from mobe.core.runtime.ports.interface import UserDeliveryResult
+    from mobe.kernel import ipc_errors
+    from tests.daemon.conversations.user_target.user_target_support import conversation_entries, operator_send
+
+    first, second = people
+    operation = "shared-operation"
+    key = f"key-{operation}:{BOB}:0"
+    legacy_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{key}"))
+    expected = str(uuid5(NAMESPACE_URL, f"mobe:dm:{ALICE}:{key}"))
+    queries = []
+
+    def unknown(request):
+        queries.append(request.message_id)
+        return UserDeliveryResult(request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
+
+    monkeypatch.setattr(first._user_delivery, "legacy_receipt", unknown, raising=False)
+    if other_receipt:
+        monkeypatch.setattr(
+            first._inbox, "submission_result_for_message",
+            lambda mid: SubmissionResult(mid, accepted=True, queued=False) if mid == legacy_id else None,
+        )
+    for _ in range(2):
+        sent = operator_send(first, BOB, operation, sender=ALICE)
+        assert sent["ok"] and sent["messageId"] == expected
+    assert not queries and not first._user_delivery.requests
+    pending, = first._inbox.outbox_items()
+    first._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    row, = conversation_entries(second, BOB, sent["conversationId"])
+    assert (row["messageId"], row["from"], row["to"]) == (expected, ALICE, BOB)
+
+
 def test_missing_current_binding_never_calls_push(people):
     from mobe.kernel import DaemonRequestError, ipc_errors
     from tests.daemon.conversations.user_target.user_target_support import operator_send
