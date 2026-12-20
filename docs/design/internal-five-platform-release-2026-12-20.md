@@ -147,6 +147,25 @@
 - **检测：** 每次自动签名都在清单里记录证书指纹、Team ID、公证提交 ID 和 Authenticode 主体。编排器核对它们等于仓库里登记的期望值，不等就在提交点之前停止。负责人可以定期对照 Apple 的公证历史与清单，找出不在清单里的提交。
 - **处置：** 写一份轮换手册（新增到 `docs/guides/macos-signing-secrets.md` 与 `ios-testflight.md`）：撤销自动轨道证书和 key、清空环境 secret、在 R2 上把受影响版本的清单标为 `revoked`、install.sh 拒绝安装 `revoked` 版本。
 
+### 4.6 证书到期与续期提醒
+
+Apple 现在签发的 Developer ID Application 证书有效期约 13 个月，不是过去的 5 年（P1 实测，2026-12-20）。Apple Distribution 证书有效期为 1 年。证书到期后，签名作业会失败；对应轨道的自动发布在签名一步停止。
+
+| 证书 | 所在环境 | 到期日 |
+| --- | --- | --- |
+| Developer ID Application（stable） | `release-signing` | 2027-12-19 |
+| Developer ID Application（internal / nightly） | `macos-auto-signing` | 2028-01-19 |
+| Apple Distribution（stable 与自动轨道各一张） | `release-signing`、`ios-auto-upload` | P1 完成时补记 |
+
+API key 没有到期日，不在此列。P1 的实施范围包括以下四项：
+
+1. **登记文件。** 在仓库里提交一份不含 secret 的证书登记，每张签名证书一行：类型、所在环境、公开的 SHA-256 指纹和到期日（`notAfter`）。
+2. **指纹核对。** 签名作业导入证书后，核对实际证书的指纹与登记一致，不一致就停止。这样登记不会与环境里的 secret 脱节，并与 4.5 的检测共用同一份数据。
+3. **到期检查。** 新增脚本 `scripts/ci/check_signing_cert_expiry.py`。它只读登记文件，不使用 secret，在 gate 的静态作业和 `nightly-auto.yml` 的摘要中运行：
+   - 距到期不足 60 天时输出 `::warning::`；
+   - 已过期时输出 `::error::`，让自动发布在准入阶段就带明确原因停止，而不是在签名作业中失败。
+4. **ROADMAP 条目。** 写入两张 Developer ID 证书的到期日、触发条件（上述 60 天警告）、续期步骤（按 P1 操作手册重新申请、导出、写入环境、更新登记），以及续期后如何验证。
+
 ## 5. 问题三：桌面包放在哪里，install.sh 怎样找到它
 
 ### 选项
@@ -255,7 +274,7 @@
 
 | 阶段 | 内容 | 依赖 | 拟建 impl 子议题 |
 | --- | --- | --- | --- |
-| P1 | 建立 `macos-auto-signing`、`ios-auto-upload`（负责人在 GitHub 设置中操作，另申请证书与 key）；`package-clients.yml` 允许 internal/nightly 使用 `signing=formal` 并走新环境；`testflight.yml` 按轨道选择环境，描述文件名改由 `IOS_APPSTORE_PROFILE_NAME` 变量提供；扩展签名策略测试；更新 KP-100 | 本设计合入 | #1473：自动轨道签名环境与策略固定 |
+| P1 | 建立 `macos-auto-signing`、`ios-auto-upload`（负责人在 GitHub 设置中操作，另申请证书与 key）；`package-clients.yml` 允许 internal/nightly 使用 `signing=formal` 并走新环境；`testflight.yml` 按轨道选择环境，描述文件名改由 `IOS_APPSTORE_PROFILE_NAME` 变量提供；扩展签名策略测试；更新 KP-100；证书登记、指纹核对、到期检查（提前 60 天警告）与 ROADMAP 续期条目（4.6） | 本设计合入 | #1473：自动轨道签名环境与策略固定 |
 | P2 | 编排器 `track-release.yml`（由 `internal-publish.yml` 演进）、清单契约、提交点顺序、按端续跑；`release` 作业去掉 `--clobber`；nightly 晋升改派编排器；`bootstrap-manifest.json` 的 track 跟随打包轨道 | P1 | #1473：三轨五端编排器与发布清单 |
 | P2b | 桌面包复用 wheel-release 的 stage wheel（可选） | P2 | #1473：桌面包种子与 R2 wheel 字节统一 |
 | P3 | R2 `desktop/<track>/<version>/` 写入与保留期；Info.plist 三个新键；install.sh 在 macOS 上安装 app；回执 `app` 块与契约 | P2 | #1474：install.sh 在 macOS 安装 mobe.app |
