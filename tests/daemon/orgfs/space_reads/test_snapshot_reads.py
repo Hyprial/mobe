@@ -14,6 +14,9 @@
 #   truncation (local, remote in both delivery orders), move, remove, restore,
 #   permanent removal, a byte write over a text path, a member removal on the
 #   peer and content eviction.
+# - Critic review of #1590: a moved path is published with its node's ``id:``
+#   entry, so its first read does not queue behind a parked commit; the byte
+#   limits count UTF-8 bytes, not characters.
 # - Parity guards pin what the snapshot must keep returning: the node row, a
 #   content revision that moves with every commit, recorded authors, and the
 #   facade's error for a missing path.  They pass before the snapshot exists.
@@ -320,5 +323,67 @@ def test_evicted_documents_keep_published_reads_equal_to_locked_reads() -> None:
         _assert_parity(node.fs, space_id, *paths)
         node.fs.write_text(space_id, paths[0], "changed")
         _assert_parity(node.fs, space_id, *paths)
+    finally:
+        node.close()
+
+
+def test_a_moved_path_is_read_lock_free_while_a_commit_is_parked() -> None:
+    node = ParkedNode(OWNER, "node-a")
+    try:
+        space_id = node.fs.create_space("team").space_id
+        node.fs.mkdir(space_id, "sub")
+        info = node.fs.write_text(space_id, PATH, "moved text")
+        _assert_parity(node.fs, space_id, PATH, f"id:{info.node_id}")
+        moved = node.fs.move(space_id, PATH, f"sub/{PATH}")
+        probe = SpaceLockProbe(node.fs, space_id)
+        node.stores.park()
+        writer, _written = start(lambda: node.fs.write_text(space_id, "other.txt", "busy"))
+        try:
+            assert node.stores.parked.wait(5.0)
+            probe.reset()
+            reader = bounded(lambda: (
+                node.fs.read_text(space_id, f"sub/{PATH}"),
+                node.fs.stat(space_id, f"sub/{PATH}"),
+                node.fs.read_text_snapshot(space_id, f"sub/{PATH}"),
+            ))
+            answered = reader.done
+        finally:
+            node.stores.release.set()
+        writer.join(5.0)
+
+        assert answered, "the first read of the moved path queued behind the parked commit"
+        assert reader.ident is not None and probe.count(reader.ident) == 0, probe.holds
+        text, info_after, snapshot = reader.value
+        assert text == ("moved text", moved.version)
+        assert info_after.path == f"sub/{PATH}"
+        assert snapshot.content == "moved text"
+    finally:
+        node.stores.release.set()
+        node.close()
+
+
+@pytest.mark.parametrize(("count", "kept"), [(524_288, True), (524_289, False)])
+def test_the_per_entry_limit_counts_utf8_bytes(count: int, kept: bool) -> None:
+    node = Node(OWNER, "node-a")
+    try:
+        space_id = node.fs.create_space("team").space_id
+        info = node.fs.write_text(space_id, PATH, "é" * count)
+        published = node.fs._registry(space_id).snapshots
+        assert (f"id:{info.node_id}" in published) is kept
+        assert node.fs.read_text(space_id, PATH)[0] == "é" * count
+    finally:
+        node.close()
+
+
+def test_the_table_limit_counts_utf8_bytes() -> None:
+    from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.tree_ops import SNAPSHOT_BYTES
+
+    node = Node(OWNER, "node-a")
+    try:
+        space_id = node.fs.create_space("team").space_id
+        for index in range(12):
+            node.fs.write_text(space_id, f"{index}.txt", "é" * 500_000)
+        published = node.fs._registry(space_id).snapshots
+        assert sum(len(entry.content.encode("utf-8")) for entry in published.values()) <= SNAPSHOT_BYTES
     finally:
         node.close()

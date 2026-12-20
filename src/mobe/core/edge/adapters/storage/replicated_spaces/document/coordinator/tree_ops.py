@@ -80,7 +80,10 @@
 # - Each publication builds a new table and swaps it in, so a reader never
 #   sees the path and ``id:`` keys of one node at different versions.  The
 #   table keeps at most ``SNAPSHOT_ENTRIES`` entries and ``SNAPSHOT_BYTES`` of
-#   text, oldest first out; a text over ``SNAPSHOT_ENTRY_BYTES`` is not kept.
+#   UTF-8 text, oldest first out; a text over ``SNAPSHOT_ENTRY_BYTES`` UTF-8
+#   bytes is not kept.  A structural refresh also publishes the current path
+#   and ``id:`` keys of every node still in the table, so a moved document's
+#   new path is read without the lock (critic review of #1590).
 # - Only plain committed reads use the table: recorded authors, nested reads
 #   inside a running space command, pending content and every error go through
 #   the locked path, so their answers are unchanged.
@@ -182,6 +185,7 @@ class _TextSnapshot:
     content: str
     revision: str
     state: bytes
+    size: int
 
 
 class StateTreeOps:
@@ -816,6 +820,7 @@ class StateTreeOps:
         if touched & _STRUCTURE_DOCS and not isinstance(operation, _WriteText):
             for key, entry in list(table.items()):
                 self._refresh_key(space, registry, table, key, entry, changed)
+            self._publish_aliases(space, table)
         for doc_id in sorted(changed):
             for node in self._nodes_naming(space, doc_id):
                 keys = {key for key, entry in table.items() if entry.node_id == node.node_id}
@@ -851,12 +856,26 @@ class StateTreeOps:
         table.pop(key, None)
         table[key] = entry
 
+    def _publish_aliases(self, space: _Space, table: dict[str, Any]) -> None:
+        """Publish the current path and ``id:`` keys of every node still in *table*."""
+
+        entries: dict[str, _TextSnapshot] = {}
+        for entry in table.values():
+            entries[entry.node_id] = entry
+        for node_id, entry in entries.items():
+            node = space.nodes.get(node_id)
+            if node is None or node.deleted:
+                continue
+            for key in (self._path(space, node_id), f"id:{node_id}"):
+                if table.get(key) is not entry:
+                    self._store_key(space, table, key, node, entry)
+
     @staticmethod
     def _bounded(table: dict[str, Any]) -> dict[str, Any]:
-        total = sum(len(entry.content) for entry in table.values())
+        total = sum(entry.size for entry in table.values())
         while table and (len(table) > SNAPSHOT_ENTRIES or total > SNAPSHOT_BYTES):
             oldest = next(iter(table))
-            total -= len(table.pop(oldest).content)
+            total -= table.pop(oldest).size
         return table
 
     def _snapshot_of(
@@ -881,12 +900,13 @@ class StateTreeOps:
         except (KeyError, OrgFsError):
             return None
         content = document.value()
-        if len(content) > SNAPSHOT_ENTRY_BYTES:
+        size = len(content.encode("utf-8"))
+        if size > SNAPSHOT_ENTRY_BYTES:
             return None
         state = document.doc.get_state()
         return _TextSnapshot(
             node.node_id, doc_id, node.version, self._node_info(space, node.node_id),
-            content, vector_digest(state), state,
+            content, vector_digest(state), state, size,
         )
 
     def _nodes_naming(self, space: _Space, doc_id: str) -> list[_Node]:
