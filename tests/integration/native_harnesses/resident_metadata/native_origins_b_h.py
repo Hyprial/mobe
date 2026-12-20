@@ -681,4 +681,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/ports/__init__.py": ("resident", ("new-module: edge.api consumer-owned application ports package and combined RoutineWorkflowPort (#1357, #1414)",)),
     "core/edge/api/ports/routine.py": ("resident", ("new-module: edge.api consumer-owned RoutinePort Protocol (#1357, #1414)",)),
     "core/edge/api/ports/workflow.py": ("resident", ("new-module: edge.api consumer-owned WorkflowPort Protocol (#1357, #1414)",)),
+    "core/app/application/messaging/inbox_surface/history/receipts.py": ("resident", ("new-module: project the local operator's delivery receipts onto a direct history page (#1250, #1471)",)),
 }
