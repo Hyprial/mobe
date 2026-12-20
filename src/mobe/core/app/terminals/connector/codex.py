@@ -8,7 +8,7 @@ from threading import RLock
 from time import monotonic, sleep
 from uuid import UUID, uuid4
 
-from mobe.core.app.plugins import codex_plan, load_manifest
+from mobe.core.app.plugins import codex_plan, load_manifest, materialize_codex_skill_root, selects_operator_skill
 from mobe.core.domain.cells import new_run_ledger
 from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.edge.api import invoke_member_report
@@ -285,12 +285,15 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             directory.mkdir(mode=0o700)
             created = True
             environment = dict(gateway if launch is None else launch.environment.for_exec())
+            plan = codex_plan(load_manifest(channel.mobe_home), operator_skill=selects_operator_skill(agent))
             custody = app._agent_runtime_launch_custody(context) if launch is not None else nullcontext()
             with custody:
                 prepared = prepare_codex_terminals(
                     spec, context=context, command=spec.command or spec.resolved_command(('codex',)), cwd=cwd,
                     generation_dir=directory, environment=environment, session_ref=session,
-                    config_args=codex_plan(load_manifest(channel.mobe_home)).config_args,
+                    config_args=plan.config_args,
+                    extra_skill_roots=(materialize_codex_skill_root(plan.skill_dirs, directory / 'skills'),)
+                    if plan.skill_dirs else (),
                     **({'gateway_launch': launch} if getattr(launch, 'model_execution', None) is not None else {}),
                     interactive_channel=dict(actor=channel.actor, mobe_home=channel.mobe_home, state_dir=channel.state_dir,
                                              session_ref_file=directory / 'session-ref'),

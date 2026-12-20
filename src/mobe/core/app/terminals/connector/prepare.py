@@ -25,10 +25,10 @@ class PiMemberLaunch:
 
 
 def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref, mode, digest, endpoint, launch_id, directory,
-                   gateway_launch=None):
+                   gateway_launch=None, operator_skill=False):
     manifest = load_manifest(channel.mobe_home)
     if spec.harness == 'pi':
-        plan = pi_plan(manifest)
+        plan = pi_plan(manifest, operator_skill=operator_skill)
         command = spec.command or spec.resolved_command(('pi',))
         launch = prepare_pi_terminal(
             spec, context=context, command=command, cwd=cwd, session_ref=session_ref, mode=mode,
@@ -57,7 +57,7 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         raise ValueError('A Claude member terminal requires a pinned executable without command arguments')
     executable = command[0] if command else environment.get('MOBE_CLAUDE_EXECUTABLE')
     executable = executable or spec.resolved_command(('claude',))[0]
-    plan = claude_plan(manifest)
+    plan = claude_plan(manifest, operator_skill=operator_skill)
     if any(server.get('env') for server in plan.mcp_servers.values()):
         raise ValueError('Interactive plugin MCP configuration cannot carry environment values')
     skills = directory / 'skills-plugin'
