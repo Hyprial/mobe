@@ -13,6 +13,7 @@ calls them through the daemon itself.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -94,7 +95,7 @@ def group_daemon(
 ) -> GroupDaemon:
     daemon = golden_daemon(id_form=id_form, user_agent=True)
     app = daemon.app
-    fs = FlakyOrgFs(LocalOrgFs(author=OWNER))
+    fs = FlakyOrgFs(LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     monkeypatch.setattr(
         app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=fs), raising=False
     )

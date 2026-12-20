@@ -1,5 +1,14 @@
 """Harness-neutral process seams: origin helpers, deliveries, results and Protocols."""
 
+from .custody import (
+    OrphanProcessFactory,
+    OrphanProcessPort,
+    OwnedHarnessProcess,
+    ProcessFactsObserved,
+    ProcessOwnerFactory,
+    StandaloneActorHostFactory,
+    StandaloneActorHostHandle,
+)
 from .delivery import HarnessDelivery, delivery_prompt
 from .origin import (
     ORIGIN_CHAT_KINDS,
@@ -49,6 +58,13 @@ from .result import (
 __all__ = [
     "COALESCE_KEPT_PHASES",
     "DaemonInterruptibleHarnessProcess",
+    "OrphanProcessFactory",
+    "OrphanProcessPort",
+    "OwnedHarnessProcess",
+    "ProcessFactsObserved",
+    "ProcessOwnerFactory",
+    "StandaloneActorHostFactory",
+    "StandaloneActorHostHandle",
     "HarnessDelivery",
     "HarnessLauncher",
     "HarnessResult",

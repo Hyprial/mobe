@@ -3,6 +3,8 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
 import threading
 import time
 from pathlib import Path
@@ -29,7 +31,7 @@ def _runtime(tmp_path: Path):
     actor = HarnessRuntimeActor(
         _Launcher(start_failures=1), event_sink=events,
         desired_state=store, failure_budget=3,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     return store, events, actor, HarnessRuntimeFacade(actor)
 
 
@@ -50,7 +52,7 @@ def test_named_restore_marks_only_the_failed_member_and_survives_reopen(tmp_path
                 raise RuntimeError("member session unavailable")
             return super().start(spec)
 
-    actor = HarnessRuntimeActor(Launcher(), desired_state=store, failure_budget=3, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(Launcher(), desired_state=store, failure_budget=3, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor, reply_timeout=5)
     try:
         summary = _restore(facade, store)
@@ -62,7 +64,7 @@ def test_named_restore_marks_only_the_failed_member_and_survives_reopen(tmp_path
     assert {(s.name, s.member or s.name): s.status for s in reopened} == {
         (team, "lead"): "running", (team, "editor"): "failed", (team, team): "running",
     }
-    second = HarnessRuntimeActor(_Launcher(), desired_state=DesiredStateStore(path), actor_host_fallback=standalone_actor_host_registry)
+    second = HarnessRuntimeActor(_Launcher(), desired_state=DesiredStateStore(path), actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     try:
         desired = tuple(s for s in reopened if s.status == "running")
         resumed = HarnessRuntimeFacade(second).restore(desired)
@@ -78,7 +80,7 @@ def test_named_reconcile_failure_budget_marks_the_member_not_its_parent(tmp_path
     store.upsert_harness(body)
     store.upsert_harness(child)
     launcher = _Launcher()
-    actor = HarnessRuntimeActor(launcher, desired_state=store, failure_budget=1, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, desired_state=store, failure_budget=1, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     try:
         assert facade.restore((child,)).restored == 1
@@ -127,7 +129,7 @@ def test_late_named_failure_cannot_mark_a_different_agent_with_the_member_name(t
     replacement = HarnessLaunchSpec("pi", "editor", True)
     store.upsert_harness(replacement)
     stale = HarnessLaunchSpec("pi", "desk", True, member="editor")
-    actor = HarnessRuntimeActor(_Launcher(start_failures=1), desired_state=store, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(start_failures=1), desired_state=store, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     try:
         with pytest.raises(RuntimeError) as failure:
@@ -141,7 +143,7 @@ def test_late_named_failure_cannot_mark_a_different_agent_with_the_member_name(t
 
 
 def test_unknown_restore_receipt_identifies_each_member(monkeypatch):
-    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
 
     def timeout(*args, **kwargs):
@@ -288,7 +290,7 @@ def test_failed_write_does_not_abandon_other_restore_targets(
     actor = HarnessRuntimeActor(
         _Launcher(start_failures=10), event_sink=events,
         desired_state=store, failure_budget=3,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     try:
         with pytest.raises(RuntimeError) as caught:
@@ -313,7 +315,7 @@ def test_failed_write_does_not_abandon_other_restore_targets(
 
 
 def test_restore_without_desired_store_keeps_original_failure_alarm() -> None:
-    actor = HarnessRuntimeActor(_Launcher(start_failures=1), failure_budget=3, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(start_failures=1), failure_budget=3, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     try:
         summary = facade.restore((HarnessLaunchSpec("codex", "veteran", True),))
@@ -342,7 +344,7 @@ def test_close_does_not_reject_a_failed_restore_correlation_twice(tmp_path, monk
 
     monkeypatch.setattr(store, "mark_harness_failed", failed_write)
     events = _Events()
-    actor = HarnessRuntimeActor(Launcher(), event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(Launcher(), event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     try:
         with pytest.raises(RuntimeError) as caught:
@@ -380,7 +382,7 @@ def test_last_deferred_target_cannot_complete_the_batch_twice(tmp_path, monkeypa
     actor = HarnessRuntimeActor(
         _Launcher(start_failures=1), event_sink=events,
         desired_state=store, start_max_workers=1,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     try:
         summary = _restore(facade, store)

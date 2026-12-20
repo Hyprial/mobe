@@ -26,6 +26,7 @@ history (orgfs-minimal-plan Q5), so the change events are the observable.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -56,11 +57,11 @@ def _bind_pair(tmp_path, monkeypatch: pytest.MonkeyPatch):
     member_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
     # Atomic birth is tested after private sidecar admission (§7).
     device_owners = {"node-owner": "user:owner", "node-member": "user:member"}
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get)
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     member = OrgFsRuntime(
         tmp_path / "member", node_id="node-member", author="user:member",
         device_owner_hint=device_owners.get,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     online = {"node-owner", "node-member"}.__contains__
     owner.bind_transport(owner_transport, supplier_online=online)
     member.bind_transport(
@@ -199,7 +200,7 @@ def test_owner_local_birth_stays_atomic(
 ) -> None:
     """Regression: the owner's own writes never split their birth entry."""
 
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner")
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = owner.facade.create_space("work")
         owner.facade.mkdir(space.space_id, "work")

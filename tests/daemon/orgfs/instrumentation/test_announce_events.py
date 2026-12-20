@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from pathlib import Path
 from typing import Any
@@ -69,7 +70,7 @@ def _exercise_announce_events(
         author="user:reader@example.com",
         logger=record,
         announce_instrumentation_enabled=enabled,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         runtime._supplier_online = lambda node: node == "live-node"
 
@@ -117,7 +118,7 @@ def test_announce_instrumentation_logger_failure_cannot_change_observed_flow(
         author="user:reader@example.com",
         logger=broken_logger,
         announce_instrumentation_enabled=True,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         runtime._supplier_online = lambda _node: True
         effects = runtime._apply_announcement_command(

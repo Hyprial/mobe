@@ -26,6 +26,7 @@ write touches can, because a whole-space rewrite scales with the space.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import os
 from pathlib import Path
 import threading
@@ -38,7 +39,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator impo
 
 
 def _state_space_with_files(path: Path, count: int) -> tuple[OrgFsRuntime, str]:
-    runtime = OrgFsRuntime(path, node_id="node-cost", author="user:cost")
+    runtime = OrgFsRuntime(path, node_id="node-cost", author="user:cost", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space_id = runtime.facade.create_space("cost").space_id
     for index in range(count):
         runtime.facade.write_text(space_id, f"file-{index}.md", "x" * 200)
@@ -173,7 +174,7 @@ class _HoldProbe:
 @pytest.mark.perf_bound
 def test_identical_directory_documents_create_no_tree_commits() -> None:
     store = _CommitRecorder()
-    facade = LocalOrgFs(author="user:cost", store_factory=store, store_discard=store.discard)
+    facade = LocalOrgFs(author="user:cost", store_factory=store, store_discard=store.discard, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space_id = facade.create_space("noop-writes").space_id
         documents = {
@@ -196,7 +197,7 @@ def test_identical_directory_documents_create_no_tree_commits() -> None:
 
 @pytest.mark.perf_bound
 def test_space_authority_lock_hold_stays_below_250ms_during_list_write_mix() -> None:
-    facade = LocalOrgFs(author="user:cost")
+    facade = LocalOrgFs(author="user:cost", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space_id = facade.create_space("lock-hold").space_id
         facade.write_text(space_id, "probe.md", "seed")

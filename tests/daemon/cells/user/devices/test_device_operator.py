@@ -1,5 +1,6 @@
 """Serving local-operator admissions pin the device operation and the current login."""
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace
@@ -44,7 +45,7 @@ def owner_app(tmp_path, monkeypatch):
 
     home = tmp_path / "owner"
     commit(home)
-    app = Application(home, LocalOrgFs(author="user:alice"))
+    app = Application(home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     with IdentityTransactionLock.acquire(home):
         ensure_login_cell(home, app.state_dir, read_identity_snapshot(home))
     monkeypatch.setattr(router, "process_parent_pid", {1003: 1002, 1002: 1}.get)
@@ -99,7 +100,7 @@ def test_foreign_subject_or_lost_revocation_evidence_keeps_projection_closed(own
     with pytest.raises(DaemonRequestError):
         approve(app, replace(event, authority="user:u.other"))
     assert approve(app, event)["state"] == "revoked"
-    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice"))
+    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     with pytest.raises(DaemonRequestError):
         approve(detached, signed(app, "active"))
 
@@ -122,7 +123,7 @@ def test_status_reads_local_records_without_writing_or_selecting_a_receiver(owne
     restarted = Application(app.mobe_home, app.fs)
     assert local_state(restarted) == {**before, "state": "active"}
     assert getattr(restarted, "_owner_device_installation", None) is None
-    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice"))
+    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     with pytest.raises(DaemonRequestError) as refused:
         local_state(detached)
     assert refused.value.code == ipc_errors.DAEMON_UNAVAILABLE

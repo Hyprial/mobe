@@ -253,6 +253,8 @@ _FILE_OVERRIDES = {
     "daemon/impl/correlation/readiness_budget.py": "kernel/impl/contracts/execution/readiness_budget.py",
     "daemon/impl/correlation/bounded_cadence.py": "core/runtime/ports/cadence/bounded_cadence.py",
     "daemon/impl/lifecycle/lifecycle_receipts.py": "core/runtime/ports/lifecycle/receipts.py",
+    "daemon/impl/lifecycle/observation/ports.py": "core/runtime/ports/observation/ports.py",
+    "daemon/impl/lifecycle/observation/projection.py": "core/runtime/ports/observation/projection.py",
     "daemon/impl/ipc/wire.py": "core/app/golden/wire.py",
 }
 _LEGACY_OVERRIDES = {new: old for old, new in _FILE_OVERRIDES.items()}

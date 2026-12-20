@@ -25,6 +25,7 @@
 #   (it passes on both runtimes; package S renames ``OrgFsRuntime``).
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Iterator
 import hashlib
 import json
@@ -73,8 +74,8 @@ def test_review_fix_6_fetches_missing_update_blob_and_retries_once(tmp_path) -> 
     owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
     reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
     device_owners = {"node-a": "user:owner", "node-b": "user:reader"}
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get)
-    reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", device_owner_hint=device_owners.get)
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         time.sleep(0.3)
 
@@ -113,7 +114,7 @@ def test_round3_r5_zero_length_holder_reply_fails_bounded(tmp_path) -> None:
     receiver = OrgFsRuntime(
         tmp_path / "receiver", node_id="node-b", author="user:owner",
         device_owner_hint=device_owners.get,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     registration = None
     try:
         time.sleep(0.3)

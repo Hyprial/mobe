@@ -1,5 +1,8 @@
 """Production composition cannot reject an accepted, still-committing reserve."""
 from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 from concurrent.futures import ThreadPoolExecutor
 import threading
 
@@ -26,7 +29,7 @@ def test_slow_durable_reservation_keeps_original_admission(tmp_path, monkeypatch
     actor = HarnessRuntimeActor(
         _Launcher(), event_sink=events,
         desired_state=app._state_persistence.settled_desired,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     app._harnesses = client
     app._start_lifecycle_manager(

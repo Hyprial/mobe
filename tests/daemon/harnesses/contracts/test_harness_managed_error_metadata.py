@@ -3,6 +3,9 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import errno
 from pathlib import Path
 
@@ -20,7 +23,7 @@ def test_permission_error_reaches_management_facade_with_errno_and_path(
 ) -> None:
     store = DesiredStateStore(tmp_path / "desired.json")
     events: list[object] = []
-    actor = HarnessRuntimeActor(_Launcher(), desired_state=store, event_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(), desired_state=store, event_sink=events.append, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     snapshot = facade.snapshot_adapter_registration("lark-main")
     path = str(tmp_path / "desired.json")
@@ -54,7 +57,7 @@ def test_direct_snapshot_error_is_frozen_without_changing_public_type(
 ) -> None:
     store = DesiredStateStore(tmp_path / "desired.json")
     events: list[object] = []
-    actor = HarnessRuntimeActor(_Launcher(), desired_state=store, event_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(), desired_state=store, event_sink=events.append, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     original_load = store.load
     path = str(tmp_path / "desired.json")
@@ -83,7 +86,7 @@ def test_direct_snapshot_error_is_frozen_without_changing_public_type(
 
 def test_missing_store_management_error_keeps_plain_runtime_message() -> None:
     events: list[object] = []
-    actor = HarnessRuntimeActor(_Launcher(), event_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(), event_sink=events.append, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     try:
         with pytest.raises(RuntimeError) as caught:

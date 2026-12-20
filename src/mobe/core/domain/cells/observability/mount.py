@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from mobe.kernel import LifecycleTarget
-from mobe.core.app.lifecycle.observation import LifecycleObservationOwner
+from mobe.core.runtime.ports import LifecycleObservationOwner
 
 
 @dataclass(slots=True)

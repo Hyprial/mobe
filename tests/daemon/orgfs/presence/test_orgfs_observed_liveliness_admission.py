@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import time
 
@@ -41,7 +42,7 @@ def _announce() -> TransportSample:
 def test_committed_host_put_admits_announce_before_shared_presence_catches_up(
     tmp_path,
 ) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-b", author="user:reader")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-b", author="user:reader", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtime._supplier_online = lambda _node: False
     runtime._start_directory_ingress()
     try:
@@ -58,7 +59,7 @@ def test_committed_host_put_admits_announce_before_shared_presence_catches_up(
 
 
 def test_agent_token_cannot_authorize_a_host_announce(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-b", author="user:reader")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-b", author="user:reader", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtime._supplier_online = lambda _node: False
     runtime._start_directory_ingress()
     try:
@@ -77,7 +78,7 @@ def test_agent_token_cannot_authorize_a_host_announce(tmp_path) -> None:
 def test_host_delete_fences_a_later_announce_while_shared_verdict_is_offline(
     tmp_path,
 ) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-b", author="user:reader")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-b", author="user:reader", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtime._supplier_online = lambda _node: False
     runtime._start_directory_ingress()
     try:

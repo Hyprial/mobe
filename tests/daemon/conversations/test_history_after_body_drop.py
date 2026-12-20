@@ -11,6 +11,7 @@ records catch up once it returns.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import sqlite3
 from contextlib import closing
 from types import SimpleNamespace
@@ -128,7 +129,7 @@ def test_read_body_and_history_are_byte_identical_after_the_drop(
 ) -> None:
     daemon = golden_daemon()
     app = daemon.app
-    fs = LocalOrgFs(author=OWNER_PRINCIPAL)
+    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     _attach_orgfs(app, fs, monkeypatch)
     recorder = compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
     assert recorder is not None
@@ -161,7 +162,7 @@ def test_with_orgfs_down_messages_flow_and_records_catch_up(
 ) -> None:
     daemon = golden_daemon()
     app = daemon.app
-    flaky = FlakyOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL))
+    flaky = FlakyOrgFs(LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     _attach_orgfs(app, flaky, monkeypatch)
     recorder = compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
     assert recorder is not None
@@ -187,7 +188,7 @@ def test_a_corrupt_records_database_still_hydrates_dropped_bodies(
 ) -> None:
     daemon = golden_daemon()
     app = daemon.app
-    _attach_orgfs(app, LocalOrgFs(author=OWNER_PRINCIPAL), monkeypatch)
+    _attach_orgfs(app, LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)), monkeypatch)
     recorder = compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
     assert recorder is not None
     request, reply_id = _converse(app)
@@ -231,7 +232,7 @@ def _retention_by_table(app: Any) -> dict[str, dict[str, int | None]]:
 def test_each_grant_carries_its_local_agents_cell_retention(golden_daemon, monkeypatch) -> None:
     daemon = golden_daemon()
     app = daemon.app
-    _attach_orgfs(app, LocalOrgFs(author=OWNER_PRINCIPAL), monkeypatch)
+    _attach_orgfs(app, LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)), monkeypatch)
     recorder = compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
     assert recorder is not None
     _agent_retention(app, "alpha", 2 * HOUR_MS)
@@ -254,7 +255,7 @@ def test_a_recorded_system_row_drops_on_the_code_default_and_hydrates(
 
     daemon = golden_daemon()
     app = daemon.app
-    _attach_orgfs(app, LocalOrgFs(author=OWNER_PRINCIPAL), monkeypatch)
+    _attach_orgfs(app, LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)), monkeypatch)
     recorder = compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
     assert recorder is not None
     _agent_retention(app, "beta", 2 * HOUR_MS)

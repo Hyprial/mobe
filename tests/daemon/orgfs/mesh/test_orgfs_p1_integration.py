@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Iterator
 import socket
 import time
@@ -67,8 +68,8 @@ def test_cold_cache_blob_unavailable_then_fetches_when_holder_returns(tmp_path) 
     owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
     reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
     device_owners = {"node-owner": "user:owner", "node-reader": "user:reader"}
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get)
-    reader = OrgFsRuntime(tmp_path / "reader", node_id="node-reader", author="user:reader", device_owner_hint=device_owners.get)
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    reader = OrgFsRuntime(tmp_path / "reader", node_id="node-reader", author="user:reader", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     returned_owner: OrgFsRuntime | None = None
     try:
         time.sleep(0.3)
@@ -100,8 +101,8 @@ def test_cold_cache_blob_unavailable_then_fetches_when_holder_returns(tmp_path) 
 
         online.add("node-owner")
         returned_owner = OrgFsRuntime(
-            tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get
-        )
+            tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, 
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         time.sleep(0.2)
         returned_owner.bind_transport(owner_transport, supplier_online=is_online)
         assert reader.await_content(

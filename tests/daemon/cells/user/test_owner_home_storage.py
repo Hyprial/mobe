@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import pytest
 
 from mobe.core.app.composition.cells.spaces import OWNER_HOME_KIND, OWNER_HOME_NAME, CellSpaces
@@ -10,7 +11,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 
 
 def test_shared_orphan_is_never_adopted_as_an_owner_home() -> None:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     shared = fs.create_space(OWNER_HOME_NAME)
     fs.invite(shared.space_id, "user:bob", "ro")
     spaces = CellSpaces(fs)
@@ -22,7 +23,7 @@ def test_shared_orphan_is_never_adopted_as_an_owner_home() -> None:
 
 
 def test_private_home_keeps_its_access_when_another_conversation_starts() -> None:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     home = CellSpaces(fs).private_space("user:alice")
     assert home is not None
     with pytest.raises(OrgFsError):
@@ -36,7 +37,7 @@ def test_private_home_keeps_its_access_when_another_conversation_starts() -> Non
 
 
 def test_shared_space_cannot_be_relabelled_as_private() -> None:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     shared = fs.create_space(OWNER_HOME_NAME)
     fs.invite(shared.space_id, "user:bob", "rw")
     with pytest.raises(OrgFsError):

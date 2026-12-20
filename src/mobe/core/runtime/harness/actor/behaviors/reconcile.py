@@ -26,7 +26,8 @@ from typing import cast
 from mobe.kernel  import (
     ManagedHarnessProcess,
 )
-from mobe.core.app.state_persistence.impl.desired_state_io  import (
+from mobe.core.runtime.ports import OwnedHarnessProcess
+from mobe.core.runtime.agent.interface import (
     DesiredStateOperation,
 )
 from mobe.core.runtime.harness.runtime.ports  import (
@@ -59,8 +60,6 @@ class _ReconcileBehavior:
     def _on_reconcile(
         self, command: HarnessTimerElapsedCommand, *, observation: bool = False
     ) -> None:
-        from mobe.core.app.processes.process_owner  import ProcessOwner
-
         if not observation and (
             command.generation != self._handler_generation
             or command.version <= self._last_timer_sequence
@@ -86,7 +85,7 @@ class _ReconcileBehavior:
         now = self._clock()
         restarted = 0
         for key, record in self._records.items():
-            if not observation and isinstance(record.process, ProcessOwner):
+            if not observation and isinstance(record.process, OwnedHarnessProcess):
                 record.process.refresh()
             if (
                 not observation
@@ -334,8 +333,6 @@ class _ReconcileBehavior:
     ) -> None:
         """Join native facts off-mailbox; optionally only publish the snapshot."""
 
-        from mobe.core.app.processes.process_owner  import ProcessOwner
-
         publish_only = publish_only or isinstance(
             command, ObserveHarnessRuntimeFactsCommand
         )
@@ -359,7 +356,7 @@ class _ReconcileBehavior:
         def observe() -> tuple[_SessionRefObservation, ...]:
             observed = []
             for key, incarnation, generation, token, harness, name, member, process in captured:
-                if isinstance(process, ProcessOwner):
+                if isinstance(process, OwnedHarnessProcess):
                     value = process.observe_facts().session_ref
                 else:
                     # Compatibility processes still run on ProcessIoPort's

@@ -234,12 +234,13 @@ class PacGc:
                             if agent.entity_token != expected_token:
                                 self._skip(skipped, "agent-incarnation-mismatch")
                                 continue
-                            from mobe.core.app.composition.cells import (
+                            from mobe.core.domain.cells.interface import (
                                 agent_adapter_bindings_or_unknown,
                             )
 
+                            runtime = getattr(self.application, "_cell_runtime", None)
                             bindings = agent_adapter_bindings_or_unknown(
-                                self.application, agent
+                                runtime, None if runtime is None else agent.cell_id
                             )
                             if bindings is None:
                                 self._skip(skipped, "adapter-bindings-unknown")

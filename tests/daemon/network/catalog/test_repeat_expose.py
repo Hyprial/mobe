@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 import json
 import threading
 from types import SimpleNamespace
@@ -92,7 +93,7 @@ class _Host(_IpcDispatchMixin):
         self._forwarding_supervisor = ForwardingSidecarSupervisor(
             {}, event_log=self._log, controller_factory=lambda _env, _exit: controller,
             scheduler=ManualScheduler(), desired_exposures=self._exposure_store.list, slots=lambda: (),
-        )
+        endpoints_factory=ForwardingEndpoints)
         self.notifications = []
         self._service_admission_cadence = SimpleNamespace(submit=lambda _now: AdmissionResult.ACCEPTED)
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
 import threading
 import time
 from types import SimpleNamespace
@@ -33,7 +35,7 @@ def test_worker_mcp_session_projection_is_distinct_from_native_session() -> None
         def start(self, _spec: HarnessLaunchSpec) -> _WorkerProcess:
             return _WorkerProcess()
 
-    actor = HarnessRuntimeActor(_WorkerLauncher(), actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_WorkerLauncher(), actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     command = EnsureHarnessCommand(
         "worker-session",
         HarnessLaunchProjection("codex", "worker", True),
@@ -57,7 +59,7 @@ def test_harness_reconcile_uses_restore_projection_without_callback_io() -> None
     events: list[object] = []
     actor = HarnessRuntimeActor(
         launcher, restart_backoff_seconds=0, event_sink=events.append, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     spec = HarnessLaunchProjection("codex", "worker", True)
     assert actor.submit(EnsureHarnessCommand("start", spec)) is PortAdmission.ACCEPTED
     _wait_for(lambda: len(launcher.processes) == 1)
@@ -118,7 +120,7 @@ def test_harness_reconcile_uses_restore_projection_without_callback_io() -> None
 
 
 def test_restore_projection_rejects_late_entity_and_desired_generation() -> None:
-    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     spec = HarnessLaunchProjection("codex", "worker", True)
     current = RestoreEligibilityProjection(
         "worker", "entity-new", harness_desired_generation(spec), False, 2, 1
@@ -288,7 +290,7 @@ def test_frozen_dispatch_progress_result_and_session_ref_projections() -> None:
 
     events: list[object] = []
     launcher = _StreamingLauncher()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.append, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     assert actor.submit(
         EnsureHarnessCommand(
             "ensure", HarnessLaunchProjection("codex", "worker", True)
@@ -348,7 +350,7 @@ def test_frozen_dispatch_progress_result_and_session_ref_projections() -> None:
 
 def test_stale_frozen_timer_is_rejected_with_typed_event() -> None:
     events: list[object] = []
-    actor = HarnessRuntimeActor(_Launcher(), event_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(), event_sink=events.append, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     assert actor.submit(
         HarnessTimerElapsedCommand("stale", actor.generation + 1, 1, 1)
     ) is PortAdmission.ACCEPTED

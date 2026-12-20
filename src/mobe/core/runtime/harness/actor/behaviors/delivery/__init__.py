@@ -27,6 +27,7 @@ from mobe.kernel import EffectCompleted, EffectRequest
 
 from mobe.core.runtime.ports import (
     HarnessResult,
+    OwnedHarnessProcess,
     StreamingHarnessProcess,
 )
 from mobe.kernel  import (
@@ -628,8 +629,6 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         *,
         publish_only: bool = False,
     ) -> None:
-        from mobe.core.app.processes.process_owner  import ProcessOwner
-
         observed = event.value
         # A publish-only settle re-joins the owner's own convergence path; it
         # is not a caller and never needs (or holds) an observation grant.
@@ -656,7 +655,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 or getattr(record.process, "process_token", None)
                 != item.process_token
                 or (
-                    isinstance(record.process, ProcessOwner)
+                    isinstance(record.process, OwnedHarnessProcess)
                     and record.process.facts().session_ref != item.session_ref
                 )
             ):

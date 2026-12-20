@@ -3,6 +3,8 @@
 #   already holds seven files.  Only ``OrgFsRuntime`` is public.
 """The OrgFS runtime over the state store and protocol 3 sync (phase D)."""
 
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime import OrgFsRuntime
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime import (
+    OrgFsRuntime,
+)
 
 __all__ = ["OrgFsRuntime"]

@@ -26,6 +26,7 @@ both seam tests go red with content-pending.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Iterator
 import time
 
@@ -46,7 +47,7 @@ def state_peers(tmp_path, monkeypatch: pytest.MonkeyPatch) -> Iterator[StatePeer
 
 
 def _runtime(tmp_path, name, author):
-    return OrgFsRuntime(tmp_path / name, node_id=name, author=author)
+    return OrgFsRuntime(tmp_path / name, node_id=name, author=author, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
 
 
 def _hand_driven(state_peers: StatePeers, *names: str) -> tuple[list[Peer], str]:

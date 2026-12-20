@@ -25,6 +25,7 @@ from mobe.kernel  import (
 )
 from mobe.kernel import DomainEffectClaim
 from mobe.kernel import LifecycleMutationRequest
+from mobe.core.runtime.agent.interface import StateCostOrigin as StateCostOrigin
 from .model_bindings import ModelBindingCommand
 
 
@@ -50,11 +51,6 @@ class JournalQuery(StrEnum):
     COMPLETED_FORWARD = "completed_forward"
     COMPENSABLE_FORWARD = "compensable_forward"
     RESULT = "result"
-
-
-class StateCostOrigin(StrEnum):
-    IPC = "ipc"
-    BACKGROUND = "background"
 
 
 @dataclass(frozen=True, slots=True)

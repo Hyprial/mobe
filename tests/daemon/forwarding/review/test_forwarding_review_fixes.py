@@ -27,6 +27,7 @@ tailscale backend or the production mesh.
 """
 
 from __future__ import annotations
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import json
@@ -254,7 +255,7 @@ def test_wedged_child_that_recovers_reports_recovery_once(
         event_log=lambda level, event, **fields: events.append((level, event, fields)),
         controller_factory=lambda environ, on_exit: _Controller(),
         scheduler=GenerationScheduler(timer_factory=recorder),
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
     backend = supervisor.endpoints()
     assert backend is not None
@@ -390,7 +391,7 @@ def test_pre_install_exit_is_not_installed_as_running() -> None:
         event_log=lambda level, event, **fields: events.append((level, event, fields)),
         controller_factory=factory,
         scheduler=GenerationScheduler(timer_factory=recorder),
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
 
     # The dead child must NOT be installed as running (the pre-fix bug also
@@ -443,7 +444,7 @@ def test_stale_incarnation_monitor_is_ignored() -> None:
         event_log=lambda level, event, **fields: events.append((level, event, fields)),
         controller_factory=factory,
         scheduler=GenerationScheduler(timer_factory=recorder),
-    )
+    endpoints_factory=ForwardingEndpoints)
     supervisor.ensure_started()
     assert supervisor.state == "running"
     assert len(made) == 1

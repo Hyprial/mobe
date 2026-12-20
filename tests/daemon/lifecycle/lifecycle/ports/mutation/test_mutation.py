@@ -1,6 +1,9 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import threading
 import time
 from pathlib import Path
@@ -185,7 +188,7 @@ def test_harness_internal_effect_retries_start_and_remove_once(tmp_path: Path) -
         desired_state=store,
         failure_budget=3,
         lifecycle_retry_base_seconds=0.3,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     spec = HarnessLaunchProjection("codex", "retry", True)
     ensure = _request(
         "retry-ensure",
@@ -238,7 +241,7 @@ def test_harness_permanent_failure_rolls_back_and_is_terminal(tmp_path: Path) ->
         event_sink=events,
         desired_state=store,
         failure_budget=2,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     spec = HarnessLaunchProjection("codex", "permanent", True)
     ensure = _request(
         "permanent",
@@ -287,7 +290,7 @@ def test_new_bootstrap_operation_restarts_existing_desired_harness(
     first_events = _Events()
     first = HarnessRuntimeActor(
         _Launcher(), event_sink=first_events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     first_request = _request(
         "bootstrap-first",
         0,
@@ -301,7 +304,7 @@ def test_new_bootstrap_operation_restarts_existing_desired_harness(
     rebuilt_launcher = _Launcher()
     rebuilt = HarnessRuntimeActor(
         rebuilt_launcher, event_sink=rebuilt_events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     bootstrap = _request(
         "bootstrap-new-generation",
         0,
@@ -322,7 +325,7 @@ def test_harness_settled_lifecycle_cache_is_ordered_and_bounded(
         _Launcher(),
         event_sink=_Events(),
         desired_state=DesiredStateStore(tmp_path / "desired.json"),
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     capacity = harness_actor_module._LIFECYCLE_SETTLED_CAPACITY
     for index in range(capacity + 200):
         actor._remember_settled_lifecycle(f"attempt-{index}")
@@ -350,8 +353,14 @@ def test_delayed_persistence_completion_has_one_harness_handoff_and_launch(
     events = _Events()
     launcher = _Launcher()
     actor = _DelayedCompletionActor(
-        launcher, event_sink=events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+        launcher,
+        event_sink=events,
+        desired_state=store,
+        desired_state_io_factory=DesiredStateIoPort,
+        orphan_processes_factory=OrphanProcessAuthority,
+        process_owner_factory=own_process,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
     ensure = _request(
         "single-persistence-handoff",
         0,
@@ -420,7 +429,11 @@ def test_failed_native_generation_cannot_authorize_next_correlation(
         event_sink=events,
         desired_state=store,
         lifecycle_retry_base_seconds=0.001,
-    actor_host_fallback=standalone_actor_host_registry)
+        desired_state_io_factory=DesiredStateIoPort,
+        orphan_processes_factory=OrphanProcessAuthority,
+        process_owner_factory=own_process,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
     ensure = _request(
         "native-failure-then-pre-admission-fault",
         0,

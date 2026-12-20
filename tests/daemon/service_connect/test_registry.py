@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.runtime.agent.desired_state import ServiceRegistry
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.app.service.discovery import discover_installed_services
@@ -26,7 +27,7 @@ def _cache(*documents: str) -> ServiceRegistry:
 
 
 def test_builtin_override_addition_deletion_and_valid_empty(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("services")
         override = catalog_document(local_port=19090, guide="org override")
@@ -143,7 +144,7 @@ def test_parser_rejects_dangerous_or_noncanonical_environment_names() -> None:
 
 
 def test_root_layout_stem_and_trust_pin_are_enforced(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("services")
         runtime.facade.write_text(space.space_id, "wrong.md", catalog_document())
@@ -172,7 +173,7 @@ def test_same_name_conflict_is_observable_and_orgfs_wins(tmp_path) -> None:
     只能靠比对值推断遮蔽发生过。
     """
 
-    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("services")
         # OrgFS 显式条目:同名 subapi,端口 9999(与随包 8080 形成可辨差异)。

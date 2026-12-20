@@ -3,6 +3,9 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import threading
 import time
 import sqlite3
@@ -197,7 +200,7 @@ def test_harness_actor_commits_desired_resource_and_receipt_together(
     events = _Events()
     actor = HarnessRuntimeActor(
         _Launcher(), event_sink=events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     spec = HarnessLaunchProjection("codex", "foo", True)
     ensure = _request(
         "harness-create",
@@ -269,7 +272,7 @@ def test_harness_pending_receipt_survives_process_rebuild(tmp_path: Path) -> Non
     rebuilt_events = _Events()
     rebuilt = HarnessRuntimeActor(
         _Launcher(), event_sink=rebuilt_events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     assert rebuilt.submit(ensure) is PortAdmission.ACCEPTED
     completed = rebuilt_events.wait(ensure.correlation_id, TERMINAL_WAIT_SECONDS)
     assert completed.provenance.changed
@@ -299,7 +302,7 @@ def test_inflight_lifecycle_replay_joins_without_superseding_start(
         launcher,
         event_sink=events,
         desired_state=store,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     request = _request(
         "slow-replay",
         0,
@@ -330,7 +333,7 @@ def test_harness_close_rolls_back_incomplete_ensure_and_gcs_receipt(
         desired_state=store,
         failure_budget=3,
         lifecycle_retry_base_seconds=1.0,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     spec = HarnessLaunchProjection("codex", "closing", True)
     ensure = _request(
         "closing",
@@ -373,7 +376,7 @@ def test_close_owns_terminal_failure_when_count_completion_arrives_late(
     actor = HarnessRuntimeActor(
         _Launcher(start_failures=100), event_sink=events, desired_state=store,
         failure_budget=3, lifecycle_retry_base_seconds=1.0,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     request = _request(
         "ordered-close", 0,
         EnsureHarnessCommand(
@@ -421,7 +424,7 @@ def test_recent_duplicate_is_ignored_and_evicted_stale_delete_remains_safe(
     store = DesiredStateStore(tmp_path / "desired.json")
     events = _Events()
     launcher = _Launcher()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     spec = HarnessLaunchProjection("codex", "dedupe", True)
     ensure = _request(
         "dedupe-create",
@@ -537,8 +540,14 @@ def test_lifecycle_continuation_redelivery_respects_native_admission_phase(
     events = _Events()
     launcher = _HeldLauncher()
     actor = _FaultingContinuationActor(
-        launcher, event_sink=events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+        launcher,
+        event_sink=events,
+        desired_state=store,
+        desired_state_io_factory=DesiredStateIoPort,
+        orphan_processes_factory=OrphanProcessAuthority,
+        process_owner_factory=own_process,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
     ensure = _request(
         f"phase-{fault_boundary}",
         0,
@@ -594,7 +603,7 @@ def test_terminal_receipt_replays_after_waiter_timeout_without_io(
     store = DesiredStateStore(tmp_path / "desired.json")
     events = _Events()
     launcher = _SlowLauncher()
-    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=store, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     request = _request(
         "timeout-replay",
         0,
@@ -657,7 +666,7 @@ def test_port_waiter_timeout_then_same_attempt_replays_to_new_waiter(
     launcher = _SlowLauncher()
     actor = HarnessRuntimeActor(
         launcher, event_sink=domain_events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     router = CorrelationEventRouter()
     port = AtomicLifecycleDomainPort(
         domain="harness",
@@ -748,7 +757,7 @@ def test_terminal_receipt_replays_in_fresh_process(tmp_path: Path) -> None:
     first_launcher = _Launcher()
     first = HarnessRuntimeActor(
         first_launcher, event_sink=first_events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     request = _request(
         "fresh-terminal-replay",
         0,
@@ -765,7 +774,7 @@ def test_terminal_receipt_replays_in_fresh_process(tmp_path: Path) -> None:
     rebuilt_launcher = _Launcher()
     rebuilt = HarnessRuntimeActor(
         rebuilt_launcher, event_sink=rebuilt_events, desired_state=store, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     assert rebuilt.submit(request) is PortAdmission.ACCEPTED
     replay = rebuilt_events.wait(request.correlation_id)
     assert replay.replayed
@@ -783,7 +792,7 @@ def test_replay_capacity_never_evicts_active_committed_claim(tmp_path: Path) -> 
         event_sink=events,
         desired_state=store,
         lifecycle_replay_capacity=2,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     requests: list[LifecycleMutationRequest] = []
     completions: list[LifecycleMutationCompleted] = []
     for index in range(3):

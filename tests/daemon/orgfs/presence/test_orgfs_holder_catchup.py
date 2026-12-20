@@ -13,6 +13,7 @@ late announce must not keep it from pulling a space it holds."""
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 
@@ -100,7 +101,7 @@ def test_four_member_sequential_join_converges_by_announce_catch_up_without_f2(
         name: OrgFsRuntime(
             tmp_path / name, node_id=f"node-{name}", author=f"user:{name}@example",
             device_owner_hint=device_owners.get,
-        )
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         for name in nodes
     }
     bob_session = bus.session("node-bob")

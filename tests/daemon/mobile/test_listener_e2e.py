@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import ipaddress
 import os
 import stat
@@ -144,7 +145,7 @@ class _RpcCapableFakeApp(FakeDaemonApp):
         self.agents = None
         self.invocations: list[tuple[str, dict[str, Any]]] = []
         owner_uri = canonical_user_uri(self.owner or "")
-        self._conversation_placement = OwnerHomePlacement(self, fs=LocalOrgFs(author=owner_uri))
+        self._conversation_placement = OwnerHomePlacement(self, fs=LocalOrgFs(author=owner_uri, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
         owner_member = GroupMember(owner_uri, "user", self.owner or "", True, 1_700_000_000_000, owner_uri)
         group_log(self).append(
             GROUP_ID,

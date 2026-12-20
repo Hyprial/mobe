@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import errno
 import hashlib
 import os
@@ -42,7 +43,7 @@ def connection_world(tmp_path, monkeypatch):
             controller_factory=lambda: controller, scheduler=ManualScheduler(),
             access_path=access, actor_host=host, derived_source=consumer,
             service_discovery=discovery,
-        )
+        desired_state_io_factory=DesiredStateIoPort)
         managers.append(manager)
         return manager
 

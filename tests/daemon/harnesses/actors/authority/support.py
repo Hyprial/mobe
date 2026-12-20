@@ -7,6 +7,8 @@
 # shard stability is stated in one place; assertions keep checking state.
 from __future__ import annotations
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
 import os
 import subprocess
 import sys
@@ -146,7 +148,7 @@ def _stopping_port(identity_reader: Any, actor_host: Any) -> ProcessIoPort:
         generation_reader=lambda: 0,
         identity_reader=identity_reader,
         actor_host=actor_host,
-    )
+    orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
 
 
 

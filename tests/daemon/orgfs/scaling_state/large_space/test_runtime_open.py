@@ -12,6 +12,7 @@ Wall time is recorded only.  ``ORGFS_SCALING_LARGE_DOCS`` shrinks the space.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import os
 from pathlib import Path
 import time
@@ -58,7 +59,7 @@ def test_the_runtime_opens_a_large_space_without_reading_any_content_file(
     probe = FsProbe(space_dir)
     started = time.perf_counter()
     with probe.active():
-        runtime = OrgFsRuntime(state_dir, node_id="node-a", author=AUTHOR)
+        runtime = OrgFsRuntime(state_dir, node_id="node-a", author=AUTHOR, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         try:
             opened = time.perf_counter() - started
             spaces = runtime.facade.spaces()

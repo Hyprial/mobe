@@ -20,6 +20,8 @@ value passes through verbatim -- the daemon aggregates, it does not judge.
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
 import json
 import time
 from pathlib import Path
@@ -224,7 +226,7 @@ def test_restore_defers_targets_a_lifecycle_effect_owns() -> None:
     "deferred" -- silence would read as "never desired"."""
 
     events: list[object] = []
-    actor = HarnessRuntimeActor(_Launcher(), event_sink=events.append, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(), event_sink=events.append, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     try:
         actor._lifecycle_effect_resources.add("codex:locked")
         assert (

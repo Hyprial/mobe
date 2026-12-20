@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import socket
 import time
 from pathlib import Path
@@ -88,17 +89,17 @@ def replicas(tmp_path: Path):
     # Protected path/author/commit checks below remain real, including forgeries.
     device_owners = {"node-owner": f"user:{OWNER}", "node-alice": f"user:{ALICE}", "node-bob": f"user:{BOB}", "node-carol": f"user:{CAROL}"}
     owner = OrgFsRuntime(
-        tmp_path / "owner", node_id="node-owner", author=f"user:{OWNER}", device_owner_hint=device_owners.get
-    )
+        tmp_path / "owner", node_id="node-owner", author=f"user:{OWNER}", device_owner_hint=device_owners.get, 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     alice = OrgFsRuntime(
-        tmp_path / "alice", node_id="node-alice", author=f"user:{ALICE}", device_owner_hint=device_owners.get
-    )
+        tmp_path / "alice", node_id="node-alice", author=f"user:{ALICE}", device_owner_hint=device_owners.get, 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     bob = OrgFsRuntime(
-        tmp_path / "bob", node_id="node-bob", author=f"user:{BOB}", device_owner_hint=device_owners.get
-    )
+        tmp_path / "bob", node_id="node-bob", author=f"user:{BOB}", device_owner_hint=device_owners.get, 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     carol = OrgFsRuntime(
-        tmp_path / "carol", node_id="node-carol", author=f"user:{CAROL}", device_owner_hint=device_owners.get
-    )
+        tmp_path / "carol", node_id="node-carol", author=f"user:{CAROL}", device_owner_hint=device_owners.get, 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtimes = (owner, alice, bob, carol)
     try:
         time.sleep(0.3)

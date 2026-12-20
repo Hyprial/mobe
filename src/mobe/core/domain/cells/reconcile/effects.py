@@ -51,12 +51,6 @@ from typing import Protocol
 
 from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.structure import StructureMember
-from mobe.core.app.lifecycle_manager.steps import (
-    CELL_MEMBER_EFFECT_NAMES,
-    CELL_MEMBER_ENSURE,
-    CELL_MEMBER_POLICY_APPLY,
-    CELL_MEMBER_STOP,
-)
 from mobe.kernel import HarnessLaunchSpec
 
 from .policy import (
@@ -64,6 +58,13 @@ from .policy import (
     MemberPolicy,
     resolve_member_policy,
     supports_policy,
+)
+
+CELL_MEMBER_ENSURE = "cell.member.ensure"
+CELL_MEMBER_STOP = "cell.member.stop"
+CELL_MEMBER_POLICY_APPLY = "cell.member.policy.apply"
+CELL_MEMBER_EFFECT_NAMES = frozenset(
+    {CELL_MEMBER_ENSURE, CELL_MEMBER_STOP, CELL_MEMBER_POLICY_APPLY}
 )
 
 CUSTODY_DAEMON = "daemon"

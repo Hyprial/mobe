@@ -171,9 +171,15 @@ class BlobAuthority:
     """Shared blob facade with bounded admission and one storage owner."""
 
     def __init__(
-        self, state_root: Path | str, *, actor_host: ActorHost | None = None
+        self,
+        state_root: Path | str,
+        *,
+        actor_host: ActorHost | None = None,
+        actor_host_factory: Any = None,
     ) -> None:
-        self._actor_hosts = OrgFsActorHostCustody(actor_host)
+        self._actor_hosts = OrgFsActorHostCustody(
+            actor_host, host_factory=actor_host_factory
+        )
         self._store = BlobStore(state_root)
         self.state_root = self._store.state_root
         self.blob_root = self._store.blob_root

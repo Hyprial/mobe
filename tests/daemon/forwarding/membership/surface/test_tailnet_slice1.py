@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -501,7 +502,7 @@ def test_normal_org_create_repair_and_network_bounded_probe_via_tailnet_port(
     from mobe.core.edge.services.tailnet import TailnetService, receipt_path
     from mobe.identity import address_path
 
-    runtime = OrgFsRuntime(tmp_path / "state", node_id="node-a", author="user:alice")
+    runtime = OrgFsRuntime(tmp_path / "state", node_id="node-a", author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         sidecar = FakeMembershipSidecar(owner="alice", device_id="node-a", now_ms=None)
         _seed_device(tmp_path, sidecar)

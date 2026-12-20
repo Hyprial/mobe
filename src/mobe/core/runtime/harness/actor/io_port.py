@@ -18,7 +18,12 @@ from mobe.kernel import AdmissionResult
 from mobe.core.runtime.ports import (
     DaemonInterruptibleHarnessProcess,
     HarnessLauncher,
-    )
+    OrphanProcessFactory,
+    OrphanProcessPort,
+    OwnedHarnessProcess,
+    ProcessFactsObserved,
+    ProcessOwnerFactory,
+)
 from mobe.kernel  import (
     ManagedHarnessProcess,
 )
@@ -27,7 +32,6 @@ from mobe.kernel import (
     managed_harness_args_supported,
     validate_harness_launch_args,
 )
-from mobe.core.app.processes.orphan_processes  import OrphanProcessRegistry, OrphanProcessAuthority
 from mobe.core.runtime.harness.runtime.ports  import (
     HarnessCallIoCompleted,
     HarnessProcessStarted,
@@ -67,13 +71,17 @@ class ProcessIoPort:
         delivery_failed: Callable[[object, BaseException], None],
         generation_reader: Callable[[], int],
         identity_reader: Callable[[int], str | None] = _default_identity_reader,
-        orphan_processes: OrphanProcessRegistry | None = None,
+        orphan_processes: OrphanProcessPort | None = None,
+        orphan_processes_factory: OrphanProcessFactory | None = None,
+        process_owner_factory: ProcessOwnerFactory | None = None,
         max_workers: int = 4,
         observe: Callable[[object], AdmissionResult] | None = None,
         actor_host=None,
     ) -> None:
         if actor_host is None:
             raise ValueError("process I/O port requires an actor host")
+        if process_owner_factory is None:
+            raise ValueError("process I/O port requires process_owner_factory")
         self._actor_host = actor_host
         self._launcher = launcher
         self._emit = emit
@@ -81,10 +89,18 @@ class ProcessIoPort:
         self._delivery_failed = delivery_failed
         self._generation_reader = generation_reader
         self._identity_reader = identity_reader
+        self._process_owner_factory = process_owner_factory
         self._owns_orphan_processes = orphan_processes is None
-        self._orphan_processes = orphan_processes or OrphanProcessAuthority(
-            identity_reader=identity_reader, actor_host=actor_host
-        )
+        if orphan_processes is not None:
+            self._orphan_processes = orphan_processes
+        else:
+            if orphan_processes_factory is None:
+                raise ValueError(
+                    "process I/O port requires orphan_processes or orphan_processes_factory"
+                )
+            self._orphan_processes = orphan_processes_factory(
+                identity_reader=identity_reader, actor_host=actor_host
+            )
         self._executor = ThreadPoolExecutor(
             max_workers=max(1, max_workers),
             thread_name_prefix="mobe-harness-io",
@@ -143,8 +159,6 @@ class ProcessIoPort:
                         error=RuntimeError(detail or "incumbent harness did not stop"),
                     )
             try:
-                from mobe.core.app.processes.process_owner  import own_process, ProcessFactsObserved
-
                 if validated_spec.headless:
                     raw_process = self._launcher.start(validated_spec)
                 else:
@@ -158,7 +172,7 @@ class ProcessIoPort:
                         harness_id, raw_process, pid=identity.pid, marker=identity.marker
                     )
                 try:
-                    process = own_process(
+                    process = self._process_owner_factory(
                         raw_process,
                         observer=lambda token, facts: self._observe(
                             ProcessFactsObserved(harness_id, token, facts.running)
@@ -473,8 +487,6 @@ class ProcessIoPort:
         harness_id: str,
         interruption_reason: str | None = None,
     ) -> tuple[bool, str | None]:
-        from mobe.core.app.processes.process_owner  import ProcessOwner
-
         if (
             identity is not None
             and identity.pid is not None
@@ -482,7 +494,7 @@ class ProcessIoPort:
         ):
             verdict = self._recorded_identity_verdict(identity)
             if verdict == "reused":
-                if isinstance(process, ProcessOwner):
+                if isinstance(process, OwnedHarnessProcess):
                     if process.detach(1.0):
                         with self._lock:
                             self._process_owners.discard(process)
@@ -511,7 +523,7 @@ class ProcessIoPort:
             ):
                 process.prepare_daemon_interruption(interruption_reason)
             process.stop()
-            if isinstance(process, ProcessOwner):
+            if isinstance(process, OwnedHarnessProcess):
                 with self._lock:
                     self._process_owners.discard(process)
         except BaseException as error:

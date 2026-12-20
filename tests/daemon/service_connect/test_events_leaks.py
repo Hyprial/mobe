@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import json
 from types import SimpleNamespace
 import logging
@@ -68,7 +69,7 @@ def _manager(tmp_path, *, actor_host, controller=None, state=None) -> ServiceMan
         scheduler=ManualScheduler(),
         service_discovery=lambda: (CATALOG_ENTRY_PAYLOAD,),
         actor_host=actor_host,
-    )
+    desired_state_io_factory=DesiredStateIoPort)
 
 
 def test_every_declared_event_is_emitted_at_its_operational_site(

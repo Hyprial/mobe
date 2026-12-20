@@ -17,6 +17,7 @@ delivery time, so both tables are past retention at the recorded sweep.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import sqlite3
 from collections.abc import Callable
@@ -120,7 +121,7 @@ def scenario_interaction_after_drop(
     daemon: GoldenDaemon, monkeypatch: pytest.MonkeyPatch
 ) -> Golden:
     app = daemon.app
-    fs = LocalOrgFs(author=OWNER_USER)
+    fs = LocalOrgFs(author=OWNER_USER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     monkeypatch.setattr(
         app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=fs), raising=False
     )

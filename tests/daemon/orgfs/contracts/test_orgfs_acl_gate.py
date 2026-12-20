@@ -13,6 +13,7 @@ Decisions:
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import pytest
 
 from mobe.core.app.application import DaemonApplication
@@ -265,7 +266,7 @@ def test_member_replica_keeps_the_flat_external_mutation_refusal(
         tmp_path / "foreign-state",
         node_id="node-a",
         author="user:someone-else@example.com",
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     application._orgfs_runtime = foreign  # type: ignore[assignment]
     space = foreign.facade.create_space(org_key("acme") + "-acl")
     with pytest.raises(DaemonRequestError) as raised:

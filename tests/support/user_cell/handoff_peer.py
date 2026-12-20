@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import argparse
 import json
 import os
@@ -160,7 +161,7 @@ class Peer:
         cache = CellCache(self.root / "cells.sqlite3")
         if replica:
             cache.put(decode(replica), dirty=False)
-        fs = LocalOrgFs(author=IDENTITY.writer)
+        fs = LocalOrgFs(author=IDENTITY.writer, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         self.runtime = CellRuntime(
             fs=fs, spaces=CellSpaces(fs), cache=cache, identity=IDENTITY
         )

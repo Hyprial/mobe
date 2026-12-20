@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from types import SimpleNamespace
 
 import pytest
@@ -76,7 +77,7 @@ def test_due_round_schedules_one_pull_per_member_per_org_space(
                 tmp_path / f"node-{index:02d}",
                 node_id=node_id,
                 author=f"user:member-{index:02d}@example",
-            )
+            actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
             runtimes.append(runtime)
             _configure_spaces(
                 runtime,
@@ -107,8 +108,8 @@ def test_rotation_reaches_last_holder_within_bounded_ticks(
     space = SimpleNamespace(space_id="space-directory", name="group-linear")
     calls: list[tuple[str, str]] = []
     runtime = OrgFsRuntime(
-        tmp_path / "reader", node_id="node-reader", author="user:reader@example"
-    )
+        tmp_path / "reader", node_id="node-reader", author="user:reader@example", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         _configure_spaces(
             runtime,
@@ -149,8 +150,8 @@ def test_a_continuously_online_holder_is_reached_while_others_flap(
     space = SimpleNamespace(space_id="space-directory", name="group-linear")
     calls: list[tuple[str, str]] = []
     runtime = OrgFsRuntime(
-        tmp_path / "reader", node_id="node-reader", author="user:reader@example"
-    )
+        tmp_path / "reader", node_id="node-reader", author="user:reader@example", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         _configure_spaces(
             runtime,
@@ -204,7 +205,7 @@ class _LeaveStore:
 
 
 def _leave_org(home, monkeypatch) -> None:
-    owner = OrgFsRuntime(home.parent / "owner-state", node_id="node-authority", author="user:owner@example")
+    owner = OrgFsRuntime(home.parent / "owner-state", node_id="node-authority", author="user:owner@example", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         fs = owner.facade
         directory = fs.create_space("group-left")
@@ -271,7 +272,7 @@ def test_left_org_spaces_stay_out_across_restart_and_rejoin_restores_them(
             node_id="node-reader",
             author="user:reader@example",
             excluded_orgs=lambda: frozenset(read_left_orgs(home)),
-        )
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         _configure_spaces(
             runtime,
             monkeypatch,
@@ -325,7 +326,8 @@ def test_the_daemon_wires_durable_left_orgs_into_the_runtime(tmp_path) -> None:
     app.owner = "reader@example"
     app.mobe_home = home
     app._orgfs_runtime = None
-    app._actor_hosts = SimpleNamespace(host_for=lambda _owner: None)
+    custody = ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)
+    app._actor_hosts = SimpleNamespace(host_for=lambda _owner: custody.host)
     app._log = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
     runtime = app._require_orgfs_runtime()
     try:
@@ -336,6 +338,7 @@ def test_the_daemon_wires_durable_left_orgs_into_the_runtime(tmp_path) -> None:
         assert runtime._excluded_orgs() == frozenset()
     finally:
         runtime.close()
+        custody.shutdown()
 
 
 
@@ -356,7 +359,8 @@ def test_require_orgfs_runtime_tolerates_a_partially_built_application(
     app.owner = "writer@example"
     app.mobe_home = home
     app._orgfs_runtime = None
-    app._actor_hosts = SimpleNamespace(host_for=lambda _owner: None)
+    custody = ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)
+    app._actor_hosts = SimpleNamespace(host_for=lambda _owner: custody.host)
     app._log = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
 
     runtime = app._require_orgfs_runtime()
@@ -365,3 +369,4 @@ def test_require_orgfs_runtime_tolerates_a_partially_built_application(
         assert runtime._excluded_orgs() == frozenset()
     finally:
         runtime.close()
+        custody.shutdown()

@@ -12,6 +12,7 @@
 #   host's publication seam, instead of a journal mesh.
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import threading
@@ -34,7 +35,7 @@ from mobe.core.edge.adapters.transport.transport import TransportSample
 
 
 def test_watchers_run_after_space_authority_lock_is_released() -> None:
-    facade = LocalOrgFs()
+    facade = LocalOrgFs(actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = facade.create_space("actor boundary")
     observed: list[bool] = []
     delivered = threading.Event()
@@ -54,7 +55,7 @@ def test_watchers_run_after_space_authority_lock_is_released() -> None:
 
 
 def test_committed_watcher_effects_keep_space_commit_order() -> None:
-    facade = LocalOrgFs()
+    facade = LocalOrgFs(actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = facade.create_space("ordered effects")
     first_started = threading.Event()
     release_first = threading.Event()
@@ -93,7 +94,7 @@ def test_committed_watcher_effects_keep_space_commit_order() -> None:
 
 def test_effect_lane_overload_rejects_mutation_before_commit(monkeypatch) -> None:
     monkeypatch.setattr('mobe.core.edge.adapters.storage.replicated_spaces.document.effects._FACADE_EFFECT_CAPACITY', 1)
-    facade = LocalOrgFs()
+    facade = LocalOrgFs(actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = facade.create_space("bounded effects")
     callback_started = threading.Event()
     release_callback = threading.Event()
@@ -119,7 +120,7 @@ def test_effect_lane_overload_rejects_mutation_before_commit(monkeypatch) -> Non
 
 
 def test_one_blob_authority_serializes_cross_space_reference_lifecycle(tmp_path) -> None:
-    blobs = BlobAuthority(tmp_path)
+    blobs = BlobAuthority(tmp_path, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     payload = b"shared immutable payload"
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -146,7 +147,7 @@ def test_one_blob_authority_serializes_cross_space_reference_lifecycle(tmp_path)
 
 
 def test_blob_close_waits_for_accepted_cross_space_effect(tmp_path) -> None:
-    blobs = BlobAuthority(tmp_path)
+    blobs = BlobAuthority(tmp_path, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     entered = threading.Event()
     release = threading.Event()
     effect_finished = threading.Event()
@@ -187,7 +188,7 @@ def test_blob_close_waits_for_accepted_cross_space_effect(tmp_path) -> None:
 
 
 def test_blob_authority_does_not_repeat_an_effect_after_actor_restart(tmp_path) -> None:
-    blobs = BlobAuthority(tmp_path)
+    blobs = BlobAuthority(tmp_path, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     entered = threading.Event()
     release = threading.Event()
     original_put = blobs._store.put
@@ -223,7 +224,7 @@ def test_blob_authority_does_not_repeat_an_effect_after_actor_restart(tmp_path) 
 
 
 def test_checkout_io_is_per_space_and_close_drains_accepted_reconcile(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-checkout", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-checkout", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     first = runtime.facade.create_space("checkout one")
     second = runtime.facade.create_space("checkout two")
     runtime.checkout(first.space_id, True)
@@ -256,7 +257,7 @@ def test_checkout_io_is_per_space_and_close_drains_accepted_reconcile(tmp_path) 
 
 
 def test_checkout_watch_burst_coalesces_while_reconcile_is_blocked(tmp_path, monkeypatch) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-checkout", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-checkout", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = runtime.facade.create_space("checkout burst")
     runtime.facade.write_text(space.space_id, "note.txt", "value")
     runtime.checkout(space.space_id, True)
@@ -319,7 +320,7 @@ def test_checkout_watch_burst_coalesces_while_reconcile_is_blocked(tmp_path, mon
 def test_checkout_request_admitted_during_followup_scan_gets_its_own_scan(
     tmp_path, monkeypatch,
 ) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-checkout", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-checkout", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = runtime.facade.create_space("checkout late request")
     runtime.facade.write_text(space.space_id, "note.txt", "value")
     runtime.checkout(space.space_id, True)
@@ -382,7 +383,7 @@ def test_checkout_request_admitted_during_followup_scan_gets_its_own_scan(
 
 
 def test_runtime_close_retries_after_a_partial_drain_timeout(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-close", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-close", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = runtime.facade.create_space("close retry")
     runtime.checkout(space.space_id, True)
     checkout = runtime._checkouts[space.space_id]
@@ -416,7 +417,7 @@ def test_runtime_close_retries_after_a_partial_drain_timeout(tmp_path) -> None:
 
 
 def test_mesh_creation_custody_coalesces_same_space_but_not_other_spaces(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-mesh-open", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-mesh-open", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     entered = {"same": threading.Event(), "other": threading.Event()}
     release = threading.Event()
     calls: list[str] = []
@@ -450,7 +451,7 @@ def test_mesh_creation_custody_coalesces_same_space_but_not_other_spaces(tmp_pat
 
 
 def test_directory_effect_overload_defers_without_blocking_completion(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-directory", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-directory", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     runtime._start_directory_ingress()
     lane = runtime._directory_effects
     assert lane is not None
@@ -496,7 +497,7 @@ def test_directory_effect_overload_defers_without_blocking_completion(tmp_path) 
 
 
 def test_membership_meta_watch_runs_after_commit_and_can_be_closed() -> None:
-    facade = LocalOrgFs(author="user:owner")
+    facade = LocalOrgFs(author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = facade.create_space("membership watch")
     delivered = threading.Event()
     observed: list[set[str]] = []
@@ -539,7 +540,7 @@ def _block_commits(runtime: OrgFsRuntime, space_id: str) -> tuple[threading.Even
 
 
 def test_space_authority_restarts_without_repeating_an_admitted_commit(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-space", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-space", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     release = threading.Event()
     try:
         space = runtime.facade.create_space("space authority")
@@ -566,7 +567,7 @@ def test_space_authority_restarts_without_repeating_an_admitted_commit(tmp_path)
     finally:
         release.set()
         runtime.close()
-    reopened = OrgFsRuntime(tmp_path, node_id="node-space", author="user:owner")
+    reopened = OrgFsRuntime(tmp_path, node_id="node-space", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         assert reopened.facade.read_text(space.space_id, "seed.md")[0] == "committed once"
     finally:
@@ -574,7 +575,7 @@ def test_space_authority_restarts_without_repeating_an_admitted_commit(tmp_path)
 
 
 def test_slow_space_commit_does_not_hold_other_space_facade_lock(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-sharded", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-sharded", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     release = threading.Event()
     try:
         first_space = runtime.facade.create_space("first")
@@ -611,7 +612,7 @@ def test_slow_space_commit_does_not_hold_other_space_facade_lock(tmp_path) -> No
 def test_runtime_lazy_store_registry_is_singleton_under_cross_space_admission(
     tmp_path,
 ) -> None:
-    runtime = OrgFsRuntime(tmp_path, node_id="node-registry", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-registry", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("same-space")
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -628,7 +629,7 @@ def test_runtime_lazy_store_registry_is_singleton_under_cross_space_admission(
         assert len({node.node_id for node in written}) == 32
     finally:
         runtime.close()
-    reopened = OrgFsRuntime(tmp_path, node_id="node-registry", author="user:owner")
+    reopened = OrgFsRuntime(tmp_path, node_id="node-registry", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         assert {node.path for node in reopened.facade.listdir(space.space_id, "")} == {
             f"f-{index}.md" for index in range(32)
@@ -639,7 +640,7 @@ def test_runtime_lazy_store_registry_is_singleton_under_cross_space_admission(
 
 
 def test_broadcast_runs_after_space_authority_lock_is_released() -> None:
-    facade = LocalOrgFs(author="user:owner")
+    facade = LocalOrgFs(author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = facade.create_space("broadcast boundary")
     observed: list[tuple[bool, bool]] = []
     delivered = threading.Event()

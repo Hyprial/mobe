@@ -21,7 +21,7 @@ from mobe.core.domain.cells.model import (
     CellScope,
 )
 from mobe.core.domain.cells.org.params import MAX_ORG_MEMBERS
-from mobe.core.domain.cells.ports import CellRuntimePort, CellSpec
+from mobe.core.domain.cells.ports import CellRuntimePort, CellRuntimeSource, CellSpec
 from ..network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.org.cell_actor.sub_org import (
     compute_sub_org_roster_status,
@@ -245,16 +245,14 @@ def org_ownership(app: Any, org: str) -> OrgOwnership:
     )
 
 
-def _owner_cell_runtime(app: Any) -> CellRuntimePort | None:
+def _owner_cell_runtime(app: CellRuntimeSource) -> CellRuntimePort | None:
     if getattr(app, "state_dir", None) is None:
         return None
     if _local_authority(app) is None:
         return None
     if _orgfs_facade(app) is None:
         return None
-    from mobe.core.app.composition.cells import cell_runtime
-
-    return cell_runtime(app)
+    return app.resolve_cell_runtime()
 
 
 def _issuer_of(runtime: CellRuntimePort, app: Any) -> str:

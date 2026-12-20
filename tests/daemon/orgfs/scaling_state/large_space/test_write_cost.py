@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import os
 from pathlib import Path
 import statistics
@@ -54,7 +55,7 @@ class _CountingNodes(dict):
 
 
 def _space(path: Path, documents: int) -> tuple[OrgFsRuntime, str]:
-    runtime = OrgFsRuntime(path, node_id="node-cost", author="user:cost")
+    runtime = OrgFsRuntime(path, node_id="node-cost", author="user:cost", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     facade = runtime.facade
     space_id = facade.create_space("cost").space_id
     with fsync_disabled():

@@ -25,7 +25,7 @@ import os
 from pathlib import Path
 
 from mobe.kernel import atomic_json_write, loopback_inbound_supported
-from mobe.core.app.bootstrap.discovery import (  # noqa: F401  (re-exported)
+from .endpoints import (  # noqa: F401  (re-exported)
     TCP_SLOT_GROW_SPEC,
     slot_locator,
 )

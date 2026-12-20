@@ -334,6 +334,11 @@ class _OrgFsBridgeMixin:
             ))
         return self._orgfs_runtime
 
+    def resolve_cell_runtime(self) -> Any:
+        from mobe.core.app.composition.cells import cell_runtime
+
+        return cell_runtime(self)
+
 
     def _notify_orgfs_owner(
         self, owner: str, event: str, details: dict[str, object]

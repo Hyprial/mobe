@@ -1,6 +1,8 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
 import threading
 import time
 
@@ -70,7 +72,7 @@ def test_steer_routes_to_the_live_process_and_reports_acceptance() -> None:
 
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor, reply_timeout=5.0)
     try:
         assert facade.start(HarnessLaunchSpec("pi", "worker", True))
@@ -105,7 +107,7 @@ def test_steer_port_client_reaches_the_live_actor_process() -> None:
 
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     delivery = HarnessDelivery(
         "delivery-steer-port", "conversation-1", "sender", "worker", "work"
@@ -131,7 +133,7 @@ def test_claim_retains_delivery_fence_after_native_drain() -> None:
 
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     delivery = HarnessDelivery(
         "delivery-1", "conversation-1", "sender", "worker", "work"
@@ -165,7 +167,7 @@ def test_late_claim_completion_replays_without_releasing_offer_fence() -> None:
 
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     delivery = HarnessDelivery(
         "late-delivery", "late-conversation", "sender", "worker", "work"
@@ -198,7 +200,7 @@ def test_bounded_claim_drains_only_admitted_results() -> None:
 
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     try:
         assert client.start(HarnessLaunchSpec("pi", "worker", True))
@@ -232,7 +234,7 @@ def test_old_claim_settlement_does_not_clear_replacement_reservation() -> None:
 
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     delivery = HarnessDelivery(
         "replacement", "conversation", "sender", "worker", "work"
@@ -259,7 +261,7 @@ def test_confirmed_stop_waits_for_inflight_claim_before_reopening_offer() -> Non
 
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     delivery = HarnessDelivery(
         "stop-during-scan", "conversation", "sender", "worker", "work"
@@ -296,7 +298,7 @@ def test_batch_dispatch_reserves_every_member() -> None:
 
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     delivery = HarnessDelivery(
         "r1",
@@ -326,7 +328,7 @@ def test_claimed_batch_survives_worker_removal_and_restart() -> None:
 
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
-    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(launcher, event_sink=events.publish, actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     client = HarnessPortClient(actor, events)
     delivery = HarnessDelivery(
         "r1",

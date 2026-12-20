@@ -4,6 +4,7 @@
 # xdist worker that collected nothing else) failed with "Could not get a
 # command for this Typer instance".
 from __future__ import annotations
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 from tests.support.tailnet_daemon import bind_runtime
 
@@ -85,7 +86,7 @@ def test_checkout_cli_end_to_end(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
     endpoint = f"tcp/127.0.0.1:{_port()}"
     application_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
     peer_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer")
+    peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     monkeypatch.setattr(
         'mobe.cli.commands.common.support._daemon_request',
         lambda method, params=None, **_kwargs: application._handle_orgfs(
@@ -147,7 +148,7 @@ def test_checkout_cli_end_to_end(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_checkout_survives_daemon_restart_reconciles(tmp_path) -> None:
     state = tmp_path / "state"
-    first = OrgFsRuntime(state, node_id="node-a", author="user:owner")
+    first = OrgFsRuntime(state, node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = first.facade.create_space("team")
     first.facade.write_text(space.space_id, "current.md", "authoritative")
     result = first.checkout(space.space_id, True)
@@ -160,7 +161,7 @@ def test_checkout_survives_daemon_restart_reconciles(tmp_path) -> None:
     (stale / "file.txt").write_text("stale", encoding="utf-8")
     stale.chmod(0o555)
     stale.parent.chmod(0o555)
-    second = OrgFsRuntime(state, node_id="node-a", author="user:owner")
+    second = OrgFsRuntime(state, node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         assert (root / "current.md").read_text(encoding="utf-8") == "authoritative"
         assert not (root / "stale").exists()

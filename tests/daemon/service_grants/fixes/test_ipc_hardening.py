@@ -9,6 +9,7 @@ an in-place rewrite travels through the real router.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -37,7 +38,7 @@ _FIXTURES = (harness,)
 
 @pytest.fixture
 def routed(tmp_path: Path) -> Iterator[dict[str, Any]]:
-    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="device-a", author="user:alice")
+    runtime = OrgFsRuntime(tmp_path / "orgfs", node_id="device-a", author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     store = OrgFsDirectoryStore(runtime.facade)
     space = runtime.facade.create_space(ORG)
     runtime.facade.invite(space.space_id, "user:bob", "rw")

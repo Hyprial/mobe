@@ -16,6 +16,7 @@ find it.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import time
 from pathlib import Path
 from typing import Any
@@ -116,8 +117,8 @@ def test_an_ordinary_agent_is_admitted_without_any_live_org_space(
 
     worker = _agent("plain-worker")
     fs = __import__("mobe.core.edge.adapters.storage.replicated_spaces", fromlist=["LocalOrgFs"]).LocalOrgFs(
-        author="user:alice"
-    )
+        author="user:alice", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     bare = type("BareOrgFs", (), {"facade": fs})()
     app = _app(tmp_path)
     app._require_orgfs_runtime = lambda: bare

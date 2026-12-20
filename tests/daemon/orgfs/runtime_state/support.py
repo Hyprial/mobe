@@ -17,6 +17,7 @@ from pathlib import Path
 import time
 from typing import Any, TypeVar
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import document_paths
@@ -64,7 +65,10 @@ class Peer:
         self.open()
 
     def open(self) -> OrgFsRuntime:
-        runtime_kwargs: dict[str, Any] = {"logger": self.events}
+        runtime_kwargs: dict[str, Any] = {
+            "logger": self.events,
+            "actor_host_factory": lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry),
+        }
         if self.runtime_class is OrgFsRuntime:
             runtime_kwargs["device_owner_hint"] = self.device_owner_hint
         runtime = self.runtime_class(

@@ -8,6 +8,7 @@
 #   deleted, and with them their alias, construction and purge-phase tests.
 """Responsibility extraction keeps one constructor and durable state host."""
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import inspect
 
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -47,7 +48,7 @@ def test_directory_budget_has_one_configuration_owner(monkeypatch, tmp_path):
     from mobe.core.edge.adapters.storage.replicated_spaces.composition import directory
 
     monkeypatch.setattr(directory, "ORGFS_ANNOUNCE_BUFFER_LIMIT", 3)
-    runtime = OrgFsRuntime(tmp_path, node_id="node-local", author="user:local")
+    runtime = OrgFsRuntime(tmp_path, node_id="node-local", author="user:local", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         assert runtime._directory_capacity == 4
         assert runtime._directory_mailbox_capacity() == 4

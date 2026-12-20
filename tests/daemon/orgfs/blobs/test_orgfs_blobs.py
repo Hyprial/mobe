@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import hashlib
 import json
 import sqlite3
@@ -119,7 +120,7 @@ def test_release_still_drops_every_reason_of_the_space(tmp_path: Path) -> None:
 def test_the_blob_authority_forwards_unpin(tmp_path: Path) -> None:
     from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority
 
-    blobs = BlobAuthority(tmp_path)
+    blobs = BlobAuthority(tmp_path, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         digest = _unpin_fixture(blobs)
         blobs.unpin("space-a", digest, "sync")

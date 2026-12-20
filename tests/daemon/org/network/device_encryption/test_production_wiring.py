@@ -13,6 +13,7 @@ directory.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import time
 import uuid
@@ -55,7 +56,7 @@ def _app(
     tmp_path: Path, *, user_id: str | None, device_uid: str | None = DEVICE_UID
 ) -> tuple[_FakeApp, Path]:
     (tmp_path / "state").mkdir(mode=0o700)
-    runtime = OrgFsRuntime(tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}")
+    runtime = OrgFsRuntime(tmp_path / "state", node_id=NODE_ID, author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     write_device_record(
         tmp_path,
         DeviceRecord(

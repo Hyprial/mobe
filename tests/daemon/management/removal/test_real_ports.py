@@ -1,5 +1,8 @@
 """Recovery observes real Harness persistence errors through the composition port."""
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import errno
 
 import pytest
@@ -25,7 +28,7 @@ def harness_port(tmp_path, actor_host):
     actor = HarnessRuntimeActor(
         NoProcessLauncher(), desired_state=store, event_sink=events.publish,
         actor_host=actor_host,
-    )
+    desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     yield HarnessPortClient(actor, events, timeout=3), store
     assert actor.close_runtime(3)
 

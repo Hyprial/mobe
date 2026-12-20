@@ -11,6 +11,7 @@ placeholder in the order it is first seen (a setup node's version first).
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Mapping
 from contextlib import contextmanager
 import hashlib
@@ -135,7 +136,7 @@ def observation(root: Path, method: str, case_name: str):
     root = root.resolve()
     (root / "home").mkdir()
     (root / "input.bin").write_bytes(b"" if case_name == "empty-file-refused" else CONTENT)
-    runtime = OrgFsRuntime(root / "state", node_id="node-example", author="user:example")
+    runtime = OrgFsRuntime(root / "state", node_id="node-example", author="user:example", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     result = Observation(runtime, root)
     try:
         if method == "orgfs.create":

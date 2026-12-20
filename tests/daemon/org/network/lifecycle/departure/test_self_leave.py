@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 import threading
 from pathlib import Path
@@ -52,7 +53,7 @@ def test_ipc_self_leave_offline_completes_under_kp373_without_waiting_for_author
         node_id="node-a", device_uid=ALICE_DEVICE_UID,
     )
     member_state = tmp_path / "home-node-b" / "state"
-    runtime = OrgFsRuntime(member_state, node_id="node-b", author=f"user:{BOB_OWNER}")
+    runtime = OrgFsRuntime(member_state, node_id="node-b", author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     bob = _OrgApp(
         tmp_path, owner=BOB_OWNER, user_id=BOB_UID,
         node_id="node-b", device_uid=BOB_DEVICE_UID, runtime=runtime,
@@ -125,7 +126,7 @@ def test_ipc_self_leave_offline_completes_under_kp373_without_waiting_for_author
                     assert failure.value.code == "unavailable"
                 assert {space.space_id for space in member_fs.spaces()} & set(spaces) == {spaces[1]}
                 runtime.close()
-                runtime = OrgFsRuntime(member_state, node_id="node-b", author=f"user:{BOB_OWNER}")
+                runtime = OrgFsRuntime(member_state, node_id="node-b", author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
                 bob._runtime = runtime
                 member_fs = runtime.facade
             receipt = ipc_org_leave(bob, confirm)
@@ -194,7 +195,7 @@ def test_ipc_self_leave_runs_all_four_steps_outside_the_org_cell_turn(
         tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID,
         node_id="node-a", device_uid=ALICE_DEVICE_UID,
     )
-    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
+    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     bob = _OrgApp(
         tmp_path, owner=BOB_OWNER, user_id=BOB_UID,
         node_id="node-b", device_uid=BOB_DEVICE_UID, runtime=runtime,
@@ -280,7 +281,7 @@ def test_ipc_zero_device_self_leave_preserves_seats_for_admin_removal(
         tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID,
         node_id="node-a", device_uid=ALICE_DEVICE_UID,
     )
-    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
+    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     bob = _OrgApp(
         tmp_path, owner=BOB_OWNER, user_id=BOB_UID,
         node_id="node-b", device_uid=BOB_DEVICE_UID, runtime=runtime,

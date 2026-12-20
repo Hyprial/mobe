@@ -11,6 +11,9 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import os
 import subprocess
 import sys
@@ -47,7 +50,7 @@ def test_missing_cwd_is_rejected_before_facade_submission(
     tmp_path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     missing = (tmp_path / "missing-worktree").resolve()
-    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor, reply_timeout=0.05)
     submitted: list[object] = []
     monkeypatch.setattr(actor, "submit", submitted.append)
@@ -73,11 +76,11 @@ def test_process_io_port_requires_an_actor_host() -> None:
             delivery_failed=lambda event, error: None,
             generation_reader=lambda: 0,
             identity_reader=lambda _pid: None,
-        )
+        orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
 
 
 def test_borrowed_actor_host_survives_close_runtime(actor_host) -> None:
-    actor = HarnessRuntimeActor(_Launcher(), actor_host=actor_host)
+    actor = HarnessRuntimeActor(_Launcher(), actor_host=actor_host, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     assert actor.close_runtime(2.0)
     cell = actor_host.spawn(ActorSpec("post-close-probe", lambda: lambda _command: None))
     assert cell.stop(1.0)
@@ -100,7 +103,7 @@ def test_missing_cwd_lifecycle_fails_fast_with_code_and_path(tmp_path) -> None:
         desired_state=DesiredStateStore(tmp_path / "desired.json"),
         event_sink=events.append,
         failure_budget=1,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     request = LifecycleMutationRequest(
         "cwd-fast-fail",
         "cwd-fast-fail:forward:0",
@@ -633,7 +636,7 @@ def test_stop_has_bounded_drain_when_process_stop_hangs() -> None:
 def test_close_retains_handle_and_dependents_until_actor_stop_confirms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry)
+    actor = HarnessRuntimeActor(_Launcher(), actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     handle = actor._handle
     actor._register_call(
         "pending-close-call", actor.generation, operation="test-close"

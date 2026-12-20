@@ -16,7 +16,7 @@ from dataclasses import replace
 from typing import Literal, cast
 from mobe.identity import AgentAlreadyRunning
 from mobe.kernel import AdmissionResult
-from mobe.core.app.state_persistence.impl.desired_state_io  import (
+from mobe.core.runtime.agent.interface import (
     DesiredStateOperation,
 )
 from mobe.core.runtime.harness.runtime.ports  import (

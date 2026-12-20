@@ -10,6 +10,7 @@ also proves the read side works while OrgFS is unavailable.
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import sqlite3
 from contextlib import closing
 from types import SimpleNamespace
@@ -250,7 +251,7 @@ def test_schema_refuses_malformed_ids_and_unknown_params(golden_daemon) -> None:
 def test_history_hydrates_dropped_bodies_and_leaves_residue(golden_daemon, monkeypatch) -> None:
     daemon = golden_daemon()
     app = daemon.app
-    fs = LocalOrgFs(author=OWNER_PRINCIPAL)
+    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=fs), raising=False)
     recorder = compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
     assert recorder is not None
@@ -304,7 +305,7 @@ STAMP = "t." + "q" * 26
 def test_a_stamped_thread_reads_from_the_cell_the_recorder_writes(golden_daemon, monkeypatch) -> None:
     daemon = golden_daemon()
     app = daemon.app
-    fs = LocalOrgFs(author=OWNER_PRINCIPAL)
+    fs = LocalOrgFs(author=OWNER_PRINCIPAL, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=fs), raising=False)
     recorder = compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
     assert recorder is not None

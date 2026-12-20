@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
@@ -48,7 +49,7 @@ def issuance(tmp_path: Path):
             server_public=key("server-" + NODE_ID), client_public=key("client-" + NODE_ID),
         ),
     )
-    fs = LocalOrgFs(author=f"user:{OWNER}")
+    fs = LocalOrgFs(author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     root, acl = _create_org(fs, ORG)
     now = datetime.now(UTC).replace(microsecond=0)
     sidecar = FakeMembershipSidecar(owner=OWNER, device_id=NODE_ID, now_ms=int(now.timestamp() * 1000))

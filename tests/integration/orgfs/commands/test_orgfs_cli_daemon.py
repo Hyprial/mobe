@@ -9,6 +9,7 @@
 # checks the refused read-only write through the request surface instead of
 # the journal's commit table.
 from __future__ import annotations
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import json
@@ -140,12 +141,12 @@ def test_fs_cli_exposes_frozen_commands_and_version_flags(monkeypatch, tmp_path)
 
 def test_runtime_restart_rehydrates_current_space_state(tmp_path):
     state = tmp_path / "state"
-    first = OrgFsRuntime(state, node_id="node-a", author="user:owner")
+    first = OrgFsRuntime(state, node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = first.facade.create_space("team")
     node = first.facade.write_text(space.space_id, "readme.md", "durable")
     first.close()
 
-    second = OrgFsRuntime(state, node_id="node-a", author="user:owner")
+    second = OrgFsRuntime(state, node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         assert [item.space_id for item in second.facade.spaces()] == [space.space_id]
         assert second.facade.read_text(space.space_id, f"id:{node.node_id}")[0] == "durable"

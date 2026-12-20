@@ -6,7 +6,7 @@ from mobe.kernel import (
     ActorState, LifecycleSnapshot, LifecycleTarget,
     ObservationBatch, ObservationSubscription,
 )
-from .ports import LifecycleObservationOwner, LifecycleObservationReader
+from mobe.core.runtime.ports import LifecycleObservationOwner, LifecycleObservationReader
 
 
 class _StateSnapshot(Protocol):

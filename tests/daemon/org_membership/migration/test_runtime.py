@@ -1,4 +1,5 @@
 """Real source adapters and declared method composition without personal orgs."""
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ def test_runtime_declared_run_reads_live_ports_and_existing_context(tmp_path, mo
     """Rows key on the immutable agent id, so #1886 id-form record URIs migrate too."""
     implementation()
     from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-    fs = LocalOrgFs(author="user:" + OWNER)
+    fs = LocalOrgFs(author="user:" + OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     work = fs.create_space("group-team")
     fs.update_space_meta(work.space_id, {"org": "group-team", "kind": "work"})
     fs.mkdir(work.space_id, "directory")
@@ -44,7 +45,7 @@ def test_runtime_declared_run_reads_live_ports_and_existing_context(tmp_path, mo
 def test_context_without_explicit_containing_org_is_pending_not_inferred(tmp_path):
     implementation()
     from mobe.core.domain.cells.kinds.org.membership.migration.inventory import accepted_contexts
-    fs = LocalOrgFs(author="user:" + OWNER)
+    fs = LocalOrgFs(author="user:" + OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = fs.create_space("group-do-not-infer")
     text = _document(1, publisher="publisher-not-an-org")
     OrgContextStore(tmp_path).adopt(parse_document(text))

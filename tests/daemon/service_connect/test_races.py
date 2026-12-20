@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import threading
 import time
 
@@ -75,7 +76,7 @@ def _manager(tmp_path, controller, state, *, actor_host):
         scheduler=ManualScheduler(),
         service_discovery=lambda: (CATALOG_ENTRY_PAYLOAD,),
         actor_host=actor_host,
-    )
+    desired_state_io_factory=DesiredStateIoPort)
 
 
 def test_disconnect_during_accepted_map_cannot_resurrect_intent(actor_host, tmp_path) -> None:

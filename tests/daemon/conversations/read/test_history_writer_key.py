@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,7 +55,7 @@ def test_the_runtime_has_no_author_and_nothing_reads_one() -> None:
 
 
 def test_conversation_placement_never_needs_the_cell_authority() -> None:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     app = SimpleNamespace(owner="alice", user_id=None)
     assert OwnerHomePlacement(app, fs=fs).authority() == "user:alice"
     placement = (SRC / "core/app/composition/conversations/placement.py").read_text(
@@ -66,7 +67,7 @@ def test_conversation_placement_never_needs_the_cell_authority() -> None:
 
 def test_chat_space_lookup_requires_exact_members_and_preserves_private_history() -> None:
     alice, bob, carol = "user:alice", "user:bob", "user:carol"
-    fs = LocalOrgFs(author=alice)
+    fs = LocalOrgFs(author=alice, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     placement = OwnerHomePlacement(SimpleNamespace(owner="alice"), fs=fs)
     private = placement.write_space(alice)
     assert private is not None

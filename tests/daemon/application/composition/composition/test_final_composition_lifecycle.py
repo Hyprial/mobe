@@ -1,6 +1,9 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import socket
 import time
 from collections.abc import Callable
@@ -237,7 +240,7 @@ def test_assembled_application_wires_one_state_database_to_both_stores(
     harness_events = CorrelatedDomainEvents()
     harness_actor = HarnessRuntimeActor(
         _Launcher(), event_sink=harness_events, desired_state=app.desired_state, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses = HarnessPortClient(harness_actor, harness_events)
     app._harnesses = harnesses
     app._start_lifecycle_manager(
@@ -294,7 +297,7 @@ def test_production_lifecycle_composition_runs_all_four_domain_ports(
     harness_events = CorrelatedDomainEvents()
     harness_actor = HarnessRuntimeActor(
         _Launcher(), event_sink=harness_events, desired_state=app.desired_state, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses = HarnessPortClient(harness_actor, harness_events)
     app._harnesses = harnesses
     local_delivery = _LocalDelivery()
@@ -394,7 +397,7 @@ def test_explicit_lifecycle_start_retires_same_entity_restore_aba(
         desired_state=app.desired_state,
         agent_identity=AgentIdentityProjectionView(app._agent_session_domains),
         restart_backoff_seconds=0,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses = HarnessPortClient(harness_actor, harness_events)
     app._harnesses = harnesses
     app._inbox = _Inbox()  # type: ignore[assignment]
@@ -480,7 +483,7 @@ def test_production_route_factory_retains_partial_compound_rollback(
     harness_events = CorrelatedDomainEvents()
     harness_actor = HarnessRuntimeActor(
         _Launcher(), event_sink=harness_events, desired_state=app.desired_state, 
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses = HarnessPortClient(harness_actor, harness_events)
     app._harnesses = harnesses
     endpoint_calls = 0

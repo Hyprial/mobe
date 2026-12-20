@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from functools import partial
@@ -103,7 +104,10 @@ def state_apps(tmp_path: Path):
 
 def _apps(tmp_path: Path, runtime_class: Any):
     runtime = runtime_class(
-        tmp_path / "state", node_id="node-a", author=f"user:{OWNER}"
+        tmp_path / "state",
+        node_id="node-a",
+        author=f"user:{OWNER}",
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry),
     )
     write_device_record(
         tmp_path,
@@ -699,8 +703,8 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
     owner._runtime.close()
 
     foreign_runtime = OrgFsRuntime(
-        state, node_id="node-b", author=f"user:{BOB}"
-    )
+        state, node_id="node-b", author=f"user:{BOB}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     preexisting = foreign_runtime.facade.create_space(org_key("acme") + "-acl")
     foreign_runtime.facade.mkdir(preexisting.space_id, "policy")
     document = default_role_grants_document()
@@ -717,8 +721,8 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
     foreign_runtime.close()
 
     reopened = OrgFsRuntime(
-        state, node_id="node-a", author=f"user:{OWNER}"
-    )
+        state, node_id="node-a", author=f"user:{OWNER}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         owner = _App(reopened, owner.mobe_home)
         created = ipc_org_create(owner, create_params(org_key("acme")))
@@ -745,8 +749,8 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
         reopened.close()
 
     after_restart = OrgFsRuntime(
-        state, node_id="node-a", author=f"user:{OWNER}"
-    )
+        state, node_id="node-a", author=f"user:{OWNER}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         bob_after_restart = _App(after_restart, owner.mobe_home, BOB)
         with pytest.raises(DaemonRequestError) as denied:
@@ -782,8 +786,8 @@ def test_member_written_directory_document_binding_is_ignored(state_apps) -> Non
     state = owner.mobe_home / "state"
     owner._runtime.close()
     member_runtime = OrgFsRuntime(
-        state, node_id="node-b", author=f"user:{BOB}"
-    )
+        state, node_id="node-b", author=f"user:{BOB}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         with pytest.raises(OrgFsError) as refused:
             member_runtime.facade.write_text(
@@ -800,8 +804,8 @@ def test_member_written_directory_document_binding_is_ignored(state_apps) -> Non
         member_runtime.close()
 
     reopened = OrgFsRuntime(
-        state, node_id="node-a", author=f"user:{OWNER}"
-    )
+        state, node_id="node-a", author=f"user:{OWNER}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         assert (
             reopened.facade.space_meta(created["spaceId"])["aclSpaceId"]
@@ -822,14 +826,14 @@ def test_acl_binding_owner_mismatch_denies_through_org_ipc(apps) -> None:
     owner._runtime.close()
 
     foreign_runtime = OrgFsRuntime(
-        state, node_id="node-b", author=f"user:{BOB}"
-    )
+        state, node_id="node-b", author=f"user:{BOB}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     foreign = foreign_runtime.facade.create_space("unrelated-policy")
     foreign_runtime.close()
 
     reopened = OrgFsRuntime(
-        state, node_id="node-a", author=f"user:{OWNER}"
-    )
+        state, node_id="node-a", author=f"user:{OWNER}", 
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         reopened.facade.update_space_meta(
             created["spaceId"], {"aclSpaceId": foreign.space_id}

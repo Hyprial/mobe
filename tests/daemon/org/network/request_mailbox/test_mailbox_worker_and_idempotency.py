@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from pathlib import Path
 import threading
@@ -72,7 +73,7 @@ HOUR_MS = 3_600_000
 
 
 def _make_org_app(tmp_path: Path) -> _OrgApp:
-    runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{ALICE_OWNER}"))
+    runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{ALICE_OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     app = _OrgApp(
         tmp_path,
         owner=ALICE_OWNER,
@@ -826,7 +827,7 @@ def test_idempotency_expiry_reapply_24h_quota_close_race_and_account_generation(
             _poll_space_for_app(app, dir_id)
             assert gen_polls["n"] == 0
 
-        member_rt = SimpleNamespace(facade=LocalOrgFs(author="user:member-other"))
+        member_rt = SimpleNamespace(facade=LocalOrgFs(author="user:member-other", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
         member_dir = member_rt.facade.create_space("group-replicated")
         member_rt.facade.mkdir(member_dir.space_id, "directory")
         member_rt.facade.write_text(

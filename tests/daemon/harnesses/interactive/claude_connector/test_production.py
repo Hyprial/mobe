@@ -1,6 +1,9 @@
 """Production Claude connector lifecycle through the HarnessLauncher dispatch table."""
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import json
 import os
 import time
@@ -296,7 +299,7 @@ def test_actor_confirmed_session_stays_stopped_across_ticks(rig, tmp_path, harne
     connector, launcher = rig.boot(harness, context)
     events = _Events()
     actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=rig.desired,
-                                automatic_restore_allowed=connector.automatic_restore_allowed, actor_host_fallback=standalone_actor_host_registry)
+                                automatic_restore_allowed=connector.automatic_restore_allowed, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     facade = HarnessRuntimeFacade(actor)
     request = _request('actor-start', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
         harness, 'worker', False, member='editor', cwd=spec.cwd, command=spec.command, args=spec.args)))

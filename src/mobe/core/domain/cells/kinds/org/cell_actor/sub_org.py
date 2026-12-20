@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from mobe.core.domain.cells.ports import CellRuntimePort
+from mobe.core.domain.cells.ports import CellRuntimePort, CellRuntimeSource
 from ..network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.org.network.state import org_create_intent
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -576,7 +576,7 @@ def verify_parent_chain_confirmed_member(
 
 
 def snapshot_sub_org_status(
-    app: Any,
+    app: CellRuntimeSource,
     *,
     org: str,
     space_id: str | None,
@@ -594,9 +594,7 @@ def snapshot_sub_org_status(
 
     runtime: CellRuntimePort | None = getattr(app, "_cell_runtime", None)
     if runtime is None and writable:
-        from mobe.core.app.composition.cells import cell_runtime
-
-        runtime = cell_runtime(app)
+        runtime = app.resolve_cell_runtime()
     parent_org, tailnet_id = read_sub_org_cell_binding(
         app, runtime=runtime, org=org, space_id=space_id
     )

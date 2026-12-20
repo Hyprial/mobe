@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 import sys
 import threading
 from pathlib import Path
@@ -53,7 +54,7 @@ def test_saturated_owner_retires_before_first_relaunch(actor_host) -> None:
         controller_factory=factory, own_io=True, actor_host=actor_host,
         scheduler=GenerationScheduler(timer_factory=timers),
         slots=_slots, jitter_source=lambda: 0.5,
-    )
+    endpoints_factory=ForwardingEndpoints)
     try:
         app.ensure_started()
         backend = app.endpoints()

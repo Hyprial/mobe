@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import hashlib
 import json
 import os
@@ -59,7 +60,7 @@ def _restore_checkout_permissions(tmp_path: Path):
 
 def _checkout(tmp_path: Path) -> tuple[LocalOrgFs, _BlobStore, str, CheckoutManager]:
     blobs = _BlobStore()
-    facade = LocalOrgFs(blobs=blobs, author="user:owner")
+    facade = LocalOrgFs(blobs=blobs, author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space_id = facade.create_space("shared").space_id
     root = tmp_path / "state" / "orgfs" / "spaces" / space_id / "checkout"
     return facade, blobs, space_id, CheckoutManager(facade, blobs, space_id, root)
@@ -357,7 +358,7 @@ def test_reconcile_retries_unmaterialized_blob(tmp_path: Path) -> None:
 
 
 def test_m7_peer_liveliness_reconciles_checkout(tmp_path: Path) -> None:
-    runtime = OrgFsRuntime(tmp_path / "runtime", node_id="node-a", author="user:a")
+    runtime = OrgFsRuntime(tmp_path / "runtime", node_id="node-a", author="user:a", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
 
     class _Checkout:
         calls = 0

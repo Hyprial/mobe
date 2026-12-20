@@ -3,6 +3,9 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import pytest
 
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
@@ -78,7 +81,7 @@ def test_lifecycle_invalid_args_skip_retry_counter(
     actor = HarnessRuntimeActor(
         _Launcher(), desired_state=store, event_sink=events.append,
         failure_budget=3,
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     request = LifecycleMutationRequest(
         "invalid-lifecycle",
         "invalid-lifecycle:attempt",

@@ -1,5 +1,6 @@
 """The conversation file is shared by all writers. Only the current layout is visible."""
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import json
 from dataclasses import replace
 
@@ -11,7 +12,7 @@ from tests.daemon.conversations.two_node.support import entry
 
 
 def test_same_block_storage_for_group_and_direct_ignores_old_layout():
-    fs = LocalOrgFs(author=OWNER)
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     left, right = _log(fs), _log(fs)
     left.append(GROUP, [created(1), added(WORKER, at=2)])
     right.append(GROUP, [message("m1", OWNER, at=3)])
@@ -48,7 +49,7 @@ def test_same_block_storage_for_group_and_direct_ignores_old_layout():
 def test_sender_copy_and_inbox_share_one_body_but_keep_delivery_keys():
     from mobe.core.domain.messaging.conversations.record.blocks import parse_records
 
-    fs = LocalOrgFs(author=OWNER)
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = fs.create_space("home").space_id
     cell = "c." + "b" * 26
     first = entry(cell, "d1", 10, sender=OWNER, recipient=WORKER)
@@ -65,7 +66,7 @@ def test_sender_copy_and_inbox_share_one_body_but_keep_delivery_keys():
 def test_concurrent_replica_edit_rechecks_binding_and_does_not_lose_independent_keys():
     from mobe.core.domain.messaging.interface import read_blocks, update_blocks
 
-    fs = LocalOrgFs(author=OWNER)
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = fs.create_space("private").space_id
     update_blocks(fs, space, GROUP, lambda values: values.update(seed="original"))
     calls = []
@@ -87,7 +88,7 @@ def test_stale_membership_withdraws_a_pending_change():
 
     from mobe.core.domain.messaging.interface import read_blocks, update_blocks
 
-    fs = LocalOrgFs(author=OWNER)
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space = fs.create_space("private").space_id
     update_blocks(fs, space, GROUP, lambda state: state.update(permission="yes"))
 

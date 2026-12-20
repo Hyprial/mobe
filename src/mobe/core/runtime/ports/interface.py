@@ -31,6 +31,10 @@ from .cadence.bounded_cadence import (
     CadenceProjection,
     CadenceTick,
 )
+from .lifecycle.operations import (
+    LifecycleKind,
+    LifecycleOperation,
+)
 from .lifecycle.receipts import (
     AgentLifecycleMutationPort,
     AtomicLifecycleMutationPort,
@@ -68,6 +72,11 @@ from .inbox_watch import (
 )
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
+from .observation import (
+    LifecycleObservationOwner,
+    LifecycleObservationProjection,
+    LifecycleObservationReader,
+)
 from .platform.values import (
     AdapterInstanceRef,
     AudienceSnapshot,
@@ -204,6 +213,13 @@ from .process import (
     ProgressEvent,
     ProgressEventError,
     SUMMARY_LIMIT,
+    OrphanProcessFactory,
+    OrphanProcessPort,
+    OwnedHarnessProcess,
+    ProcessFactsObserved,
+    ProcessOwnerFactory,
+    StandaloneActorHostFactory,
+    StandaloneActorHostHandle,
     StreamingHarnessProcess,
     classify_harness_failure,
     decode_progress_event,
@@ -408,7 +424,12 @@ __all__ = [
     "HarnessLifecycleFailureSettled",
     "HarnessLifecycleMutationPort",
     "HarnessLifecycleTerminalized",
+    "LifecycleKind",
     "LifecycleMutationFailed",
+    "LifecycleObservationOwner",
+    "LifecycleObservationProjection",
+    "LifecycleObservationReader",
+    "LifecycleOperation",
     "LifecycleReceiptCompleted",
     "RetireLifecycleReceiptCommand",
     "RouteLifecycleMutationPort",
@@ -632,8 +653,15 @@ __all__ = [
     "ORIGIN_CHAT_KINDS",
     "ORIGIN_FIELD_MAX_CHARS",
     "ORIGIN_SENDER_FIELDS",
+    "OrphanProcessFactory",
+    "OrphanProcessPort",
+    "OwnedHarnessProcess",
+    "ProcessFactsObserved",
     "ProcessLiveness",
     "ProcessLivenessProbeError",
+    "ProcessOwnerFactory",
+    "StandaloneActorHostFactory",
+    "StandaloneActorHostHandle",
     "StreamingHarnessProcess",
     "classify_harness_failure",
     "delivery_prompt",

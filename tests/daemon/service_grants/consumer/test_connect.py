@@ -11,6 +11,7 @@ slice; only a connect intent is, by service-connect itself. A grant whose
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from pathlib import Path
 from typing import Any
 
@@ -408,7 +409,7 @@ def test_minted_node_id_grant_round_trips_through_derive_guide_and_connect(
     bob_keys = ensure_encryption_key(bob_acct, bob_state)
     assert alice_keys is not None and bob_keys is not None
 
-    runtime = OrgFsRuntime(tmp_path / "orgfs-mint", node_id=grantor_id, author="user:alice")
+    runtime = OrgFsRuntime(tmp_path / "orgfs-mint", node_id=grantor_id, author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     controller = FakeController()
     state = FakeStatePort()
     events = Recorder()

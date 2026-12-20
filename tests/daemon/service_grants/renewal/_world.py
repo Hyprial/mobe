@@ -10,6 +10,7 @@ key, so a credential grant seals to a key the recipient can open.
 
 from __future__ import annotations
 
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import json
 from pathlib import Path
 from typing import Any
@@ -147,7 +148,7 @@ class World(Harness):
             scheduler=ManualScheduler(),
             actor_host=actor_host,
             derived_source=source,
-        )
+        desired_state_io_factory=DesiredStateIoPort)
         return manager, controller
 
     def grant_docs(self, owner: str = "alice") -> list[dict[str, Any]]:

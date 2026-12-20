@@ -69,9 +69,12 @@ class CheckoutAuthority:
         root: Path | str,
         *,
         actor_host: ActorHost | None = None,
+        actor_host_factory: Any = None,
     ) -> None:
         self.space_id = space_id
-        self._actor_hosts = OrgFsActorHostCustody(actor_host)
+        self._actor_hosts = OrgFsActorHostCustody(
+            actor_host, host_factory=actor_host_factory
+        )
         self.manager = CheckoutManager(facade, blobs, space_id, root)
         self._facade = facade
         self._lock = threading.RLock()

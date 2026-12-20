@@ -31,6 +31,13 @@ from mobe.core.edge.adapters.transport.network.route_ports  import (
     RouteSpec,
 )
 
+from mobe.core.domain.cells.interface import (
+    CELL_MEMBER_EFFECT_NAMES as CELL_MEMBER_EFFECT_NAMES,
+    CELL_MEMBER_ENSURE as CELL_MEMBER_ENSURE,
+    CELL_MEMBER_POLICY_APPLY as CELL_MEMBER_POLICY_APPLY,
+    CELL_MEMBER_STOP as CELL_MEMBER_STOP,
+)
+
 from .vocabulary import (
     LifecycleKind,
     LifecycleOperation,
@@ -39,12 +46,6 @@ from .vocabulary import (
     _Step,
 )
 
-CELL_MEMBER_ENSURE = "cell.member.ensure"
-CELL_MEMBER_STOP = "cell.member.stop"
-CELL_MEMBER_POLICY_APPLY = "cell.member.policy.apply"
-CELL_MEMBER_EFFECT_NAMES = frozenset(
-    {CELL_MEMBER_ENSURE, CELL_MEMBER_STOP, CELL_MEMBER_POLICY_APPLY}
-)
 CELL_MEMBER_EFFECT_PREFIX = "cell-reconcile:"
 
 

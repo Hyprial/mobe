@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from contextlib import contextmanager
 from datetime import UTC, datetime
 import json
@@ -47,7 +48,7 @@ SUB_ORG = "group-acme-eng"
 @pytest.fixture
 def runtime(tmp_path: Path) -> Iterator[OrgFsRuntime]:
     """Provide an isolated local OrgFS runtime owned by the authority user."""
-    orgfs = OrgFsRuntime(tmp_path / "state", node_id="node-a", author=f"user:{OWNER}")
+    orgfs = OrgFsRuntime(tmp_path / "state", node_id="node-a", author=f"user:{OWNER}", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     yield orgfs
     orgfs.close()
 

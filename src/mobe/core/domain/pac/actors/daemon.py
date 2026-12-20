@@ -14,7 +14,8 @@ from mobe.kernel import (
     HarnessLaunchSpec, HookEventPublisher, DECLARED_HARNESSES, DaemonRequestError,
     ipc_errors, is_user_id_segment, parse_user_uri,
 )
-from mobe.core.app.lifecycle_manager import LifecycleOperation
+from mobe.core.domain.cells.interface import agent_adapter_bindings_or_unknown
+from mobe.core.runtime.ports import LifecycleOperation
 from mobe.core.domain.pac.actors.coordinator import (
     ActorCoordinator,
     FileLaunchResolver,
@@ -99,13 +100,13 @@ class DaemonActorRuntime:
     def observe(self, actor_name: str) -> RuntimeObservation:
         spec = self._spec(actor_name)
         agent = self.application.agents.get(actor_name)
-        from mobe.core.app.composition.cells import (
-            agent_adapter_bindings_or_unknown,
-        )
-
+        runtime = getattr(self.application, "_cell_runtime", None)
         pinned = (
             agent is not None
-            and agent_adapter_bindings_or_unknown(self.application, agent) != ()
+            and agent_adapter_bindings_or_unknown(
+                runtime, None if runtime is None else agent.cell_id
+            )
+            != ()
         )
         if spec is None:
             return RuntimeObservation(

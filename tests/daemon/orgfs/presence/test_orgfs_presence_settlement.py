@@ -10,6 +10,7 @@
 """Catch-up must survive either ordering of two independent actor mailboxes."""
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.actor_custody import ActorHostCustody
 import json
 import threading
 import time
@@ -89,7 +90,7 @@ def test_query_confirmed_delete_notifies_orgfs_and_preserves_inbox_slot(
     runtime = OrgFsRuntime(
         tmp_path / "reader", node_id="node-b", author="user:reader",
         device_owner_hint={"node-a": "user:reader"}.get,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("query confirmed supplier")
         inbox_observer = inbox_wakes.append
@@ -176,7 +177,7 @@ def test_catchup_survives_presence_settlement_order(tmp_path, monkeypatch, prese
     runtime = OrgFsRuntime(
         tmp_path / "reader", node_id="node-b", author="user:reader",
         device_owner_hint={"node-a": "user:reader"}.get,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("restart")
         runtime.bind_transport(
@@ -240,7 +241,7 @@ def test_committed_supplier_delete_still_fences_queued_sync(tmp_path, monkeypatc
     runtime = OrgFsRuntime(
         tmp_path / "reader", node_id="node-b", author="user:reader",
         device_owner_hint={"node-a": "user:reader"}.get,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     entered, release, finished = (threading.Event() for _ in range(3))
     calls = []
     try:
@@ -292,7 +293,7 @@ def test_late_binding_replays_supplier_without_replacing_inbox_wake(tmp_path, mo
     runtime = OrgFsRuntime(
         tmp_path / "reader", node_id="node-b", author="user:reader",
         device_owner_hint={"node-a": "user:reader"}.get,
-    )
+    actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     observed = threading.Event()
     inbox_wakes = []
     try:
@@ -321,7 +322,7 @@ def test_late_binding_replays_supplier_without_replacing_inbox_wake(tmp_path, mo
 def test_non_host_replay_cannot_consume_directory_credit_or_drop_announce(tmp_path, monkeypatch):
     session = ControlledSession()
     directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
-    runtime = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader")
+    runtime = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     entered, release, applied = (threading.Event() for _ in range(3))
     original_command = runtime._on_directory_command
     original_apply = runtime._apply_announce

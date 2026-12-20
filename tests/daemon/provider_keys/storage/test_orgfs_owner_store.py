@@ -1,6 +1,7 @@
 """OrgFS owner store adapter: conditional writes, absence and error mapping (contract §4.3)."""
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -23,21 +24,21 @@ META = storage.key_meta_path(KEY_ID)
 @pytest.fixture(params=["runtime", "local"])
 def store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[storage.OwnerStore]:
     if request.param == "runtime":
-        runtime = OrgFsRuntime(tmp_path / "state", node_id="node-a", author="user:owner@example")
+        runtime = OrgFsRuntime(tmp_path / "state", node_id="node-a", author="user:owner@example", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         try:
             fs = runtime.facade
             yield storage.FixedSpaceResolver(fs, fs.create_space("personal-owner").space_id).store_for("owner")
         finally:
             runtime.close()
     else:
-        fs = LocalOrgFs(author="user:owner@example")
+        fs = LocalOrgFs(author="user:owner@example", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         yield storage.FixedSpaceResolver(fs, fs.create_space("personal-owner").space_id).store_for("owner")
 
 
 def test_fixed_resolver_yields_owner_store(store: storage.OwnerStore) -> None:
     assert isinstance(store, OrgFsOwnerStore)
     assert isinstance(store, storage.OwnerStore)
-    assert isinstance(storage.FixedSpaceResolver(LocalOrgFs(author="user:a"), "s"), storage.OwnerSpaceResolver)
+    assert isinstance(storage.FixedSpaceResolver(LocalOrgFs(author="user:a", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)), "s"), storage.OwnerSpaceResolver)
 
 
 def test_create_reads_back_and_creates_parents(store: storage.OwnerStore) -> None:

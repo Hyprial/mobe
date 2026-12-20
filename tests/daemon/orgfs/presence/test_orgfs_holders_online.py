@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import socket
 import time
 
@@ -50,8 +51,8 @@ def _loopback_pair(tmp_path):
     peer_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
     # Holder status after private sidecar admission (§7), not directory enrollment.
     device_owners = {"node-owner": "user:owner", "node-peer": "user:peer"}
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get)
-    peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer", device_owner_hint=device_owners.get)
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     time.sleep(0.3)
     owner.bind_transport(owner_transport, supplier_online=lambda _node: True)
     peer.bind_transport(
@@ -118,7 +119,7 @@ def test_peer_that_never_announced_the_space_is_not_listed(tmp_path) -> None:
 def test_agent_liveliness_is_not_tracked_but_host_is(tmp_path) -> None:
     """Non-host negative control for the host-only liveliness settlement."""
 
-    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner")
+    owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         agent_key = KeySpace().actor_liveliness("agent:owner-lin:machine:worker")
         host_key = KeySpace().actor_liveliness("node-peer")

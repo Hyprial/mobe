@@ -19,15 +19,13 @@ from typing import Any
 import uuid
 from enum import StrEnum
 from mobe.kernel import (
-    ActorSpec,
-    AdmissionResult,
-    DEFAULT_POLICIES,
-    FORWARDING_UP_ENV,
-    PROCESS_LIFECYCLE,
-    SupervisionPolicy,
+    ActorSpec, AdmissionResult, DEFAULT_POLICIES,
+    FORWARDING_UP_ENV, PROCESS_LIFECYCLE, SupervisionPolicy,
 )
 from .mailbox import ForwardingMailboxMixin
-from mobe.core.app.bootstrap.discovery import ForwardingEndpoints, ForwardingExposureControl
+from .slots.endpoints import (
+    ForwardingEndpointsFactory, ForwardingEndpointsPort, ForwardingExposureControl,
+)
 
 from .authority import ExposureControl
 from .controller import ForwardingControllerAuthority, ForwardingSidecarController
@@ -55,7 +53,7 @@ class _SupervisorCommand:
     operation_id: str
     action: _SupervisorAction
     token: str = ""
-    backend: ForwardingEndpoints | None = None
+    backend: ForwardingEndpointsPort | None = None
     expected_generation: int = 0
     exit_status: int | None = None
 
@@ -64,7 +62,7 @@ class _SupervisorCommand:
 class _SupervisorSnapshot:
     state: str
     failures: int
-    backend: ForwardingEndpoints | None
+    backend: ForwardingEndpointsPort | None
     generation: int
     closed: bool
 
@@ -89,8 +87,8 @@ class ForwardingSupervisorState:
         self._jitter_source = jitter_source
         self._guard = threading.Lock()
         self._pending: dict[str, _SupervisorReply] = {}
-        self._backend: ForwardingEndpoints | None = None
-        self._installed: dict[str, ForwardingEndpoints] = {}
+        self._backend: ForwardingEndpointsPort | None = None
+        self._installed: dict[str, ForwardingEndpointsPort] = {}
         self._early_exits: dict[str, int] = {}
         self._failures: deque[float] = deque()
         self._consecutive = 0
@@ -107,7 +105,7 @@ class ForwardingSupervisorState:
 
     def call(
         self, action: _SupervisorAction, *, token: str = "",
-        backend: ForwardingEndpoints | None = None,
+        backend: ForwardingEndpointsPort | None = None,
         expected_generation: int = 0, exit_status: int | None = None,
     ) -> object | None:
         command = _SupervisorCommand(
@@ -297,6 +295,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
         dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
         launch_environ: Callable[[Mapping[str, str]], Mapping[str, str]] | None = None,
+        endpoints_factory: ForwardingEndpointsFactory | None = None,
     ) -> None:
         self._environ = dict(environ)
         self._event_log = event_log
@@ -305,21 +304,22 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         )
         if scheduler is None:
             raise ValueError("forwarding supervisor requires a scheduler")
+        if endpoints_factory is None:
+            raise ValueError("forwarding supervisor requires endpoints_factory")
         if own_io and actor_host is None:
             raise ValueError("forwarding supervisor own_io requires an actor host")
         self._controller_factory = controller_factory
+        self._endpoints_factory = endpoints_factory
         self._scheduler = scheduler
         self._actor_host = actor_host
         self._jitter_source = jitter_source
         self._own_io = own_io
         self._state_owner = (
-            ForwardingSupervisorState(
-                self._policy, self._jitter_source, actor_host=actor_host
-            )
+            ForwardingSupervisorState(self._policy, self._jitter_source, actor_host=actor_host)
             if own_io else None
         )
         self._state_owner_closed = False
-        self._closing_backend: ForwardingEndpoints | None = None
+        self._closing_backend: ForwardingEndpointsPort | None = None
         self._desired_exposures = desired_exposures or (lambda: ())
         self._desired_mobile_exposure = desired_mobile_exposure or (lambda: None)
         self._slots = slots
@@ -331,7 +331,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         self._dm_roster_source = dm_roster_source
         self._launch_environ_projector = launch_environ
         self._lock = threading.Lock()
-        self._endpoints: ForwardingEndpoints | None = None
+        self._endpoints: ForwardingEndpointsPort | None = None
         self._failures: deque[float] = deque()
         self._consecutive = 0
         self._generation = 0
@@ -402,7 +402,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         pid = getattr(backend.controller, "pid", None)
         return pid if isinstance(pid, int) else None
 
-    def endpoints(self) -> ForwardingEndpoints | None:
+    def endpoints(self) -> ForwardingEndpointsPort | None:
         """The live endpoint backend, or None while down/restarting/failed."""
 
         if self._state_owner is not None:
@@ -555,7 +555,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 return
             assert isinstance(restart, tuple)
             backend, generation = restart
-            assert isinstance(backend, ForwardingEndpoints)
+            assert isinstance(backend, ForwardingEndpointsPort)
             assert isinstance(generation, int)
         else:
             with self._lock:
@@ -586,7 +586,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 _SupervisorAction.BEGIN_CLOSE
             )
             self._scheduler.cancel(_FORWARDING_LAUNCH_KEY)
-            if isinstance(backend, ForwardingEndpoints):
+            if isinstance(backend, ForwardingEndpointsPort):
                 self._closing_backend = backend
                 backend.close()
                 self._closing_backend = None
@@ -632,7 +632,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 self._event_log("error", "zenoh.forwarding.exited", exitStatus=code)
                 self._account_for_failure(reason="exited", exit_status=code)
                 return
-            assert isinstance(backend, ForwardingEndpoints)
+            assert isinstance(backend, ForwardingEndpointsPort)
             close_error: str | None = None
             try:
                 backend.close()
@@ -885,7 +885,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             controller = ForwardingControllerAuthority(
                 controller, actor_host=self._actor_host, exposure_control=exposure_control,
             )
-        backend = ForwardingEndpoints(
+        backend = self._endpoints_factory(
             controller,
             on_failure=self._note_status_failure,
             on_success=self._note_status_success,

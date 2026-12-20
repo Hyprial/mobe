@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from pathlib import Path
 from typing import Any
 import uuid
@@ -57,7 +58,7 @@ class IsolatedOrgApp:
             self.state_dir,
             node_id=node_id,
             author=f"user:{owner}",
-        )
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
         write_device_record(
             self.mobe_home,
             DeviceRecord(
@@ -81,6 +82,11 @@ class IsolatedOrgApp:
 
     def _require_orgfs_runtime(self) -> OrgFsRuntime:
         return self._runtime
+
+    def resolve_cell_runtime(self) -> Any:
+        from mobe.core.app.composition.cells import cell_runtime
+
+        return cell_runtime(self)
 
     def _start_forwarding_supervisor(self) -> None:
         return None

@@ -1,6 +1,9 @@
 """Dispatch role/metadata admission survives replacement of legacy workflow."""
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import os
 from types import SimpleNamespace
 
@@ -39,7 +42,7 @@ def interactive_address(harness, monkeypatch, tmp_path):
     runtime = HarnessRuntimeActor(
         launcher, event_sink=events, desired_state=app.desired_state,
         agent_identity=AgentIdentityProjectionView(app._agent_session_domains),
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     app._harnesses = HarnessPortClient(runtime, events)

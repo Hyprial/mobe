@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from mobe.kernel import LifecycleTarget
-from mobe.core.app.lifecycle.observation.projection import LifecycleObservationProjection
+from mobe.core.runtime.ports import LifecycleObservationProjection
 
 
 TARGET = LifecycleTarget("host", "harness.lifecycle", "agent:owner:host:worker/incarnation")

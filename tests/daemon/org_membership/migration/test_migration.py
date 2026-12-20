@@ -1,4 +1,5 @@
 """Work-org membership migration: idempotent writes, conflict fence, zero personal orgs."""
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import importlib
 from copy import deepcopy
 from pathlib import Path
@@ -19,7 +20,7 @@ def implementation():
 
 def fixture(tmp_path, *, node="node", fs=None, with_work_context=True):
     module = implementation()
-    fs = fs or LocalOrgFs(author="user:" + OWNER)
+    fs = fs or LocalOrgFs(author="user:" + OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     contexts = []
     if with_work_context:
         work = fs.create_space("group-team")

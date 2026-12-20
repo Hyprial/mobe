@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import hashlib
 
 import pytest
@@ -27,7 +28,7 @@ def isolated_orgfs_environment(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Non
 
 
 def test_last_holder_loss_reported_honestly(tmp_path) -> None:
-    runtime = OrgFsRuntime(tmp_path / "runtime", node_id="node-a", author="user:owner")
+    runtime = OrgFsRuntime(tmp_path / "runtime", node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("team")
         payload = b"only holder"

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import base64
 import json
 from pathlib import Path
@@ -236,7 +237,7 @@ def _verified(
 def test_worker_refuses_missing_invalid_zero_or_mismatched_uid_and_derived_key(
     tmp_path: Path,
 ) -> None:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space_id = _create_space(fs, tmp_path, ORG)
     items = [
         _item("req-empty-sub", uid=None),
@@ -295,7 +296,7 @@ def test_worker_refuses_missing_invalid_zero_or_mismatched_uid_and_derived_key(
 def test_worker_accepts_wire_and_nodekey_match_and_refuses_retry_binding_drift(
     tmp_path: Path,
 ) -> None:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space_id = _create_space(fs, tmp_path, ORG)
     for req_id, drift_kwargs in (
         ("req-drift-sub", {"sub": CAROL_SUB}),
@@ -377,7 +378,7 @@ def test_worker_accepts_wire_and_nodekey_match_and_refuses_retry_binding_drift(
 
 
 def test_name_bound_pending_reply_requires_a_fresh_request(tmp_path: Path) -> None:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space_id = _create_space(fs, tmp_path, ORG)
     mailbox = _FakeMailbox([_item("req-old")])
     issuer = _RecordingIssuer()
@@ -404,7 +405,7 @@ def test_name_bound_pending_reply_requires_a_fresh_request(tmp_path: Path) -> No
 def test_worker_refuses_corrupt_persisted_records_and_terminal_issuer_errors(
     tmp_path: Path,
 ) -> None:
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     space_id = _create_space(fs, tmp_path, ORG)
     write_request_record(
         tmp_path,

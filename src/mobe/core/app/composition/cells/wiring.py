@@ -568,23 +568,17 @@ def agent_adapter_bindings(app: Any, agent: Any) -> tuple[str, ...]:
 def agent_adapter_bindings_or_unknown(app: Any, agent: Any) -> tuple[str, ...] | None:
     """Adapter names bound to *agent*, or ``None`` when that is unknown.
 
-    Guards in front of irreversible or protective decisions (PAC GC, the
-    destroy recheck, the worker-in-use observation, teleport preflight) use
-    this form: an unavailable runtime or a cell that is not loaded is not
-    proof that the agent is unbound, so callers treat ``None`` as bound.
+    Delegates the safety rule to :func:`mobe.core.domain.cells.interface.agent_adapter_bindings_or_unknown`.
     """
 
-    runtime = getattr(app, "_cell_runtime", None)
-    if runtime is None:
-        return None
-    cell = runtime.lookup(agent.cell_id)
-    if cell is None:
-        return None
-    from mobe.core.domain.cells.adapter_routing import (
-        agent_adapter_bindings as _cell_bindings,
+    from mobe.core.domain.cells.interface import (
+        agent_adapter_bindings_or_unknown as _cell_bindings_or_unknown,
     )
 
-    return _cell_bindings(cell)
+    runtime = getattr(app, "_cell_runtime", None)
+    return _cell_bindings_or_unknown(
+        runtime, None if runtime is None else agent.cell_id
+    )
 
 
 __all__ = [

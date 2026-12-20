@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import threading
 import uuid
 from pathlib import Path
@@ -104,7 +108,7 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         actor_host=actor_hosts.host_for("daemon-runtime"),
         event_sink=harness_events,
         desired_state=desired_store,
-    )
+    desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses = HarnessPortClient(
         harness_actor,
         harness_events,
@@ -143,7 +147,7 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         )
     )
 
-    fs = LocalOrgFs(author="user:alice")
+    fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
     logged: list[tuple[str, dict[str, object]]] = []
     app = SimpleNamespace(

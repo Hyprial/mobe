@@ -7,6 +7,9 @@ path: ``agent.create`` first, then a lifecycle spec on the stored URI.
 """
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
+from mobe.core.app.processes.process_owner import own_process
+from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import dataclasses
 from types import SimpleNamespace
 
@@ -58,7 +61,7 @@ def composed(tmp_path):
     events = CorrelatedDomainEvents()
     launcher = Launcher()
     harness = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state,
-                                 agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=standalone_actor_host_registry)
+                                 agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses = HarnessPortClient(harness, events)
     app._harnesses = harnesses
     transport, delivery = _Transport(), _LocalDelivery()
