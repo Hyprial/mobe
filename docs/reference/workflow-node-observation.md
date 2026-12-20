@@ -54,6 +54,14 @@ number of asks, and one upstream rework. Failure policy is terminate (default),
 continue (independent branches only), or hold (owner action). There is no
 implicit report: declare a report node with its task and recipient.
 
+For a held graph, the owner can explicitly restart a managed worker after a
+system timeout with `mobe workflow worker restart GRAPH ACTOR`. An expired
+relative budget begins again on the new request. While the replacement is
+starting, a rearmed task shows `pending` with no deadline. Check the new
+request ID and review any output already produced before completing the
+task. The parent time limit and any explicit deadline still apply. A failure
+reported by the worker cannot be reclassified by its reason text.
+
 Graph state is distinct from process liveness. A completed flag remains valid
 when a finished worker is reclaimed. Use PAC context/events and mobe daemon status for
 runtime evidence; an accepted inbox delivery does not prove business completion.

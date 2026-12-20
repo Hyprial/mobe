@@ -46,3 +46,13 @@ def test_each_method_has_its_own_ipc_only_handler_validated_spec(method):
     assert spec.result_schema
     assert method in MIGRATED_METHODS
     assert method not in ROUTER_ONLY_METHODS
+
+
+def test_only_worker_restart_declares_the_recovery_errors():
+    restart = METHOD_REGISTRY.get("workflow.worker.restart").spec
+    stop = METHOD_REGISTRY.get("workflow.worker.stop").spec
+    assert {error.code for error in restart.errors} == {
+        *(error.code for error in stop.errors),
+        "WORKFLOW_DEADLINE_EXPIRED", "PAC_GRAPH_CLOSED",
+        "WORKFLOW_ARTIFACT_CHANGED", "WORKFLOW_ARTIFACT_UNAVAILABLE",
+    }

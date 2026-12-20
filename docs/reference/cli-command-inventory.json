@@ -15373,7 +15373,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.workflow.control",
-      "help": "Restart an owned worker with a new incarnation and retain its work.",
+      "help": "Restart an owned worker. A held task that timed out gets a fresh relative timeout at its next request. Absolute deadlines stay fixed.",
       "params": [
         {
           "opts": [

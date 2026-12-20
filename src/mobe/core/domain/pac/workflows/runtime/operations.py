@@ -9,12 +9,12 @@ import sqlite3
 from typing import Any
 
 from mobe.identity import PacError
-from mobe.core.domain.pac.storage.agent_uris import node_owner_matches
+from mobe.core.domain.pac.storage.agent_uris import AgentReader, node_owner_matches, resolved_node_owner
 from mobe.core.domain.pac.graphs.reactor  import PacReactor, permanent_delivery_failure
 from mobe.core.domain.pac.storage.store import (
     PacGraphStore, pending_notification, projection_revision, record_projection,
 )
-from mobe.core.domain.pac.workflows.graphs  import input_token
+from mobe.core.domain.pac.workflows.graphs import input_token, read_specification
 from mobe.core.domain.pac.workflows.outputs  import validate_workflow_output_text
 from mobe.core.domain.pac.workflows.runtime.types import WorkflowServiceError, _changed, close_workflow
 from mobe.kernel import canonical_user_uri, summary_from_text
@@ -31,6 +31,68 @@ TICK_GRAPH_SELECT = (
     "WHERE n.message_id IS NULL AND n.failed_at IS NULL AND n.kind='actor_alert') "
     "ORDER BY (g.closed_at IS NOT NULL), g.created_at, w.rowid"
 )
+
+
+def _rearm_expired_requests(
+    store: PacGraphStore, graph: dict, worker_id: str, at: int, read_agent: AgentReader | None,
+) -> None:
+    """Validate every affected node before resetting the relative clocks of a held worker."""
+    if graph["closed_at"] is not None:
+        raise WorkflowServiceError("PAC_GRAPH_CLOSED", "cannot restart a worker in a closed workflow")
+    graph_id = graph["graph_id"]
+    db = store._db
+    meta = db.execute("SELECT * FROM workflow_graphs WHERE graph_id=?", (graph_id,)).fetchone()
+    if meta is None:
+        raise WorkflowServiceError("WORKFLOW_NOT_FOUND", f"workflow {graph_id!r} not found")
+    try:
+        store.workflow_roster(graph_id)
+    except PacError as error:
+        raise WorkflowServiceError(error.code, str(error)) from error
+    if meta["expansion_deadline_ms"] is not None and at > meta["expansion_deadline_ms"]:
+        raise WorkflowServiceError("WORKFLOW_DEADLINE_EXPIRED", "the parent workflow deadline has passed")
+    expired = db.execute(
+        "SELECT w.*,n.flag,r.request_id AS reported FROM workflow_nodes w "
+        "JOIN nodes n USING(graph_id,node_id) "
+        "LEFT JOIN workflow_outcome_receipts r ON r.request_id=w.request_id "
+        "WHERE w.graph_id=? AND w.actor_node=? AND w.state NOT IN ('done','cancelled') "
+        "AND w.deadline_ms < ? ORDER BY w.node_id", (graph_id, worker_id, at),
+    ).fetchall()
+    if not expired:
+        return
+    try:
+        authored = {item["id"]: item for item in read_specification(meta)["nodes"]}
+    except PacError as error:
+        raise WorkflowServiceError(error.code, "cannot verify the original workflow specification") from error
+    for row in expired:
+        spec = authored.get(row["node_id"])
+        if not (
+            meta["state"] == "held" and meta["on_failure"] == "hold"
+            and row["state"] == "failed" and not row["flag"] and row["generation"] > 0
+            and row["reported"] is None
+            and row["reason_ref"] in {"pac:deadline-expired", "pac:request-expired"}
+            and row["timeout_ms"] is not None and row["timeout_ms"] > 0
+            and spec is not None and "deadlineMs" in spec and spec["deadlineMs"] is None
+            and spec.get("timeoutMs") == row["timeout_ms"]
+        ):
+            raise WorkflowServiceError(
+                "WORKFLOW_DEADLINE_EXPIRED",
+                f"node {row['node_id']!r} has passed its deadline and cannot be rearmed",
+            )
+        if resolved_node_owner(store, store.node(graph_id, row["node_id"]), read_agent) is None:
+            raise WorkflowServiceError(
+                "WORKFLOW_WORKER_RECEIPT_MISMATCH", "cannot confirm the worker that received the task",
+            )
+    for row in expired:
+        node_id = row["node_id"]
+        db.execute(
+            "DELETE FROM nodes WHERE graph_id=? AND node_id=? AND kind='clock' AND guarded_by_node_id=?",
+            (graph_id, f"_deadline.{node_id}", node_id),
+        )
+        db.execute(
+            "UPDATE workflow_nodes SET deadline_ms=NULL WHERE graph_id=? AND node_id=?",
+            (graph_id, node_id),
+        )
+        _changed(store, graph, at, nodeId=node_id, state="pending", reasonRef="pac:deadline-rearmed")
 
 
 class _GraphWorkflowServiceOps:
@@ -686,7 +748,7 @@ class _GraphWorkflowServiceOps:
         )
 
     def _restart_worker_direct(self, *, graph_id: str, actor_name: str, actor: str):
-        from mobe.core.domain.pac.actors.coordinator import request_actor_wake
+        from mobe.core.domain.pac.actors.coordinator import request_actor_wake_in_transaction
 
         store = self._open()
         try:
@@ -696,6 +758,9 @@ class _GraphWorkflowServiceOps:
                     raise WorkflowServiceError(
                         "WORKFLOW_NOT_OWNER", "only the workflow owner can restart its worker"
                     )
+                at = self.clock()
+                _rearm_expired_requests(store, graph, worker.node_id, at, self._agent_reader)
+                request_actor_wake_in_transaction(store, graph, worker, at=at)
                 store._db.execute(
                     "UPDATE workflow_nodes SET state='pending',request_id=NULL,input_token=NULL,reason_ref=NULL,output_text=NULL "
                     "WHERE graph_id=? AND actor_node=? AND state NOT IN ('done','cancelled')",
@@ -707,10 +772,6 @@ class _GraphWorkflowServiceOps:
                     (graph_id,),
                 )
                 store._db.commit()
-            try:
-                request_actor_wake(store, graph_id, worker.actor_name)
-            except (RuntimeError, KeyError):
-                pass
         finally:
             store.close()
         self.submit_timer(self.clock())

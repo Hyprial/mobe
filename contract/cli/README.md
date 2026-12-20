@@ -227,6 +227,22 @@ candidate in that exact tier. Plan output includes the resulting launch
 fields, and authored YAML retains its `tier` value. A PAC node's
 `requires.tier` continues to set the minimum tier for candidate selection.
 
+## Restarting a held PAC worker
+
+The workflow owner can run `mobe workflow worker restart GRAPH ACTOR` after a
+daemon outage. Inspect the affected task and check the work already performed
+before continuing. In a graph with `on_failure: hold`, a system-expired
+request with an authored relative timeout can receive that budget again.
+The task waits for the replacement worker and all other prerequisites.
+Only the new request starts its clock. Use its request ID for completion.
+
+This is a manual action. Repeating it during startup keeps the pending start.
+A retry while the old deadline is still valid preserves that deadline.
+An expired fixed deadline or parent limit returns `WORKFLOW_DEADLINE_EXPIRED`.
+A closed graph returns `PAC_GRAPH_CLOSED`. The owner cannot use this operation
+to reopen an explicit failure as a timeout. `workflow reset` still applies
+only to a set flag.
+
 ## Routine plan validation
 
 `mobe routine plan <file>` reads the named UTF-8 file on the CLI host and

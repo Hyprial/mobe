@@ -389,3 +389,76 @@ def test_managed_request_matches_native_failure_to_official_recipient_only(world
     work = next(n for n in status["nodes"] if n["nodeId"] == "work")
     assert work["state"] == "failed"
     assert work["reasonRef"] == ("pac:request-expired" if pruned else "harness:HARNESS_TURN_FAILED")
+
+@pytest.mark.parametrize("fault", ["new-incarnation", "unavailable", "unchanged"])
+def test_expired_restart_requires_the_worker_that_received_the_task(world, monkeypatch, fault):
+    service, store = world.service, world.store
+    assert service.record_request_pruned(message_id=_delivery(world), recipient=world.agent.uri)
+    assert service.status(run_id=world.graph)["state"] == "held"
+    monkeypatch.setattr(service, "clock", lambda: world.row["deadlineMs"] + 1)
+    if fault == "new-incarnation":
+        world.app._agent_session_domains._registry.rotate_secret_authority(world.agent.actor)
+    elif fault == "unavailable":
+        monkeypatch.setattr(
+            world.app._agent_session_domains.agent, "read_current_agent", Mock(side_effect=OSError)
+        )
+
+    def snapshot():
+        return {
+            table: [tuple(row) for row in store._db.execute(
+                f"SELECT * FROM {table} WHERE graph_id=? ORDER BY rowid", (world.graph,),
+            ) if table != "journal" or row["type"] != "delivery_changed"]
+            for table in ("workflow_graphs", "workflow_nodes", "nodes", "actor_activations", "journal")
+        }
+
+    before = snapshot()
+    args = dict(graph_id=world.graph, actor_name=world.agent.actor, actor="user:owner-probe")
+    if fault == "unchanged":
+        assert service.restart_worker(**args)["state"] == "running"
+    else:
+        with pytest.raises(WorkflowServiceError) as refused:
+            service.restart_worker(**args)
+        assert refused.value.code == "WORKFLOW_WORKER_RECEIPT_MISMATCH"
+        assert snapshot() == before
+
+
+@pytest.mark.parametrize("observed", [True, False])
+@pytest.mark.parametrize("missing", [True, False])
+def test_rotated_worker_during_restart_returns_to_hold(world, monkeypatch, observed, missing):
+    service, store = world.service, world.store
+    assert service.record_request_pruned(message_id=_delivery(world), recipient=world.agent.uri)
+    monkeypatch.setattr(service, "clock", lambda: world.row["deadlineMs"] + 1)
+    actor = world.agent.actor
+    assert service.restart_worker(
+        graph_id=world.graph, actor_name=actor, actor="user:owner-probe",
+    )["state"] == "running"
+    worker = world.row["actorNode"]
+    activation = store._db.execute(
+        "SELECT * FROM actor_activations WHERE graph_id=? AND node_id=?", (world.graph, worker),
+    ).fetchone()
+    replacement = world.app._agent_session_domains._registry.rotate_secret_authority(actor)
+    changed = RuntimeObservation(
+        True, activation["identity_marker"], "codex", activation["operation_id"],
+        agent_entity_token=None if missing else replacement.entity_token,
+    )
+    if observed:
+        world.runtime.running[actor] = changed
+    else:
+        world.runtime.running.pop(actor)
+        monkeypatch.setattr(world.runtime, "start", Mock(return_value=changed))
+    world.coordinator.reconcile(world.graph, worker)
+    world.coordinator.reconcile(world.graph, worker)
+    service._tick()
+    status = service.status(run_id=world.graph)
+    assert status["state"] == "held"
+    task = next(n for n in status["nodes"] if n["nodeId"] == "work")
+    assert task["state"] == "failed" and task["reasonRef"] == "pac:launch_failed"
+    assert task["requestId"] is None
+    assert store.workflow_worker_receipt(world.graph, worker) == world.receipt
+    events = store._db.execute(
+        "SELECT data_json FROM journal WHERE graph_id=? AND type='launch_failed'", (world.graph,),
+    ).fetchall()
+    assert len(events) == 1
+    failure = json.loads(events[0][0])
+    assert failure["errorCode"] == "WORKFLOW_WORKER_RECEIPT_MISMATCH"
+    assert failure["operationId"] == activation["operation_id"]
