@@ -17,7 +17,7 @@ from mobe.core.domain.messaging.interface import (
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.identity import org_from_space_name
 from mobe.kernel import (
-    DaemonRequestError, canonical_user_uri, ipc_errors, is_agent_id_segment, is_group_id_segment,
+    MEMBERSHIP_BUDGETS, DaemonRequestError, canonical_user_uri, ipc_errors, is_agent_id_segment, is_group_id_segment,
     member_actor_parts, parse_agent_uri,
 )
 
@@ -51,7 +51,9 @@ class Route:
         }
 
 
-def routes_for(app: Any, *, required_org: str | None = None, owner_devices: bool = False):
+def routes_for(
+    app: Any, *, required_org: str | None = None, owner_devices: bool = False, space_id: str | None = None,
+):
     uid = app._bound_inbox_uid()
     if not uid or not callable(getattr(app, "_dm_roster", None)):
         if required_org is not None:
@@ -66,6 +68,8 @@ def routes_for(app: Any, *, required_org: str | None = None, owner_devices: bool
         return
     matched = False
     for space in spaces:
+        if space_id is not None and space.space_id != space_id:
+            continue
         org = org_from_space_name(space.name, space_id=space.space_id)
         if org is None or (required_org is not None and org != required_org):
             continue
@@ -245,7 +249,7 @@ class DirectMessages:
             self.registration = None
 
     def _current(self, route):
-        return any(item == route for item in routes_for(self.app))
+        return any(item == route for item in routes_for(self.app, space_id=route.view["spaceId"]))
 
     def _open(self, route, purpose, frame):
         if (
@@ -273,7 +277,10 @@ class DirectMessages:
             body = body_bytes(replace(message, origin_node=self.app.node_id))
             binding = _binding(self.app, message, route, hashlib.sha256(body).hexdigest(), incoming=False)
             wire = self._seal(route, "body", binding, body)
-            samples = self.session.query(self._key(route.peer["deviceId"]), wire, timeout=5.0, all_replies=True)
+            samples = self.session.query(
+                self._key(route.peer["deviceId"]), wire,
+                timeout=MEMBERSHIP_BUDGETS["dm-roster"].seconds, all_replies=True,
+            )
             for sample in samples:
                 try:
                     result = self._open(route, "receipt", _frame(sample.payload))
@@ -291,7 +298,7 @@ class DirectMessages:
     def _answer(self, selector, payload):
         try:
             frame = _frame(payload)
-            route = next((item for item in routes_for(self.app)
+            route = next((item for item in routes_for(self.app, space_id=frame["spaceId"])
                           if item.view["spaceId"] == frame["spaceId"]
                           and item.peer["deviceId"] == frame["deviceId"]), None)
             if route is None:
