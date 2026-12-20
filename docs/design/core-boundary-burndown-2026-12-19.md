@@ -55,6 +55,26 @@
 | 7 | #1338 | 导入方迁走后删除 `src/mobe/{identity,daemon,biz,shell}/interface.py` | 以转发器为来源的 1,348 个 | `public-face-bypass` 为 0，或只剩登记例外 |
 | 8 | #1357 | `edge.api` 对 `DaemonApplication` 的下划线方法调用（`app._ipc_*` 等）改为带类型的 application port，edge 只按 port 使用 `app`；在 Rust 移植 S1 之前完成，可与第 6 片并行 | 不改账本行数；新增门禁禁止新的下划线调用 | edge 对 `app` 只经 port |
 
+**第 7 片修订（2026-12-20，[决策](../reference/decisions.md#d-forwarder-cli-residue)，取代上表第 7 行的做法与退出条件）**：
+
+- **为什么改**：四个转发器是 CLI 进入 `core` 的唯一通道。账本中全部 50 条 M1 行的 witness 都经过 `mobe.daemon` 或 `mobe.shell`。
+  - 试删 `shell/interface.py`，并把其唯一导入方（CLI socialware）改为直接导入 `core.app.upgrade_bootstrap`，会同时触发三项门禁失败：
+    - `public-face-bypass` 增长；
+    - import ratchet 报 `new-cli-backend-import`；
+    - 门禁报 `mobe.shell` 为已登记的公共面却缺失（`missing-public-face`）。
+  - D6/M1 规定 CLI 不导入 `core`，只经本机 IPC 与契约，这是[目标结构](module-structure-target-2026-12-03.md)第 8 步。
+- **CLI 用到的导出数**（dev `1e24975a49`）：identity 12/428、daemon 125/268、biz 7/31、shell 1/1。
+- **第 7 片现在的做法**：把每个转发器收缩到只剩 CLI 在用的导出。
+  - 非 CLI 导入方改从所属公共面导入。
+  - 删除无人使用的导出：identity 44、daemon 88、biz 4。
+  - 按导出逐条剪账本，growth `{}`。
+  - 每份 LibCST 清单在开 PR 前由独立 critic 审读。
+  - identity 的 PR 开工前查看其他线触及同一公共面的未合 PR，按顺序合入或变基。
+- **删除转发器**：等其 CLI 残留清零后进行，另立第 8 步（M1）计划。
+  - 出发点是负责人的既有规则：daemon 持有业务逻辑，CLI 只发请求并呈现。
+  - CLI 对 core 的使用先改为 daemon 请求；只有真正的线路词汇（类型、错误码）才下移到 kernel 或 shared，逻辑不下移。
+  - 删除 `shell`、`biz` 时，需要修改门禁规则数据中的公共面登记，交协调者签核。
+
 第 1 片的做法按被引用的 `core/app` 模块分两类：
 
 - **放错位置的共享词汇，下移到所属模块。** 线上错误码与异常类型（例如 PAC 错误码与 `PacError`）放入 `mobe.error/<领域>.py`（负责人 2026-11-19：异常类型按业务领域移到 `mobe/error/`），因为 CLI 也会导入它们，放进 domain 会产生新的 M1 身份（#1344 的 `app.pac.pac_errors`）。其余词汇包括 `app.identity.impl.identity_slug`、`app.configuration.identity`、`app.correlation.alarm` 的告警类型与纯函数，以及 `app.api` 中与 harness 无关的进程接缝类型。这一类只是搬家，不改行为。
