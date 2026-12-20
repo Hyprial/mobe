@@ -8,7 +8,8 @@ from mobe.kernel import (
 STRING = {"type": "string", "minLength": 1}
 NULLABLE = {"type": ["string", "null"]}
 ERROR_CODES = (
-    ipc_errors.INVALID_ARGUMENT, ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.ADAPTER_NOT_FOUND,
+    ipc_errors.INVALID_ARGUMENT, ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.LOCAL_OPERATOR_REQUIRED,
+    ipc_errors.ADAPTER_NOT_FOUND,
     ipc_errors.DAEMON_NOT_READY, ipc_errors.DAEMON_ERROR, ipc_errors.PREVIEW_UNKNOWN,
     ipc_errors.PREVIEW_EXPIRED, ipc_errors.PREVIEW_STALE, ipc_errors.OPERATION_IN_PROGRESS,
     ipc_errors.RATE_LIMITED, ipc_errors.DOMAIN_COMMAND_TIMEOUT, ipc_errors.SUBMIT_OUTCOME_UNKNOWN,

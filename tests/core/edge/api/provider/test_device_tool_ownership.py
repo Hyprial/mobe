@@ -15,6 +15,7 @@ from mobe.core.app import composition
 from mobe.core.edge.api.request_catalog import provider_accounts
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def call(app, name, **params):

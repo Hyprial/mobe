@@ -287,6 +287,7 @@ const RENAME_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
 };
 
 const DESTROY_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
+  LOCAL_OPERATOR_REQUIRED: '删除只能由本机操作者发起，删除未执行。请在本机终端或桌面应用中操作。',
   PREVIEW_UNKNOWN: '未找到该删除预览，删除未执行。请重新打开删除预览。',
   PREVIEW_EXPIRED: '删除预览已过期，删除未执行。请重新生成预览后再确认。',
   PREVIEW_STALE: 'Agent 状态在预览后已变化，删除未执行。请重新生成预览后再确认。',

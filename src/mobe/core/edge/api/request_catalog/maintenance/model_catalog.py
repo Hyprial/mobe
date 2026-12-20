@@ -22,7 +22,8 @@ SPEC = MethodSpec(
                    "properties": {"catalog": {"enum": ["available", "unavailable"]},
                                   "members": {"type": "array", "items": _MEMBER}}},
     errors=tuple(MethodError(code) for code in (
-        codes.INVALID_ARGUMENT, codes.CALLER_NOT_AUTHORIZED, codes.SERVICE_UNAVAILABLE, codes.DAEMON_ERROR,
+        codes.INVALID_ARGUMENT, codes.CALLER_NOT_AUTHORIZED, codes.LOCAL_OPERATOR_REQUIRED,
+        codes.SERVICE_UNAVAILABLE, codes.DAEMON_ERROR,
     )),
 )
 EXAMPLES = MethodExampleSet(method=SPEC.name, cases=(

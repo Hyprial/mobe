@@ -58,6 +58,7 @@ from tests.identity.agents.registry.entity.support import (
     application,
     enable_routines,
 )
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 ROOT = Path(__file__).resolve().parents[4]
 CODE = "USER_AGENT_IMMUTABLE"

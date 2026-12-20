@@ -1,4 +1,9 @@
-"""One explicit configuration, read-back or cancellation through daemon requests."""
+"""One explicit configuration, read-back or cancellation through daemon requests.
+
+Decision (#1582, t1rd 2026-12-21): ``configure`` refuses a worker shell with
+``require_operator_shell`` before any request, so the CLI message matches the
+other owner-only commands; the daemon's process-topology admission is the gate.
+"""
 
 from collections.abc import Mapping
 
@@ -7,6 +12,7 @@ import typer
 from mobe.error import codes
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
+from mobe.cli.commands.common.support import require_operator_shell
 from mobe.cli.output import CliResult
 
 model_app = group(help="Configure a saved model connection; saving does not start the agent.",
@@ -23,10 +29,12 @@ def render(data):
     ))
 
 
-def execute(request, json_output):
+def execute(request, json_output, *, operator_only=False):
     services = get_services()
 
     def operation():
+        if operator_only:
+            require_operator_shell(services, "agent model configure")
         result = request()
         if not isinstance(result, Mapping):
             raise services.CliError(codes.INVALID_RESPONSE, "Model operation returned no object.")
@@ -67,7 +75,8 @@ def configure(
         **target(name, member, operation_id), "expectedBindingRevision": binding_revision,
         "expectedCellRevision": cell_revision, "configuration": configuration,
     }
-    execute(lambda: get_services().runtime.request("agent.model.configure", params), json_output)
+    execute(lambda: get_services().runtime.request("agent.model.configure", params), json_output,
+            operator_only=True)
 
 
 @model_app.command("status")

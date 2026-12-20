@@ -10,6 +10,7 @@ from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.identity import SecretResolver
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.ipc.contracts.agent.test_read_specs import app as app
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 LIST = "agent.secret.provider-list"
 REVOKE = "agent.secret.revoke"
@@ -103,12 +104,16 @@ def test_catalog_requires_local_ipc_origin(app, origin):
     assert caught.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
 
 
-def test_catalog_refuses_interactive_peer_before_reading(app, monkeypatch):
-    app._ipc_peer.pid = 123
-    monkeypatch.setattr(app, "_interactive_identity_binding_peer", lambda pid: True)
+def test_catalog_refuses_managed_peer_before_reading(app, monkeypatch):
+    from mobe.core.edge.adapters.provider.provider_key_management import ipc
+    from tests.daemon.ipc.owner_topology.support import MANAGED_PEER, place_peer
+
+    monkeypatch.undo()
+    assert ipc.local_operator_peer.__module__ == ipc.__name__
+    place_peer(app, monkeypatch, MANAGED_PEER)
     with pytest.raises(DaemonRequestError) as caught:
         invoke(app)
-    assert caught.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert caught.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
 
 def test_revoke_exposes_existing_handler_without_deleting_saved_entry(app):

@@ -16,6 +16,7 @@ from tests.support.identity.cell_runtime import registry_cell_runtime
 from tests.identity.agents.home.roots.lifecycle.support import (
     _application, _isolated_environment as _isolated_environment,
 )
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 @pytest.fixture

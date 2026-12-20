@@ -214,7 +214,7 @@ def _gates(app, peer, connector):
     return outcome
 
 
-REFUSED = {"retry": ipc_errors.CALLER_NOT_AUTHORIZED, "device": ipc_errors.CALLER_NOT_AUTHORIZED}
+REFUSED = {"retry": ipc_errors.LOCAL_OPERATOR_REQUIRED, "device": ipc_errors.LOCAL_OPERATOR_REQUIRED}
 ADMITTED = {"retry": "admitted", "device": "admitted"}
 
 
