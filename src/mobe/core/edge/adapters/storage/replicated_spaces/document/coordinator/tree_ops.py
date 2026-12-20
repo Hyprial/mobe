@@ -70,11 +70,17 @@
 #   after its command (``_publish_snapshots``, called from the command scope)
 #   or by a locked read that missed.  A commit parked or failing in its store
 #   never touches the table, so readers keep the previous committed state.
-# - After a content write the written node's entries are refreshed; after any
-#   other command that moved meta or tree (move, remove, membership, remote
-#   tree, reload) every entry is re-resolved and dropped or refreshed, and a
-#   remote content update refreshes the nodes naming that document.  A broken
+# - After a text write the written node's entries are refreshed; after any
+#   other command that moved meta or tree (byte write, move, remove,
+#   membership, remote tree, reload) every entry is re-resolved and dropped or
+#   refreshed, and a remote content update refreshes the nodes naming that
+#   document.  An entry is reused only when its document did not change in
+#   the command (a delete-only CRDT update keeps the state vector).  A broken
 #   or reloaded store empties the table (``DocRegistry.load_directory``).
+# - Each publication builds a new table and swaps it in, so a reader never
+#   sees the path and ``id:`` keys of one node at different versions.  The
+#   table keeps at most ``SNAPSHOT_ENTRIES`` entries and ``SNAPSHOT_BYTES`` of
+#   text, oldest first out; a text over ``SNAPSHOT_ENTRY_BYTES`` is not kept.
 # - Only plain committed reads use the table: recorded authors, nested reads
 #   inside a running space command, pending content and every error go through
 #   the locked path, so their answers are unchanged.
@@ -111,7 +117,6 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.model import (
     _ContentDocument,
     _Node,
     _Space,
-    _WriteBytes,
     _WriteText,
     _decode_content_frontier,
     _facade_locked,
@@ -151,6 +156,8 @@ def _int_or_none(value: object) -> int | None:
 
 
 SNAPSHOT_ENTRIES = 128
+SNAPSHOT_BYTES = 8 * 1024 * 1024
+SNAPSHOT_ENTRY_BYTES = 1024 * 1024
 _STRUCTURE_DOCS = frozenset({"meta", "tree"})
 _T = TypeVar("_T")
 
@@ -790,7 +797,9 @@ class StateTreeOps:
         space = self._existing_space(space_id)
         if registry is None or space is None:
             return
-        self._refresh_key(space, registry, key, registry.snapshots.get(key))
+        table = dict(registry.snapshots)
+        self._refresh_key(space, registry, table, key, table.get(key), frozenset())
+        registry.snapshots = self._bounded(table)
 
     def _publish_snapshots(self, space_id: str, registry: Any, operation: object) -> None:
         """Bring the published table up to the command's committed state."""
@@ -802,19 +811,24 @@ class StateTreeOps:
         if space is None or registry.broken:
             registry.snapshots = {}
             return
-        table = registry.snapshots
-        if touched & _STRUCTURE_DOCS and not isinstance(operation, (_WriteText, _WriteBytes)):
+        changed = frozenset(touched - _STRUCTURE_DOCS)
+        table = dict(registry.snapshots)
+        if touched & _STRUCTURE_DOCS and not isinstance(operation, _WriteText):
             for key, entry in list(table.items()):
-                self._refresh_key(space, registry, key, entry)
-        for doc_id in sorted(touched - _STRUCTURE_DOCS):
+                self._refresh_key(space, registry, table, key, entry, changed)
+        for doc_id in sorted(changed):
             for node in self._nodes_naming(space, doc_id):
-                keys = {key for key, entry in list(table.items()) if entry.node_id == node.node_id}
+                keys = {key for key, entry in table.items() if entry.node_id == node.node_id}
                 keys.update((self._path(space, node.node_id), f"id:{node.node_id}"))
+                entry = self._snapshot_of(space, registry, node, None, changed)
                 for key in sorted(keys):
-                    self._refresh_key(space, registry, key, table.get(key))
+                    self._store_key(space, table, key, node, entry)
+        registry.snapshots = self._bounded(table)
 
-    def _refresh_key(self, space: _Space, registry: Any, key: str, previous: _TextSnapshot | None) -> None:
-        table = registry.snapshots
+    def _refresh_key(
+        self, space: _Space, registry: Any, table: dict[str, Any], key: str,
+        previous: _TextSnapshot | None, changed: frozenset[str],
+    ) -> None:
         try:
             node = self._one(space, key)
         except OrgFsError:
@@ -822,21 +836,40 @@ class StateTreeOps:
             return
         if previous is not None and previous.node_id != node.node_id:
             previous = None
-        entry = self._snapshot_of(space, registry, node, previous)
-        if entry is None:
+        self._store_key(space, table, key, node, self._snapshot_of(space, registry, node, previous, changed))
+
+    def _store_key(
+        self, space: _Space, table: dict[str, Any], key: str, node: _Node, entry: _TextSnapshot | None
+    ) -> None:
+        try:
+            resolved = self._one(space, key).node_id
+        except OrgFsError:
+            resolved = None
+        if entry is None or resolved != node.node_id:
             table.pop(key, None)
             return
-        if key not in table and len(table) >= SNAPSHOT_ENTRIES:
-            table.pop(next(iter(table)), None)
+        table.pop(key, None)
         table[key] = entry
 
+    @staticmethod
+    def _bounded(table: dict[str, Any]) -> dict[str, Any]:
+        total = sum(len(entry.content) for entry in table.values())
+        while table and (len(table) > SNAPSHOT_ENTRIES or total > SNAPSHOT_BYTES):
+            oldest = next(iter(table))
+            total -= len(table.pop(oldest).content)
+        return table
+
     def _snapshot_of(
-        self, space: _Space, registry: Any, node: _Node, previous: _TextSnapshot | None
+        self, space: _Space, registry: Any, node: _Node, previous: _TextSnapshot | None,
+        changed: frozenset[str],
     ) -> _TextSnapshot | None:
         doc_id = node.doc_id
         if node.kind != "doc" or not doc_id or node.deleted:
             return None
-        if previous is not None and previous.version == node.version and previous.doc_id == doc_id:
+        if (
+            previous is not None and doc_id not in changed
+            and previous.version == node.version and previous.doc_id == doc_id
+        ):
             loaded = registry.loaded(doc_id)
             if loaded is not None and loaded.doc.get_state() == previous.state:
                 info = self._node_info(space, node.node_id)
@@ -847,10 +880,13 @@ class StateTreeOps:
             document = self._content_doc(space, doc_id)
         except (KeyError, OrgFsError):
             return None
+        content = document.value()
+        if len(content) > SNAPSHOT_ENTRY_BYTES:
+            return None
         state = document.doc.get_state()
         return _TextSnapshot(
             node.node_id, doc_id, node.version, self._node_info(space, node.node_id),
-            document.value(), vector_digest(state), state,
+            content, vector_digest(state), state,
         )
 
     def _nodes_naming(self, space: _Space, doc_id: str) -> list[_Node]:
