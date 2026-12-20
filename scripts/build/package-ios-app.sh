@@ -46,6 +46,12 @@
 #   profile and runs xcodebuild -exportArchive, which
 #   re-signs and uploads with the App Store Connect API key. Export compliance
 #   (ITSAppUsesNonExemptEncryption) is left to the owner in App Store Connect.
+# - The app version comes from VERSION (owner ruling 2026-12-20): no
+#   tauri*.conf.json states one; client_packaging_manifest.py
+#   desktop-version-config ios turns VERSION into X.Y.Z, which the cargo build
+#   gets as TAURI_CONFIG and simulator and device builds use as
+#   CFBundleShortVersionString (app-store mode keeps MOBE_IOS_MARKETING_VERSION,
+#   which testflight.yml derives from the same file).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -138,7 +144,7 @@ case "$TARGET_MODE" in
         ;;
 esac
 
-MARKETING_VERSION="0.2.0"
+MARKETING_VERSION=""
 BUILD_NUMBER="1"
 TEAM_ID=""
 if [[ "$TARGET_MODE" == "app-store" ]]; then
@@ -200,6 +206,11 @@ ISOLATED_HOME="$OUT/home"
 ISOLATED_GO_HOME="$OUT/go-home"
 mkdir -p "$CARGO_TARGET_DIR" "$GOCACHE" "$GOMODCACHE" "$GOTELEMETRYDIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$npm_config_cache" "$ISOLATED_HOME" "$ISOLATED_GO_HOME" "$TMPDIR"
 
+TAURI_VERSION_CONFIG="$(run_python "$ROOT/scripts/build/client_packaging_manifest.py" desktop-version-config ios "$ROOT/VERSION")"
+if [[ "$TARGET_MODE" != "app-store" ]]; then
+    MARKETING_VERSION="$(printf '%s' "$TAURI_VERSION_CONFIG" | run_python -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
+fi
+
 if [[ "${MOBE_SKIP_GUI_BUILD:-0}" != "1" ]]; then
     need npm
     npm --prefix "$ROOT/gui" run build
@@ -249,6 +260,7 @@ PLIST
 fi
 
 env CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
+    TAURI_CONFIG="$TAURI_VERSION_CONFIG" \
     RUSTC="$RUSTC_BIN" \
     IPHONEOS_DEPLOYMENT_TARGET="$MIN_IOS_VERSION" \
     RUSTFLAGS="-L native=$TAILCAT_DIR -l static=mobe_tailcat_mobile -C link-arg=-framework -C link-arg=CoreFoundation -C link-arg=-framework -C link-arg=Foundation -C link-arg=-framework -C link-arg=Security -C link-arg=-framework -C link-arg=SystemConfiguration -C link-arg=-lresolv$ENTITLEMENTS_RUSTFLAGS" \

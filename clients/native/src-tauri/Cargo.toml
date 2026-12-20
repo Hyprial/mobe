@@ -1,6 +1,16 @@
+# Decision (owner ruling 2026-12-20): the app version has one source, the
+# repository VERSION file (X.Y.Z or X.Y.Z.minor). This manifest and the
+# tauri*.conf.json files state no version: Cargo then uses its 0.0.0 default
+# and Tauri falls back to it, so a local `cargo tauri dev` build reports 0.0.0
+# and claims no release. Every packaging path injects VERSION through
+# `client_packaging_manifest.py desktop-version-config <platform> VERSION`:
+# desktop via `cargo tauri build --config`, Android and iOS via TAURI_CONFIG
+# for their cargo build (merged by tauri-build/tauri-codegen at compile time).
+# SemVer-only fields get X.Y.Z; Android versionName and the macOS
+# bundleVersion keep all four parts. tests/tooling/build/test_client_version_source.py
+# fails if a Tauri config or this metadata states a version again.
 [package]
 name = "mobe-desktop"
-version = "0.2.0"
 edition = "2021"
 rust-version = "1.93"
 publish = false

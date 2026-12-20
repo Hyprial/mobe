@@ -11,12 +11,18 @@ Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
 - Parses the iOS Info.plist heredoc statically for both target modes and requires a
   UILaunchScreen dictionary plus the script's plutil check for it (#1353, 2026-12-20),
   so the check runs on Linux CI without Xcode.
+- Android versionName is VERSION and versionCode is MOBE_ANDROID_VERSION_CODE
+  (#1373 follow-up, 2026-12-20): a copy of the script under a temporary root
+  with its own VERSION file shows both are read and validated before any
+  toolchain check, and package-clients.yml must pass a code that grows with
+  run_number and run_attempt.
 """
 
 from __future__ import annotations
 
 import os
 import plistlib
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -26,6 +32,7 @@ ANDROID_SCRIPT = ROOT / "scripts" / "build" / "package-android-apk.sh"
 IOS_SCRIPT = ROOT / "scripts" / "build" / "package-ios-app.sh"
 TAILCAT_MOBILE_SCRIPT = ROOT / "scripts" / "build" / "build-tailcat-mobile.sh"
 TAILCAT_GO_MOD = ROOT / "sidecar" / "mobe-tailcat" / "go.mod"
+PACKAGE_CLIENTS = ROOT / ".github" / "workflows" / "package-clients.yml"
 
 
 def _env(tmp_path: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -104,7 +111,7 @@ def test_android_packaging_rejects_home_out_missing_keystore_and_validates_sdk_n
     jar.write_bytes(b"")
     for ver in ("9.0.0", "30.0.3"):
         (sdk / "build-tools" / ver).mkdir(parents=True, exist_ok=True)
-    for tool in ("zipalign", "apksigner", "dexdump"):
+    for tool in ("zipalign", "apksigner", "dexdump", "aapt2"):
         _exec(sdk / "build-tools" / "34.0.0" / tool)
 
     ndk_bin = ndk / "toolchains" / "llvm" / "prebuilt" / "darwin-x86_64" / "bin"
@@ -121,6 +128,52 @@ def test_android_packaging_rejects_home_out_missing_keystore_and_validates_sdk_n
     x86_res = _run(ANDROID_SCRIPT, _env(tmp_path, base), "x86_64")
     assert x86_res.returncode != 0 and "x86_64-linux-android26-clang" in x86_res.stderr
     assert list(home.iterdir()) == []
+
+
+def _android_script_under(root: Path, version: str) -> Path:
+    script = root / "scripts" / "build" / ANDROID_SCRIPT.name
+    script.parent.mkdir(parents=True)
+    shutil.copy2(ANDROID_SCRIPT, script)
+    (root / "VERSION").write_text(version + "\n", encoding="utf-8")
+    return script
+
+
+def test_android_version_name_is_read_from_the_version_file(tmp_path: Path) -> None:
+    """versionName comes from VERSION, not a literal; a malformed VERSION stops the build before any toolchain check."""
+
+    good = _android_script_under(tmp_path / "good", "9.8.7.6")
+    res = _run(good, _env(tmp_path))
+    assert res.returncode != 0 and "MOBE_ANDROID_OUT is required" in res.stderr
+    for bad_version in ("0.5.6.3+gabc1234", "0.5", "0.05.6", "1.2.3.4.5"):
+        bad = _android_script_under(tmp_path / f"bad-{bad_version}", bad_version)
+        res = _run(bad, _env(tmp_path))
+        assert res.returncode != 0 and "VERSION must be three or four" in res.stderr, bad_version
+    text = ANDROID_SCRIPT.read_text(encoding="utf-8")
+    assert "0.2.0" not in text
+    assert 'versionCode = $VERSION_CODE; versionName = "$VERSION_NAME"' in text
+    assert '"versionName": version_name, "versionCode": int(version_code),' in text
+    assert "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" in text
+
+
+def test_android_version_code_is_a_bounded_positive_integer(tmp_path: Path) -> None:
+    """MOBE_ANDROID_VERSION_CODE must be 1..2100000000 (Play limit); anything else fails closed."""
+
+    script = _android_script_under(tmp_path / "root", "0.5.6.3")
+    for bad in ("0", "-1", "01", "1.5", "abc", "2100000001", "99999999999"):
+        res = _run(script, _env(tmp_path, {"MOBE_ANDROID_VERSION_CODE": bad}))
+        assert res.returncode != 0 and "MOBE_ANDROID_VERSION_CODE must be an integer" in res.stderr, bad
+    for good in ("1", "507301", "2100000000"):
+        res = _run(script, _env(tmp_path, {"MOBE_ANDROID_VERSION_CODE": good}))
+        assert res.returncode != 0 and "MOBE_ANDROID_OUT is required" in res.stderr, good
+
+
+def test_package_clients_gives_each_android_build_a_higher_version_code() -> None:
+    """A later candidate APK must install as an upgrade over an earlier one."""
+
+    workflow = PACKAGE_CLIENTS.read_text(encoding="utf-8")
+    step = workflow[workflow.index("Package Android arm64 APK") : workflow.index("bash scripts/build/package-android-apk.sh arm64")]
+    assert 'test "$GITHUB_RUN_ATTEMPT" -le 99' in step
+    assert 'export MOBE_ANDROID_VERSION_CODE="$(( GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT ))"' in step
 
 
 def test_android_manifest_resizes_the_window_for_the_soft_keyboard() -> None:

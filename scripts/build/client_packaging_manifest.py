@@ -15,6 +15,11 @@ Decision record (owner 2026-12-09; docs/design/five-platform-packaging-workflow-
 - Desktop release names retain the full numeric version. Tauri uses the three
   SemVer components, a macOS bundleVersion, and numeric NSIS build metadata
   (rendered as a four-part VIProductVersion by Tauri bundler 2.10.2).
+- desktop-version-config is the one place that turns VERSION into Tauri's
+  version (owner ruling 2026-12-20: one source for desktop, Android and iOS).
+  Android and iOS get the three SemVer components; their scripts pass the
+  result to cargo as TAURI_CONFIG, and iOS uses it as CFBundleShortVersionString
+  outside app-store mode.
 """
 
 from __future__ import annotations
@@ -912,7 +917,7 @@ def build_parser() -> argparse.ArgumentParser:
     ios_p.set_defaults(func=cmd_emit_ios)
 
     config_p = sub.add_parser("desktop-version-config")
-    config_p.add_argument("platform", choices=("macos", "windows", "linux"))
+    config_p.add_argument("platform", choices=("macos", "windows", "linux", "android", "ios"))
     config_p.add_argument("version_file")
     config_p.set_defaults(func=cmd_desktop_version_config)
 
