@@ -9,8 +9,8 @@ recording the divergence here.
 - Version: skill `0.2.3` (`node src/mobe/skills/stc/tools/cli.mjs --version`).
 - License: rules and dictionary under CC BY 4.0; code (CLI, skill tooling) under MIT.
   No license file is vendored in `stc/`. The license is declared in
-  `stc/package.json` (`"license": "(CC-BY-4.0 AND MIT)"`) and its full text is in the
-  upstream repository above.
+  `stc/package.json` (`"license": "(CC-BY-4.0 AND MIT)"`); see the upstream
+  repository above for the license texts.
 - Purpose: Chinese writing rules for agent output — answer first, drop filler, keep
   terms consistent, keep facts and stated uncertainty; three-part task receipt
   (done / need-you / fyi).

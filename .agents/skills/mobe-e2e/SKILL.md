@@ -120,13 +120,15 @@ credentials that are not needed in the report.
    daemon at them under any circumstances.** A missing account, credential,
    scope, or chat is a blocked scenario, not a skipped green one.
 
-   **Credential exception (E2E-004 only).** This is the single allowed
-   exception to "never read production credentials or user-level config".
-   When `MOBE_E2E_LARK_APP_ID` and `MOBE_E2E_LARK_APP_SECRET` are both set
-   (the controlled CI run), `contract/e2e/run-feishu-roundtrip.py` takes the
-   App credential from the environment and reads nothing under `~/.mobe`.
-   Prefer that path. Without them, the runner reads exactly two local files
-   for the dedicated test App: the gateway named `mobe-e2e` in
+   **Test-App credential exception.** This is the only allowed exception to
+   "never read anything under `~/.mobe`". It covers E2E-004
+   (`contract/e2e/run-feishu-roundtrip.py`) and the Lark leg of E2E-013
+   (`run-all-harness-lifecycle.py`, secret file only). When
+   `MOBE_E2E_LARK_APP_ID` and `MOBE_E2E_LARK_APP_SECRET` are both set (the
+   controlled CI run), the runners take the App credential from the
+   environment and do not open these files; E2E-004 then also needs
+   `MOBE_E2E_LARK_CHAT_ID`. Prefer that path. Without them, E2E-004 reads
+   exactly two local files for the dedicated test App: the gateway named `mobe-e2e` in
    `~/.mobe/channels.json` and `~/.mobe/secrets/lark-mobe-e2e.json` (a setup
    from before the App name lost its personal handle renames both). The
    boundary: read only those two files, only the `mobe-e2e` entry, read-only;
@@ -202,9 +204,10 @@ acceptance.
   mutate, stop, or reuse processes, sockets, or state from `~/.mobe`; the only
   exception is the read-only E2E-004 test-App credential files in Preflight
   step 4.
-- Start every test daemon with `MOBE_NETWORK_ISOLATED=1` (pytest's
-  `isolated_environment` already sets it). See
-  `docs/guides/network-isolation.md`.
+- Start isolated test daemons with `MOBE_NETWORK_ISOLATED=1` (pytest's
+  `isolated_environment` already sets it). Scenarios that need forwarding,
+  a tailnet or a second machine cannot use it; their runners own the network
+  setup. See `docs/guides/network-isolation.md`.
 - Every test-owned home, state directory, socket, database, correlation
   store, and Zenoh endpoint is disposable. Use unique actor, adapter, and
   marker names so evidence cannot be confused with production traffic.

@@ -218,7 +218,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 ### GUI 工作空间
 - 启动方式、`--with-dev-tools` / `--live-source` / `--gui-home`、`--stdin-stop`、单 host 进程、退出码与
   当前 NOT_RUN 项只写在 `docs/guides/gui-dev-mode.md`；升级冒烟（`dev_upgrade_smoke.py apply --gui`）见
-  `scripts/ops/README.md`。`mobe gui` 先确保 daemon，关闭 GUI 不停 daemon。
+  `scripts/ops/README.md`。`mobe gui` 先确保 daemon（stderr `gui-daemon-ensure`），关闭 GUI 不停 daemon，要停用 `mobe daemon stop`。
 - 远程使用（SSH 隧道）：`mobe gui --no-open --json` 的 `handoff_path` 指向 0600 的 `launch.url`，内含带一次性
   `#grant=…` 的 URL（handoff 完成起 60 秒内有效、只能用一次）。隧道本地端口等于远端端口，浏览器用 `127.0.0.1`：
   `ssh -N -L <port>:127.0.0.1:<port> <host>`。
@@ -241,7 +241,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   绑定 agent、往返验证）见公开 skill `skills/mobe/references/lark.md`。以下是运维细节。
 - `mobe adapter add <name> [--new]` 成功后自动尝试热加载到运行中的 daemon，结果见 `daemonReload`。
   设备授权流需 TTY：无人值守时用伪终端代跑以获取授权链接并发给人点批准。
-  `--route <name>=<chat_id> --force` 给已有 adapter 补路由（等价于 `adapter route add`）。
+  `adapter add <name> --app-id ... --secret-file ... --route <name>=<chat_id> --force` 覆盖同名 adapter 并补路由。
 - 已知缺失 scope 时,用可重复的 `mobe adapter scopes authorize <name> --scope <scope>`
   只生成 `open.feishu.cn/page/scope-apply` 预选权限链接;它不调用飞书写接口,也不改
   App 已声明能力。请人开权限一律给这个预选页,不要给需要用户自己查找权限的开发者后台页。
@@ -515,7 +515,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   `AGENT_INCARNATION_MISMATCH` 或 drift 错误时停止，不要覆盖现场。
 - 操作员以用户身份发送、回复、建群与 @、查投递状态和会话记录的用法见公开 skill
   `skills/mobe/references/messages.md`。下面是排障与 agent 侧细节。
-- `mobe message inbox <actor> [--json]` 只读。发件箱看 `mobe message outbox list --actor <actor> [--json]`(它发出、仍在
+- `mobe message inbox <actor> [--json]` 查看收件箱。发件箱看 `mobe message outbox list --actor <actor> [--json]`(它发出、仍在
   排队的消息)。**只读**:不取走、不 ack、不清通知,
   agent 之后照样收到。MCP 的 `harness_read` 和 daemon 的 `message.pending.list` 会记录投递已读，
   运维排查使用上面的只读 inbox 命令。会话内处理投递参见 [mobe-agent](../mobe-agent/SKILL.md)。
@@ -537,7 +537,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
        reply 或 ack。
      - `mobe message ack <messageId> --from <自身>`:不需回复时结算。
      - `mobe message outbox list [--json]`:出站队列里尚未送达的消息(该命令不接受 `--from`)。
-     - 会话记录(`message conversation list`、`message history`,用法见 messages.md)只读,不取走、不 ack。
+     - 会话记录(用法见 messages.md)只读,不取走、不 ack:`mobe message conversation list [--limit N] [--cursor C]`,
+       `mobe message history --conversation <c.…> [--mode tail|older|after] [--cursor C] [--limit N]`。
        worker 会话内默认读自己(带会话 fence);会话外默认是本机 operator `user:<owner>`,
        看某个 agent 的视角加 `--on-behalf-of <agent>`;往前翻用 `--mode older` 和上一页的 cursor。
        `message send --conversation` 仍是旧 `conversationId`,不是 `c.` id。
