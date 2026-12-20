@@ -1,3 +1,8 @@
+# Decision (t1rd, 2026-12-20): TREE_BYTES is a resource guard on the trusted runner. It was set to 128 MiB
+# when replay was introduced in #315, with the tree at 82.3 MiB, and has no other recorded purpose. The dev
+# tree crossed 128 MiB around 2026-12-15, so no replay-declared PR replayed after that. Measured on #1422's
+# pinned data: the replay fails at 128 MiB and succeeds in 130 s at 256 MiB, with exactly the 7 declared
+# residuals. At about +1.5 MiB/day, 256 MiB lasts about 80 days. The 30,000-file cap is unchanged.
 """Replay trusted LibCST transforms on Git blobs without checking out PR code."""
 
 from __future__ import annotations
@@ -23,7 +28,7 @@ from scripts.refactor.transforms.scope_policy import classify_path, default_poli
 
 ROOT = Path(__file__).resolve().parents[2]
 REGULAR = {'100644', '100755'}
-TREE_BYTES = 128 * 1024 * 1024
+TREE_BYTES = 256 * 1024 * 1024
 MANIFEST_BYTES = 256 * 1024
 
 
