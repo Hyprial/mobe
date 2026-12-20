@@ -191,6 +191,10 @@ def _doctor_result(*, fix: bool = False) -> JsonObject:
             checks.append(
                 {"name": "daemon", "status": "ok", "detail": "daemon IPC is available"}
             )
+            from .checks.versions import cli_daemon_version_doctor_check
+            version_check = cli_daemon_version_doctor_check(result)
+            if version_check is not None:
+                checks.append(version_check)
             checks.append(_model_catalog_doctor_check(services))
             checks.append(_zenoh_doctor_check(result))
             route_session_check = _route_session_doctor_check()
