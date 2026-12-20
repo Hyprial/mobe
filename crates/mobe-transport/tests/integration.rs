@@ -156,7 +156,7 @@ fn unix_liveliness_history_and_delete_events_keep_generation() {
     let (sender, receiver) = sync_channel(2);
     let mut observer = listener
         .observe_liveliness(
-            "mobe/v1/liveliness/actor/**",
+            "mobe/v1/liveliness/actor/*",
             std::sync::Arc::new(ChannelSink(sender)),
             true,
             42,
@@ -169,7 +169,7 @@ fn unix_liveliness_history_and_delete_events_keep_generation() {
     assert_eq!(appeared.generation, 42);
 
     let current = listener
-        .get_liveliness("mobe/v1/liveliness/actor/**", Duration::from_secs(5))
+        .get_liveliness("mobe/v1/liveliness/actor/*", Duration::from_secs(5))
         .unwrap();
     assert!(current
         .iter()
