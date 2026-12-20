@@ -32,6 +32,10 @@
 .org-overview__body {
   display: grid;
   gap: var(--ui-space-4);
+  width: 100%;
+  max-width: var(--ui-measure-content);
+  min-width: 0;
+  margin-inline: auto;
 }
 
 .org-overview__tabs {
@@ -86,10 +90,17 @@
 
 .org-overview__list {
   display: grid;
-  gap: var(--ui-space-1);
+  gap: var(--ui-row-gap);
   margin: 0;
-  padding: 0;
+  padding: var(--ui-space-1);
+  border-radius: var(--ui-radius-row);
+  background: var(--ui-surface-muted);
   list-style: none;
+}
+
+.org-overview__list .ui-list-row {
+  min-height: 46px;
+  padding-inline: var(--ui-space-3);
 }
 
 .org-overview__actions {

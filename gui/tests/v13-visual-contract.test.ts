@@ -26,6 +26,9 @@ const platformsCss = read('src/features/connections/impl/views/platforms.css');
 const shellFramesCss = read('src/components/shell/shell.css');
 const chatPanelsCss = read('src/features/chat/impl/panel/panels.css');
 const agentPanelSource = read('src/features/agents/impl/panel/AgentPanelView.tsx');
+const contactsCss = read('src/features/account/impl/contacts/contacts.css');
+const orgOverviewCss = read('src/features/org/impl/overview/org-overview.css');
+const orgManageCss = read('src/features/org/impl/manage/org-manage.css');
 
 const escape = (selector: string) => selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -165,5 +168,30 @@ describe('PR-A P4 agent, connections and provider login', () => {
     expect(state).toContain('margin-inline: auto;');
     expect(state).toContain('border: 1px solid var(--ui-border);');
     expect(state).toContain('border-radius: var(--ui-radius-lg);');
+  });
+});
+
+describe('Batch 4 member directory surfaces', () => {
+  it('constrains the contacts directory and groups rows into a readable surface', () => {
+    const body = block(contactsCss, '.contacts__body');
+    const list = block(contactsCss, '.contacts__list');
+    const row = block(contactsCss, '.contacts__row > .ui-list-row');
+    expect(body).toContain('max-width: var(--ui-measure-content);');
+    expect(list).toContain('padding: var(--ui-space-1);');
+    expect(list).toContain('border-radius: var(--ui-radius-row);');
+    expect(row).toContain('min-height: 46px;');
+    expect(row).toContain('padding-inline: var(--ui-space-3);');
+    expect(contactsCss).toContain('@container (width < 480px)');
+    expect(contactsCss).toContain('grid-column: 1 / -1;');
+  });
+
+  it('uses the same readable member surface in overview and manage pages', () => {
+    for (const source of [orgOverviewCss, orgManageCss]) {
+      expect(block(source, source === orgOverviewCss ? '.org-overview__body' : '.org-manage__body'))
+        .toContain('max-width: var(--ui-measure-content);');
+      const list = block(source, source === orgOverviewCss ? '.org-overview__list' : '.org-manage__list');
+      expect(list).toContain('border-radius: var(--ui-radius-row);');
+      expect(list).toContain('background: var(--ui-surface-muted);');
+    }
   });
 });
