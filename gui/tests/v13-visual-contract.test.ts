@@ -32,6 +32,7 @@ const orgManageCss = read('src/features/org/impl/manage/org-manage.css');
 const orgEntryCss = read('src/features/org/impl/entry/org-entry.css');
 const chatNewCss = read('src/features/chat/impl/new/new.css');
 const deviceToolsCss = read('src/features/model/impl/views/device-tools.css');
+const feedCss = read('src/features/feed/impl/feed.css');
 
 const escape = (selector: string) => selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -171,6 +172,17 @@ describe('PR-A P4 agent, connections and provider login', () => {
     expect(state).toContain('margin-inline: auto;');
     expect(state).toContain('border: 1px solid var(--ui-border);');
     expect(state).toContain('border-radius: var(--ui-radius-lg);');
+  });
+
+  it('keeps feed headers and card actions shrinkable on narrow screens', () => {
+    const headerActions = block(feedCss, '.feed-header__actions');
+    const cardActions = block(feedCss, '.feed-card__body > .feed-card__actions');
+    expect(headerActions).toContain('flex-wrap: wrap;');
+    expect(headerActions).toContain('justify-content: flex-end;');
+    expect(headerActions).toContain('min-width: 0;');
+    expect(cardActions).toContain('flex-wrap: wrap;');
+    expect(cardActions).toContain('min-width: 0;');
+    expect(feedCss).toContain('max-width: var(--ui-measure-content);');
   });
 });
 
