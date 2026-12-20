@@ -13,6 +13,7 @@
 | `import_module`、`import_symbol` | LibCST 解析绝对、相对、带 alias 的 import 与限定名使用；模块规则可匹配整个前缀。混合导入按符号拆。计数包括改写的语句和模块对象链；歧义、遮蔽等拒绝项逐站点核查。只有所有消费者均有相同目标权限时才适合整包改前缀。 |
 | `layout_move` | 文件与资源成组移入虚拟树，重算移动文件的相对 import 以指向原依赖；同批移动的依赖仍需重定向到新身份。`sync_imports`、`reference_updates`、`manifest_updates` 都需要显式输入。逐文件 `sha256` 与目标唯一性在生成时预检。 |
 | `symbol_extract`、`class_member_extract`、`facade_export` | 已审定的顶层定义、依赖清单、方法的 `self` 访问分类及 wiring 可机械抽取。按审定列表输出 lazy facade；已有手写 facade 要审查其注册顺序、缓存和导入副作用。 |
+| `member_rename` | 按 `class_path`、`class_name`、`old_name`、`new_name` 和显式 `.py` 文件列表做窄范围 AST 类成员改名：只改写类体直接 `def`/`async def`、`Attribute` 节点（不含 import）以及精确匹配 `old_name` 的简单字符串字面量（保留引号与前缀，排除 docstring、f-string、拼接串和字节串）。注释、docstring、f-string、关键字参数名、裸 `Name` 与子串字面量一律保留为可见手写 diff；缺类/缺成员、`new_name` 冲突、计数漂移或非 Python 路径均整条拒绝且不做部分写入。 |
 | `reference_rule` | Python 精确字符串、`parents[N]`、JSON 字段和清单路径、TOML 字符串键值、固定 `text_span` 可逐项计数。字符串相同但所指不同、拼接表达式、生成物回写都需要单独处理。 |
 
 具体实现见 [imports](../../scripts/refactor/transforms/imports.py)、[layout](../../scripts/refactor/transforms/layout.py)、[references](../../scripts/refactor/transforms/references.py) 和 [scope_policy](../../scripts/refactor/transforms/scope_policy.py)。根 `pyproject.toml`、`AGENTS.md`、`GLOSSARY.md`、`.github/` 受保护，根 `gui/` 不在默认可写表。由对应维护者在同一 PR 修改受保护的活动输入；WORM 证据保留原字节。
@@ -87,7 +88,7 @@ M6/M7 的字符串、运行时数据流与构造位置不能单靠 `IntraRule` �
 
 把现有 LibCST manifest 提交进 PR，在正文单独一行填写 `/architecture-review replay <仓库相对路径.json>`。`baseline_commit` 填该 PR 的实际 base SHA，规则的 `stage` 和 `expected_matches` 分别声明重放顺序与预期匹配数。更换 base 后重新生成 manifest，并重新运行架构评审。
 
-架构评审支持 `layout_move`（含 `sync_imports`）、`import_module`、`import_symbol`、`symbol_extract` 和 `facade_export` 的声明式参数。带任意代码的 wiring、注册包装、通用文本替换与 WORM 搬迁纳入普通 diff。执行 PR 中的实测验收仍走本节的 `verify`，评审工作流只模拟变换，manifest 的 `verification.command` 不参与重放。
+架构评审支持 `layout_move`（含 `sync_imports`）、`import_module`、`import_symbol`、`symbol_extract`、`facade_export` 和 `member_rename` 的声明式参数。其中 `member_rename` 仅在显式列出的 `.py` 文件与 `class_path` 上做 AST 级类成员改名（类体直接 `def`/`async def`、`Attribute` 属性访问与精确简单字符串字面量），刻意保持窄语义而不放开通用文本替换（`reference_rule`/`text_span`），以免自由文本片段编码任意行为改动；注释、docstring、f-string、关键字参数名、裸 `Name` 与子串字面量继续作为残余手写 diff 接受审查。带任意代码的 wiring、注册包装、通用文本替换与 WORM 搬迁纳入普通 diff。执行 PR 中的实测验收仍走本节的 `verify`，评审工作流只模拟变换，manifest 的 `verification.command` 不参与重放。
 
 评审从实际 base 的 Git blob 重放，将输出与同一 head/base 的 GitHub 合并树逐字节比较。重放前后的符号、import 与公共导出由 AST 提取。与重放输出有差异的文件进入残余清单，手写行依旧计入预算。无法重放、缺少完整 diff 或 AST 摘要超出模型容量时，评审报告 `incomplete`。只有手写 diff 超出预算才触发预算层的 `split-required`。
 

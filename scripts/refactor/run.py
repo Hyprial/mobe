@@ -43,17 +43,9 @@ from .cli_support.plan_state import (
     status_report as _status_report,
 )  # noqa: E402
 from . import verify as verify_module  # noqa: E402
-from .transforms import facades, imports, layout, references, symbols  # noqa: E402
+from .transforms import facades, imports, layout, members, references, symbols  # noqa: E402
 from .transforms.common import (  # noqa: E402
-    Diagnostic,
-    Rule,
-    RuleOutcome,
-    STAGES,
-    ToolError,
-    Workspace,
-    sha256_hex,
-    stable_write,
-    unified_diff,
+    Diagnostic, Rule, RuleOutcome, STAGES, ToolError, Workspace, sha256_hex, stable_write, unified_diff,
 )
 from .transforms.parsing import TransformContext  # noqa: E402
 from . import validate_manifest as validator  # noqa: E402
@@ -65,6 +57,7 @@ APPLY_ENGINES = {
     "symbol_extract": symbols.apply_rule,
     "class_member_extract": symbols.apply_rule,
     "facade_export": facades.apply_rule,
+    "member_rename": members.apply_rule,
     "reference_rule": references.apply_rule,
     "layout_move": layout.apply_rule,
 }
