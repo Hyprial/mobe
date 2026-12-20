@@ -1,9 +1,7 @@
 # 前端组件规范与 shadcn/ui 接入
 
-状态：组件接入与迁移规范；本 PR 仅修改文档，不安装组件或依赖。
-依据：初稿基于 2026-10-28 的 `dev` `d7175833a`，现已同步 `dev` `0567e1c99`。
-Button/Card 与 Tailwind 已由 #2038 接入；当前实现见
-[shadcn Button / Card 示例](../../gui/docs/shadcn.md)，本文阶段 0 描述保留为迁移起点。
+状态：接入规范（现行）。`gui/components.json`、Tailwind 与 Button/Card 已接入；当前实现见
+[shadcn Button / Card 示例](../../gui/docs/shadcn.md)。
 
 现行前端是根目录下的 `gui/`，技术与启动边界见 [GUI README](../../gui/README.md) 和 [GUI 开发模式](gui-dev-mode.md)；
 仓库规则见 [AGENTS.md](../../AGENTS.md)。旧 `src/gui/` 与 `app/` 已退场，
@@ -11,22 +9,20 @@ Button/Card 与 Tailwind 已由 #2038 接入；当前实现见
 
 本规范补充 [GUI 设计与研发规范](../../gui/docs/ui-development-standard.zh-CN.md)
 中的组件接入与迁移规则；当前公共接口及页面覆盖见
-[组件目录](../../gui/docs/component-catalog.zh-CN.md)。已接入状态以源码和该目录
-为准，本文的阶段 0 记录不替代后续实现 PR 的结果。
+[组件目录](../../gui/docs/component-catalog.zh-CN.md)。已接入状态以源码和该目录为准。
 
 ## 1. 当前基础与接入方向
 
 `gui/` 已使用 React 19.3.1、TypeScript、Vite、Vitest 和 Testing Library，已有
-TSX 编译与组件测试。阶段 0 编写时 package 尚未声明 Tailwind 或 shadcn 组件依赖；
-后续接入情况以当前 package、源码及组件目录为准。
+TSX 编译与组件测试。接入情况以当前 package、源码及组件目录为准。
 
 | 现有位置 | 职责 | 接入原则 |
 | --- | --- | --- |
 | `gui/src/components/primitives` | Button、Card、Dialog、Field、Notice、PageHeader、Progress、States、Stepper 等 | 保持公共接口，按消费者逐项适配 |
-| `gui/src/components` | Badge、AgentAvatar、Rail、AccountMenu 等共享组合 | 复用统一基础组件，避免复制同名实现 |
+| `gui/src/components`、`gui/src/app/shell` | Badge、头像、通知等共享组合；应用壳与侧栏（`Shell.tsx`、`Sidebar.tsx`） | 复用统一基础组件，避免复制同名实现 |
 | `gui/src/styles/themes/mobe-v5.css`、`gui/src/styles/tokens.css` | 主题变量（颜色/阴影/字体族字面量的唯一来源）与 `--ui-*` 语义别名及刻度 | 组件只消费 `--ui-*`；旧变量层已退役，见 `gui/docs/theming.zh-CN.md` |
 | `gui/src/styles/primitives.css` | 现有 `.ui-*` 控件样式 | 逐组件交接样式归属，避免双重覆盖 |
-| `gui/src/pages`、`app`、`state`、`adapters` | 页面、外壳、应用状态和占位接口 | 组件替换不改变业务状态与接口边界 |
+| `gui/src/app`、`features`、`state` | 组合根与路由、业务模块（`index.ts` + `impl/`）、跨页面 UI 状态 | 组件替换不改变业务状态与接口边界 |
 
 采用“小范围适配现有 primitives，再迁移实际消费者”的路线。只共享配色可以先改善
 一致性，但不算引入 shadcn 组件；全量替换页面会扩大行为和视觉回归范围，不作为
@@ -37,7 +33,7 @@ shadcn/ui 的组件源码纳入项目后，由团队负责定制、依赖、可�
 
 ## 2. 目录、公共接口与业务边界
 
-推荐在实际接入时形成以下结构；`ui/` 与 `components.json` 是阶段 0 的新增目标：
+现行结构：
 
 ```text
 gui/
@@ -117,14 +113,12 @@ gui/
   间距基准、控件尺寸、字体及动效 token，不在业务页面散布覆盖值。
 - 保留 info、positive、warning、danger 等含义，不用主色替代错误或
   成功状态。新增正常文本与实际背景的对比度至少 4.5；半透明背景按合成结果检查。
-- 主题文件已声明深色变量，但没有切换入口，也未目检页面。引入组件不等于支持暗色；
-  后续增加暗色模式时，应验收页面和弹层。
+- 深色模式的现状与切换入口见 [主题系统 §5](../../gui/docs/theming.zh-CN.md)；新增组件与弹层要做深色目检。
 - Tailwind 样式限定到迁移区域，审查 Preflight 对原有页面的影响。仅给 utility
   加前缀不能隔离全局 reset；不能让未迁移页面的表单或布局意外变化。
 - Dialog、Popover、Tooltip 的 portal 必须继承所属界面的变量、字体与层级，不能
   因默认挂到 `body` 而丢失局部主题、样式范围或焦点归属。
-- 字体为随包本地的 Geist 与系统中文字体（声明在主题文件）；不新增远程字体请求，
-  也不把字体回退造成的差异当作验收通过。
+- 字体规则见 [设计与研发规范 §3.2](../../gui/docs/ui-development-standard.zh-CN.md)；不新增远程字体请求。
 
 ## 5. 首批组件与交互约定
 
@@ -143,32 +137,17 @@ gui/
   获得必要信息的唯一方式；Dialog 验证焦点进入、约束、Esc 关闭及关闭后恢复。
 - 保留 EmptyState、LoadingState、ErrorState 的区别。Skeleton
   仅代表加载中，组件不能把失败、未接入或未知状态渲染为成功。
-- 普通源码入口是 M1 同源宿主：同一组件经 `/daemon/*`、同一 generated client 和
-  已注册 adapter 消费所选 daemon 或 Contract Mock。fixture 只在
-  `MOBE_GUI_DEV_PREVIEW=1` 或显式测试组合中保留 `FIXTURE · 演示数据`；它不能
-  成为普通入口的回退。配置 driver/endpoint 不等于 login、online 或 backend ready。
-- 未注册方法显示明确的 unavailable/unknown；登录、首次初始化和 chat send 在 M2
-  与对应契约完成前不可用。组件替换不得伪造登录/设备状态、请求成功或新的 Agent
-  回复。旧 `/api/gui/v1/not-wired` 501 的独立 Node 占位服务已删除。
-- 凭据输入继续在提交后清空，占位层继续脱敏；UI 改造不把 token 存入浏览器持久化
-  或日志。未来真实后端接线属于独立接口与授权工作。
+- 数据来源、fixture 与真实模式见 [设计与研发规范 §6.4](../../gui/docs/ui-development-standard.zh-CN.md)，能力缺席与被拒见同文 §4.7。
+  组件替换不得伪造登录/设备状态、请求成功或新的 Agent 回复。
+- 凭据输入在提交后清空并脱敏；UI 改造不把 token 存入浏览器持久化或日志。
 - 官方 blocks 的样例数据和行为不能直接当作业务实现；项目明确标注的隔离 fixture
   可以保留，但必须与未实现操作的真实返回一致。
 
 ## 6. 迁移顺序与退出条件
 
-### 阶段 0：规范
-
-本次只增加规范与发现入口，不安装组件、依赖或改造页面。旧 GUI 资料仅作为历史，
-不恢复旧目录、Studio schema、Core 端口或原生壳来承载新组件。
-
-### 阶段 1：基础设施与一个消费者
-
-选择一个现有页面区域，例如 Start 页的一张卡片及其操作按钮。补齐 Tailwind、生成
-配置和语义映射，在现有 primitives 接口后面接入组件，明确该控件的新旧样式归属。
-
-退出条件：干净安装与生产构建可复现，类型与针对性组件测试通过，真实浏览器中键盘、
-点击、占位错误、中文长文及窄屏行为正确，未迁移页面无全局样式回归。
+阶段 0（规范）与阶段 1（Tailwind、`components.json` 与 Button/Card 接入）已完成，见
+[shadcn 示例](../../gui/docs/shadcn.md)。旧 GUI 资料仅作为历史，不恢复旧目录、Studio schema、
+Core 端口或原生壳来承载新组件。
 
 ### 阶段 2：按组件和页面迁移
 
@@ -187,9 +166,10 @@ gui/
 - 沿用 Vitest 和 Testing Library，覆盖 props、键盘、焦点、表单、禁用/忙碌、错误
   恢复和适配层语义。扩展已有 primitives、token、responsive 契约测试，避免逐行复制样式断言。
 - 在 Node 24+ 环境执行 `npm --prefix gui ci --ignore-scripts` 和
-  `npm --prefix gui run verify`（typecheck、test、build），并满足改动适用的仓库门禁。
-- 浏览器检查当前 light 主题、长中文、空/加载/失败/未接入状态及 360/390/430px
-  窄屏。实现暗色后再增加对应验收，不能把未测能力写成已支持。
+  `npm --prefix gui run verify`（范围见 `gui/package.json` 的 `verify` 脚本；CI 只跑其中的 `build`
+  与 `test`，即 `test:unit`），并满足改动适用的仓库门禁。
+- 浏览器检查浅色与深色主题、长中文、空/加载/失败/未接入状态及 360/390/430px
+  窄屏，不能把未测能力写成已支持。
 - 新增或升级组件均审阅源码、依赖、lockfile、样式和许可证变化。不无条件覆盖本地
   适配，升级后验证实际消费者，记录通过、失败和未测范围。
 

@@ -65,14 +65,14 @@ flowchart TD
 
 | `--ui-*` | 主题变量 |
 | --- | --- |
-| `--ui-rail` | `--sidebar`（墨黑底 `#0c0b10`） |
+| `--ui-rail` | `--sidebar` |
 | `--ui-rail-ink` | `--sidebar-foreground`（未选中图标与文字） |
 | `--ui-rail-ink-strong` | `--sidebar-foreground-strong`（悬停） |
 | `--ui-rail-active`、`--ui-rail-active-ink` | `--sidebar-accent`（青柠底）、`--sidebar-accent-foreground` |
 | `--ui-rail-hover` | `--sidebar-hover` |
 | `--ui-rail-focus` | `--sidebar-ring` |
 
-侧栏是全站唯一的 ink-block，深色主题取同值；只有 `.rail` 及其账号与通知控件使用 `--ui-rail*`，页面内容不得使用。
+旧 `.rail` 侧栏已随 GUI 重构 F（2026-12-08）删除。现行侧栏 `app/shell/Sidebar.tsx` 底为 `--ui-ground-2`，不是 ink-block（见 [设计与研发规范 §3.4](ui-development-standard.zh-CN.md)）。`--ui-rail*` 仍定义在 `tokens.css`，当前没有消费者；页面内容不得使用。
 
 `--ui-shadow-xs/sm/card` 为 `none`：静止表面是平面色块。其余刻度（`--ui-space-*`、`--ui-text-*`、`--ui-radius-*`、`--ui-z-*`、`--ui-motion-*`、`--ui-control-height-*` 等）直接写在 `tokens.css`。
 
@@ -87,7 +87,7 @@ flowchart TD
 
 ## 5. 深色模式现状
 
-深色变量已齐全（`.dark` 或 `data-theme="dark"`，取设计系统 `tokens.css` 的 dark 段），`color-scheme` 跟随。当前没有切换入口，也没有对页面做过深色目检。引入深色模式属于功能工作，需要验收所有页面与浮层，不要把“变量齐全”写成“支持深色”。
+深色变量已齐全（`.dark` 或 `data-theme="dark"`，取设计系统 `tokens.css` 的 dark 段），`color-scheme` 跟随。自 GUI 重构 F（2026-12-08）起有浅色、深色、跟随系统三态：侧栏工具栏的切换按钮与「用户设置 → 外观」读写同一 provider（`src/app/theme.tsx`），选择只存本浏览器 `localStorage`。新增页面与浮层仍需各自做深色目检，不要把“变量齐全”写成“每页都已验收深色”。
 
 ## 6. 新增一个语义 token
 

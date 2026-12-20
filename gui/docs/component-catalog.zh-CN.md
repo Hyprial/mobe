@@ -460,14 +460,11 @@ if (view.status === 'error') {
 
 这些组件当前服务 App 或页面，但多数仍是旧样式体系，不属于 `.ui-*` primitives。新页面可复用其已稳定的行为，但视觉迁移需按任务处理。
 
-### 4.1 Rail / RailFrame
+### 4.1 应用壳与侧栏
 
-- [`Rail.tsx`](../src/components/Rail.tsx)：把页面枚举映射到导航并渲染账号菜单。
-- [`RailFrame.tsx`](../src/components/RailFrame.tsx)：`aside.rail`、HYP 图形标（`.brand` 带 `role="img"` 与 `aria-label="mobe"`，内含深色底与浅色底两个 `img`，由 CSS 择一显示）、分组导航、footer；`active`、`onSelect`、`footer`、`showOrg`。不再有文字字标。
-
-当前导航分组：开始；工作（聊天、任务）；查找（Agent、组织、设备）。设置与连接在账号菜单里。`showOrg=false` 可隐藏组织项。≥641px 是 72px 黑色图标栏（IM 式）：顶部图形标，中间 56px 方块导航项（选中为青柠底），底部通知铃铛与账号头像，账号菜单与通知面板从侧栏右侧弹出；≤640px 是顶栏（图形标 + 通知 + 账号）加底部标签栏。样式类为 `.rail`、`.brand-mark`、`.nav-item`、`.rail-foot`，颜色只用 `--ui-rail*`。
-
-使用约束：`RailFrame` 是导航外壳，不负责权限；页面是否真的可访问由宿主/适配器决定。新增导航项应同时检查键盘、`aria-current`、56px 宽度下的文字长度和路由映射。
+旧 `Rail` / `RailFrame` 与 `.rail` 已随 GUI 重构 F（2026-12-08）删除。现行外壳是
+[`app/shell/Shell.tsx`](../src/app/shell/Shell.tsx)，侧栏是纯视图 [`app/shell/Sidebar.tsx`](../src/app/shell/Sidebar.tsx)；
+两者的职责与布局见各自文件头和 [设计与研发规范 §3.4](ui-development-standard.zh-CN.md)。
 
 ### 4.2 账号菜单、通知面板与锚定浮层
 
@@ -549,24 +546,12 @@ toast 层级 `--ui-z-toast`（1100）高于对话框，对话框内触发的 toa
 
 ## 5. 页面覆盖与当前状态
 
-预览和正式入口共用页面，差异在数据/能力适配层。完整规则见 [共享 GUI 入口](shared-ui-entry.zh-CN.md)。
-
-| 页面 | 共享展示入口 | 数据与行为边界 |
-| --- | --- | --- |
-| 开始 | [`pages/StartPage.tsx`](../src/pages/StartPage.tsx) | 保持现有共享页面；未知状态不显示虚构计数 |
-| 聊天 | [`features/agent-chat/impl/AgentChatSection.tsx`](../src/features/agent-chat/impl/AgentChatSection.tsx) | `ChatPage`/`LiveChatPage` 分别适配模拟会话与真实控制器；展示层一致，草稿、结果未知、失败重试分开。正式组合只在目录可调用 `targets` 与至少一个消息读取方法时下发聊天端口，否则没有聊天导航项、路由回到开始页；`message.send`、历史读取被拒时控件保持可用，只发通知，不留页面文字；启动期读取被拒不写成“暂无”，目录被拒的对象不声称有无会话（`unread`） |
-| 服务 | [`features/settings/impl/services/ServicesView.tsx`](../src/features/settings/impl/services/ServicesView.tsx) | 设备路由组合，侧栏底部与模型服务商页共用。按本机服务与共享给我分栏，授权范围取自组织域。接线状态见[共享入口](shared-ui-entry.zh-CN.md#scoped-conversations) |
-| 通讯录 | [`features/account/impl/contacts/ContactsView.tsx`](../src/features/account/impl/contacts/ContactsView.tsx) | 合并本机与组织 Agent，分组展示组织成员和本地用户，按会话能力提供创建、登记和聊天入口 |
-| 组织 | [`features/org/impl/workspace/OrgWorkspace.tsx`](../src/features/org/impl/workspace/OrgWorkspace.tsx) | 通过数据源适配，统一八个子页签；不再切换旧组织页面 |
-| Agent 设置 | [`pages/ConnectionsPage.tsx`](../src/pages/ConnectionsPage.tsx) | 凭据与平台接入两个模块；没有对应能力端口的模块不渲染；两个端口都没有时本页、账号菜单的「Agent 设置」项和开始页的「查看 Agent 设置」都不渲染 |
-| 设置 | [`pages/SettingsPage.tsx`](../src/pages/SettingsPage.tsx) | 账号、模型、本机能力由能力提供者决定，不能以渲染表单代替接线验收 |
-| 首次设置 | [`pages/FirstRunPage.tsx`](../src/pages/FirstRunPage.tsx) | 账号与设备、模型服务、Squire、首次对话四步；预览与正式使用同一组件 |
-
-应用壳：[`app/AppShell.tsx`](../src/app/AppShell.tsx) 统一路由、导航和通知。`live` 容器提供真实状态与操作，不构成第二套页面。
+预览和正式入口共用页面，差异在数据/能力适配层。各页面的共享展示入口只在
+[共享 GUI 入口](shared-ui-entry.zh-CN.md) 维护，这里不再重复列表。应用壳见 §4.1。
 
 ### 5.1 当前边界
 
-- 仍有旧 token/类名，不宣称全站完成样式迁移。
+- 旧 token 层已退役；部分页面仍有旧类名，不宣称全站完成样式迁移。
 - 已有真实账号和聊天控制器不等于所有后端能力已接通；安装、真实凭据、真实消息收发分别验收。
 - 桌面打包、移动正式认证、更新器属于其他任务；网页检查不替代原生 WebView/真机验收。
 

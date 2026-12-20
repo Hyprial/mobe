@@ -38,14 +38,14 @@ slug 用在：文档、分支名、fixture 目录。各线详情：`user-setting
 
 1. **读规范**：按第 5 节阅读清单读完；确认本线的能力归属（第 6 节矩阵）与后端判定（各线文档状态表）。
 2. **梳理组件 + mock 数据**：先列页面/组件清单（复用 `components/primitives`，不复制 preview/live 页面），
-   分层实现；fixtures 放 `gui/tests/fixtures/<slug>/`，按第 3 节规则命名。mock 数据从 Contract Mock
+   分层实现；fixtures 按第 3 节放置与命名。mock 数据从 Contract Mock
    （MethodSpec examples）来，不自己发明第二份 DTO。
 3. **接线检查**：对照本线状态表。已有功能先判定 daemon request 改造是否完成：有 MethodSpec 且
    HTTP 暴露 → 接生成 client 测试；只有 IPC 没有 MethodSpec → 先做改造（改 MethodSpec，跑
    `uv run python scripts/verify/dump_daemon_openapi.py --write` 再 `npm --prefix gui run client:reference`）；
    后端没有的能力 → 页面停在未连接/状态未确认/暂不可用，不显示成功。
 4. **业务流程测试**：按瑞华的用户旅程测试正常、失败、空态和不可用；未接通的流程不得显示成功。
-5. **合入**：PR 目标 `intg/gui-v1`；最终提交前按第 3 节做跨线 fixtures 比对与 cherry-pick；冲突由
+5. **合入**：PR 目标按 [intg-workflow](../../../.agents/skills/intg-workflow/SKILL.md)（`intg/gui-v1` 已不存在）；最终提交前按第 3 节做跨线 fixtures 比对与 cherry-pick；冲突由
    Allen 统一处理。共享文件（`App.tsx`、`AppShell.tsx`、`package.json`、`dev-module-index.css` 等）
    只由集成人修改，需要改先提接口提案。
 
@@ -59,12 +59,12 @@ org 线已经完成，需要 cherry-pick 对方的 org 相关 fixture 替换掉�
 
 执行细则：
 
-- **位置**：单元/开发 fixtures 统一放 `gui/tests/fixtures/<slug>/`（参考切片先例：unit fixtures 在
-  `gui/tests/`，不进产品 API）。已有的 `gui/src/fixtures/chat-directory.ts`、`gui/src/dev/org/`
-  开发数据在各自线动到时迁入本线目录。
+- **位置**：按 [gui-workflow](../../../.agents/skills/gui-workflow/SKILL.md) 的 fixtures 规则：单元测试专用
+  fixtures 放 `gui/tests/fixtures/<slug>/`；开发预览与测试共享的数据放 `gui/src/dev/`（`src/` 不得引用
+  `gui/tests/**`，见 [模块边界](../module-boundaries.md)）。
 - **命名**：文件名带本线 slug 前缀（如 `agents/agent-list.ts`、`org-members/org-snapshot.ts`），
   并导出稳定的类型名。这样最终提交时 cherry-pick 另一线的同名实现可以整文件替换，不留缝合痕迹。
-- **上下游**：开工时按自己的理解补全上下游 fixture；在最终提交 `intg/gui-v1` 前，与本线消费的上游
+- **上下游**：开工时按自己的理解补全上下游 fixture；在最终提交集成分支前，与本线消费的上游
   线、消费本线下游的线比对，用对方已完成的实现替换自己生产的版本。各线文档列了「必须提供/消费」清单。
 - **边界**：fixtures 只进 `gui/tests/` 与开发场景；产品构建不含 fixture 数据（沿用
   `npm run verify:production-copy` 门禁）。fixtures 不含凭据明文。
@@ -207,7 +207,7 @@ org 线已经完成，需要 cherry-pick 对方的 org 相关 fixture 替换掉�
 | --- | --- | --- |
 | user-settings | 账号/模型凭据/provider 场景 fixtures | org（个人组织显示）、agent（普通 Agent 运行配置）、chat（首次对话草稿跳转） |
 | agents | agent 列表/详情/管理面板 fixtures | org（组织标签与筛选）、模型凭据状态（user-settings）、chat（开始对话目标目录） |
-| chat-channels | 聊天目录与历史/渠道场景 fixtures（现 `gui/src/fixtures/chat-directory.ts` 迁入） | agent（聊天对象）、org（被拒提示修复入口）、渠道状态 |
+| chat-channels | 聊天目录与历史/渠道场景 fixtures | agent（聊天对象）、org（被拒提示修复入口）、渠道状态 |
 | org-members | org 快照/成员/邀请/迁移 fixtures（Allen 例中的「org 线」权威方） | agent（组织内 Agent）、机器与 link 状态 |
 
 ## 8. 门禁
@@ -215,5 +215,4 @@ org 线已经完成，需要 cherry-pick 对方的 org 相关 fixture 替换掉�
 各线 PR：本线焦点测试 + `npm --prefix gui run verify`（全链，含 `verify:production-copy` 与各
 browser 合同）+ `git diff --check`；Python 侧改动另跑 `uv run ruff check .` 与结构/边界门
 （`scripts/ci/check_structural_limits.py`、`scripts/ci/check_module_boundaries.py`）。
-只改 markdown 的本包按「结构门 + 模块边界门 + ruff 全仓 + `git diff --check`」执行，并在 PR 正文
-写明未测项。集成分支统一回归由集成人执行（gui-init-tracks §12）。
+只改 markdown 的改动按根 [AGENTS.md「测试纪律」](../../../AGENTS.md#测试纪律) 执行，并在 PR 正文写明未测项。集成分支统一回归由集成人执行（gui-init-tracks §12）。

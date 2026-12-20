@@ -10,8 +10,9 @@
  *   one map of unavailable-copy.allow.ts, and each registered entry must
  *   still be found: the maps are EXACT. Exactness is all this file enforces;
  *   it cannot stop an entry being added together with new banned copy.
- *   Shrink-only is enforced in CI by scripts/ci/check_gui_unavailable_copy.mjs,
- *   which compares the ledger with the one at the base branch.
+ *   Shrink-only is checked by scripts/ci/check_gui_unavailable_copy.mjs,
+ *   which compares the ledger with the one at the base branch. That script
+ *   runs locally only; CI does not run it, so review enforces shrink-only.
  * - English words (unavailable, unsupported) are matched as whole words and
  *   only in prose: a lowercase machine token such as 'unavailable' or
  *   'model-unavailable' is a status code, not copy, and is skipped.

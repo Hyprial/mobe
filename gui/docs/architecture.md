@@ -36,8 +36,8 @@ generated client；目录缺失或未准入的写方法在发送前返回不可�
 | --- | --- |
 | [`src/main.tsx`](../src/main.tsx) | 选择普通入口或显式开发预览；普通入口先完成 bootstrap |
 | [`src/App.tsx`](../src/App.tsx)、[`src/app/`](../src/app/) | 组合连接、能力、状态与页面；不由页面自行选择上游 |
-| [`src/pages/`](../src/pages/)、[`src/components/`](../src/components/) | 共享页面、导航、表单和展示组件；预览与正式复用视图 |
-| [`src/features/`](../src/features/) | 业务展示模型和薄适配器；各模块用 `index.ts` 公开接口、`impl/` 隐藏实现 |
+| [`src/app/routes/`](../src/app/routes/)、[`src/app/shell/`](../src/app/shell/)、[`src/components/`](../src/components/) | 路由组合、应用壳与侧栏、共享表单和展示组件；预览与正式复用视图 |
+| [`src/features/`](../src/features/) | 业务模块的视图、展示模型和薄适配器；各模块用 `index.ts` 公开接口、`impl/` 隐藏实现 |
 | [`src/client/`](../src/client/) | generated client、HTTP transport、请求诊断与错误分类 |
 | [`src/dev/`](../src/dev/) | 显式场景、演示数据和组件审阅；不是产品后端兜底 |
 | [`src/styles/`](../src/styles/) | 应用样式、共享 token 与 primitives 样式 |
@@ -72,8 +72,7 @@ generated client；目录缺失或未准入的写方法在发送前返回不可�
 
 当前普通入口已装配受信连接和若干 Agent、组织、设置与消息能力；
 每项仍由宿主目录和已验证写方法逐一决定可用性。
-[capabilities.tsx](../src/app/capabilities.tsx) 默认关闭首次设置向导；
-登录、设备初始化与完整首次旅程不能由 fixture 测试推定完成。
+首次设置向导已随 GUI 重构 F 删除（2026-12-08）；登录与设备初始化不能由 fixture 测试推定完成。
 原生壳、移动正式认证与发行包也不由此源码导览宣称验收。
 更细的页面现状见 [共享入口映射](shared-ui-entry.zh-CN.md)，
 启动与打包边界见 [GUI README](../README.md) 和
