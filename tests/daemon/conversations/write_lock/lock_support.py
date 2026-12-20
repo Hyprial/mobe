@@ -78,13 +78,17 @@ class CapacityFs:
     """A LocalOrgFs proxy whose writes take *latency* and admit *capacity* at once.
 
     A write over capacity answers ``resource-exhausted`` the way the space
-    actor admission does; ``exhausted`` makes every write answer it.  Setting
-    ``_effect_closed`` mirrors the facade's close flag.
+    actor admission does, until ``max_refusals`` writes were refused;
+    ``exhausted`` makes every write answer it.  Setting ``_effect_closed``
+    mirrors the facade's close flag.
     """
 
-    def __init__(self, inner: Any, *, capacity: int = 1_000, latency: float = 0.0) -> None:
+    def __init__(
+        self, inner: Any, *, capacity: int = 1_000, latency: float = 0.0, max_refusals: int | None = None,
+    ) -> None:
         self.inner = inner
         self.capacity = capacity
+        self.max_refusals = max_refusals
         self.latency = latency
         self.exhausted = False
         self._effect_closed = False
@@ -104,7 +108,8 @@ class CapacityFs:
     def write_text(self, space: str, path: str, content: str, **options: Any) -> Any:
         with self._lock:
             self.writes += 1
-            if self.exhausted or self.in_flight >= self.capacity:
+            shrunk = self.max_refusals is None or self.refused < self.max_refusals
+            if self.exhausted or (shrunk and self.in_flight >= self.capacity):
                 self.refused += 1
                 raise OrgFsError("resource-exhausted", {"message": "test capacity is full"})
             self.in_flight += 1

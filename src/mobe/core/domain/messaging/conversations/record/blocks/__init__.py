@@ -15,6 +15,11 @@
 #   write carries them as write_text guards, checked on the space actor in
 #   the commit's lock hold. A mismatch is stale-write and the retry re-reads.
 #   Reads in other spaces are not guarded: remote copies converge by CRDT.
+#   The guarded root document also takes the root's own messages, so a guard
+#   failure (reason "guard") means another writer committed: it is retried at
+#   once, re-checking, for as long as the ADMISSION_DEADLINE_SECONDS budget
+#   lasts, apart from the single retry kept for a stale write of the
+#   conversation's own document.
 # - Admission: at most ADMISSION_LIMIT update_blocks run at once. Waiting for
 #   the conversation lock or for an admission slot has no deadline, as the
 #   old global lock had none (a slow burst queues, it does not fail); the slot
@@ -222,9 +227,12 @@ def _commit_admitted(
         try:
             return _commit_blocks(fs, space, conversation_id, path, change, expected_version)
         except StorageError as error:
-            if error.code == "stale-write" and retry and expected_version is None and not stale_retried:
-                stale_retried = True
-                continue
+            if error.code == "stale-write" and retry and expected_version is None:
+                if error.details.get("reason") == "guard" and time.monotonic() < deadline and not _closed(fs):
+                    continue
+                if not stale_retried:
+                    stale_retried = True
+                    continue
             if error.code != "resource-exhausted" or attempts >= len(RETRY_DELAYS_SECONDS):
                 raise
             base = RETRY_DELAYS_SECONDS[attempts]

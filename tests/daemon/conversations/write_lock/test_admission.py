@@ -72,7 +72,7 @@ def test_more_than_64_writers_stay_under_a_capacity_below_the_writer_count() -> 
 
 
 def test_a_shrunken_capacity_is_absorbed_by_the_retry_budget() -> None:
-    fs = CapacityFs(MemoryFs(), capacity=8, latency=0.01)
+    fs = CapacityFs(MemoryFs(), capacity=8, latency=0.01, max_refusals=8)
     _burst(fs)
     assert fs.refused > 0
 
@@ -192,4 +192,32 @@ def test_closing_the_daemon_ends_every_retry_at_once(monkeypatch) -> None:
         assert isinstance(writer.error, StorageError) and writer.error.code == "resource-exhausted"
         assert writer.finished_at - closed_at < 0.5
     assert fs.writes == 4
+    assert blocks_module._LOCKS == {}
+
+
+def test_closing_a_real_store_ends_a_slot_wait(monkeypatch) -> None:
+    monkeypatch.setattr(blocks_module, "_ADMISSION", threading.BoundedSemaphore(1))
+    fs = local_fs()
+    space = private_space(fs)
+    parked, release = threading.Event(), threading.Event()
+
+    def park(values):
+        parked.set()
+        assert release.wait(10)
+        values["held"] = "1"
+
+    holder = start(lambda: update_blocks(fs, space, _cid(1), park))
+    try:
+        assert parked.wait(5)
+        waiter = start(lambda: update_blocks(fs, space, _cid(2), lambda v: v.update(key="2")))
+        time.sleep(0.1)
+        assert waiter.alive
+        closed_at = time.monotonic()
+        assert fs.close_effects(timeout=5)
+        assert waiter.join(5)
+        assert isinstance(waiter.error, StorageError) and waiter.error.code == "unavailable"
+        assert waiter.finished_at - closed_at < 0.5
+    finally:
+        release.set()
+    assert holder.join(5)
     assert blocks_module._LOCKS == {}
