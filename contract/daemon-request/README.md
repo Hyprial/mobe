@@ -886,9 +886,13 @@ callability and verified writes for that host and generation.
 | Read status and recent conversations | `daemon.status`, `conversations.list`, `conversations.history` | Use the listed document ID for direct history. Request direct and group heads together when group reads are available. |
 | Send text in an existing direct conversation | `message.send`, `message.send.key_lookup` | Use the listed agent URI and legacy conversation ID. Resolve an unknown result by the original key on the original PC. |
 | Inspect an existing group and post text | `conversations.get`, `conversations.post` | Use the group ID. The PC checks membership. Reconcile uncertain posts with group history. |
+| Name agents and people | `targets` | Read-only. The phone may pass only `kind`; `actor`, `from` and `sessionRef` are refused. The PC answers from its own directory, the same one the desktop GUI reads. |
 
-Only the two send methods mutate state. No target discovery, inbox query, group
-creation, membership changes or attachment reads are admitted. A catalog
+Only the two send methods mutate state. The target directory is admitted so the
+phone names agents as the desktop does (2026-12-20, #1487). The phone can then reach
+new chat, the agent picker and contacts. Sending from new chat still uses
+`message.send`. No inbox query, group creation, membership changes or attachment
+reads are admitted. A catalog
 without the group detail read still supports existing direct conversations.
 
 <a id="service-sharing-http"></a>

@@ -58,6 +58,7 @@ MOBILE_WHITELIST: tuple[str, ...] = (
     "daemon.status",
     "message.send",
     "message.send.key_lookup",
+    "targets",
 )
 MOBILE_WHITELIST_SET = frozenset(MOBILE_WHITELIST)
 MOBILE_STREAM_WHITELIST: tuple[str, ...] = ("daemon.subscribe",)

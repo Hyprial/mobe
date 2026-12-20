@@ -349,8 +349,52 @@ def test_bound_owner_reads_and_posts_to_the_same_group(golden_daemon, monkeypatc
     assert group in {row["conversationId"] for row in listed["conversations"]}
     target = {"conversationId": group}
     assert call("conversations.get", target)["self"] == canonical_user_uri(app.owner)
+    names = {row["targetUri"]: row.get("displayName") for row in call("targets", {"kind": "agent"})["targets"]}
+    assert names and all(isinstance(name, str) and name for name in names.values())
     posted = call("conversations.post", {**POST_PARAMS, **target}, rev=revisions["conversations.post"], op_key=OP_KEY)
     assert posted["operationId"] == OP_KEY
     history = call("conversations.history", {**target, "mode": "tail"})
     rows = [row for row in history["entries"] if row["messageId"] == posted["messageId"]]
     assert len(rows) == 1 and rows[0]["from"] == canonical_user_uri(app.owner)
+
+
+def test_targets_is_admitted_read_only_with_the_caller_supplied_by_the_pc(tmp_path: Path) -> None:
+    app, _owner_uid, target_host, bearer = _paired_app(tmp_path)
+    seen: list[dict[str, Any]] = []
+    row = {
+        "targetKind": "agent", "targetUri": "agent:alice:node:worker", "actor": "agent:alice:node:worker",
+        "status": "online", "deliverable": True, "agentId": "a." + ("w" * 26), "displayName": "worker",
+    }
+
+    def _targets(params: dict[str, Any]) -> dict[str, Any]:
+        seen.append(dict(params))
+        return {"targets": [row]}
+
+    app._ipc_targets = _targets
+    session, ok_frame = handle_hello(
+        app,
+        {
+            "wire": WIRE_PROTOCOL, "type": "hello", "requestId": HELLO_ID,
+            "interfaceVersion": INTERFACE_VERSION, "targetHost": target_host, "bearer": bearer,
+        },
+        peer_public=CLIENT_PUBLIC_A,
+    )
+    assert session is not None
+    listed = next(item for item in ok_frame["methods"] if item["name"] == "targets")
+    assert listed["mutates"] is False and listed["callable"] is True
+    assert set(listed["paramsSchema"]["properties"]) == {"kind"}
+    assert "targets" not in VERIFIED_WRITES
+
+    answered, close = handle_rpc_request(app, session, _rpc("targets", {"kind": "agent"}))
+    assert not close and answered["ok"] is True and answered["result"] == {"targets": [row]}
+    assert seen == [{"kind": "agent"}]
+
+    for field in sorted(FORBIDDEN_IDENTITY_FIELDS):
+        refused, _ = handle_rpc_request(app, session, _rpc("targets", {"kind": "agent", field: "user:evil"}))
+        assert refused["code"] == ipc_errors.INVALID_ARGUMENT and refused["data"] == {"field": field}
+        assert refused["dispatch"] == "not-dispatched"
+    unknown, _ = handle_rpc_request(app, session, _rpc("targets", {"kind": "agent", "org": "o.x"}))
+    assert unknown["code"] == ipc_errors.INVALID_ARGUMENT
+    keyed, _ = handle_rpc_request(app, session, _rpc("targets", {"kind": "agent"}, op_key=OP_KEY))
+    assert keyed["code"] == ipc_errors.INVALID_ARGUMENT and keyed["data"] == {"field": "operationKey"}
+    assert seen == [{"kind": "agent"}]

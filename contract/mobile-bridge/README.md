@@ -18,7 +18,7 @@ The GUI returns the original error code to the caller and issues the invocation 
 
 Foreground mobile clients may negotiate the optional `"server-stream"` capability in the `hello` handshake.
 
-- Legacy clients that omit `capabilities` receive the unchanged 7-method unary `MOBILE_WHITELIST` without `capabilities` or method `mode` fields, preserving existing `revision` and `catalogDigest` values.
+- Legacy clients that omit `capabilities` receive the 8-method unary `MOBILE_WHITELIST` without `capabilities` or method `mode` fields; the stream capability does not change their `revision` and `catalogDigest` values. Admitting `targets` (2026-12-20) added one unary method, so the legacy digest changed once.
 - Clients advertising `capabilities: ["server-stream"]` receive `capabilities: ["server-stream"]` in `hello-ok` together with read-only `daemon.subscribe` (`mode: "server-stream"`). Both `revision` and `catalogDigest` bind non-unary `mode`.
 - Unary `request` frames reject `daemon.subscribe` (`METHOD_NOT_FOUND` without negotiation, `INVALID_ARGUMENT` after negotiation).
 - A `stream-request` may include the method `revision` from the negotiated catalog. The listener rejects a non-string value with `INVALID_ARGUMENT` and a stale revision with `VERSION_MISMATCH` before opening a subscription.
