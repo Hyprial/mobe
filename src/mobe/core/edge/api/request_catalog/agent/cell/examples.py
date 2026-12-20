@@ -56,6 +56,16 @@ CELL_EXAMPLES = (
                 result={"ok": True, "cell": _CELL_SNIPPET, "snapshot": None},
             ),
             MethodExample(
+                name="active-cell-by-agent-id",
+                kind="success",
+                description=(
+                    "The same agent read by its agentId (as agent.list reports it), "
+                    "the form a client navigates by after agent.create."
+                ),
+                params={"name": "a.worker" + "a" * 20},
+                result={"ok": True, "cell": _CELL_SNIPPET, "snapshot": None},
+            ),
+            MethodExample(
                 name="two-harnesses-no-entry",
                 kind="success",
                 description=(

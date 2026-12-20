@@ -19,7 +19,8 @@ from mobe.kernel import (
 
 STRING = {"type": "string", "minLength": 1}
 CLEARED = ("harness", "modelBindings", "launchSpecs", "harnessArgs", "cwd",
-           "preferredHarness", "provider", "model", "lastHarness")
+           "preferredHarness", "provider", "model", "lastHarness", "lastSessionId",
+           "runtimeCapabilities")
 KEPT = ("address", "displayName", "avatar", "memory", "conversations", "groups", "main")
 CLEARED_LIST = {"type": "array", "items": {"enum": list(CLEARED)}}
 KEPT_LIST = {"type": "array", "items": {"enum": list(KEPT)}}

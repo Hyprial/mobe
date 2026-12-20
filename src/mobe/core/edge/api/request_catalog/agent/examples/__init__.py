@@ -85,7 +85,6 @@ _AGENT_ROW = {
     "lastSessionId": None,
     "lastActiveAtMs": None,
     "createdAtMs": 1760000000000,
-    "agentId": "a.worker" + "a" * 20,
     "main": False,
     "activityHints": {
         "createdAtMs": 1760000000000,
@@ -173,14 +172,18 @@ _AGENT_LIST = MethodExampleSet(
             kind="success",
             description=(
                 "the device's main Agent mobe (main: true, no harness yet: "
-                "preferredHarness, provider and harness are null), one ordinary "
+                "preferredHarness and harness are null), one ordinary "
                 "agent, and pair, whose cell has two harnesses and no entry "
                 "(agent.cell.get two-harnesses-no-entry)"
             ),
             params={},
             result={
                 "ok": True,
-                "agents": [_MAIN_AGENT_ROW, _AGENT_ROW, _TWO_HARNESS_ROW],
+                "agents": [
+                    _MAIN_AGENT_ROW,
+                    {**_AGENT_ROW, "agentId": "a.worker" + "a" * 20},
+                    _TWO_HARNESS_ROW,
+                ],
                 "agentsWithoutRoutine": [],
             },
         ),

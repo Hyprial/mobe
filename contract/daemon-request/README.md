@@ -294,11 +294,17 @@ confirmation pair with the same binding and replay rules as destruction
 incarnation; execute accepts only the `operationId` and answers
 `PREVIEW_STALE` when the Agent changed). The preview lists `clears`
 (`harness`, `modelBindings`, `launchSpecs`, `harnessArgs`, `cwd`,
-`preferredHarness`, `provider`, `model`, `lastHarness`) and `keeps`
+`preferredHarness`, `provider`, `model`, `lastHarness`, `lastSessionId`,
+`runtimeCapabilities`) and `keeps`
 (`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`,
 `main`), and whether the Agent is `running`. Execute stops the runtime first,
-then clears the member kind and model in the cell, stored model bindings,
-launch specs and the listed record fields; `cwd` returns to the daemon's
+then removes launch specs and stored model bindings, resets the cell to the
+fresh shape (one harness member named by the Agent address, no `cell.entry`,
+no member kind or model; other cell params such as the responsibility stay,
+so extra harness members of a multi-member cell are removed), and clears the
+listed record fields, including the runtime facts a launch wrote into
+`capabilities` (`harness`, `interactive`, `provider`, `model`, `tier`,
+`proactive_send`, `tool_injection`, `updated_at_ms`); `cwd` returns to the daemon's
 default workspace for that Agent. Reset is open to every ordinary Agent; the
 owner's user agent is refused with `USER_AGENT_IMMUTABLE`.
 

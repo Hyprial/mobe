@@ -7089,6 +7089,13 @@
                     "name": "worker"
                   }
                 },
+                "active-cell-by-agent-id": {
+                  "description": "The same agent read by its agentId (as agent.list reports it), the form a client navigates by after agent.create.",
+                  "summary": "active-cell-by-agent-id",
+                  "value": {
+                    "name": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
                 "main-agent-no-harness": {
                   "description": "The main Agent mobe as created and after agent.reset: one harness member named by its address with no kind or model, no cell.entry.",
                   "summary": "main-agent-no-harness",
@@ -7116,6 +7123,9 @@
                 "examples": [
                   {
                     "name": "worker"
+                  },
+                  {
+                    "name": "a.workeraaaaaaaaaaaaaaaaaaaa"
                   },
                   {
                     "name": "pair"
@@ -7149,6 +7159,28 @@
                 "schema": {
                   "additionalProperties": false,
                   "examples": [
+                    {
+                      "cell": {
+                        "cellId": "c.example000000000000000001",
+                        "members": [
+                          {
+                            "ref": "worker",
+                            "role": "harness"
+                          }
+                        ],
+                        "params": {
+                          "cell.entry": "worker",
+                          "cell.members": {
+                            "worker": {
+                              "kind": "claude"
+                            }
+                          }
+                        },
+                        "revision": 7
+                      },
+                      "ok": true,
+                      "snapshot": null
+                    },
                     {
                       "cell": {
                         "cellId": "c.example000000000000000001",
@@ -7681,6 +7713,36 @@
             "name": "active-cell",
             "params": {
               "name": "worker"
+            },
+            "result": {
+              "cell": {
+                "cellId": "c.example000000000000000001",
+                "members": [
+                  {
+                    "ref": "worker",
+                    "role": "harness"
+                  }
+                ],
+                "params": {
+                  "cell.entry": "worker",
+                  "cell.members": {
+                    "worker": {
+                      "kind": "claude"
+                    }
+                  }
+                },
+                "revision": 7
+              },
+              "ok": true,
+              "snapshot": null
+            }
+          },
+          {
+            "description": "The same agent read by its agentId (as agent.list reports it), the form a client navigates by after agent.create.",
+            "kind": "success",
+            "name": "active-cell-by-agent-id",
+            "params": {
+              "name": "a.workeraaaaaaaaaaaaaaaaaaaa"
             },
             "result": {
               "cell": {
@@ -8450,7 +8512,6 @@
                     {
                       "agent": {
                         "actor": "worker",
-                        "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                         "capabilities": {},
                         "config": null,
                         "createdAtMs": 1760000000000,
@@ -8478,7 +8539,6 @@
                     {
                       "agent": {
                         "actor": "worker",
-                        "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                         "capabilities": {},
                         "config": null,
                         "createdAtMs": 1760000000000,
@@ -8516,7 +8576,6 @@
                     {
                       "agent": {
                         "actor": "worker",
-                        "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                         "capabilities": {},
                         "config": null,
                         "createdAtMs": 1760000000000,
@@ -10109,7 +10168,6 @@
             "result": {
               "agent": {
                 "actor": "worker",
-                "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                 "capabilities": {},
                 "config": null,
                 "createdAtMs": 1760000000000,
@@ -10146,7 +10204,6 @@
             "result": {
               "agent": {
                 "actor": "worker",
-                "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                 "capabilities": {},
                 "config": null,
                 "createdAtMs": 1760000000000,
@@ -10192,7 +10249,6 @@
             "result": {
               "agent": {
                 "actor": "worker",
-                "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                 "capabilities": {},
                 "config": null,
                 "createdAtMs": 1760000000000,
@@ -12556,7 +12612,7 @@
                   "value": {}
                 },
                 "with-main-agent": {
-                  "description": "the device's main Agent mobe (main: true, no harness yet: preferredHarness, provider and harness are null), one ordinary agent, and pair, whose cell has two harnesses and no entry (agent.cell.get two-harnesses-no-entry)",
+                  "description": "the device's main Agent mobe (main: true, no harness yet: preferredHarness and harness are null), one ordinary agent, and pair, whose cell has two harnesses and no entry (agent.cell.get two-harnesses-no-entry)",
                   "summary": "with-main-agent",
                   "value": {}
                 },
@@ -12724,7 +12780,6 @@
                             "hasLastSessionId": false
                           },
                           "actor": "worker",
-                          "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                           "capabilities": {},
                           "config": null,
                           "createdAtMs": 1760000000000,
@@ -13470,7 +13525,7 @@
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
           {
-            "description": "the device's main Agent mobe (main: true, no harness yet: preferredHarness, provider and harness are null), one ordinary agent, and pair, whose cell has two harnesses and no entry (agent.cell.get two-harnesses-no-entry)",
+            "description": "the device's main Agent mobe (main: true, no harness yet: preferredHarness and harness are null), one ordinary agent, and pair, whose cell has two harnesses and no entry (agent.cell.get two-harnesses-no-entry)",
             "kind": "success",
             "name": "with-main-agent",
             "params": {},
@@ -13582,7 +13637,6 @@
                     "hasLastSessionId": false
                   },
                   "actor": "worker",
-                  "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                   "capabilities": {},
                   "config": null,
                   "createdAtMs": 1760000000000,
@@ -18944,7 +18998,9 @@
                         "preferredHarness",
                         "provider",
                         "model",
-                        "lastHarness"
+                        "lastHarness",
+                        "lastSessionId",
+                        "runtimeCapabilities"
                       ],
                       "kept": [
                         "address",
@@ -18983,7 +19039,9 @@
                           "preferredHarness",
                           "provider",
                           "model",
-                          "lastHarness"
+                          "lastHarness",
+                          "lastSessionId",
+                          "runtimeCapabilities"
                         ]
                       },
                       "type": "array"
@@ -19335,7 +19393,9 @@
                 "preferredHarness",
                 "provider",
                 "model",
-                "lastHarness"
+                "lastHarness",
+                "lastSessionId",
+                "runtimeCapabilities"
               ],
               "kept": [
                 "address",
@@ -19467,7 +19527,9 @@
                         "preferredHarness",
                         "provider",
                         "model",
-                        "lastHarness"
+                        "lastHarness",
+                        "lastSessionId",
+                        "runtimeCapabilities"
                       ],
                       "expiresAt": 4102444800000,
                       "keeps": [
@@ -19506,7 +19568,9 @@
                           "preferredHarness",
                           "provider",
                           "model",
-                          "lastHarness"
+                          "lastHarness",
+                          "lastSessionId",
+                          "runtimeCapabilities"
                         ]
                       },
                       "type": "array"
@@ -19865,7 +19929,9 @@
                 "preferredHarness",
                 "provider",
                 "model",
-                "lastHarness"
+                "lastHarness",
+                "lastSessionId",
+                "runtimeCapabilities"
               ],
               "expiresAt": 4102444800000,
               "keeps": [
@@ -36440,6 +36506,13 @@
           "content": {
             "application/json": {
               "examples": {
+                "main-agent-no-conversation-yet": {
+                  "description": "the owner has not written to the device's main Agent mobe yet",
+                  "summary": "main-agent-no-conversation-yet",
+                  "value": {
+                    "target": "agent:acme:node-1:mobe"
+                  }
+                },
                 "no-conversation-yet": {
                   "description": "alice never wrote to reviewer",
                   "summary": "no-conversation-yet",
@@ -36482,6 +36555,9 @@
                     "target": "a.revieweraaaaaaaaaaaaaaaaaa"
                   },
                   {
+                    "target": "agent:acme:node-1:mobe"
+                  },
+                  {
                     "target": "release-notes"
                   }
                 ],
@@ -36513,6 +36589,9 @@
                     },
                     {
                       "conversationId": "c.defaultconversationaaaaaaa"
+                    },
+                    {
+                      "conversationId": null
                     },
                     {
                       "conversationId": null
@@ -36875,6 +36954,18 @@
               "target": "a.revieweraaaaaaaaaaaaaaaaaa"
             },
             "reason": "the GUI starts the first conversation with message.send",
+            "result": {
+              "conversationId": null
+            }
+          },
+          {
+            "description": "the owner has not written to the device's main Agent mobe yet",
+            "kind": "empty",
+            "name": "main-agent-no-conversation-yet",
+            "params": {
+              "target": "agent:acme:node-1:mobe"
+            },
+            "reason": "the GUI starts the first conversation with the main Agent with message.send",
             "result": {
               "conversationId": null
             }
@@ -122502,6 +122593,36 @@
           }
         },
         {
+          "description": "The same agent read by its agentId (as agent.list reports it), the form a client navigates by after agent.create.",
+          "kind": "success",
+          "name": "active-cell-by-agent-id",
+          "params": {
+            "name": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "cell": {
+              "cellId": "c.example000000000000000001",
+              "members": [
+                {
+                  "ref": "worker",
+                  "role": "harness"
+                }
+              ],
+              "params": {
+                "cell.entry": "worker",
+                "cell.members": {
+                  "worker": {
+                    "kind": "claude"
+                  }
+                }
+              },
+              "revision": 7
+            },
+            "ok": true,
+            "snapshot": null
+          }
+        },
+        {
           "description": "Two harness members and no cell.entry: the Agent cannot start until one member is chosen as its entry.",
           "kind": "success",
           "name": "two-harnesses-no-entry",
@@ -124776,7 +124897,6 @@
           "result": {
             "agent": {
               "actor": "worker",
-              "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
               "capabilities": {},
               "config": null,
               "createdAtMs": 1760000000000,
@@ -124813,7 +124933,6 @@
           "result": {
             "agent": {
               "actor": "worker",
-              "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
               "capabilities": {},
               "config": null,
               "createdAtMs": 1760000000000,
@@ -124859,7 +124978,6 @@
           "result": {
             "agent": {
               "actor": "worker",
-              "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
               "capabilities": {},
               "config": null,
               "createdAtMs": 1760000000000,
@@ -131271,7 +131389,7 @@
       "retry": "safe",
       "x-mobe-examples": [
         {
-          "description": "the device's main Agent mobe (main: true, no harness yet: preferredHarness, provider and harness are null), one ordinary agent, and pair, whose cell has two harnesses and no entry (agent.cell.get two-harnesses-no-entry)",
+          "description": "the device's main Agent mobe (main: true, no harness yet: preferredHarness and harness are null), one ordinary agent, and pair, whose cell has two harnesses and no entry (agent.cell.get two-harnesses-no-entry)",
           "kind": "success",
           "name": "with-main-agent",
           "params": {},
@@ -131383,7 +131501,6 @@
                   "hasLastSessionId": false
                 },
                 "actor": "worker",
-                "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                 "capabilities": {},
                 "config": null,
                 "createdAtMs": 1760000000000,
@@ -136042,7 +136159,9 @@
                 "preferredHarness",
                 "provider",
                 "model",
-                "lastHarness"
+                "lastHarness",
+                "lastSessionId",
+                "runtimeCapabilities"
               ]
             },
             "type": "array"
@@ -136114,7 +136233,9 @@
               "preferredHarness",
               "provider",
               "model",
-              "lastHarness"
+              "lastHarness",
+              "lastSessionId",
+              "runtimeCapabilities"
             ],
             "kept": [
               "address",
@@ -136311,7 +136432,9 @@
                 "preferredHarness",
                 "provider",
                 "model",
-                "lastHarness"
+                "lastHarness",
+                "lastSessionId",
+                "runtimeCapabilities"
               ]
             },
             "type": "array"
@@ -136390,7 +136513,9 @@
               "preferredHarness",
               "provider",
               "model",
-              "lastHarness"
+              "lastHarness",
+              "lastSessionId",
+              "runtimeCapabilities"
             ],
             "expiresAt": 4102444800000,
             "keeps": [
@@ -148558,6 +148683,18 @@
             "target": "a.revieweraaaaaaaaaaaaaaaaaa"
           },
           "reason": "the GUI starts the first conversation with message.send",
+          "result": {
+            "conversationId": null
+          }
+        },
+        {
+          "description": "the owner has not written to the device's main Agent mobe yet",
+          "kind": "empty",
+          "name": "main-agent-no-conversation-yet",
+          "params": {
+            "target": "agent:acme:node-1:mobe"
+          },
+          "reason": "the GUI starts the first conversation with the main Agent with message.send",
           "result": {
             "conversationId": null
           }
