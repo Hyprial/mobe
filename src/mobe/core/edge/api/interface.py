@@ -8,6 +8,7 @@ from .request_catalog.onboarding import (
     current_onboarding_context,
 )
 from .request_catalog.registry import daemon_catalog, daemon_openapi
+from .request_catalog.restore_light import catalog_readiness
 
 SUBSCRIPTION_METHOD = _STREAM_METHOD
 
@@ -19,6 +20,7 @@ __all__ = [
     "SUBSCRIPTION_METHOD",
     "WorkflowPort",
     "admitted_onboarding_context",
+    "catalog_readiness",
     "current_onboarding_context",
     "daemon_catalog",
     "daemon_openapi",

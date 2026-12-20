@@ -12,6 +12,11 @@ inputs that `daemon.catalog` uses. This probe omits the optional `storageHealth`
 their original shape. The GUI checks the attached principal separately and
 compares the probe, raw phase, epoch, version and node before reusing a validated
 catalog. Missing readiness on a serving GUI binding requires a full lookup.
+The GUI host also holds one internal `daemon.subscribe` stream per binding. While that
+stream is healthy (a frame or heartbeat within 45 s, its last epoch and phase equal to
+the view, not ended) and a probe or lookup made after it opened matched the view, it
+stands in for this probe. It proves only that epoch, phase and readiness are unchanged;
+call authorization, principal and contract pin are still checked as before.
 The response headers are specified in the [HTTP contract](../http-request/README.md).
 
 Regenerate and verify:
@@ -92,7 +97,11 @@ Reconcile via `conversations.list` and switch to the document scope once availab
 History reads still require their own authorization.
 
 A dedicated local IPC request sets `serverStream` to `true` and
-receives newline-delimited envelopes with the same ID and version. Each carries one `result`
+receives newline-delimited envelopes with the same ID and version. The GUI host's own
+stream also sets the envelope key `internal` to `true`. It is admitted from four internal
+slots that do not count against the 32 public ones; any other value is `INVALID_ARGUMENT`,
+and HTTP and mobile streams never carry it. A change of catalog readiness within one epoch
+and phase ends every stream with a terminal `catalog` notice. Each carries one `result`
 or `heartbeat: true`. Before admission the ordinary error envelope applies. The HTTP 200
 schema describes one event. The first event is `reset` with `reason=open` and `seq=1`.
 Subsequent `history`, `catalog` and `reset` notices have consecutive sequence numbers and

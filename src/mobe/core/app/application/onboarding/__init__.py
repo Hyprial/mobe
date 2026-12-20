@@ -33,6 +33,8 @@ from mobe.core.edge.api.interface import (
 )
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 
+from ..messaging.subscription import notify_readiness
+
 
 class _OnboardingAssemblyMixin:
     """Hold the one assembled onboarding request port for this application."""
@@ -82,6 +84,7 @@ class _OnboardingAssemblyMixin:
         # (catalog.py), so the marker belongs to registration, not to the one
         # assembly path that happens to install the port today.
         self._onboarding_http_ready = True
+        notify_readiness(self)
 
     def onboarding_context(
         self, *, trusted_message_origin: str | None

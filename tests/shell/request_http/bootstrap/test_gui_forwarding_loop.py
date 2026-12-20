@@ -90,6 +90,9 @@ def harness(tmp_path, monkeypatch):
         def start(self):
             state.events.append("start")
 
+        def principal_watch(self):
+            return None
+
         def rebind(self, config, *, request_once):
             state.events.append("rebind")
             state.rebinds.append((config, request_once))

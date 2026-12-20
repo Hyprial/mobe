@@ -57,7 +57,7 @@ def test_no_unary_fallback_or_self_asserted_identity(server):
     assert status_of(server.asgi_app(), "POST", PATH, server.token, {})[0] == 400
     headers = {"accept": "text/event-stream", "x-mobe-catalog-digest": server.current_view().http_contract_digest}
     for body in (
-        {"from": ACTOR}, {"actor": ACTOR}, {"conversationId": "not-a-document"},
+        {"from": ACTOR}, {"actor": ACTOR}, {"conversationId": "not-a-document"}, {"internal": True},
         {"directPeer": PEER, "from": ACTOR}, {"directPeer": "user:alias"},
         {"conversationId": "c." + "a" * 26, "directPeer": PEER},
     ):
@@ -136,4 +136,5 @@ def test_stream_first_frame_heartbeat_and_disconnect(server, monkeypatch, params
     assert messages[1]["body"].startswith(b"event: reset\ndata: ") and messages[1]["more_body"]
     assert messages[2]["body"] == b": ping\n\n"
     assert peer.sent[0]["params"] == {"from": ACTOR, **params} and peer.sent[0]["serverStream"] is True
+    assert set(peer.sent[0]) == {"version", "id", "method", "params", "serverStream"}
     assert peer.closed.is_set()

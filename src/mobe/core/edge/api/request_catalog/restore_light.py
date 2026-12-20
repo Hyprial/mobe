@@ -179,10 +179,16 @@ def _handle_ping(
     del trusted_message_origin
     if params.get("catalogReadiness") is not True:
         return app._ipc_ping()
-    return {**app._ipc_ping(catalog_only=True), "catalogReadiness": {
+    return {**app._ipc_ping(catalog_only=True), "catalogReadiness": catalog_readiness(app)}
+
+
+def catalog_readiness(app: Any) -> dict[str, bool]:
+    """The readiness a catalog ping reports; the subscription hub compares it after a push."""
+
+    return {
         "onboarding": onboarding_host_registered(app),
         **{name: probe(app) for name, probe in READINESS_PROBES.items()},
-    }}
+    }
 
 
 def _handle_shutdown(

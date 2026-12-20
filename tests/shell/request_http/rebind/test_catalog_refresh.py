@@ -91,7 +91,7 @@ def test_old_binding_and_reordered_notices_cannot_replace_a_live_probe(entry):
     assert server.observe_catalog("next", "serving", binding=binding)
     assert invoke(server).status == 200
     assert server._view.backend.epoch == daemon.epoch
-    assert catalog_calls(daemon) == 1
+    assert catalog_calls(daemon) == 2
 
 
 @pytest.mark.parametrize("change", ["owner", "status", "offline", "node", "version"])

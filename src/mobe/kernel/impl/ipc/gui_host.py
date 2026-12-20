@@ -233,6 +233,7 @@ class GuiRuntimeHost:
         self.daemon_owner: str | None = None
         self._watched_at = time.monotonic()
         self._stale = False
+        self.stream_proof: Any = None
         self.phase = "serving"
         self.owner: str | None = None
         ping = self._probe_daemon()
@@ -308,13 +309,14 @@ class GuiRuntimeHost:
             "the bootstrap daemon changed phase; the GUI entry is being reopened"
         )
 
-    def daemon_changed(self) -> bool:
+    def daemon_changed(self, *, immediate: bool = False) -> bool:
         """Whether the daemon this host attached to moved to another phase or owner.
 
         A bootstrap host sees a phase change or a new bootstrap epoch; a serving
         host sees a bootstrap phase or another owner (a serving epoch under the
-        same owner is not a change).  At most one ping per ``DAEMON_WATCH_SECONDS``.  A silent daemon is not a
-        change: the child keeps serving and its requests answer
+        same owner is not a change).  At most one ping per ``DAEMON_WATCH_SECONDS``
+        unless ``immediate`` (the host's own subscription just ended, #1545).  A silent
+        daemon is not a change: the child keeps serving and its requests answer
         ``DAEMON_UNAVAILABLE``; it never starts hosting on its own.
         """
 
@@ -324,7 +326,7 @@ class GuiRuntimeHost:
             if self._stale:
                 return True
             now = time.monotonic()
-            if now - self._watched_at < DAEMON_WATCH_SECONDS:
+            if not immediate and now - self._watched_at < DAEMON_WATCH_SECONDS:
                 return False
             self._watched_at = now
         ping = self._probe_daemon()
@@ -345,7 +347,16 @@ class GuiRuntimeHost:
             raise ipc_errors.DaemonUnavailableError("the daemon changed phase; the GUI entry is rebinding")
 
     def _read_targets(self, params, socket_path: Path, timeout: float | None):
-        """Keep slow organization reads out of the host lock and discard superseded results."""
+        """Keep slow organization reads out of the host lock and discard superseded results.
+
+        ``stream_proof`` is installed by the request entry that owns this host: it returns
+        a token while that entry's own daemon subscription proves the binding's epoch, phase
+        and readiness unchanged, and ``None`` otherwise.  An unchanged token before and
+        after the read stands in for the ping only (#1545).  ``targets`` carries no owner
+        selector the daemon could check, and the stream never proves the principal, so the
+        ``onboarding.status`` owner check still runs before and after every read.  The proof
+        is called outside ``_lock`` because the entry takes its own lock before this one.
+        """
         budget = _default_request_timeout("targets") if timeout is None else timeout
         deadline = time.monotonic() + budget
         before_send = True
@@ -356,6 +367,12 @@ class GuiRuntimeHost:
                 raise ipc_errors.IpcTimeoutError("target discovery timed out", before_send=before_send)
             return left if limit is None else min(left, limit)
 
+        def verified_owner():
+            owner = self._current_owner(remaining(PROBE_TIMEOUT_SECONDS))
+            remaining()
+            if owner != self.owner:
+                raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
+
         def current_epoch():
             self._check_admission(socket_path)
             try:
@@ -365,20 +382,27 @@ class GuiRuntimeHost:
                 raise
             if ping.get("phase") not in {"serving", "reconciled"} or not ping.get("epoch"):
                 raise ipc_errors.DaemonUnavailableError("the daemon is not serving the GUI")
-            owner = self._current_owner(remaining(PROBE_TIMEOUT_SECONDS))
-            remaining()
-            if owner != self.owner:
-                raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
+            verified_owner()
             return ping["epoch"]
 
+        proof = self.stream_proof
+        token = proof() if proof is not None else None
         with self._lock:
             revision = self._identity_revision
-            epoch = current_epoch()
+            if token is None:
+                epoch = current_epoch()
+            else:
+                self._check_admission(socket_path)
+                verified_owner()
+                epoch = token
         duration = remaining()
         before_send = False
         result = daemon_request_once("targets", params or {}, socket_path=self.socket_path, timeout=duration)
+        after = proof() if token is not None and proof is not None else None
         with self._lock:
-            if self._identity_revision != revision or current_epoch() != epoch:
+            if token is not None and after == epoch:
+                verified_owner()
+            if self._identity_revision != revision or (after if token is not None else current_epoch()) != epoch:
                 raise ipc_errors.DaemonUnavailableError("the GUI binding changed during target discovery")
             return result
 

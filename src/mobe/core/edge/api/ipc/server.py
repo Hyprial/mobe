@@ -518,11 +518,11 @@ class _IpcServerMixin:
         def cancelled() -> bool:
             return self._ipc_closing or self.stop_event.is_set() or self._ipc_peer_disconnected(connection)
 
-        def open_stream(params):
+        def open_stream(params, *, internal=False):
             return self.open_subscription(
                 params, authorize=lambda: local_operator(
                     self, subscription_peer_pid(peer), params, desktop=bool(peer and peer.same_user_enforced),
-                ),
+                ), internal=internal,
             )
 
         def write(frame: bytes, stopped: Callable[[], bool]) -> bool:
