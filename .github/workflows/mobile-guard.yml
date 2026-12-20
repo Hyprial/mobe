@@ -16,6 +16,9 @@
 # (package-ios-app.sh app-store, placeholder team, Xcode 26.3) and checks its
 # plist keys, icon, entitlements and export options, so the TestFlight path is
 # exercised without testflight.yml's credentials (2026-12-20, #1379).
+# actool writes the iOS icon name inside CFBundleIcons(~ipad).CFBundlePrimaryIcon,
+# not at the top level, so the check reads it there; each check is named and all
+# run before the step fails (#1424).
 name: mobile-guard
 
 on:
@@ -276,8 +279,11 @@ jobs:
           failed=0
           check() { echo "check: $1"; shift; "$@" || { echo "::error::App Store archive check failed: $*"; failed=1; }; }
           check "icon catalog" test -f "$app/Assets.car"
-          for key in UILaunchScreen CFBundleIconName DTSDKName DTXcode UIRequiredDeviceCapabilities UISupportedInterfaceOrientations; do
+          for key in UILaunchScreen DTSDKName DTXcode UIRequiredDeviceCapabilities UISupportedInterfaceOrientations; do
             check "Info.plist key $key" plutil -extract "$key" xml1 -o /dev/null "$app/Info.plist"
+          done
+          for icons in CFBundleIcons 'CFBundleIcons~ipad'; do
+            check "$icons icon name" test "$(plutil -extract "$icons.CFBundlePrimaryIcon.CFBundleIconName" raw -o - "$app/Info.plist")" = AppIcon
           done
           check "build number" test "$(plutil -extract CFBundleVersion raw -o - "$app/Info.plist")" = 1
           check "export team" test "$(plutil -extract teamID raw -o - "$MOBE_IOS_OUT/ExportOptions.plist")" = "$MOBE_IOS_TEAM_ID"
