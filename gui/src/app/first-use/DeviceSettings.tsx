@@ -58,7 +58,7 @@ export function DeviceSettings({ api, agents, children }: {
 
   const end = (value: string) => <span className="user-settings__value device-settings__summary">{value} <Icon name="caret-right" /></span>;
   if (page === 'settings') return <ShellPage title="用户设置" className="device-settings">
-    <div className="user-settings">
+    <div className="user-settings user-settings--page">
       <section className="user-settings__group" aria-label="当前设备">
         <h2 className="user-settings__heading">当前设备</h2>
         <ul className="user-settings__rows">

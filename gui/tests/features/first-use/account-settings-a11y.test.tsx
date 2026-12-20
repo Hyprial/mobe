@@ -92,13 +92,33 @@ describe('account settings accessibility & responsive contracts', () => {
       resolve(process.cwd(), 'src/app/first-use/first-use.css'),
       'utf8',
     );
+    const shellCss = readFileSync(
+      resolve(process.cwd(), 'src/components/shell/shell.css'),
+      'utf8',
+    );
+    const tokensCss = readFileSync(
+      resolve(process.cwd(), 'src/styles/tokens.css'),
+      'utf8',
+    );
 
+    expect(settingsCss).toContain('.user-settings--page');
+    expect(settingsCss).toContain('padding-inline: var(--ui-page-gutter);');
+    expect(shellCss).toContain('padding: 0 var(--ui-page-gutter) var(--ui-space-6);');
+    expect(tokensCss).toContain('--ui-page-gutter: var(--ui-space-6);');
+    expect(tokensCss).toContain('--ui-page-gutter: var(--ui-space-3);');
     expect(settingsCss).toMatch(/@media\s*\(max-width:\s*640px\)/);
     expect(settingsCss).toContain('env(safe-area-inset-bottom');
     expect(settingsCss).toContain(':focus-visible');
     expect(settingsCss).toContain('overflow-wrap: anywhere');
+    expect(settingsCss).toContain('padding: var(--ui-space-2) var(--ui-space-4);');
+    expect(settingsCss).toContain('border-radius: var(--ui-radius-md);');
+    expect(settingsCss).toContain('background: var(--ui-surface-muted);');
+    expect(settingsCss).toContain('font-weight: var(--ui-weight-regular);');
+    expect(settingsCss).toContain('text-align: end;');
 
     const firstUseCssBody = firstUseCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(firstUseCssBody).toContain('.ui-card.ui-card--lg.first-use-card');
+    expect(firstUseCssBody).toContain('padding-inline: 0;');
     expect(firstUseCssBody).toMatch(/@media\s*\(max-width:\s*640px\)/);
     expect(firstUseCssBody).toContain('env(safe-area-inset-bottom');
     expect(firstUseCssBody).toContain('min-width: 0');
