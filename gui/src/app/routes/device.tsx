@@ -96,7 +96,7 @@ type DeviceRoute = Extract<GuiRoute, { page: 'device' }>;
 type SettingsRoute = Extract<GuiRoute, { page: 'settings' }>;
 
 const SECTION_TITLES: Readonly<Record<DeviceSectionLink, string>> = {
-  'provider-keys': '模型服务商',
+  'provider-keys': '本机模型账号',
   platforms: '平台接入',
   diagnostics: '运行诊断',
   updates: '服务更新与迁移记录',
