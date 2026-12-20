@@ -89,7 +89,7 @@ def test_adapter_effect_owns_persistence_and_process_ordering() -> None:
 
 
 def test_reverse_mutation_detects_application_second_writer() -> None:
-    source = textwrap.dedent(inspect.getsource(DaemonApplication._ipc_adapter_stop))
+    source = textwrap.dedent(inspect.getsource(DaemonApplication.adapter_stop))
     mutated = source.replace(
         'event = self._lark_client.stop(name)',
         'self.desired_state.remove_harness("lark", name)\n    '
@@ -100,7 +100,7 @@ def test_reverse_mutation_detects_application_second_writer() -> None:
 
 
 def test_dynamic_non_lark_mutation_is_not_silently_ignored() -> None:
-    source = textwrap.dedent(inspect.getsource(DaemonApplication._ipc_adapter_stop))
+    source = textwrap.dedent(inspect.getsource(DaemonApplication.adapter_stop))
     mutated = source.replace(
         'event = self._lark_client.stop(name)',
         'self.desired_state.remove_harness(spec.harness, spec.name)\n    '

@@ -6,9 +6,12 @@ two-second SDK request timeout. Partial results remain partial. A transport
 timeout is not permission to replay the write.
 """
 
+from __future__ import annotations
+
 from typing import Any
 from collections.abc import Mapping
 
+from mobe.core.edge.api.ports import AdapterPort
 from mobe.kernel import (
     HttpBinding, IdentityBinding, MethodError, MethodExample, MethodExampleError,
     MethodExampleSet, MethodSpec, ipc_errors,
@@ -70,12 +73,16 @@ ADAPTER_IDENTITIES_SYNC = MethodSpec(
 )
 
 
-def adapter_identities_list(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
-    return app._ipc_adapter_identities_list(dict(params), trusted_message_origin=trusted_message_origin)
+def adapter_identities_list(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_identities_list(dict(params), trusted_message_origin=trusted_message_origin)
 
 
-def adapter_identities_sync(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
-    return app._ipc_adapter_identities_sync(dict(params), trusted_message_origin=trusted_message_origin)
+def adapter_identities_sync(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_identities_sync(dict(params), trusted_message_origin=trusted_message_origin)
 
 
 ADAPTER_IDENTITY_BINDINGS = (

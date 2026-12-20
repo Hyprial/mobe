@@ -252,7 +252,7 @@ class _AgentDestroyMixin:
             stopped.append(f"{spec.harness}:{spec.name}")
         return stopped
 
-    def _agent_adapter_bindings(self, agent: Agent) -> tuple[str, ...]:
+    def agent_adapter_bindings(self, agent: Agent) -> tuple[str, ...]:
         return agent_adapter_bindings(self, agent)
 
     def _destroy_agent(
@@ -332,7 +332,7 @@ class _AgentDestroyMixin:
             self._release_agent_binding(actor)
             removed_routines = self._remove_agent_routines(agent)
             destroyed_messages = self._destroy_agent_messages(agent)
-            unbound = sorted(self._agent_adapter_bindings(current))
+            unbound = sorted(self.agent_adapter_bindings(current))
             removed = self.agents.destroy(
                 name, expected_entity_token=agent.entity_token
             )

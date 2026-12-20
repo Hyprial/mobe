@@ -155,7 +155,7 @@ def test_adapter_list_projects_each_bound_agent() -> None:
         lambda: _AdapterAdminMixin._adapter_routed_agents(subject)
     )
 
-    payload = _AdapterAdminMixin._ipc_adapter_list(subject)
+    payload = _AdapterAdminMixin.adapter_list(subject)
 
     assert payload == {
         "ok": True,

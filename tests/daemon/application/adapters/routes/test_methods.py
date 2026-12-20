@@ -115,7 +115,7 @@ def test_saved_route_survives_failed_reload(app, monkeypatch):
     def unavailable():
         raise RuntimeError('synthetic reload failure')
 
-    monkeypatch.setattr(app, '_ipc_adapter_reload', unavailable)
+    monkeypatch.setattr(app, 'adapter_reload', unavailable)
     result = add(app)
     assert result['configured'] is True
     assert result['reloaded'] is False

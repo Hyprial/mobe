@@ -20,7 +20,7 @@ from mobe.core.app.operations.management_actor import (
     RegistryManagementAuthority as RegistryManagementHandler,
 )
 if TYPE_CHECKING:
-    pass
+    from mobe.core.edge.api.interface import AdapterRemoval
 
 from mobe.core.app.application.wiring.graph import (
     _StartupGraph,
@@ -42,7 +42,11 @@ class _WiringServicesMixin:
                 self._registry_management = management
             return management
 
-    def _adapter_removal_service(self) -> Any:
+    @property
+    def adapter_remove_previews(self) -> Any:
+        return self._adapter_remove_previews
+
+    def adapter_removal_service(self) -> AdapterRemoval:
         from mobe.core.app.operations.adapter_removal.service import AdapterRemovalService
 
         return AdapterRemovalService(self)
@@ -71,7 +75,7 @@ class _WiringServicesMixin:
 
         return update_agent_cell(self, params, trusted_message_origin=trusted_message_origin)
 
-    def _agent_adapter_bindings(self, agent: Any) -> Any:
+    def agent_adapter_bindings(self, agent: Any) -> Any:
         from mobe.core.app.composition.cells import agent_adapter_bindings
 
         return agent_adapter_bindings(self, agent)

@@ -82,18 +82,18 @@ def test_invalid_name_is_rejected_without_creating_files(registration_app):
 
 def test_reload_failure_returns_saved_receipt_and_can_be_recovered(registration_app, monkeypatch):
     app = registration_app
-    real_reload = app._ipc_adapter_reload
+    real_reload = app.adapter_reload
 
     def fail_reload():
         raise RuntimeError("secret=synthetic-app-secret /private/config/path")
 
-    monkeypatch.setattr(app, "_ipc_adapter_reload", fail_reload)
+    monkeypatch.setattr(app, "adapter_reload", fail_reload)
     result = app.handle("adapter.register", request())
     assert result["configured"] is True
     assert result["reloaded"] is False and result["nextAction"] == "reload"
     assert "synthetic-app-secret" not in json.dumps(result)
     assert app.handle("adapter.list", {})["adapters"] == []
-    monkeypatch.setattr(app, "_ipc_adapter_reload", real_reload)
+    monkeypatch.setattr(app, "adapter_reload", real_reload)
     assert app.handle("adapter.reload", {})["added"] == ["demo"]
     assert app.handle("adapter.list", {})["adapters"][0]["name"] == "demo"
 
