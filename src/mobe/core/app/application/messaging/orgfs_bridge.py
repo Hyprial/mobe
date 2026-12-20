@@ -339,6 +339,9 @@ class _OrgFsBridgeMixin:
 
         return cell_runtime(self)
 
+    def current_cell_runtime(self) -> Any:
+        return getattr(self, "_cell_runtime", None)
+
 
     def _notify_orgfs_owner(
         self, owner: str, event: str, details: dict[str, object]

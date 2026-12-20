@@ -100,7 +100,7 @@ class DaemonActorRuntime:
     def observe(self, actor_name: str) -> RuntimeObservation:
         spec = self._spec(actor_name)
         agent = self.application.agents.get(actor_name)
-        runtime = getattr(self.application, "_cell_runtime", None)
+        runtime = self.application.current_cell_runtime()
         pinned = (
             agent is not None
             and agent_adapter_bindings_or_unknown(

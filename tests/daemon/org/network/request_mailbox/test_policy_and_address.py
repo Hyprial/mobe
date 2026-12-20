@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 import threading
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -53,6 +52,7 @@ from tests.support.tailnet_membership import (
     make_tailnet_service,
     member,
 )
+from tests.support.identity.cell_runtime import CellRuntimeApp
 
 OWNER = "owner@example"
 MEMBER = "member@example"
@@ -331,7 +331,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         sleep=lambda _s: None,
         now=lambda: NOW,
     )
-    owner_app = SimpleNamespace(
+    owner_app = CellRuntimeApp(
         mobe_home=owner_home,
         owner=OWNER,
         node_id="node-owner",
@@ -789,7 +789,7 @@ def test_policy_operation_lock_serializes_concurrent_enable_and_close(
         sleep=lambda _s: None,
         now=lambda: NOW,
     )
-    owner_app = SimpleNamespace(
+    owner_app = CellRuntimeApp(
         mobe_home=owner_home,
         owner=OWNER,
         node_id="node-owner",

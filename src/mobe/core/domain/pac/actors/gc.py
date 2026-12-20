@@ -238,7 +238,7 @@ class PacGc:
                                 agent_adapter_bindings_or_unknown,
                             )
 
-                            runtime = getattr(self.application, "_cell_runtime", None)
+                            runtime = self.application.current_cell_runtime()
                             bindings = agent_adapter_bindings_or_unknown(
                                 runtime, None if runtime is None else agent.cell_id
                             )

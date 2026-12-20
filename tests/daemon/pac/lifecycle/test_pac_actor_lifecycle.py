@@ -38,6 +38,7 @@ from mobe.kernel import AdmissionResult
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
 from mobe.core.domain.pac.workflows.runtime import close_workflow
 from tests.support.actor_hosts import new_actor_host
+from tests.support.identity.cell_runtime import CellRuntimeApp
 
 USER_ALLEN = "user:allen"
 #: the fixture actor's execution binding (owner allen on machine test-node)
@@ -133,7 +134,7 @@ def test_daemon_runtime_keeps_nonrunning_desired_worker_retirable() -> None:
             harness="pi",
         )
     )
-    application = SimpleNamespace(
+    application = CellRuntimeApp(
         desired_state=desired,
         _canonical_harness_uri=lambda name, _spec: f"agent:test:node:{name}",
         _managed_worker_running=lambda _actor: False,
@@ -211,7 +212,7 @@ def test_pac_notification_and_actor_run_without_workflow_service(
         else f"agent:allen:node:{target}",
         completion_timeout=1.0,
     )
-    application = SimpleNamespace(
+    application = CellRuntimeApp(
         _pac_notification_io=io,
         _dispatch_service_actor="agent:allen:node:dispatch-coordinator",
         _workflow_service=None,

@@ -52,6 +52,9 @@ class Application:
         self._cell_runtime: Any = RegistryCellRuntime(self.agents)
         self.destroyed: list[str] = []
 
+    def current_cell_runtime(self) -> Any:
+        return self._cell_runtime
+
     def _destroy_agent(
         self, name: str, *, expected_entity_token: str | None = None,
         require_unpinned: bool = False, require_offline: bool = False,

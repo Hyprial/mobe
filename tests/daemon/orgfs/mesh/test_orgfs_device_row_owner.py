@@ -177,6 +177,9 @@ def test_put_device_migrates_legacy_plain_json_row(org: Org) -> None:
 
 
 class _OwnerApp:
+    def current_cell_runtime(self) -> Any:
+        return getattr(self, "_cell_runtime", None)
+
     def __init__(self, org: Org, home: Path) -> None:
         self._runtime = SimpleNamespace(facade=org.fs(OWNER), node_id="node-owner")
         from mobe.core.app.composition.tailnet import build_tailnet_service

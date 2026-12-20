@@ -105,3 +105,14 @@ def bind_adapters(app: Any, agent: Any, adapters: tuple[str, ...]) -> None:
         return
     app._cell_runtime = cell_runtime_stub((bound_cell(agent, adapters),))
 
+
+
+class CellRuntimeApp(SimpleNamespace):
+    """SimpleNamespace application fake that also serves ``CellRuntimeSource``'s peek.
+
+    ``current_cell_runtime`` reads ``_cell_runtime`` live, so a test may set or
+    clear it after construction; an app built without it peeks ``None``.
+    """
+
+    def current_cell_runtime(self) -> Any:
+        return getattr(self, "_cell_runtime", None)

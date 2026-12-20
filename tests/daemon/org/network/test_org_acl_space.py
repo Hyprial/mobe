@@ -57,6 +57,9 @@ _redemption_pair = partial(
 
 
 class _App:
+
+    def current_cell_runtime(self):
+        return getattr(self, "_cell_runtime", None)
     def __init__(self, runtime: OrgFsRuntime, home: Path, owner: str = OWNER) -> None:
         self._runtime = runtime
         self.mobe_home = home

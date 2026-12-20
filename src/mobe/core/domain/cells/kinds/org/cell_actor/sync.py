@@ -347,7 +347,7 @@ def lookup_owner_org_cell(
 
     if getattr(app, "_cell_runtime_closed", False):
         return None
-    runtime = getattr(app, "_cell_runtime", None)
+    runtime = app.current_cell_runtime()
     if runtime is None:
         return None
     ownership = org_ownership(app, org)
@@ -835,7 +835,7 @@ def read_org_roster(
     authority = _local_authority(app)
     bindings = _local_legacy_binding(app, authority)
     role = _local_role(authority, bindings, roles)
-    runtime = getattr(app, "_cell_runtime", None)
+    runtime = app.current_cell_runtime()
     cell = None
     if role == "owner" and writable and authority is not None:
         runtime = _owner_cell_runtime(app)

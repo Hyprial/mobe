@@ -94,6 +94,9 @@ class Peers:
 class _IpcApp:
     """The application surface needed by the org IPC handlers in this module."""
 
+    def current_cell_runtime(self):
+        return getattr(self, "_cell_runtime", None)
+
     def __init__(self, runtime: OrgFsRuntime, home: Path, *, owner: str) -> None:
         self._runtime = runtime
         self.mobe_home = home

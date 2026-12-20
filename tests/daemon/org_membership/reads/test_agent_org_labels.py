@@ -40,6 +40,7 @@ from mobe.identity import (
     OrgMembership,
 )
 from mobe.kernel import HarnessLaunchSpec, canonical_user_uri, is_agent_id_segment
+from tests.support.identity.cell_runtime import CellRuntimeApp
 from tests.daemon.org_membership.storage.support import FakeFacade
 from tests.daemon.teleport.stream.samples import unpack_stream
 
@@ -101,7 +102,7 @@ def _app_for_orgs(
             json.dumps(list(left_orgs)),
             encoding="utf-8",
         )
-    return SimpleNamespace(
+    return CellRuntimeApp(
         owner=owner,
         user_id="aliceuid000000000000000000",
         node_id=NODE_ID,

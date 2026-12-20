@@ -377,6 +377,9 @@ class _Spec:
 
 
 class _Application:
+
+    def current_cell_runtime(self):
+        return getattr(self, "_cell_runtime", None)
     def __init__(self, nickname) -> None:
         self.spec = _Spec(nickname)
         self.operations: list[object] = []

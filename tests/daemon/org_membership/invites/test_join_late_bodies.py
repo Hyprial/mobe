@@ -24,7 +24,6 @@ import json
 from pathlib import Path
 import threading
 import time
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -56,6 +55,7 @@ from tests.daemon.orgfs.contracts.support.network import FakeNetwork
 from tests.daemon.orgfs.runtime_state.support import eventually
 from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
 from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service
+from tests.support.identity.cell_runtime import CellRuntimeApp
 
 OWNER = "owner@example"
 INVITEE = "x@example"
@@ -380,7 +380,7 @@ class InviteeNode:
             self.membership,
             join_timeout_seconds=join_timeout_seconds,
         )
-        self.app = SimpleNamespace(
+        self.app = CellRuntimeApp(
             mobe_home=self.home,
             owner=username,
             node_id=node,

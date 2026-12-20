@@ -51,6 +51,9 @@ NODE_ID = "node-a"
 class _FakeApp:
     """The application surface org.network.ipc touches, nothing more."""
 
+    def current_cell_runtime(self):
+        return getattr(self, "_cell_runtime", None)
+
     def __init__(self, runtime: OrgFsRuntime, home: Path) -> None:
         self._runtime = runtime
         self.mobe_home = home

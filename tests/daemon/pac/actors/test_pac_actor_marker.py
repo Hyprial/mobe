@@ -8,6 +8,7 @@ import pytest
 
 from mobe.core.domain.pac.actors.daemon import DaemonActorRuntime
 from mobe.core.domain.pac.actors.marker import pac_worker_marker
+from tests.support.identity.cell_runtime import CellRuntimeApp
 
 
 @pytest.mark.parametrize(
@@ -54,7 +55,7 @@ def test_daemon_runtime_observe_reports_the_strict_marker() -> None:
             nickname="pac:g:n:1:effect", harness="codex"
         )
     )
-    application = SimpleNamespace(
+    application = CellRuntimeApp(
         desired_state=desired,
         _canonical_harness_uri=lambda name, _spec: f"agent:test:node:{name}",
         _managed_worker_running=lambda _actor: False,
