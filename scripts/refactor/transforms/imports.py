@@ -1,3 +1,10 @@
+# Decision 2026-12-20 (#1357, CI replay budget): a file is parsed only if it can contain a token that a
+# match, count, refusal or diagnostic needs. The planner needs `import`, the symbol (symbol mode) and a
+# reachable spelling of the old module (relative imports by package position). The new-form count needs
+# a reachable spelling of the new module. The parent map is built only when a usage or render needs it.
+# The output must stay byte-identical: all committed import and layout manifests replay the same on their
+# baselines with old and new engine (equivalence table in the PR). Before this, one mobe.daemon rule
+# took about 190 s and #1422 replayed in about 170 s, against the review driver's 100 s timeout.
 """Import rewrite transform with binding-aware usage updates.
 
 Supported rule kinds:
