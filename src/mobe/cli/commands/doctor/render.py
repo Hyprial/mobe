@@ -3,8 +3,9 @@
 Issue #1454 (F6): the generic renderer printed every check with its metrics,
 so the one failing row and its fix were buried in about 150 lines.  The view
 leads with the counts, lists failed, unknown and warning rows with their next
-command, and folds passing rows into the count.  ``--json`` is unchanged and
-still carries every row and metric.
+command, and folds passing rows into the count.  Under ``--fix`` the passing
+rows are listed too, so a row the fix repaired still shows what it did.
+``--json`` is unchanged and still carries every row and metric.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ def _row(check: Mapping[str, Any], label: str) -> list[str]:
     return lines
 
 
-def render_doctor(data: Mapping[str, Any]) -> str:
+def render_doctor(data: Mapping[str, Any], *, list_passing: bool = False) -> str:
     """Counts first, then each row that is not ok with its next command."""
 
     checks = [item for item in data.get("checks") or () if isinstance(item, Mapping)]
@@ -50,5 +51,9 @@ def render_doctor(data: Mapping[str, Any]) -> str:
         for check in checks:
             if check.get("status") == status:
                 lines.extend(_row(check, label))
+    if list_passing:
+        for check in checks:
+            if check.get("status") == "ok":
+                lines.extend(_row(check, "ok"))
     lines.append("Details: mobe doctor --json")
     return "\n".join(lines)

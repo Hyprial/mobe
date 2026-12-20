@@ -848,7 +848,10 @@ def doctor(
     payload = _doctor_result(fix=fix)
     try:
         services.runtime.execute(
-            lambda: CliResult(payload, render=render_doctor),
+            lambda: CliResult(
+                payload,
+                render=lambda data: render_doctor(data, list_passing=fix),
+            ),
             json_output=json_output,
             ensure_daemon=False,
         )

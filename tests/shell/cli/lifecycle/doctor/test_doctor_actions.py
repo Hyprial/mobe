@@ -611,3 +611,27 @@ def test_human_doctor_command_uses_the_summary_view_and_json_keeps_every_row(
     assert "daemon IPC is available" not in human.stdout
     assert machine.exit_code == 1
     assert json.loads(machine.stdout)["checks"] == _HUMAN_REPORT["checks"]
+
+
+def test_human_doctor_fix_lists_the_rows_it_left_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from mobe.cli.commands.common.root import app as root_app
+    import mobe.cli.commands.doctor.commands as doctor_commands
+
+    fixed = {
+        "ok": True,
+        "checks": [
+            {"name": "daemon-service", "status": "ok", "detail": "rewrote the service file"},
+            {"name": "daemon", "status": "ok", "detail": "daemon IPC is available"},
+        ],
+        "summary": {"ok": 2, "warn": 0, "fail": 0, "unknown": 0},
+    }
+    monkeypatch.setattr(doctor_commands, "_doctor_result", lambda fix=False: dict(fixed))
+
+    plain = CliRunner().invoke(root_app, ["doctor"])
+    repaired = CliRunner().invoke(root_app, ["doctor", "--fix"])
+
+    assert plain.exit_code == 0 and "rewrote" not in plain.stdout
+    assert repaired.exit_code == 0
+    assert "ok      daemon-service: rewrote the service file" in repaired.stdout.splitlines()
