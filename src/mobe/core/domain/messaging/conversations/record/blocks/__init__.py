@@ -1,3 +1,26 @@
+# Write lock and admission (#1546, design gui-polls-and-write-locks §B.4):
+# - One RLock per conversation id replaces the process-wide lock. The table
+#   counts a writer (refs) under the table lock before it blocks on the
+#   conversation lock, drops the count on every exit (exception or
+#   cancellation included) and deletes the entry only at zero, so two
+#   conversations never share a lock and an entry is never deleted while
+#   anyone holds or waits on it.
+# - A thread holds one conversation lock at a time. Under pytest, taking a
+#   second, different conversation lock raises AssertionError. A nested
+#   update_blocks on the same conversation re-enters without a second
+#   admission slot.
+# - Root membership is checked at commit time. While a change callback runs,
+#   every read_blocks of another conversation in the write space records
+#   that document's version from the same read (None when it is absent); the
+#   write carries them as write_text guards, checked on the space actor in
+#   the commit's lock hold. A mismatch is stale-write and the retry re-reads.
+#   Reads in other spaces are not guarded: remote copies converge by CRDT.
+# - Admission: at most ADMISSION_LIMIT update_blocks run at once. Waiting for
+#   the conversation lock is not budgeted; the slot wait and the
+#   resource-exhausted retries (RETRY_DELAYS_SECONDS plus up to half again of
+#   jitter) share ADMISSION_DEADLINE_SECONDS from the moment the conversation
+#   lock is held. Retries stop as soon as the facade reports _effect_closed.
+#   After the budget the last resource-exhausted is raised unchanged.
 """One OrgFS content CRDT per conversation, shared by direct and group writes.
 
 Values are individually serialized so a concurrent change to a different
@@ -8,9 +31,13 @@ delivery body. Independent mutations use independent keys in the same map.
 from __future__ import annotations
 
 import json
+import os
+import random
 import threading
+import time
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -28,8 +55,98 @@ ROOT = "conversations"
 SUFFIX = ".blocks"
 ENTRY_MAX_BYTES = 3 * 1024 * 1024
 READ_CACHE_FILES = 8
-_FILE_LOCK = threading.RLock()
+ADMISSION_LIMIT = 16
+ADMISSION_DEADLINE_SECONDS = 2.0
+RETRY_DELAYS_SECONDS = (0.02, 0.04, 0.08, 0.16)
+_CLOSE_POLL_SECONDS = 0.01
 type BlockMap = dict[str, str]
+
+
+class _ConversationLock:
+    __slots__ = ("lock", "refs")
+
+    def __init__(self) -> None:
+        self.lock = _new_lock()
+        self.refs = 0
+
+
+class _GuardScope:
+    __slots__ = ("path", "space", "versions")
+
+    def __init__(self, space: str, path: str) -> None:
+        self.space = space
+        self.path = path
+        self.versions: dict[str, Any] = {}
+
+
+_new_lock: Callable[[], Any] = threading.RLock
+_LOCKS_GUARD = threading.Lock()
+_LOCKS: dict[str, _ConversationLock] = {}
+_ADMISSION = threading.BoundedSemaphore(ADMISSION_LIMIT)
+_LOCAL = threading.local()
+
+
+def _held() -> list[str]:
+    held = getattr(_LOCAL, "held", None)
+    if held is None:
+        held = _LOCAL.held = []
+    return held
+
+
+def _scopes() -> list[_GuardScope]:
+    scopes = getattr(_LOCAL, "scopes", None)
+    if scopes is None:
+        scopes = _LOCAL.scopes = []
+    return scopes
+
+
+@contextmanager
+def _conversation_lock(conversation_id: str) -> Iterator[None]:
+    held = _held()
+    if held and "PYTEST_CURRENT_TEST" in os.environ:
+        raise AssertionError(
+            f"one conversation lock at a time: holding {held[-1]}, asked for {conversation_id}"
+        )
+    with _LOCKS_GUARD:
+        entry = _LOCKS.get(conversation_id)
+        if entry is None:
+            entry = _LOCKS[conversation_id] = _ConversationLock()
+        entry.refs += 1
+    try:
+        entry.lock.acquire()
+        try:
+            held.append(conversation_id)
+            try:
+                yield
+            finally:
+                held.pop()
+        finally:
+            entry.lock.release()
+    finally:
+        with _LOCKS_GUARD:
+            entry.refs -= 1
+            if entry.refs == 0:
+                del _LOCKS[conversation_id]
+
+
+def _record_guard(space: str, path: str, version: Any) -> None:
+    scopes = _scopes()
+    if scopes and scopes[-1].space == space and scopes[-1].path != path:
+        scopes[-1].versions.setdefault(path, version)
+
+
+def _closed(fs: Any) -> bool:
+    return getattr(fs, "_effect_closed", False) is True
+
+
+def _pause(fs: Any, seconds: float) -> bool:
+    """Sleep in short steps; False as soon as the daemon closes."""
+    until = time.monotonic() + seconds
+    while (left := until - time.monotonic()) > 0:
+        if _closed(fs):
+            return False
+        time.sleep(min(left, _CLOSE_POLL_SECONDS))
+    return not _closed(fs)
 
 
 def block_path(conversation_id: str) -> str:
@@ -49,12 +166,15 @@ def decode_blocks(content: str) -> BlockMap:
 
 
 def read_blocks(fs: Any, space: str, conversation_id: str) -> BlockMap:
+    path = block_path(conversation_id)
     try:
-        content, _ = fs.read_text(space, block_path(conversation_id))
+        content, version = fs.read_text(space, path)
     except StorageError as error:
         if error.code == "unknown-doc":
+            _record_guard(space, path, None)
             return {}
         raise
+    _record_guard(space, path, version)
     return decode_blocks(content)
 
 
@@ -69,13 +189,39 @@ def update_blocks(
     """
 
     path = block_path(conversation_id)
-    with _FILE_LOCK:
+    if conversation_id in _held():
+        deadline = time.monotonic() + ADMISSION_DEADLINE_SECONDS
+        return _commit_admitted(fs, space, conversation_id, path, change, retry, expected_version, deadline)
+    with _conversation_lock(conversation_id):
+        deadline = time.monotonic() + ADMISSION_DEADLINE_SECONDS
+        if not _ADMISSION.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise StorageError("resource-exhausted", {"message": "conversation write admission is full"})
+        try:
+            return _commit_admitted(fs, space, conversation_id, path, change, retry, expected_version, deadline)
+        finally:
+            _ADMISSION.release()
+
+
+def _commit_admitted(
+    fs: Any, space: str, conversation_id: str, path: str, change: Callable[[BlockMap], None],
+    retry: bool, expected_version: str | None, deadline: float,
+) -> BlockMap:
+    stale_retried = False
+    attempts = 0
+    while True:
         try:
             return _commit_blocks(fs, space, conversation_id, path, change, expected_version)
         except StorageError as error:
-            if not retry or expected_version is not None or error.code != "stale-write":
+            if error.code == "stale-write" and retry and expected_version is None and not stale_retried:
+                stale_retried = True
+                continue
+            if error.code != "resource-exhausted" or attempts >= len(RETRY_DELAYS_SECONDS):
                 raise
-        return _commit_blocks(fs, space, conversation_id, path, change)
+            base = RETRY_DELAYS_SECONDS[attempts]
+            delay = base + random.uniform(0.0, base / 2)
+            attempts += 1
+            if time.monotonic() + delay > deadline or not _pause(fs, delay):
+                raise
 
 
 def _commit_blocks(
@@ -95,7 +241,13 @@ def _commit_blocks(
     if expected_version is not None and version != expected_version:
         raise StorageError("stale-write")
     values = before.copy()
-    change(values)
+    scope = _GuardScope(space, path)
+    scopes = _scopes()
+    scopes.append(scope)
+    try:
+        change(values)
+    finally:
+        scopes.pop()
     if values == before:
         return before
     if version is None:
@@ -104,9 +256,10 @@ def _commit_blocks(
         except StorageError as error:
             if error.code != "invalid-argument":
                 raise
+    guards = {"guards": tuple(scope.versions.items())} if scope.versions else {}
     fs.write_text(
         space, path, json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
-        blocks=True, expect_version=version, create_only=version is None,
+        blocks=True, expect_version=version, create_only=version is None, **guards,
     )
     stored = read_blocks(fs, space, conversation_id)
     if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):

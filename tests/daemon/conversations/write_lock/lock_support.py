@@ -1,0 +1,176 @@
+"""Shared helpers for the per-conversation write lock tests (#1546).
+
+Threads started here are daemon threads joined with a bound, so a write that
+blocks forever is a FAIL with a message, never a hung test run.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+
+OWNER = "user:alice"
+CONVERSATION_A = "c.writelockaaaaaaaaaaaaaaaaaaa"
+CONVERSATION_B = "c.writelockaaaaaaaaaaaaaaaaaab"
+
+
+def local_fs() -> LocalOrgFs:
+    return LocalOrgFs(
+        author=OWNER,
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry),
+    )
+
+
+def private_space(fs: Any) -> str:
+    return fs.create_space("private").space_id
+
+
+class Outcome:
+    """The result or the exception of one call run on a background thread."""
+
+    def __init__(self, target: Callable[[], Any], name: str | None = None) -> None:
+        self.value: Any = None
+        self.error: BaseException | None = None
+        self.finished_at: float | None = None
+        self._thread = threading.Thread(target=self._run, args=(target,), name=name, daemon=True)
+
+    def _run(self, target: Callable[[], Any]) -> None:
+        try:
+            self.value = target()
+        except BaseException as error:  # noqa: BLE001 - reported by the test
+            self.error = error
+        finally:
+            self.finished_at = time.monotonic()
+
+    def start(self) -> Outcome:
+        self._thread.start()
+        return self
+
+    def join(self, timeout: float) -> bool:
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
+
+    @property
+    def alive(self) -> bool:
+        return self._thread.is_alive()
+
+
+def start(target: Callable[[], Any], name: str | None = None) -> Outcome:
+    return Outcome(target, name).start()
+
+
+def wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.002)
+    return predicate()
+
+
+class CapacityFs:
+    """A LocalOrgFs proxy whose writes take *latency* and admit *capacity* at once.
+
+    A write over capacity answers ``resource-exhausted`` the way the space
+    actor admission does; ``exhausted`` makes every write answer it.  Setting
+    ``_effect_closed`` mirrors the facade's close flag.
+    """
+
+    def __init__(self, inner: Any, *, capacity: int = 1_000, latency: float = 0.0) -> None:
+        self.inner = inner
+        self.capacity = capacity
+        self.latency = latency
+        self.exhausted = False
+        self._effect_closed = False
+        self._lock = threading.Lock()
+        self.in_flight = 0
+        self.peak = 0
+        self.writes = 0
+        self.refused = 0
+
+    @property
+    def author(self) -> str:
+        return self.inner.author
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def write_text(self, space: str, path: str, content: str, **options: Any) -> Any:
+        with self._lock:
+            self.writes += 1
+            if self.exhausted or self.in_flight >= self.capacity:
+                self.refused += 1
+                raise OrgFsError("resource-exhausted", {"message": "test capacity is full"})
+            self.in_flight += 1
+            self.peak = max(self.peak, self.in_flight)
+        try:
+            if self.latency:
+                time.sleep(self.latency)
+            return self.inner.write_text(space, path, content, **options)
+        finally:
+            with self._lock:
+                self.in_flight -= 1
+
+
+class MemoryFs:
+    """The few OrgFS calls ``update_blocks`` makes, in memory and instant.
+
+    Versions are per-path counters; ``expect_version``, ``create_only`` and
+    ``guards`` behave as on the space actor, so admission tests do not depend
+    on the host's fsync speed.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._docs: dict[tuple[str, str], tuple[str, str]] = {}
+        self._spaces = 0
+
+    def create_space(self, name: str) -> Any:
+        from types import SimpleNamespace
+
+        with self._lock:
+            self._spaces += 1
+            return SimpleNamespace(space_id=f"memory-{self._spaces}")
+
+    def mkdir(self, space: str, path: str) -> None:
+        return None
+
+    def _get(self, space: str, path: str) -> tuple[str, str]:
+        found = self._docs.get((space, path))
+        if found is None:
+            raise OrgFsError("unknown-doc", {"path": path})
+        return found
+
+    def read_text(self, space: str, path: str) -> tuple[str, str]:
+        with self._lock:
+            return self._get(space, path)
+
+    def read_text_snapshot(self, space: str, path: str) -> Any:
+        from types import SimpleNamespace
+
+        content, version = self.read_text(space, path)
+        return SimpleNamespace(content=content, version=version)
+
+    def write_text(self, space: str, path: str, content: str, *, expect_version=None,
+                   create_only: bool = False, guards=(), **_options: Any) -> Any:
+        from types import SimpleNamespace
+
+        with self._lock:
+            current = self._docs.get((space, path))
+            if create_only and current is not None:
+                raise OrgFsError("stale-write", {"path": path})
+            if expect_version is not None and (current is None or current[1] != expect_version):
+                raise OrgFsError("stale-write", {"path": path})
+            for guarded, version in guards:
+                found = self._docs.get((space, guarded))
+                if (found[1] if found else None) != version:
+                    raise OrgFsError("stale-write", {"reason": "guard"})
+            version = str(int(current[1]) + 1 if current else 1)
+            self._docs[(space, path)] = (content, version)
+            return SimpleNamespace(version=version)

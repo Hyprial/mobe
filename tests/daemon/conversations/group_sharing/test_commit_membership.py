@@ -1,5 +1,10 @@
-"""Root membership at child commits and at delivery recovery."""
+"""Root membership at child commits and at delivery recovery.
 
+The injected root removal runs on its own thread: one thread holds one
+conversation write lock at a time (#1546).
+"""
+
+import threading
 from dataclasses import replace
 
 import pytest
@@ -56,7 +61,10 @@ def test_membership_before_commit(golden_daemon, monkeypatch, operation, retry, 
             if pending:
                 _block_root(monkeypatch, daemon, gid, ORGFS_CONTENT_PENDING)
             else:
-                _remove(daemon, gid)
+                remover = threading.Thread(target=_remove, args=(daemon, gid), daemon=True)
+                remover.start()
+                remover.join(10)
+                assert not remover.is_alive()
             if retry:
                 raise StorageError("stale-write")
         return original(space, path, *args, **kwargs)
