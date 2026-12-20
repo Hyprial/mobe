@@ -31,13 +31,11 @@ export interface RecentRowAvatar {
 export interface RecentRow {
   readonly conversationId: string;
   readonly kind: 'direct' | 'group';
-  readonly peer?: string;
   readonly title: string;
   readonly avatar: RecentRowAvatar;
   readonly lastMessageAtMs: number;
   readonly preview: string | null;
   readonly hasPreview: boolean;
-  readonly fallbackSubtitle?: string;
   readonly unread: number;
 }
 
@@ -128,21 +126,6 @@ export function recentAvatarSubject(row: Pick<RecentRow, 'title' | 'avatar'>): A
   };
 }
 
-function withDuplicatePeerSubtitles(rows: readonly RecentRow[]): RecentRow[] {
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    if (row.kind !== 'direct' || row.hasPreview) continue;
-    const peer = row.peer ?? row.avatar.stableId;
-    counts.set(peer, (counts.get(peer) ?? 0) + 1);
-  }
-  return rows.map(row => {
-    if (row.kind !== 'direct' || row.hasPreview) return row;
-    const peer = row.peer ?? row.avatar.stableId;
-    if ((counts.get(peer) ?? 0) < 2) return row;
-    return { ...row, fallbackSubtitle: `对话 · ${row.conversationId.slice(-8)}` };
-  });
-}
-
 /** Builds sorted recent conversation rows from directory heads, optional unread summaries, and optional avatars. */
 export function recentRows(
   source: Pick<RecentsSource, 'targets' | 'sessions' | 'groups'>,
@@ -159,7 +142,6 @@ export function recentRows(
     const row: RecentRow = {
       conversationId: head.documentId,
       kind: 'direct',
-      peer: head.peer,
       title: target?.displayName || head.peer,
       avatar: buildAvatar(person ? 'person' : 'agent', stableId, key, enrichment?.avatars),
       lastMessageAtMs: head.lastMessageAtMs,
@@ -182,9 +164,8 @@ export function recentRows(
       ...summary,
     });
   }
-  const sorted = [...rows.values()].sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs
+  return [...rows.values()].sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs
     || a.conversationId.localeCompare(b.conversationId));
-  return withDuplicatePeerSubtitles(sorted);
 }
 
 /** Projects the recent conversation source and optional enrichment onto the recents view model. */
