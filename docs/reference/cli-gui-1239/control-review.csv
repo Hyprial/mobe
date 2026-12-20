@@ -1,0 +1,33 @@
+命令号,CLI,样本来源,要核对的方法（C140 仅辅助）,对该动作的结论,证据窗口或定位,实测或核查边界,下一步验收条件（建议）
+C010,adapter remove,第 25 篇待验,M121 management.adapter.remove,只到预览,WG05,网页收到 M122 的样例，但接入名不符，未见 M121。平台移除组件 6 项通过,选择同一空闲接入预览，确认后重读列表，取消不得删除
+C011,adapter start,第 25 篇待验,M018 adapter.start,依赖状态,WG09 WL08,在线行提供停止。固定样例在停止和刷新后仍是在线行。PlatformRowDetail.tsx 136–137 有启动分支,准备真正停止的测试接入，核对授权前提、启动和新状态
+C012,adapter stop,第 25 篇待验,M020 adapter.stop,模拟请求,K11 WG09 WL08,停止返回 200，页面提示已停止。固定样例仍显示停止动作,重读实际进程和在线状态，分别核对配置与运行
+C014,adapter reload,第 25 篇待验,M012 adapter.reload,模拟请求,K29,重新加载全部配置触发 M012。页面随后重取列表,让配置有可见差异，检查每个受影响接入
+C016,adapter route list,辅助对照,M015 adapter.routes.list,列表与选择,WK04 WL03 WL04 WL05,编辑 Agent 选择接入后查 M015。未指定样例时 409，指定后 200，列表只有默认路由,需要包含自定义路由的夹具，验证选择和保存后重开
+C017,adapter route candidates,第 25 篇待验,M014 adapter.routes.candidates,缺挂载证据,WL03 WL04 WL05,当前选择器有 M015，管理候选组件打包长度为零，未见 M014,先确定是否要在此管理候选。使用真实挂载入口验选中会话
+C018,adapter route add,第 25 篇待验,M013 adapter.routes.add,缺挂载证据,WL03 WL04 WL05,已有路由选择与新增平台路由分属不同操作，未见 M013,组件测试通过仍应从产品入口建一项再读列表
+C019,adapter route remove,第 25 篇待验,M016 adapter.routes.remove,缺挂载证据,WL03 WL04 WL05,仅选接入和查看选项，未见 M016。路由增删组件未在主产物中留下代码,应独立核对目标路由消失和其他路由保留
+C042,daemon proxy test,第 25 篇待验,M098 daemon.proxy.test,模拟请求,K07,模拟代理连接测试有 M098 请求，不涉及外部代理实际可达性,使用受控回环端点，分别核对保存值、有效配置与连通性
+C048,provider login,第 25 篇待验,M243 user.provider.login,模拟请求,WF05 WH07,允许的提供者开始并取消登录，不允许的提供者在页面被拦住。未完成外部登录,分开核对授权码、回调、超时、取消后状态
+C049,provider logout,第 25 篇待验,M247 user.provider.logout,模拟请求,WH01 WH02,样例 Key 的删除触发 M247。固定列表仍有原行，未验订阅账号分支,分别核对 Key 和账号删除范围。只涉及服务商凭据
+C070,message group members remove,辅助对照,M090 conversations.members.remove,裁定撤入口,第 25 篇 A23,面板能读回通过 IPC 移除后的成员。12 月 8 日第 4 项明确后续再做,后续恢复按钮需新的范围决定及界面发起证据
+C107,agent model configure,第 25 篇待验,M045 agent.model.configure,版本冲突,WI01 WK01 WL01 WL02,两个编辑流程都提示版本冲突。新成员分支先有 M023，未见 M045,用修订一致的测试数据分别读回成员和模型选择，并验证冲突后的剩余操作
+C120,org authority,第 25 篇待验,M155 org.authority.configure,模拟请求,WG08,同账号设备自动授权触发 M155，收到 200，界面显示结果未确认,按组织、角色与设备重读，不推及移交和撤销
+C122,org repair,第 25 篇待验,M169 org.repair,裁定撤入口,R1 第 21 项、九个页面状态,有修复预览和提交调用代码，当前组织设置不承接此意图,人工核对 CLI 在本机能否继续，页面按新决定再补
+C124,org join,第 25 篇待验,M160 org.join,不同步骤,WG06、真实拒绝,点邀请依次调 M162 和 M161。无效邀请只预览。没有点击 M160 的证据,收到邀请不表示已加入，分别验证双方成员身份与持久状态
+C125,org address,辅助对照,M154 org.address,真实拒绝,T09、WH08,模拟地址可见。隔离组织未建网络时实际地址请求返回通用错误,检查未初始化组织提示和已连网的可用地址
+C126,org request,第 25 篇待验,M170 org.request,模拟请求,WG07,粘贴组织地址触发 M170，表单显示完成,对端审批、凭据交付和双方读回未验证
+C127,org leave,第 25 篇待验,M163 org.leave,裁定撤入口,R1 第 21 项、九个页面状态,保留退出预览及提交客户端。管理者预览移出成员与本人退出是两个动作,需另备普通成员与最后权威设备验证 CLI 拒绝和成功
+C129,org delete,辅助对照,M157 org.delete,仅子组织,真实组织验收、单独 CLI,网页删除子组织经过预览与确认。根组织按裁定撤入口。隔离 CLI 删除根组织后重启仍不在列表,同时核对根和子两类目标，不以同一 M157 自动打勾
+C130,org use,辅助对照,M173 org.use,仅本页查看,改版第 15 项、第 17 篇 A21,在 GUI 切换当前查看与更改默认组织分开，组织观察未见 M173,另起 CLI 读回默认组织，不能以页面标题证明默认值
+C137,org context show,辅助对照,—,本机读回,CLI 导入实验,分进程 show 读到版本 1，未确认下一版本时仍为 1，采纳后变成 2,区分已采纳视图和从网络读取的候选
+C138,org context status,辅助对照,—,本机读回,CLI 导入实验,status 先为 absent，确认后为 accepted，两轮均无待定候选,检查本地槽位与待定数，不代替发布状态
+C139,org context fetch,第 25 篇待验,M158 org.fetch,裁定撤入口,R1 第 21 项、九个页面状态,旧设置页同步动作已撤。底层仍有 M158，不应自动补按钮,将获取候选和采纳分开验，检查无目标和超时
+C140,org context import,第 25 篇待验,M166 org.publish（辅助）,本机采纳,CLI 导入实验,本机先采纳再尝试 M166。两版均成功，两个发布标志均为 false。未定位对应网页导入,以本机文件和新进程状态为准，发布另查。M166 改列辅助
+C141,org request-policy set,辅助对照,M171 org.request_policy.set,真实拒绝,第 22 篇、地址复验,无网络的隔离组织，开启接收申请失败，关闭成功，界面仍为关闭,有权限且已建网络时另外验证成功与独立读取
+C143,org service connect,第 25 篇待验,M216 service.connect,模拟请求,K03 K33 WG10 WL06,提示监听，刷新固定列表后仍有连接入口,在隔离端口独立观察连接和停止，防止误报
+C144,org service disconnect,第 25 篇待验,M217 service.disconnect,依赖状态,WG10 WL06,接收映射未读回，页面没能进入断开分支，未见 M217,必须先有同一映射，再核对重新读取和监听消失
+C146,org service guide,第 25 篇待验,M220 service.guide,模拟请求,K04,模拟服务使用说明收到 M220 响应,说明与可连接、实际获权分别记录
+C147,org service grant,第 25 篇待验,M218 service.grant,模拟请求,K01,模拟共享写入 200，复查未确认,在同一组织按服务、目标、期限读回
+C148,org service revoke,第 25 篇待验,M222 service.revoke,模拟请求,K02,模拟撤销写入 200，复查未确认,按对应授权核对撤销，端口是否继续监听另查
+C150,org service expose,第 25 篇待验,M140 network.expose,仅特定条件,K01 WG11 WL07,模型网关未暴露时有触发 M140 的条件代码。已有端口的共享不等于通用端口发布,单独验证未暴露的模型网关、任意普通端口和停止暴露
