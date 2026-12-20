@@ -3,10 +3,6 @@
 #   settings/hardening consolidation under core/edge/services/tailnet/maintenance/
 #   while preserving TailnetMaintenance ownership+env wrapper and retiring
 #   forwarding.membership.{settings,hardening}.
-# Decision record (core boundary slice 7, 2026-12-20, #1338):
-# - Non-CLI tests consume OfflineMembership and TailnetMaintenance from their
-#   owning edge/services modules instead of through the CLI-only mobe.daemon
-#   forwarder.
 """Focused tests for slice 4 tailnet maintenance consolidation."""
 
 from __future__ import annotations
@@ -32,13 +28,15 @@ from mobe.core.edge.services.tailnet import (
     tailnet_settings,
 )
 from mobe.core.runtime.ports import TailnetPort
+from mobe.daemon import OfflineMembership as DaemonOfflineMembership
+from mobe.daemon import TailnetMaintenance as DaemonTailnetMaintenance
 
 from tests.support.tailnet_membership import FakeMembershipSidecar, member
 
 
 def test_maintenance_exports_and_online_port_isolation() -> None:
-    assert OfflineMembership is not None
-    assert TailnetMaintenance is not None
+    assert DaemonOfflineMembership is OfflineMembership
+    assert DaemonTailnetMaintenance is TailnetMaintenance
     assert issubclass(TailnetMaintenance, TailnetRepinEngine)
     assert not hasattr(TailnetPort, "repin")
     assert not hasattr(TailnetPort, "authority_repin")

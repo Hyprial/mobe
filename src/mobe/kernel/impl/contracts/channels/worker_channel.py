@@ -15,6 +15,10 @@ SUMMARY_MAX_BYTES = 512
 SUMMARY_REQUIRED_DATA_KEYS = ("summaryBytes", "maxBytes")
 _SUMMARY_MARKER = "…[全文 {size} 字节，用 read_body 读取]"
 
+IPC_MESSAGE_READ_BODY = "message.read_body"
+SettleHint = Literal["ack", "keep"]
+IPC_MESSAGE_SETTLE_HINT = "message.settle_hint"
+
 
 def summary_from_text(text: str) -> str:
     """Derive a summary from text a person wrote.
@@ -40,9 +44,7 @@ def summary_from_text(text: str) -> str:
         used += width
         end = index + 1
     return text[:end] + marker
-IPC_MESSAGE_READ_BODY = "message.read_body"
-SettleHint = Literal["ack", "keep"]
-IPC_MESSAGE_SETTLE_HINT = "message.settle_hint"
+
 
 # targets retains today's visibility; AT09 owns filtering, not this boundary.
 METHOD_PARAMS = {

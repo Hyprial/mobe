@@ -131,7 +131,7 @@ all 143 removed names are absent from ``_FACADE_EXPORTS`` and ``__all__``,
 keeps the exact target checks on the remaining 125 CLI bindings, and re-pins
 their normalized digest to
 ``649ceb839257f0bbdc4678f50c0679f638b4710d99d7f954049cf207f79a304e``; restoring
-only those 143 entries on base ``cb3ceb215d56506fc7208027ca263b8b7eba2fe5``
+only those 143 entries on base ``711da4aa47d75977d9d74d98d5663228db993cc6``
 reproduces the prior digest
 ``feac3d6d5b70c813dbe44bdad0c13303f7d91b4e201f56c3583e0181ced64422``, proving
 every remaining binding, target, and order is unchanged.
