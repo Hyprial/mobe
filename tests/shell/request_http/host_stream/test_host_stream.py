@@ -8,6 +8,8 @@ decides when the stream opens, beats, reports a catalog change or ends.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import queue
 import threading
 import time
@@ -21,6 +23,9 @@ from mobe.kernel import canonical_user_uri, ipc_errors
 from tests.shell.request_http.rebind.support import (
     OTHER, OWNER, gui_config, install_daemon, list_result, new_host, write_home,
 )
+
+
+CONTRACT_MOCK = Path(__file__).resolve().parents[4] / "gui" / "src" / "dev" / "contract-mock" / "contract.generated.json"
 
 
 class Frames:
@@ -283,3 +288,49 @@ def test_health_lapses_without_a_frame_for_the_health_window(entry, monkeypatch)
     assert settle(lambda: server.principal_watch() == "healthy")
     assert invoke(server).status == 200
     assert probes(daemon) == 0
+
+
+def _mock_example(method):
+    document = json.loads(CONTRACT_MOCK.read_text(encoding="utf-8"))
+    return next(item for item in document["methods"][method]["examples"] if item["kind"] == "success")
+
+
+@pytest.mark.parametrize("method", ["agent.list", "notifications.status", "feed.blocks.status", "org.list"])
+def test_hundred_idle_gui_polls_send_no_probe_ipc(entry, method):
+    daemon, server, opener, _host = entry
+    example = _mock_example(method)
+    daemon.handlers[method] = lambda _params: example["result"]
+    healthy(server, opener, daemon)
+    for _ in range(100):
+        result = server._invoke(method, "test", time.monotonic(), dict(example["params"]), None)
+        assert result.status == 200, result.payload
+    assert probes(daemon) == 0
+    assert sum(name == method for name, _ in daemon.calls) == 100
+
+
+def test_human_direct_sends_and_directory_reads_skip_the_probe_while_proved(entry):
+    daemon, server, opener, host = entry
+    peer = "user:u.ou_" + "a" * 32
+    row = {"targetKind": "user", "targetUri": peer, "actor": peer, "status": "unknown",
+           "deliverable": True, "orgs": ["group-shared"]}
+    daemon.handlers["targets"] = lambda _params: {"targets": [row]}
+    daemon.handlers["message.send"] = lambda params: {
+        "ok": True, "actingPrincipal": params["actor"], "operationId": params["idempotencyKey"],
+        "conversationId": "dc.default", "messageId": "m1",
+        "deliveries": [{"target": peer, "messageId": "m1", "accepted": True, "queued": True}],
+    }
+    healthy(server, opener, daemon)
+    for index in range(20):
+        body = {"message": "hello", "summary": "hello", "idempotencyKey": f"{index:043d}", "to": [peer]}
+        result = server._invoke("message.send", "test", time.monotonic(), body, None)
+        assert result.status == 200, result.payload
+        assert server._invoke("targets", "test", time.monotonic(), {"kind": "user"}, None).status == 200
+    assert probes(daemon) == 0
+    assert sum(name == "targets" for name, _ in daemon.calls) == 40
+    opener.refuse = True
+    opener.streams[-1].queue.put(None)
+    assert settle(lambda: server.principal_watch() != "healthy")
+    assert host.stream_proof() is None
+    daemon.calls.clear()
+    assert server._invoke("targets", "test", time.monotonic(), {"kind": "user"}, None).status == 200
+    assert sum(name == "onboarding.status" for name, _ in daemon.calls) >= 2

@@ -116,6 +116,8 @@ class HostStream:
         config = None if binding is None else binding.config
         if config is None or config.principal_kind != "local-gui":
             return
+        if hasattr(binding.request_once, "stream_proof"):
+            binding.request_once.stream_proof = lambda: self.proof(binding)
         params = {} if config.owner is None else {"from": canonical_user_uri(config.owner)}
         thread = threading.Thread(
             target=self._run, args=(self._generation, self._wake, config.socket_path, params),
@@ -134,6 +136,15 @@ class HostStream:
         backend = view.backend
         return (self._alive and time.monotonic() - self._last < HEALTH_SECONDS
                 and self._state == (backend.epoch, backend.phase) and self._proved == (self._session, view))
+
+    def proof(self, binding: _Binding) -> tuple[int, int] | None:
+        """A token while this stream proves the installed view of ``binding``; taken under the lock."""
+        server = self._server
+        with server._refresh_lock:
+            view = server._view
+            if server._binding is not binding or view is None or not self.proves(view):
+                return None
+            return self._generation, self._session
 
     def watch(self) -> str | None:
         """For the principal watcher: ``ended`` once after an end, ``healthy`` while alive."""

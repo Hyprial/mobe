@@ -233,6 +233,7 @@ class GuiRuntimeHost:
         self.daemon_owner: str | None = None
         self._watched_at = time.monotonic()
         self._stale = False
+        self.stream_proof: Any = None
         self.phase = "serving"
         self.owner: str | None = None
         ping = self._probe_daemon()
@@ -346,7 +347,14 @@ class GuiRuntimeHost:
             raise ipc_errors.DaemonUnavailableError("the daemon changed phase; the GUI entry is rebinding")
 
     def _read_targets(self, params, socket_path: Path, timeout: float | None):
-        """Keep slow organization reads out of the host lock and discard superseded results."""
+        """Keep slow organization reads out of the host lock and discard superseded results.
+
+        ``stream_proof`` is installed by the request entry that owns this host: it returns
+        a token while that entry's own daemon subscription proves the binding's epoch, phase
+        and readiness unchanged, and ``None`` otherwise.  An unchanged token before and
+        after the read stands in for the ping and owner checks (#1545); it is called outside
+        ``_lock`` because the entry takes its own lock before this one.
+        """
         budget = _default_request_timeout("targets") if timeout is None else timeout
         deadline = time.monotonic() + budget
         before_send = True
@@ -372,14 +380,21 @@ class GuiRuntimeHost:
                 raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
             return ping["epoch"]
 
+        proof = self.stream_proof
+        token = proof() if proof is not None else None
         with self._lock:
             revision = self._identity_revision
-            epoch = current_epoch()
+            if token is None:
+                epoch = current_epoch()
+            else:
+                self._check_admission(socket_path)
+                epoch = token
         duration = remaining()
         before_send = False
         result = daemon_request_once("targets", params or {}, socket_path=self.socket_path, timeout=duration)
+        after = proof() if token is not None and proof is not None else None
         with self._lock:
-            if self._identity_revision != revision or current_epoch() != epoch:
+            if self._identity_revision != revision or (after if token is not None else current_epoch()) != epoch:
                 raise ipc_errors.DaemonUnavailableError("the GUI binding changed during target discovery")
             return result
 
