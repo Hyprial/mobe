@@ -123,6 +123,8 @@
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
 | <a id="d-core-boundary-order"></a>core 边界账本按 Rust 迁移路径清偿：先 M7 收回组合根，再消息与目录路径、adapters、cells、runtime，最后公共面绕行与遗留转发器 | 2026-12-19 | #1324、[清偿设计](../design/core-boundary-burndown-2026-12-19.md)（负责人同意开工） | 方向已定，随实现推进 | `scripts/ci/module-boundary-baseline.json`、`src/mobe/core/`、四个遗留 `interface.py` | 账本只删不增；不放宽 A1–A8 与目标布局 |
+| <a id="d-forwarder-cli-residue"></a>第 7 片先把四个遗留转发器收缩到 CLI 残留，删除等第 8 步（M1）计划：CLI 对 core 的使用先改为 daemon 请求，只下移真正的线路词汇 | 2026-12-20 | #1338、[清偿设计第 3 节修订](../design/core-boundary-burndown-2026-12-19.md#3-切片与退出条件)（协调者认可） | 生效中，取代 [d-core-boundary-order](#d-core-boundary-order) 中第 7 片的做法与退出条件 | 四个遗留 `interface.py`、`scripts/ci/module-boundary-baseline.json` | 删除 shell、biz 须改门禁规则数据中的公共面登记，签核后才做 |
+| <a id="d-application-port"></a>edge.api 只按带类型的 application port 使用 app；端口归 `core/edge/api/ports`（使用方拥有），`core/app` 实现；门禁拒绝下划线与字符串名访问 | 2026-12-20 | #1357、[application port 设计](../design/application-port-2026-12-20.md) | 设计待评审 | `src/mobe/core/edge/api/`、`DaemonApplication`、测试替身 | 账本只减；在 Rust 移植 S1 之前完成 |
 | <a id="d-tsnet"></a>独立 tsnet 边车及 E2E-022 | UNKNOWN | [变更记录 L894](../../CHANGELOG.md#L894) | 已退役 | 打包和组网 | 改用随 wheel 分发的 Tailcat |
 | <a id="d-orgfs-history"></a>OrgFS 历史列表、按历史版本读与查状态 | 2026-11-25 | [变更记录 L173](../../CHANGELOG.md#L173) | 已退役 | orgfs.history、read_at、stat_at | 当前视图正常读取 |
 | <a id="d-orgfs-purge"></a>历史内容全网清除和封禁 | 2026-11-25 | [变更记录 L171](../../CHANGELOG.md#L171) | 已退役 | OrgFS 删除语义 | 保留当前状态删除 |
