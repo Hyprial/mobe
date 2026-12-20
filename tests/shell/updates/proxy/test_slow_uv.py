@@ -13,7 +13,8 @@ from zipfile import ZipFile
 
 import pytest
 
-from mobe.daemon import AUTOUPDATE_CHILD_ENV, updates
+from mobe.core.app import updates
+from mobe.core.app.autoupdate import AUTOUPDATE_CHILD_ENV
 
 DEPENDENCY = "/delay_dep-1-py3-none-any.whl"
 REMOTE_URL = f"http://dependency.invalid{DEPENDENCY}"

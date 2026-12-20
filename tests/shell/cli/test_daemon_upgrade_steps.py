@@ -11,14 +11,15 @@ import mobe.cli.runtime.entry  # noqa: F401
 
 
 def _isolated_step_client(tmp_path):
-    from mobe import daemon
+    from mobe.core.app.upgrade.runner import run_upgrade_steps, upgrade_step_status
+    from mobe.core.app.upgrade.steps import mcp_entry
 
     def request(method, params=None, **kwargs):
         if method == "upgrade.steps.run":
-            return daemon.run_upgrade_steps(tmp_path / "state", home=tmp_path / "home")
+            return run_upgrade_steps(tmp_path / "state", home=tmp_path / "home")
         assert method == "upgrade.steps.status"
-        result = daemon.upgrade_step_status(tmp_path / "state")
-        result["legacyProcesses"] = daemon.legacy_processes()
+        result = upgrade_step_status(tmp_path / "state")
+        result["legacyProcesses"] = mcp_entry.legacy_processes()
         return result
 
     return SimpleNamespace(runtime=SimpleNamespace(request=request), CliError=RuntimeError)
@@ -86,7 +87,7 @@ def test_doctor_warns_and_marks_relaunch_for_live_legacy_process(tmp_path, monke
     (tmp_path / "home").mkdir()
     (tmp_path / "state").mkdir()
     monkeypatch.setattr(module, "get_services", lambda: _isolated_step_client(tmp_path))
-    monkeypatch.setattr("mobe.daemon.legacy_processes",
+    monkeypatch.setattr("mobe.core.app.upgrade.steps.mcp_entry.legacy_processes",
                         lambda **_: [{"pid": 123, "entry": "agent-channel", "actor": "a"}])
     check = module._upgrade_steps_doctor_check(fix=False)
     assert check["status"] == "warn"

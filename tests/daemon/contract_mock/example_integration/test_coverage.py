@@ -11,7 +11,7 @@ import json
 import pytest
 from contract_mock import load_contract
 
-from mobe.daemon import daemon_openapi
+from mobe.core.edge.api.interface import daemon_openapi
 
 TARGETS = frozenset(
     "hosts top.snapshot org.delete org.leave "

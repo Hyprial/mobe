@@ -62,8 +62,8 @@ class FilePacJournal:
     def snapshots(self) -> list[dict[str, object]]:
         if not self.database.exists():
             return []
-        from mobe.daemon import PacGraphStore
-        from mobe.daemon import snapshot
+        from mobe.core.domain.pac.storage.store import PacGraphStore
+        from mobe.core.domain.pac.graphs.subscription import snapshot
 
         store = PacGraphStore(self.database, read_only=True)
         try:

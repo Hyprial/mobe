@@ -15,7 +15,7 @@ import signal
 
 import pytest
 
-from mobe.daemon import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 
 from .conftest import pytestmark  # noqa: F401
 

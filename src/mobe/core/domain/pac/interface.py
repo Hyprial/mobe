@@ -17,6 +17,7 @@ from .contracts.delivery import (
 )
 from .contracts.expansion.document import MAX_EXPANSION_TEXT, expansion_digest
 from .graphs.authority.expansion import expansion_preview, prepare_expansion
+from .graphs.edits import create_graph
 from .graphs.reactor import PacReactor
 from .routine.contracts.schema import (
     RoutineSchemaError,
@@ -65,6 +66,7 @@ __all__ = [
     "WITHDRAWN",
     "WorkflowServiceError",
     "add_command",
+    "create_graph",
     "default_database_path",
     "delivery_current",
     "expansion_deadline_ms",

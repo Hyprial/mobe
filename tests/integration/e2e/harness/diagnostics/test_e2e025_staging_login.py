@@ -21,7 +21,12 @@ from typing import Any
 
 import pytest
 
-from mobe.daemon import DEFAULT_PROFILE, NetworkProfile, read_profile, write_profile
+from mobe.core.app.configuration.network_profile import (
+    DEFAULT_PROFILE,
+    NetworkProfile,
+    read_profile,
+    write_profile,
+)
 
 SCENARIO = Path(__file__).resolve().parents[5] / "contract/e2e/run-tailcat-org-invite-join.py"
 STAGING = "https://staging.example"

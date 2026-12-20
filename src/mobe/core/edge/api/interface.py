@@ -7,6 +7,7 @@ from .request_catalog.onboarding import (
     admitted_onboarding_context,
     current_onboarding_context,
 )
+from .request_catalog.registry import daemon_catalog, daemon_openapi
 
 SUBSCRIPTION_METHOD = _STREAM_METHOD
 
@@ -19,6 +20,8 @@ __all__ = [
     "WorkflowPort",
     "admitted_onboarding_context",
     "current_onboarding_context",
+    "daemon_catalog",
+    "daemon_openapi",
     "ipc_request_metadata",
     "local_operator",
     "peer_pid",

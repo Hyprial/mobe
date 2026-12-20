@@ -6,8 +6,11 @@ if TYPE_CHECKING:
     from .terminal.recovery import reconcile_snapshot as reconcile_snapshot
     from .terminal.carrier import MemberCarrierBinding as MemberCarrierBinding
     from .terminal.carrier import MemberCarrierReports as MemberCarrierReports
+    from .capabilities import PLUGIN_KINDS as PLUGIN_KINDS
     from .capabilities import launch_model_selection_error as launch_model_selection_error
     from .capabilities import running_interactive_members as running_interactive_members
+    from .capabilities import support as support
+    from .runtime.ports import harness_desired_generation as harness_desired_generation
     from .runtime.interactive_env import safe_gateway_setting as safe_gateway_setting
     from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess as ClaudeAgentSdkProcess
     from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient as CodexAppServerClient
@@ -36,8 +39,11 @@ _EXPORTS = {
     "reconcile_snapshot": ("mobe.core.runtime.harness.terminal.recovery", "reconcile_snapshot"),
     "MemberCarrierBinding": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierBinding"),
     "MemberCarrierReports": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierReports"),
+    "PLUGIN_KINDS": ("mobe.core.runtime.harness.capabilities", "PLUGIN_KINDS"),
+    "harness_desired_generation": ("mobe.core.runtime.harness.runtime.ports", "harness_desired_generation"),
     "launch_model_selection_error": ("mobe.core.runtime.harness.capabilities", "launch_model_selection_error"),
     "running_interactive_members": ("mobe.core.runtime.harness.capabilities", "running_interactive_members"),
+    "support": ("mobe.core.runtime.harness.capabilities", "support"),
     "safe_gateway_setting": ("mobe.core.runtime.harness.runtime.interactive_env", "safe_gateway_setting"),
     'ClaudeAgentSdkProcess': ('mobe.core.edge.adapters.harness.agent_sdk', 'ClaudeAgentSdkProcess'),
     'CodexAppServerClient': ('mobe.core.edge.adapters.harness.codex.client', 'CodexAppServerClient'),
@@ -76,6 +82,7 @@ __all__ = [
     "HarnessFailureNotice",
     "HarnessLauncher",
     "HarnessMemberObservationConfirmed",
+    "PLUGIN_KINDS",
     "PiRpcClient",
     "PiRpcProcess",
     "ProbeRun",
@@ -86,12 +93,14 @@ __all__ = [
     "StreamingTurnProcess",
     "TurnRuntime",
     "classify_run",
+    "harness_desired_generation",
     "is_streaming_spec",
     "launch_model_selection_error",
     "probe_combinations",
     "reconcile_snapshot",
     "running_interactive_members",
     "safe_gateway_setting",
+    "support",
 ]
 
 

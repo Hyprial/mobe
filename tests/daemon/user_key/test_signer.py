@@ -1,4 +1,9 @@
-"""Positive signing uses an injected TEST-ONLY purpose and trust port."""
+"""Positive signing uses an injected TEST-ONLY purpose and trust port.
+
+Decision (core boundary slice 7, 2026-12-20, #1338): ``UserKey`` moved off the
+CLI-only ``mobe.daemon`` forwarder onto its owning ``mobe.core.app.user_key``
+module.
+"""
 from __future__ import annotations
 
 import base64
@@ -6,13 +11,13 @@ import json
 
 import pytest
 
-import mobe.daemon as daemon
+import mobe.core.app.user_key as daemon_user_key
 import mobe.identity as identity
 
 
 def surfaces():
     core = getattr(identity, "UserKey", None)
-    service = getattr(daemon, "UserKey", None)
+    service = getattr(daemon_user_key, "UserKey", None)
     assert core is not None and service is not None, "U1 public namespaces required"
     return core, service
 

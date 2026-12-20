@@ -16,7 +16,9 @@ from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any
 
-from mobe.daemon import SUMMARY_MAX_BYTES, ReplyReminderPort
+from mobe.kernel import SUMMARY_MAX_BYTES
+
+from mobe.core.app.application.ports import ReplyReminderPort
 from mobe.kernel import HookEvent
 
 from mobe.core.app.biz_hooks.reminder.text import reply_reminder_text

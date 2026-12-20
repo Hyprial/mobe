@@ -24,7 +24,7 @@ import hashlib
 import json
 from typing import Any
 
-from mobe.daemon import daemon_openapi
+from mobe.core.edge.api.interface import daemon_openapi
 from tests.daemon.conversations.group_messages.group_message_support import make_group
 from tests.daemon.conversations.group_requests.group_request_support import group_daemon
 from tests.daemon.conversations.group_surfaces.surface_support import (

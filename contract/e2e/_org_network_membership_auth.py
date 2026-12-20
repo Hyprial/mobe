@@ -56,7 +56,11 @@ from threading import Thread
 from typing import Any
 from urllib.parse import urlsplit
 
-from mobe.daemon import DEFAULT_PROFILE, NetworkProfile, write_profile
+from mobe.core.app.configuration.network_profile import (
+    DEFAULT_PROFILE,
+    NetworkProfile,
+    write_profile,
+)
 from mobe.identity import DeviceRecord, read_onboarding_identity
 from mobe.kernel import RequestPortError
 from mobe.kernel.impl.primitives.node_identity import mint_node_id

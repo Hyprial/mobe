@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from mobe.daemon import create_lark_authorization_service
+from mobe.core.edge.adapters.platform.lark.interface import create_lark_authorization_service
 from mobe.kernel import create_owned_process_group
 from mobe.core.edge.adapters.platform.lark.credentials.authorization.process import AuthorizationEffect
 from tests.daemon.adapters.lark.identity.authorization.test_service import home as home

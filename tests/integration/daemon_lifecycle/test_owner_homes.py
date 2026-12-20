@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
-from mobe.daemon import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
 from mobe.kernel import RequestPortError, ipc_errors
 

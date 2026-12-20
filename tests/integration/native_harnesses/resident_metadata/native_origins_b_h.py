@@ -241,7 +241,6 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/harnesses/streaming/failure.py": ("other-original", ("src/mobe/harnesses/",)),
     "daemon/impl/harnesses/streaming/process.py": ("other-original", ("src/mobe/harnesses/",)),
     "daemon/impl/harnesses/streaming/protocol.py": ("other-original", ("src/mobe/harnesses/",)),
-    "daemon/impl/harnesses/streaming/steer_io.py": ("resident", ("new-module: T1 native steer at delivery timeout",)),
     "daemon/impl/harnesses/streaming/turn_io.py": ("other-original", ("src/mobe/harnesses/",)),
     "daemon/impl/harnesses/turn_delivery/__init__.py": ("resident", ("src/mobe/daemon/turn_hooks.py",)),
     "daemon/impl/harnesses/turn_delivery/channel/__init__.py": ("other-original", ("src/mobe/harnesses/",)),

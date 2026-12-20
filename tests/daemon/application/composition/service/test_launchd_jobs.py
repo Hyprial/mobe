@@ -143,7 +143,7 @@ def test_the_lock_wait_reports_through_the_cli_reporter(tmp_path: Path) -> None:
     """
 
     from mobe.cli.commands.daemon import commands as daemon_commands
-    from mobe.daemon import DaemonOwnershipBusy, DaemonStateOwnershipFence
+    from mobe.kernel import DaemonOwnershipBusy, DaemonStateOwnershipFence
 
     attempts = {"count": 0}
     fence = object()
@@ -309,7 +309,7 @@ def test_json_mode_reports_the_wait_on_stderr(
     import json
 
     from mobe.cli.commands.daemon import commands as daemon_commands
-    from mobe.daemon import DaemonOwnershipBusy, DaemonStateOwnershipFence
+    from mobe.kernel import DaemonOwnershipBusy, DaemonStateOwnershipFence
 
     attempts = {"count": 0}
     fence = object()

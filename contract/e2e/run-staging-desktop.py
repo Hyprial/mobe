@@ -366,7 +366,7 @@ class Desktop:
     def seed_profile(self):
         from mobe.core.app.updates.installation import write_auto_upgrade
         from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE
-        from mobe.daemon import NetworkProfile, write_profile
+        from mobe.core.app.configuration.network_profile import NetworkProfile, write_profile
 
         self.case.product.mkdir(mode=0o700)
         write_profile(NetworkProfile(org="desktop-staging", issuer=self.config.staging_issuer,

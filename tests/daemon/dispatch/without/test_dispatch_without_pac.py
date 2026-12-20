@@ -38,7 +38,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from mobe.core.app.application import DaemonApplication
-from mobe.daemon import summary_from_text
+from mobe.core.domain.messaging.interface import summary_from_text
 from mobe.kernel import canonical_agent_uri
 from mobe.core.app.operations.top import build_top_snapshot
 from mobe.core.domain.messaging.inbox import (

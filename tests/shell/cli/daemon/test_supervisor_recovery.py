@@ -152,7 +152,7 @@ def test_daemon_run_never_holds_the_identity_lock_across_a_fence_wait(
 
     from contextlib import contextmanager
 
-    from mobe.daemon import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonStateOwnershipFence
     from mobe.cli.commands.daemon import commands as daemon_commands
 
     holder = DaemonStateOwnershipFence.acquire(tmp_path)

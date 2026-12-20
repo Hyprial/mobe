@@ -85,7 +85,7 @@ residents: []
 
 
 def test_org_context_import_adopts_and_its_best_effort_publish_starts_nothing(owned, tmp_path):
-    from mobe.daemon import parse_document, serialize_document
+    from mobe.core.domain.cells.kinds.org.interface import parse_document, serialize_document
 
     incoming = tmp_path / "incoming.md"
     incoming.write_text(serialize_document(parse_document(ORG_CONTEXT)), encoding="utf-8")

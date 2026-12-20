@@ -5,7 +5,7 @@ import multiprocessing
 
 import pytest
 
-from mobe.daemon import BootstrapWireHost
+from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost
 from mobe.identity import AuthProfile
 from mobe.kernel import daemon_request_once
 from tests.daemon.onboarding.first_login.first_login_support import driven_options

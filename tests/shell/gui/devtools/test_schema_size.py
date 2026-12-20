@@ -27,7 +27,7 @@ from mobe.core.edge.api.request_catalog.daemon.declared import (
     DECLARED_ONLY_REASON,
     declared_only_names,
 )
-from mobe.daemon import daemon_catalog
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.gui.host.envelope import MAX_RESPONSE_BYTES
 from mobe.gui.host.web.devtools import SCHEMA_PATH, DevTools
 from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig

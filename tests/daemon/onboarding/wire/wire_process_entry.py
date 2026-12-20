@@ -11,7 +11,7 @@ import signal
 import sys
 from pathlib import Path
 
-from mobe.daemon import BootstrapWireHost
+from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost
 
 
 def main(home: str, state: str) -> int:

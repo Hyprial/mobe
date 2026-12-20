@@ -112,10 +112,14 @@ def test_actual_entrypoint_prepares_os_identity_before_device_provisioning(tmp_p
             assert enabled is False
             calls.append("role")
 
-    fake_daemon = ModuleType("mobe.daemon")
-    fake_daemon.ensure_device_key = device_key
-    fake_daemon.DesiredStateStore = Store
-    monkeypatch.setitem(sys.modules, "mobe.daemon", fake_daemon)
+    fake_network = ModuleType("mobe.core.edge.adapters.transport.network.interface")
+    fake_network.ensure_device_key = device_key
+    fake_agent = ModuleType("mobe.core.runtime.agent.interface")
+    fake_agent.DesiredStateStore = Store
+    monkeypatch.setitem(
+        sys.modules, "mobe.core.edge.adapters.transport.network.interface", fake_network
+    )
+    monkeypatch.setitem(sys.modules, "mobe.core.runtime.agent.interface", fake_agent)
     monkeypatch.setitem(sys.modules, "e2e_machine_identity", helper)
     for key, value in {"MOBE_HOME": str(tmp_path / "home"), "HARNESS_STATE_DIR": str(tmp_path / "state"), "MOBE_OWNER": "e2e", "MOBE_NODE_ID": "e2e001-node"}.items():
         monkeypatch.setenv(key, value)
@@ -131,7 +135,7 @@ def test_actual_entrypoint_prepares_os_identity_before_device_provisioning(tmp_p
 
 
 def test_stable_os_id_preserves_public_device_identity_and_clone_guard(tmp_path, monkeypatch):
-    from mobe.daemon import ensure_device_key
+    from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
     import mobe.core.edge.adapters.transport.network.tailcat.keys as keys
     from mobe.identity import device_key_path, read_machine_binding
     import mobe.core.domain.cells.kinds.user.device.machine_binding as binding

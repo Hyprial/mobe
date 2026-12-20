@@ -70,7 +70,7 @@ def daemon_dependencies():
     from .onboarding.org_mailbox import OrgRequestAdmission
     from mobe.core.app.service.discovery import discover_installed_services
     from mobe.core.app.service.discovery import ServiceDiscoveryError
-    from mobe.daemon import ServiceConnectError
+    from mobe.core.edge.services.interface import ServiceConnectError
     from mobe.kernel import ipc_errors
 
     def service_discovery():

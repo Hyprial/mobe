@@ -168,7 +168,7 @@ class RoutineFacade:
         self._clock_ms = clock_ms or _wall_ms
         self._source_query = source_query or query_taskwarrior
         if pac_journal is None:
-            from mobe.daemon import default_database_path
+            from mobe.core.domain.pac.interface import default_database_path
             pac_journal = FilePacJournal(default_database_path(state_dir))
         self._pac_journal = pac_journal
         self._event_sink = event_sink

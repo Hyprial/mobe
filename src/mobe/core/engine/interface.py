@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from .teleport.errors import TELEPORT_ERROR_CODES, TeleportError
 from .teleport.source.errors import TeleportRunError
+from .transfer.archive.bundle import export_bundle
 
 
 def source_service(*args, **kwargs):
@@ -24,5 +25,6 @@ __all__ = [
     "TELEPORT_ERROR_CODES",
     "TeleportError",
     "TeleportRunError",
+    "export_bundle",
     "source_service",
 ]

@@ -32,7 +32,7 @@ from typing import Any, Iterator
 
 import pytest
 
-from mobe.daemon import ensure_device_key
+from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
 from tests.support.org_registry_claim.synthetic import install_synthetic_registry
 from mobe.identity import (
     DeviceRecord,

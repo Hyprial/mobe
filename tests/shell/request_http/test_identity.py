@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog as local_catalog
+from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.gui.request.request_http.catalog import Route, build_view
 from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
 from mobe.gui.request.request_http.server import RequestHttpServer

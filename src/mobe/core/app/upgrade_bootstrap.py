@@ -4,6 +4,14 @@ The CLI must not import backend helpers just to keep their modules resident
 before ``uv tool install`` replaces the running distribution.  This shell
 capability owns that initialization boundary and returns the loaded module set;
 the CLI only calls the public shell symbol.
+
+Decision (core boundary slice 7, 2026-12-20, #1338): this function primes the
+CLI residue, so the names that stay on ``mobe.daemon`` (the CLI-only forwarder)
+are still resolved through it.  The forwarder loads each one lazily from its leaf
+module, which keeps the primed set and the old-interpreter import weight as they
+were.  The four names that left ``mobe.daemon`` come from their owners;
+``PLUGIN_KINDS`` keeps ``mobe.core.runtime.harness.capabilities`` primed now that
+``DECLARED_HARNESSES`` lives in ``mobe.kernel``.
 """
 
 from __future__ import annotations
@@ -16,8 +24,6 @@ def prime_post_install_imports() -> frozenset[str]:
 
     from mobe.daemon import (
         AUTOUPDATE_CHILD_ENV,
-        AUTOUPDATE_TRIGGER_ENV,
-        DECLARED_HARNESSES,
         DesiredStateStore,
         ForwardingConfigurationError,
         RestartProcessObservation,
@@ -26,7 +32,6 @@ def prime_post_install_imports() -> frozenset[str]:
         ServiceManager,
         ServiceOwnershipError,
         ensure_dispatch_policy,
-        harness_desired_generation,
         latest_start_failure,
         node_owner_or_none,
         owner_process_status,
@@ -39,11 +44,14 @@ def prime_post_install_imports() -> frozenset[str]:
         restore_followup_budget_seconds,
         run_mcp_entry,
         run_self_check,
-        run_upgrade_steps,
         start_failure_line,
         tcp_probe,
         write_last_run,
     )
+    from mobe.core.app.autoupdate import AUTOUPDATE_TRIGGER_ENV
+    from mobe.core.app.upgrade.runner import run_upgrade_steps
+    from mobe.core.runtime.harness import PLUGIN_KINDS, harness_desired_generation
+    from mobe.kernel import DECLARED_HARNESSES
     from mobe.identity import (
         EXPECTED_IDENTITY_GENERATION_ENV,
         AgentRegistry,
@@ -62,6 +70,7 @@ def prime_post_install_imports() -> frozenset[str]:
         DECLARED_HARNESSES,
         DesiredStateStore,
         ForwardingConfigurationError,
+        PLUGIN_KINDS,
         RestartProcessObservation,
         RestartProcessState,
         ServiceConfig,

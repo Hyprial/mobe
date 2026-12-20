@@ -161,7 +161,9 @@ def load_routine_text(
     elif "task" in root:
         raise RoutineSchemaError(f"{label}: source mode uses policy.task_template, not task")
     name = _string(root, "name", label)
-    from mobe.daemon import name as validate_name, launch as validate_launch, WorkflowSchemaError
+    from mobe.core.domain.pac.contracts.workflow import WorkflowSchemaError
+    from mobe.core.domain.pac.contracts.workflow import name as validate_name
+    from mobe.core.domain.pac.contracts.workflow import launch as validate_launch
     try:
         validate_name(name, f"{label}.name")
         launch = validate_launch(

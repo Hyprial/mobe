@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.daemon import DaemonOwnershipBusy, DaemonStateOwnershipFence
+from mobe.kernel import DaemonOwnershipBusy, DaemonStateOwnershipFence
 from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     WIRE_POLICY,
@@ -146,7 +146,7 @@ def test_the_forwarded_catalog_marks_phase_unavailable_methods_not_ready(tmp_pat
     home = _home(tmp_path)
     host = GuiRuntimeHost(home)
     try:
-        from mobe.daemon import daemon_catalog
+        from mobe.core.edge.api.interface import daemon_catalog
 
         forwarded = host("daemon.catalog", {}, socket_path=host.socket_path)
         declared_only = declared_only_names()

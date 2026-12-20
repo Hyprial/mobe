@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.daemon import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 from mobe.core.edge.services.forwarding.membership.maintenance import TailnetMaintenance
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.edge.adapters.transport.network.interface import TailcatSidecarError, locate_tailcat_sidecar

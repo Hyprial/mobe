@@ -309,7 +309,7 @@ def test_verifier_accepts_a_semantic_parameter_error_for_the_error_slot() -> Non
 
 
 def test_the_real_five_method_projection_passes_the_gate() -> None:
-    from mobe.daemon import daemon_openapi
+    from mobe.core.edge.api.interface import daemon_openapi
 
     verifier = _load("scripts/verify/check_agent_contract_examples.py")
     report = verifier.evaluate(daemon_openapi())

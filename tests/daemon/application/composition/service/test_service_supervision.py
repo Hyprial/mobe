@@ -467,7 +467,7 @@ def test_a_supervised_daemon_waits_for_the_lock_instead_of_exiting(
     daemon must still fail fast -- that state is broken, not busy.
     """
 
-    from mobe.daemon import DaemonOwnershipBusy, wait_for_state_ownership
+    from mobe.kernel import DaemonOwnershipBusy, wait_for_state_ownership
 
     attempts = {"count": 0}
     fence = object()
@@ -522,7 +522,7 @@ def test_daemon_run_waits_instead_of_failing_when_the_lock_is_busy(
     """
 
     from mobe.cli.commands.daemon import commands as daemon_commands
-    from mobe.daemon import DaemonOwnershipBusy, DaemonStateOwnershipFence
+    from mobe.kernel import DaemonOwnershipBusy, DaemonStateOwnershipFence
 
     attempts = {"count": 0}
     fence = object()

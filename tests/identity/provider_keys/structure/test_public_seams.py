@@ -123,6 +123,18 @@ from mobe.core.app.actor_custody to the mobe.core.runtime.ports.interface
 public face.  The test asserts the current target exactly and projects it back
 to mobe.core.app.actor_custody before hashing, keeping the pinned digest
 unchanged.
+
+Decision (core boundary slice 7, 2026-12-20, #1338): shrink ``mobe.daemon``
+to its 125-export CLI-only residue by removing 143 non-CLI and unused exports
+(57 retargeted non-CLI exports plus 86 unused exports). The test asserts that
+all 143 removed names are absent from ``_FACADE_EXPORTS`` and ``__all__``,
+keeps the exact target checks on the remaining 125 CLI bindings, and re-pins
+their normalized digest to
+``649ceb839257f0bbdc4678f50c0679f638b4710d99d7f954049cf207f79a304e``; restoring
+only those 143 entries on base ``e113d0735cbf14fce51f07c5aa446fe7157a37cb``
+reproduces the prior digest
+``feac3d6d5b70c813dbe44bdad0c13303f7d91b4e201f56c3583e0181ced64422``, proving
+every remaining binding, target, and order is unchanged.
 """
 
 import ast
@@ -156,30 +168,13 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
         for node in ast.parse(source).body
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
     }
-    assert values["_FACADE_EXPORTS"].pop("UserKey") == (
-        "mobe.core.app.user_key", "UserKey"
-    )
-    values["__all__"].remove("UserKey")
-    assert values["_FACADE_EXPORTS"].pop("BootstrapWireHost") == (
-        "mobe.core.app.application.onboarding.bootstrap.wire",
-        "BootstrapWireHost",
-    )
-    values["__all__"].remove("BootstrapWireHost")
+    assert len(values["_FACADE_EXPORTS"]) == 125
+    assert len(values["__all__"]) == 125
     assert values["_FACADE_EXPORTS"].pop("write_model_binding_operation_limit") == (
         "mobe.core.app.application.model_binding.configure.settings",
         "write_model_binding_operation_limit",
     )
     values["__all__"].remove("write_model_binding_operation_limit")
-    ownerless = "mobe.core.app.application.onboarding.lifecycle.ownerless"
-    for name, module in (
-        ("BootstrapLaunchError", ownerless),
-        ("STOP_LOGOUT", "mobe.core.app.application.onboarding.lifecycle.stop_reason"),
-        ("check_native_engine", ownerless),
-        ("launch_daemon_lifecycle", ownerless),
-        ("leave_interpreter_after_loop", "mobe.core.app.bootstrap.exit_independence"),
-    ):
-        assert values["_FACADE_EXPORTS"].pop(name) == (module, name)
-        values["__all__"].remove(name)
     reader = "read_degraded_redemption"
     assert values["_FACADE_EXPORTS"][reader] == ("mobe.core.edge.services.tailnet", reader)
     values["_FACADE_EXPORTS"][reader] = ("mobe.core.edge.services.forwarding.membership.migration", reader)
@@ -188,7 +183,6 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
     )
     web_face = "mobe.core.edge.services.orgfs_web"
     for name, previous_module in (
-        ("NodekeyOwnerResolver", "mobe.core.edge.adapters.storage.replicated_spaces.webserver.identity"),
         ("WebServiceConfig", "mobe.core.edge.adapters.storage.replicated_spaces.webserver.config"),
         ("check_config", "mobe.core.edge.adapters.storage.replicated_spaces.webserver.config"),
         ("serve", "mobe.core.edge.adapters.storage.replicated_spaces.webserver.server"),
@@ -204,41 +198,74 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
         "mobe.core.app.configuration.identity", "node_owner_or_none"
     )
     for name, previous_module in (
-        ("OnboardingGatewayError", "mobe.core.app.application.onboarding.errors"),
         ("DaemonOwnershipBusy", "mobe.core.app.configuration.ownership"),
         ("DaemonStateOwnershipFence", "mobe.core.app.configuration.ownership"),
         ("wait_for_state_ownership", "mobe.core.app.configuration.ownership"),
         ("resolve_node_owner", "mobe.core.app.configuration.identity"),
-        ("GuiRuntimeHost", "mobe.core.app.application.onboarding.gui_host"),
     ):
         assert values["_FACADE_EXPORTS"][name] == ("mobe.kernel", name)
         values["_FACADE_EXPORTS"][name] = (previous_module, name)
-    for name in (
-        "ALARM_THROTTLE_WINDOW_MS", "Alarm", "AlarmDelivery", "AlarmEmitter",
-        "AlarmResult", "audience_for_sender",
-    ):
-        assert values["_FACADE_EXPORTS"][name] == ("mobe.core.domain.messaging.interface", name)
-        values["_FACADE_EXPORTS"][name] = ("mobe.core.app.correlation.alarm", name)
     for name in (
         "START_ADMISSION_WIDTH_DEFAULT", "START_TIMEOUT_SECONDS_DEFAULT",
         "restore_followup_budget_seconds",
     ):
         assert values["_FACADE_EXPORTS"][name] == ("mobe.kernel", name)
         values["_FACADE_EXPORTS"][name] = ("mobe.core.app.correlation.readiness_budget", name)
-    assert values["_FACADE_EXPORTS"]["ActorHostCustody"] == (
-        "mobe.core.runtime.ports.interface", "ActorHostCustody"
-    )
-    values["_FACADE_EXPORTS"]["ActorHostCustody"] = (
-        "mobe.core.app.actor_custody", "ActorHostCustody"
-    )
-    retired = {"EnvelopeError", "load_envelope", "open_envelope", "resolve_policy", "seal_envelope", "write_envelope"}
+    retired = {
+        "EnvelopeError", "load_envelope", "open_envelope", "resolve_policy",
+        "seal_envelope", "write_envelope",
+        "ALARM_THROTTLE_WINDOW_MS", "AUTOUPDATE_TRIGGER_ENV", "ActorHostCustody",
+        "Alarm", "AlarmDelivery", "AlarmEmitter", "AlarmResult", "AttemptIdentity",
+        "BootstrapError", "BootstrapLaunchError", "BootstrapRuntime", "BootstrapWireHost",
+        "BundleError", "CLAUDE_RUNTIME_ENVIRONMENT", "CatalogEntry", "ClaudeRuntimeError",
+        "CodexAppServerRpcError", "CodexInteractiveAppServer", "CodexInteractiveCarrier",
+        "CodexInteractiveResumeError", "CodexInteractiveResumePending", "CodexLaunchInputs",
+        "DECLARED_HARNESSES", "GuiRuntimeHost", "HookConsumersDeps", "IPC_MESSAGE_SETTLE_HINT",
+        "Identity", "LocalOwnerStore", "ManagementError", "NodekeyOwnerResolver",
+        "OWNER_SCOPE_LOCAL", "OfflineManagementLease", "OnboardingGatewayError",
+        "OperationReceiptError", "OwnerProcessStatus", "OwnerScope", "OwnerStorePort",
+        "OwnerStoreUnavailable", "PEER_CONNECT_START_TIMEOUT_SECONDS",
+        "PI_HARNESS_ATTACH_EXTENSION", "PLUGIN_KINDS", "QuotaHookConsumerFactory",
+        "QuotaWatchdogDeps", "ReceiveError", "ReplyReminderConsumerFactory",
+        "ReplyReminderPort", "RoutinePortError", "RoutinePortTimeout", "RoutineRuntime",
+        "RoutineRuntimeDeps", "RoutineSchemaPortError", "RuntimeProber", "SECRETS_DIRNAME",
+        "STOP_LOGOUT", "SUMMARY_REQUIRED_DATA_KEYS", "ServiceConnectError", "ServiceStatus",
+        "SessionFileError", "SettleHint", "StatelessDaemonProxy", "TAILCAT_COMMIT",
+        "UnixDaemonConnectionFactory", "UserKey", "activate_graph", "active_profile",
+        "adapter_namespace", "add_gateway_route", "add_node", "assert_bundle_identity",
+        "audience_for_sender", "build_codex_launch_inputs", "cell_cache_identity_conflict",
+        "cell_observation", "check_native_engine", "classify_peer_reachability",
+        "claude_provider_environment", "claude_session_file",
+        "claude_session_file_in_session_root", "claude_session_target",
+        "cleanup_launch_resources", "close_graph", "codex_provider_configuration",
+        "create_graph", "create_lark_authorization_service", "daemon_catalog",
+        "daemon_openapi", "default_database_path", "downgrade_adapter_state",
+        "ensure_device_key", "export_bundle", "find_lark_cli", "find_pi_package_root",
+        "harness_desired_generation", "interactive_channel_config_args",
+        "is_human_facing_requester", "lark_lifecycle", "lark_reauth", "launch",
+        "launch_daemon_lifecycle", "leave_interpreter_after_loop", "legacy_processes",
+        "list_gateway_routes", "live_daemon_pid", "locate_tailcat_sidecar",
+        "managed_inbound_target_from_listener", "name", "network_isolated_from_environment",
+        "no_progress_budget_seconds", "no_progress_notice", "node_context", "observed_chats",
+        "pac_missions", "pac_overview", "pi_model_args", "pi_provider_environment",
+        "pi_sdk_launch_from_public_projection", "pi_session_id", "pi_session_target",
+        "probe_combinations", "read_settings_identity", "receive_bundle",
+        "recorded_capabilities", "remove_gateway_route", "replied_chats",
+        "resolve_approved_pi_project", "resolve_codex_executable",
+        "resolve_legacy_pi_resume_session", "run_upgrade_steps", "serve_channel_stdio",
+        "serve_worker_stdio", "signal_channel_recovery", "silence_broken_pipe", "snapshot",
+        "support", "unavailable_notice", "upgrade_step_status", "url_opener",
+        "validate_bundle", "validate_claude_auth_environment", "validate_legacy_claude_auth",
+        "views_work_items", "with_reasoning_effort", "write_settings_identity",
+        "write_settings_owner",
+    }
     assert retired.isdisjoint(values["__all__"])
     assert retired.isdisjoint(values["_FACADE_EXPORTS"])
     encoded = json.dumps(
         [values["__all__"], values["_FACADE_EXPORTS"]], sort_keys=True
     ).encode()
     assert hashlib.sha256(encoded).hexdigest() == (
-        "feac3d6d5b70c813dbe44bdad0c13303f7d91b4e201f56c3583e0181ced64422"
+        "649ceb839257f0bbdc4678f50c0679f638b4710d99d7f954049cf207f79a304e"
     )
     result = subprocess.run(
         [sys.executable, "-c", """
@@ -247,14 +274,14 @@ import mobe.daemon as daemon
 from mobe.daemon import interface
 assert 'mobe.core.app.application' not in sys.modules
 assert set(dir(interface)) == set(interface.__all__)
-assert daemon.ServiceConnectError is interface.ServiceConnectError
-assert interface.ServiceConnectError is interface.ServiceConnectError
+assert daemon.AdapterNotFoundError is interface.AdapterNotFoundError
+assert interface.AdapterNotFoundError is interface.AdapterNotFoundError
 web = 'mobe.core.edge.services.orgfs_web'
 assert web not in sys.modules
 assert daemon.with_human_web_urls is interface.with_human_web_urls
 assert web + '.web' in sys.modules
 assert web + '.webserver' not in sys.modules
-for name in ('NodekeyOwnerResolver', 'WebServiceConfig', 'check_config', 'serve'):
+for name in ('WebServiceConfig', 'check_config', 'serve'):
     value = getattr(daemon, name)
     assert value is vars(interface)[name]
     assert value is getattr(sys.modules[web + '.webserver'], name)

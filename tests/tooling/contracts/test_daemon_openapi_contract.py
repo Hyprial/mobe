@@ -8,7 +8,9 @@ import json
 import pytest
 from pathlib import Path
 
-from mobe.daemon import daemon_catalog, daemon_openapi
+from mobe.core.edge.api.interface import daemon_openapi
+
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import export_openapi
 

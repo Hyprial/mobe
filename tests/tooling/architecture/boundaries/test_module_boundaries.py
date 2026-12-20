@@ -1,4 +1,10 @@
-"""Synthetic positive/negative controls for the five-domain CI architecture gate."""
+"""Synthetic positive/negative controls for the five-domain CI architecture gate.
+
+Decision (core boundary slice 7, 2026-12-20, #1338): shrink ``FACADE_KEPT["daemon"]``
+to the two remaining CLI-residue model-provider exports (``ModelProviderError`` and
+``validate_model_selection``) after removing the five non-CLI/unused exports from
+``src/mobe/daemon/interface.py``.
+"""
 from __future__ import annotations
 
 import ast
@@ -686,12 +692,7 @@ class LazyFacadeBudgetTests(unittest.TestCase):
     FACADE_KEPT = {
         "daemon": {
             "ModelProviderError",
-            "claude_provider_environment",
-            "codex_provider_configuration",
-            "pi_model_args",
-            "pi_provider_environment",
             "validate_model_selection",
-            "with_reasoning_effort",
         },
         "identity": {"DeviceLoginRunner", "OIDC_IDENTITY_MODE", "ProviderAuthAuthority"},
     }

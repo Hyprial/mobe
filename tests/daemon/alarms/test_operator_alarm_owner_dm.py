@@ -20,7 +20,9 @@ from typing import Any
 
 import pytest
 
-from mobe.daemon import Alarm, AlarmResult
+from mobe.core.domain.messaging.interface import AlarmResult
+
+from mobe.core.domain.messaging.interface import Alarm
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.messaging.operator_alarm import (
     OperatorAlarmDelivery,

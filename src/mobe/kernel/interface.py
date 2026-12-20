@@ -677,6 +677,7 @@ __all__ = [
     "SUMMARY_MAX_BYTES",
     "SUMMARY_REQUIRED_DATA_KEYS",
     "SettleHint",
+    "summary_from_text",
     "MessageClass",
     "migrate_pre_trajectory_logs",
     "MutationProvenance",
@@ -829,6 +830,7 @@ IPC_MESSAGE_SETTLE_HINT = _worker_channel.IPC_MESSAGE_SETTLE_HINT
 SUMMARY_MAX_BYTES = _worker_channel.SUMMARY_MAX_BYTES
 SUMMARY_REQUIRED_DATA_KEYS = _worker_channel.SUMMARY_REQUIRED_DATA_KEYS
 SettleHint = _worker_channel.SettleHint
+summary_from_text = _worker_channel.summary_from_text
 
 
 def load_native() -> object:

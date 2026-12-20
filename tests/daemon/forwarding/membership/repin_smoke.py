@@ -13,7 +13,10 @@ import subprocess
 import sys
 import tempfile
 
-from mobe.daemon import DaemonStateOwnershipFence, ensure_device_key, verify_tailcat_sidecar
+from mobe.core.edge.adapters.transport.network.interface import verify_tailcat_sidecar
+from mobe.kernel import DaemonStateOwnershipFence
+
+from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
 from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
 from mobe.core.edge.services.forwarding.membership.maintenance import TailnetMaintenance
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
