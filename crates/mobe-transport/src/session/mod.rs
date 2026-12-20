@@ -114,7 +114,7 @@ pub trait Session: Send {
 
 pub trait SessionFactory: Send + Sync {
     fn open(&self, config: &TransportConfig) -> TransportResult<Box<dyn Session>>;
-    fn close(&self, session: &mut dyn Session, deadline: Option<Duration>) -> TransportResult<()>;
+    fn close(&self, session: Box<dyn Session>, deadline: Option<Duration>) -> TransportResult<()>;
 }
 
 pub struct Registration {
@@ -163,7 +163,11 @@ impl SessionFactory for ZenohSessionFactory {
         }))
     }
 
-    fn close(&self, session: &mut dyn Session, deadline: Option<Duration>) -> TransportResult<()> {
+    fn close(
+        &self,
+        mut session: Box<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> TransportResult<()> {
         session.close(deadline)
     }
 }

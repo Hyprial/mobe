@@ -179,15 +179,12 @@ impl Transport {
             .session
             .lock()
             .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
-        let result = match session.as_mut() {
-            Some(session) => self.factory.close(session.as_mut(), deadline),
-            None => {
-                self.closed.store(true, Ordering::Release);
-                return Ok(());
-            }
+        let Some(session) = session.take() else {
+            self.closed.store(true, Ordering::Release);
+            return Ok(());
         };
+        let result = self.factory.close(session, deadline);
         if result.is_ok() {
-            session.take();
             self.closed.store(true, Ordering::Release);
         }
         result

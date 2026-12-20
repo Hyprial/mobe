@@ -24,7 +24,7 @@ impl SessionFactory for TestFactory {
 
     fn close(
         &self,
-        session: &mut dyn Session,
+        mut session: Box<dyn Session>,
         deadline: Option<Duration>,
     ) -> Result<(), TransportError> {
         session.close(deadline)
