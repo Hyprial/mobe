@@ -9,6 +9,10 @@ Decisions recorded here instead of inline:
   private in-memory cache keyed by
   ``(home, normalized_issuer, uid, generation)`` with an expiry skew; resident
   code never caches or observes any token.
+* During active use the first caller in the last half of the cache lifetime
+  (at most one 60-second poll interval plus the exchange budget) starts the
+  same shared exchange without waiting. The original expiry remains a hard
+  stop, even if the exchange fails or stalls.
 * Every authenticated user-plane request verifies bound deployment/home
   ``(issuer, uid)`` and ``identityGeneration`` both BEFORE sending and AFTER
   receiving the HTTP response; any logout or relogin mid-flight fails closed.
@@ -53,6 +57,7 @@ _DEFAULT_CACHE_TTL_S = 60.0
 _MAX_CACHE_TTL_S = 300.0
 _EXPIRY_SKEW_S = 15.0
 _REFRESH_BUDGET_S = 30.0
+_REFRESH_LEAD_S = 60.0 + _REFRESH_BUDGET_S
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +74,7 @@ class BoundSession:
 class _CachedAccessToken:
     token: str = field(repr=False)
     expires_at: float
+    refresh_at: float
 
 
 def _canonical_uid(value: str) -> str:
@@ -159,6 +165,7 @@ def recheck_bound_session(home: Path, expected: BoundSession) -> None:
 class _Refresh:
     future: Future[str] = field(default_factory=Future, repr=False)
     step: str | None = None
+    invalid_grant: bool = False
 
 
 class _SessionTokens:
@@ -168,6 +175,7 @@ class _SessionTokens:
         self.guard = threading.Lock()
         self.cache: dict[BoundSession, _CachedAccessToken] = {}
         self.refreshing: dict[BoundSession, _Refresh] = {}
+        self.refused: set[BoundSession] = set()
 
 
 _homes: WeakValueDictionary[Path, _SessionTokens] = WeakValueDictionary()
@@ -219,14 +227,23 @@ class MailboxAccessTokenProvider:
         with shared.guard:
             if remaining() <= 0:
                 raise MailboxUnavailable("timeout")
+            if session in shared.refused:
+                raise MailboxNotLoggedIn("refresh-refused").at("token")
+            now = self._clock()
             cached = shared.cache.get(session)
-            if cached is not None and self._clock() < cached.expires_at:
+            if cached is not None and now < cached.refresh_at:
                 return cached.token
-            shared.cache.pop(session, None)
+            if cached is not None and now >= cached.expires_at:
+                shared.cache.pop(session)
+                cached = None
             flight = shared.refreshing.get(session)
             if flight is None:
                 flight = _Refresh()
                 shared.refreshing[session] = flight
+                if cached is not None:
+                    shared.cache[session] = _CachedAccessToken(
+                        cached.token, cached.expires_at, cached.expires_at
+                    )
                 try:
                     threading.Thread(
                         target=self._finish_refresh, args=(session, flight),
@@ -234,7 +251,10 @@ class MailboxAccessTokenProvider:
                     ).start()
                 except RuntimeError:
                     shared.refreshing.pop(session)
-                    raise MailboxUnavailable("refresh-incomplete") from None
+                    if cached is None:
+                        raise MailboxUnavailable("refresh-incomplete") from None
+            if cached is not None:
+                return cached.token
         try:
             return flight.future.result(timeout=remaining())
         except TimeoutError:
@@ -244,6 +264,11 @@ class MailboxAccessTokenProvider:
         try:
             flight.future.set_result(self._exchange(session, flight))
         except Exception as error:
+            if isinstance(error, (MailboxNotLoggedIn, MailboxPrincipalMismatch)):
+                with self._tokens.guard:
+                    self._tokens.cache.pop(session, None)
+                    if flight.invalid_grant:
+                        self._tokens.refused.add(session)
             flight.future.set_exception(error)
         finally:
             with self._tokens.guard:
@@ -270,12 +295,16 @@ class MailboxAccessTokenProvider:
 
         recheck_bound_session(self._home, session)
         ttl = _compute_cache_ttl(tokens.expires_in)
-        if ttl > 0:
-            with self._tokens.guard:
+        with self._tokens.guard:
+            if ttl > 0:
+                expires = self._clock() + ttl
                 self._tokens.cache[session] = _CachedAccessToken(
                     token=tokens.access_token,
-                    expires_at=self._clock() + ttl,
+                    expires_at=expires,
+                    refresh_at=expires - min(ttl / 2, _REFRESH_LEAD_S),
                 )
+            else:
+                self._tokens.cache.pop(session, None)
         return tokens.access_token
 
     def _refresh_under_lock(
@@ -337,6 +366,7 @@ class MailboxAccessTokenProvider:
             error = failure
         except IdentityError as failure:
             error = map_refresh_error(failure, intent_kept=intent_kept)
+            flight.invalid_grant = error.detail == "refresh-refused" and failure.data.get("error") == "invalid_grant"
         except TimeoutError:
             error = (
                 MailboxNotLoggedIn("relogin-required")

@@ -1,0 +1,316 @@
+{
+  "before": [
+    {
+      "t": 0.024,
+      "event": "due"
+    },
+    {
+      "t": 0.029,
+      "event": "exchange"
+    },
+    {
+      "t": 5.029,
+      "event": "poll-error",
+      "category": "ORG_REGISTRY_UNAVAILABLE",
+      "step": "token",
+      "reason": "timeout"
+    },
+    {
+      "t": 5.03,
+      "event": "org.request.worker_poll_failed"
+    },
+    {
+      "t": 6.437,
+      "event": "exchange-release"
+    },
+    {
+      "t": 60.105,
+      "event": "due"
+    },
+    {
+      "t": 60.108,
+      "event": "queried"
+    },
+    {
+      "t": 120.178,
+      "event": "due"
+    },
+    {
+      "t": 120.181,
+      "event": "queried"
+    },
+    {
+      "t": 180.262,
+      "event": "due"
+    },
+    {
+      "t": 180.266,
+      "event": "queried"
+    },
+    {
+      "t": 240.349,
+      "event": "due"
+    },
+    {
+      "t": 240.35,
+      "event": "queried"
+    },
+    {
+      "t": 300.422,
+      "event": "due"
+    },
+    {
+      "t": 300.43,
+      "event": "exchange"
+    },
+    {
+      "t": 305.43,
+      "event": "poll-error",
+      "category": "ORG_REGISTRY_UNAVAILABLE",
+      "step": "token",
+      "reason": "timeout"
+    },
+    {
+      "t": 305.43,
+      "event": "org.request.worker_poll_failed"
+    },
+    {
+      "t": 306.84,
+      "event": "exchange-release"
+    },
+    {
+      "t": 360.509,
+      "event": "due"
+    },
+    {
+      "t": 360.512,
+      "event": "queried"
+    },
+    {
+      "t": 420.565,
+      "event": "due"
+    },
+    {
+      "t": 420.568,
+      "event": "queried"
+    },
+    {
+      "t": 480.631,
+      "event": "due"
+    },
+    {
+      "t": 480.633,
+      "event": "queried"
+    },
+    {
+      "t": 540.694,
+      "event": "due"
+    },
+    {
+      "t": 540.696,
+      "event": "queried"
+    },
+    {
+      "t": 600.743,
+      "event": "due"
+    },
+    {
+      "t": 600.752,
+      "event": "exchange"
+    },
+    {
+      "t": 605.744,
+      "event": "poll-error",
+      "category": "ORG_REGISTRY_UNAVAILABLE",
+      "step": "token",
+      "reason": "timeout"
+    },
+    {
+      "t": 605.744,
+      "event": "org.request.worker_poll_failed"
+    },
+    {
+      "t": 607.159,
+      "event": "exchange-release"
+    },
+    {
+      "t": 660.819,
+      "event": "due"
+    },
+    {
+      "t": 660.821,
+      "event": "queried"
+    },
+    {
+      "t": 675.006,
+      "event": "final",
+      "exchanges": 3,
+      "queries": 9,
+      "intent": false
+    }
+  ],
+  "after": [
+    {
+      "t": 0.024,
+      "event": "due"
+    },
+    {
+      "t": 0.031,
+      "event": "exchange"
+    },
+    {
+      "t": 5.024,
+      "event": "poll-error",
+      "category": "ORG_REGISTRY_UNAVAILABLE",
+      "step": "token",
+      "reason": "timeout"
+    },
+    {
+      "t": 5.025,
+      "event": "org.request.worker_poll_failed",
+      "incident": 1,
+      "operation": "registry",
+      "elapsedMs": 5001,
+      "reloginRequired": false,
+      "code": "ORG_REGISTRY_UNAVAILABLE",
+      "step": "token",
+      "reason": "timeout"
+    },
+    {
+      "t": 6.441,
+      "event": "exchange-release"
+    },
+    {
+      "t": 10.029,
+      "event": "org.request.worker_poll_skipped",
+      "incident": 1,
+      "operation": "registry",
+      "outcome": "not-due",
+      "elapsedMs": 0
+    },
+    {
+      "t": 60.092,
+      "event": "due"
+    },
+    {
+      "t": 60.096,
+      "event": "queried"
+    },
+    {
+      "t": 60.096,
+      "event": "org.request.worker_poll_recovered",
+      "incident": 1,
+      "operation": "registry",
+      "outcome": "executed",
+      "elapsedMs": 4
+    },
+    {
+      "t": 120.163,
+      "event": "due"
+    },
+    {
+      "t": 120.165,
+      "event": "queried"
+    },
+    {
+      "t": 180.237,
+      "event": "due"
+    },
+    {
+      "t": 180.238,
+      "event": "queried"
+    },
+    {
+      "t": 240.309,
+      "event": "due"
+    },
+    {
+      "t": 240.314,
+      "event": "queried"
+    },
+    {
+      "t": 240.318,
+      "event": "exchange"
+    },
+    {
+      "t": 246.726,
+      "event": "exchange-release"
+    },
+    {
+      "t": 300.389,
+      "event": "due"
+    },
+    {
+      "t": 300.391,
+      "event": "queried"
+    },
+    {
+      "t": 360.473,
+      "event": "due"
+    },
+    {
+      "t": 360.475,
+      "event": "queried"
+    },
+    {
+      "t": 420.554,
+      "event": "due"
+    },
+    {
+      "t": 420.556,
+      "event": "queried"
+    },
+    {
+      "t": 480.634,
+      "event": "due"
+    },
+    {
+      "t": 480.636,
+      "event": "queried"
+    },
+    {
+      "t": 480.64,
+      "event": "exchange"
+    },
+    {
+      "t": 487.04,
+      "event": "exchange-release"
+    },
+    {
+      "t": 540.696,
+      "event": "due"
+    },
+    {
+      "t": 540.698,
+      "event": "queried"
+    },
+    {
+      "t": 600.767,
+      "event": "due"
+    },
+    {
+      "t": 600.771,
+      "event": "queried"
+    },
+    {
+      "t": 660.83,
+      "event": "due"
+    },
+    {
+      "t": 660.833,
+      "event": "queried"
+    },
+    {
+      "t": 675.004,
+      "event": "log-verified",
+      "lenEvents": 3
+    },
+    {
+      "t": 675.004,
+      "event": "final",
+      "exchanges": 3,
+      "queries": 11,
+      "intent": false
+    }
+  ]
+}
