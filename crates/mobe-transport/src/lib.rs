@@ -1,5 +1,5 @@
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -138,6 +138,10 @@ pub trait Sink: Send + Sync {
 
 pub trait Session: Send {
     fn close(&mut self, deadline: Option<Duration>) -> TransportResult<()>;
+
+    fn callback_overflow_count(&self) -> u64 {
+        0
+    }
 
     fn put(&mut self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
         Err(TransportError::Native(
@@ -285,7 +289,10 @@ impl SessionFactory for ZenohSessionFactory {
         let session = zenoh::open(native_config)
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
-        Ok(Box::new(ZenohSession { session }))
+        Ok(Box::new(ZenohSession {
+            session,
+            overflow_count: Arc::new(AtomicU64::new(0)),
+        }))
     }
 
     fn close(&self, session: &mut dyn Session, deadline: Option<Duration>) -> TransportResult<()> {
@@ -295,6 +302,7 @@ impl SessionFactory for ZenohSessionFactory {
 
 struct ZenohSession {
     session: zenoh::Session,
+    overflow_count: Arc<AtomicU64>,
 }
 
 impl Session for ZenohSession {
@@ -305,6 +313,10 @@ impl Session for ZenohSession {
             .close()
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))
+    }
+
+    fn callback_overflow_count(&self) -> u64 {
+        self.overflow_count.load(Ordering::Acquire)
     }
 
     fn put(&mut self, key: &str, payload: &[u8]) -> TransportResult<()> {
@@ -381,11 +393,14 @@ impl Session for ZenohSession {
         use zenoh::Wait;
 
         let (sender, receiver) = sync_channel(4096);
+        let overflow_count = Arc::clone(&self.overflow_count);
         let subscriber = self
             .session
             .declare_subscriber(key_expr)
             .callback(move |sample| {
-                let _ = sender.try_send(sample);
+                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(sample) {
+                    overflow_count.fetch_add(1, Ordering::Relaxed);
+                }
             })
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
@@ -456,13 +471,16 @@ impl Session for ZenohSession {
         use zenoh::Wait;
 
         let (sender, receiver) = sync_channel(4096);
+        let overflow_count = Arc::clone(&self.overflow_count);
         let subscriber = self
             .session
             .liveliness()
             .declare_subscriber(key_expr)
             .history(history)
             .callback(move |sample| {
-                let _ = sender.try_send(sample);
+                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(sample) {
+                    overflow_count.fetch_add(1, Ordering::Relaxed);
+                }
             })
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
@@ -499,12 +517,15 @@ impl Session for ZenohSession {
         use zenoh::Wait;
 
         let (sender, receiver) = sync_channel(256);
+        let overflow_count = Arc::clone(&self.overflow_count);
         let queryable = self
             .session
             .declare_queryable(key_expr)
             .complete(true)
             .callback(move |query| {
-                let _ = sender.try_send(query);
+                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(query) {
+                    overflow_count.fetch_add(1, Ordering::Relaxed);
+                }
             })
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
@@ -554,12 +575,15 @@ impl Session for ZenohSession {
         use zenoh::Wait;
 
         let (sender, receiver) = sync_channel(256);
+        let overflow_count = Arc::clone(&self.overflow_count);
         let queryable = self
             .session
             .declare_queryable(key_expr)
             .complete(true)
             .callback(move |query| {
-                let _ = sender.try_send(query);
+                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(query) {
+                    overflow_count.fetch_add(1, Ordering::Relaxed);
+                }
             })
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
@@ -874,6 +898,18 @@ impl Transport {
             .as_mut()
             .ok_or(TransportError::Closed)?
             .observe_liveliness(key_expr, sink, history, generation)
+    }
+
+    pub fn callback_overflow_count(&self) -> u64 {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|session| {
+                session
+                    .as_ref()
+                    .map(|session| session.callback_overflow_count())
+            })
+            .unwrap_or(0)
     }
 
     pub fn health(&self) -> HealthSnapshot {

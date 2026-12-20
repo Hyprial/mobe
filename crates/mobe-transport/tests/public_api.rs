@@ -66,6 +66,7 @@ fn registration_and_sink_have_callback_safe_shapes() {
     let transport = Transport::new(TransportConfig::default());
     let mut registration = transport.subscribe("mobe/v1/inbox/**", sink, 1).unwrap();
     registration.close();
+    assert_eq!(transport.callback_overflow_count(), 0);
 }
 
 #[test]
