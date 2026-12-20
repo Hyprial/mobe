@@ -370,6 +370,7 @@
     "mobe.core.domain.cells.kinds.agent.registry._records",
     "mobe.core.domain.cells.kinds.agent.registry.config_binding",
     "mobe.core.domain.cells.kinds.agent.registry.harness_args",
+    "mobe.core.domain.cells.kinds.agent.registry.main_marker",
     "mobe.core.domain.cells.kinds.agent.registry.naming",
     "mobe.core.domain.cells.kinds.agent.registry.naming.id_form",
     "mobe.core.domain.cells.kinds.agent.registry.secret_grants",
