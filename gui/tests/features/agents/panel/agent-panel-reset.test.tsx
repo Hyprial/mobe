@@ -53,6 +53,16 @@ describe('main Agent and reset in the Agent panel', () => {
     expect(screen.getByRole('switch', { name: '启用' })).toBeDisabled();
   });
 
+  it('keeps 删除 Agent last with 重置 beside it, and 重置 no louder than 删除', async () => {
+    const { container } = await mount('pair');
+    await screen.findByRole('button', { name: '重置' });
+    const footer = container.querySelector('.agent-panel__footer') as HTMLElement;
+    const buttons = within(footer).getAllByRole('button');
+    expect(buttons.map((button) => button.textContent)).toEqual(['重置', '删除 Agent']);
+    expect(buttons[0]!.className).toContain('ui-button--ghost');
+    expect(buttons[1]!.className).toContain('ui-button--danger');
+  });
+
   it('lists what reset clears and keeps, confirms with the preview operation and rereads the Agent', async () => {
     const invoke = vi.spyOn(HttpTransport.prototype, 'invoke');
     try {

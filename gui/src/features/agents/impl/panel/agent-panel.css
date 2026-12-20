@@ -89,8 +89,34 @@
   overflow-wrap: anywhere;
 }
 
+.agent-panel__facts dd.agent-panel__path-cell {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-panel__path-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+
 .agent-panel__path {
+  display: flex;
+  min-width: 0;
   font-family: var(--ui-font-mono);
+  white-space: nowrap;
+}
+
+.agent-panel__path-head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-panel__path-tail {
+  flex-shrink: 0;
 }
 
 .agent-panel__footer {

@@ -14,6 +14,11 @@
  * - 「编辑资料」 is the one place to change the name and profile: it opens the edit page when the composition offers it,
  *   else the name dialog. There is no separate 「重命名」. The settings footer holds 「重置」 (every Agent) and
  *   「删除 Agent」 (not for the main Agent, whose controller leaves the action out).
+ * Decision record (t1rd review of #1532, 2026-12-21):
+ * - The harness count row is labelled 「harness」 (journey vocabulary), not 「成员」.
+ * - 工作目录 is one line with a middle ellipsis: the head truncates, the last two path segments stay; the full path is
+ *   the hover title, and 「复制工作目录」 copies it when the controller offers `onCopyCwd`.
+ * - The footer keeps 「删除 Agent」 last; 「重置」 sits before it as a ghost button, never louder than delete.
  * - Under 启用 the view says `enabled.reason` in place, with 「去设置」 to the members settings when that link exists;
  *   a cell-only reason disables the switch.
  */
@@ -22,6 +27,7 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  IconButton,
   ListRow,
   LoadingState,
   Switch,
@@ -52,6 +58,27 @@ function LinkValue({ label, onSelect }: { readonly label: string; readonly onSel
   return onSelect ? <Button variant="ghost" size="sm" onClick={onSelect}>{label}</Button> : <>{label}</>;
 }
 
+/** Splits a path so its last two segments stay visible while the head truncates. */
+export function splitPath(path: string): { readonly head: string; readonly tail: string } {
+  const parts = path.split('/');
+  if (parts.length <= 3) return { head: '', tail: path };
+  const tail = '/' + parts.slice(-2).join('/');
+  return { head: path.slice(0, path.length - tail.length), tail };
+}
+
+function PathValue({ path, onCopy }: { readonly path: string; readonly onCopy?: () => void }) {
+  const { head, tail } = splitPath(path);
+  return (
+    <span className="agent-panel__path-row">
+      <span className="agent-panel__path" title={path}>
+        {head ? <span className="agent-panel__path-head">{head}</span> : null}
+        <span className="agent-panel__path-tail">{tail}</span>
+      </span>
+      {onCopy ? <IconButton icon="copy" label="复制工作目录" onClick={onCopy} /> : null}
+    </span>
+  );
+}
+
 function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel; readonly actions: AgentPanelActions }) {
   const { rows } = model;
   return (
@@ -76,9 +103,11 @@ function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel;
       ) : null}
       <dl className="agent-panel__facts">
         {rows.members !== null ? (
-          <div><dt>成员</dt><dd><LinkValue label={rows.members} onSelect={actions.onOpenMembers} /></dd></div>
+          <div><dt>harness</dt><dd><LinkValue label={rows.members} onSelect={actions.onOpenMembers} /></dd></div>
         ) : null}
-        {rows.cwd !== null ? <div><dt>工作目录</dt><dd className="agent-panel__path">{rows.cwd}</dd></div> : null}
+        {rows.cwd !== null ? (
+          <div><dt>工作目录</dt><dd className="agent-panel__path-cell"><PathValue path={rows.cwd} onCopy={actions.onCopyCwd} /></dd></div>
+        ) : null}
         {rows.responsibility !== null ? <div><dt>职责</dt><dd>{rows.responsibility}</dd></div> : null}
         <div><dt>凭据</dt><dd><LinkValue label={rows.credential} onSelect={actions.onOpenCredential} /></dd></div>
         {rows.platforms !== null ? <div><dt>平台接入</dt><dd>{rows.platforms}</dd></div> : null}
@@ -88,7 +117,7 @@ function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel;
       ) : null}
       {actions.onResetOpen || actions.onDeleteOpen ? (
         <div className="agent-panel__footer">
-          {actions.onResetOpen ? <Button variant="secondary" onClick={actions.onResetOpen}>重置</Button> : null}
+          {actions.onResetOpen ? <Button variant="ghost" onClick={actions.onResetOpen}>重置</Button> : null}
           {actions.onDeleteOpen ? <Button variant="danger" onClick={actions.onDeleteOpen}>删除 Agent</Button> : null}
         </div>
       ) : null}

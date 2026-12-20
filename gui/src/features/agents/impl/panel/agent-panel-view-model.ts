@@ -122,6 +122,7 @@ export interface AgentPanelActions {
   readonly onRenameCancel: () => void;
   readonly onDeleteOpen?: () => void;
   readonly onResetOpen?: () => void;
+  readonly onCopyCwd?: () => void;
   readonly onRetry: () => void;
   readonly onClose: () => void;
 }

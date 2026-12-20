@@ -24,6 +24,8 @@
  * - Reset: `ResetAgentDialog` from the `previewReset`/`reset` ports, offered for every Agent when both exist. After a
  *   reset the panel stays open, toasts 「已重置 <名>」 and rereads the row and cell. Delete is not offered for the main
  *   Agent (`row.main`).
+ * - 「复制工作目录」 (t1rd review, 2026-12-21) writes the row's `cwd` with the browser clipboard and toasts
+ *   「已复制工作目录」; a missing or refused clipboard warns 「未能复制工作目录」 instead of claiming success.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methodRefusal } from '../../../../client';
@@ -358,6 +360,18 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   }, [library, reportUnavailable]);
 
   const ready = loaded.status === 'ready';
+  const cwd = loaded.row?.cwd ?? null;
+  const copyCwd = useCallback(async () => {
+    if (!cwd) return;
+    try {
+      const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+      if (!clipboard?.writeText) throw new Error('clipboard unavailable');
+      await clipboard.writeText(cwd);
+      shellRef.current.toast('已复制工作目录');
+    } catch {
+      shellRef.current.notify({ tone: 'warning', text: '未能复制工作目录' });
+    }
+  }, [cwd]);
   const actions: AgentPanelActions = {
     onTab: selectTab,
     ...(input.onEdit ? { onEdit: input.onEdit } : {}),
@@ -371,6 +385,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     onRenameCancel: () => setRename((current) => (current?.busy ? current : null)),
     ...(previewDestroy && destroy && ready && !model.main ? { onDeleteOpen: () => setDeleting(true) } : {}),
     ...(previewReset && resetPort && ready ? { onResetOpen: () => setResetting(true) } : {}),
+    ...(cwd && ready ? { onCopyCwd: () => void copyCwd() } : {}),
     onRetry: retry,
     onClose: () => shellRef.current.close(),
   };
