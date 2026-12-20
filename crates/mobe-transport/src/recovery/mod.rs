@@ -545,20 +545,47 @@ fn short_error(error: &TransportError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::lock_poison;
-    use std::sync::{Arc, Mutex};
+    use super::SessionOwner;
+    use crate::{Session, SessionFactory, SessionState, TransportConfig, TransportResult};
+    use std::sync::Arc;
     use std::thread;
+    use std::time::Duration;
+
+    struct TestSession;
+
+    impl Session for TestSession {
+        fn close(&mut self, _deadline: Option<Duration>) -> TransportResult<()> {
+            Ok(())
+        }
+    }
+
+    struct TestFactory;
+
+    impl SessionFactory for TestFactory {
+        fn open(&self, _config: &TransportConfig) -> TransportResult<Box<dyn Session>> {
+            Ok(Box::new(TestSession))
+        }
+
+        fn close(
+            &self,
+            mut session: Box<dyn Session>,
+            deadline: Option<Duration>,
+        ) -> TransportResult<()> {
+            session.close(deadline)
+        }
+    }
 
     #[test]
     fn poisoned_mutex_keeps_transport_lock_usable() {
-        let mutex = Arc::new(Mutex::new(7));
-        let poisoned = Arc::clone(&mutex);
+        let owner =
+            SessionOwner::with_factory(TransportConfig::default(), Arc::new(TestFactory)).unwrap();
+        let shared = Arc::clone(&owner.shared);
         let thread = thread::spawn(move || {
-            let _guard = poisoned.lock().unwrap();
+            let _guard = shared.inner.lock().unwrap();
             panic!("inject lock poison");
         });
         assert!(thread.join().is_err());
-        assert_eq!(*lock_poison(&mutex), 7);
+        assert_eq!(owner.health().state, SessionState::Open);
     }
 }
 
