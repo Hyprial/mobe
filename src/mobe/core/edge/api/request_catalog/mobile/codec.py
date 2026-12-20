@@ -30,6 +30,14 @@ MAX_SAFE_INT = (1 << 53) - 1
 TARGET_HOST_RE = re.compile(r'^h\.[a-z2-7]{26}$')
 TAILCAT_ADDRESS_RE = re.compile(r'^tc[A-Za-z0-9_-]+$')
 NODEKEY_RE = re.compile(r'^nodekey:[0-9a-f]{64}$')
+REQUEST_ID_RE = re.compile(r'^[0-9a-f]{8}$')
+
+
+def pairing_request_id(client_public: str) -> str:
+    '''Return the short id a person types to allow a waiting phone: the first 8 hex digits of its node key.'''
+    if not isinstance(client_public, str) or not NODEKEY_RE.match(client_public):
+        raise ValueError('invalid clientPublic')
+    return client_public[8:16]
 QR_SECRET_RE = re.compile(r'^[A-Za-z0-9_-]{43}$')
 SHORT_CODE_DIGITS_RE = re.compile(r'^[1-9][0-9]{7}$')
 SHORT_SECRET_RE = re.compile(r'^code:[1-9][0-9]{7}$')

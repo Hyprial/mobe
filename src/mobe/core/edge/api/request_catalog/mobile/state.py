@@ -17,7 +17,7 @@ from typing import Any
 from mobe.kernel import DaemonRequestError, atomic_json_write, fsync_directory, ipc_errors as E
 
 from .codec import (
-    BEARER_RE, MAX_PAIR_ATTEMPTS, MAX_PAIR_STATUS_POLLS, NODEKEY_RE, PAIRING_TTL_MS,
+    BEARER_RE, MAX_PAIR_ATTEMPTS, MAX_PAIR_STATUS_POLLS, NODEKEY_RE, PAIRING_TTL_MS, REQUEST_ID_RE, pairing_request_id,
     SHA256_HEX_RE, TARGET_HOST_RE, generate_bearer, generate_pairing_secret, generate_short_code,
     is_valid_pairing_secret, sha256_hex, short_code_to_secret, validate_installation_name,
 )
@@ -426,9 +426,14 @@ class MobileAccessStore:
             self._persist(snap)
             return CreatedPairing(target_host, exp, self._gen, secret, short_code)
 
-    def confirm(self, *, owner_uid: str, client_public: str) -> ConfirmedPairing:
+    def confirm(self, *, owner_uid: str, client_public: str | None = None, request_id: str | None = None) -> ConfirmedPairing:
         _req_owner(owner_uid)
-        _req_pat(client_public, NODEKEY_RE, 'clientPublic')
+        if (client_public is None) == (request_id is None):
+            raise _err(_INV, 'exactly one of clientPublic or requestId is required')
+        if client_public is not None:
+            _req_pat(client_public, NODEKEY_RE, 'clientPublic')
+        else:
+            _req_pat(request_id, REQUEST_ID_RE, 'requestId')
         with self._lock:
             snap, p = self._snap(), self._pending
             if p is None:
@@ -440,8 +445,10 @@ class MobileAccessStore:
                 raise _err(_NF, 'pending pairing belongs to another owner')
             if p.client_public is None or p.installation_name is None:
                 raise _err(_NF, 'no installation has requested pairing')
-            if not _eq(p.client_public, client_public):
+            if client_public is not None and not _eq(p.client_public, client_public):
                 raise _err(_NF, 'clientPublic does not match pending request')
+            if request_id is not None and not _eq(pairing_request_id(p.client_public), request_id):
+                raise _err(_NF, 'requestId does not match pending request')
             if p.status != 'CONFIRMED':
                 p.status, p.confirmed_at_ms = 'CONFIRMED', now
                 self._persist(snap)

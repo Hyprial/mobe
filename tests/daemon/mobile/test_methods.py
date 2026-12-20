@@ -93,7 +93,7 @@ def test_registry_create_status_confirm_revoke_flow_and_redaction(tmp_path: Path
     store = app.mobile_access_store()
     store.handle_pair_request(target_host=th, secret=pairing.secret, client_public=CP_A, installation_name='Work Phone', tunnel_public=CP_A, expected_target_host=th)
     waiting = _inv(app, 'mobile.pair.status', {})
-    assert waiting['pending'] == {'status': 'PENDING_CONFIRM', 'targetHost': th, 'expiresAtMs': created['expiresAtMs'], 'clientPublic': CP_A, 'installationName': 'Work Phone'}
+    assert waiting['pending'] == {'status': 'PENDING_CONFIRM', 'targetHost': th, 'expiresAtMs': created['expiresAtMs'], 'clientPublic': CP_A, 'installationName': 'Work Phone', 'requestId': CP_A[8:16]}
     wb = json.dumps(waiting, ensure_ascii=False)
     assert ADDR not in wb and pairing.secret not in wb
 
@@ -116,6 +116,23 @@ def test_registry_create_status_confirm_revoke_flow_and_redaction(tmp_path: Path
     _err(app, 'mobile.pair.revoke', {'clientPublic': CP_B}, E.TARGET_NOT_FOUND)
     app.forwarding_supervisor = None
     assert _inv(app, 'mobile.pair.status', {})['targetHost'] is None
+
+
+def test_confirm_accepts_the_short_request_id_from_status_and_nothing_ambiguous(tmp_path: Path) -> None:
+    th = derive_target_host(bind_home_identity(tmp_path), PUB)
+    app = App(mobe_home=tmp_path, forwarding_supervisor=Sup(server_public=PUB, address=ADDR))
+    created = _inv(app, 'mobile.pair.create', {})
+    pairing = parse_pairing_code(created['pairingCode'])
+    store = app.mobile_access_store()
+    _err(app, 'mobile.pair.confirm', {'requestId': CP_A[8:16]}, E.TARGET_NOT_FOUND)
+    store.handle_pair_request(target_host=th, secret=pairing.secret, client_public=CP_A, installation_name='Work Phone', tunnel_public=CP_A, expected_target_host=th)
+    request_id = _inv(app, 'mobile.pair.status', {})['pending']['requestId']
+    assert request_id == CP_A[8:16]
+    _err(app, 'mobile.pair.confirm', {'clientPublic': CP_A, 'requestId': request_id}, E.INVALID_ARGUMENT)
+    _err(app, 'mobile.pair.confirm', {'requestId': request_id[:6]}, E.INVALID_ARGUMENT)
+    _err(app, 'mobile.pair.confirm', {'requestId': CP_B[8:16]}, E.TARGET_NOT_FOUND)
+    conf = _inv(app, 'mobile.pair.confirm', {'requestId': request_id})
+    assert conf['status'] == 'confirmed' and conf['clientPublic'] == CP_A and conf['installationName'] == 'Work Phone'
 
 
 def test_real_daemon_application_wires_mobile_store_and_trusted_owner_uid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

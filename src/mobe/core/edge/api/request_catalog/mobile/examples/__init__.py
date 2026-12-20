@@ -38,7 +38,7 @@ _BINDING = {
 }
 _PENDING = {
     "status": "PENDING_CONFIRM", "targetHost": _HOST, "expiresAtMs": _EXPIRES,
-    "clientPublic": _PHONE, "installationName": "Pixel 8",
+    "clientPublic": _PHONE, "installationName": "Pixel 8", "requestId": _PHONE[8:16],
 }
 _REASON = {"reason": "pending pairing expired"}
 
@@ -90,6 +90,10 @@ EXAMPLES = (
                 result={"status": "confirmed", "targetHost": _HOST, "clientPublic": _PHONE, "installationName": "Pixel 8", "expiresAtMs": _EXPIRES, "generation": 3},
             ),
             _unexpected("mobile.pair.confirm"),
+            MethodExample(
+                "allowed-by-request-id", "success", "Allow the pending phone by the short id that status lists.", {"requestId": _PHONE[8:16]},
+                result={"status": "confirmed", "targetHost": _HOST, "clientPublic": _PHONE, "installationName": "Pixel 8", "expiresAtMs": _EXPIRES, "generation": 3},
+            ),
             MethodExample(
                 "expired", "domain-error", "The pending request expired before the owner allowed it.", {"clientPublic": _PHONE},
                 error=MethodExampleError(ipc_errors.PREVIEW_EXPIRED, "pending pairing expired", _REASON),

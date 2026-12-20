@@ -21,7 +21,7 @@ from .codec import (
     DEFAULT_MOBILE_PORT, INTRO_KIND, MAX_PAIR_ATTEMPTS, MAX_PAIR_STATUS_POLLS,
     PAIRING_KIND, PAIRING_TTL_MS, WIRE_VERSION, IntroPayload, PairingPayload,
     canonical_json_bytes, canonical_json_text, derive_target_host, encode_intro_code,
-    encode_pairing_code, encode_pairing_link, generate_bearer, generate_pairing_secret, generate_short_code,
+    encode_pairing_code, encode_pairing_link, pairing_request_id, generate_bearer, generate_pairing_secret, generate_short_code,
     normalize_short_code, parse_intro_code, parse_pairing_code, parse_pairing_link, sha256_hex, short_code_to_secret,
 )
 from .listener import (
@@ -77,7 +77,7 @@ __all__ = [
     'canonical_json_bytes', 'canonical_json_text', 'check_protocol_version',
     'compute_catalog_digest', 'compute_method_revision', 'derive_target_host',
     'desired_mobile_exposure_for_app', 'encode_frame', 'encode_intro_code',
-    'encode_pairing_code', 'encode_pairing_link', 'error_frame', 'generate_bearer', 'generate_pairing_secret',
+    'encode_pairing_code', 'encode_pairing_link', 'pairing_request_id', 'error_frame', 'generate_bearer', 'generate_pairing_secret',
     'generate_short_code', 'handle_hello', 'handle_pair_frame', 'handle_pair_status_frame',
     'handle_rpc_request', 'mobile_access_store_path', 'mobile_ingress_socket_path',
     'normalize_short_code', 'parse_intro_code', 'parse_pairing_code', 'parse_pairing_link',

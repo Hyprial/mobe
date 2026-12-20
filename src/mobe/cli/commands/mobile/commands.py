@@ -3,10 +3,14 @@
 Pairing journey (#1478, design PR #1480, a temporary reference until #1476 revises it):
 ``pair`` prints the short code and expiry first, then draws the daemon's ``pairingLink`` as a QR
 code in the terminal (black on white half blocks with explicit ANSI colours, so a dark theme
-does not invert it). The intro and pairing JSON appear only under ``--json``. ``confirm`` without
-an argument reads the single pending request from ``mobile.pair.status`` and asks y/N with the
-phone's name (``--yes`` skips, a non-terminal stdin refuses with CONFIRMATION_REQUIRED); the
-daemon keeps at most one pending request, so there is never a list to choose from.
+does not invert it). The intro and pairing JSON appear only under ``--json``.
+
+``confirm`` (t1rd ruling, 2026-12-20): without an argument it is read-only, one
+``mobile.pair.status`` request that lists each waiting phone with its name, request expiry and the
+daemon's short ``requestId``, plus the exact ``mobe mobile confirm <id>`` command. With an
+argument it is one ``mobile.pair.confirm`` write, by ``requestId`` (8 hex digits) or by the full
+``clientPublic``. No command reads and then writes, so the person sees the phone's name before
+allowing it without a client-side request fan-out. The GUI dialog stays the main path.
 """
 
 from __future__ import annotations
@@ -15,12 +19,14 @@ from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
+import re
+
 import segno
 import typer
 
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.mobile import mobile_app
-from mobe.cli.output import CliResult, confirm
+from mobe.cli.output import CliResult
 from mobe.error import codes as error_codes
 
 
@@ -62,7 +68,7 @@ def _render_pair(data: Mapping[str, Any]) -> str:
         lines.extend(_terminal_qr(link))
         lines.append("")
     lines.extend([
-        "Scan the code with the mobe app on the phone, then allow the phone with: mobe mobile confirm",
+        "Scan the code with the mobe app on the phone, then see the phone and allow it with: mobe mobile confirm",
         "Run with --json for the intro and pairing codes.",
     ])
     return "\n".join(lines)
@@ -149,6 +155,10 @@ def mobile_status(json_output: bool = typer.Option(False, "--json", help="Emit J
     )
 
 
+_REQUEST_ID_RE = re.compile(r"^[0-9a-f]{8}$")
+_NODEKEY_RE = re.compile(r"^nodekey:[0-9a-f]{64}$")
+
+
 def _waiting_phone(status: object) -> Mapping[str, Any] | None:
     pending = status.get("pending") if isinstance(status, Mapping) else None
     if not isinstance(pending, Mapping) or pending.get("status") != "PENDING_CONFIRM":
@@ -156,29 +166,59 @@ def _waiting_phone(status: object) -> Mapping[str, Any] | None:
     return pending if isinstance(pending.get("clientPublic"), str) and pending.get("clientPublic") else None
 
 
+def _waiting_rows(status: object) -> list[dict[str, Any]]:
+    phone = _waiting_phone(status)
+    if phone is None or not isinstance(phone.get("requestId"), str):
+        return []
+    request_id = phone["requestId"]
+    return [{
+        "requestId": request_id, "installationName": phone.get("installationName"),
+        "expiresAtMs": phone.get("expiresAtMs"), "command": f"mobe mobile confirm {request_id}",
+    }]
+
+
+def _render_waiting(data: Mapping[str, Any]) -> str:
+    rows = data.get("waiting") or []
+    if not rows:
+        return "No phone is waiting. Run mobe mobile pair and scan the code with the mobe app on the phone."
+    lines = ["Phones waiting to connect to this computer:"]
+    for row in rows:
+        lines += [
+            "",
+            f"  {row.get('installationName') or '(unnamed phone)'}",
+            f"  id:      {row.get('requestId')}",
+            f"  expires: {_fmt_exp(row.get('expiresAtMs'))}",
+            f"  allow:   {row.get('command')}",
+        ]
+    return "\n".join(lines)
+
+
 @mobile_app.command("confirm")
 def mobile_confirm(
-    client_public: str | None = typer.Argument(None, help="Pending mobile client nodekey; omit to confirm the waiting phone."),
-    yes: bool = typer.Option(False, "--yes", help="Allow the waiting phone without an interactive prompt."),
+    phone: str | None = typer.Argument(None, help="Short id from 'mobe mobile confirm' (8 hex digits) or the full client nodekey; omit to list waiting phones."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Allow the phone that is waiting to pair with this computer."""
+    """List phones waiting to pair, or allow one by its short id."""
 
     services = get_services()
-
-    def operation() -> CliResult:
-        key = client_public
-        if key is None:
-            phone = _waiting_phone(services.runtime.request("mobile.pair.status", {}))
-            if phone is None:
-                raise services.CliError(error_codes.TARGET_NOT_FOUND, "no phone is waiting; run mobe mobile pair and scan the code on the phone first")
-            name = phone.get("installationName") or "(unnamed phone)"
-            if not yes and (not services._stdin_isatty() or not confirm(f"Allow phone {name!r} to connect to this computer?", preview=f"Phone waiting: {name}, request expires {_fmt_exp(phone.get('expiresAtMs'))}")):
-                raise services.CliError("CONFIRMATION_REQUIRED", "phone not allowed; re-run and answer y, or pass --yes")
-            key = str(phone["clientPublic"])
-        return _wrap(services.runtime.request("mobile.pair.confirm", {"clientPublic": key}), "mobile.pair.confirm", _render_confirm)
-
+    operation = _list_waiting if phone is None else (lambda: _allow_phone(phone))
     services.runtime.execute(operation, json_output=json_output)
+
+
+def _list_waiting() -> CliResult:
+    status = get_services().runtime.request("mobile.pair.status", {})
+    return CliResult({"ok": True, "waiting": _waiting_rows(status)}, render=_render_waiting)
+
+
+def _allow_phone(phone: str) -> CliResult:
+    services = get_services()
+    if _REQUEST_ID_RE.match(phone):
+        params = {"requestId": phone}
+    elif _NODEKEY_RE.match(phone):
+        params = {"clientPublic": phone}
+    else:
+        raise services.CliError(error_codes.INVALID_ARGUMENT, "give the 8-digit id that 'mobe mobile confirm' lists, or the full nodekey")
+    return _wrap(services.runtime.request("mobile.pair.confirm", params), "mobile.pair.confirm", _render_confirm)
 
 
 @mobile_app.command("revoke")

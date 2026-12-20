@@ -13648,6 +13648,9 @@
             "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           {
+            "requestId": "aaaaaaaa"
+          },
+          {
             "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           }
         ],
@@ -13655,11 +13658,12 @@
           "clientPublic": {
             "pattern": "^nodekey:[0-9a-f]{64}$",
             "type": "string"
+          },
+          "requestId": {
+            "pattern": "^[0-9a-f]{8}$",
+            "type": "string"
           }
         },
-        "required": [
-          "clientPublic"
-        ],
         "type": "object"
       },
       "selectors": [
@@ -13697,6 +13701,22 @@
           "name": "unexpected-param",
           "params": {
             "extra": true
+          }
+        },
+        {
+          "description": "Allow the pending phone by the short id that status lists.",
+          "kind": "success",
+          "name": "allowed-by-request-id",
+          "params": {
+            "requestId": "aaaaaaaa"
+          },
+          "result": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expiresAtMs": 1794412800000,
+            "generation": 3,
+            "installationName": "Pixel 8",
+            "status": "confirmed",
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
           }
         },
         {
@@ -13894,6 +13914,7 @@
               "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "expiresAtMs": 1794412800000,
               "installationName": "Pixel 8",
+              "requestId": "aaaaaaaa",
               "status": "PENDING_CONFIRM",
               "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
             },

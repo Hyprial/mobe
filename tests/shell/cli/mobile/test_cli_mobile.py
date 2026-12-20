@@ -10,7 +10,6 @@ from typer.testing import CliRunner
 
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
-from mobe.cli.commands.common.services import get_services
 import mobe.cli.runtime.entry
 
 assert mobe.cli.runtime.entry is not None
@@ -62,41 +61,63 @@ _CONFIRMED = {
 }
 
 
-def test_mobile_confirm_without_argument_confirms_the_waiting_phone(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mobile_confirm_without_argument_only_lists_the_waiting_phone(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[str, dict[str, Any]]] = []
-    pending: dict[str, Any] = {"status": "PENDING_CONFIRM", "targetHost": _HOST, "expiresAtMs": 1_794_412_800_000, "clientPublic": _CP, "installationName": "Work Phone"}
+    request_id = _CP[8:16]
+    pending: dict[str, Any] | None = {
+        "status": "PENDING_CONFIRM", "targetHost": _HOST, "expiresAtMs": 1_794_412_800_000,
+        "clientPublic": _CP, "installationName": "Work Phone", "requestId": request_id,
+    }
 
     def fake_request(method: str, params: dict[str, Any] | None = None, **_kw: Any) -> dict[str, Any]:
         seen.append((method, dict(params or {})))
         return _status(pending) if method == "mobile.pair.status" else _CONFIRMED
 
     monkeypatch.setattr(_cli_support, "_daemon_request", fake_request)
-    yes = CliRunner().invoke(_cli_root_app, ["mobile", "confirm", "--yes", "--json"])
-    assert yes.exit_code == 0 and json.loads(yes.stdout)["installationName"] == "Work Phone"
-    assert seen[-2:] == [("mobile.pair.status", {}), ("mobile.pair.confirm", {"clientPublic": _CP})]
+    text = CliRunner().invoke(_cli_root_app, ["mobile", "confirm"])
+    assert text.exit_code == 0
+    assert seen == [("mobile.pair.status", {})]
+    for token in ("Work Phone", request_id, "2026-11-11T16:00:00Z", f"mobe mobile confirm {request_id}"):
+        assert token in text.stdout
+    assert _CP not in text.stdout
 
     seen.clear()
-    monkeypatch.setattr(get_services(), "_stdin_isatty", lambda: True)
-    declined = CliRunner().invoke(_cli_root_app, ["mobile", "confirm"], input="n\n")
-    assert declined.exit_code == 1 and "Work Phone" in declined.stderr
-    assert [m for m, _ in seen] == ["mobile.pair.status"]
+    listed = CliRunner().invoke(_cli_root_app, ["mobile", "confirm", "--json"])
+    assert listed.exit_code == 0 and seen == [("mobile.pair.status", {})]
+    assert json.loads(listed.stdout) == {"ok": True, "waiting": [{
+        "requestId": request_id, "installationName": "Work Phone", "expiresAtMs": 1_794_412_800_000,
+        "command": f"mobe mobile confirm {request_id}",
+    }]}
 
-    accepted = CliRunner().invoke(_cli_root_app, ["mobile", "confirm"], input="y\n")
-    assert accepted.exit_code == 0 and "Work Phone" in accepted.stdout
-    assert seen[-1] == ("mobile.pair.confirm", {"clientPublic": _CP})
-
-    seen.clear()
-    monkeypatch.setattr(get_services(), "_stdin_isatty", lambda: False)
-    piped = CliRunner().invoke(_cli_root_app, ["mobile", "confirm", "--json"])
-    assert piped.exit_code == 1 and json.loads(piped.stdout)["code"] == "CONFIRMATION_REQUIRED"
-    assert [m for m, _ in seen] == ["mobile.pair.status"]
-
-    for waiting in (None, {**pending, "clientPublic": None, "installationName": None}, {**pending, "status": "CONFIRMED"}):
+    for waiting in (None, {**pending, "clientPublic": None, "installationName": None, "requestId": None}, {**pending, "status": "CONFIRMED"}):
         pending = waiting
         seen.clear()
-        none = CliRunner().invoke(_cli_root_app, ["mobile", "confirm", "--yes", "--json"])
-        assert none.exit_code == 1 and json.loads(none.stdout)["code"] == "TARGET_NOT_FOUND"
-        assert [m for m, _ in seen] == ["mobile.pair.status"]
+        none = CliRunner().invoke(_cli_root_app, ["mobile", "confirm", "--json"])
+        assert none.exit_code == 0 and json.loads(none.stdout) == {"ok": True, "waiting": []}
+        assert seen == [("mobile.pair.status", {})]
+        assert "No phone is waiting" in CliRunner().invoke(_cli_root_app, ["mobile", "confirm"]).stdout
+
+
+def test_mobile_confirm_with_an_id_or_key_sends_one_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_request(method: str, params: dict[str, Any] | None = None, **_kw: Any) -> dict[str, Any]:
+        seen.append((method, dict(params or {})))
+        return _CONFIRMED
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", fake_request)
+    by_id = CliRunner().invoke(_cli_root_app, ["mobile", "confirm", _CP[8:16], "--json"])
+    assert by_id.exit_code == 0 and json.loads(by_id.stdout)["installationName"] == "Work Phone"
+    assert seen == [("mobile.pair.confirm", {"requestId": _CP[8:16]})]
+    seen.clear()
+    by_key = CliRunner().invoke(_cli_root_app, ["mobile", "confirm", _CP])
+    assert by_key.exit_code == 0 and "Work Phone" in by_key.stdout
+    assert seen == [("mobile.pair.confirm", {"clientPublic": _CP})]
+    seen.clear()
+    for bad in ("1234", "ZZZZZZZZ", "nodekey:abc"):
+        refused = CliRunner().invoke(_cli_root_app, ["mobile", "confirm", bad, "--json"])
+        assert refused.exit_code == 1 and json.loads(refused.stdout)["code"] == "INVALID_ARGUMENT"
+    assert seen == []
 
 
 def test_mobile_status_confirm_and_revoke(monkeypatch: pytest.MonkeyPatch) -> None:

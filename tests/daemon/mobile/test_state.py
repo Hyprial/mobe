@@ -117,9 +117,8 @@ def test_pending_confirm_locks_first_client_and_blocks_hijack(tmp_path: Path) ->
     _err(lambda: s.confirm(owner_uid=UID, client_public=CP_B), E.TARGET_NOT_FOUND)
     conf = s.confirm(owner_uid=UID, client_public=CP_A)
     assert conf.client_public == CP_A and conf.installation_name == 'Phone A'
-    fn: Any = s.confirm
-    with pytest.raises(TypeError):
-        fn(owner_uid=UID)
+    _err(lambda: s.confirm(owner_uid=UID), E.INVALID_ARGUMENT)
+    _err(lambda: s.confirm(owner_uid=UID, client_public=CP_A, request_id=CP_A[8:16]), E.INVALID_ARGUMENT)
 
 
 def test_tombstoned_secrets_return_preview_expired_without_burning_new_budget(tmp_path: Path) -> None:
