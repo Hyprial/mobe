@@ -27,6 +27,12 @@
 #   script already declares (such as UILaunchScreen) is overwritten, not
 #   duplicated or refused.
 # - No credential is read and nothing is signed with a real identity here.
+# - xcodebuild -version is captured whole and parsed afterwards, never piped
+#   into a reader that stops early (mobile-guard runs 50577921284 and
+#   50585565356, 2026-12-20): when awk exited after the first line, xcodebuild
+#   wrote its second line into a closed pipe and aborted with
+#   NSFileHandleOperationException (Broken pipe), which pipefail turned into a
+#   failed app-store build.
 
 app_store_need_tools() {
     need sips
@@ -60,14 +66,20 @@ app_store_compile_icon() {
     /usr/libexec/PlistBuddy -c "Merge $partial" "$APP_BUNDLE/Info.plist" >/dev/null
 }
 
+app_store_xcode_versions() {
+    local xcode_info
+    xcode_info="$(xcodebuild -version)"
+    xcode_version="$(awk '/^Xcode /{print $2; exit}' <<<"$xcode_info")"
+    xcode_build="$(awk '/^Build version /{print $3; exit}' <<<"$xcode_info")"
+}
+
 add_app_store_bundle_keys() {
     app_store_need_tools
     local plist="$APP_BUNDLE/Info.plist"
     local sdk_version sdk_build xcode_version xcode_build
     sdk_version="$(xcrun --sdk "$SDK_NAME" --show-sdk-version)"
     sdk_build="$(xcrun --sdk "$SDK_NAME" --show-sdk-build-version)"
-    xcode_version="$(xcodebuild -version | awk '/^Xcode /{print $2; exit}')"
-    xcode_build="$(xcodebuild -version | awk '/^Build version /{print $3; exit}')"
+    app_store_xcode_versions
     [[ -n "$sdk_version" && -n "$sdk_build" && -n "$xcode_version" && -n "$xcode_build" ]] || \
         fail "cannot read the Xcode and iOS SDK versions"
     plutil -replace DTPlatformVersion -string "$sdk_version" "$plist"
