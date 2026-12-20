@@ -198,7 +198,7 @@ OPERATOR_CLAUDE_ALLOW_RULES = ("Bash(mobe *)",)
 def selects_operator_skill(agent: object | None) -> bool:
     """The operator skill follows the main marker of the launching Agent record."""
 
-    return bool(agent is not None and getattr(agent, "is_main", False))
+    return agent is not None and agent.is_main
 
 
 def manifest_path(home: Path) -> Path:
