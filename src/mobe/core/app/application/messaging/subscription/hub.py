@@ -1,4 +1,12 @@
-"""Bounded, process-local change signals shared by daemon stream transports."""
+"""Bounded, process-local change signals shared by daemon stream transports.
+
+Design gui-polls-and-write-locks-2026-12-20 §A.5: the GUI host's own internal
+subscription is admitted in a separate class of ``INTERNAL_CAPACITY`` slots that
+never counts against the public ``CAPACITY``.  Catalog readiness reaches the hub
+only as a push: its owners call ``readiness_changed()`` after changing it, the hub
+reads it once and ends every stream with a terminal ``catalog`` frame when it
+differs.  Wakes never read readiness.
+"""
 
 from __future__ import annotations
 
@@ -12,29 +20,43 @@ from uuid import uuid4
 from mobe.kernel import ipc_errors
 
 CAPACITY = 32
+INTERNAL_CAPACITY = 4
 HEARTBEAT_SECONDS = 15.0
 EXPIRY_SECONDS = 1800.0
 _CANCEL_INTERVAL = 0.1
 _AUTH_INTERVAL = 0.5
+_UNREAD = object()
 
 
 class SubscriptionHub:
-    def __init__(self, *, capacity: int = CAPACITY) -> None:
+    def __init__(
+        self, *, capacity: int = CAPACITY, internal_capacity: int = INTERNAL_CAPACITY,
+        readiness: Callable[[], object] | None = None,
+    ) -> None:
         self._capacity = capacity
+        self._internal_capacity = internal_capacity
         self._changed = threading.Condition()
         self._active: set[Subscription] = set()
         self._sealed = False
+        self._readiness = readiness
+        self._readiness_value: object = _UNREAD
+        self._readiness_revision = 0
 
     @contextmanager
     def open(
         self, *, document: str | None, root: str | None, state: Callable[[], tuple[str, str]],
         authorize: Callable[[], None], authorize_document: Callable[[], None] | None = None,
-        direct: frozenset[str] | None = None,
+        direct: frozenset[str] | None = None, internal: bool = False,
     ) -> Iterator[Subscription]:
+        current = self._readiness() if self._readiness is not None and self._readiness_value is _UNREAD else _UNREAD
         with self._changed:
-            if self._sealed or len(self._active) >= self._capacity:
+            if current is not _UNREAD and self._readiness_value is _UNREAD:
+                self._readiness_value = current
+            used = sum(1 for item in self._active if item.internal == internal)
+            if self._sealed or used >= (self._internal_capacity if internal else self._capacity):
                 raise ipc_errors.DaemonUnavailableError("Subscription capacity unavailable")
             subscription = Subscription(self, document, root, state, authorize, authorize_document, direct)
+            subscription.internal = internal
             self._active.add(subscription)
         try:
             authorize()
@@ -68,6 +90,17 @@ class SubscriptionHub:
         with self._changed:
             self._changed.notify_all()
 
+    def readiness_changed(self) -> None:
+        """Called by a readiness owner after it changed catalog readiness."""
+        if self._readiness is None:
+            return
+        current = self._readiness()
+        with self._changed:
+            previous, self._readiness_value = self._readiness_value, current
+            if previous is not _UNREAD and previous != current:
+                self._readiness_revision += 1
+                self._changed.notify_all()
+
     def seal(self) -> None:
         with self._changed:
             self._sealed = True
@@ -83,7 +116,9 @@ class Subscription:
         self.document = document
         self.direct = direct
         self.root = root
+        self.internal = False
         self._hub = hub
+        self._readiness_revision = hub._readiness_revision
         self._state = state
         self._opened_state = state()
         self._authorize = authorize
@@ -114,7 +149,8 @@ class Subscription:
                 if self._closed or self._terminal or self._hub._sealed:
                     return None
                 state = self._state()
-                catalog = self._seq > 0 and state != self._opened_state
+                catalog = self._seq > 0 and (state != self._opened_state
+                                             or self._hub._readiness_revision != self._readiness_revision)
                 event_due = (self._seq == 0 or catalog or self._reset is not None or self._dirty
                              or now >= self._expiry)
                 due = event_due or now >= self._heartbeat
@@ -152,6 +188,7 @@ class Subscription:
     def _frame(self, now: float, state: tuple[str, str], catalog: bool) -> dict[str, Any]:
         if self._seq == 0:
             self._opened_state = state
+            self._readiness_revision = self._hub._readiness_revision
             event: dict[str, Any] = {"type": "reset", "reason": "open"}
         elif catalog:
             self._terminal = True

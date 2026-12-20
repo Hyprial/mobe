@@ -983,6 +983,7 @@ class _WiringTransportMixin:
         self._actor_token = actor_token
         self._duplicate_watch = duplicate_watch
         self._runtime = runtime
+        self._subscriptions.readiness_changed()
         self._start_owner_device_endpoint(graph.transport, user_keys)
         if callable(getattr(graph.transport, "declare_query_handler", None)):
             self._direct_messages.start()

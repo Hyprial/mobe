@@ -60,7 +60,7 @@ def local_operator(app: Any, pid: int | None, params: Mapping[str, Any], *, desk
 
 def serve_subscription(
     line: bytes, *, pipelined: bool,
-    open_subscription: Callable[[Mapping[str, Any]], AbstractContextManager[Any]],
+    open_subscription: Callable[..., AbstractContextManager[Any]],
     write: Callable[[bytes, Callable[[], bool]], bool],
     cancelled: Callable[[], bool],
 ) -> None:
@@ -75,10 +75,11 @@ def serve_subscription(
     try:
         if type(request.get("version")) is not int or request["version"] != 1:
             raise DaemonRequestError(ipc_errors.VERSION_MISMATCH, "Unsupported daemon IPC version")
-        if (pipelined or set(request) != _REQUEST_KEYS or len(line) + 1 > _MAX_FRAME
-                or not envelope["id"] or request["serverStream"] is not True):
+        if (pipelined or set(request) - {"internal"} != _REQUEST_KEYS or len(line) + 1 > _MAX_FRAME
+                or not envelope["id"] or request["serverStream"] is not True
+                or request.get("internal", True) is not True):
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Expected one dedicated subscription request")
-        with open_subscription(request["params"]) as subscription:
+        with open_subscription(request["params"], internal="internal" in request) as subscription:
             while (fields := subscription.next_frame(cancelled)) is not None:
                 frame = encode(fields)
                 if len(frame) > _MAX_FRAME:

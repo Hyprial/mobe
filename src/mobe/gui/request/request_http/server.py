@@ -195,6 +195,9 @@ class RequestHttpServer:
         self._view: CatalogView | None = None
         self._catalog_stale = False
         self._needs_rehandshake = False
+        from .streams.watch import HostStream
+
+        self._host_stream = HostStream(self)
         self._startup_declaration = ""
         self._startup_http = ""
         self._uvicorn: uvicorn.Server | None = None
@@ -236,6 +239,8 @@ class RequestHttpServer:
         from .app import build_app
 
         self._app = build_app(self)
+        with self._refresh_lock:
+            self._host_stream.restart(self._binding)
 
     def start(self) -> None:
         if not self._listen:
@@ -258,6 +263,8 @@ class RequestHttpServer:
                 digest=self._startup_http,
             )
         except BaseException:
+            with self._refresh_lock:
+                self._host_stream.restart(None)
             self._stop_uvicorn()
             self._close_runtime()
             raise
@@ -389,8 +396,9 @@ class RequestHttpServer:
         if not self._started or self._stop.is_set():
             return
         self._stop.set()
-        if not self._listen:
-            with self._refresh_lock:
+        with self._refresh_lock:
+            self._host_stream.restart(None)
+            if not self._listen:
                 self._binding = replace(self._binding, admit_after=math.inf)
         self._stop_uvicorn()
         self._close_runtime(remove_capability=remove_capability)
@@ -412,11 +420,13 @@ class RequestHttpServer:
         return request_once("ping", {"catalogReadiness": True}, socket_path=self.config.socket_path, timeout=timeout)
 
     def observe_catalog(self, epoch: str, phase: str, *, binding: _Binding) -> bool:
-        """A stream mismatch asks the caller to reconnect. Only a live probe can install a view."""
+        """A stream mismatch marks the view stale and asks the caller to reconnect. Only a live probe can install a view."""
         with self._state_lock:
             view = self._view
-            return (binding is self._binding and view is not None
-                    and (epoch, phase) != (view.backend.epoch, view.backend.phase))
+            stale = (binding is self._binding and view is not None
+                     and (epoch, phase) != (view.backend.epoch, view.backend.phase))
+            self._needs_rehandshake = self._needs_rehandshake or stale
+            return stale
 
     def _fetch(self, request_once: Callable[..., Any]) -> CatalogView:
         local_entries = daemon_request_declarations()
@@ -475,17 +485,24 @@ class RequestHttpServer:
                     self._catalog_stale = True
 
     def refresh(self, *, force: bool, binding: _Binding | None = None) -> tuple[CatalogView, str]:
-        """Recheck the binding before reuse. A legacy serving ping requires a full lookup."""
+        """Recheck the binding before reuse. A legacy serving ping requires a full lookup.
 
+        A healthy host stream that proved the current view stands in for the probe (#1545).
+        """
         with self._refresh_lock:
             if binding is not None:
                 self._still(binding)
             current = self._view
+            stream = self._host_stream
+            session = stream.session()
             try:
                 if (current is not None and not (force or self._needs_rehandshake or self._catalog_stale)
                         and (current.backend.readiness is not None or current.backend.phase == "bootstrap")):
+                    if stream.proves(current):
+                        return current, current.backend.phase
                     probe = ping_backend(self._probe(self.request_once, 5), str(self.config.socket_path))
                     if probe == current.backend:
+                        stream.prove(session, current)
                         return current, probe.phase
                 view = self._fetch(self.request_once)
             except (RequestPortError, DaemonRequestError, OSError, TimeoutError) as error:
@@ -506,7 +523,12 @@ class RequestHttpServer:
                     data={"reason": refusal.reason},
                 ) from refusal
             self._apply_view(view)
+            stream.prove(session, view)
             return view, view.backend.phase
+
+    def principal_watch(self) -> str | None:
+        """``healthy`` while the host stream lives, ``ended`` once after it ends, else ``None``."""
+        return self._host_stream.watch()
 
     def current_view(self) -> CatalogView:
         assert self._view is not None
@@ -553,6 +575,7 @@ class RequestHttpServer:
                 if self._app is not None:
                     self._app.openapi_schema = None
             self._binding = replace(closed, admit_after=time.monotonic())
+            self._host_stream.restart(self._binding)
             try:
                 self._write_capability_file()
                 if self._on_rebound is not None:
@@ -683,14 +706,20 @@ class RequestHttpServer:
         expected_digest: str | None,
         stream: bool = False,
     ) -> _Envelope | StreamAdmission:
-        try:
-            admitted = self._admit(started)
-            view, _phase = self.refresh(force=False, binding=admitted)
-            self._still(admitted)
-        except HttpFailure as failure:
-            return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
-        result = self._dispatch(admitted, view, name, request_id, started, params, expected_digest, stream)
-        return replace(result, backend=view.backend) if isinstance(result, _Envelope) else result
+        original = dict(params)
+        retry = True
+        while True:
+            try:
+                admitted = self._admit(started)
+                view, _phase = self.refresh(force=not retry, binding=admitted)
+                self._still(admitted)
+            except HttpFailure as failure:
+                return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
+            result = self._dispatch(admitted, view, name, request_id, started, params, expected_digest, stream)
+            if not (retry and isinstance(result, _Envelope) and result.dispatch == "not-dispatched"
+                    and result.code in {ipc_errors.DAEMON_UNAVAILABLE, ipc_errors.DAEMON_RESTORING}):
+                return replace(result, backend=view.backend) if isinstance(result, _Envelope) else result
+            retry, params = False, dict(original)
 
     def _dispatch(
         self, admitted: _Binding, view: CatalogView, name: str, request_id: str, started: float,

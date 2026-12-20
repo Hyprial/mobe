@@ -308,13 +308,14 @@ class GuiRuntimeHost:
             "the bootstrap daemon changed phase; the GUI entry is being reopened"
         )
 
-    def daemon_changed(self) -> bool:
+    def daemon_changed(self, *, immediate: bool = False) -> bool:
         """Whether the daemon this host attached to moved to another phase or owner.
 
         A bootstrap host sees a phase change or a new bootstrap epoch; a serving
         host sees a bootstrap phase or another owner (a serving epoch under the
-        same owner is not a change).  At most one ping per ``DAEMON_WATCH_SECONDS``.  A silent daemon is not a
-        change: the child keeps serving and its requests answer
+        same owner is not a change).  At most one ping per ``DAEMON_WATCH_SECONDS``
+        unless ``immediate`` (the host's own subscription just ended, #1545).  A silent
+        daemon is not a change: the child keeps serving and its requests answer
         ``DAEMON_UNAVAILABLE``; it never starts hosting on its own.
         """
 
@@ -324,7 +325,7 @@ class GuiRuntimeHost:
             if self._stale:
                 return True
             now = time.monotonic()
-            if now - self._watched_at < DAEMON_WATCH_SECONDS:
+            if not immediate and now - self._watched_at < DAEMON_WATCH_SECONDS:
                 return False
             self._watched_at = now
         ping = self._probe_daemon()
