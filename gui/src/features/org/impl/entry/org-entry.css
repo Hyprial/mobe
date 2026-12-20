@@ -184,9 +184,13 @@
   font-size: var(--ui-text-xs);
 }
 
+.org-dialog {
+  width: min(100%, 460px);
+}
+
 .org-dialog__form {
   display: grid;
-  gap: var(--ui-space-3);
+  gap: var(--ui-space-4);
   margin-top: var(--ui-space-3);
 }
 

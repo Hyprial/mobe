@@ -14,6 +14,10 @@
   gap: var(--ui-space-4);
 }
 
+.chat-entry-page[data-page="group-new"] .chat-entry-page__content {
+  max-width: var(--ui-measure-content);
+}
+
 .chat-new__section {
   container-type: inline-size;
   display: flex;
@@ -44,7 +48,8 @@
 .group-new__form {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-4);
+  gap: var(--ui-space-5);
+  min-width: 0;
 }
 
 .chat-new__target {
