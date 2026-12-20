@@ -229,6 +229,46 @@ it.each([false, true])('merges late device receipts across a paged direct conver
   expect(send).not.toHaveBeenCalled();
 });
 
+it.each([{ recordAvailable: false }, { pageCompleteness: 'syncing' as const }])(
+  'keeps local edits and cursors when the supplemental tail is incomplete %j', async incomplete => {
+    vi.useFakeTimers();
+    const { controller, heads, history, send } = directory();
+    const original = message('original', LOCAL, PEER, 30);
+    const edited = { ...original, editedAtMs: 31, message: 'local change' };
+    const next = message('incoming', PEER, LOCAL, 35);
+    heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 30 });
+    try {
+      history.mockResolvedValueOnce({ entries: [edited], headCursor: 'h30', nextCursor: null, nextOlderCursor: 'older' });
+      await controller.start();
+      controller.select(PEER);
+      await vi.advanceTimersByTimeAsync(1);
+      controller.setDraft(PEER, 'keep');
+      history.mockResolvedValueOnce({ entries: [next], nextCursor: null, headCursor: 'h35' })
+        .mockResolvedValueOnce({ entries: [{ ...original, deliveryReceipt: 'delivered' }, next],
+          headCursor: 'stale', nextCursor: null, ...incomplete })
+        .mockResolvedValueOnce({ entries: [], nextCursor: null, headCursor: 'h35' })
+        .mockResolvedValueOnce({ entries: [edited, next], nextCursor: null, headCursor: 'h35' });
+      await controller.refresh();
+      const current = () => controller.getSnapshot().entries[PEER];
+      expect(current()).toMatchObject({
+        messages: [{ text: 'local change', editedAtMs: 31 }, { text: 'incoming' }],
+        headCursor: 'h35', nextCursor: 'older',
+      });
+      expect(current().messages[0].deliveryReceipt).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(history).toHaveBeenCalledTimes(5);
+      expect(history).toHaveBeenNthCalledWith(4, documentId, 'h35', 'after');
+      expect(history).toHaveBeenLastCalledWith(documentId, undefined, 'tail');
+      expect(current()).toMatchObject({ headCursor: 'h35', nextCursor: 'older', messages: [{ text: 'local change' }, { text: 'incoming' }] });
+      expect(controller.getSnapshot().drafts[PEER]).toBe('keep');
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      controller.close();
+      vi.useRealTimers();
+    }
+  },
+);
+
 it('shows evidence only on my outgoing human rows, without asserting that the person read them', async () => {
   const { caps, heads, history, send } = directory();
   heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 5 });

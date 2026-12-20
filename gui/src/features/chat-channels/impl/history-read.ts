@@ -30,7 +30,7 @@ function stalledCursor(): Error {
   return new Error('历史消息游标未前进，请刷新消息。');
 }
 
-async function readChanges(history: HistoryRead, reset: boolean, checkReceipts: boolean): Promise<boolean> {
+async function readChanges(history: HistoryRead, reset: boolean, checkReceipts: boolean): Promise<'done' | 'invalid' | 'retry'> {
   const current = history.current();
   const head = current.headCursor;
   const fallback = head ? [head, 'after'] as const : TAIL_HISTORY_QUERY;
@@ -43,29 +43,31 @@ async function readChanges(history: HistoryRead, reset: boolean, checkReceipts: 
       if (cursor && mode === 'after') visited.add(cursor);
       page = await history.read(...query);
     } catch (error) {
-      if (cursor && cursorError(error)) return true;
+      if (cursor && cursorError(error)) return 'invalid';
       throw error;
     }
-    if (!history.fresh()) return false;
+    if (!history.fresh()) return 'done';
     if (mode === 'after' && page.nextCursor && (visited.has(page.nextCursor) || !page.entries.length)) {
       throw stalledCursor();
     }
     history.apply(query, page);
-    if (page.pageCompleteness === 'syncing' || page.recordAvailable === false) return false;
+    if (page.pageCompleteness === 'syncing' || page.recordAvailable === false) return 'done';
     if (!reset && history.mergeRecent && mode === 'after' && !page.nextCursor
         && (checkReceipts || !page.entries.length) && !historyNeedsRetry(history.current()) && history.fresh()) {
       const recent = await history.read(...TAIL_HISTORY_QUERY);
-      if (history.fresh()) history.mergeRecent(recent);
+      if (!history.fresh()) return 'done';
+      if (recent.pageCompleteness === 'syncing' || recent.recordAvailable === false) return 'retry';
+      history.mergeRecent(recent);
     }
     if (mode === 'after' && page.nextCursor && history.current().headCursor === page.nextCursor) {
       query = [page.nextCursor, 'after'];
     } else if (mode === 'older' && head) {
       query = [head, 'after'];
     } else {
-      return false;
+      return 'done';
     }
   }
-  return false;
+  return 'done';
 }
 
 async function readWindow(history: HistoryRead, loaded: readonly ConversationMessage[]): Promise<HistoryWindow | null> {
@@ -112,9 +114,10 @@ export async function refreshHistory(
   const hasCursor = Boolean(history.current().headCursor);
   const checkReceipts = Boolean(history.mergeRecent) && loaded.some(row => row.author === 'user'
     && !row.deliveryReceipt && (!row.delivery || row.delivery === 'sent') && !row.bodyNotRecorded && row.blockKind !== 'recap');
-  const invalid = !reset || hasCursor ? await readChanges(history, reset, checkReceipts) : false;
+  const result = !reset || hasCursor ? await readChanges(history, reset, checkReceipts) : 'done';
   if (!history.fresh()) return false;
-  if (reset || invalid) {
+  if (result === 'retry') return true;
+  if (reset || result === 'invalid') {
     const window = await readWindow(history, loaded);
     if (!history.fresh()) return false;
     if (!window) return true;
