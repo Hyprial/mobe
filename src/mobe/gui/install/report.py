@@ -12,13 +12,18 @@ ready line.  ``live_source`` (PR 5) is optional too and equals ``hot_reload``;
 the Vite port is not part of the record (owner decision Q-6).
 Issue #1454 (F13): an installed GUI started without developer options prints
 three lines (the URL, keep the terminal open, how to reopen); the record and
-every developer launch keep the full technical banner.
+every developer launch keep the full technical banner.  Issue #1460 (design
+#1465): on macOS that banner also points to the native app in Applications, with
+no link; the pointer holds for every script install once #1474 makes install.sh
+put the app there.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+
+from mobe.kernel import native_app_uses_applications_folder
 
 from ..worktree import auto_worktree_payload
 from .resources import redact_remote
@@ -113,6 +118,9 @@ def _dev_tools_line(payload: Mapping[str, Any]) -> str:
     return "enabled (API docs available)" if payload.get("api_docs") is True else "enabled (no API docs)"
 
 
+NATIVE_APP_POINTER = "If you installed the mobe app for macOS, open it from Applications instead."
+
+
 def _is_everyday_launch(payload: Mapping[str, Any]) -> bool:
     """An installed GUI started without any developer option."""
     return (
@@ -129,6 +137,8 @@ def _render_everyday(payload: Mapping[str, Any]) -> str:
         "Keep this terminal open while you use mobe; press Ctrl-C here to quit.",
         "To reopen mobe after closing its browser tab, press Ctrl-C and run `mobe gui` again.",
     ]
+    if native_app_uses_applications_folder():
+        lines.append(NATIVE_APP_POINTER)
     if payload.get("handoff_path"):
         lines.append(f"Open the address in {payload['handoff_path']} (it works once).")
     return "\n".join(lines)

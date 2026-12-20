@@ -133,3 +133,28 @@ def test_the_rendering_tolerates_a_record_without_the_keys(corpus: dict[str, Any
             assert rendered[0] == f"mobe is running at {record['url']}"
         else:
             assert "  dev tools: not used" in rendered
+
+
+NATIVE_APP_LINE = "If you installed the mobe app for macOS, open it from Applications instead."
+
+
+@pytest.mark.parametrize(("platform", "shown"), [("darwin", True), ("linux", False), ("win32", False)])
+def test_everyday_banner_points_to_the_macos_app_only_on_macos(
+    monkeypatch: pytest.MonkeyPatch, platform: str, shown: bool
+) -> None:
+    monkeypatch.setattr("sys.platform", platform)
+    payload = {"installed": True, "url": "http://127.0.0.1:4100/"}
+
+    lines = launcher.render_startup(payload).splitlines()
+
+    assert lines[0] == "mobe is running at http://127.0.0.1:4100/"
+    assert (NATIVE_APP_LINE in lines) is shown
+
+
+def test_handoff_line_stays_last_after_the_macos_app_pointer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.platform", "darwin")
+    payload = {"installed": True, "url": "http://127.0.0.1:4100/", "handoff_path": "/x/handoff"}
+
+    lines = launcher.render_startup(payload).splitlines()
+
+    assert lines[-2:] == [NATIVE_APP_LINE, "Open the address in /x/handoff (it works once)."]
