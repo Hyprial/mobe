@@ -1,4 +1,4 @@
-import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { TransportError } from '../../src/client';
 import { ChatView, useChatController } from '../../src/features/chat';
@@ -322,6 +322,31 @@ it('picks up a late, older inbound row without losing the forward cursor or dupl
   expect(send).not.toHaveBeenCalled();
 });
 
+it('recovers a late inbound row together with a newer one when returning to a receive-only chat', async () => {
+  const { controller, heads, history, send } = directory();
+  const [one, two, three, four] = ['one', 'two', 'three', 'four'].map((id, index) =>
+    message(id, PEER, LOCAL, (index + 1) * 10));
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 30 });
+  history.mockResolvedValueOnce({ entries: [one, three], nextCursor: null, headCursor: 'h30', nextOlderCursor: 'older' });
+  await controller.start();
+  controller.select(PEER);
+  await waitFor(() => expect(controller.getSnapshot().entries[PEER]?.historyStatus).toBe('ready'));
+  controller.setDraft(PEER, 'keep');
+  history.mockResolvedValueOnce({ entries: [four], nextCursor: null, headCursor: 'h40' })
+    .mockResolvedValueOnce({ entries: [one, two, three, four], nextCursor: null, headCursor: 'other', nextOlderCursor: 'displaced' });
+  await controller.refresh();
+  expect(controller.getSnapshot().entries[PEER]).toMatchObject({
+    messages: [{ text: 'one' }, { text: 'two' }, { text: 'three' }, { text: 'four' }],
+    headCursor: 'h40', nextCursor: 'older',
+  });
+  expect(history).toHaveBeenNthCalledWith(2, documentId, 'h30', 'after');
+  expect(history).toHaveBeenNthCalledWith(3, documentId, undefined, 'tail');
+  expect(history).toHaveBeenCalledTimes(3);
+  expect(controller.getSnapshot().drafts[PEER]).toBe('keep');
+  expect(send).not.toHaveBeenCalled();
+  controller.close();
+});
+
 it('recovers a transient network failure of the initial member read and stops when the login retires', async () => {
   let active = true;
   const { controller, heads, history, send } = directory(undefined, () => active);
@@ -478,4 +503,38 @@ it('refuses owner names and malformed addresses before dispatch', async () => {
     expect(await api.send({ to: [to], message: 'ignored' })).toMatchObject({ reason: 'target-not-canonical' });
   }
   expect(send).not.toHaveBeenCalled();
+});
+
+it('receives a first message after bounded discovery is idle and hands off to its document', async () => {
+  const { caps, heads, history, send } = directory();
+  const list = caps.messageRead!.conversations;
+  const stop = vi.fn();
+  const watch = vi.fn<NonNullable<GuiCapabilities['watchHistory']>>(() => stop);
+  vi.useFakeTimers();
+  const view = render(<Chat caps={{ ...caps, watchHistory: watch }} targetUri={PEER} />);
+  try {
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: 'my unfinished draft' } });
+    await act(async () => vi.advanceTimersByTimeAsync(240_000));
+    expect(watch).toHaveBeenCalledExactlyOnceWith(PEER, expect.any(Function));
+    const before = vi.mocked(list).mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(240_000));
+    expect(list).toHaveBeenCalledTimes(before);
+    heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 1 });
+    history.mockResolvedValue({ entries: [message('late first', PEER, LOCAL, 1)], nextCursor: null });
+    const notice = watch.mock.calls[0][1];
+    await act(async () => { notice('reset'); });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(watch).toHaveBeenLastCalledWith(documentId, expect.any(Function));
+    expect(screen.getByText('late first')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('my unfinished draft');
+    const reads = history.mock.calls.length;
+    await act(async () => { notice('reset'); });
+    expect(history).toHaveBeenCalledTimes(reads);
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
 });

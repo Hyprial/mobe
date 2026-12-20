@@ -30,7 +30,7 @@ function stalledCursor(): Error {
   return new Error('历史消息游标未前进，请刷新消息。');
 }
 
-async function readChanges(history: HistoryRead, reset: boolean, checkReceipts: boolean): Promise<'done' | 'invalid' | 'retry'> {
+async function readChanges(history: HistoryRead, reset: boolean): Promise<'done' | 'invalid' | 'retry'> {
   const current = history.current();
   const head = current.headCursor;
   const fallback = head ? [head, 'after'] as const : TAIL_HISTORY_QUERY;
@@ -53,7 +53,7 @@ async function readChanges(history: HistoryRead, reset: boolean, checkReceipts: 
     history.apply(query, page);
     if (page.pageCompleteness === 'syncing' || page.recordAvailable === false) return 'done';
     if (!reset && history.mergeRecent && mode === 'after' && !page.nextCursor
-        && (checkReceipts || !page.entries.length) && !historyNeedsRetry(history.current()) && history.fresh()) {
+        && !historyNeedsRetry(history.current()) && history.fresh()) {
       const recent = await history.read(...TAIL_HISTORY_QUERY);
       if (!history.fresh()) return 'done';
       if (recent.pageCompleteness === 'syncing' || recent.recordAvailable === false) return 'retry';
@@ -112,9 +112,7 @@ export async function refreshHistory(
   loaded: readonly ConversationMessage[],
 ): Promise<boolean> {
   const hasCursor = Boolean(history.current().headCursor);
-  const checkReceipts = Boolean(history.mergeRecent) && loaded.some(row => row.author === 'user'
-    && !row.deliveryReceipt && (!row.delivery || row.delivery === 'sent') && !row.bodyNotRecorded && row.blockKind !== 'recap');
-  const result = !reset || hasCursor ? await readChanges(history, reset, checkReceipts) : 'done';
+  const result = !reset || hasCursor ? await readChanges(history, reset) : 'done';
   if (!history.fresh()) return false;
   if (result === 'retry') return true;
   if (reset || result === 'invalid') {

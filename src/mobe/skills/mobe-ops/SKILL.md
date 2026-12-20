@@ -5,7 +5,8 @@ description: 显式选用的 mobe 运维参考。涵盖 daemon、adapter、组�
 
 # mobe-ops 能力面索引与运维
 
-此路径保留给显式选择 `mobe-ops` 的配置。操作员可在现有 harness 选用公开 `mobe` 技能。
+此路径保留给显式选择 `mobe-ops` 的配置。操作员命令的用法只写在公开 skill `skills/mobe/`
+（安装登录、agent 与模型、消息、飞书、PAC）；本文件只写运维细节，并按路径指向那里。
 受管会话的消息结算、PAC 请求和 OrgFS 交接见 [mobe-agent](../mobe-agent/SKILL.md)。
 
 ## 查询当前命令
@@ -36,9 +37,8 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 ## 能力面地图(按域)
 
 ### daemon 生命周期与诊断
-- `mobe init` — 创建 home 并启动 daemon(已含平滑重启逻辑),**不登录**:没有账号的 home 上只启动
-  bootstrap daemon 并提示 `mobe login`;`mobe login` — 首次登录由 daemon 一次性完成(显示验证 URL 与
-  用户码、`--no-open` 不开浏览器、设备登记失败仍退出 0 且 `device.ready:false`);`mobe doctor` — 健康检查
+- `mobe init`、`mobe login`、`mobe logout`、`mobe doctor` 的用法见公开 skill `skills/mobe/references/setup.md`。
+  运维要点：`mobe init` 已含平滑重启逻辑，**不登录**，没有账号的 home 上只启动 bootstrap daemon。
 - 输出约定(所有命令):`--json` 时 stdout 恰好一个 JSON 对象且必带 `ok`;`ok:false` 退出码为 1
   (`doctor` 有 fail 项、`adapter scopes check` 缺必需 scope 时也是),参数错误退出 2;进度、提示、确认
   只在 stderr,不要从 stdout 截取设备码或链接。
@@ -70,7 +70,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   文件损坏，或 daemon 正在 checkpoint，可重试）。日志 `cell.document_blocked`＝OrgFS 上该路径
   有本机不采纳的文档（旧写法、他人改写、另一身份的副本），本机在该 space 的写出被阻塞，其他 space
   照常。代码从不删除、改写或迁移这些文件与文档，也没有修复命令：一律照
-  `docs/guides/migration-cell-authority-uid.md` 人工处理（停机后离线备份并移走 cache 三文件、`mobe fs rm` 移走
+  `docs/guides/migration-cell-authority-uid.md` 人工处理（停机后离线备份并移走 cache 三文件、`mobe org fs rm` 移走
   本人的旧文档），文档移走后下一个 pass 自动写出并记 `cell.document_unblocked`。
   `carrier-deliveries` is not whole-terminal coverage. `permission=unsupported`
   means `coverage.permissionWait=false`, not "no permission wait". `turn-age=-`
@@ -95,9 +95,8 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `agent:<owner>:<machine>:<actor>`。id-form 开关打开后，官方地址是
   `agent:<owner>:<machine>:a.<id>`；开关打开前 `uri` 仍是名字形态。见
   `contract/identity/agent-naming.md`。
-- `mobe agent rename <name|a.id|uri> <new-display-name> [--json]` — 只改显示名；actor、
-  id、地址、home、grants、pins 都不变，改回 actor 名会清空 `displayName`。目前任何能调用
-  daemon 的人都可以改名（裁定 U2）。错误码：`AGENT_NOT_FOUND`（目标不存在）、
+- `mobe agent rename` 的用法见公开 skill `skills/mobe/references/agents.md`。改回 actor 名会清空 `displayName`；
+  目前任何能调用 daemon 的人都可以改名（裁定 U2）。错误码：`AGENT_NOT_FOUND`（目标不存在）、
   `AGENT_EXISTS`（名字被在用 agent 占用）、`INVALID_AGENT_NAME`（不是合法的裸名字）；
   已销毁 agent 的名字可以再用，新建的是一个新 agent（新 id，不继承旧 agent 的任何东西）；`AGENT_ERROR` 的消息以底层码
   开头，`DOMAIN_COMMAND_TIMEOUT` 表示结果未知，先 `mobe agent list` 复查再重试。
@@ -116,11 +115,8 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `{pid, epoch, version}`，PID 与 epoch 必须同时变化，after.version 必须等于已安装版本。
   直接启动或 supervisor 托管的替代进程都使用同一 120s 硬上限，不把 30s 无阶段进展
   误报为失败；只有替代进程退出、硬上限耗尽或旧 pid/epoch/version 仍在回答才发失败告警。
-- `mobe mobile pair|status|confirm|revoke` — 手机配对（旅程见 `docs/design/user-journey/mobile-pairing/journey.md`）。
-  `pair` 给出短码（5 分钟、最多 5 次）和手机要导入的引介码、配对码；手机发起后 `status` 的 pending 显示
-  `installationName` 与 `clientPublic`。`confirm <clientPublic>` 只在用户核对手机名称后执行，agent 不得代为确认；
-  `revoke --binding-id` 撤销单台手机。手机离不开电脑（决策 d-phone-needs-computer）。
-- `mobe logout --yes` — 删除本 home 的登录；home 仍绑定同一账号，换账号需要另一个 home。只在用户要求时执行。
+- 手机配对（`mobe mobile pair|status|confirm|revoke`）见公开 skill `skills/mobe/references/setup.md`。短码最多可用 5 次；
+  agent 不得代为 `confirm`。
 - `mobe version --json` — 除版本外报告 `installKind`（`script` / `developer-index` /
   `developer-vcs` / `developer-local`）、`track`、`persistentUpdateSource`（脚本安装为轨道 URL）与
   `installOrigin`（PEP 610 当前安装来源）。
@@ -143,13 +139,11 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - 组织网络：`mobe org create <org>` 建组织。客户端超时后用同名命令重试。daemon 会按创建者专属 intent 恢复，不会重复建 space。
   只有显式 `creating` / `partial` 状态表示创建未完成。生命周期标记缺失、缺少 state 或 JSON 损坏时按 ACL 绑定回退：有绑定为 `legacy-active`，无绑定为 `partial`。JSON 损坏、未知状态及无效/内容未到达的设备行会出现在 `org network --json` 的 `dataProblems` 与 doctor 警告中；设备行问题不阻断同一空间的其它有效设备。
   设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可同名重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
-  `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。`mobe org invite <org>` 生成不绑定特定受邀人的 `mobe://join#v3…` 长邀请链接
-  （另附可复制的 `mobe org join '<链接>'`；不再接受 `--user`，`--json` 不包含 `user` / `member` / `aclMember`；托管短链服务已退役，不再生成短链，
-  `--json` 也不再包含 `short` / `shortLinkReason`；链接含连接凭据，私发勿贴群，只发给被邀请人）；
-  把邀请链接私发给对方，由对方用 `mobe org join <链接|->` 加入。
-  用 `org list`、`org network [<org>]` 查看状态。退出后要重新加入时使用显式邀请链接，
-  `org join` 成功后清除本机退出记录。
-  `mobe org use <org>` 设置本 home 的默认组织，`--clear` 清除；`org list` 标出当前组织。
+  `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。加入、切换与邀请（`org join`、`org use`、`org list`、`org invite`）的用法见公开 skill `skills/mobe/references/setup.md`。
+  运维要点：`org invite` 只生成不绑定受邀人的 `mobe://join#v3…` 长链接；不再接受 `--user`，
+  `--json` 不含 `user` / `member` / `aclMember` / `short` / `shortLinkReason`（短链服务已退役）。
+  `org network [<org>]` 查看网络状态。退出后要重新加入时使用显式邀请链接，`org join` 成功后清除本机退出记录。
+  `org use --clear` 清除默认组织。
   `org leave <org> --yes` / `org remove <org> <u> --yes` 显式确认退出或移除；
   不带 `--yes` 时交互确认，非交互调用拒绝。预览列出设备、tailnet、authority 和断连影响。
   确认绑定预览的 operationId 和原始 deviceIds，CLI 自动携带这两个字段；直接 IPC 不能只传 confirmed=true。
@@ -164,7 +158,8 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `org delete` 拒绝隐式删除最后 authority。
   设备 key 在 `mobe login` 时生成；
   `mobe doctor` 的 `tailcat-sidecar`、`device-key` 两项缺失时为 warn，存在但无效时为 fail。
-- Tailnet 升级：daemon 与边车须同时升级到 stdio v7（跨机器的边车间控制协议仍为 v1，同机 daemon 与边车须同批升级），维护窗口先升级固定 authority；
+- Tailnet 升级：daemon 与边车须同时升级到 stdio v8 与对端控制协议 v2（同机 daemon 与边车须同批升级），
+  步骤见 `docs/guides/migration-sidecar-protocol-v8.md`；维护窗口先升级固定 authority；
   不支持混合版本或自动选举。旧邀请（含 v1 及带受邀人的 v2）会被拒绝，须重新签发 v3。
   成员表只由边车维护；Directory 是发布副本，不是准入来源。一次性离线迁移遇到
   `MIGRATION_AUTHORITY_MISSING` 时补齐明确的 owner 设备 pin，禁止任意选择设备（0.5.5.1.1）：
@@ -220,68 +215,16 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   统一返回错误码 `COMING_SOON`、消息 "mobe socialware install is coming soon"、退出码 1；**不会静默成功**。
 - 不要把退役的一级 `mobe install <app>` 当作别名；安装能力会在未来版本重新加入。
 
-### GUI 工作空间（源码模式）
-- 旧独立 GUI（`src/gui`）与旧 Tauri 外壳（`app`）已退场；组件化 UI 以仓库根 `gui/` 为唯一主线。最小原生壳在 `clients/native/`，运行 `mobe gui --no-open --json --port 0 --stdin-stop`，不启动或停止 daemon。
-- 当前公开入口只有 `mobe gui`（源码 checkout 先 `npm run build`，wheel 用内置 `_gui`；
-  两者都由同一个 Python 会话 host 提供）和 `mobe gui dev`（`npm run dev` 的 Vite 热更新，
-  Python host 在公开端口前反向代理它；已无 Node host 与 `npm start`）。`start|status|stop|upgrade` 已退役并返回
-  `INVALID_ARGUMENT`，没有兼容 shim，也不创建 `$MOBE_HOME/apps/gui/`。
-- `--ip`、`--port` 控制前端；默认 `127.0.0.1:4173`，端口冲突明确失败；`--port 0` 让 host 绑定空闲
-  loopback 端口，启动记录的 `port`/`url` 是实际端口（dev 模式是 host 的端口，不是 Vite 的）。
-  `--stdin-stop`（仅 POSIX）让 stdin EOF 或 `shutdown` 行像 SIGTERM 一样回收子进程但退出码为 0，
-  不加则不读 stdin；`--json` 启动记录契约见 `contract/cli/gui-startup-record.v1.json`。普通 `mobe gui`
-  只有两个目标：wheel 内置已校验的 `_gui`，或所在的源码 checkout；传 `--gui-home`
-  返回 `INVALID_ARGUMENT`，调用环境中设置 `MOBE_GUI_HOME` 返回
-  `GUI_CONFIG_CONFLICT`（该变量只是 launcher 交给子进程的内部变量）。
-  `mobe gui dev` 可用 `--gui-home` 或 `MOBE_DEV_GUI_HOME` 指向另一个工作树的
-  `gui/`；两者都未给出时，在源码 checkout 内直接使用其自身 `gui/`（只读，不创建工作树
-  或分支、不 `npm ci`；缺 `node_modules` 时自行执行 `npm --prefix gui ci --ignore-scripts`），
-  安装态无 checkout 时使用受管的精确 `sourceCommit` 工作树（发布 wheel 不含 GUI 源码：无显式源时 `gui dev` 以 `INVALID_ARGUMENT` 拒绝，请用 `--gui-home` 或源码 checkout）。启动输出中的
-  `gui_home`、`git_worktree`、`git_branch` 是所选目录的真实值。
-- `--with-dev-tools` 是开发工具层的唯一开关（没有环境变量可替代；`gui dev` 自带；wheel 与源码
-  checkout 都接受）。不带时 `/dev-tools/*`、`/docs-assets/*` 为 404。带上后页面右下角出现“开发”浮动球
-  （模块索引）；daemon 驱动且有 Swagger UI 文件时面板内有“API 文档”链接，在新标签页打开 host 的
-  `/docs`，沿用页面会话，不需要也不显示 bearer（`request_http` 自带的 bearer 文档页已删除，它的 `/docs` 是 404，
-  没有环境变量能再打开它）。启动记录的可选布尔键
-  `dev_tools`、`api_docs` 说明本次是否开启。
-- `--live-source` 是另一个独立开关：页面来自 GUI 源码（Vite 在 host 后面，改动即时生效），需要 Git、
-  Node、npm；单独使用时没有工具层（`/docs`、`/docs-assets/*`、`/dev-tools/*` 为 404）。
-  `mobe gui dev` 等价于 `--with-dev-tools --live-source`，与任一参数叠加结果不变。`--gui-home` 与
-  `MOBE_DEV_GUI_HOME` 只在 live source 下生效，否则 `--gui-home` 返回 `INVALID_ARGUMENT`（提示加
-  `--live-source`）。启动记录的可选布尔键 `live_source` 与 `hot_reload` 相同，不暴露 Vite 端口；
-  `mode` 仅在两个开关都开启时为 `dev`。
-- `gui dev` 服务就绪后默认只打开一次浏览器，`--no-open` 抑制；opener 抛错不另启服务。
-  SIGTERM/SIGINT 在 discovery/受管工作树/npm 安装、阻塞 opener、启动 JSON 前后和运行中
-  均按 143/130 退出，只回收本次已记录的进程组（Python host；dev 时的 Vite；contract-mock 时的 Contract Mock），不按端口清理。
-- 业务请求经 `request_http` 到 daemon，由会话 host 持有浏览器会话；daemon 驱动下 host 在自己的进程内提供
-  `request_http`，`mobe gui` 只起这一个 Python 子进程（`--json` 的 `backend_pid` 为 `null`，`backend_endpoint` 为空串；
-  contract-mock 才另有 Node 子进程）：安装态与源码态都是
-  同一个 Python host，`MOBE_GUI_BACKEND_DRIVER` 未设时默认 `daemon`（wheel 上
-  `contract-mock` 返回 `GUI_MOCK_UNAVAILABLE`，源码态须显式选择它）；`mobe gui` 在 home 的每种状态下都先确保 daemon
-  （没起就拉起，无 owner 的 home 起 bootstrap daemon；stderr `gui-daemon-ensure`），关闭 GUI 不停 daemon，
-  要停用 `mobe daemon stop`；home 目录不存在返回 `GUI_HOME_NOT_INITIALIZED`，daemon 拉不起时返回启动原语的错误。
-  登录、登出时 principal 在原 GUI 进程内换绑，GUI 地址与浏览器 origin 不变。`--no-open` 时一次性登录
-  URL 写入 0600 的 `launch.url`（`mobe gui --json` 的 `handoff_path`），不会打印到
-  stdout。旧的 HTTP 501 / `not implemented: mobe backend not wired` 占位已删除，
-  `GUI_INSTALLED_BACKEND_UNSUPPORTED` 不再存在；不得把 fixture、mock、空白页或 HTTP 200
+### GUI 工作空间
+- 启动方式、`--with-dev-tools` / `--live-source` / `--gui-home`、`--stdin-stop`、单 host 进程、退出码与
+  当前 NOT_RUN 项只写在 `docs/guides/gui-dev-mode.md`；升级冒烟（`dev_upgrade_smoke.py apply --gui`）见
+  `scripts/ops/README.md`。`mobe gui` 先确保 daemon（stderr `gui-daemon-ensure`），关闭 GUI 不停 daemon，要停用 `mobe daemon stop`。
+- 远程使用（SSH 隧道）：`mobe gui --no-open --json` 的 `handoff_path` 指向 0600 的 `launch.url`，内含带一次性
+  `#grant=…` 的 URL（handoff 完成起 60 秒内有效、只能用一次）。隧道本地端口等于远端端口，浏览器用 `127.0.0.1`：
+  `ssh -N -L <port>:127.0.0.1:<port> <host>`。
+- agent 代用户启动 GUI、而用户要从另一台机器打开时，必须在回复里立即、直接把 handoff 文件里的 URL 交给该用户，
+  不得写入日志、工单、提交信息或共享频道：这 60 秒内它就是登录凭据。不得把 fixture、mock、空白页或 HTTP 200
   当作真实登录/会话验收。
-- 远程使用（SSH 隧道）：`mobe gui --no-open --json` 的启动记录给出 `port` 与 `handoff_path`，
-  0600 文件（`launch.url`）里是带一次性 `#grant=…` 片段的完整 URL。隧道本地端口必须等于远端端口，
-  浏览器用 `127.0.0.1` 而不是 `localhost`（host 严格校验 Host/Origin）：
-  `ssh -N -L <port>:127.0.0.1:<port> <host>`。grant 自 handoff 完成起 60 秒内有效且只能用一次，
-  过期或使用后文件被删除，需重新启动；直接打开裸 origin 只会看到 SESSION_REQUIRED 页面
-  （“这个页面不能直接打开”）。agent 代用户启动 GUI、而用户要从另一台机器打开时，必须在回复里
-  立即、直接把 handoff 文件里的 URL 交给该用户（这是唯一入口），不得写入日志、工单、提交信息或共享频道：
-  这 60 秒内它就是登录凭据。`scripts/ops/dev_upgrade_smoke.py apply --gui`
-  （见 `scripts/ops/README.md`）把 `mobe gui --no-open --json --stdin-stop` 作为脚本的子进程、为本次升级的目标 home
-  启动 GUI，校验启动记录、监听端口与 daemon 身份，检查（及可选的 `--gui-hold-minutes`，此时登录凭据有效期等于保持时长、
-  最多 10 分钟）结束时关闭其 stdin 停止 GUI；检查失败则回滚升级。停服务之前它先用已安装的 CLI 短暂启动一次
-  `mobe gui --port 0 --stdin-stop` 探测（不是只读的：会短暂起 GUI host 并写一次性 grant 文件），该 home 已有前台 GUI
-  （`GUI_RUNTIME_BUSY`）时直接拒绝（exit 2，不停服务、不升级）；探测之后才出现的 GUI 仍由升级后的检查发现并回滚。
-  不读取 handoff，由 owner 自己读取。
-- Ctrl-C/正常退出只回收本次启动的 Python host、（dev 时的）Vite 与（contract-mock 时的）Contract Mock 进程组，不按名称或端口清理其他实例。
-  Git worktree 只是工作树隔离，不是安全沙箱。
-- 操作、参数、环境接线和当前 NOT_RUN 项见 `docs/guides/gui-dev-mode.md`。
 
 ### adapter(飞书网关)生命周期 —— 全部自动化,无需人工建应用
 
@@ -294,14 +237,12 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   不手改 schemaVersion，不删除状态。恢复后不要先启动新版，否则会再次迁移。
   备份在状态 SQLite 的 `adapter_model_backup` 表中，重复迁移不覆盖；pins 和 inbox 不回退。
   新建 home 没有旧备份，不能用此命令降级。旧版直接读取 schema 3 会明确拒绝。
-- `mobe adapter add <name> [--new]` — **自动创建或收养飞书 App**
-  并注册为 adapter；成功后自动尝试热加载到运行中的 daemon，结果见
-  `daemonReload`。设备授权流,需 TTY:无人值守时用伪终端代跑以获取授权链接并发给人点批准。
-  人只需点一次授权链接。
-- `mobe adapter add <name> --app-id ... --secret-file ...` — 只注册已有凭据的 App;
-  也用于给已有 adapter 补路由(`--route <name>=<chat_id> --force`)
-- `mobe adapter scopes authorize <name>` / `adapter scopes check <name>` — 租户 scope 申请/盘点。
-  已知缺失 scope 时,用可重复的 `mobe adapter scopes authorize <name> --scope <scope>`
+- 接入飞书 App 的操作员步骤（`adapter add`、`scopes authorize|check`、`status|start`、`route candidates|add`、
+  绑定 agent、往返验证）见公开 skill `skills/mobe/references/lark.md`。以下是运维细节。
+- `mobe adapter add <name> [--new]` 成功后自动尝试热加载到运行中的 daemon，结果见 `daemonReload`。
+  设备授权流需 TTY：无人值守时用伪终端代跑以获取授权链接并发给人点批准。
+  `adapter add <name> --app-id ... --secret-file ... --route <name>=<chat_id> --force` 覆盖同名 adapter 并补路由。
+- 已知缺失 scope 时,用可重复的 `mobe adapter scopes authorize <name> --scope <scope>`
   只生成 `open.feishu.cn/page/scope-apply` 预选权限链接;它不调用飞书写接口,也不改
   App 已声明能力。请人开权限一律给这个预选页,不要给需要用户自己查找权限的开发者后台页。
   当前「对未声明 scope 有效」的实证样本数仅为 1,不可据此断言它总有效。
@@ -312,20 +253,17 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - `mobe adapter reload` — **增量热加载**新/改 adapter 进运行中 daemon
 - `mobe adapter start/stop/status/list/remove`;`remove` 成功后也会自动尝试热加载，
   `list` 的 `agent` 列显示当前绑定
-- 入站绑定写在 agent 的 cell 文档里:`mobe agent cell show <agent> --json` 读出 cell 与 revision,
-  在 `members` 加 `{"ref": "<ref>", "role": "adapter"}`、在 `params."cell.members"."<ref>"` 写
-  `{"adapter": "<adapter>"}`,再 `mobe agent cell apply <agent> --expected-revision N --file CELL.json`;
-  去掉该成员即解绑。一个 agent 可绑多个 adapter;同一 adapter 被多个 agent 声明时路由失败关闭(无人接收)。
+- 入站绑定写在 agent 的 cell 文档里（步骤见 lark.md 第 4 步）；去掉该成员即解绑。一个 agent 可绑多个
+  adapter；同一 adapter 被多个 agent 声明时路由失败关闭（无人接收）。
   旧的 pin/unpin 与 authority 子命令已退役,见 `docs/guides/cell-authority-migration.md`
 - `mobe adapter user-auth check|complete` — lark-cli 用户凭据检查与设备流收尾
 - `mobe adapter identities` — 平台身份 ↔ mobe owner 映射(白名单校验源)
 - 本机 agent 与 adapter 不得同名。adapter create/add/onboard/start 与 agent create/start
   会拒绝冲突；例如 agent 用 `worker`，adapter 用 `worker-feishu`。`--force` 不绕过此检查。
   旧配置中的冲突由 `mobe doctor` 报 warn；`doctor --fix` 不改名，需人工重建 adapter。
-- 路由前提:机器人必须先被发过消息才有 chat id;新 App 让对方先 DM 一句
 
 ### PAC workflow 与 routine
-- workflow plan/run/status/list/inspect/cancel 是图的高级入口；complete/fail 携带当前 request-id 与 reason-ref。
+- `workflow plan|run|inspect|list|cancel` 的操作员用法见公开 skill `skills/mobe/references/workflows.md`；complete/fail 携带当前 request-id 与 reason-ref。
 - `mobe workflow gc --dry-run [--json]` 只读预览下一次有界回收会删除的 workflow-owned
   worker agent；不带 `--dry-run` 会拒绝。选择规则与 daemon 内独立 PAC GC 服务相同，
   借用 actor（即使名字以 `wf-` 开头）、未关闭图、清理未完成、在线或 cell 绑定了 adapter
@@ -380,10 +318,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
 ```
 
 ### Workflow 图与公共订阅
-- `mobe workflow plan FILE` validates a draft and `workflow run FILE` publishes
-  one managed graph with frozen structure. `workflow inspect/list` are the read surface.
-- `mobe workflow cancel GRAPH` closes a graph and reclaims only its owned workers;
-  borrowed actors remain externally owned.
+- Plan, run, inspect, list and cancel: see `skills/mobe/references/workflows.md`.
 - `mobe workflow complete/reset GRAPH NODE` uses the current request and evidence;
   reset is explicit rework and never an automatic retry.
 - `mobe workflow worker stop|restart GRAPH ACTOR` controls only graph-owned workers.
@@ -520,17 +455,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   保存选择。绑定时经本机 Magpie 做一次最小推理，网关拒绝时返回脱敏的 `gatewayStatus`。
   `mobe agent start jev --name NAME` 使用已保存模型和普通网关凭据。请求可覆盖同一实例下的模型。
   (headless claude 必带 --dangerously-skip-permissions)
-- **起测试用的隔离 daemon 必须设 `MOBE_NETWORK_ISOLATED=1`**(见 `docs/guides/network-isolation.md`):只允许 loopback
-  endpoint,不做监听推导、对端发现、转发、gossip、用量抓取;设了但为空或拼错 ⇒ 拒启。起来后看
-  daemon 起来后确认 `MOBE_NETWORK_ISOLATED` 生效（由 daemon 实际生效的状态算出,⛔ 不是回显环境变量）:
-  一级 `mobe ps` 已随 R7 退役；测试/工具读 daemon IPC `ps` 的 `zenoh.isolated`,操作员看 `mobe doctor --json` 的
-  `zenoh` 检查项。只靠 `MOBE_PEER_DISCOVERY=0` ⛔ 不算隔离。
-  隔离 daemon 的 `org create` 只建本地 org/directory/ACL space，返回 `tailnetInitialized=false` 和 null 发布字段；
-  不启动 sidecar，也不能用 `org invite`/`org join`。需要真实 membership 时改用 `tailcat_forwarding=True` 的本机 labrelay 拓扑。
-- 自动升级(03:17/15:17)固定检查公网源，并与手动升级共用上述 exact-commit
-  `uv.lock` 约束路径；缺锁/导出失败不做未锁定安装，高于公网的版本以
-  `declinedDowngrade` 跳过。需要升级时它只安装、**不重启**:装好后 daemon 仍跑旧代码,主人会收到"新版本已安装,等待确认后重启"。
-  确认切换:`mobe daemon upgrade apply [--json]`(主人自己运行,或让任一 agent 代为运行);没有待重启时它什么都不做。
+- 测试 daemon 的网络隔离（`MOBE_NETWORK_ISOLATED=1`）规则只写在 `docs/guides/network-isolation.md`。
+  操作员确认是否生效看 `mobe doctor --json` 的 `zenoh` 检查项。
+  隔离 daemon 不能 `org invite`/`org join`；需要真实 membership 时改用 `tailcat_forwarding=True` 的本机 labrelay 拓扑。
+- 自动升级装好新版本后的重启规则见上文 `mobe config set autoUpgrade` 一条；`mobe daemon upgrade apply [--json]`
+  可手动切换，没有待重启时它什么都不做。
   `mobe daemon upgrade status --json` 的 `pendingRestart` 是待重启记录，`pendingRestartState` 表示这条记录现在是否还需要处理：
   `waiting` = 还在跑旧代码，需要重启；`applied` = daemon 在安装之后已经重启过，不用再重启；
   `unverified` = daemon 没有应答，`daemon upgrade apply` 会重新检查。判断要不要重启看 `pendingRestartState`，
@@ -584,8 +513,9 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   `mobe agent config rebind <name> --rollback <receipt-id> [--json]`；它重验 receipt、hash 和
   静止状态，恢复原 binding 后清理该次发布的 revision。遇到 `AGENT_CONFIG_CAS_MISMATCH`、
   `AGENT_INCARNATION_MISMATCH` 或 drift 错误时停止，不要覆盖现场。
-- `mobe message inbox <actor> [--json]` — 人查看某个本机 actor 的收件箱(待处理消息 +
-  系统通知,含正文)。发件箱看 `mobe message outbox list --actor <actor> [--json]`(它发出、仍在
+- 操作员以用户身份发送、回复、建群与 @、查投递状态和会话记录的用法见公开 skill
+  `skills/mobe/references/messages.md`。下面是排障与 agent 侧细节。
+- `mobe message inbox <actor> [--json]` 查看收件箱。发件箱看 `mobe message outbox list --actor <actor> [--json]`(它发出、仍在
   排队的消息)。**只读**:不取走、不 ack、不清通知,
   agent 之后照样收到。MCP 的 `harness_read` 和 daemon 的 `message.pending.list` 会记录投递已读，
   运维排查使用上面的只读 inbox 命令。会话内处理投递参见 [mobe-agent](../mobe-agent/SKILL.md)。
@@ -607,14 +537,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
        reply 或 ack。
      - `mobe message ack <messageId> --from <自身>`:不需回复时结算。
      - `mobe message outbox list [--json]`:出站队列里尚未送达的消息(该命令不接受 `--from`)。
-     - 看会话记录(只读,不取走、不 ack;daemon 方法 `conversations.list` / `conversations.history`):
-       - `mobe message conversation list [--limit N] [--cursor C] [--json]`:
-         会话(conversation cell,`c.…`)按最新在前,翻页用上一页给出的 `--cursor`。
-       - `mobe message history --conversation <c.…> [--mode tail|older|after] [--cursor C] [--limit N] [--json]`:
-         一个会话的消息记录,往前翻用输出末行给出的 `--conversation … --mode older --cursor …`。
-       - 身份:worker 会话内默认读自己(带会话 fence);会话外默认是本机 operator `user:<owner>`,
-         看某个 agent 的视角加 `--on-behalf-of <agent>`。`message send --conversation` 仍是旧
-         `conversationId`,不是 `c.` id。
+     - 会话记录(用法见 messages.md)只读,不取走、不 ack:`mobe message conversation list [--limit N] [--cursor C]`,
+       `mobe message history --conversation <c.…> [--mode tail|older|after] [--cursor C] [--limit N]`。
+       worker 会话内默认读自己(带会话 fence);会话外默认是本机 operator `user:<owner>`,
+       看某个 agent 的视角加 `--on-behalf-of <agent>`;往前翻用 `--mode older` 和上一页的 cursor。
+       `message send --conversation` 仍是旧 `conversationId`,不是 `c.` id。
      - `mobe agent top`:显示进程指标与待投递队列计数 `Q`。
   3. 单条投递只显示摘要时，用 `mobe message read` 或 `harness_read_body` 取正文。批次处理按
      [受管会话指南](../mobe-agent/SKILL.md) 中的 inline 和 spill 说明。
@@ -646,7 +573,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   (`<mobe home>/agents/<名>/workspace`)或自己会话工作目录下的文件。mobe home 里的
   其它文件(secrets、配置、别的 agent 的 home)和 daemon 状态目录一律不能发;指向那里的
   符号链接同样被拒。要发的截图/导出先存进工作目录再发。
-  报 `reason: caller-not-authenticated` 说明这次调用没带会话凭证(不是由 `mobe claude`
+  报 `reason: caller-not-authenticated` 说明这次调用没带会话凭证(不是由 `mobe agent start claude`
   或 daemon 启动的会话),与路径无关:任何文件都不能附带。
   ⚠️ MCP 的 harness_send / harness_reply 只能发文字,**不能**据此认为飞书只能收文字;要发文件就用上面的 CLI。
 - OrgFS 本地文件导入和导出见 [OrgFS 交接](../mobe-agent/references/orgfs.md)。导出遇到已有文件会返回
@@ -674,4 +601,4 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
 - 派单编排:`.agents/skills/mobe-workflow/SKILL.md`(repo 内)
 - E2E 验收:`.agents/skills/mobe-e2e/SKILL.md`(repo 内)
 - 本 skill 与实现有出入时:以 `--help` 和源码为准,并在同一 PR 更新本文件
-  (CI 要求每个 PR 显式声明 Skill-Impact,见 .github/workflows)。
+  (PR 正文写 `Skill-Impact:`;CI 只提醒,不阻断,见 CONTRIBUTING.md)。

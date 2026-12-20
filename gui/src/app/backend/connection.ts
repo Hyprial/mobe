@@ -7,6 +7,7 @@ import {
 } from '../../client';
 import { createGeneratedClient, methodMetadata } from '../../client/generated';
 import { watchSubscription } from '../../client/subscription';
+import { isCanonicalUserUri } from '../../lib/user-address';
 import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from './types';
 
 /**
@@ -199,7 +200,7 @@ function createHistoryWatcher(
 ) {
   let retired = false;
   type Watch = NonNullable<ManagedBackendConnection['watchHistory']>;
-  let selection: { documentId: string; notify: Parameters<Watch>[1] } | undefined;
+  let selection: { documentId?: string; directPeer?: string; notify: Parameters<Watch>[1] } | undefined;
   let close: (() => void) | undefined;
   let revision = 0;
   const visible = () => typeof document !== 'undefined' && document.visibilityState !== 'hidden';
@@ -217,7 +218,10 @@ function createHistoryWatcher(
       }
       const stop = watchSubscription({
         conversationId: scope?.documentId,
-        open: (signal, receive) => subscribe(scope ? { conversationId: scope.documentId } : {}, signal, receive),
+        open: (signal, receive) => subscribe(
+          scope?.directPeer ? { directPeer: scope.directPeer } : scope?.documentId ? { conversationId: scope.documentId } : {},
+          signal, receive,
+        ),
         notice(event) {
           if (current !== revision || retired) return;
           const changed = observeCatalog(event.epoch, event.phase);
@@ -239,9 +243,10 @@ function createHistoryWatcher(
       else close = stop;
     });
   }
-  const watchHistory: Watch = (documentId, notify) => {
+  const watchHistory: Watch = (documentOrPeer, notify) => {
     if (retired) return () => {};
-    const scope = { documentId, notify };
+    const scope = isCanonicalUserUri(documentOrPeer)
+      ? { directPeer: documentOrPeer, notify } : { documentId: documentOrPeer, notify };
     selection = scope;
     update();
     return () => {

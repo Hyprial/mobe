@@ -9,7 +9,7 @@ from mobe.identity import read_login_generation
 from mobe.kernel import canonical_user_uri, is_user_id_segment, parse_user_uri
 
 
-def _binding(app, caller) -> tuple[str, int] | None:
+def operator_binding(app, caller) -> tuple[str, int] | None:
     if caller.via != "operator" or caller.on_behalf_of is not None or caller.sender != caller.subject:
         return None
     uid = app._bound_inbox_uid()
@@ -32,7 +32,7 @@ class PageReceipts:
         self.caller = caller
         self.rows: list[tuple[Any, dict]] = []
         try:
-            self.binding = _binding(app, caller)
+            self.binding = operator_binding(app, caller)
         except (OSError, RuntimeError, ValueError):
             self.binding = None
 
@@ -63,7 +63,7 @@ class PageReceipts:
             return
         try:
             results = lookup(self.binding[0], tuple(message for message, _ in self.rows))
-            if self.binding != _binding(self.app, self.caller):
+            if self.binding != operator_binding(self.app, self.caller):
                 return
         except (OSError, RuntimeError, ValueError, TypeError, LookupError, sqlite3.Error):
             return

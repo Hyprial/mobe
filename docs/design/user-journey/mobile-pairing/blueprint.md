@@ -1,0 +1,193 @@
+# 手机配对：服务蓝图
+
+> **状态**　草稿，待负责人与瑞华核对（#1568），编号前缀 MP，与[产品旅程](journey.md)逐步对应。已定行为是临时参考（[d-mobile-pairing-journey](../../../reference/decisions.md#d-mobile-pairing-journey)），#1478 正按它实现，首批已由 #1499 合入；#1345、#1437 完成后修订。本文按 2026-12-21 的 `origin/dev`（`711da4aa47`）核对，不改变已上线行为，实现另开 `impl` 议题。
+
+## 已定事项
+
+1. 配对由电脑端「设置 → 设备 → 连接手机 → 配对手机」发起，显示配对二维码，同时显示 8 位短码和倒计时；二维码里同时装着引介码和配对码（#1476，[d-mobile-pairing-journey](../../../reference/decisions.md#d-mobile-pairing-journey)）。
+2. 手机扫码后由电脑端按手机名称允许，用户不接触 `clientPublic`。
+3. 不改变配对码、短码、5 分钟有效期（`PAIRING_TTL_MS = 300_000`）与最多 5 次尝试（`MAX_PAIR_ATTEMPTS = 5`），两者都在 `src/mobe/core/edge/api/request_catalog/mobile/codec.py`。粘贴 JSON 保留为手机上的「手动配对」。
+4. 手机离不开电脑，所有读写都经已配对电脑上的 daemon（[d-phone-needs-computer](../../../reference/decisions.md#d-phone-needs-computer)）。
+5. **允许只由用户本人在电脑上做**（[d-pairing-allow-on-computer](../../../reference/decisions.md#d-pairing-allow-on-computer)，本 PR 新增）：开始配对可以「告诉 mobe」，但 mobe 不执行 `mobe mobile confirm <id>`，也不用通用确认卡片代为允许。通用确认卡片在桌面与手机共用（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)），而配对的允许不能由任何手机作答。
+6. 主路径是「告诉 mobe」（[d-mobe-first](../../../reference/decisions.md#d-mobe-first)）；扫码、允许、拒绝、手机连新电脑以 GUI 为先，理由写在产品旅程各步。
+
+## 用词
+
+产品旅程不出现系统用语。GUI、手机 App 和 CLI 帮助文本按下表写（沿用旧稿「用词」一节）；`clientPublic`、`nodekey`、`targetHost`、`bindingId` 不出现在界面上，排错时放在「详细信息」里。
+
+| 产品旅程 | GUI、手机与 CLI 帮助 | 代码与契约 |
+| --- | --- | --- |
+| 连接手机 | 设置 → 设备 → 连接手机 | `DevicePageView.tsx`、`MobilePairingDialog.tsx` |
+| 配对二维码 | 配对二维码 | `pairingLink`（`mobe://pair?v=1&…`） |
+| 8 位短码 | 配对短码 | `shortCode`（`^[1-9][0-9]{7}$`） |
+| 电脑的连接信息 | 引介码（只在「手动配对」和 `--json` 中出现） | `introCode` |
+| 一次性配对码 | 配对码（同上） | `pairingCode` |
+| 手机的名称 | 本机设备名称 | `installationName` |
+| 正在等待的手机 | 等待允许的手机，短编号 | `pending`、`requestId`（8 位十六进制） |
+| 允许 / 拒绝 | 允许 / 拒绝 | `mobile.pair.confirm` / 无（MP-G2） |
+| 已配对的手机 | 已配对的手机 | `bindings[]`，`status` 为 `ACTIVE` |
+| 撤销 | 撤销 | `mobile.pair.revoke`，`status` 为 `REVOKED` |
+
+### 配对里的三样东西
+
+| 名称 | 内容 | 作用 | 有效期 |
+| --- | --- | --- | --- |
+| 引介码 | 电脑的 Tailcat 地址、转发公钥、端口和 `targetHost` | 让手机找到并认出这台电脑。不是秘密，但必须完整 | 端口和转发密钥不变就一直有效 |
+| 配对码 | 一次性高熵秘密和过期时间 | 证明手机拿到的是电脑刚刚发出的邀请 | 5 分钟，最多尝试 5 次 |
+| 配对短码 | 8 位数字，替代配对码中的秘密，便于手输 | 同上 | 与配对码相同 |
+
+只有短码不够：手机还需要引介码才知道去哪台电脑（MP-Q1）。二维码（`pairingLink`）装的是引介码和配对码的秘密，不装短码（#1499）。
+
+## 初态
+
+| 编号 | 初态 |
+| --- | --- |
+| S0（旧 P0） | 电脑已登录、daemon 运行，手机还没装 App |
+| S1（旧 P1） | 手机已装 App，从未配对过 |
+| S2（旧 P2） | 手机已与这台电脑配对 |
+| S3（旧 P3） | 手机已与另一台电脑配对，要再加这台 |
+
+## mobe 的执行方式
+
+「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/references/setup.md`](../../../../skills/mobe/references/setup.md)「Pair a phone」调用 `mobe mobile` 命令，命令再调用 `mobile.pair.*`。这四个方法在 #1499 后对本机 GUI 开放（`audience` 为 `local-operator`、`internal`，`httpExposed: true`，身份绑定 `none`），仍不在手机白名单上（`tests/daemon/mobile/test_methods.py::test_mobile_pair_methods_stay_off_the_phone_whitelists`）。四个方法的 `confirmation` 都是 `none`：daemon 分不出调用者是用户本人还是 mobe，「mobe 不代为允许」今天只靠 skill 约束（MP-G12）。
+
+手机一侧的配对请求和状态轮询不是 daemon request 方法：手机经手机入口发送配对帧，由 `src/mobe/core/edge/api/request_catalog/mobile/admission.py` 交给 `MobileAccessStore.handle_pair_request` / `handle_pair_status`（`state.py`），`openapi.json` 里没有对应的 `operationId`。尝试次数用完时这条路径返回 `RATE_LIMITED`。
+
+## 逐步对照
+
+旧编号写在每节标题后，便于对照。
+
+### MP-1 得知并安装手机 App（旧 H1）
+- mobe：skill `setup.md`「Pair a phone」第一段（iPhone 用 TestFlight，Android 用发布的 APK）；没有命令，mobe 用文字说明
+- 确认：无
+- daemon：无，本机说明
+- 错误：TestFlight 需要邀请时说明找管理员，不给无效链接
+- GUI：「设置 → 设备 → 连接手机」窗口里**没有**安装说明（`gui/src` 中没有 TestFlight 或 APK 字样，MP-G4）
+- CLI：`mobe mobile status` 在没有已配对手机时**不**提示安装方式（`commands.py::_render_status`，MP-G15）
+- 手机：安装后首页是「扫码配对」（`mobile-shell.tsx`「配对并连接目标电脑」一节）
+- 缺口：MP-G4、MP-G9、MP-G15、MP-Q2、MP-Q4
+
+### MP-2 开始配对（旧 H2）
+- mobe：skill `setup.md`「Pair a phone」，命令 `mobe mobile pair`；但人类可读输出把二维码画在 mobe 自己的终端里，用户在对话中看不到，`--json` 又会把一次性配对码带进对话。mobe 应让 GUI 打开「连接手机」并生成二维码，这一能力缺失（MP-G10，同 AC-G14）
+- 确认：无。在用户允许之前没有手机能读写；但会启用手机入口端口（`mobile.pair.create` 的 `port`，默认 7449）
+- daemon：`mobile.pair.create`（返回 `targetHost`、`expiresAtMs`、`generation`、`pairingCode`、`shortCode`、`introCode`、`pairingLink`）
+- 错误：`FORWARDING_UNAVAILABLE`（转发边车未就绪）、`SIDECAR_EXPOSE_UNSUPPORTED`（边车版本过旧）、`TARGET_UNRESOLVED`（未登录或没有可信 owner）、`DAEMON_RESTORING`、`INVALID_ARGUMENT`、`DAEMON_ERROR`；GUI 已把前两个与 `DAEMON_RESTORING`、`TARGET_UNRESOLVED` 写成中文（`use-mobile-pairing-controller.ts`）
+- GUI：「设置 → 设备 → 连接手机」→「配对手机」，显示二维码、两组四位的短码和倒计时，过期后二维码变灰并给「重新生成」（`MobilePairingDialog.tsx`）
+- CLI：`mobe mobile pair [--port <端口>] [--json]`：先打印短码与过期时间，再用半块字符画二维码；引介码与配对码 JSON 只在 `--json` 中
+- 手机：不适用
+- 缺口：MP-G10、MP-G11（二维码只在发起的那一端可见；再次 `create` 会作废上一个码）
+
+### MP-3 用手机扫码（旧 H3）
+- mobe：不适用（GUI 为先）
+- 确认：手机系统的相机权限
+- daemon：无 request 方法；手机经配对帧发起请求（`admission.py`、`state.py::handle_pair_request`）
+- 错误：二维码不是 mobe 配对码、码已过期由手机本地判断（`gui/src/app/backend/mobile-pairing.tsx`）；码过期或无效时配对帧返回的错误码 UNKNOWN（未逐一核对 `state.py` 的分支与手机文案的对应）
+- GUI：电脑窗口保持显示，每 2 秒读一次 `mobile.pair.status`
+- CLI：不适用
+- 手机：「扫码配对」用 WebView 相机加 jsQR 解码（#1499 不用 Tauri 扫码插件，理由见该 PR）；iOS `NSCameraUsageDescription`、Android `CAMERA` 权限；设备名称默认按 user agent 取「iPhone」「iPad」「Android 手机」，不是具体型号
+- 缺口：MP-G5（默认名称不含型号）、MP-Q2
+
+### MP-4 不能扫码时手动配对（旧 H3b）
+- mobe：不适用（GUI 为先）
+- 确认：无
+- daemon：同 MP-3
+- 错误：每次配对帧计一次尝试，秘密不符返回 `CALLER_NOT_AUTHORIZED`（`pairing-secret`），已满 5 次后再试返回 `RATE_LIMITED` 并作废等待项（`state.py::handle_pair_request`）；手机是否显示剩余次数 UNKNOWN
+- GUI：「手机无法扫码？」展开引介码，供复制
+- CLI：`mobe mobile pair --json` 输出 `introCode`
+- 手机：「手动配对（粘贴引介码，输入配对短码）」：先导入引介码，再输 8 位短码或粘贴配对码 JSON
+- 缺口：MP-Q1（引介码怎样带到手机上）
+
+### MP-5 在电脑上允许（旧 H4）
+- mobe：skill `setup.md`「Pair a phone」：`mobe mobile confirm` 不带参数只读，列出等待的手机名称、过期时间和短编号；mobe 把名称告诉用户、请用户在电脑上点「允许」。按已定事项 5，mobe 不执行 `mobe mobile confirm <id>`；今天 skill 仍写着「用户核对后可以运行 `mobe mobile confirm ID`」，与本步不一致（MP-G12）
+- 确认：不是通用确认卡片，而是电脑「连接手机」窗口里的「允许手机连接？」提示本身（名称、剩余时间、「允许」「稍后决定」），只出现在电脑上
+- daemon：`mobile.pair.status`（`pending` 带 `installationName`、`clientPublic`、`requestId`），`mobile.pair.confirm`（`clientPublic` 或 `requestId` 二选一）
+- 错误：`PREVIEW_EXPIRED`（没有等待或已过期）、`TARGET_NOT_FOUND`（还没有手机或编号不匹配）、`AMBIGUOUS_TARGET`（短编号匹配多台，`request-id-ambiguous`）、`INVALID_ARGUMENT`、`TARGET_UNRESOLVED`、`DAEMON_RESTORING`、`DAEMON_ERROR`；结果不明时 GUI 报告为不明并重新读取，不重发
+- GUI：`MobilePairingDialog.tsx` 的「允许手机连接？」，用 `pending.clientPublic` 调 `confirm`；提示只在窗口打开时出现，没有通知中心提醒（MP-G4、MP-Q3）
+- CLI：`mobe mobile confirm` 列出等待项；`mobe mobile confirm <id>` 允许，没有 y/N 提问也没有 `--yes`（由用户本人在终端运行）
+- 手机：显示「等待目标电脑确认」和设备名称；不能在手机上允许（方法不在手机白名单）
+- 缺口：MP-G4、MP-G12、MP-Q3
+
+### MP-6 拒绝不认识的手机（旧 H4b）
+- mobe：不适用（GUI 为先）；没有拒绝命令
+- 确认：无（拒绝只会减少访问）
+- daemon：无，拒绝或作废等待请求的方法缺失（MP-G2）
+- 错误：不适用
+- GUI：只有「稍后决定」，只隐藏这台手机的提示，请求等到过期（`use-mobile-pairing-controller.ts` 文件头）
+- CLI：无 `mobe mobile reject`（`mobe mobile --help` 只列 `pair`、`status`、`confirm`、`revoke`）
+- 手机：「电脑拒绝了配对」提示 UNKNOWN（daemon 没有拒绝状态可报）
+- 缺口：MP-G2、MP-G4、MP-G6
+
+### MP-7 两端都连上（旧 H5）
+- mobe：不适用（GUI 为先）
+- 确认：无
+- daemon：`mobile.pair.status`（`pending.status` 变为 `CONFIRMED`，`bindings[]` 出现新的 `ACTIVE` 项）；手机经 `handle_pair_status` 取回结果
+- 错误：手机连不上时手机端重试，不要求重新配对；版本不兼容由手机端提示「请升级手机应用」或「请升级目标电脑上的 mobe 服务端」（`mobile-shell.tsx`）
+- GUI：「已允许『…』，等待手机完成连接…」，随后出现在「已配对的手机」
+- CLI：`mobe mobile status`
+- 手机：进入对话列表；「已配对，但暂时连不上这台电脑」的确切文案 UNKNOWN
+- 缺口：无
+
+### MP-8 查看已配对的手机（旧 H6 前半）
+- mobe：skill `setup.md`「Pair a phone」，命令 `mobe mobile status --json`
+- 确认：无
+- daemon：`mobile.pair.status`
+- 错误：`DAEMON_RESTORING`、`TARGET_UNRESOLVED`、`DAEMON_ERROR`；恢复中不显示成没有手机
+- GUI：「连接手机」窗口的「已配对的手机」（名称、配对时间、撤销）
+- CLI：`mobe mobile status`；人类可读输出逐行打印 `targetHost`、`generation`、`clientPublic`、`bindingId`（`commands.py::_render_status`），与「用词」相反（MP-G14）
+- 手机：手机上的「已配对的目标电脑」列出电脑，不列其他手机
+- 缺口：MP-G14
+
+### MP-9 撤销一台手机（旧 H6 后半）
+- mobe：skill `setup.md`「Pair a phone」，命令 `mobe mobile revoke --binding-id <编号> --json`；mobe 先用 `status` 按名称找到编号，名称对应多台时先问用户（CLI 不能按名称选，MP-G7）
+- 确认：是。说明撤销哪台、立即失去访问、要重新配对、其他手机不受影响（d-confirm-request 卡片）。卡片在手机上作答也只会减少访问，不受已定事项 5 限制
+- daemon：`mobile.pair.revoke`（`bindingId` 或 `clientPublic`）
+- 错误：`TARGET_NOT_FOUND`、`INVALID_ARGUMENT`、`TARGET_UNRESOLVED`、`DAEMON_RESTORING`、`DAEMON_ERROR`；结果不明时先读 `status`，不重发
+- GUI：「已配对的手机」→「撤销」→「撤销手机」确认框（「取消」「撤销」）
+- CLI：`mobe mobile revoke --binding-id <编号> | --client-public <公钥> [--json]`，执行前不提问、没有 `--yes`（MP-G13）
+- 手机：被撤销后退回未配对页并可重新配对（`mobile-shell.tsx` 按 `revoked` 退役连接）；「这台电脑已撤销本机的访问」的确切文案 UNKNOWN。最后一台撤销后关闭手机入口端口（`state.py::_sync_exposed_port`，是否已实测 UNKNOWN）
+- 缺口：MP-G7、MP-G13、MP-G14
+
+### MP-10 手机再连一台电脑（旧 H7）
+- mobe：不适用（GUI 为先，在新电脑上开始配对时同 MP-2）
+- 确认：同 MP-5，在新电脑上允许
+- daemon：新电脑上的 `mobile.pair.*`；两台电脑的准入名单互不相干
+- 错误：引介码与电脑不匹配（电脑重装或转发密钥已换）时手机提示重新扫码；`status` 的 `targetHost` 与手机记录不同
+- GUI：同 MP-2 至 MP-7
+- CLI：同 MP-2
+- 手机：手机壳保存多台电脑并可切换（`mobile-shell.tsx` 的 `hosts`、「已配对的目标电脑」）；「添加电脑」入口的确切文案 UNKNOWN
+- 缺口：无
+
+## 缺口
+
+旧稿的缺口全部保留，旧编号写在括号里；状态按 `711da4aa47` 核对。
+
+| 编号 | 层 | 缺口 | 状态 |
+| --- | --- | --- | --- |
+| MP-G1（旧 D1） | daemon、契约 | `mobile.pair.*` 只对 CLI 开放 | 已关闭：#1499 开放给本机 GUI，仍不在手机白名单 |
+| MP-G2（旧 D2） | daemon、契约 | 没有拒绝或作废等待请求的方法 | 未实现 |
+| MP-G3（旧 D3） | 契约 | 定义配对二维码内容 | 已实现为 `mobe://pair?v=1&…`（#1499），即 MP-Q2 的候选 (a)；负责人裁定仍待定 |
+| MP-G4（旧 G1） | 电脑端 GUI | 「连接手机」：安装指引、配对面板、确认框、设备列表与撤销 | 部分实现（#1499）：配对面板、允许提示、列表与撤销已有；安装指引、「拒绝」、窗口外的提醒（通知中心）未实现 |
+| MP-G5（旧 M1） | 手机壳 | 扫码、相机权限、默认名称取型号；首页以扫码为主，粘贴 JSON 降为高级选项 | 大部分实现（#1499）；默认名称只分 iPhone、iPad、Android，不含型号 |
+| MP-G6（旧 C1） | CLI | `confirm` 参数可选、按等待项确认；新增 `mobe mobile reject` | `confirm` 已实现（#1499）；`reject` 未实现，依赖 MP-G2 |
+| MP-G7（旧 C2） | CLI | `revoke` 可按名称或序号选择 | 未实现 |
+| MP-G8（旧 C3） | CLI | `pair` 短码与过期时间在前，终端画二维码，JSON 只在 `--json` | 已实现（#1499） |
+| MP-G9（旧 U1） | 用户文档 | 安装页：TestFlight 邀请、APK 下载与「允许安装未知来源」 | 未实现（`docs/guides/ios-testflight.md` 面向发布者，不是用户安装页） |
+| MP-G10 | mobe、GUI | mobe 不能让 GUI 打开「连接手机」并生成二维码；在终端运行 `pair` 时用户看不到二维码，`--json` 会把一次性配对码带进对话 | 新增，与 AC-G14 同一能力 |
+| MP-G11 | daemon、GUI | 二维码只在发起的那一端可见：`mobile.pair.status` 不返回 `pairingLink` 或 `shortCode`，GUI 的会话只存在于窗口自身；`create` 会作废上一个等待项（`state.py::create` 先 `_tombstone`），两端先后发起会互相作废 | 新增 |
+| MP-G12 | skill、daemon | skill 仍允许 mobe 在用户核对后运行 `mobe mobile confirm ID`，与已定事项 5 不符；`mobile.pair.confirm` 的 `confirmation` 为 `none`，daemon 分不出调用者是不是 mobe | 新增。skill 改为只读列出并请用户在电脑上允许；是否需要技术约束待评估 |
+| MP-G13 | CLI | `mobe mobile revoke` 执行前不提问、没有 `--yes`，与 d-confirm-request「删除类命令先确认」不一致 | 新增 |
+| MP-G14 | CLI | `status`、`confirm <id>`、`revoke` 的人类可读输出打印 `targetHost`、`clientPublic`、`bindingId`，与「用词」不符 | 新增 |
+| MP-G15 | CLI | 没有已配对手机时 `mobe mobile status` 不提示安装方式（旧 H1 的 CLI 一行） | 新增（旧稿写在步骤里，未进缺口表） |
+
+## 待决定
+
+| 编号 | 问题 | 候选 | 现状 |
+| --- | --- | --- | --- |
+| MP-Q1（旧 P1，即 MP-P1） | 手输短码时引介码从哪里来 | (a) 电脑端「复制配对链接」，经隔空投送、聊天发到手机，手机打开链接导入引介码再手输短码；(b) 手机和电脑登录同一账号时由账号目录查到这台电脑的引介信息（今天手机不单独登录账号，需评估）；(c) 不支持手输，只支持扫码和链接 | 今天电脑窗口展开引介码供复制，搬到手机靠用户自己 |
+| MP-Q2（旧 P2） | 二维码内容 | (a) `mobe://pair?…` 深链，已装 App 时直接打开，未装时系统相机无反应；(b) `https://` 下载页地址，引介码与配对码放在 `#` 片段，已装 App 时由通用链接打开，未装时打开安装说明 | #1499 实现为 (a)，待负责人裁定 |
+| MP-Q3（旧 P3） | 允许提示的位置 | 只在「连接手机」窗口里，还是在任何页面都提醒（窗口关掉后才收到请求时） | 今天只在窗口里 |
+| MP-Q4（旧 P4） | Android 分发 | 候选 APK 在 GitHub Releases 的预发布中；是否给用户一个固定下载地址 | 未定（[d-android-persistent-key](../../../reference/decisions.md#d-android-persistent-key)） |
+
+## 验收记录
+
+沿用 #1265：记录 internal 版本、电脑和手机的系统、初态（S0–S3）。每一步分别记录 mobe、电脑端 GUI、手机端和 CLI 的实际操作与结果（通过 / 有条件通过 / 不通过 / 受阻 / 未测 / 不适用），并核对 GUI 与 CLI 落到同一个 `mobile.pair.*` 方法、得到同样的结果和错误码。iOS 与 Android 各测一次。产品旅程各步「恢复」里的情况逐条实测（码过期、尝试次数用完、拒绝、网络不通、引介码与电脑不匹配、已撤销、电脑未登录或恢复中、版本不兼容），不能用单元测试代替。MP-5 另记一条：让 mobe 处理等待的手机，核对它只列出名称、不执行允许。

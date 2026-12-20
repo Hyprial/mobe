@@ -359,7 +359,10 @@ function useChatProjection({
   const activeDirectReader = directSelected && !directEntry?.historyRevoked ? controller : null;
   const activeHistoryReader = activeGroupReader ?? activeDirectReader;
   const historyDocumentId = activeGroupReader ? groupSelected : activeDirectReader ? directEntry?.documentId ?? null : null;
-  const historyInterrupted = useHistorySubscription(activeHistoryReader, historyDocumentId, capabilities.watchHistory);
+  const historyInterrupted = useHistorySubscription(
+    activeHistoryReader, historyDocumentId, capabilities.watchHistory,
+    activeDirectReader && directEntry && !directEntry.conversationId ? directSelected : null,
+  );
   const groupDetail = groupSelected ? groupAdminState.groups[groupSelected]?.detail : undefined;
   const groupMembers = groupDetail?.members;
   useEffect(() => {
