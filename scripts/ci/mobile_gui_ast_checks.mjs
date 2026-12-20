@@ -74,6 +74,7 @@ export const ALLOWED_MOBILE_GATED_CAPABILITIES = new Map([
   ['messageRead', new Set(['conversations.list'])],
   ['groupChatRead', new Set(['conversations.list', 'conversations.get', 'conversations.history'])],
   ['groupAdmin', new Set(['conversations.list', 'conversations.get', 'conversations.history'])],
+  ['chatTargets', new Set(['targets'])],
 ]);
 const FORBIDDEN_NETWORK_IDENTS = new Set([
   'fetch',
@@ -295,7 +296,14 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
   const wizardOff = properties?.has(wizardKey)
     ? matchesExpression(ts, unwrapParensAndFreeze(ts, initializer(ts, properties, wizardKey)), 'false')
     : firstRunWizardRetired(ts, root);
-  const extraKeys = [...(properties?.keys() ?? [])].filter(key => key !== MOBILE_PROJECTED_ACCOUNT_PORT && key !== wizardKey);
+  const hostLinkKey = 'hostLink';
+  const hostLinkValid = !properties?.has(hostLinkKey)
+    || matchesExpression(ts, initializer(ts, properties, hostLinkKey), 'hostLink');
+  if (!hostLinkValid) {
+    addViolation(violations, rel, 'mobile-projection-expanded', 'the mobile projection may carry hostLink only as the host-link parameter');
+  }
+  const extraKeys = [...(properties?.keys() ?? [])]
+    .filter(key => key !== MOBILE_PROJECTED_ACCOUNT_PORT && key !== wizardKey && key !== hostLinkKey);
   if (!projection) addViolation(violations, rel, 'missing-create-mobile-capabilities', 'createMobileCapabilities not found');
   if (account && !accountValid) {
     addViolation(violations, rel, 'mobile-first-run-expanded', 'the mobile account port must only expose the snapshot reader getAccountState');
@@ -319,7 +327,7 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
     `);
   const render = renderConnected.length === 1 ? renderConnected[0] : null;
   const passesAccount = hasBoundState
-    && matchesExpression(ts, constInitializer(ts, bindingStatements, 'capabilities'), 'createMobileCapabilities(descriptor.ownerScope)')
+    && matchesExpression(ts, constInitializer(ts, bindingStatements, 'capabilities'), 'createMobileCapabilities(descriptor.ownerScope, hostLink)')
     && matchesExpression(ts, initializer(ts, bound, 'capabilities'), 'capabilities')
     && matchesExpression(ts, initializer(ts, render, 'capabilities'), 'connectedBinding.capabilities');
   if (!passesAccount) {
