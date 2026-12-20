@@ -180,9 +180,9 @@ uv run --offline --no-sync pytest -q \
 
 ## A33　命令把 daemon 正常停下了，原网页还能不能接着用
 
-**结论。** 这是[已登记的 #1621](https://github.com/Hyprial/mobe/issues/1621)。原 GUI 在未登录阶段等待 daemon 回来时，存在持续不可用的实测反例。停机命令成功、新 daemon 的直接探测成功和主窗口仍在，都不能单独作为恢复验收。与本轮覆盖的聊天静默读取是两个问题。
+**结论。** 该现象已在 #1621 登记。原 GUI 在未登录阶段等待 daemon 回来时，存在持续不可用的实测反例。停机命令成功、新 daemon 的直接探测成功和主窗口仍在，都不能单独作为恢复验收。与本轮覆盖的聊天静默读取是两个问题。
 
-**为什么调查。** [本调研稿前版的托管分片](https://github.com/Hyprial/mobe/actions/runs/50689196800/job/156412240746)在提交 `444187368` 上报 1 失败、9,128 通过、36 跳过、3 个预期失败。失败位置为 [引导态重连测试](../../../tests/integration/gui_principal_change/test_daemon_absent.py)第 87 行的 `session.wait_changed()`，断言在[测试辅助代码](../../../tests/integration/gui_daemon_first/support.py)第 238 行。使用对应的干净 dev 基线也能复现。未改用例来追求 CI 变绿。
+**为什么调查。** 本调研稿前版的托管分片（Actions 50689196800，作业 156412240746）在提交 `444187368` 上报 1 失败、9,128 通过、36 跳过、3 个预期失败。失败位置为 [引导态重连测试](../../../tests/integration/gui_principal_change/test_daemon_absent.py)第 87 行的 `session.wait_changed()`，断言在[测试辅助代码](../../../tests/integration/gui_daemon_first/support.py)第 238 行。使用对应的干净 dev 基线也能复现。未改用例来追求 CI 变绿。
 
 **用户会遇到什么。** 测试打开真实 GUI 会话 host，通过 CLI 停止隔离 daemon，核实此时不可用，再从同一个 home 启动新的引导态 daemon。预期原视图能换到新会话，旧请求头被拒绝，新的登录页可以继续取引导状态。本轮通过 host HTTP 观察接口，未在显示器上操作浏览器。不能推断已登录用户也有相同故障。
 
@@ -191,7 +191,7 @@ uv run --offline --no-sync pytest -q \
 | #1595 之前 `485baae2e` | 5 通过 | 小样本未见失败 |
 | #1595 合并点 `343945695` | 2 通过、3 失败 | 3 次均在换代超时 |
 | #1602 `2c0c52b31` | 2 通过、3 失败 | 另跑整个文件 2 通过、1 失败，也是该用例 |
-| [#1622 的候选提交](https://github.com/Hyprial/mobe/pull/1622) `27abff27b` | 5 通过 | 以 2c0c52b31 为父基线独立取样，不折入主线结果 |
+| #1622 的候选提交 `27abff27b` | 5 通过 | 以 2c0c52b31 为父基线独立取样，不折入主线结果 |
 
 [25 条观察及完整版本](../../notes/cli-gui-1239-2026-12-20/rebind-1621.csv)中 R01–R20 为表内四组，R21–R23 为额外观测，R24–R25 为扩大时序差异的专测。命令如下。时间为本机单次记录，不能估为用户故障比例。全部使用隔离进程、临时 home 与测试身份，没有操作系统注册或触碰日常 daemon。
 
@@ -204,7 +204,7 @@ uv run --offline --no-sync pytest -q \
 
 **可能的原因与候选差异。** [订阅健康判断](../../../src/mobe/gui/request/request_http/streams/watch.py)与[主体监视](../../../src/mobe/gui/request/request_http/bootstrap/gui.py)组合决定何时再查 daemon。主线样本中，流连接到新代次后仍可能报告健康，导致监视线程不再比较 [daemon 的代次或阶段](../../../src/mobe/kernel/impl/ipc/gui_host.py)。候选把当前视图的代次和阶段也纳入健康条件，发现变化就唤醒监视线程。没有在现场插桩逐次证明竞态顺序。
 
-**额外对照。** 取候选的 [test_stream_epoch_wake.py](https://github.com/Hyprial/mobe/blob/27abff27b3b63ef03e467658c88c463aa73622de/tests/integration/gui_principal_change/test_stream_epoch_wake.py)，在 591848ff1 的树外副本仅调整包导入和夹具导入。将测试内轮询间隔扩大到 60 秒，要求 20 秒内换代。旧树在原断言失败。候选原件用 `uv run --offline --no-sync pytest -q tests/integration/gui_principal_change/test_stream_epoch_wake.py` 通过，另跑 `tests/shell/request_http/host_stream/test_host_stream.py` 23 项通过。原始结果与这个放大时序的对照分开记录。
+**额外对照。** 取候选的 `tests/integration/gui_principal_change/test_stream_epoch_wake.py`，在 591848ff1 的树外副本仅调整包导入和夹具导入。将测试内轮询间隔扩大到 60 秒，要求 20 秒内换代。旧树在原断言失败。候选原件用 `uv run --offline --no-sync pytest -q tests/integration/gui_principal_change/test_stream_epoch_wake.py` 通过，另跑 `tests/shell/request_http/host_stream/test_host_stream.py` 23 项通过。原始结果与这个放大时序的对照分开记录。
 
 **给 #1239 的建议。** 把 C007 启动 GUI、C031 停机、M204 直接探测、M150 页面重取引导状态放入同一条跨入口旅程。每个步骤都有独立结果。CI 在会话、订阅、换绑和停机路径变化时选这条，保留原会话、旧请求拒绝和新请求成功三项检查。协调者遇到一次通过一次失败时直接附上两类记录，关联现有问题，不新开重复项。
 
