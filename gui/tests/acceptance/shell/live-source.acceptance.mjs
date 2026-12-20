@@ -74,7 +74,7 @@ async function runLiveSourceBrowser(gui, guiHome, { layer }) {
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(gui.handoffPath)), 'consumed handoff removal', 10_000);
     await page.locator('.app-frame[data-shell-page="chat"]').waitFor();
-    await page.getByRole('button', { name: '新建', exact: true }).waitFor();
+    await page.getByRole('toolbar', { name: '工具' }).getByRole('button', { name: '新建', exact: true }).waitFor();
     if (layer) {
       await page.locator('[data-dev-tools][data-dev-tools-source="backend"]').waitFor({ state: 'attached' });
     } else {

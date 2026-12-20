@@ -519,7 +519,7 @@ async function backToPhoneHome(page) {
 
 async function assertCreatePageKeyboard(page, firstMember) {
   const sidebar = page.getByRole('navigation', { name: '侧栏', exact: true });
-  const createButton = sidebar.getByRole('button', { name: '新建', exact: true });
+  const createButton = sidebar.getByRole('toolbar', { name: '工具' }).getByRole('button', { name: '新建', exact: true });
   await createButton.focus();
   await page.keyboard.press('Enter');
   const menu = page.getByRole('menu', { name: '新建', exact: true });
@@ -635,7 +635,7 @@ test('real-daemon phone home at 390px: the sidebar is the home screen, a recent 
       assert.ok(Math.abs(home.sidebar.width - 390) <= 1, `the sidebar fills the width: ${JSON.stringify(home.sidebar)}`);
       assert.ok(home.scrollWidth <= home.innerWidth, `expected no horizontal overflow, got ${JSON.stringify(home)}`);
 
-      await page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true }).click();
+      await page.getByRole('toolbar', { name: '工具' }).getByRole('button', { name: '新建', exact: true }).click();
       const menu = page.getByRole('menu', { name: '新建' });
       await menu.waitFor();
       const entries = await menu.getByRole('menuitem').evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ''));

@@ -114,7 +114,9 @@ export function violations(data, compact) {
 
 export async function inspectPopover(page, name, label, { unavailable = false, emptyNotifications = false, signedOut = false } = {}) {
   const sidebar = page.getByRole('navigation', { name: '侧栏' });
-  const trigger = sidebar.getByRole('button', { name: triggers[name], exact: true });
+  const trigger = name === 'plus'
+    ? sidebar.getByRole('toolbar', { name: '工具' }).getByRole('button', { name: triggers[name], exact: true })
+    : sidebar.getByRole('button', { name: triggers[name], exact: true });
   await trigger.press('Enter');
   const layer = sidebar.locator('.app-anchored__layer');
   await layer.locator('.ui-menu, .ui-popover-frame__body').waitFor();
