@@ -339,6 +339,7 @@ class ResultStateAdmission:
             before.text != after.text
             or before.authors != after.authors
             or before.is_block_map != after.is_block_map
+            or before.is_atomic_json != after.is_atomic_json
         )
         added = sorted(after.authors - before.authors)
         if not before.authors <= after.authors:
@@ -358,9 +359,11 @@ class ResultStateAdmission:
             return Rejected("invalid-argument", {**detail, "reason": "text-format"})
         if after.extra_roots:
             return Rejected("invalid-argument", {**detail, "reason": "extra-roots"})
-        if after.is_block_map and not after.blocks_valid:
+        if not after.blocks_valid:
             return Rejected("invalid-argument", {**detail, "reason": "blocks-format"})
-        if before.is_block_map and not after.is_block_map:
+        if before.is_block_map and (
+            not after.is_block_map or before.is_atomic_json != after.is_atomic_json
+        ):
             return Rejected("invalid-argument", {**detail, "reason": "document-kind-mismatch"})
         if (
             not before.is_block_map

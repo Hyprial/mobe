@@ -18,7 +18,6 @@ from __future__ import annotations
 
 
 import difflib
-import json
 
 from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
 
@@ -190,12 +189,7 @@ class FacadeContent:
         if atomic_json and blocks:
             raise OrgFsError("invalid-argument", {"message": "atomic JSON cannot be a block map"})
         if atomic_json:
-            try:
-                parsed = json.loads(content)
-            except json.JSONDecodeError as error:
-                raise OrgFsError("invalid-argument", {"message": "invalid atomic JSON"}) from error
-            if not isinstance(parsed, dict):
-                raise OrgFsError("invalid-argument", {"message": "atomic JSON must be an object"})
+            block_map.validate_atomic_json(content)
             if len(content.encode("utf-8")) > ORGFS_TEXT_MAX:
                 raise OrgFsError("too-large", {"maxBytes": ORGFS_TEXT_MAX, "use": "blob"})
         elif blocks:
@@ -263,7 +257,7 @@ class FacadeContent:
         migrating_to_blocks = requested_blocks and not current_doc.is_block_map
         if requested_blocks != current_doc.is_block_map and not migrating_to_blocks:
             raise OrgFsError("invalid-argument", {"message": "document kind mismatch"})
-        if atomic_json and current_doc.is_block_map and not current_doc.is_atomic_json:
+        if current_doc.is_block_map and atomic_json != current_doc.is_atomic_json:
             raise OrgFsError("invalid-argument", {"message": "document kind mismatch"})
         if blocks and (base_version is not None or expect_version is None):
             raise OrgFsError("invalid-argument", {"message": "block updates require expect_version"})

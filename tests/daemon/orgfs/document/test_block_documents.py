@@ -186,3 +186,29 @@ def test_multi_replica_local_orgfs_merges_large_block_map_over_text_max():
         alice.close()
         if bob is not None:
             bob.close()
+
+
+@pytest.mark.parametrize("atomic", [True, False])
+def test_atomic_json_and_regular_blocks_keep_their_local_kind(atomic):
+    node = Node("user:alice", "node-alice")
+    try:
+        fs = node.fs
+        space = fs.create_space("kinds").space_id
+        initial = wire(one="text")
+        fs.write_text(space, "row", initial, create_only=True, atomic_json=atomic, blocks=not atomic)
+        snapshot = fs.read_text_snapshot(space, "row")
+        with pytest.raises(OrgFsError) as rejected:
+            fs.write_text(
+                space, "row", wire(one="wrong"), expect_version=snapshot.version,
+                atomic_json=not atomic, blocks=atomic,
+            )
+        assert rejected.value.code == "invalid-argument"
+        assert rejected.value.message == "document kind mismatch"
+        assert fs.read_text_snapshot(space, "row") == snapshot
+        fs.write_text(
+            space, "row", wire(one="right"), expect_version=snapshot.version,
+            atomic_json=atomic, blocks=not atomic,
+        )
+        assert fs.read_text(space, "row")[0] == wire(one="right")
+    finally:
+        node.close()

@@ -352,12 +352,15 @@ def _content_value(doc: Doc) -> ContentValue:
         plain_text = ""
         text_valid = False
     is_block_map = block_map.ROOT in doc.keys()
-    is_atomic_json = block_map.is_atomic_json(doc)
-    if is_block_map:
+    is_atomic_json, atomic_value = block_map.inspect_atomic_json(doc)
+    if is_block_map or is_atomic_json:
         values, max_bytes = block_map.inspect_doc(doc)
         if is_atomic_json:
-            text = block_map.materialize(doc)
-            blocks_valid = text_valid and plain_text == "" and type(text) is str
+            text = atomic_value or ""
+            blocks_valid = (
+                text_valid and plain_text == "" and atomic_value is not None
+                and values == {block_map.ATOMIC_BLOCK_KEY: ""}
+            )
             max_block_entry_bytes = len(text.encode("utf-8")) if blocks_valid else 0
         else:
             blocks_valid = text_valid and plain_text == "" and values is not None
