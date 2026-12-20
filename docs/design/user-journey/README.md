@@ -1,10 +1,37 @@
-# 群聊与动态 · 事件与验收清单 v1.4
+# 用户旅程
+
+## 总旅程
+
+[电脑与手机总旅程](overview.md)维护通用操作、稳定编号、验收标准和[版本记录](overview.md#版本记录)。另见[功能模块图](../product-modules.md)、[手机首版范围](../mobile-v1-scope.md)和[数据需求与验收](../data-requirements.md)。相关讨论见 [Issue #1340](/../../issues/1340)。
+
+## 场景旅程
+
+| 场景 | 文档与材料 |
+| --- | --- |
+| Build 课堂 | [课前试问、课堂六步、作品抽查与课后观察](scenarios/build-classroom/README.md) · [角色泳道图](scenarios/build-classroom/build-swimlane.svg) |
+
+## 总旅程的验证材料
+
+[overview_materials](overview_materials/) 存放以下四项材料。通用规则以总旅程为准。
+
+| 案例 | 验证材料 |
+| --- | --- |
+| 首次使用与个人问答（P0–P2） | [首次对话](overview_materials/first-conversation/journey.yaml) · [操作卡片](overview_materials/first-conversation/guide-cards.md) |
+| [外部用户加入服务群并获得回复 · Issue #1279](/../../issues/1279)（P3–P5） | [双人演示](overview_materials/dual-demo-522/README.md) · [Issue #1265](/../../issues/1265) |
+| 群聊与动态（P5） | [下方验收清单](#群聊与动态) · [场景数据](overview_materials/group-feed.yaml) · [分享](recording/share-via-feishu/README.md) · [删除](recording/withdraw-post/SCRIPT.md) · [回复恢复](recording/reply-recovery/journey.yaml) |
+| 跨成员接力（P5、P6） | [任务交接](overview_materials/member-agent-handoff.yaml) · [录制脚本](recording/member-agent-handoff/SCRIPT.md) |
+
+新场景放在 `scenarios/<场景名>/`，说明和配图放在同一目录。场景引用总旅程编号，只补充角色、交接条件和例外。维护方法见[制作流程](流程.md)。
+
+<a id="群聊与动态"></a>
+
+## 群聊与动态 · 事件与验收清单 v1.4
 
 Alice 在设计评审群把一张小结发成动态。读者可以从动态继续讨论，回到同一群后找到原小结和刚发送的那句话。Alice 主片 · 84 秒（mobe-Alice-群聊与动态-提及与小结.mp4） 展示 Alice 提及成员、请求总结、从提示打开新帖，以及评论后回到原群的过程。小周短片 · 30 秒（mobe-小周-发现新动态.mp4） 展示接收和阅读。另两支分别演示分享后找回原帖，以及群里有新结论后怎样接续原动态。四支都采用全屏无声实录。
 
 **12 月 8 日交接入口**　下载[最新演示 HTML](prototype/current.html)后用浏览器打开。交接版使用示例组织 Acme。要复现某支片，从[录制原型索引](prototype/README.md)按片名取回对应版本。复演第 3 支的新流程，请打开[飞书演示对话说明](recording/share-via-feishu/README.md)。第 3 支为 66 秒全屏无声的飞书消息流程；旧 54 秒版保留为历史记录。
 
-**阅读顺序**　先读主线和下方两项固定交接验收，再看[规则表](#规则表)。共 10 个主线场景、58 个其他场景。D01–D04、D11 已确认。D05–D10、D12 共 7 项待决定。[完整 YAML 清单](group-feed.yaml) · [制作流程与复用模板](流程.md)
+**阅读顺序**　先读主线和下方两项固定交接验收，再看[规则表](#规则表)。共 10 个主线场景、58 个其他场景。D01–D04、D11 已确认。D05–D10、D12 共 7 项待决定。[完整 YAML 清单](overview_materials/group-feed.yaml) · [制作流程与复用模板](流程.md)
 
 ## 视频后期
 
@@ -27,7 +54,7 @@ npm run studio
 | 分享原帖与找回 | `ShareAndFind` | `npm run render:share` | 66 秒 |
 | 已有回复时更新结论 | `UpdateConclusion` | `npm run render:update` | 108 秒 |
 
-导出文件位于 `remotion/out/`。Git 保存无字幕素材、字幕时间和镜头参数，忽略 MP4。第 3 支飞书消息流程与旧片分别使用下方对应的录制说明。第 4 支沿用原录制脚本与匹配版本。每支片的采集版本和成片摘要见 [group-feed.yaml](group-feed.yaml)。
+导出文件位于 `remotion/out/`。Git 保存无字幕素材、字幕时间和镜头参数，忽略 MP4。第 3 支飞书消息流程与旧片分别使用下方对应的录制说明。第 4 支沿用原录制脚本与匹配版本。每支片的采集版本和成片摘要见 [group-feed.yaml](overview_materials/group-feed.yaml)。
 
 ### 重录第 3 支
 
@@ -57,11 +84,11 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 1. 继续使用刚才的 `scene` 和 `tools_dir`。运行 `node "$scene/build-film.cjs" "$tools_dir/take"`。脚本核对素材帧数和时长，然后把根据这次操作时间生成的字幕和场景写入 `$tools_dir/take/film.json`。
 2. 打开新生成的 `film.json`，读取 `asset` 文件名。把本次录制目录里的同名 WebM 复制到 `docs/design/user-journey/remotion/public/`。第 3 支使用 `share.webm`，第 4 支使用 `update-conclusion.webm`。
 3. 打开 `remotion/src/films.json`。按 `id` 找到 `ShareAndFind` 或 `UpdateConclusion`，用刚生成的完整对象替换该条目并保存。其余三支影片沿用原来的素材和字幕。
-4. 进入 `docs/design/user-journey/remotion`，运行 `npm run typecheck`，再用 `npm run studio` 核对字幕与动作。第 3 支运行 `npm run render:share`，得到 `out/share-and-find.mp4`；第 4 支运行 `npm run render:update`，得到 `out/update-conclusion.mp4`。成片验收通过后，在 `group-feed.yaml` 的对应影片条目更新实际时间、录制版本和文件摘要。
+4. 进入 `docs/design/user-journey/remotion`，运行 `npm run typecheck`，再用 `npm run studio` 核对字幕与动作。第 3 支运行 `npm run render:share`，得到 `out/share-and-find.mp4`；第 4 支运行 `npm run render:update`，得到 `out/update-conclusion.mp4`。成片验收通过后，在 `overview_materials/group-feed.yaml` 的对应影片条目更新实际时间、录制版本和文件摘要。
 
 ## 视频计划
 
-第 1、2、4 支已完成。第 3 支为 66 秒全屏无声实录，旧 54 秒版留作历史。第 5、6 支已在 PR #455 完成，第 7 支待录。已确认的规则只引用事件编号；修订前的画面与时间见已归档的主线差异清单。
+第 1、2、4 支已完成。第 3 支为 66 秒全屏无声实录，旧 54 秒版留作历史。第 5、6 支已完成，第 7 支待录。已确认的规则只引用事件编号；修订前的画面与时间见已归档的主线差异清单。
 
 | 顺序与故事 | 观众看到的起点和终点 | 录制所需的原型条件 | 待决定事项 |
 |---|---|---|---|
@@ -69,8 +96,8 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 | **2 · 小周发现同事发来的新进展** | 小周正在另一个群。铃铛保持原数，动态入口出现小点。小周打开动态，找到作者旁带同色点的新帖并阅读。 | 已验证同组织的独立接收视角、入口小点和逐帖已读。H06、H07 已入镜，两篇分别已读另按 H09 验收。 | 无。按 D01、D02。 |
 | **3 · 把帖子发给同事，过几天再找回** | Alice 把原帖链接发到与小周的飞书演示对话。小周点消息里的链接，再点赞、收藏。刷新后，小周分别从两个筛选找回原帖。 | 66 秒实录拍到 Alice 真实复制、粘贴并发送，小周收到同一消息后点击链接打开原帖。点赞、收藏刷新后保留，两个筛选分别回到同一原帖。取消和账号隔离另做测试。[复现说明](recording/share-via-feishu/README.md) · [录制脚本](recording/share-via-feishu/record.cjs) | 正常有权访问的路径已确认。 |
 | **4 · 已有人回复时，怎样讨论和更新结论** | Alice 先回应小结，再定向回复小周；排期改变后，在原帖请 Research 重整。Alice 手动发布接续动态，旧回复留在原帖。 | 实拍普通评论与定向回复、新卡手动发布、从新动态回到保留原回复的旧动态。未发布卡失效另做测试。同一浏览器中的两个角色页面演示评论同步。[录制脚本](recording/update-conclusion/record.cjs) | 正常路径按 D03、D04。并发修订另见 D08。 |
-| **5 · 删除已发布动态** | Alice 删除原帖后，正常列表与赞藏列表不再显示该帖；授权读者从有效旧链接看到删除提示，原群小结和留言保留。 | 已在 PR #455 完成。 | 以 #455 的录制原型与审查记录为准；本页不扩大撤回或重新发布规则。 |
-| **6 · 回复发送后，用户不确定是否成功** | 小周输入了一条回复，发送时连接中断。恢复后能确认结果，找回原文，并核对群里最终有几条消息。 | 已在 PR #455 完成。覆盖结果未知、按原提交编号核查、单条恢复及草稿；对应 F02–F04、F09、F12。 | 以 #455 的本机模拟与审查记录为准；不代表真实服务已接通。 |
+| **5 · 删除已发布动态** | Alice 删除原帖后，正常列表与赞藏列表不再显示该帖；授权读者从有效旧链接看到删除提示，原群小结和留言保留。 | 已完成。 | 见[删除动态录制说明](recording/withdraw-post/SCRIPT.md)；本页不扩大撤回或重新发布规则。 |
+| **6 · 回复发送后，用户不确定是否成功** | 小周输入了一条回复，发送时连接中断。恢复后能确认结果，找回原文，并核对群里最终有几条消息。 | 已完成。覆盖结果未知、按原提交编号核查、单条恢复及草稿；对应 F02–F04、F09、F12。 | 见[回复恢复的本机模拟](recording/reply-recovery/SCRIPT.md)；不代表真实服务已接通。 |
 
 主片展示成员手动请求总结。D12（助手能否代发）留到演示代发时再定。其他分支先保留验收用例，有独立故事时再排片。片中出现的帖子操作栏须符合 B08；B09 的个人筛选在交接时验证，见第 3 支。
 
@@ -194,7 +221,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 ## 规则表
 
-此表与场景表从 [group-feed.yaml](group-feed.yaml) 读取。更正规则时先改 YAML，再同步首页。
+此表与场景表从 [group-feed.yaml](overview_materials/group-feed.yaml) 读取。更正规则时先改 YAML，再同步首页。
 
 ### 已确认
 
@@ -327,7 +354,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 产品决定见交接决定，接口与动作分别见动作表和待补能力。组织内可见、卡内发布、发布后标签固定和回来源卡均有交接依据。系统通知、动态小点、互动数字和跨入口已读按 D01、D02 验收；引用对象和后续结论按 D03、D04 验收。小结由成员请求生成；撤回规则仍待选择。预置消息和本地模拟回复只用于演示。
 
-原型验收 覆盖提及、手动总结、发布提示和普通评论。Alice 主片验收 对应提及与小结版。上版成片验收 保留了小周短片与首版 Alice 主片的检查结果。机器可读的分镜、操作、断言和实际时标在 [group-feed.yaml](group-feed.yaml) 的 `recordings` 中。本目录是 PR #272 的旅程交接入口。
+原型验收 覆盖提及、手动总结、发布提示和普通评论。Alice 主片验收 对应提及与小结版。上版成片验收 保留了小周短片与首版 Alice 主片的检查结果。机器可读的分镜、操作、断言和实际时标在 [group-feed.yaml](overview_materials/group-feed.yaml) 的 `recordings` 中。
 
 ## 用户旅程的写法
 
@@ -355,7 +382,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
   | --- | --- |
   | AC | [Agent 配置](agent-config/journey.md) |
   | MP | [手机配对](mobile-pairing/journey.md) |
-  | GF | 群聊与动态（本页与 `group-feed.yaml`） |
+  | GF | 群聊与动态（本页与 `overview_materials/group-feed.yaml`） |
   | IN | [安装与首次启动](install/journey.md) |
   | UP | [更新与发布轨道](updates/journey.md) |
   | DR | [doctor 与排障](doctor/journey.md) |

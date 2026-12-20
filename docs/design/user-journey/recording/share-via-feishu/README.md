@@ -109,4 +109,4 @@ node control.cjs import --film output/take/film.json --project ../../remotion --
 node control.cjs import --film output/take/film.json --project ../../remotion --replace --write
 ```
 
-写入命令只复制新素材并替换同名 JSON 项，保留其他影片；不修改渲染组件。未运行写入命令时，不改工程素材。PR 集成、合成与最终成片审查由协调者处理。
+写入命令只复制新素材并替换同名 JSON 项，保留其他影片；不修改渲染组件。未运行写入命令时，不改工程素材。素材整合、合成与最终成片审查由协调者处理。

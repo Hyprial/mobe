@@ -2,13 +2,12 @@ schema_version: 1
 journey: 小周用上 Alice 的 Research，再带自己的 Code 接力
 status: J01–J04 已有双角色本机演示原型。真实账号与设备间的联测待完成。
 baseline:
-  pull_request: 272
   commit: c0609ca22e863b2904820e8acef7d8cd62d3ad76
   preview_source:
     path: docs/design/user-journey/prototype/current.html
     commit: c0cac268e88e8848f2f6e7f5d15f19b2afeab723
     sha256: 3484b56d58e5faaecff0b1322d04da12fc899964a97fe66abac395d1f017c9e7
-  existing_contract: docs/design/user-journey/group-feed.yaml
+  existing_contract: docs/design/user-journey/overview_materials/group-feed.yaml
   coverage: 现有影片从成员已经在群里开始。原型没有指定 Research 和 Code 分别属于谁。
   implementation_commit: 7c08378f2a8678c9e1559151b9a6b5cb9144c06e
   evidence:
@@ -109,13 +108,13 @@ film:
   number: 7
   title: 小周带自己的 Code 接过 Alice 的 Research
   status: 本机双角色原型已完成录制并通过成片验收。
-  preview: recording/member-agent-handoff/preview.html
-  browser_test: recording/member-agent-handoff/handoff.test.cjs
+  preview: ../recording/member-agent-handoff/preview.html
+  browser_test: ../recording/member-agent-handoff/handoff.test.cjs
   preview_rules: 小周显式引用 Research 的回答，Alice 批准 Code 入群。两项均为演示提案。
-  script: recording/member-agent-handoff/SCRIPT.md
-  render_project: recording/member-agent-handoff/remotion.ts
-  timeline: recording/member-agent-handoff/timeline.json
-  recording: recording/member-agent-handoff/public/member-agent-handoff.webm
+  script: ../recording/member-agent-handoff/SCRIPT.md
+  render_project: ../recording/member-agent-handoff/remotion.ts
+  timeline: ../recording/member-agent-handoff/timeline.json
+  recording: ../recording/member-agent-handoff/public/member-agent-handoff.webm
   export:
     seconds: 101.08
     frames: 2527
@@ -137,8 +136,8 @@ film:
 complete_journey:
   title: 从建组织到更新动态
   coverage: 同一次设计评审群演示的六步完整旅程
-  script: recording/complete-journey/SCRIPT.md
-  timeline: recording/complete-journey/timeline.json
-  source_recording: recording/complete-journey/public/complete-journey.webm
-  continuity: recording/complete-journey/continuity.json
+  script: ../recording/complete-journey/SCRIPT.md
+  timeline: ../recording/complete-journey/timeline.json
+  source_recording: ../recording/complete-journey/public/complete-journey.webm
+  continuity: ../recording/complete-journey/continuity.json
   scope: 本机交互原型，Agent 答复和设备状态为模拟。

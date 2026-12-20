@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1460 562" width="1460" height="562" role="img" aria-labelledby="title desc">
+<title id="title">Build 课堂的课前试问、六步交接和作品抽查</title>
+<desc id="desc">老师试问后建班和邀请，学生加入，授权方开通服务。学生向课程答疑 Agent 提问。学生试改，老师抽查作品。老师另向学生的 Agent 查询获准的状态。</desc>
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#216866"/></marker>
+</defs>
+<rect width="1460" height="562" fill="#f7faf9"/>
+<path fill="#e8f1ee" d="M0 90H1460V174H0ZM0 258H1460V342H0ZM0 426H1460V510H0Z"/>
+<path stroke="#ccdcd7" stroke-dasharray="5 6" d="M174 90V510M1134 90V510M1294 90V510M334 90V510M494 90V510M654 90V510M814 90V510M974 90V510"/>
+<g font-family="PingFang SC,Microsoft YaHei,sans-serif" font-size="18" fill="#153b3b">
+<g font-weight="600">
+<text x="16" y="53">角色 / 环节</text>
+<text x="16" y="139">老师</text><text x="16" y="223">学生</text>
+<text x="16" y="306" fill="#914500">授权方（待定）</text>
+<text x="16" y="390">课程答疑 Agent</text><text x="16" y="474">学生的 Agent</text>
+</g>
+<g text-anchor="middle">
+<g font-weight="600">
+<g transform="translate(160 0)"><text x="254" y="35">01 建班</text><text x="414" y="35">02 邀请</text><text x="574" y="35">03 加入</text><text x="734" y="35">04 开通算力</text><text x="894" y="35">05 首次问答</text><text x="1054" y="35">06 核实状态</text>
+</g></g>
+<g transform="translate(160 0)"><g fill="#296b68" font-size="17"><text x="254" y="66">P3</text><text x="414" y="66">P3</text><text x="574" y="66">P3</text><text x="734" y="66">P7</text><text x="894" y="66">P5 · P7</text><text x="1054" y="66">P4</text></g>
+<g stroke="#216866" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
+<path d="M316 132H350"/><path d="M414 156V216H510"/><path d="M636 216H654V300H670"/><path d="M796 300H814V216H830"/>
+<path d="M874 240V358"/><path d="M914 360V242"/><path d="M1028 156V442"/><path d="M1080 444V158"/>
+</g>
+<g fill="#185d59">
+<rect x="194" y="108" width="120" height="48" rx="10"/><rect x="354" y="108" width="120" height="48" rx="10"/>
+<rect x="514" y="192" width="120" height="48" rx="10"/><rect x="834" y="192" width="120" height="48" rx="10"/>
+<rect x="834" y="360" width="120" height="48" rx="10"/><rect x="994" y="108" width="120" height="48" rx="10"/>
+</g>
+<g fill="#994800"><rect x="674" y="276" width="120" height="48" rx="10"/><rect x="994" y="444" width="120" height="48" rx="10"/></g>
+<g fill="white">
+<text x="254" y="139">创建班级</text><text x="414" y="139">发送邀请</text><text x="574" y="223">确认加入</text>
+<text x="734" y="307">开通权限</text><text x="894" y="223">提问并核对</text><text x="894" y="391">答复问题</text>
+<text x="1054" y="139">查询并核对</text><text x="1054" y="475">按授权回答</text>
+</g>
+</g>
+</g>
+</g>
+<g font-family="PingFang SC,Microsoft YaHei,sans-serif" font-size="18" fill="#153b3b" text-anchor="middle">
+<g font-weight="600"><text x="254" y="35">课前准备</text><text x="1374" y="35">练习与抽查</text></g>
+<g fill="#296b68" font-size="17"><text x="254" y="66">P6</text><text x="1374" y="66">第 5 步后</text></g>
+<g fill="#385575"><rect x="194" y="108" width="120" height="48" rx="10"/><rect x="194" y="360" width="120" height="48" rx="10"/><rect x="1314" y="108" width="120" height="48" rx="10"/><rect x="1314" y="192" width="120" height="48" rx="10"/></g>
+<g fill="white"><text x="254" y="139">准备并试问</text><text x="254" y="391">样例反馈</text><text x="1374" y="139">抽查与指导</text><text x="1374" y="223">试改并说明</text></g>
+<g stroke="#216866" stroke-width="2.5" fill="none" marker-end="url(#arrow)"><path d="M234 156V358"/><path d="M274 360V158"/><path d="M316 132H350"/><path d="M1116 216H1150V90H1300V216H1312"/><path d="M1374 192V158"/></g>
+<text x="730" y="544" font-size="17">蓝色为教学活动。第 6 步查询首问状态，可与学生试改、老师抽查并行。橙色为授权或查询规则待定。</text>
+</g>
+</svg>

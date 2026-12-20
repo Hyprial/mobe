@@ -4,7 +4,7 @@
 
 ## 范围
 
-- [双人演示交接](../../design/user-journey/dual-demo-522/README.md)（#1177）和[设备工具契约](../../../contract/identity/device-tools.md)（#1214）已合入 dev，后者的合并提交为 `824e489caef3e877f778594913809fe874bae53c`。#1195 同步后，契约文件和[决策索引](../../reference/decisions.md)均与该基线一致，`d-device-tools` 唯一。#1186 的 caller、身份和参数选择规则保留。
+- [双人演示交接](../../design/user-journey/overview_materials/dual-demo-522/README.md)（#1177）和[设备工具契约](../../../contract/identity/device-tools.md)（#1214）已合入 dev，后者的合并提交为 `824e489caef3e877f778594913809fe874bae53c`。#1195 同步后，契约文件和[决策索引](../../reference/decisions.md)均与该基线一致，`d-device-tools` 唯一。#1186 的 caller、身份和参数选择规则保留。
 - 仅添加 `user.provider.tools.inspect`、`install`、`operation`、`cancel` 四个本机操作员方法。按名称逐项比对 OpenAPI，原 266 个方法、169 条 HTTP 路径均保留且内容不变。现有 270 个方法和 173 条路径。客户端及 Contract Mock 由合并后的声明重新生成。
 - 契约表中四个固定资产尚无逐项确认二进制适用条款和直接下载范围的记录。摘要与用户批准各自都不能代替条款确认。当前下载批准集合为空。检测不提供自动安装，直接安装即使有用户批准也会被拒绝。保留官方手动指引和复检。不得据此宣称已经执行安装或授权。
 - 申请安装仍需明确批准。下载管理器按 daemon 隔离。测试通过隔离流和临时目录覆盖同一任务复用、摘要或大小不符、取消、停止信号、重试与旧回执失效。测试输入不构成对任何真实资产的批准。
