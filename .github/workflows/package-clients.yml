@@ -36,6 +36,10 @@
 #   cleanup_android_signing deletes the directory. check_android_signing_secrets sees only
 #   whether each value is set. A missing value fails the job; there is no fallback key.
 #   Shape: tests/tooling/release/shell/signing/policy/test_android_signing.py.
+# - A formal run publishes the clients-<track>-<sha7> prerelease and a candidate run
+#   publishes clients-<track>-<sha7>-candidate (2026-12-21), so a candidate run never
+#   shares a tag with the formal release of the same SHA. release-desktop.yml reads the
+#   tag of the signing mode it was dispatched with.
 # - Security: all external actions pinned to full 40-char commit SHAs; top-level permissions are
 #   contents: read; only release requests contents: write; checkout uses persist-credentials: false;
 #   no caching or credential uploads in desktop-macos-signed.
@@ -1107,6 +1111,7 @@ jobs:
           if [[ "$SIGNING_MODE" == "formal" ]]; then
             title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [macOS Signed]"
           else
+            tag="${tag}-candidate"
             title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [Candidate - 未正式签名]"
           fi
           notes="$RUNNER_TEMP/release-notes.md"
