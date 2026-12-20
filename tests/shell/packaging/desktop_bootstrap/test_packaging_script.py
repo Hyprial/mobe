@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.shell.packaging.desktop_bootstrap.support import (
     INSTALL_SHA256,
     SCRIPT,
@@ -66,8 +68,9 @@ def test_macos_packaging_selects_the_thin_overlay() -> None:
     assert "--config ../../../packaging/clients/tauri.bundle.json" not in script
 
 
-def test_collect_emits_dmg_and_bootstrap_manifest_with_installer_digest_and_stable_track(
-    tmp_path: Path,
+@pytest.mark.parametrize("track", ["stable", "internal"])
+def test_collect_emits_dmg_and_bootstrap_manifest_with_installer_digest_and_the_seed_track(
+    tmp_path: Path, track: str
 ) -> None:
     repo = make_thin_repo(tmp_path)
     dmg_dir = repo / "clients" / "native" / "src-tauri" / "target" / "release" / "bundle" / "dmg"
@@ -77,7 +80,8 @@ def test_collect_emits_dmg_and_bootstrap_manifest_with_installer_digest_and_stab
 
     result = run_packaging_stage(
         repo,
-        'seed_tool() { mkdir -p "$SEED" && echo example > "$SEED/SHA256SUMS"; }\n'
+        'seed_tool() { mkdir -p "$SEED" && echo example > "$SEED/SHA256SUMS"'
+        f' && echo \'{{"sourceCommit": "x", "track": "{track}", "wheel": "w"}}\' > "$SEED/manifest.json"; }}\n'
         "stage_stage\nset_status stage success\nset_status build_app success\nstage_collect",
     )
 
@@ -87,7 +91,7 @@ def test_collect_emits_dmg_and_bootstrap_manifest_with_installer_digest_and_stab
     assert bootstrap.is_file()
     assert not (out / "runtime-manifest.json").exists()
     payload = json.loads(bootstrap.read_text(encoding="utf-8"))
-    assert payload["track"] == "stable"
+    assert payload["track"] == track
     assert payload["target"] == "aarch64-apple-darwin"
     assert len(payload["seedSha256"]) == 64
     assert INSTALL_SHA256 in json.dumps(payload, sort_keys=True)

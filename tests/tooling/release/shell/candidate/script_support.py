@@ -112,6 +112,7 @@ case "${script}" in
         for item in uv python/bin/python3.12 inputs.json wheels.py inventory.py manifest.json SHA256SUMS; do
           echo fixture > "${seed}/${item}"
         done
+        printf '{"track": "%s"}\n' "${FAKE_SEED_TRACK:-stable}" > "${seed}/manifest.json"
         ;;
       *" mount "*) fail seed_mount ;;
       *" verify "*) fail seed_verify ;;

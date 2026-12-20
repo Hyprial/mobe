@@ -45,7 +45,7 @@ def test_source_bound_artifact(candidate, tmp_path, monkeypatch, track):
     manifest.write_text(json.dumps(metadata))
     monkeypatch.setenv("MOBE_SEED_WHEEL_DIR", str(tmp_path))
     monkeypatch.setenv("MOBE_RELEASE_TRACK", track)
-    assert candidate.wheel_for(SHA, tmp_path) == wheel
+    assert candidate.wheel_for(SHA, tmp_path) == (wheel, track)
     for key in ("target", "version", "track", "sourceCommit", "kind"):
         manifest.write_text(json.dumps({**metadata, key: "incorrect"}))
         with pytest.raises(ValueError):
