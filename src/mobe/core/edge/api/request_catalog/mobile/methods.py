@@ -1,4 +1,11 @@
-'''Internal daemon request management methods for mobile pairing and revocation.'''
+'''Local owner daemon request methods for mobile pairing and revocation.
+
+The four ``mobile.pair.*`` methods serve the local owner through the CLI and, since #1478, the
+shared GUI over its local HTTP binding (identity mode ``none``). They are never on the phone
+whitelists in ``admission``; a phone reaches pairing only through the pair frames.
+``mobile.pair.create`` also returns ``pairingLink``, the pairing QR payload built by
+``codec.encode_pairing_link``, so the CLI and GUI render the same bytes.
+'''
 
 from __future__ import annotations
 
@@ -6,11 +13,11 @@ from collections.abc import Mapping
 import re
 from typing import Any
 
-from mobe.kernel import DaemonRequestError, MethodError, MethodSpec, ipc_errors as E
+from mobe.kernel import DaemonRequestError, HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors as E
 
 from .codec import (
     DEFAULT_MOBILE_PORT, NODEKEY_RE, TAILCAT_ADDRESS_RE,
-    derive_target_host, encode_intro_code, encode_pairing_code,
+    derive_target_host, encode_intro_code, encode_pairing_code, encode_pairing_link,
 )
 from .state import MobileAccessStore
 
@@ -42,8 +49,8 @@ def _spec(name: str, params: dict[str, Any], result: dict[str, Any], extra: tupl
     return MethodSpec(
         name=name, owner='daemon.mobile', params_schema=params, result_schema=result,
         errors=_BASE_ERRORS + extra, mode='unary', mutates=mutates,
-        retry='never' if mutates else 'safe', audience=('internal',),
-        http_exposed=False, http_binding=None, confirmation='none',
+        retry='never' if mutates else 'safe', audience=('local-operator', 'internal'),
+        http_exposed=True, http_binding=HttpBinding(IdentityBinding('none')), confirmation='none',
     )
 
 
@@ -60,8 +67,8 @@ MOBILE_PAIR_CREATE_SPEC = _spec(
     'mobile.pair.create',
     _obj({'port': {'type': 'integer', 'minimum': 1024, 'maximum': 65535}}),
     _obj(
-        {'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'generation': _UINT, 'pairingCode': _NONEMPTY, 'shortCode': {'type': 'string', 'pattern': r'^[1-9][0-9]{7}$'}, 'introCode': _NONEMPTY},
-        ('targetHost', 'expiresAtMs', 'generation', 'pairingCode', 'shortCode', 'introCode'),
+        {'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'generation': _UINT, 'pairingCode': _NONEMPTY, 'shortCode': {'type': 'string', 'pattern': r'^[1-9][0-9]{7}$'}, 'introCode': _NONEMPTY, 'pairingLink': {'type': 'string', 'pattern': r'^mobe://pair\?v=1&'}},
+        ('targetHost', 'expiresAtMs', 'generation', 'pairingCode', 'shortCode', 'introCode', 'pairingLink'),
     ),
     (MethodError(FORWARDING_UNAVAILABLE), MethodError(SIDECAR_EXPOSE_UNSUPPORTED)),
 )
@@ -188,6 +195,10 @@ def mobile_pair_create_handler(app: Any, params: Mapping[str, Any], *, trusted_m
         'pairingCode': encode_pairing_code(target_host=c.target_host, secret=c.secret, expires_at_ms=c.expires_at_ms),
         'shortCode': c.short_code,
         'introCode': encode_intro_code(target_host=c.target_host, address=addr, server_public=pub, port=active_port),
+        'pairingLink': encode_pairing_link(
+            target_host=c.target_host, address=addr, server_public=pub, port=active_port,
+            secret=c.secret, expires_at_ms=c.expires_at_ms,
+        ),
     }
 
 

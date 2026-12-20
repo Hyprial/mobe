@@ -12,10 +12,10 @@ import pytest
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.api.request_catalog.mobile import (
-    DEFAULT_MOBILE_PORT, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_PAIR_CREATE_SPEC,
+    DEFAULT_MOBILE_PORT, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_STREAM_WHITELIST, MOBILE_WHITELIST, MOBILE_PAIR_CREATE_SPEC,
     MOBILE_PAIR_REVOKE_SPEC, MOBILE_PAIR_STATUS_SPEC, PAIRING_TTL_MS, SIDECAR_EXPOSE_UNSUPPORTED,
     derive_target_host, desired_mobile_exposure_for_app,
-    parse_intro_code, parse_pairing_code,
+    parse_intro_code, parse_pairing_code, parse_pairing_link,
 )
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
@@ -42,11 +42,18 @@ def _err(app: Any, method: str, params: dict[str, Any], code: str, cls: type[Dae
 def test_mobile_method_specs_match_frozen_metadata() -> None:
     for spec in (MOBILE_PAIR_CREATE_SPEC, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_PAIR_REVOKE_SPEC):
         assert spec.name in METHOD_REGISTRY
-        assert (spec.audience, spec.http_exposed, spec.mode, spec.confirmation, spec.mutates, spec.retry) == (('internal',), False, 'unary', 'none', True, 'never')
+        assert (spec.audience, spec.http_exposed, spec.mode, spec.confirmation, spec.mutates, spec.retry) == (('local-operator', 'internal'), True, 'unary', 'none', True, 'never')
+        assert spec.http_binding is not None and spec.http_binding.identity.mode == 'none'
         assert all(err.code != 'SERVICE_NOT_READY' for err in spec.errors)
     s = MOBILE_PAIR_STATUS_SPEC
-    assert s.name in METHOD_REGISTRY and (s.audience, s.http_exposed, s.mutates, s.retry) == (('internal',), False, False, 'safe')
+    assert s.name in METHOD_REGISTRY and (s.audience, s.http_exposed, s.mutates, s.retry) == (('local-operator', 'internal'), True, False, 'safe')
+    assert s.http_binding is not None and s.http_binding.identity.mode == 'none'
     assert all(err.code != 'SERVICE_NOT_READY' for err in s.errors)
+
+
+def test_mobile_pair_methods_stay_off_the_phone_whitelists() -> None:
+    names = {spec.name for spec in (MOBILE_PAIR_CREATE_SPEC, MOBILE_PAIR_STATUS_SPEC, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_PAIR_REVOKE_SPEC)}
+    assert names.isdisjoint(MOBILE_WHITELIST) and names.isdisjoint(MOBILE_STREAM_WHITELIST)
 
 
 def test_pair_create_refuses_when_forwarding_not_ready_without_creating_record(tmp_path: Path) -> None:
@@ -76,10 +83,11 @@ def test_registry_create_status_confirm_revoke_flow_and_redaction(tmp_path: Path
     created = _inv(app, 'mobile.pair.create', {})
     assert created['targetHost'] == th
     intro, pairing = parse_intro_code(created['introCode']), parse_pairing_code(created['pairingCode'])
+    assert parse_pairing_link(created['pairingLink']) == (intro, pairing)
     assert intro.address == ADDR and intro.port == DEFAULT_MOBILE_PORT
     assert pairing.target_host == th and pairing.expires_at_ms == created['expiresAtMs']
     log_blob = json.dumps(app.logs, ensure_ascii=False)
-    assert ADDR not in log_blob and pairing.secret not in log_blob and created['shortCode'] not in log_blob
+    assert ADDR not in log_blob and pairing.secret not in log_blob and created['shortCode'] not in log_blob and created['pairingLink'] not in log_blob
     _err(app, 'mobile.pair.confirm', {}, E.INVALID_ARGUMENT)
 
     store = app.mobile_access_store()
