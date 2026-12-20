@@ -106,7 +106,7 @@ export function AgentPanelView({ agentId, model, actions, deleteDialog }: AgentP
   const ready = model.status === 'ready';
   const header = (
     <div className="agent-panel__head">
-      <Avatar subject={model.avatar} activity={model.activity} size={40} decorative />
+      <Avatar subject={model.avatar} activity={model.activity} size={48} decorative />
       <div className="agent-panel__identity">
         <h2 className="agent-panel__name">{model.title}</h2>
         {ready ? <span className="agent-panel__status">{model.statusLine}</span> : null}

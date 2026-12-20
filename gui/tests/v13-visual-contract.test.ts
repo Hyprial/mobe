@@ -23,6 +23,9 @@ const shellCss = read('src/app/shell/shell.css');
 const notificationCss = read('src/components/notification.css');
 const agentsCss = read('src/features/agents/impl/agents.css');
 const platformsCss = read('src/features/connections/impl/views/platforms.css');
+const shellFramesCss = read('src/components/shell/shell.css');
+const chatPanelsCss = read('src/features/chat/impl/panel/panels.css');
+const agentPanelSource = read('src/features/agents/impl/panel/AgentPanelView.tsx');
 
 const escape = (selector: string) => selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -104,6 +107,33 @@ describe('PR-A P3 notifications', () => {
     expect(block(notificationCss, '.toast')).toContain('border-radius: var(--ui-radius-md);');
     expect(block(notificationCss, '.toast-tone')).toContain('font-weight: 600;');
     expect(block(notificationCss, '.toast-tone')).not.toContain('border');
+  });
+});
+
+describe('C16 object panel geometry', () => {
+  it('keeps the panel frame fixed while its body owns scrolling', () => {
+    const frame = block(shellFramesCss, '.ui-object-panel');
+    const body = block(shellFramesCss, '.ui-object-panel__body');
+    expect(frame).toContain('height: 100%;');
+    expect(frame).toContain('overflow: hidden;');
+    expect(body).toContain('overflow-y: auto;');
+    expect(body).toContain('overscroll-behavior: contain;');
+  });
+
+  it('keeps member actions in a stable right column and gives role actions the full panel width', () => {
+    const member = block(chatPanelsCss, '.chat-panel__member-row > .ui-list-row');
+    const switchColumn = block(chatPanelsCss, '.chat-panel__member-row > .ui-switch');
+    const roleActions = block(chatPanelsCss, '.chat-panel__role-actions');
+    const roleButton = block(chatPanelsCss, '.chat-panel__role-actions > .ui-button');
+    expect(member).toContain('min-height: 51px;');
+    expect(member).toContain('padding-inline: var(--ui-space-3);');
+    expect(switchColumn).toContain('min-width: 40px;');
+    expect(roleActions).toContain('grid-template-columns: minmax(0, 1fr);');
+    expect(roleButton).toContain('width: 100%;');
+  });
+
+  it('uses the shared 48px identity avatar in the Agent panel', () => {
+    expect(agentPanelSource).toContain('activity={model.activity} size={48} decorative');
   });
 });
 

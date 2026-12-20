@@ -60,23 +60,33 @@
 .ui-object-panel {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  min-width: 0;
   min-height: 100%;
+  overflow: hidden;
+  background: var(--ui-surface);
 }
 
 .ui-object-panel__bar {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
-  padding: var(--ui-space-2) var(--ui-space-3);
+  min-height: 56px;
+  padding: var(--ui-space-2) var(--ui-space-4);
 }
 
 .ui-object-panel__actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--ui-space-2);
+  min-width: 0;
 }
 
 .ui-object-panel__head {
-  padding: 0 var(--ui-space-4) var(--ui-space-3);
+  flex: none;
+  padding: 0 var(--ui-space-4) var(--ui-space-4);
 }
 
 .ui-object-panel__title {
@@ -86,13 +96,16 @@
 }
 
 .ui-object-panel__tabs {
+  flex: none;
   padding: 0 var(--ui-space-4);
 }
 
 .ui-object-panel__body {
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--ui-space-4);
 }
 
