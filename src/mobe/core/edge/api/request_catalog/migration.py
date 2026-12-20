@@ -51,6 +51,8 @@ MIGRATED_METHODS = frozenset(
         'agent.detach',
         'agent.destroy',
         'agent.destroy.preview',
+        'agent.reset',
+        'agent.reset.preview',
         'agent.get',
         'agent.grant',
         'agent.grants',

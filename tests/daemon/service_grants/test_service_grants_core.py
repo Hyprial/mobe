@@ -420,6 +420,35 @@ def test_grants_lists_granted_and_received_readonly_without_decrypting(
     assert {item["grantId"] for item in carol_view["received"]} == {g_members["grantId"]}
 
 
+def test_an_account_grant_to_one_sibling_device_is_not_received_on_the_others(harness: dict[str, Any]) -> None:
+    store = harness["store"]
+    clock = harness["clock"]
+    for device in ("device-a2", "device-a3"):
+        store.put_device(ORG, _device(device, "alice"))
+    grant = harness["service"].grant(
+        org=ORG, port=8447, device="alice/device-a2", name="gateway", expires_at_ms=clock() + 60_000,
+    )["grant"]
+
+    readers = {
+        device: ServiceGrantService(
+            store=store, home=harness["home"], owner="alice", local_device_id=device,
+            lookup_exposure=lambda port: None, now_ms=clock,
+        )
+        for device in ("device-a", "device-a2", "device-a3")
+    }
+    for device, reader in readers.items():
+        listed = reader.grants()
+        assert listed["granted"] == [grant]
+        assert [row["grantId"] for row in listed["received"]] == ([grant["grantId"]] if device == "device-a2" else [])
+
+    clock.value += 60_000
+    for device, reader in readers.items():
+        assert reader.grants(org=ORG)["received"] == []
+        expired = reader.grants(org=ORG, include_revoked=True)["received"]
+        assert [row["grantId"] for row in expired] == ([grant["grantId"]] if device == "device-a2" else [])
+        assert all(row["effective"] is False for row in expired)
+
+
 def test_pure_query_helpers_handle_revoked_expired_mismatch_and_members(
     harness: dict[str, Any],
 ) -> None:

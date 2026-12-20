@@ -10,6 +10,7 @@ from mobe.core.edge.api.request_catalog.provider_accounts import UNAVAILABLE_REA
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 SENTINEL = "sk-issue-1462-sentinel-value"
 

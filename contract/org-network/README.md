@@ -334,6 +334,30 @@ the existing four-field v2 locator through the creator's
 locator routes new requests. A still-pending request to an old mailbox must be
 submitted to the latest address. Lease renewal has no registry dependency.
 
+The built-in registry and mailbox clients share refresh work for one home
+and bound login generation. While a cached access token is still usable, the
+first request in its final half (at most 90 seconds before cache expiry)
+starts one early exchange. The caller may use the existing token only until
+the original cache deadline. Inactive sessions start no timers. A caller
+that must wait still observes its own deadline. An exchange has a separate
+30-second budget and never submits an abandoned operation. A definitive
+`invalid_grant` requires a new login. An uncertain exchange retains the
+existing no-replay protection.
+
+The authority worker records `org.request.worker_poll_failed` with a local
+`incident` number, `operation`, bounded `code`, `step`, `reason`,
+`elapsedMs` and `reloginRequired`. This includes scheduled list failures
+previously logged as `org.request.list_failed`. Space and organization
+identifiers are omitted. During an incident, a change to `not-due` or
+`no-target` produces `org.request.worker_poll_skipped` once per transition.
+The next successful execution for that operation in the same space and
+login produces one `org.request.worker_poll_recovered` with
+`outcome=executed`. Both records include the incident, operation, outcome
+and elapsed milliseconds. Only a real registry lookup can resolve a registry
+incident. A successful lookup may return no address. An incident number is
+local to the worker and has no meaning across restarts. Normal successful
+polls are silent.
+
 While awaiting synchronization, the mailbox accepts a replica offer from an
 existing holder. A domain-specific 16-byte nonce distinguishes the offer
 from a normal application. The sealed reply carries a connection descriptor

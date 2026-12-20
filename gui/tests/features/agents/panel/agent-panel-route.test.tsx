@@ -209,7 +209,7 @@ describe('agents route module in the shell', () => {
     await user.click(within(page).getByRole('tab', { name: '运行' }));
     fireEvent.change(within(page).getByLabelText('工作目录'), { target: { value } });
     await user.click(within(page).getByRole('button', { name: '创建' }));
-    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', focusTitle: true }));
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'a.worker' + 'a'.repeat(20), focusTitle: true }));
     const edit = await screen.findByRole('region', { name: '编辑 worker' });
     expect(within(edit).getByRole('heading', { name: '编辑 worker' })).toBeTruthy();
     expect(invoke.mock.calls.filter(([method]) => method === 'agent.create').map(([, params]) => params))
@@ -229,6 +229,8 @@ describe('agents route module in the shell', () => {
     expect(title).toHaveFocus();
     expect(title).toHaveAttribute('tabindex', '-1');
     await within(page).findByRole('tab', { name: '成员' });
+    await user.tab();
+    expect(within(page).getByRole('button', { name: '开始对话' })).toHaveFocus();
     await user.tab();
     expect(within(page).getByRole('button', { name: '管理 Agent' })).toHaveFocus();
     await user.tab();
@@ -340,7 +342,7 @@ describe('agents route module in the shell', () => {
     const page = await screen.findByRole('region', { name: '创建 Agent' });
     fireEvent.change(within(page).getByLabelText(/^名字/), { target: { value: 'create-on-new-client' } });
     await user.click(within(page).getByRole('button', { name: '创建' }));
-    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', focusTitle: true }));
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'a.worker' + 'a'.repeat(20), focusTitle: true }));
     expect(oldCreate).not.toHaveBeenCalled();
     expect(newCreate).toHaveBeenCalledExactlyOnceWith({ name: 'create-on-new-client' });
   });

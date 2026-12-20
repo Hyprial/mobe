@@ -169,10 +169,7 @@ class _WiringServicesMixin:
         return owner_profile(self, params)
 
     def _admit_owner_device(self, params, origin):
-        from mobe.kernel import DaemonRequestError, ipc_errors
-
-        if not self._is_local_operator(params, origin):
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Device membership requires local operator IPC.")
+        self._require_local_operator(params, origin, "Device membership requires local operator IPC.")
 
     def _local_owner_device_state(self, params, *, refresh_after_write):
         from mobe.core.app.composition.cell_delivery.approval import local_device_state
@@ -755,6 +752,7 @@ class _WiringServicesMixin:
             # Bindings are per daemon generation; re-derive them from desired
             # state so the A1 uniqueness gate survives a restart.
             self._seed_agent_bindings()
+            self._startup_ensure_main_agent()
             # The registry imported any pre-sqlite agents/*.json records at
             # construction; the registry itself has no logging seam, so the
             # import is reported here where it can be seen.

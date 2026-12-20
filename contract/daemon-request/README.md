@@ -196,8 +196,9 @@ name-based execute payload is rejected on both IPC and HTTP. The CLI keeps
 A preview expires after 300 seconds and belongs to one daemon epoch, caller,
 transport session, and Agent entity token. The admitted GUI view session narrows
 this binding; a body-supplied identity is not authority. Known worker callers
-are refused and the worker relay allowlist is unchanged. Ordinary private IPC
-continues to rely on socket OS access: it does not prove a human issued the call.
+are refused and the worker relay allowlist is unchanged. Private IPC relies on
+socket OS access and on the local operator topology (see below): it does not
+prove a human issued the call.
 
 Execute reuses the existing destroy reservation, verifies the entity token and
 observed home token, adapter bindings and routine registration IDs before
@@ -212,6 +213,108 @@ pending-message counts are observations, not frozen snapshots. This does not
 purge consumed message history or create a composite filesystem version.
 Missing-Agent recovery remains an internal cleanup path, not name-based public
 execute. GUI cancellation sends no execute request.
+
+### Local operator topology
+
+Owner-only methods answer a caller over private IPC only when its process is
+the local operator topology: the operator's own shell or the GUI host, not a
+process this home's daemon manages (a member terminal, a process in the home's
+private hc core, or a descendant of either or of the daemon) and not a peer
+whose ancestry cannot be read. The same check gates owner device approval,
+member delivery retry and member terminal attach. A refused peer receives
+`LOCAL_OPERATOR_REQUIRED`; it is a process-topology answer, not an
+authorization decision, and retrying from the same process cannot succeed.
+A worker origin or a request that carries `actor`, `sessionRef` (or, for
+deletion, `from` / `onBehalfOf`) still receives `CALLER_NOT_AUTHORIZED`.
+
+Methods under this rule: `user.provider.*`, `agent.model.configure`,
+`agent.model.status`, `agent.model.cancel`, `doctor.model-catalog`,
+`agent.secret.provider-list`, `userKey.*`, and every method that confirms
+through the daemon preview protocol (`agent.destroy.preview`,
+`agent.destroy`, `agent.reset.preview`, `agent.reset`,
+`management.adapter.remove.preview`, `management.adapter.remove`). Each
+declares `LOCAL_OPERATOR_REQUIRED`.
+
+### Main Agent and Agent reset
+
+Each logged-in device has one main Agent: an ordinary visible Agent the daemon
+creates for the owner (decision `d-main-agent-impl`, #1518). Every row built by
+`agent_status_row` (`agent.list`, `agent.get`, `agent.create`, `agent.rename`,
+harness-args and admin results) carries a required boolean `main`; it is
+`true` on that Agent only. The daemon owns the marker: `agent.create` and
+every edit neither accept nor clear it, rename keeps it, and `Agent.to_json()`
+(the durable, teleport and landing payload) never carries it, so an imported
+record cannot claim it. At most one Agent per device is main.
+
+Creation. On startup of a home with a committed owner, before `agent.list` is
+served, the daemon creates the main Agent if no Agent carries the marker. It
+is named `mobe`; when a user's own Agent already uses that name the daemon
+uses `mobe-2`, `mobe-3`, … and leaves the user's Agent alone. It never adopts
+an existing Agent. A failed attempt is logged, startup continues and the next
+`agent.list` retries; until then the list has no `main: true` row, which a
+client renders as a retryable read error, not as a placeholder card.
+
+No harness. The fresh main Agent and an Agent after `agent.reset` are in
+exactly the state `agent.create {name}` without harness, provider or model
+produces today (measured on dev `f18af14059b`):
+
+- `agent.list` row: `preferredHarness`, `lastHarness`, `provider`, `model`,
+  `harness`, `runtime` and `sessionId` are `null`; `status` is `"offline"`;
+  `runState.state` is `"unknown"` (reason `source-unavailable`).
+- `agent.cell.get`: one member with role `harness` whose `ref` is the Agent's
+  own address, no `cell.entry`, and no `cell.members[<ref>].kind` or `model`
+  (`params` is `{}`); the snapshot member has `kind: null`.
+- `message.send` from the owner to it is accepted (`accepted: true`,
+  `queued: false`) and held as a pending inbox message until a harness starts;
+  it is not refused.
+- `targets {kind: "agent"}` lists it as a deliverable chat target
+  (`status: "offline"`, `deliverable: true`, with its `agentId` and
+  `displayName`), so a client opens its conversation by `targetUri`.
+
+Setting a member kind or model with `agent.cell.update` changes no
+`agent.list` row field, so the row alone cannot say a harness was chosen. A
+client shows 「给 mobe 选一个 harness」 when the row's `preferredHarness` is
+`null` and `agent.cell.get` gives no `kind` for the entry member (or, without
+`cell.entry`, for any harness member). The examples carry this state: the
+`agent.list` case `with-main-agent` (the Contract Mock default; every row
+carries an `agentId`, which a client uses to recognise the main Agent's
+conversation), the `targets` case `deliverable-agent` (the main Agent row
+first) and the
+`agent.cell.get` case `main-agent-no-harness`; `two-harnesses-no-entry` is an
+Agent with two harness members and no entry, which cannot start until one is
+chosen.
+
+Undeletable. `agent.destroy.preview` and `agent.destroy` refuse the main
+Agent with `MAIN_AGENT_UNDELETABLE`; PAC GC skips it with the same code.
+
+Not movable (#1570 MD-G7). `teleport.run`, including its `dryRun` plan,
+refuses the main Agent with `MAIN_AGENT_NOT_MOVABLE`: the main Agent belongs
+to its device. Other Agents are unaffected.
+
+By agentId. A client that names an Agent by the `agentId` its `agent.list`
+row reports gets the same answer as by name; the examples carry `-by-agent-id`
+cases for the main Agent (`agent.cell.get`, `agent.reset.preview`,
+`agent.destroy.preview`), for `pair` and for `worker`.
+
+Reset. `agent.reset.preview({name})` and `agent.reset({operationId})` are a
+confirmation pair with the same binding and replay rules as destruction
+(300-second preview, one daemon epoch, caller, transport session and Agent
+incarnation; execute accepts only the `operationId` and answers
+`PREVIEW_STALE` when the Agent changed). The preview lists `clears`
+(`harness`, `modelBindings`, `launchSpecs`, `harnessArgs`, `cwd`,
+`preferredHarness`, `provider`, `model`, `lastHarness`, `lastSessionId`,
+`runtimeCapabilities`) and `keeps`
+(`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`,
+`main`), and whether the Agent is `running`. Execute stops the runtime first,
+then removes launch specs and stored model bindings, resets the cell to the
+fresh shape (one harness member named by the Agent address, no `cell.entry`,
+no member kind or model; other cell params such as the responsibility stay,
+so extra harness members of a multi-member cell are removed), and clears the
+listed record fields, including the runtime facts a launch wrote into
+`capabilities` (`harness`, `interactive`, `provider`, `model`, `tier`,
+`proactive_send`, `tool_injection`, `updated_at_ms`); `cwd` returns to the daemon's
+default workspace for that Agent. Reset is open to every ordinary Agent; the
+owner's user agent is refused with `USER_AGENT_IMMUTABLE`.
 
 ### HTTP-only parameter constraints
 

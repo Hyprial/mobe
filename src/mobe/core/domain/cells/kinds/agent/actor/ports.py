@@ -157,6 +157,15 @@ class RenameAgentCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class MarkMainAgentCommand:
+    """Mark one Agent as the device's main Agent (#1518); fenced by incarnation."""
+
+    correlation_id: str
+    name: str
+    expected_entity_token: str
+
+
+@dataclass(frozen=True, slots=True)
 class BindAgentConfigCommand:
     """Change only config, fenced by incarnation and the prior config value."""
 
@@ -373,6 +382,7 @@ AgentCommand: TypeAlias = (
     | UpdateAgentCommand
     | SetHarnessArgsCommand
     | RenameAgentCommand
+    | MarkMainAgentCommand
     | BindAgentConfigCommand
     | DestroyAgentCommand
     | SettleAgentDestroyCommand
@@ -445,6 +455,7 @@ class AgentProjection:
     restore_disposition: RestoreDispositionProjection | None = None
     block: AgentBlockProjection | None = None
     display_name: str | None = None
+    is_main: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(

@@ -99,10 +99,18 @@ TARGETS_EXAMPLES = MethodExampleSet(
     cases=(
         MethodExample(name="deliverable-agent", kind="success",
                       description=(
-                          "the daemon lists alice's two deliverable agents, ordered by "
-                          "address; they are the members of the group examples"
+                          "the daemon lists the device's main Agent mobe (never started, "
+                          "no harness: offline but deliverable, messages wait in its inbox) "
+                          "and alice's two deliverable agents, ordered by address; the "
+                          "latter two are the members of the group examples"
                       ),
                       params={"kind": "agent"}, result={"targets": [{
+                          "targetKind": "agent", "targetUri": "agent:acme:node-1:mobe",
+                          "actor": "agent:acme:node-1:mobe", "status": "offline",
+                          "deliverable": True,
+                          "agentId": "a.mobe" + "a" * 22,
+                          "displayName": "mobe",
+                      }, {
                           "targetKind": "agent", "targetUri": "agent:alice:node:reviewer",
                           "actor": "agent:alice:node:reviewer", "status": "online",
                           "deliverable": True,

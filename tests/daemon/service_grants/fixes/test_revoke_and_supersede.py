@@ -151,6 +151,7 @@ def test_revoke_all_for_port_revokes_this_devices_effective_grants_in_every_org(
     store.put_device(BETA, _device("device-a", "alice"))
     in_beta = service.grant(org=BETA, port=8447, device="@members")["grant"]["grantId"]
     other_device = "sg.oooooooooooooooooooooooooo"
+    store.put_device(ORG, _device("device-a2", "alice"))
     store.put_service_grant(
         ORG,
         "alice",
@@ -171,9 +172,12 @@ def test_revoke_all_for_port_revokes_this_devices_effective_grants_in_every_org(
     assert result["failed"] == []
     effective = {item["grantId"] for item in service.grants()["granted"]}
     assert effective == {other_port, other_device}
-    assert [item["grantId"] for item in service.grants(org=ORG)["received"]] == [
-        "sg.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+    received = service.grants(org=ORG)["received"]
+    assert [(item["grantor"], item["grantId"]) for item in received] == [
+        ("alice", other_device),
+        ("bob", "sg.bbbbbbbbbbbbbbbbbbbbbbbbbb"),
     ]
+    assert received[0]["serviceName"] is None and received[0]["connected"] is False
     assert service.revoke_all_for_port(8447)["revoked"] == []
 
 

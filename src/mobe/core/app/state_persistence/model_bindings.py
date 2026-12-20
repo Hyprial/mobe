@@ -78,6 +78,12 @@ class PurgeModelBindings(RollbackModelCleanup):
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class ClearModelBindings:
+    correlation_id: str
+    agent_id: str
+
+
 ModelBindingCommand = (
     ReadModelBindingStatus
     | PrepareModelBinding
@@ -87,6 +93,7 @@ ModelBindingCommand = (
     | MarkModelCleanup
     | RollbackModelCleanup
     | PurgeModelBindings
+    | ClearModelBindings
 )
 MODEL_BINDING_COMMANDS = get_args(ModelBindingCommand)
 
@@ -136,6 +143,8 @@ def execute(store, command):
             else store.rollback_cleanup
         )
         return finish(command.agent_id, command.entity_token, command.destroy_attempt)
+    if isinstance(command, ClearModelBindings):
+        return store.clear_agent_bindings(command.agent_id)
     raise TypeError("unsupported model binding command")
 
 
@@ -214,6 +223,9 @@ class ModelBindingPort:
 
     def rollback_cleanup(self, agent_id, entity_token, destroy_attempt):
         return self._call(RollbackModelCleanup, agent_id, entity_token, destroy_attempt)
+
+    def clear_agent_bindings(self, agent_id):
+        return self._call(ClearModelBindings, agent_id)
 
     def purge_destroyed_agent(self, agent_id, entity_token, destroy_attempt):
         return self._call(PurgeModelBindings, agent_id, entity_token, destroy_attempt)

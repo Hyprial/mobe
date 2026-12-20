@@ -85,7 +85,8 @@
        "runtimeIncarnation": "<runtime-incarnation:str>",
        "epoch": "<uuid4#1>",
        "revision": 1
-      }
+      },
+      "main": false
      },
      {
       "uri": "agent:op:node-1:beta",
@@ -161,7 +162,8 @@
        "runtimeIncarnation": "<runtime-incarnation:str>",
        "epoch": "<uuid4#1>",
        "revision": 1
-      }
+      },
+      "main": false
      },
      {
       "uri": "agent:op:node-1:gamma",
@@ -237,7 +239,8 @@
        "runtimeIncarnation": "<runtime-incarnation:str>",
        "epoch": "<uuid4#1>",
        "revision": 1
-      }
+      },
+      "main": false
      }
     ],
     "agentsWithoutRoutine": [
@@ -324,7 +327,8 @@
       "runtimeIncarnation": "<runtime-incarnation:str>",
       "epoch": "<uuid4#1>",
       "revision": 2
-     }
+     },
+     "main": false
     }
    }
   },
@@ -412,7 +416,8 @@
       "runtimeIncarnation": "<runtime-incarnation:str>",
       "epoch": "<uuid4#1>",
       "revision": 3
-     }
+     },
+     "main": false
     },
     "providerDefault": null
    }
@@ -505,7 +510,8 @@
       "runtimeIncarnation": "<runtime-incarnation:str>",
       "epoch": "<uuid4#1>",
       "revision": 4
-     }
+     },
+     "main": false
     },
     "providerDefault": null
    }
@@ -606,7 +612,8 @@
        "runtimeIncarnation": "<runtime-incarnation:str>",
        "epoch": "<uuid4#1>",
        "revision": 6
-      }
+      },
+      "main": false
      },
      {
       "uri": "agent:op:node-1:beta",
@@ -682,7 +689,8 @@
        "runtimeIncarnation": "<runtime-incarnation:str>",
        "epoch": "<uuid4#1>",
        "revision": 6
-      }
+      },
+      "main": false
      },
      {
       "uri": "agent:op:node-1:delta",
@@ -749,7 +757,8 @@
        "runtimeIncarnation": "<runtime-incarnation:str>",
        "epoch": "<uuid4#1>",
        "revision": 6
-      }
+      },
+      "main": false
      },
      {
       "uri": "agent:op:node-1:gamma",
@@ -825,7 +834,8 @@
        "runtimeIncarnation": "<runtime-incarnation:str>",
        "epoch": "<uuid4#1>",
        "revision": 6
-      }
+      },
+      "main": false
      }
     ],
     "agentsWithoutRoutine": [

@@ -1,8 +1,9 @@
 """Confirmed deletion reuses Agent reservations and the daemon preview registry.
 
-The socket's OS access control remains the administrative trust boundary;
-an agent shell with socket access cannot be distinguished from a human CLI.
-Known worker or body identity is refused, without changing the relay allowlist.
+The socket's OS access control remains the administrative trust boundary,
+and only the local operator process topology is admitted (#1582): a process
+the daemon manages is refused with LOCAL_OPERATOR_REQUIRED.  Known worker or
+body identity is refused, without changing the relay allowlist.
 The admitted GUI frame, when present, only narrows the confirmation binding.
 The owner's user agent is refused at preview (UA1b): it is the owner's
 identity on this machine, and confirmation needs a preview.
@@ -16,7 +17,7 @@ from pathlib import Path
 from mobe.kernel import DaemonRequestError, canonical_agent_uri, ipc_errors
 from mobe.error import codes
 
-from ..entity import translated_agent_errors
+from ..entity import refuse_main_agent_target, translated_agent_errors
 from .specs import ERROR_CODES, EXECUTE, PREVIEW
 from ...preview import confirmation_caller as _caller
 
@@ -60,6 +61,7 @@ def preview(app, params, *, trusted_message_origin=None):
 
     caller, session = _caller(app, params, trusted_message_origin)
     refuse_user_agent_target(app.agents, params["name"], "destroy")
+    refuse_main_agent_target(app.agents, params["name"], "destroy")
     try:
         with translated_agent_errors():
             agent = app.agents.require(params["name"])

@@ -68,17 +68,42 @@ def provider_id(origin: GrantOrigin) -> str:
     return GRANT_PROVIDER_PREFIX + digest[:24]
 
 
-def _catalog(state: dict) -> dict[str, dict]:
-    if state.get("fileError"):
-        raise ModelProviderError("gateway_response")
-    return {row.get("id"): row for row in _rows(state, "providers")}
+_Diagnostics = dict[tuple[str, str, str], tuple[str, str]]
+_LEDGER_READ = ("ledger-read", "ledger_unreadable")
+_LEDGER_WRITE = ("ledger-write", "ledger_unwritable")
 
 
-def _after(state: dict) -> dict[str, dict]:
+class _ProviderFailure(ModelProviderError):
+    def __init__(self, step: str, reason: str) -> None:
+        super().__init__(reason)
+        self.step = step
+
+
+@contextmanager
+def _during(step: str) -> Iterator[None]:
     try:
-        return _catalog(state)
-    except ModelProviderError:
-        raise ModelProviderError("outcome_unknown") from None
+        yield
+    except ModelProviderError as error:
+        reason = error.reason
+        if step in {"save-readback", "delete-readback"}:
+            reason = "outcome_unknown"
+        elif reason == "gateway_response" and error.detail == "timeout":
+            reason = "gateway_timeout"
+        raise _ProviderFailure(step, reason) from None
+    except (OSError, PrivateAccessUnsupported):
+        raise _ProviderFailure(step, "management_unavailable") from None
+
+
+def _catalog(state: dict) -> dict[str, dict]:
+    if not isinstance(state, dict) or state.get("fileError"):
+        raise ModelProviderError("gateway_response")
+    providers = {}
+    for row in _rows(state, "providers"):
+        ident = row.get("id")
+        if not isinstance(ident, str) or not ident or ident in providers:
+            raise ModelProviderError("gateway_response")
+        providers[ident] = row
+    return providers
 
 
 def _owned(row: dict, ident: str) -> bool:
@@ -97,36 +122,44 @@ class MagpieGrantProviders:
     def apply_granted_provider(self, origin: GrantOrigin, mapping: dict) -> dict:
         ident = provider_id(origin)
         chat = f"http://{mapping['loopbackHost']}:{mapping['actualPort']}/v1"
-        before = _catalog(self._management.request("providers"))
-        row = before.get(ident)
-        body = {"id": ident, "name": ident, "chat": chat}
-        if row is None:
-            if any(other.get("name") == ident for other in before.values()):
+        with _during("management"):
+            before = _catalog(self._management.request("providers"))
+            row = before.get(ident)
+            body = {"id": ident, "name": ident, "chat": chat}
+            if row is None:
+                if any(other.get("name") == ident for other in before.values()):
+                    raise ModelProviderError("conflict")
+                body["new"] = True
+            elif not _owned(row, ident):
                 raise ModelProviderError("conflict")
-            body["new"] = True
-        elif not _owned(row, ident):
-            raise ModelProviderError("conflict")
-        elif row.get("chat") == chat:
-            return {"providerId": ident, "state": "ready"}
-        after = _after(self._management.request("provider/save", body))
-        saved = after.get(ident)
-        if (
-            set(after) - set(before) != {ident} - set(before)
-            or saved is None
-            or not _owned(saved, ident)
-            or saved.get("chat") != chat
-        ):
-            raise ModelProviderError("outcome_unknown")
+            elif row.get("chat") == chat:
+                return {"providerId": ident, "state": "ready"}
+        with _during("save"):
+            result = self._management.request("provider/save", body)
+        with _during("save-readback"):
+            after = _catalog(result)
+            saved = after.get(ident)
+            if (
+                set(after) - set(before) != {ident} - set(before)
+                or saved is None
+                or not _owned(saved, ident)
+                or saved.get("chat") != chat
+            ):
+                raise ModelProviderError("outcome_unknown")
         return {"providerId": ident, "state": "ready"}
 
     def withdraw(self, origin: GrantOrigin) -> dict:
         ident = provider_id(origin)
-        row = _catalog(self._management.request("providers")).get(ident)
-        if row is not None:
-            if not _owned(row, ident):
+        with _during("management"):
+            row = _catalog(self._management.request("providers")).get(ident)
+            if row is not None and not _owned(row, ident):
                 raise ModelProviderError("conflict")
-            if ident in _after(self._management.request("provider/delete", {"id": ident})):
-                raise ModelProviderError("outcome_unknown")
+        if row is not None:
+            with _during("delete"):
+                result = self._management.request("provider/delete", {"id": ident})
+            with _during("delete-readback"):
+                if ident in _catalog(result):
+                    raise ModelProviderError("outcome_unknown")
         return {"providerId": ident, "state": "removed"}
 
 
@@ -274,46 +307,62 @@ class MagpieGrantGateways:
         self._policy: MutationPolicy = policy
 
     def reconcile(
-        self, wanted: Mapping[GrantOrigin, dict | str], held: Callable[[OwnedOrigin], bool]
+        self, wanted: Mapping[GrantOrigin, dict | str], held: Callable[[OwnedOrigin], bool],
+        *, diagnostics: _Diagnostics | None = None,
     ) -> dict[tuple[str, str, str], str]:
+        if diagnostics is None:
+            diagnostics = {}
         with self._policy.guard():
             owned = _read_ledger(self._ledger)
             if owned is None:
+                diagnostics.update({_key(origin): _LEDGER_READ for origin in wanted})
                 return {_key(origin): "unavailable" for origin in wanted}
             recorded = set(owned)
             states = {}
             for origin, mapping in wanted.items():
                 key = _key(origin)
                 if not isinstance(mapping, dict):
-                    states[key] = self._withdraw(origin, owned, "pending") if key in owned else "pending"
+                    states[key] = self._withdraw(origin, owned, diagnostics, "pending") if key in owned else "pending"
                     continue
                 if key not in owned:
                     if not _write_ledger(self._ledger, owned | {key}):
+                        diagnostics[key] = _LEDGER_WRITE
                         states[key] = "unavailable"
                         continue
                     _invalidate_policy(self._policy)
                     owned.add(key)
                     recorded = set(owned)
-                states[key] = self._apply(origin, mapping, owned)
+                states[key] = self._apply(origin, mapping, owned, diagnostics)
             for key in sorted(owned - set(map(_key, wanted))):
                 origin = OwnedOrigin(*key)
-                states[key] = "held" if held(origin) else self._withdraw(origin, owned, "removed")
+                states[key] = "held" if held(origin) else self._withdraw(origin, owned, diagnostics, "removed")
             if owned != recorded:
                 if _write_ledger(self._ledger, owned):
                     _invalidate_policy(self._policy)
+                else:
+                    for key in recorded - owned:
+                        if states[key] != "conflict":
+                            states[key] = "withdrawing"
+                            diagnostics[key] = _LEDGER_WRITE
             return states
 
-    def _apply(self, origin: GrantOrigin, mapping: dict, owned: set[tuple[str, str, str]]) -> str:
+    def _apply(
+        self, origin: GrantOrigin, mapping: dict, owned: set[tuple[str, str, str]], diagnostics: _Diagnostics
+    ) -> str:
         try:
             self._providers.apply_granted_provider(origin, mapping)
-        except ModelProviderError as error:
+        except _ProviderFailure as error:
+            diagnostics[_key(origin)] = (error.step, error.reason)
             return self._failed(origin, owned, error, "unavailable")
         return "ready"
 
-    def _withdraw(self, origin: GrantOrigin, owned: set[tuple[str, str, str]], done: str) -> str:
+    def _withdraw(
+        self, origin: GrantOrigin, owned: set[tuple[str, str, str]], diagnostics: _Diagnostics, done: str
+    ) -> str:
         try:
             self._providers.withdraw(origin)
-        except ModelProviderError as error:
+        except _ProviderFailure as error:
+            diagnostics[_key(origin)] = (error.step, error.reason)
             return self._failed(origin, owned, error, "withdrawing")
         owned.discard(_key(origin))
         return done

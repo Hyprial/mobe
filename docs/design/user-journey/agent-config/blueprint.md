@@ -15,6 +15,13 @@
 7. 主路径是「告诉 mobe」（[d-mobe-first](../../../reference/decisions.md#d-mobe-first)）：mobe 经 skill 和命令执行，有风险的操作先确认，GUI 显示结果。
 8. 负责人 2026-12-20：主 Agent 以登录用户的身份执行 `mobe` 命令；删除类和改变账号的命令一律先问，用户没有确认时绝不加 `--yes`（S6 #1530 实现）。确认是同一个确认请求的两种呈现：GUI 卡片（将要执行什么、会有什么影响，「确认」「取消」，桌面与手机共用）和终端里的 yes/no 提示（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)）。
 
+t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent-impl](../../../reference/decisions.md#d-main-agent-impl)）：
+
+9. **迁移：不按名字认领。** 今天的 mobe 卡片没有地址、没有对话历史，没有可迁移的内容；以前也没有代码建过名为 mobe 的 Agent。daemon 按标记新建主 Agent：名字 mobe 被用户自己的 Agent 占用时依次用 mobe-2、mobe-3……，用户原来那个 Agent 不变、仍可删除。用户之后可以改名。
+10. **AC-G11 只做 `mobe agent list --main`。** 把 `main` 当作 Agent 选择符会改变名为 main 的已有 Agent 的行为，本线不做，记为后续缺口（见 AC-G11）。
+11. **重置对所有普通 Agent 开放**，不只主 Agent；内部 `mobe-user` 仍拒绝（`USER_AGENT_IMMUTABLE`）。GUI 对每个 Agent 都提供「重置」，CLI 与 GUI 一致。
+12. **主 Agent 不能搬走**（t1rd 2026-12-21，#1570 MD-G7）：`teleport.run`（含 dryRun）对它返回 `MAIN_AGENT_NOT_MOVABLE`。
+
 ## 用词
 
 产品旅程不出现系统用语。GUI、CLI 帮助文本和错误提示按下表写，右列是代码与契约中的写法。
@@ -56,7 +63,7 @@
 - GUI：`MobeCard` 直接打开 mobe 的对话（不再经 `QuestionPicker`「选择接收人」）；没有 harness 时提示选择，缺程序时就地安装
 - CLI：`mobe message send --to <mobe 的名字或地址> "…"`；`mobe agent create … --preferred-harness <harness>` 的等价写法对 mobe 不适用
 - 手机：不适用
-- 缺口：AC-G11（按标记找到 mobe）、AC-G1（CLI 检查与安装程序）；daemon 幂等创建与标记尚未实现
+- 缺口：AC-G11（按标记找到 mobe）、AC-G1（CLI 检查与安装程序）；daemon 幂等创建与标记由 #1518 实现
 
 ### AC-2 添加模型账号（旧 B2、M2）
 - mobe：不适用（起步）
@@ -162,20 +169,20 @@
 ### AC-13 删除（旧 E5）
 - mobe：命令 `mobe agent destroy <名字> --yes`
 - 确认：先列影响（`agent.destroy.preview`）
-- daemon：`agent.destroy.preview`、`agent.destroy`
+- daemon：`agent.destroy.preview`、`agent.destroy`；不想删时可改为重置（`agent.reset.preview`、`agent.reset`，所有普通 Agent 可用）
 - 错误：失败时不改动
-- GUI：Agent 设置 → 删除，确认框列影响
+- GUI：Agent 设置 → 删除，确认框列影响；每个 Agent 也有「重置」
 - CLI：同上
 - 手机：不适用
 - 缺口：AC-G8（CLI 删除前预览，mobe 需要它来列影响）
 
 ### AC-14 重置 mobe（旧 E5b）
-- mobe：重置命令缺失（AC-G12）；`mobe agent destroy` 对主 Agent 拒绝
-- 确认：说明清除与保留的内容
-- daemon：`agent.destroy` 与 `agent.destroy.preview` 按主 Agent 标记拒绝，返回 `MAIN_AGENT_UNDELETABLE`；新增重置方法
-- 错误：`MAIN_AGENT_UNDELETABLE`（需在契约与 daemon 错误表登记）；重置失败保持原配置
+- mobe：`mobe agent reset <名字>`（AC-G12，S2 #1519）；`mobe agent destroy` 对主 Agent 拒绝
+- 确认：`agent.reset.preview` 列出清除（harness、模型绑定、启动规格、启动参数、工作目录、首选与上次 harness、上次会话、模型与运行事实）与保留（地址、名字、头像、记忆、对话、群、主 Agent 标记）的内容
+- daemon：`agent.destroy`、`agent.destroy.preview` 与 PAC 回收按主 Agent 标记拒绝或跳过，返回 `MAIN_AGENT_UNDELETABLE`；`teleport.run` 返回 `MAIN_AGENT_NOT_MOVABLE`；`agent.reset.preview` / `agent.reset` 先停运行再清除（[契约](../../../../contract/daemon-request/README.md#main-agent-and-agent-reset)）
+- 错误：`MAIN_AGENT_UNDELETABLE`、`MAIN_AGENT_NOT_MOVABLE` 已登记；重置被 `PREVIEW_STALE` 拒绝时保持原配置
 - GUI：主 Agent 设置页没有「删除」，有「停用」「重置」
-- CLI：停用 `mobe agent stop <名字>`；重置缺口 AC-G12
+- CLI：停用 `mobe agent stop <名字>`；重置 `mobe agent reset <名字>`
 - 手机：不适用
 - 缺口：AC-G12
 
@@ -223,8 +230,8 @@
 | AC-G8 | 删除前没有预览 | `mobe agent destroy --dry-run` |
 | AC-G9 | 没有按账号检查状态的命令 | `mobe provider check [<服务商>]` |
 | AC-G10 | 没有启用与停用账号的命令 | `mobe provider enable\|disable` |
-| AC-G11 | 没有按主 Agent 标记找到 mobe 的写法 | `mobe agent list --main`，或接受 `main` 作为选择符 |
-| AC-G12 | 没有重置命令；`destroy` 不识别主 Agent | `mobe agent reset <名字>`；`destroy` 对主 Agent 返回 `MAIN_AGENT_UNDELETABLE` |
+| AC-G11 | 没有按主 Agent 标记找到 mobe 的写法 | 本线做 `mobe agent list --main`（`agent.list` 行的 `main`）。**仍是缺口**：`main` 作为 Agent 选择符不做（会改变名为 main 的已有 Agent），作为后续可选项 |
+| AC-G12 | 没有重置命令；`destroy` 不识别主 Agent | `mobe agent reset <名字>`（经 `agent.reset.preview` / `agent.reset`，任何普通 Agent 可用）；`destroy` 对主 Agent 返回 `MAIN_AGENT_UNDELETABLE` |
 | AC-G14 | mobe 完成操作后不能让 GUI 打开指定对象或页面 | 新增，供 AC-5、AC-16 使用 |
 | AC-G15 | 删除或停用账号前不能列出受影响的 Agent | daemon 提供预览，GUI 与 CLI 共用 |
 | AC-N1 | CLI 用 `--member`，GUI 用「附加 harness」 | 帮助文本写「附加 harness 的名字」，新命令用 `harness` |

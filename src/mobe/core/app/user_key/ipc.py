@@ -1,4 +1,9 @@
-"""userKey IPC declarations and operator-only U1 composition."""
+"""userKey IPC declarations and operator-only U1 composition.
+
+Decision (#1582, t1rd 2026-12-21): an ``ipc`` caller is the operator only
+when the application's process-topology check admits its peer; any other
+peer is refused with LOCAL_OPERATOR_REQUIRED before the signer sees it.
+"""
 from __future__ import annotations
 
 from functools import partial
@@ -40,6 +45,11 @@ def preauthorize(method, app, params, *, trusted_message_origin=None):
         # Do not retain caller-supplied actor/session/purpose in a refusal log.
         caller = Caller("worker" if trusted_message_origin == "worker" else "session", "unverified", frozenset(), pid=peer_pid)
         signer_for(app).refuse(method, caller, ipc_errors.CALLER_NOT_AUTHORIZED)
+    from mobe.core.edge.adapters.provider.provider_key_management.interface import local_operator_peer
+
+    if trusted_message_origin == "ipc" and not local_operator_peer(app, params, trusted_message_origin):
+        caller = Caller("session", "unverified", frozenset(), pid=peer_pid)
+        signer_for(app).refuse(method, caller, ipc_errors.LOCAL_OPERATOR_REQUIRED)
 
 
 def handle(method, app, params, *, trusted_message_origin=None):
@@ -65,6 +75,7 @@ def handle(method, app, params, *, trusted_message_origin=None):
 
 _ERRORS = tuple(MethodError(code=code, description=description) for code, description in (
     (ipc_errors.CALLER_NOT_AUTHORIZED, "Known agent or non-operator caller refused."),
+    (ipc_errors.LOCAL_OPERATOR_REQUIRED, "The calling process is not the local operator topology."),
     (ipc_errors.USER_KEY_ABSENT, "No local user key."),
     (ipc_errors.USER_KEY_UNBOUND, "Trusted signing or lifecycle prerequisite unavailable."),
     (ipc_errors.USER_KEY_BINDING_EXPIRED, "Verified binding freshness expired."),

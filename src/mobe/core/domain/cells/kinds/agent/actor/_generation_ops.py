@@ -37,6 +37,7 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import BindAgentConfigComman
 from mobe.core.domain.cells.kinds.agent.actor.ports import UpdateAgentCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import SetHarnessArgsCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import RenameAgentCommand
+from mobe.core.domain.cells.kinds.agent.actor.ports import MarkMainAgentCommand
 from mobe.kernel import ipc_errors
 from mobe.core.domain.cells.kinds.agent.registry.config_binding import agent_config_digest
 
@@ -388,6 +389,7 @@ class _GenerationOpsMixin:
                 last_active_at_ms=existing.last_active_at_ms,
                 created_at_ms=existing.created_at_ms,
                 display_name=existing.display_name,
+                is_main=existing.is_main,
             ),
             preserve_harness_args=command.preserve_harness_args,
         )
@@ -433,6 +435,17 @@ class _GenerationOpsMixin:
         changed = agent != before
         self._completed(
             command, operation="rename", changed=changed,
+            version=self.version.bump() if changed else self.version.read(),
+            agent=agent,
+        )
+    def _mark_main(self, command: MarkMainAgentCommand) -> None:
+        before = self.registry.require(command.name)
+        agent = self.registry.mark_main(
+            command.name, expected_entity_token=command.expected_entity_token
+        )
+        changed = agent != before
+        self._completed(
+            command, operation="mark-main", changed=changed,
             version=self.version.bump() if changed else self.version.read(),
             agent=agent,
         )

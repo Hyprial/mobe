@@ -12,6 +12,8 @@ import time
 from typing import Any, Callable, ContextManager
 
 from mobe.kernel import (
+    DaemonRequestError,
+    ipc_errors,
     PAC_GC_INTERVAL_SECONDS,
     PAC_GC_JITTER_RATIO,
     PAC_GC_MAX_REMOVALS_PER_PASS,
@@ -329,6 +331,15 @@ class PacGc:
                         removed += 1
                     else:
                         skipped[str(result.get("reason") or "destroy-noop")] += 1
+                except DaemonRequestError as error:
+                    if error.code != ipc_errors.MAIN_AGENT_UNDELETABLE:
+                        errors.append({
+                            **candidate.to_json(),
+                            "errorType": type(error).__name__,
+                            "detail": str(error)[:500],
+                        })
+                    else:
+                        skipped["main-agent"] += 1
                 except Exception as error:  # noqa: BLE001 - isolate one removal
                     errors.append(
                         {

@@ -162,6 +162,8 @@ a file lock protects audit rotation and append across local processes.
 New public codes: `USER_KEY_ABSENT`, `USER_KEY_UNBOUND`,
 `USER_KEY_BINDING_EXPIRED`, `USER_KEY_QUARANTINED`, `PURPOSE_UNKNOWN`,
 `PAYLOAD_INVALID`, `RATE_LIMITED`. Authorization uses `CALLER_NOT_AUTHORIZED`;
+an IPC peer outside the local operator topology gets `LOCAL_OPERATOR_REQUIRED`
+([daemon request README](../daemon-request/README.md#local-operator-topology));
 invalid IPC shape uses `INVALID_ARGUMENT`. Error text never interpolates key
 records, parser errors or payload values.
 

@@ -448,6 +448,11 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/mobile/state.py": ("resident", ("new-module: mobile pairing state machine and persistent bearer store",)),
     "core/edge/api/request_catalog/mobile/methods.py": ("resident", ("new-module: internal mobile pairing management request handlers",)),
     "core/edge/api/request_catalog/mobile/examples/__init__.py": ("resident", ("new-module: mobile.pair.* contract examples for Contract Mock (#1478)",)),
+    "core/app/application/actors/agents_admin/main_agent/__init__.py": ("resident", ("new-module: main Agent creation at startup and lazy retry (#1518)",)),
+    "core/app/application/actors/agents_admin/main_agent/reset.py": ("resident", ("new-module: agent.reset preview and execute on the application (#1518)",)),
+    "core/edge/api/request_catalog/agent/reset/__init__.py": ("resident", ("new-module: agent.reset request handlers (#1518)",)),
+    "core/edge/api/request_catalog/agent/reset/specs.py": ("resident", ("new-module: agent.reset request declarations (#1518)",)),
+    "core/edge/api/request_catalog/agent/reset/examples.py": ("resident", ("new-module: agent.reset contract examples for Contract Mock (#1518)",)),
     "core/app/identity/org_join/__init__.py": ("resident", ("new-module: org-join local principal readers public face",)),
     "core/domain/cells/kinds/org/impl/__init__.py": ("resident", ("new-module: check and conditionally remove organization admission seats",)),
     "core/domain/cells/kinds/org/interface.py": ("resident", ("new-module: org kind public face (org-join proof port)",)),
@@ -703,4 +708,5 @@ NATIVE_ORIGINS_PART = {
     "core/app/configuration/operator_settings.py": ("resident", ("new-module: read-only operator settings view behind config.get (#1452)",)),
     "core/edge/api/request_catalog/maintenance/operator_settings/__init__.py": ("resident", ("new-module: config.get request declaration and handler (#1452)",)),
     "core/app/application/messaging/inbox_surface/history/receipts.py": ("resident", ("new-module: project the local operator's delivery receipts onto a direct history page (#1250, #1471)",)),
+    "core/domain/cells/kinds/org/network/authorities/polling.py": ("resident", ("new-module: isolate mailbox and registry poll outcomes in the authority worker (#1234)",)),
 }

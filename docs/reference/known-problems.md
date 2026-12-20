@@ -307,6 +307,7 @@
 | KP-473 | 旧候选 APK 换用持久签名密钥后不能覆盖升级 | 一次性，不修，2026-12-20 |
 | KP-474 | Windows 套件 harness 自测 `test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet` 偶发只记到 `worker-unconfigure`：pytest unraisableexception 清理的 5 次全量 GC 超过 2 秒泄漏计时 | 已修复（只改测试），2026-12-20 |
 | KP-476 | 自由线程 Python（3.14t）上 daemon 导入 eclipse-zenoh 后重新开启 GIL，actor handler 仍然串行 | 暂不排期，zenoh 发布 cp314t 后重启，2026-12-20 |
+| KP-477 | E2E-001 本地诊断重启时丢失启动端点 | 待修夹具，保留单次启动语义，2026-12-21 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -319,7 +320,7 @@
 | KP-305 | Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：2 秒等待改用本文件的 `WATCHDOG`，断言含义不变）；遇到先重跑失败作业；核实 2026-12-14 |
 | KP-306 | headless carrier 测试 `test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI 分片负载下 `IndexError`：30 毫秒 offer 超时内假 harness 还没被调用，`dispatched` 为空 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：读 `dispatched[0]` 前有界等待假 harness 被调用，30 毫秒超时不变；未实测）；遇到先重跑失败作业；核实 2026-12-14 |
 | KP-307 | 成员载体与 daemon 版本不一致只有载体自己知道（`hello` 应答 `ready: false`、工具调用得到 `MCP_CHANNEL_STALE`）；成员视图与 `mobe doctor` 没有信号 | 发版后排期（方向：在成员视图 `agent.member` 状态里给出 channel 失配原因，不恢复 `interactiveSessions`）；规避：按迁移指南重启该成员；核实 2026-12-14 |
-| KP-308 | 成员终端 attach、成员投递重试与 owner 设备审批的进程拓扑检查（peer 是本 home 受管进程或其后代）拒绝时返回授权类码 `CALLER_NOT_AUTHORIZED`，但它不是授权判定 | 发版后改为如实的错误码（契约同步）；本层只在 docstring 写明是拓扑保护；核实 2026-12-14 |
+| KP-308 | 成员终端 attach、成员投递重试与 owner 设备审批的进程拓扑检查（peer 是本 home 受管进程或其后代）拒绝时返回授权类码 `CALLER_NOT_AUTHORIZED`，但它不是授权判定 | 已修复（unreleased (dev)，#1593）：这三处改返回 `LOCAL_OPERATOR_REQUIRED`；`daemon.proxy.*`、`autoupdate.configure`、`user.profile.*`、`daemon.subscribe` 的拓扑拒绝仍为旧码，待后续 |
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（v0.5.5.6，#500） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（v0.5.5.6，#503） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明）；核实 2026-12-14 |
@@ -4191,7 +4192,8 @@
 
 ## KP-308 成员终端 attach、投递重试与设备审批的进程拓扑检查以 `CALLER_NOT_AUTHORIZED` 拒绝
 
-- 决定：发版后改为如实的错误码（契约同步）；本层只在 docstring 写明是拓扑保护；核实 2026-12-14
+- 决定：已修复（unreleased (dev)，#1593）。成员终端 attach、投递重试与设备审批（含配对与接收设备投票）的拓扑拒绝改为 `LOCAL_OPERATOR_REQUIRED`（契约同步）；来源不是 `ipc` 或带 `actor`/`sessionRef`/`onBehalfOf` 时仍返回 `CALLER_NOT_AUTHORIZED`。同一检查与新码也用于仅限 owner 的服务商、模型、`userKey.*` 方法和经预览确认的删除（见[决策 d-local-operator-topology](decisions.md#d-local-operator-topology)）。待后续：`daemon.proxy.*`、`autoupdate.configure`、`user.profile.*` 与打开 `daemon.subscribe` 的拓扑拒绝仍返回 `CALLER_NOT_AUTHORIZED`，本次不动（协调者 2026-12-21）。
+- 原决定：发版后改为如实的错误码（契约同步）；本层只在 docstring 写明是拓扑保护；核实 2026-12-14
 - 核实依据：登记为发版后修改。`src/mobe/core/app/terminals/members.py:168-172`、`src/mobe/core/edge/api/ipc/router.py:195`、`src/mobe/core/app/application/messaging/inbox_surface/recovery.py:33` 与 `src/mobe/core/app/application/wiring/services.py:33` 对成员终端 attach、投递重试与设备审批的进程拓扑拒绝仍返回授权类错误码 `CALLER_NOT_AUTHORIZED` 与“local operator”文案。
 
 - 现象：R29 删除本机 IPC 的调用方分类后，保留了按进程拓扑的检查，拒绝时都返回 `CALLER_NOT_AUTHORIZED`，这个码与文案都表示授权失败，但判定的其实是进程拓扑：
@@ -5352,3 +5354,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
   - 隔离 home（`MOBE_NETWORK_ISOLATED=1`）中的 daemon 冒烟：在 3.14t 上启动、`daemon status`、发送与投递确认（`fetched/ACK_RECEIVED`）均正常，前台 `daemon run` 的 stderr 出现上述 GIL 警告。
   - 依赖导入探针：其余依赖（cffi、cryptography、httptools、pydantic-core、PyYAML、rpds-py、charset-normalizer 有 cp314t wheel；mcp、fastapi、uvicorn、httpx、lark-oapi 等为纯 Python）逐个单独导入后 GIL 保持关闭。
 - 负责人。daemon 并发线（daemon-concurrency）；重启条件满足前不投入。
+
+## KP-477 E2E-001 本地诊断重启时丢失启动端点
+
+- 现象与影响。2026-12-21 在 macOS 的隔离目录执行 `uv run --frozen --no-sync python contract/e2e/run-two-machine-roundtrip.py --local`。在 `a512278fd` 和 `27339d3a1` 上，第一阶段请求、回复和确认完成，第二阶段检查监听端点时都得到动态端口，无法继续验证重启后的往返。与 KP-444 的组织成员准备失败分属不同阶段。
+- 依据。[`run_local`](../../contract/e2e/_two_machine/local.py) 只在首次启动传入 `--listen` 与 `--connect`，重启时调用两次无参数的 `start()`。[启动器](../../src/mobe/cli/commands/common/daemon_start.py) 只在本次启动应用这两个参数。测试进程没有在下一次启动提供原端点，断言仍要求沿用首次端点。
+- 规避与决定。仅限排查时在隔离测试进程中把首轮分配的两端地址分别放入每次启动的 `MOBE_ZENOH_LISTEN` 和 `MOBE_ZENOH_CONNECT`。两版按此方式保留原端点与消息断言，两个阶段都通过。原脚本仍记 FAIL，Docker 跨网络未验。由 E2E-001 夹具维护者跟进每次重新传入端点，保留产品单次启动语义。

@@ -320,7 +320,8 @@
       "runtimeIncarnation": "<runtime-incarnation:str>",
       "epoch": "<uuid4#2>",
       "revision": 1
-     }
+     },
+     "main": false
     },
     "providerDefault": null
    }
@@ -408,7 +409,8 @@
       "runtimeIncarnation": "<runtime-incarnation:str>",
       "epoch": "<uuid4#2>",
       "revision": 2
-     }
+     },
+     "main": false
     },
     "providerDefault": null
    }

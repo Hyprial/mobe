@@ -1,4 +1,8 @@
-"""Inspect the inclusive registry and replay a self-send across two real daemon processes."""
+"""Inspect the inclusive registry and replay a self-send across two real daemon processes.
+
+A bound daemon holds exactly the main Agent ``mobe`` (#1518), created once
+without a harness and kept across the restart; an owner-only home has none.
+"""
 
 import json
 from contextlib import contextmanager
@@ -15,7 +19,6 @@ from tests.support.runtime._tmp import mobe_test_tmp_root
 OWNER = "ua-owner"
 SUBJECT = "ou_" + "7" * 32
 TARGET = "user:u." + SUBJECT
-EXPECTED_AGENTS = frozenset()
 
 
 @contextmanager
@@ -28,11 +31,13 @@ def _serving(harness):
             harness.stop_daemon()
 
 
-def _assert_registry_and_work(harness):
+def _assert_registry_and_work(harness, *, main_agent: bool):
     database = harness.state / "agents.sqlite3"
     assert database.is_file()
-    assert AgentRegistry.local_names(database) == EXPECTED_AGENTS
-    assert harness.ipc("agent.list", {})["agents"] == []
+    assert AgentRegistry.local_names(database) == (frozenset({"mobe"}) if main_agent else frozenset())
+    rows = harness.ipc("agent.list", {})["agents"]
+    assert [(row["actor"], row["main"], row["preferredHarness"]) for row in rows] == (
+        [("mobe", True, None)] if main_agent else [])
     operator = {"actor": "user:" + OWNER, "all": True}
     assert harness.ipc("routine.list", operator)["routines"] == []
     assert harness.ipc("workflow.list", operator)["runs"] == []
@@ -52,7 +57,8 @@ def test_owner_only_home_starts_with_its_public_agent_inventory():
         with _serving(harness):
             _blocking_wait_until(lambda: "daemon.ready" in _events(harness))
             assert "user_agent.created" not in _events(harness)
-            _assert_registry_and_work(harness)
+            assert "agent.main.skipped" in _events(harness)
+            _assert_registry_and_work(harness, main_agent=False)
 
 
 def _cell(harness, legacy: str) -> str:
@@ -75,7 +81,7 @@ def test_a_bound_daemon_restarts_with_the_same_self_send_and_assert_registry_and
             "idempotencyKey": "self-send-before-restart",
         }
         with _serving(harness):
-            _assert_registry_and_work(harness)
+            _assert_registry_and_work(harness, main_agent=True)
             sent = harness.ipc("message.send", params)
             delivery, = sent["deliveries"]
             assert delivery["target"] == TARGET and delivery["accepted"] and not delivery["queued"]
@@ -85,9 +91,9 @@ def test_a_bound_daemon_restarts_with_the_same_self_send_and_assert_registry_and
             assert (entry["messageId"], entry["from"], entry["to"], entry["message"]) == (
                 delivery["messageId"], TARGET, TARGET, "remember",
             )
-            _assert_registry_and_work(harness)
+            _assert_registry_and_work(harness, main_agent=True)
         with _serving(harness):
-            _assert_registry_and_work(harness)
+            _assert_registry_and_work(harness, main_agent=True)
             replay = harness.ipc("message.send", params)
             assert replay["deliveries"] == sent["deliveries"]
             assert replay["conversationId"] == sent["conversationId"]
@@ -97,4 +103,4 @@ def test_a_bound_daemon_restarts_with_the_same_self_send_and_assert_registry_and
             assert (status["state"], record["messageId"], record["reason"]) == (
                 "fetched", entry["messageId"], "ACK_RECEIVED",
             )
-            _assert_registry_and_work(harness)
+            _assert_registry_and_work(harness, main_agent=True)

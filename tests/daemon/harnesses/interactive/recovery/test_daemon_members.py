@@ -9,7 +9,7 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.app.composition.cells.reconcile import AppMemberEffectPort
 from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.core.app.terminals.supervisor.naming import member_terminal_name, member_terminal_labels
-from mobe.kernel import HarnessLaunchSpec, hc_core_socket_path, DaemonRequestError
+from mobe.kernel import HarnessLaunchSpec, hc_core_socket_path, DaemonRequestError, ipc_errors
 from tests.daemon.application.restore.test_daemon_harness_recovery import _application, _RecordingHarnesses
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
@@ -82,10 +82,12 @@ def test_member_process_cannot_query_or_open_an_operator_viewer(member):
     ref = app._ipc_agent_tui_attach(params)["terminal"]
     app._member_terminal_connector = SimpleNamespace(owns_peer=lambda pid: pid == 27, close=lambda: None)
     app._ipc_peer.pid = 27
-    with pytest.raises(DaemonRequestError, match="operator"):
+    with pytest.raises(DaemonRequestError, match="operator") as query:
         app._ipc_agent_tui_attach(params)
-    with pytest.raises(DaemonRequestError, match="operator"):
+    assert query.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
+    with pytest.raises(DaemonRequestError, match="operator") as viewer:
         app._start_operator_tty_attach(params, ref, -1, 27)
+    assert viewer.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
 
 def test_attach_ref_does_not_rebind_to_replacement(member):

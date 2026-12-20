@@ -305,6 +305,13 @@ Rules:
   identity on its machine: no harness, never renamed, destroyed, started or
   given work.  Every agent administration and scheduled-work admission aimed
   at it answers this code.
+- ``MAIN_AGENT_UNDELETABLE`` (main Agent, #1518, 2026-12-20): the device's main
+  Agent (``main: true`` on its ``agent.list`` row) is never deleted.
+  ``agent.destroy.preview``, ``agent.destroy`` and PAC GC refuse or skip it
+  with this code; ``agent.reset`` is its way back to an unconfigured state.
+- ``MAIN_AGENT_NOT_MOVABLE`` (#1570 MD-G7, 2026-12-21): the main Agent belongs
+  to its device and is never moved to another one; ``teleport.run`` (including
+  its ``dryRun`` plan) refuses it with this code.
 - ``CONVERSATION_NOT_FOUND`` and ``CONVERSATION_NOT_MEMBER`` (slice GC2):
   a group conversation (``g.`` id) that no readable chat space holds, and
   a caller that is not a current member of the group it names.  Both were
@@ -316,6 +323,12 @@ Rules:
 - ``FEED_REF_INVALID`` (feed/recap #746, Slice 4c, 2026-12-13): raised by
   ``feed.blocks.ref.resolve`` when ``ref`` does not match the
   ``mobe://feed/<conversationId>/<blockId>`` grammar.
+- ``LOCAL_OPERATOR_REQUIRED`` (#1582, 2026-12-21): a process-topology refusal,
+  not an authorization decision.  An owner-only method reached over local IPC
+  by a peer that is not the local operator topology (a process this home's
+  daemon manages, one of its descendants, or a peer whose ancestry cannot be
+  read) is refused with this code.  Refusals for a worker origin or for
+  identity params stay ``CALLER_NOT_AUTHORIZED``.  See KP-308.
 """
 
 USER_KEY_ABSENT = "USER_KEY_ABSENT"
@@ -379,6 +392,8 @@ MCP_CHANNEL_STALE = "MCP_CHANNEL_STALE"
 AGENT_EXISTS = "AGENT_EXISTS"
 AGENT_NOT_FOUND = "AGENT_NOT_FOUND"
 USER_AGENT_IMMUTABLE = "USER_AGENT_IMMUTABLE"
+MAIN_AGENT_UNDELETABLE = "MAIN_AGENT_UNDELETABLE"
+MAIN_AGENT_NOT_MOVABLE = "MAIN_AGENT_NOT_MOVABLE"
 CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
 CONVERSATION_NOT_MEMBER = "CONVERSATION_NOT_MEMBER"
 MESSAGE_NOT_IN_CONVERSATION = "MESSAGE_NOT_IN_CONVERSATION"
@@ -472,6 +487,7 @@ IDENTITY_UNBOUND = "IDENTITY_UNBOUND"
 IDENTITY_CONFLICT = "IDENTITY_CONFLICT"
 IDENTITY_SOURCE_UNAVAILABLE = "IDENTITY_SOURCE_UNAVAILABLE"
 CALLER_NOT_AUTHORIZED = "CALLER_NOT_AUTHORIZED"
+LOCAL_OPERATOR_REQUIRED = "LOCAL_OPERATOR_REQUIRED"
 TARGET_NOT_FOUND = "TARGET_NOT_FOUND"
 HOST_BRIDGE_TRANSPORT_ERROR = "HOST_BRIDGE_TRANSPORT_ERROR"
 AGENT_INCARNATION_MISMATCH = "AGENT_INCARNATION_MISMATCH"

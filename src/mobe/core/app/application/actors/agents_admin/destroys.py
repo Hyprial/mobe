@@ -279,6 +279,11 @@ class _AgentDestroyMixin:
         agent = self.agents.require(name)
         if expected_entity_token is not None and agent.entity_token != expected_entity_token:
             return {"ok": True, "destroyed": False, "reason": "agent-incarnation-mismatch"}
+        if agent.is_main:
+            raise DaemonRequestError(
+                ipc_errors.MAIN_AGENT_UNDELETABLE,
+                "the main Agent cannot be deleted; reset it instead",
+            )
         actor = agent.uri
         reservation = self._call_session_route(
             SessionRouteKind.RETIRE,

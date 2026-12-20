@@ -10,6 +10,8 @@
  *   keeps the rows and says so in place. The outgoing operation and the recovery key sit under the stream and stay
  *   until settled; they are never a toast.
  * - A group the reader is not in, or a conversation without the send port, draws no input and says why.
+ * - (main-agent S3a, 2026-12-20) In the main Agent's conversation the controller supplies `mainAgent`; its harness
+ *   prompt and quick actions sit directly above the composer.
  */
 import './chat.css';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
@@ -19,6 +21,8 @@ import { ShellBackButton } from '../../../components/shell';
 import type { ChatActions, ChatTabs, ChatViewModel } from './chat-view-model';
 import { Composer } from './composer/Composer';
 import { MessageList } from './message/MessageList';
+import { MainAgentAssist } from './main-agent/MainAgentAssist';
+import type { MainAgentChat } from './main-agent/use-main-agent-chat';
 
 const MEMBERSHIP_COPY = '请检查网络连接和群成员资格后重试。';
 
@@ -176,9 +180,10 @@ function DeviceHistoryHelp() {
 export interface ChatViewProps {
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
+  readonly mainAgent?: MainAgentChat;
 }
 
-export function ChatView({ model, actions }: ChatViewProps) {
+export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
   const agentHistory = model.subject?.kind === 'direct' && model.subject.avatar.kind === 'agent';
   const closed = model.membership === 'not-member' || model.membership === 'removed' ? model.membership : null;
   const root = useRef<HTMLElement>(null);
@@ -226,6 +231,7 @@ export function ChatView({ model, actions }: ChatViewProps) {
       {!closed && model.subject && model.composer.capability === 'readonly' && (
         <p className="chat-view__line" role="note">{model.composer.readonlyReason ?? '当前连接不能发消息，只能查看。'}</p>
       )}
+      {mainAgent && <MainAgentAssist assist={mainAgent} />}
       {model.subject && model.composer.capability === 'ready' && (
         <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
           onRecapDraftChange={actions.onRecapDraftChange}

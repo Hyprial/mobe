@@ -65,7 +65,7 @@ __all__ = [
 _FAMILY = "agent"
 _TARGET_PARAMS = ("name", "actor", "agent")
 _NOT_REFUSED = frozenset({"agent.create"})
-_ALWAYS_REFUSED = frozenset({"agent.destroy.preview"})
+_ALWAYS_REFUSED = frozenset({"agent.destroy.preview", "agent.reset.preview"})
 CELL_DOCUMENT_EXEMPT = frozenset({"agent.cell.get", "agent.cell.update"})
 """The user agent cell's read and write path; the cell service guards the update."""
 NEVER_REFUSED = frozenset({

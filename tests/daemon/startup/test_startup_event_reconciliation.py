@@ -197,6 +197,11 @@ _STARTUP_BOUNDARIES: dict[str, str] = {
 # past it) or a teardown symptom, and listing it would dilute the one event
 # that names the failing step.
 _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
+    "agent.main.ensure_failed": (
+        "creating the main Agent is additive (#1518): a failure is logged, "
+        "startup continues and the next agent.list retries; it names no "
+        "startup failure"
+    ),
     "teleport.target.unavailable": (
         "the agent-teleport target is additive: its start is wrapped so a "
         "failure never aborts daemon wiring; this node only refuses inbound "
