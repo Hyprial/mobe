@@ -1,6 +1,6 @@
 # Agent 配置用户旅程 v1 与本机模型账号旅程
 
-> **状态**　设计稿，供 #1456 评审。负责人 2026-12-20 已定：侧栏按对象合并、「Agent 本体」改称默认 harness、#1456 的四个待讨论点按建议定（见[已定事项](#已定事项)）。「mobe 是不是一个 Agent」负责人已给出大部分回答，只有「能否删除主 Agent」仍待决定，见[该节](#mobe-是不是一个-agent)。本文不改变任何已上线行为，实现另开 `impl` 议题。
+> **状态**　设计稿，供 #1456 评审。负责人 2026-12-20 已定：侧栏按对象合并、「Agent 本体」改称默认 harness、#1456 的四个待讨论点按建议定（见[已定事项](#已定事项)）。「mobe 是不是一个 Agent」负责人已全部回答，包括主 Agent 不能删除、只能停用或重置，见[该节](#mobe-是不是一个-agent)。本文不改变任何已上线行为，实现另开 `impl` 议题。
 
 本文写两条旅程：**Agent 旅程**（A1–E4，创建、选 harness 和模型、首次对话、拉进群、修改和停用），以及**本机模型账号旅程**（M1–M6）。每一步同时写 GUI 操作和对应的 `mobe` 命令。CLI 缺命令或命名与 GUI 不一致的地方列为缺口。格式参照 #1265。
 
@@ -13,7 +13,7 @@
 3. 「Agent 本体」改称**默认 harness**。GUI 改动由另一位 worker 实施，须与本旅程对齐。
 4. v1 旅程限定为「创建 → 选 harness 与模型 → 首次对话 → 拉进群 → 改配置 / 停用」。done/ask 交接和外部平台推送留到 v2。
 5. 「为 mobe 配置 AI 引擎」实际配置的是本机模型账号，现有 GUI 的说法是错的，需要单独的旅程（本文第二部分）。
-6. mobe 是侧栏左上角置顶的主 Agent：普通 Agent 加「主 Agent」标记，每台设备一个，登录后创建且没有 harness，可改名（详见[该节](#mobe-是不是一个-agent)）。
+6. mobe 是侧栏左上角置顶的主 Agent：普通 Agent 加「主 Agent」标记，每台设备一个，登录后创建且没有 harness，可改名，不能删除、只能停用或重置（详见[该节](#mobe-是不是一个-agent)）。
 
 ## 用词
 
@@ -61,7 +61,8 @@ GUI 和 CLI 用同一套名词。帮助文本、按钮、错误提示都按下�
 | E2 添加附加 harness | 已有默认 harness | 「运行」→「＋ 添加 harness」，填名字，选 harness 和模型 | **CLI 缺口 G6**：只能写一个 JSON 片段后 `mobe agent cell apply <名字> --expected-revision <n> --file <文件>`，再 `mobe agent model configure … --member <名字>` | 新的附加 harness 列在默认 harness 下面。**入口保持不变**。用户可以单选更换入口 | 不会因为添加而出现「请先选择入口成员」导致无法启用 | GUI：添加时保留原入口（写入 `cell.entry`）。daemon 可选：入口为空时写入原入口。CLI：新增 `mobe agent harness add\|remove\|list` |
 | E3 更换入口 | S3 | 「运行」→ 在某个 harness 上选「设为入口」 | **CLI 缺口 G7**：只能用 `agent cell apply` 改 `cell.entry` | 之后发给 Agent 的消息由新入口接收，仍以 Agent 身份回复 | 新入口没有模型或不在线时不允许切换，并说明原因 | CLI：新增 `mobe agent entry set <名字> <harness 名>` |
 | E4 停用 | Agent 运行中 | Agent 设置 → 停用 | `mobe agent stop <名字>` | 状态变为未运行。对话仍可阅读，发送时提示「Agent 已停用，启用后回复」 | 停止结果未知时先读状态，不重复停止 | 现有 `agent.stop`。GUI：对话页显示停用状态 |
-| E5 删除 | 自建 Agent（主 Agent 见右） | Agent 设置 → 删除，确认 | `mobe agent destroy <名字> --yes` | Agent 从列表、通讯录和侧栏消失，群里显示已离开。主 Agent 能否删除**待负责人决定**（[方案 A/B](#仍待负责人决定能否删除主-agent)） | 删除前用 `agent.destroy.preview` 列出影响 | 现有 `agent.destroy`、`agent.destroy.preview`。**CLI 缺口 G8**：CLI 没有删除前预览 |
+| E5 删除 | 自建 Agent | Agent 设置 → 删除，确认 | `mobe agent destroy <名字> --yes` | Agent 从列表、通讯录和侧栏消失，群里显示已离开 | 删除前用 `agent.destroy.preview` 列出影响 | 现有 `agent.destroy`、`agent.destroy.preview`。**CLI 缺口 G8**：CLI 没有删除前预览 |
+| E5b 停用或重置主 Agent | 主 Agent（mobe） | 设置页**没有「删除」**。「停用」同 E4；「重置」确认后清除配置，回到 A1 选 harness | 停用：`mobe agent stop <名字>`；重置：**CLI 缺口 G12**（建议 `mobe agent reset <名字>`）。`mobe agent destroy` 对主 Agent 拒绝，返回 `MAIN_AGENT_UNDELETABLE` 并提示停用或重置 | 身份、地址、对话历史保留；重置后 mobe 没有 harness，提示「给 mobe 选一个 harness」 | 重置失败时保持原配置，说明原因 | daemon：按标记拒绝删除，新增重置方法。契约：新错误码和重置方法。GUI：主 Agent 设置页去掉删除、加重置 |
 
 ### CLI 缺口与命名差异
 
@@ -76,6 +77,7 @@ GUI 和 CLI 用同一套名词。帮助文本、按钮、错误提示都按下�
 | G7 | 换入口只能写 cell JSON | `mobe agent entry set <Agent> <harness 名>` |
 | G8 | 删除前没有预览 | `mobe agent destroy --dry-run` |
 | G11 | 没有按主 Agent 标记找到 mobe 的写法 | `mobe agent list --main`，或接受 `main` 作为 Agent 选择符 |
+| G12 | 没有重置命令；`destroy` 不识别主 Agent | 新增 `mobe agent reset <名字>`（清除配置、保留身份与历史）；`mobe agent destroy` 对主 Agent 返回 `MAIN_AGENT_UNDELETABLE` |
 | N1 | CLI 用 `--member`，GUI 将用「附加 harness」 | 帮助文本写「附加 harness 的名字」，参数名保留 `--member` 作兼容，新命令用 `harness` |
 | N2 | `agent start` 的参数叫 `harness_kind`，`agent create` 叫 `--preferred-harness` | 帮助文本统一说「harness」，`--preferred-harness` 说明为「默认 harness」 |
 | N3 | `agent create --provider/--model` 是创建时的偏好，与本机模型账号和 B3 选模型不是一回事 | 帮助文本说明它只是偏好，模型以 `agent model configure` 为准 |
@@ -111,7 +113,7 @@ GUI 和 CLI 用同一套名词。帮助文本、按钮、错误提示都按下�
 
 ## mobe 是不是一个 Agent
 
-负责人 2026-12-20 的看法：**mobe 就是一个普通的 Agent，只是被加入了个人组织之中。** 下面先列今天的实现和组织模型中的对应物，再列负责人已经给出的回答，最后是仍待决定的一项。
+负责人 2026-12-20 的看法：**mobe 就是一个普通的 Agent，只是被加入了个人组织之中。** 下面先列今天的实现和组织模型中的对应物，再列负责人已经给出的回答。
 
 ### 今天的实现
 
@@ -143,14 +145,17 @@ GUI 和 CLI 用同一套名词。帮助文本、按钮、错误提示都按下�
 | 侧栏和通讯录 | 侧栏顶部置顶，不在「最近」列表里重复；通讯录里与其他 Agent 一样正常列出 | 侧栏按对象合并时排除主 Agent；通讯录不做特殊处理 |
 | 已有决定 | 以上推翻反馈 11 的「没有新增内置助手」 | 决策索引 [d-agent-journey](../../../reference/decisions.md#d-agent-journey) 已登记。`QuestionPicker`「选择接收人」不再是 mobe 头像的入口 |
 
-### 仍待负责人决定：能否删除主 Agent
+### 主 Agent 不能删除（负责人 2026-12-20 选定方案 A）
 
-| 方案 | 内容 | 影响 |
-| --- | --- | --- |
-| A（协调者推荐） | 主 Agent 不能删除，只能停用和重置。重置清除它的 harness、模型和工作目录设置，保留身份 | E5 对主 Agent 不显示「删除」，改为「重置」；`mobe agent destroy` 对主 Agent 拒绝并说明原因；侧栏顶部永远有 mobe |
-| B | 可以删除，删除后在「新建」中出现「重新创建 mobe」 | 删除后侧栏顶部为空，「新建」多一项；重新创建得到一个新的身份和空的历史；daemon 登录后不再自动补建 |
+主 Agent 不能删除，只能**停用**或**重置**。重置清除它的配置（harness、模型、工作目录和启动参数），保留身份、地址和对话历史，之后像 A1 一样重新选 harness。侧栏顶部因此永远有 mobe。
 
-**状态：等待负责人选择 A 或 B。** 选定后更新 E5 一行和决策索引。
+| 方面 | 结果 |
+| --- | --- |
+| GUI | 主 Agent 的设置页不显示「删除」，显示「停用」和「重置」。重置前确认，说明会清除哪些配置、保留哪些内容 |
+| CLI | `mobe agent destroy` 对主 Agent 拒绝，返回明确的错误码（建议 `MAIN_AGENT_UNDELETABLE`，需在契约和 daemon 错误表登记），提示改用 `mobe agent stop` 或重置命令。重置是单独的命令，今天没有（缺口 G12） |
+| daemon | `agent.destroy` 和 `agent.destroy.preview` 按主 Agent 标记拒绝；新增重置方法 |
+
+未采用的方案 B：可以删除，删除后在「新建」中重新创建 mobe。
 
 ## 验收记录方式
 
