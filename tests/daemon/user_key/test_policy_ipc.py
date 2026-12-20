@@ -65,7 +65,9 @@ def test_worker_cli_refuses_without_request(command, monkeypatch):
     assert json.loads(result.stdout)["code"] == "CALLER_NOT_AUTHORIZED"
 
 
-def test_ipc_reserved_purpose_and_lifecycle_refuse(tmp_path):
+def test_ipc_reserved_purpose_and_lifecycle_refuse(tmp_path, monkeypatch):
+    from tests.daemon.ipc.owner_topology.support import OPERATOR_SHELL, place_peer
+
     app = object.__new__(DaemonApplication)
     app._restore_done = threading.Event()
     app._restore_done.set()
@@ -73,6 +75,7 @@ def test_ipc_reserved_purpose_and_lifecycle_refuse(tmp_path):
     app.owner = "alice"
     app.state_dir = tmp_path / "state"
     app.mobe_home = tmp_path
+    place_peer(app, monkeypatch, OPERATOR_SHELL)
     for method, params in [
         ("userKey.sign", {"purpose": "org.join", "payload": {}}),
         ("userKey.rotate", {}), ("userKey.revoke", {"deviceUid": "synthetic"}),
@@ -116,8 +119,9 @@ def test_registry_preauthorizes_before_schema_validation(tmp_path, method, origi
 def test_renew_is_registry_only_and_fails_closed_when_unbound(tmp_path, monkeypatch):
     from mobe.core.edge.api.ipc import router
     from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, MethodRegistry
+    from tests.daemon.ipc.owner_topology.support import OPERATOR_SHELL, place_peer
 
-    app = _app(tmp_path)
+    app = place_peer(_app(tmp_path), monkeypatch, OPERATOR_SHELL)
     with pytest.raises(DaemonRequestError) as caught:
         METHOD_REGISTRY.invoke(app, "userKey.renew", {}, trusted_message_origin="ipc")
     assert caught.value.code == "USER_KEY_UNBOUND"

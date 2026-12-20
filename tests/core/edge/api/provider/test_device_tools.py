@@ -11,6 +11,7 @@ from mobe.core.edge.adapters.provider.magpie import device_tools as tools
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def test_exact_operator_tool_surface_and_retry_policy():

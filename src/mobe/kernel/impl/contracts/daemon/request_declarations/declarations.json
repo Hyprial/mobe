@@ -20850,6 +20850,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "AGENT_NOT_FOUND",
      "dataSchema": null,
      "description": ""
@@ -21087,6 +21092,11 @@
     },
     {
      "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -26994,6 +27004,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "TARGET_NOT_AUTHORIZED",
      "dataSchema": null,
      "description": ""
@@ -27555,6 +27570,11 @@
     },
     {
      "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -28314,6 +28334,11 @@
     },
     {
      "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -31189,6 +31214,11 @@
       "type": "object"
      },
      "description": "The HTTP readiness gate refused dispatch."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "The calling process is not the local operator topology."
     }
    ],
    "httpBinding": {
@@ -45519,6 +45549,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -50382,6 +50417,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "ADAPTER_NOT_FOUND",
      "dataSchema": null,
      "description": ""
@@ -50509,6 +50549,11 @@
     },
     {
      "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -91611,6 +91656,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MODEL_AUTH_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -92090,6 +92140,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MODEL_AUTH_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -92268,6 +92323,11 @@
     },
     {
      "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -92532,6 +92592,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MODEL_AUTH_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -92681,6 +92746,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MODEL_AUTH_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -92801,6 +92871,11 @@
     },
     {
      "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -92946,6 +93021,11 @@
     },
     {
      "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -93139,6 +93219,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MODEL_AUTH_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -93311,6 +93396,11 @@
     },
     {
      "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -93543,6 +93633,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MODEL_AUTH_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -93690,6 +93785,11 @@
     },
     {
      "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -93864,6 +93964,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MODEL_AUTH_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -94018,6 +94123,11 @@
      "description": ""
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MODEL_AUTH_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -94165,6 +94275,11 @@
     },
     {
      "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -94581,6 +94696,11 @@
      "description": "Known agent or non-operator caller refused."
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "The calling process is not the local operator topology."
+    },
+    {
      "code": "USER_KEY_ABSENT",
      "dataSchema": null,
      "description": "No local user key."
@@ -94657,6 +94777,11 @@
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
      "description": "Known agent or non-operator caller refused."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "The calling process is not the local operator topology."
     },
     {
      "code": "USER_KEY_ABSENT",
@@ -94745,6 +94870,11 @@
      "description": "Known agent or non-operator caller refused."
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "The calling process is not the local operator topology."
+    },
+    {
      "code": "USER_KEY_ABSENT",
      "dataSchema": null,
      "description": "No local user key."
@@ -94821,6 +94951,11 @@
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
      "description": "Known agent or non-operator caller refused."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "The calling process is not the local operator topology."
     },
     {
      "code": "USER_KEY_ABSENT",
@@ -94916,6 +95051,11 @@
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
      "description": "Known agent or non-operator caller refused."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "The calling process is not the local operator topology."
     },
     {
      "code": "USER_KEY_ABSENT",

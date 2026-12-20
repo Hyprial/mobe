@@ -34,6 +34,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-local-operator-topology"></a>仅限 owner 的 daemon 方法只接受本机操作者进程拓扑；拓扑拒绝返回 `LOCAL_OPERATOR_REQUIRED`，身份参数与 worker 来源仍返回 `CALLER_NOT_AUTHORIZED` | 2026-12-21 | 协调者裁定（#1582）；[请求契约](../../contract/daemon-request/README.md#local-operator-topology)、[KP-308](known-problems.md#kp-308-成员终端-attach投递重试与设备审批的进程拓扑检查以-caller_not_authorized-拒绝) | 生效中 | 服务商与模型方法、`userKey.*`、经预览确认的删除（Agent、平台）、设备审批、投递重试、成员终端 attach | 收紧 R29 对这些方法的「本机 IPC 不区分 agent 与操作者」；受管调用方经确认请求代办见 #1579；`daemon.proxy.*`、`autoupdate.configure`、`user.profile.*`、`daemon.subscribe` 的拓扑拒绝仍为旧码，登记于 KP-308 |
 | <a id="d-chat-tab-draft"></a>已确认的会话只在同一标签页刷新后恢复未发文字和小结标签，关闭、退出、换号或失权后不再恢复 | 2026-12-18 | [草稿恢复设计](../design/chat-tab-draft-reload-2026-12-18.md)（#1246） | 生效中 | GUI 单聊、群聊输入框 | 不恢复附件，不重放发送请求，不跨设备同步 |
 | <a id="d-send-link"></a>发送许可、首发 hold 与窗口指标 | 2026-11-19 | [迁移与操作](../guides/send-link-and-thread-removal.md) | 已退役 | inbox、top、E2E | 已由 #994 清理单机前置与计数，另查 hosted |
 | <a id="d-link-api"></a>agent link、link.* 请求及事件 | 2026-11-22 | [变更记录 L180](../../CHANGELOG.md#L180) | 已退役 | CLI、请求目录、hooks | 不移除网络层 link |

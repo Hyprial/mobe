@@ -196,10 +196,11 @@ class _IpcDispatchMixin:
         hosts, from any process in this home's private hc core (adopted or
         not), or from the daemon itself, is not an operator.  R29 removed
         caller classification by identity binding, so this check reads only
-        process topology (coordinator 2026-12-09).  Delivery retry and owner
-        device approval share it; their refusals carry CALLER_NOT_AUTHORIZED,
-        see KP-308.  The private-core rule is the ``_private_core_hosts_peer``
-        port the daemon application binds; an unbound port refuses.  The
+        process topology (coordinator 2026-12-09).  Delivery retry, owner
+        device approval, the owner-only key and model methods and confirmed
+        deletion share it (#1582); see KP-308 for their refusal codes.  The
+        private-core rule is the ``_private_core_hosts_peer`` port the
+        daemon application binds; an unbound port refuses.  The
         Windows bootstrap proxy admission may supply the OS desktop shell
         as an additional verified root.  All intervening hops must still be
         readable and unmanaged.  The rule and its threat model are in

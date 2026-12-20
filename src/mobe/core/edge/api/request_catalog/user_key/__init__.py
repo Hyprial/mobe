@@ -11,6 +11,7 @@ METHODS = frozenset({"userKey.sign", "userKey.status", "userKey.rotate", "userKe
 
 _ERRORS = tuple(MethodError(code=code, description=description) for code, description in (
     (ipc_errors.CALLER_NOT_AUTHORIZED, "Known agent or non-operator caller refused."),
+    (ipc_errors.LOCAL_OPERATOR_REQUIRED, "The calling process is not the local operator topology."),
     (ipc_errors.USER_KEY_ABSENT, "No local user key."),
     (ipc_errors.USER_KEY_UNBOUND, "Trusted signing or lifecycle prerequisite unavailable."),
     (ipc_errors.USER_KEY_BINDING_EXPIRED, "Verified binding freshness expired."),

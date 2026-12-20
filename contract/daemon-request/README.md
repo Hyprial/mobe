@@ -187,8 +187,9 @@ name-based execute payload is rejected on both IPC and HTTP. The CLI keeps
 A preview expires after 300 seconds and belongs to one daemon epoch, caller,
 transport session, and Agent entity token. The admitted GUI view session narrows
 this binding; a body-supplied identity is not authority. Known worker callers
-are refused and the worker relay allowlist is unchanged. Ordinary private IPC
-continues to rely on socket OS access: it does not prove a human issued the call.
+are refused and the worker relay allowlist is unchanged. Private IPC relies on
+socket OS access and on the local operator topology (see below): it does not
+prove a human issued the call.
 
 Execute reuses the existing destroy reservation, verifies the entity token and
 observed home token, adapter bindings and routine registration IDs before
@@ -203,6 +204,26 @@ pending-message counts are observations, not frozen snapshots. This does not
 purge consumed message history or create a composite filesystem version.
 Missing-Agent recovery remains an internal cleanup path, not name-based public
 execute. GUI cancellation sends no execute request.
+
+### Local operator topology
+
+Owner-only methods answer a caller over private IPC only when its process is
+the local operator topology: the operator's own shell or the GUI host, not a
+process this home's daemon manages (a member terminal, a process in the home's
+private hc core, or a descendant of either or of the daemon) and not a peer
+whose ancestry cannot be read. The same check gates owner device approval,
+member delivery retry and member terminal attach. A refused peer receives
+`LOCAL_OPERATOR_REQUIRED`; it is a process-topology answer, not an
+authorization decision, and retrying from the same process cannot succeed.
+A worker origin or a request that carries `actor`, `sessionRef` (or, for
+deletion, `from` / `onBehalfOf`) still receives `CALLER_NOT_AUTHORIZED`.
+
+Methods under this rule: `user.provider.*`, `agent.model.configure`,
+`agent.model.status`, `agent.model.cancel`, `doctor.model-catalog`,
+`agent.secret.provider-list`, `userKey.*`, and every method that confirms
+through the daemon preview protocol (`agent.destroy.preview`,
+`agent.destroy`, `management.adapter.remove.preview`,
+`management.adapter.remove`). Each declares `LOCAL_OPERATOR_REQUIRED`.
 
 ### HTTP-only parameter constraints
 
