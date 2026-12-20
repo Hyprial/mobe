@@ -772,6 +772,34 @@ describe('F6 an unknown login receipt keeps its reconciliation context', () => {
     expect(retry.message).toContain('op-unknown');
     expect(client.auth.login.begin).not.toHaveBeenCalled();
   });
+
+  it('turns a stopped unknown receipt into a retryable signed-out result', async () => {
+    const client = fakeClient();
+    client.onboarding.status.mockResolvedValue({
+      ok: true, authenticated: false, deviceReady: false, initialized: false,
+      nextActions: ['login'], owner: null, phase: 'bootstrap',
+      operations: [{ operationId: 'op-stopped', kind: 'login', state: 'unknown' }],
+    });
+    client.auth.operation.get.mockResolvedValue({
+      ok: true,
+      operation: {
+        kind: 'login', operationId: 'op-stopped', owner: null, receiptId: null,
+        state: 'unknown', verification: null,
+        completion: {
+          stage: 'stopped',
+          failure: { code: 'IDENTITY_SOURCE_UNAVAILABLE', message: 'the daemon stopped before the daemon was serving' },
+          device: null, identity: null,
+        },
+      },
+    });
+    const port = createConnectedAccountPort(asClient(client), allowAll());
+
+    await port.actions.getAccountState!();
+    const result = await port.actions.readLoginOperation!('op-stopped');
+
+    expect(result).toMatchObject({ status: 'failed', retryable: true });
+    expect(result.message).toContain('daemon stopped');
+  });
 });
 
 describe('F8 a partial removal keeps its code and labels', () => {

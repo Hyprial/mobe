@@ -212,6 +212,57 @@ describe('settings account real chain (port + hook)', () => {
     expect(result.current.snapshot.account.status).toBe('unknown');
   });
 
+  it('lets the account page retry after a stopped unknown receipt is reconciled', async () => {
+    vi.useRealTimers();
+    const { client, actions } = chainActions(fakeClient());
+    client.onboarding.status
+      .mockResolvedValueOnce(statusReceipt({
+        operations: [{ kind: 'login', operationId: 'op-stopped', receiptId: null, state: 'unknown' }],
+      }))
+      .mockResolvedValue(statusReceipt({ authenticated: true, owner: OWNER }));
+    client.auth.operation.get
+      .mockResolvedValueOnce({
+        ok: true,
+        operation: {
+          kind: 'login', operationId: 'op-stopped', owner: null, receiptId: null,
+          state: 'unknown', verification: null,
+          completion: {
+            stage: 'stopped',
+            failure: { code: 'IDENTITY_SOURCE_UNAVAILABLE', message: 'the daemon stopped before the daemon was serving' },
+            device: null, identity: null,
+          },
+        },
+      })
+      .mockResolvedValue(loginReceipt('authenticated', 'op-new', OWNER));
+    client.auth.login.begin.mockResolvedValue(beginPending('op-new'));
+    const result = await mountedHook(actions);
+
+    await waitFor(() => expect(result.current.snapshot.account.status).toBe('failed'));
+    expect(result.current.snapshot.pendingLogin).toBeUndefined();
+    await act(async () => { await result.current.retry(); });
+
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(result.current.snapshot.account).toMatchObject({ status: 'authenticated', owner: OWNER });
+  });
+
+  it.each([true, false])('restores the pending login ahead of an old unknown receipt, old first=%s', async oldFirst => {
+    const { client, actions } = chainActions(fakeClient());
+    const old = { kind: 'login', operationId: 'op-old', receiptId: null, state: 'unknown' } as const;
+    const pending = pendingLoginStatus.operations[0]!;
+    client.onboarding.status.mockResolvedValue(statusReceipt({
+      operations: oldFirst ? [old, pending] : [pending, old],
+    }));
+    client.auth.operation.get.mockResolvedValue(loginReceipt('pending'));
+    const result = await mountedHook(actions);
+
+    expect(result.current.snapshot.pendingLogin?.operationId).toBe(pending.operationId);
+    expect(client.auth.operation.get.mock.calls.map(([request]) => request.operationId)).toEqual([pending.operationId]);
+    expect(result.current.snapshot.account).toMatchObject({ status: 'unknown', pendingAuthorization: { userCode: 'CODE' } });
+    await act(async () => { await result.current.retry(); });
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+    expect(client.auth.operation.cancel).not.toHaveBeenCalled();
+  });
+
   it('does not direct the user to an absent verification page or start over from a pending receipt', async () => {
     const { client, actions } = chainActions(fakeClient());
     client.onboarding.status.mockResolvedValue(pendingLoginStatus);
