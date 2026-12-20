@@ -7,6 +7,15 @@
  *   unknown outcome or a settlement the daemon did not confirm keeps the confirm disabled with the declared reason, so
  *   a reset is never sent twice.
  * - Tone is default, not danger: reset keeps the Agent, its address and its history.
+ * Decision record (lead review, 2026-12-21; journey #1469 E5b):
+ * - 会清除 shows four plain items in a fixed order: harness, 模型, 工作目录, 启动参数. Every preview field folds into one
+ *   of them (`CLEARS_GROUP`); a field the GUI does not know is left out, never shown by its wire name. Field-level
+ *   detail stays in the preview's JSON for CLI and `--json` readers.
+ * - 会保留 shows 名字、头像、地址、记忆、对话历史、所在的群; 「主 Agent 标记」 is added only when the preview says the
+ *   Agent is the main one.
+ * - The stop sentence follows the panel's confirmed state: 「它正在运行，重置会先停止它。」 only when the panel knows it
+ *   is running; 「如果它正在运行，重置会先停止它。」 when the state is unknown or disagrees with the preview; nothing
+ *   when both say it is stopped.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentResetPreviewResult } from '../../../../../client/generated/types';
@@ -15,6 +24,7 @@ import { RESET_DECLARED_ERROR_TEXT, methodFailureMessage, toAgentRequestError } 
 
 export interface ResetAgentDialogProps {
   readonly name: string;
+  readonly running: boolean | null;
   readonly load: () => Promise<AgentResetPreviewResult>;
   readonly confirm: (operationId: string) => Promise<unknown>;
   readonly onReset: () => void;
@@ -24,6 +34,7 @@ export interface ResetAgentDialogProps {
 
 export const RESET_DESCRIPTION = '重置会清除这个 Agent 的运行配置，之后像新建时一样重新选 harness。';
 const RESET_RUNNING_TEXT = '它正在运行，重置会先停止它。';
+const RESET_MAYBE_RUNNING_TEXT = '如果它正在运行，重置会先停止它。';
 const PREVIEW_EXPIRED_TEXT = '预览已过期，已重新列出会清除和保留的内容，请再确认一次。';
 const PREVIEW_STALE_TEXT = 'Agent 已发生变化，已重新列出会清除和保留的内容，请再确认一次。';
 
@@ -34,33 +45,48 @@ const RESET_REQUIRES_READBACK = new Set([
   'OPERATION_IN_PROGRESS',
 ]);
 
-const CLEARS_LABEL: Readonly<Record<string, string>> = {
+const CLEARS_ORDER = ['harness', '模型', '工作目录', '启动参数'] as const;
+
+const CLEARS_GROUP: Readonly<Record<string, (typeof CLEARS_ORDER)[number]>> = {
   harness: 'harness',
+  preferredHarness: 'harness',
+  lastHarness: 'harness',
+  lastSessionId: 'harness',
+  runtimeCapabilities: 'harness',
   model: '模型',
-  modelBindings: '模型绑定',
+  modelBindings: '模型',
+  provider: '模型',
   cwd: '工作目录',
   harnessArgs: '启动参数',
-  launchSpecs: '启动设置',
-  preferredHarness: '默认 harness',
-  provider: '服务商偏好',
-  lastHarness: '上次使用的 harness',
+  launchSpecs: '启动参数',
 };
 
-const KEEPS_LABEL: Readonly<Record<string, string>> = {
-  displayName: '名字',
-  avatar: '头像',
-  address: '地址',
-  conversations: '对话历史',
-  memory: '记忆',
-  groups: '群成员身份',
-  main: '主 Agent 身份',
-};
+const KEEPS_ORDER: readonly (readonly [string, string])[] = [
+  ['displayName', '名字'],
+  ['avatar', '头像'],
+  ['address', '地址'],
+  ['memory', '记忆'],
+  ['conversations', '对话历史'],
+  ['groups', '所在的群'],
+];
 
-function labels(items: readonly string[], table: Readonly<Record<string, string>>): readonly string[] {
-  return [...new Set(items.map((item) => table[item] ?? item))];
+export function clearsLabels(clears: readonly string[]): readonly string[] {
+  const groups = new Set(clears.map((field) => CLEARS_GROUP[field]).filter(Boolean));
+  return CLEARS_ORDER.filter((group) => groups.has(group));
 }
 
-export function ResetAgentDialog({ name, load, confirm, onReset, onCancel, now = Date.now }: ResetAgentDialogProps) {
+export function keepsLabels(keeps: readonly string[], main: boolean): readonly string[] {
+  const listed = KEEPS_ORDER.filter(([field]) => keeps.includes(field)).map(([, label]) => label);
+  return main ? [...listed, '主 Agent 标记'] : listed;
+}
+
+function stopText(running: boolean | null, previewRunning: boolean): string | null {
+  if (running === true) return RESET_RUNNING_TEXT;
+  if (running === false && !previewRunning) return null;
+  return RESET_MAYBE_RUNNING_TEXT;
+}
+
+export function ResetAgentDialog({ name, running, load, confirm, onReset, onCancel, now = Date.now }: ResetAgentDialogProps) {
   const [preview, setPreview] = useState<AgentResetPreviewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -143,19 +169,19 @@ export function ResetAgentDialog({ name, load, confirm, onReset, onCancel, now =
           <p>{RESET_DESCRIPTION}</p>
           {!preview && !error ? <p role="status">正在列出会清除和保留的内容…</p> : null}
           {notice && preview ? <p role="status">{notice}</p> : null}
-          {preview?.running ? <p>{RESET_RUNNING_TEXT}</p> : null}
+          {preview && stopText(running, preview.running) ? <p>{stopText(running, preview.running)}</p> : null}
           {preview ? (
             <div className="agent-panel__reset-lists">
               <section>
                 <h3 className="agent-panel__reset-title">会清除</h3>
                 <ul aria-label="会清除">
-                  {labels(preview.clears, CLEARS_LABEL).map((label) => <li key={label}>{label}</li>)}
+                  {clearsLabels(preview.clears).map((label) => <li key={label}>{label}</li>)}
                 </ul>
               </section>
               <section>
                 <h3 className="agent-panel__reset-title">会保留</h3>
                 <ul aria-label="会保留">
-                  {labels(preview.keeps, KEEPS_LABEL).map((label) => <li key={label}>{label}</li>)}
+                  {keepsLabels(preview.keeps, preview.main).map((label) => <li key={label}>{label}</li>)}
                 </ul>
               </section>
             </div>

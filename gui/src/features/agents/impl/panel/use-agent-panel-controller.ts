@@ -340,6 +340,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   );
   const resetDialog: ResetAgentDialogProps | null = resetting && loadResetPreview && resetPort ? {
     name: title,
+    running: model.running,
     load: loadResetPreview,
     confirm: resetPort,
     now,

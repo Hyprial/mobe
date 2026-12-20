@@ -93,6 +93,7 @@ export interface AgentPanelViewModel {
   readonly error: string | null;
   readonly title: string;
   readonly main: boolean;
+  readonly running: boolean | null;
   readonly avatar: AvatarSubject;
   readonly activity: AvatarActivity;
   readonly statusLine: string;
@@ -216,6 +217,7 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
     error: source.error,
     title,
     main: source.row?.main === true,
+    running,
     avatar: { kind: 'agent', name: title, look: source.avatar.look, image: source.avatar.image },
     activity: running === false ? 'stopped' : 'idle',
     statusLine: source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running),
