@@ -109,7 +109,7 @@ fn unix_sessions_query_multiple_intersecting_replies() {
         .declare_query_handler(
             "mobe/v1/org/request/**",
             Box::new(|key, payload| {
-                assert_eq!(key, "mobe/v1/org/request/node");
+                assert_eq!(key, "mobe/v1/org/request/**");
                 assert_eq!(payload, Some(b"request".as_slice()));
                 Ok(vec![
                     ("mobe/v1/org/request/node/one".to_owned(), b"one".to_vec()),
