@@ -189,7 +189,7 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 ### 红线与本轮合入授权
 
 - 不新增skip、xfail、自动retry，不放宽业务断言，不无证调高预算，不修改branch protection；
-  证据支持的下载/runner/启动预算设计可独立提出，workflow仍由授权维护者合入。
+  证据支持的下载/runner/启动预算设计可独立提出，签名、凭据和发布相关的 workflow 仍须负责人合入（见决策 d-workflow-merge）。
 - 不修改`gui/`、`src/mobe/gui/`、`clients/`、`packaging/`。external promotion、
   GUI signals、daemon-request-browser、reference代理相关两入口按用户决定随GUI单一启动改造移除，
   本轮不修、不加skip；dev-browser-parity只核#2758已修。crates/conformance引擎门不随旧壳删除。

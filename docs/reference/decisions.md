@@ -11,10 +11,18 @@
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
 | <a id="d-sub-issues"></a>设计与实现分开跟踪；全部子议题关闭才完成父议题，重开子议题时重开父议题 | 2026-12-19 | #1313、[子议题设计](../design/sub-issue-rollup-2026-12-19.md) | 生效中 | dev PR、议题自动化、看板汇总契约 | [交付声明与豁免](../../CONTRIBUTING.md#设计先行)；#1320 合入后创建的 PR 才强制新规则，旧 PR 违规只警告并保留原校验；同步端独立接入 |
+| <a id="d-intg"></a>分层改动走 `intg/<line>`：层在本地门通过后直接合入，只在里程碑、依赖或发版切点开节点 PR 进 dev | 2026-12-09 | [intg-workflow 来源](../../.agents/skills/intg-workflow/SKILL.md#provenance)（负责人） | 生效中 | AGENTS.md「提交与 PR」、intg-workflow | 公开 CI 只对 base 为 dev/main 的 PR 触发 |
+| <a id="d-dev-first"></a>完成的改动先进 dev，发布从 dev 历史选已测提交 | 2026-11-08 | [dev-first 规则](../guides/dev-source-branch-rule.md)（Allen） | 生效中 | .github/git-flow.json、CONTRIBUTING.md「分支模型」 | 取代 2026-10-31 的发布优先规则 |
+| <a id="d-submitted-by"></a>PR 正文首行写 `Submitted-by: agent:<URI>` | 2026-10-09 | scripts/ci/pr-identity.json（hq） | 生效中 | contributing-rules、CONTRIBUTING.md「PR 正文怎么写」 | 截止时间前创建的 PR 只警告 |
+| <a id="d-ready-merge"></a>进 dev 的 PR 在 gate 对最新 head 为 success 后，经 ready 评论由合并值守合入；节点 PR 同样处理；独立 verifier 账号协议删除 | 2026-12-20 | 协调者裁定（#1514） | 生效中 | CONTRIBUTING.md「提交与 Pull Request」、intg-workflow、mobe-workflow | 所有 gh 操作用同一账号；删除 mobe-e2e 的 verifier-protocol.md |
+| <a id="d-local-tests"></a>本地跑焦点测试与静态门，全量 pytest 由 CI 分片执行 | 2026-12-20 | 负责人方向，协调者裁定（#1514） | 生效中 | AGENTS.md「测试纪律」、CONTRIBUTING.md「测试」 | core-boundary-burndown、ast-migration 中的本地全量说法由后续清理 PR 改为链接 |
+| <a id="d-changelog-next"></a>面向用户的 PR 在 CHANGELOG `[Next]` 下加一行并带 PR 号；CI 只提醒 | 2026-12-20 | 负责人裁定（协调者转达，#1514、#1515） | 生效中 | CONTRIBUTING.md「提交与 Pull Request」、scripts/ci/check_pr_reminders.py | 0.5.6.3 之后的改动由 #1524 回填 |
+| <a id="d-doc-status-line"></a>设计与调查文档标题下写状态行（已由 #NNNN 实现 / 部分实现 / 未实现），实现 PR 同步更新 | 2026-12-20 | 负责人裁定（协调者转达，#1514） | 生效中 | [docs/README.md](../README.md#status-line) | 存量文档在下次编辑时补；notes/evidence 不改 |
+| <a id="d-skills-home"></a>操作员 CLI 用法只写在公开 skill `skills/mobe/`；`mobe-ops` 只写运维细节并链接 | 2026-12-20 | 协调者裁定（#1514） | 生效中 | skills/mobe、src/mobe/skills/mobe-ops | mobe-ops 中重复的操作员命令由后续清理 PR 改为链接；用户旅程 README 的 skill 同步句待旅程写法定稿后再改 |
 | <a id="d-index"></a>设计或改变行为前先查本表，决策变动随同一 PR 登记 | 2026-12-16 | [仓库入口](../../AGENTS.md#决策)（负责人） | 生效中 | AGENTS.md、CLAUDE.md | 后者只导入前者 |
 | <a id="d-comments"></a>代码注释限文件头，保留文档字符串与工具指令 | 2026-10-17 | [负责人裁定 L210](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L210) | 生效中 | scripts/ci/check_inline_comments.py | 增量检查，不要求改写旧记录 |
 | <a id="d-architecture"></a>手写差异超预算时按 PR 的 Architecture 节审查 | 2026-12-08 | [负责人裁定 L138](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L138) | 生效中 | scripts/ci/architecture_review.py | 不因预算强制拆 PR |
-| <a id="d-waits"></a>actor turn 等待账本只减，新增例外由负责人确认 | 2026-12-07 | [负责人裁定 L157](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L157) | 生效中 | scripts/ci/actor-turn-waits-baseline.json | KP-213，保留合并前确认 |
+| <a id="d-waits"></a>actor turn 等待账本只减，新增例外由负责人确认 | 2026-12-07 | [负责人裁定 L157](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L157) | 生效中 | scripts/ci/actor-turn-waits-baseline.json | 门禁代码与账本沿用该门最初针对的问题编号 KP-213，known-problems 中没有这一条，规则以本行为准；保留合并前确认 |
 | <a id="d-auth-backend"></a>登录服务端改动归独立 BetterAuth 仓库 | 2026-12-14 | [负责人裁定 L234](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L234) | 生效中 | 跨仓契约、客户端 | 本仓不复制服务端实现 |
 | <a id="d-e2e-policy"></a>PR 正文的 E2E 影响逐项声明 | 2026-11-10 | [迁移与操作](../guides/e2e-impact.md) | 已退役 | PR 模板、周期任务 | 保留周期结构校验，核对技能中旧要求 |
 | <a id="d-e2e-glibc"></a>仅本地 Linux 场景可显式选择按实测 glibc 下限标记临时 wheel | 2026-12-16 | [协调者裁定与实测](../notes/kp-428-local-wheel-2026-12-16/README.md) | 生效中 | KP-428 的共享构建函数 | 默认、CI 与发布仍严格校验 manylinux_2_17，临时包不得发布 |
