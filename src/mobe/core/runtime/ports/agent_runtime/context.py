@@ -55,7 +55,7 @@ __all__ = [
 ]
 
 _P2_HARNESSES = frozenset({"claude", "codex", "pi", "agy"})
-_HOME_RECEIPT_SCHEMA = 1
+_RECEIPT_SCHEMA = 1
 
 SHARED_CREDENTIAL_DIVERGED = "SHARED_CREDENTIAL_DIVERGED"
 SHARED_CREDENTIAL_CONFLICT = "SHARED_CREDENTIAL_CONFLICT"
@@ -129,7 +129,7 @@ class HomeReceipt:
 
     def to_json(self) -> dict[str, object]:
         return {
-            "schemaVersion": _HOME_RECEIPT_SCHEMA,
+            "schemaVersion": _RECEIPT_SCHEMA,
             "actor": self.actor,
             "entityToken": self.entity_token,
             "resourceToken": self.resource_token,
@@ -140,7 +140,7 @@ class HomeReceipt:
 
     @classmethod
     def from_json(cls, value: object) -> Self:
-        if not isinstance(value, dict) or value.get("schemaVersion") != _HOME_RECEIPT_SCHEMA:
+        if not isinstance(value, dict) or value.get("schemaVersion") != _RECEIPT_SCHEMA:
             raise ValueError("unsupported home receipt")
         owner_uid = value.get("ownerUid")
         if not isinstance(owner_uid, int):
