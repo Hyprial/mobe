@@ -55,7 +55,7 @@ export function CredentialRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const kindLabel = credential.kind === 'account' ? '订阅账号' : 'Key';
+  const kindLabel = credential.kind === 'account' ? '账号登录' : 'Key';
   const removeLabel = credential.kind === 'account' ? '退出账号' : '删除 Key';
   const displayLabel = masked ? `${kindLabel} ${index + 1}` : maskCredentialLabel(credential.id, credential.kind, index).label;
   const status = stateBadge(providerEnabled, credential.enabled);

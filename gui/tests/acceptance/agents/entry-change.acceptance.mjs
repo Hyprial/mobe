@@ -42,7 +42,7 @@ async function exercise(page, socketPath, name, withDuty) {
 
   await openContacts(page);
   await page.locator('[data-contacts-group="agents"]').getByText(name, { exact: true }).click();
-  await button('编辑').click();
+  await button('编辑资料').click();
   await tab('成员');
   await selectEntry('alpha');
   if (withDuty) {

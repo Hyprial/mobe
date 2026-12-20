@@ -27,7 +27,7 @@ const SECRET_PREFIX_PATTERN = /^(?:sk-|pk-|rk-|ak-|ghp_|gho_|ghu_|ghs_|xox[a-z]-
 const LONG_TOKEN_LIMIT = 18;
 
 function fallbackLabel(kind: 'account' | 'key', index: number): MaskedLabel {
-  const prefix = kind === 'account' ? '订阅账号' : 'Key';
+  const prefix = kind === 'account' ? '账号登录' : 'Key';
   return { label: `${prefix} #${index + 1}`, masked: true };
 }
 

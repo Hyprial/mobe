@@ -6,6 +6,11 @@
  * - Device readiness is projected strictly from the real account/device snapshot; an
  *   unknown write outcome offers only read-only verification and never auto-resends.
  * - Device tools and credential actions open on demand. Older clients keep the provider page link.
+ * - Update (本机模型账号, journey M1–M3, #1521, 2026-12-20): the third step is 本机模型账号. It no longer
+ *   asks for a harness or an auth mode and no longer says it configures mobe: adding an account only gives
+ *   this device a model account that every Agent here shares. With the provider port the card opens the shared
+ *   `LocalModelAccounts` surface inline (provider first, then 账号登录 or API Key); without it the button
+ *   opens the device's account page. The harness choice for mobe belongs to the conversation page.
  */
 import { useId, useState } from 'react';
 import {
@@ -19,18 +24,8 @@ import {
 } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
 import type { AccountActionResult, DeviceActionResult } from '../../features/account';
-import {
-  FIRST_USE_AUTH_MODES,
-  FIRST_USE_HARNESSES,
-  authModeLabel,
-  deriveFirstUseProgress,
-  harnessOptionById,
-  type FirstUseAuthMode,
-  type FirstUseExternalLinks,
-  type FirstUseHarnessId,
-} from './first-use-model';
-import { PiGuideDialog } from './PiGuideDialog';
-import { DeviceTools, type ProviderAccountsApi } from '../../features/model';
+import { deriveFirstUseProgress } from './first-use-model';
+import { DeviceTools, LocalModelAccounts, type ProviderAccountsApi } from '../../features/model';
 import './first-use.css';
 
 export interface FirstUseSetupCardProps {
@@ -44,9 +39,8 @@ export interface FirstUseSetupCardProps {
   readonly providerApi?: ProviderAccountsApi;
   readonly onInitializeDevice: () => void;
   readonly onRefreshStatus: () => void;
-  readonly onOpenProviderKeys: (method: 'api-key' | 'subscription') => void;
+  readonly onOpenProviderKeys: () => void;
   readonly onLaunchAssistant?: () => void;
-  readonly externalLinks?: FirstUseExternalLinks;
 }
 
 export function FirstUseSetupCard({
@@ -62,15 +56,11 @@ export function FirstUseSetupCard({
   onRefreshStatus,
   onOpenProviderKeys,
   onLaunchAssistant,
-  externalLinks,
 }: FirstUseSetupCardProps) {
   const notifyUnavailable = useNotifyUnavailable();
   const headingId = useId();
-  const [harness, setHarness] = useState<FirstUseHarnessId>('codex');
-  const [authMode, setAuthMode] = useState<FirstUseAuthMode>('key');
   const [inspectingDevice, setInspectingDevice] = useState(false);
-  const [piGuideOpen, setPiGuideOpen] = useState(false);
-  const [panel, setPanel] = useState<'setup' | 'tools' | null>(null);
+  const [panel, setPanel] = useState<'accounts' | 'tools' | null>(null);
 
   const deviceBusy = busy === 'device' || (!statusLoaded && busy === 'read');
   const progress = deriveFirstUseProgress({
@@ -84,16 +74,12 @@ export function FirstUseSetupCard({
     return null;
   }
 
-  const selectedHarness = harnessOptionById(harness);
-  const guidanceText =
-    authMode === 'key' ? selectedHarness.keyGuidance : selectedHarness.accountGuidance;
-
   const handleOpenProviderKeys = () => {
     if (canOpenProviderKeys) {
-      onOpenProviderKeys(authMode === 'key' ? 'api-key' : 'subscription');
+      onOpenProviderKeys();
       return;
     }
-    notifyUnavailable('配置模型服务商 Key', {
+    notifyUnavailable('添加本机模型账号', {
       source: 'device.provider-keys',
       code: 'PORT_ABSENT',
     });
@@ -124,7 +110,7 @@ export function FirstUseSetupCard({
 
         {account.status === 'unauthenticated' ? (
           <p className="first-use__hint">
-            完成账号登录后，再确认当前设备状态并前往配置 AI 引擎。
+            完成账号登录后，再确认当前设备状态并添加本机模型账号。
           </p>
         ) : progress.currentId === 'device' ? (
           <div className="first-use__panel" data-first-use-step="device">
@@ -137,12 +123,12 @@ export function FirstUseSetupCard({
               <>
                 <Notice tone="positive" title="当前设备已就绪" data-inline-feedback="state">
                   {deviceName
-                    ? `当前设备 ${deviceName} 已就绪，可以继续配置 AI 引擎。`
-                    : '当前设备已就绪，可以继续配置 AI 引擎。'}
+                    ? `当前设备 ${deviceName} 已就绪，可以继续添加本机模型账号。`
+                    : '当前设备已就绪，可以继续添加本机模型账号。'}
                 </Notice>
                 <div className="first-use__actions">
                   <Button variant="primary" onClick={() => setInspectingDevice(false)}>
-                    继续配置 AI 引擎
+                    继续添加本机模型账号
                   </Button>
                   <Button
                     variant="text"
@@ -225,7 +211,7 @@ export function FirstUseSetupCard({
             )}
           </div>
         ) : (
-          <div className="first-use__panel" data-first-use-step="engine">
+          <div className="first-use__panel" data-first-use-step="accounts">
             <div className="first-use__panel-bar">
               <Button
                 variant="text"
@@ -237,93 +223,30 @@ export function FirstUseSetupCard({
               </Button>
             </div>
             <div className="first-use__engine-head">
-              <h3 className="first-use__engine-title">为 mobe 配置 AI 引擎</h3>
+              <h3 className="first-use__engine-title">本机模型账号</h3>
               <p className="first-use__hint">
-                可跳过此步，直接加入组织、群聊或 @ 群内已有 Agent。接入个人 AI 时再准备本机工具。
+                账号和 Key 属于这台设备，本机所有 Agent 共用；添加后在 Agent 的「运行」里选模型。可跳过此步，直接加入组织、群聊或 @ 群内已有 Agent。
               </p>
             </div>
-
-            <div className="first-use__group">
-              <span className="first-use__group-label">AI 引擎</span>
-              <div role="radiogroup" aria-label="AI 引擎" className="first-use__choices">
-                {FIRST_USE_HARNESSES.map((option) => (
-                  <label key={option.id} className="first-use__choice">
-                    <input
-                      type="radio"
-                      name="first-use-harness"
-                      value={option.id}
-                      checked={harness === option.id}
-                      onChange={() => setHarness(option.id)}
-                    />
-                    <span>{option.label}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            <div className="first-use__group">
-              <span className="first-use__group-label">授权方式</span>
-              <div role="radiogroup" aria-label="授权方式" className="first-use__choices">
-                {FIRST_USE_AUTH_MODES.map((option) => (
-                  <label key={option.id} className="first-use__choice">
-                    <input
-                      type="radio"
-                      name="first-use-auth-mode"
-                      value={option.id}
-                      checked={authMode === option.id}
-                      onChange={() => setAuthMode(option.id)}
-                    />
-                    <span>{option.label}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            {providerApi ? <>
-              <div className="first-use__actions">
-                <Button variant="primary" aria-expanded={panel === 'setup'} onClick={() => setPanel(panel === 'setup' ? null : 'setup')}>接入 AI</Button>
-                <Button aria-expanded={panel === 'tools'} onClick={() => setPanel(panel === 'tools' ? null : 'tools')}>第三方依赖</Button>
-              </div>
-              {panel === 'setup' && <DeviceTools key={harness} api={providerApi}
-                engine={harness === 'claude-code' ? 'claude' : harness === 'antigravity' ? 'agy' : harness}
-                method={authMode === 'key' ? 'api-key' : 'subscription'} />}
-              {panel === 'tools' && <DeviceTools api={providerApi} />}
-            </> : <div className="first-use__guidance" role="status" aria-live="polite">
-              <p className="first-use__guidance-summary">
-                当前选择：{selectedHarness.label} · {authModeLabel(authMode)}
-              </p>
-              <p className="first-use__guidance-text">{guidanceText}</p>
-            </div>}
 
             <div className="first-use__actions">
-              {!providerApi && <Button variant="primary" onClick={handleOpenProviderKeys}>
-                {authMode === 'key' ? '选择供应商并添加密钥' : '选择供应商登录'}
-              </Button>}
+              <Button
+                variant="primary"
+                {...(providerApi ? { 'aria-expanded': panel === 'accounts' } : {})}
+                onClick={providerApi ? () => setPanel(panel === 'accounts' ? null : 'accounts') : handleOpenProviderKeys}
+              >
+                添加本机模型账号
+              </Button>
+              {providerApi && <Button aria-expanded={panel === 'tools'} onClick={() => setPanel(panel === 'tools' ? null : 'tools')}>第三方依赖</Button>}
               {(!providerApi || onLaunchAssistant) && <Button variant="secondary" onClick={handleLaunchAssistant}>
                 开始与 mobe 对话
               </Button>}
-              <Button
-                variant="text"
-                size="compact"
-                aria-haspopup="dialog"
-                onClick={() => setPiGuideOpen(true)}
-              >
-                我还没有这些引擎
-              </Button>
             </div>
+            {providerApi && panel === 'accounts' && <LocalModelAccounts api={providerApi} />}
+            {providerApi && panel === 'tools' && <DeviceTools api={providerApi} />}
           </div>
         )}
       </Card>
-
-      <PiGuideDialog
-        open={piGuideOpen}
-        onClose={() => setPiGuideOpen(false)}
-        onUsePi={() => {
-          setHarness('pi');
-          setPiGuideOpen(false);
-        }}
-        {...(externalLinks ? { externalLinks } : {})}
-      />
     </section>
   );
 }

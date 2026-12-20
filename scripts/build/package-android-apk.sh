@@ -17,6 +17,11 @@
 #   without it the soft keyboard neither resizes nor pans the window, covers the
 #   lower pairing form, and the WebView's 100dvh scroll container cannot bring
 #   发起配对 above the keyboard.
+# - CAMERA permission (#1478, 2026-12-20): the phone scans the pairing QR code
+#   with the WebView camera; wry's RustWebChromeClient asks for the CAMERA runtime
+#   permission before granting VIDEO_CAPTURE, which needs it in the manifest.
+#   android.hardware.camera is optional so devices without one can still install
+#   and pair by hand.
 # - versionName and versionCode (#1373 follow-up, 2026-12-20): versionName is the
 #   repository VERSION file verbatim (four parts, such as 0.5.6.3; Android allows
 #   any string, unlike CFBundleShortVersionString), so a packaged APK no longer
@@ -356,6 +361,8 @@ cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
   <application android:label="Mobe" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode">
       <intent-filter>

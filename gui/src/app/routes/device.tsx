@@ -21,6 +21,8 @@
  *   one level with their own label (返回设备页 / 返回用户设置).
  * - The sidebar name prefers the profile's display name, then the account's username or owner; the avatar comes
  *   from the shared loader under `user:<owner>`. Signed out or reading, there is no identity.
+ * - 本机模型账号 (#1521, 2026-12-20): the device section and Settings → 本机 mount the same `LocalModelAccounts`
+ *   surface. Settings no longer lists Agent model bindings, so this module builds no Agent port.
  */
 import { useState, type ReactNode } from 'react';
 import { Button, Dialog, Icon } from '../../components/primitives';
@@ -46,9 +48,8 @@ import {
 } from '../../features/connections';
 import {
   DeviceTools,
-  ProviderKeysView,
+  LocalModelAccounts,
   createProviderAccountsApi,
-  useProviderKeysController,
   type ProviderAccountsApi,
 } from '../../features/model';
 import {
@@ -61,6 +62,7 @@ import {
   UpdatesView,
   canOpenServices,
   createDaemonProxyApi,
+  createMobilePairingApi,
   createDeviceApis,
   useCurrentDeviceMatch,
   useDeviceLabel,
@@ -70,11 +72,11 @@ import {
   useHostLink,
   useUpdatesController,
   type DaemonProxyApi,
+  type MobilePairingApi,
   type DeviceApis,
   type DeviceSectionLink,
 } from '../../features/settings';
 import type { GuiRoute, DeviceSection } from '../../state/routes';
-import { createAgentPorts, type AgentPorts } from '../../features/agents';
 import { DeviceSettings } from '../first-use/DeviceSettings';
 import { FirstUseSetupCard } from '../first-use';
 import { usePageAvailable } from '../page-availability';
@@ -82,10 +84,10 @@ import { useTheme } from '../theme';
 import { defineRouteModule, type RouteContext } from './types';
 
 interface DevicePorts {
-  readonly agentPorts?: AgentPorts;
   readonly services: DeviceApisInput;
   readonly device: DeviceApis;
   readonly daemonProxy: DaemonProxyApi | undefined;
+  readonly mobilePairing: MobilePairingApi | undefined;
   readonly providers: ProviderAccountsApi | undefined;
   readonly platforms: PlatformIntegrationsApi;
   readonly profile: UserProfileApis;
@@ -97,7 +99,7 @@ type DeviceRoute = Extract<GuiRoute, { page: 'device' }>;
 type SettingsRoute = Extract<GuiRoute, { page: 'settings' }>;
 
 const SECTION_TITLES: Readonly<Record<DeviceSectionLink, string>> = {
-  'provider-keys': '模型服务商',
+  'provider-keys': '本机模型账号',
   platforms: '平台接入',
   diagnostics: '运行诊断',
   updates: '服务更新与迁移记录',
@@ -123,11 +125,6 @@ function deviceRoute(deviceId: string | null, section?: DeviceSection): GuiRoute
   return { page: 'device', ...(deviceId ? { deviceId } : {}), ...(section ? { section } : {}) };
 }
 
-function ProviderKeysSection({ api, setup }: { readonly api: ProviderAccountsApi; readonly setup?: DeviceRoute['providerSetup'] }) {
-  const { model, actions } = useProviderKeysController(api);
-  return <ProviderKeysView model={model} actions={actions} setup={setup} />;
-}
-
 function PlatformsSection({ api }: { readonly api: PlatformIntegrationsApi }) {
   const { model, actions } = usePlatformsController(api);
   return <PlatformsView model={model} actions={actions} />;
@@ -146,7 +143,7 @@ function UpdatesSection({ apis }: { readonly apis: DeviceApis }) {
 }
 
 function sectionBody(section: DeviceSectionLink, ports: DevicePorts, setup?: DeviceRoute['providerSetup']): ReactNode {
-  if (section === 'provider-keys') return ports.providers ? <ProviderKeysSection api={ports.providers} setup={setup} /> : null;
+  if (section === 'provider-keys') return ports.providers ? <LocalModelAccounts api={ports.providers} setup={setup} /> : null;
   if (section === 'platforms') return <PlatformsSection api={ports.platforms} />;
   if (section === 'diagnostics') return <DiagnosticsSection apis={ports.device} />;
   return <UpdatesSection apis={ports.device} />;
@@ -174,6 +171,7 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
       </Dialog>}
       <DevicePageView model={model} actions={actions}
         daemonProxy={ports.daemonProxy}
+        mobilePairing={ports.mobilePairing}
         onRestartDeclined={!ctx.canCall('daemon.restart') ? () => unavailable('重启服务') : undefined}
         onRemove={() => unavailable('移除设备')} />
     </ShellPage>
@@ -243,11 +241,11 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       {...(canOpenProviderKeys && ctx.ports?.providers?.tools ? { providerApi: ctx.ports.providers } : {})}
       onInitializeDevice={() => void session.run('device', '准备当前设备')}
       onRefreshStatus={() => void session.run('read', '核对设备状态')}
-      onOpenProviderKeys={(providerSetup) => ctx.shell.navigate({ page: 'device', section: 'provider-keys', providerSetup })}
+      onOpenProviderKeys={() => ctx.shell.navigate({ page: 'device', section: 'provider-keys' })}
     />
   ) : undefined;
   if (!sub && account.status === 'authenticated' && canOpenProviderKeys && ctx.ports?.providers?.tools) {
-    return <DeviceSettings key={owner} api={ctx.ports.providers} agents={ctx.ports.agentPorts}>
+    return <DeviceSettings key={owner} api={ctx.ports.providers}>
       <UserSettingsView model={model} actions={actions} />
       {onboarding}
     </DeviceSettings>;
@@ -299,9 +297,9 @@ export const deviceModule = defineRouteModule<DevicePorts>({
   id: 'device',
   createPorts: (input) => ({
     services: input,
-    agentPorts: createAgentPorts(input),
     device: createDeviceApis(input),
     daemonProxy: createDaemonProxyApi(input),
+    mobilePairing: createMobilePairingApi(input),
     providers: createProviderAccountsApi(input),
     platforms: createPlatformIntegrationsApiFromClient(input.client, input.methodAccess),
     profile: createUserProfileApis(input),

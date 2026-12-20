@@ -326,9 +326,9 @@ describe('switches, capabilities and catalog states', () => {
     expect(onSetEnabled).toHaveBeenLastCalledWith({ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false });
     expect(keySwitch).toHaveAttribute('aria-checked', 'true');
 
-    fireEvent.click(screen.getByRole('switch', { name: `切换 ${SUB_ROW.provider} 订阅账号 acct-1 启用状态` }));
+    fireEvent.click(screen.getByRole('switch', { name: `切换 ${SUB_ROW.provider} 账号登录 acct-1 启用状态` }));
     expect(onSetEnabled).toHaveBeenCalledTimes(2);
-    expectUnavailableToast('切换 订阅账号 状态暂不可用。');
+    expectUnavailableToast('切换 账号登录 状态暂不可用。');
   });
 
   it('disables unsupported gateway switches until a refreshed catalog permits them', () => {
@@ -363,7 +363,7 @@ describe('switches, capabilities and catalog states', () => {
 
     const exampleRow = document.getElementById('provider-example-credentials')!.closest('li')!;
     fireEvent.click(within(exampleRow).getByRole('button', { name: '再登录一个账号' }));
-    expectUnavailableToast('订阅账号登录暂不可用。');
+    expectUnavailableToast('账号登录暂不可用。');
     expect(actions.onOpenAdd).not.toHaveBeenCalled();
     dismissToasts();
 
@@ -398,7 +398,7 @@ describe('switches, capabilities and catalog states', () => {
 
     expect(screen.queryByRole('button', { name: '选择服务商' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
-    expectUnavailableToast('添加模型服务商暂不可用。');
+    expectUnavailableToast('添加本机模型账号暂不可用。');
     expect(screen.queryByRole('dialog')).toBeNull();
     dismissToasts();
 
@@ -411,7 +411,7 @@ describe('switches, capabilities and catalog states', () => {
     dismissToasts();
 
     fireEvent.click(screen.getByRole('button', { name: '再登录一个账号' }));
-    expectUnavailableToast('订阅账号登录暂不可用。');
+    expectUnavailableToast('账号登录暂不可用。');
     dismissToasts();
 
     fireEvent.click(screen.getByRole('button', { name: 'Key sample-key-id 操作菜单' }));

@@ -1,4 +1,10 @@
-'''Canonical JSON, intro/pairing payload codecs, and digest helpers for mobile access.'''
+'''Canonical JSON, intro/pairing payload codecs, and digest helpers for mobile access.
+
+The pairing link is the payload of the pairing QR code (#1478). It carries every intro and
+pairing field once, flat, under one-letter keys in a fixed order, so the QR stays small enough
+for a terminal. Only the high-entropy QR secret travels in it, never a short code. The format is
+a temporary reference until the pairing journey (#1476) settles the QR content question (P2).
+'''
 
 from __future__ import annotations
 
@@ -8,6 +14,7 @@ import json
 import re
 import secrets
 import unicodedata
+from urllib.parse import parse_qsl
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +30,14 @@ MAX_SAFE_INT = (1 << 53) - 1
 TARGET_HOST_RE = re.compile(r'^h\.[a-z2-7]{26}$')
 TAILCAT_ADDRESS_RE = re.compile(r'^tc[A-Za-z0-9_-]+$')
 NODEKEY_RE = re.compile(r'^nodekey:[0-9a-f]{64}$')
+REQUEST_ID_RE = re.compile(r'^[0-9a-f]{8}$')
+
+
+def pairing_request_id(client_public: str) -> str:
+    '''Return the short id a person types to allow a waiting phone: the first 8 hex digits of its node key.'''
+    if not isinstance(client_public, str) or not NODEKEY_RE.match(client_public):
+        raise ValueError('invalid clientPublic')
+    return client_public[8:16]
 QR_SECRET_RE = re.compile(r'^[A-Za-z0-9_-]{43}$')
 SHORT_CODE_DIGITS_RE = re.compile(r'^[1-9][0-9]{7}$')
 SHORT_SECRET_RE = re.compile(r'^code:[1-9][0-9]{7}$')
@@ -31,6 +46,8 @@ SHA256_HEX_RE = re.compile(r'^[0-9a-f]{64}$')
 
 _INTRO_KEYS = frozenset({'v', 'kind', 'targetHost', 'address', 'serverPublic', 'port'})
 _PAIRING_KEYS = frozenset({'v', 'kind', 'targetHost', 'secret', 'expiresAtMs'})
+PAIRING_LINK_PREFIX = 'mobe://pair?'
+_LINK_KEYS = ('v', 'h', 'a', 'k', 'p', 's', 'e')
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,3 +209,47 @@ def parse_pairing_code(raw: str | bytes) -> PairingPayload:
         expires_at_ms=_req_int(o['expiresAtMs'], 0, MAX_SAFE_INT, 'expiresAtMs'),
         version=o['v'],
     )
+
+
+def encode_pairing_link(*, target_host: str, address: str, server_public: str, port: int, secret: str, expires_at_ms: int) -> str:
+    _req_match(target_host, TARGET_HOST_RE, 'targetHost')
+    _req_match(address, TAILCAT_ADDRESS_RE, 'address')
+    _req_match(server_public, NODEKEY_RE, 'serverPublic')
+    _req_match(secret, QR_SECRET_RE, 'secret')
+    p = _req_int(port, 1024, 65535, 'port')
+    exp = _req_int(expires_at_ms, 0, MAX_SAFE_INT, 'expiresAtMs')
+    values = (str(WIRE_VERSION), target_host, address, server_public, str(p), secret, str(exp))
+    return PAIRING_LINK_PREFIX + '&'.join(f'{k}={v}' for k, v in zip(_LINK_KEYS, values))
+
+
+def _link_int(raw: str, lo: int, hi: int, label: str) -> int:
+    if not re.fullmatch(r'0|[1-9][0-9]{0,15}', raw):
+        raise ValueError(f'invalid {label}')
+    return _req_int(int(raw), lo, hi, label)
+
+
+def parse_pairing_link(raw: str) -> tuple[IntroPayload, PairingPayload]:
+    if not isinstance(raw, str) or not raw.startswith(PAIRING_LINK_PREFIX):
+        raise ValueError('not a mobe pairing link')
+    try:
+        pairs = parse_qsl(raw[len(PAIRING_LINK_PREFIX):], keep_blank_values=True, strict_parsing=True)
+    except ValueError as err:
+        raise ValueError('pairing link query is malformed') from err
+    if tuple(k for k, _ in pairs) != _LINK_KEYS:
+        raise ValueError('pairing link keys do not match exact schema')
+    f = dict(pairs)
+    if f['v'] != str(WIRE_VERSION):
+        raise ValueError('unsupported pairing link version')
+    host = _req_match(f['h'], TARGET_HOST_RE, 'targetHost')
+    intro = IntroPayload(
+        target_host=host,
+        address=_req_match(f['a'], TAILCAT_ADDRESS_RE, 'address'),
+        server_public=_req_match(f['k'], NODEKEY_RE, 'serverPublic'),
+        port=_link_int(f['p'], 1024, 65535, 'port'),
+    )
+    pairing = PairingPayload(
+        target_host=host,
+        secret=_req_match(f['s'], QR_SECRET_RE, 'secret'),
+        expires_at_ms=_link_int(f['e'], 0, MAX_SAFE_INT, 'expiresAtMs'),
+    )
+    return intro, pairing

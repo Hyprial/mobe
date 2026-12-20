@@ -26,7 +26,9 @@ describe('LoginRequiredPage welcoming transition (F01 / B01)', () => {
     const stepper = screen.getByRole('navigation', { name: '首次设置进度' });
     expect(within(stepper).getByText('账号登录')).toBeInTheDocument();
     expect(within(stepper).getByText('设备准备')).toBeInTheDocument();
-    expect(within(stepper).getByText('接入引擎')).toBeInTheDocument();
+    expect(within(stepper).getByText('本机模型账号')).toBeInTheDocument();
+    expect(screen.getByText(/添加本机模型账号/)).toBeInTheDocument();
+    expect(screen.queryByText(/AI 引擎/)).toBeNull();
     expect(stepper.querySelector('[aria-current="step"]')).toHaveTextContent('账号登录');
 
     await user.click(screen.getByRole('button', { name: '重新开始' }));

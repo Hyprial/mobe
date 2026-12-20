@@ -37,7 +37,7 @@ async function submitCallback(api: ProviderAccountsApi) {
   renderWithNotifications(<Page api={api} />);
   fireEvent.click(await screen.findByRole('button', { name: '添加' }));
   const add = await screen.findByRole('dialog', { name: '添加 provider' });
-  fireEvent.click(within(add).getByRole('tab', { name: '订阅账号' }));
+  fireEvent.click(within(add).getByRole('tab', { name: '账号登录' }));
   fireEvent.change(within(add).getByLabelText('Provider 名'), { target: { value: 'example' } });
   fireEvent.click(within(add).getByRole('button', { name: '开始登录' }));
   const dialog = await screen.findByRole('dialog', { name: '登录 example' });
@@ -152,7 +152,7 @@ describe('key secrecy', () => {
     const dialog = await screen.findByRole('dialog', { name: '添加 provider' });
     const input = within(dialog).getByLabelText('Key') as HTMLInputElement;
     fireEvent.change(input, { target: { value: SECRET } });
-    fireEvent.click(within(dialog).getByRole('tab', { name: '订阅账号' }));
+    fireEvent.click(within(dialog).getByRole('tab', { name: '账号登录' }));
     expect(input.value).toBe('');
     fireEvent.click(within(dialog).getByRole('tab', { name: 'API Key' }));
     const inputAgain = within(dialog).getByLabelText('Key') as HTMLInputElement;
@@ -201,7 +201,7 @@ describe('callback address secrecy', () => {
     renderWithNotifications(<Page api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: '添加' }));
     const add = await screen.findByRole('dialog', { name: '添加 provider' });
-    fireEvent.click(within(add).getByRole('tab', { name: '订阅账号' }));
+    fireEvent.click(within(add).getByRole('tab', { name: '账号登录' }));
     fireEvent.change(within(add).getByLabelText('Provider 名'), { target: { value: 'example' } });
     fireEvent.click(within(add).getByRole('button', { name: '开始登录' }));
     const dialog = await screen.findByRole('dialog', { name: '登录 example' });
