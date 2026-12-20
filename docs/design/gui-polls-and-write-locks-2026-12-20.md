@@ -20,7 +20,8 @@
 - **host 每请求探测：**host 侧 `refresh` 在发帖路径上 p50 3.6 ms。空闲窗口内 p50 26.5 / p95 550 ms（n=58，高负载）。
 - **并发写（F）：**N 个 Agent 同时向**各自不同**的群 `message.send`，N=1/5/20 时 IPC 往返 p50 为 18.8 / 98.5 / 562 ms（load 26–36）。`GroupLog.append` p50 从 5.1 ms 升到 359 ms。
 - **(F) 锁等待采样：**N=20 时在途样本 54.9% 停在 `_FILE_LOCK`，35.9% 停在 `document/model.py:287` 的 `authority_lock`，5.3% 停在 `space_state.py:489` 的 `waiter.done.wait()`。
-- **范围：**以上只覆盖 reference-abi 与 Agent 群消息，native 后端的 (F) 由另一测量线补测。机器负载会改变绝对值，所以本文只依赖量级和比例。
+- **native 后端（2026-12-20 补测，release 构建，load 19–61）：**N=20 的锁等待样本为 `_FILE_LOCK` 52.4%、`authority_lock` 38.5%、`done.wait` 6.0%，与 reference-abi 的 54.9 / 35.9 / 5.3 一致，排队点在 native 上复现。两种后端谁更快没有稳定结论：交换运行顺序后快慢反转（native 1054 与 473 ms，reference-abi 431 与 1267 ms）。
+- **范围：**以上只覆盖 Agent 群消息，不含人类发帖与 1:1。机器负载会改变绝对值，所以本文只依赖量级和比例。
 
 ## A. 轮询改为订阅
 
@@ -352,5 +353,4 @@
 - **UNKNOWN：**
   - 空闲 `refresh` 长尾在 `GuiRuntimeHost._lock`、`_refresh_lock` 与 daemon 之间如何分配；
   - 持锁时间由 GIL、I/O 还是 actor 引擎决定；
-  - native 后端下的 (F)；
   - 真实长跑 daemon 的就绪变化频率。
