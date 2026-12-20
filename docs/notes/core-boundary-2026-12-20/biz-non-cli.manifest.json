@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "baseline_commit": "1e24975a4996cb3d49b8e02ce33bdeb8b67fc309",
+  "baseline_commit": "02e26a33a7f41b17cf69ba8dcc30c0d01454d9b0",
   "rules": [
     {
       "rule_id": "core-boundary.biz.pac.AgentCreationCompensation",
