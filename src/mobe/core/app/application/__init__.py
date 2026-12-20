@@ -154,6 +154,7 @@ from mobe.core.app.application.wiring.transport import _WiringTransportMixin
 from mobe.core.app.application.wiring.services import _WiringServicesMixin
 from mobe.core.app.application.netendpoints.endpoints import _EndpointResolutionMixin
 from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
+from mobe.core.app.configuration.operator_settings import _OperatorSettingsMixin
 from mobe.core.app.application.netendpoints.services import _ServiceConnectOpsMixin
 from mobe.core.app.application.restore import _RestoreMixin
 from mobe.core.app.application.workflows import _WorkflowSurfaceMixin
@@ -236,6 +237,7 @@ class DaemonApplication(
     _WiringServicesMixin,
     _EndpointResolutionMixin,
     _ForwardingOpsMixin,
+    _OperatorSettingsMixin,
     _ServiceConnectOpsMixin,
     _RestoreMixin,
     _WorkflowSurfaceMixin,

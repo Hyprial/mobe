@@ -75,6 +75,7 @@ checkout/wheel 安装都是开发者安装，不承诺自动升级。
 - 每次升级成功后按安装脚本的 schema 原子重写整份回执。
 - 换轨：`mobe config set updateTrack stable|nightly|internal`，只改回执里的轨道，
   下一次升级生效。开发者安装没有回执，命令返回 `INVALID_CONFIGURATION`。
+- 查看：`mobe config get updateTrack`（或 `mobe config get` 列出全部设置），home 未建时也能读回执里的轨道。
 - 换到版本更低的轨道（如 nightly → stable）不会自动降级：清单 wheel 的公开版本
   低于已装版本时，手动与自动升级都返回 `declinedDowngrade` 并跳过；确需回退用
   `mobe daemon upgrade --allow-downgrade`。

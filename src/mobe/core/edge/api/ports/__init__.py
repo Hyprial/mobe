@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol, runtime_checkable
 
 from .adapter import AdapterPort, AdapterRemoval
+from .maintenance import MaintenancePort
 from .routine import RoutinePort
 from .workflow import WorkflowPort
 
@@ -17,6 +18,7 @@ class RoutineWorkflowPort(RoutinePort, WorkflowPort, Protocol):
 __all__ = [
     "AdapterPort",
     "AdapterRemoval",
+    "MaintenancePort",
     "RoutinePort",
     "RoutineWorkflowPort",
     "WorkflowPort",

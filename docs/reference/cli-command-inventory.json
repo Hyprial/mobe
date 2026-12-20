@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "generator": "scripts/verify/check_cli_help_inventory.py --write",
   "root": "mobe",
-  "rootHelp": "mobe command line interface.",
+  "rootHelp": "mobe command line interface. `mobe --version` (or -V) is `mobe version`.",
   "rootParams": [],
   "sourceFamilies": [
     "adapter",
@@ -31,17 +31,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 287,
-    "rootInclusiveNodes": 288,
-    "leaves": 227,
+    "nodes": 288,
+    "rootInclusiveNodes": 289,
+    "leaves": 228,
     "groups": 60,
     "groupsIncludingRoot": 61,
     "executableGroups": 4,
-    "entries": 231,
+    "entries": 232,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 227,
+    "visibleEntries": 228,
     "rootParams": 0
   },
   "commands": [
@@ -5035,6 +5035,54 @@
       "callbackModule": null,
       "help": "Read and write operator switches in settings.json.",
       "params": []
+    },
+    {
+      "path": "config get",
+      "family": "config",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.config.settings",
+      "help": "Show an operator switch, or all of them, as ``config set`` stores it.",
+      "params": [
+        {
+          "opts": [
+            "key"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Config key, as accepted by config set; omit to list every setting.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
     },
     {
       "path": "config set",

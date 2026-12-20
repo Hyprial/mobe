@@ -396,6 +396,22 @@ home is created. With an initialized home, both it and
 `mobe config set autoUpgrade true|false` use `autoupdate.configure`.
 Developer installs reject both settings with `INVALID_CONFIGURATION`.
 
+`mobe config get [<key>]` reads back every key `mobe config set` writes
+(`autoUpgrade`, also as `auto-upgrade`; `updateTrack`; `forwarding.mode`;
+`org.fetchSource`; `dispatch.reminder`; `modelBinding.operationLimit`) through
+the daemon's IPC-only `config.get`. With a key, `--json` prints
+`{"ok":true,"key":...,"value":...}` and the human form prints the value alone.
+Without a key it prints `{"ok":true,"settings":{...},"invalid":[...]}`, or one
+`key = value` line per setting. A value that cannot be read is `null` in
+`settings` and listed in `invalid`; asking for that key, or for an unknown key,
+fails with `INVALID_CONFIGURATION`. A developer install reports
+`updateTrack: null` and `autoUpgrade: false`. Before the home exists,
+`mobe config get updateTrack` reads the installation receipt without a daemon,
+as `config set updateTrack` writes it. A home without an account (the bootstrap
+daemon) refuses `config.get` with `ACCOUNT_REQUIRED`, as it refuses
+`autoupdate.configure`. `mobe --version` and `mobe -V` (as the first argument)
+are `mobe version`, including `--json`.
+
 A matching wheel digest or an exact full version match (including the local
 build suffix) gives `availableDecision: current`. Scheduled and manual upgrades
 skip installation in that case unless the operator explicitly passes `--force`.
