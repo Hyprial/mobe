@@ -4,7 +4,11 @@
 
 本次只登记。没有修产品、放宽断言、扩充基线、替负责人批准例外或批量创建 issue。未裁定的条目留给 #1239 讨论，已有裁定和已知问题沿用原编号。
 
-全量[问题与边界索引](findings.csv)可按类别筛选。[最新复验](16-recheck.md)补记防线、终端及新版请求结果。补记 [A19、A20](15-actions.md)，覆盖签名调用方限制、两条邀请命令的别名与参数差异。建议对照[最新命令表](latest-cli.csv)和[最新方法表](latest-methods.csv)，本页统计保留原采样。
+追加 [A23、A24](25-screens.md)。涉及九条包装器命令、群成员移除。把产生请求的代码打进构建后仍不能单凭静态匹配判定用户能用。
+
+新增 [T09](22-invites.md)。读组织地址时，受控网络条件下的具体错误在返回前变为通用码。[最新核查和适用范围](23-observations.md)提供完整分母。[身份准备](19-controls.md)、[重连](20-stream.md)、[配对与退出](21-devices.md)补充了 U01、U02、U05、D09 和 T04 的判断。
+
+全量[问题与边界索引](findings.csv)可按类别筛选。[后续复验](16-recheck.md)补记防线、终端及新版请求结果。补记 [A19、A20](15-actions.md)，覆盖签名调用方限制、两条邀请命令的别名与参数差异。建议对照[最新命令表](latest-cli.csv)和[最新方法表](latest-methods.csv)，本页统计保留原采样。
 
 **新增问题索引**　[08](08-delta.md) U11–13。 [11](11-followup.md) A17 改名、D07–08。 [13](13-devices.md) D09–10、U14–15。 [14](14-close.md) A18 密钥、D11–13 和上游旅程的原缺口编号。建议与[逐命令](latest-cli.csv)、[逐方法](latest-methods.csv)、[各动作正反例](intent.csv)一起筛查。同一现象可能有多个观察位置。
 
@@ -98,6 +102,7 @@ G03 方法完整集合为 `agent.library.list`、`autoupdate.history`、`avatar.
 | T06 | 19 | 构造条件触发 HTTP 500，业务错误码仍有辨别力。核对是否为预期映射，以及客户端能否区分不存在、权限和暂不可用 |
 | T07 | 49 | 幂等元数据缺省，含 26 个写方法（重试 never）和 23 个读方法（safe）。见 `method_spec.py` 约 280 行。缺省不说明服务端没有去重，写方法未经确认不得自动重试 |
 | T08 | 137 | 契约自报例子缺口。123 个缺 empty，19 个缺 domainErrors，5 个重叠。既有说明随方法收录。缺一种示例与无示例分开核对 |
+| T09 | M154、C125 | [组织地址](22-invites.md)在隔离环境中将未声明的 `MEMBERSHIP_NOT_INITIALIZED` 折叠为 `DAEMON_ERROR`。网页、CLI 与 IPC 一致，内部原因丢失。需裁定哪种可公开提示有助于恢复 |
 
 T06 逐类复核。7 个 OrgFS 查询使用不存在空间，均为 `unknown-space`。`routine.list/status` 与 `workflow.list` 返回 `PAC_PRINCIPAL_UNVERIFIED`。4 个 `user.provider.*` 在隔离环境返回 `SERVICE_UNAVAILABLE`。两个 adapter、一个 auth 操作查询和两个会话查询返回各自的不存在码。这里没有 19 个真实服务故障的证据。第一个要问的是 UI 收到这些响应后是否误提示断网、重复写入或隐藏应有的重新授权入口。
 

@@ -4,7 +4,9 @@
 
 这里的状态行指拟议中的统一检查。以下记录实际运行。原始请求没有上传。本次采用可重复的合成对象、既有测试入口和临时观察程序，产物只记命令路径、方法名、场景分类、状态、受控断言与计数。所有通过结论限于指定版本和条件。
 
-新增留档按时间阅读 [08](08-delta.md)、[10](10-proof.md)、[11](11-followup.md)、[12](12-updates.md)、[13](13-devices.md)、[14](14-close.md)、[15](15-actions.md)、[16](16-recheck.md)、[17](17-changes.md)、[18](18-journeys.md)。新增的五份逐条观察资料见 [10](10-proof.md)，新一轮全量入口见[命令](latest-cli.csv)和[方法](latest-methods.csv)。同一用例重复运行分别记账。
+最新补样见[版本、命令与运行条件](23-observations.md)和[实际页面与构建](25-screens.md)。包括 #1596 测试文件双后端，浏览器、错误和构建对照。
+
+新增留档按时间阅读 [08](08-delta.md)、[10](10-proof.md)、[11](11-followup.md)、[12](12-updates.md)、[13](13-devices.md)、[14](14-close.md)、[15](15-actions.md)、[16](16-recheck.md)、[17](17-changes.md)、[18](18-journeys.md)、[19](19-controls.md)、[20](20-stream.md)、[21](21-devices.md)、[22](22-invites.md)、[23](23-observations.md)、[24](24-rules.md)。新增的五份逐条观察资料见 [10](10-proof.md)，新一轮全量入口见[命令](latest-cli.csv)和[方法](latest-methods.csv)。同一用例重复运行分别记账。
 
 ## 时间、来源与隔离
 
@@ -20,6 +22,8 @@
 | `a699792a107839a56789cc1131709b07c42dd097` | #1586、#1578 后重跑入口、变更测试及双驱动浏览器。详见 [16](16-recheck.md)、[18](18-journeys.md) |
 | `b281d414f334e35b76f69283f0c2f5b4f53b117d` | #1549 后的 Routine 生命周期、工作流与对照帮助，见 [18](18-journeys.md) |
 | `befc4d4714d0c95c9e74ecf16e5b44e2c0392d28` | #1589、#1494 后的全量请求、根及下级帮助、旧组织、按 Agent 查询。见 [17](17-changes.md)、[18](18-journeys.md) |
+| `ff835eb0de6a67d9601da5164e9340be4821ceaa` | #1588 会话订阅、完整 GUI 验收和身份切换。见 [19](19-controls.md)、[20](20-stream.md)、[21](21-devices.md) |
+| `a512278fd7ea949c7a09f8ffe28123322c58e299` | #1594 申请与等待、289 份帮助、1,352 条请求、错误与页面观察。见 [22](22-invites.md)、[23](23-observations.md)、[24](24-rules.md) |
 
 为每轮设置空 HOME、临时 XDG 路径和短临时目录，逐场景隔离 home、daemon、socket 与浏览器，关闭对等发现、隐式服务安装和日常网络接入。GUI 测试复用 `gui/tests/acceptance/support/{home,daemon,cli,browser}.mjs` 自带的环境和回收。所有合成用户、空间、授权、Agent、文件和代理修改仅在临时环境内。测试替身与本人真实账号没有关系。
 

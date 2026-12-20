@@ -4,6 +4,8 @@
 
 状态指拟议的长期核查。以下为上海时间 2026-12-21 凌晨的隔离运行，macOS arm64、Python 3.12.14、实际 CLI 与 daemon。涉及宿主的步骤在各自工作树构建 GUI。测试身份、执行者、时长和网络范围见各节。为便于同 [A09、A16](02-findings.md) 对照，保留了 CLI 命令与 IPC、网页请求的不同返回。
 
+后续又跑了一次完整网页验收，见[订阅和连接](20-stream.md)。不同身份条件和汇总器的差异见[第 19 篇](19-controls.md)。
+
 ## 先问“我在看谁的任务”
 
 `dev@befc4d4714d0c95c9e74ecf16e5b44e2c0392d28`。按 `gui/tests/acceptance/support/` 的 `withRoot`、`startRealDaemon`、`startActualGui` 和 `launchBrowser`，创建 2 个本机测试 Agent。用第一个的 URI，经 `mobe routine plan`、`add` 登记 1 小时周期的 `qa-run`，`mobe routine list --json` 见 1 条。未等到期，不触发真实模型。

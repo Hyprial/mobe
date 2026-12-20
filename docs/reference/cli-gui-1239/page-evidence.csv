@@ -1,0 +1,182 @@
+编号,IPC 方法,功能,711da4aa4 消费证据,另有明确实点记录（非穷尽）,a512278fd 测试网页发出,观察到响应的状态与次数,请求失败通知次数（可能另有响应头）,观察到请求的测试文件（省略 gui/tests/acceptance/）,多版样本去重后有页面请求,当前样本判断,主产物可回指的调用行数 / 源码位置数,主产物可回指的引用行数 / 源码位置数,主产物可回指的常量行数 / 源码位置数,当前页重点复核（25）
+M001,adapter.authorization.begin,启动平台授权,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M002,adapter.authorization.cancel,取消平台授权,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M003,adapter.authorization.operation,查看授权操作进度,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,2 / 2,2 / 2,2 / 2,—
+M004,adapter.authorization.status,读取授权状态,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M005,adapter.identities.list,列已有平台身份,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M006,adapter.identities.sync,同步平台身份,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M007,adapter.list,查看适配器列表,浏览器有请求,—,14,200 × 14,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / chat/chat-daemon.acceptance.mjs,是,本批页面有请求,2 / 2,3 / 3,5 / 5,—
+M008,adapter.onboard.begin,开始平台接入,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,3 / 3,—
+M009,adapter.onboard.cancel,取消平台接入,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M010,adapter.onboard.operation,查询平台接入进度,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,2 / 2,2 / 2,2 / 2,—
+M011,adapter.register,登记平台适配器,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,3 / 3,—
+M012,adapter.reload,重载适配器,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,2 / 2,2 / 2,3 / 3,—
+M013,adapter.routes.add,增加投递路线,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M014,adapter.routes.candidates,查找可用路线,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M015,adapter.routes.list,查看外部投递路线,浏览器有请求,—,4,200 × 4,0,agents/lark-unbind.acceptance.mjs,是,本批页面有请求,1 / 1,2 / 2,4 / 4,—
+M016,adapter.routes.remove,删除投递路线,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M018,adapter.start,启动适配器,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M019,adapter.status,查看适配器状态,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M020,adapter.stop,停止适配器,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M022,agent.cell.get,查看 Agent Cell,浏览器有请求,—,35,200 × 34,0,agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs,是,本批页面有请求,1 / 1,3 / 3,4 / 5,—
+M023,agent.cell.update,应用 Agent Cell,浏览器有请求,—,10,200 × 7 / 503 × 3,0,agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs,是,本批页面有请求,1 / 1,3 / 3,4 / 7,—
+M025,agent.create,新建 Agent,浏览器有请求,—,3,200 × 2 / 503 × 1,0,agents/agent-create-loss.acceptance.mjs / chat/chat-daemon.acceptance.mjs,是,本批页面有请求,0 / 0,2 / 2,4 / 5,—
+M026,agent.destroy,删除 Agent,浏览器有请求,—,0,—,0,—,是,另批页面有请求,0 / 0,4 / 4,2 / 3,—
+M027,agent.destroy.preview,预览删除 Agent 的影响,浏览器有请求,—,0,—,0,—,是,另批页面有请求,0 / 0,2 / 2,2 / 3,—
+M038,agent.home-census,盘点 Agent home,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,1 / 2,A24 · 客户端有方法，未定位挂载页面
+M039,agent.library.list,查 Agent 库,声明占位,—,0,—,0,—,未观察,声明占位,0 / 0,1 / 1,3 / 4,—
+M040,agent.list,查看 Agent 列表,浏览器有请求,—,154,200 × 153,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,1 / 1,3 / 3,4 / 5,—
+M044,agent.model.cancel,取消模型配置,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M045,agent.model.configure,配置 Agent 模型,包装器,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,0 / 0,2 / 3,—
+M046,agent.model.status,查模型配置状态,浏览器有请求,—,4,200 × 4,0,agents/entry-change.acceptance.mjs / agents/member-start.acceptance.mjs,是,本批页面有请求,0 / 0,0 / 0,2 / 3,—
+M047,agent.provider.default,选择 Agent 默认提供者,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,1 / 2,A24 · 客户端有方法，未定位挂载页面
+M048,agent.provider.login,为 Agent 引用本机提供者登录,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,1 / 2,A24 · 客户端有方法，未定位挂载页面
+M050,agent.rename,改 Agent 名,属性引用,11 · e113d0735,0,—,0,—,是,另批页面有请求,0 / 0,2 / 2,2 / 3,—
+M055,agent.secret.grant,授予密钥使用权,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,1 / 2,A24 · 客户端有方法，未定位挂载页面
+M056,agent.secret.list,列密钥授予,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,4 / 4,2 / 3,A24 · 客户端有方法，未定位挂载页面
+M057,agent.secret.provider-list,查看可选密钥提供者,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M058,agent.secret.revoke,撤销密钥使用权,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,1 / 2,A24 · 客户端有方法，未定位挂载页面
+M059,agent.start,启动 Agent,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,3 / 4,确认时入口变化，正确阻止请求
+M060,agent.stop,停止单个 Agent,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,2 / 3,—
+M063,auth.login.begin,开始设备登录,浏览器有请求,—,3,200 × 2 / 500 × 1,0,shell/login-transition.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M064,auth.logout,退出账号,源码调用,21 · ff835eb0d,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,1 / 1,—
+M065,auth.operation.cancel,取消登录操作,源码调用,21 · ff835eb0d,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,1 / 1,—
+M066,auth.operation.get,读取登录操作,浏览器有请求,—,5,200 × 1 / 401 × 1 / 503 × 3,0,shell/login-transition.acceptance.mjs,是,本批页面有请求,4 / 4,4 / 4,2 / 2,—
+M067,auth.relogin,同一账号重登,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M068,autoupdate.configure,配置自动更新与渠道,源码调用,19 · befc4d471,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,1 / 1,—
+M069,autoupdate.history,查升级历史,声明占位,—,0,—,0,—,未观察,声明占位,1 / 1,1 / 1,1 / 1,—
+M070,autoupdate.status,查自动更新设置和执行状态,浏览器有请求,—,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,1 / 1,—
+M072,avatar.image.read,读头像图片,声明占位,—,0,—,0,—,未观察,声明占位,1 / 1,2 / 2,1 / 1,—
+M073,avatar.image.upload.append,上传头像分片,声明占位,—,0,—,0,—,未观察,声明占位,1 / 1,2 / 2,1 / 1,—
+M074,avatar.image.upload.begin,发起头像上传,声明占位,—,0,—,0,—,未观察,声明占位,1 / 1,2 / 2,2 / 2,—
+M075,avatar.image.upload.commit,提交头像,声明占位,—,0,—,0,—,未观察,声明占位,1 / 1,2 / 2,1 / 1,—
+M076,avatar.list,查可选头像,声明占位,—,0,—,0,—,未观察,声明占位,1 / 1,2 / 2,1 / 1,—
+M077,avatar.set,选择头像,声明占位,—,0,—,0,—,未观察,声明占位,1 / 1,2 / 2,2 / 2,—
+M079,conversations.admission,会话准入申请、列举、批准及撤销,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,4 / 4,8 / 8,3 / 3,—
+M080,conversations.block.edit,编辑会话块,浏览器有请求,—,1,200 × 1,0,feed/feed-unavailable.acceptance.mjs,是,本批页面有请求,1 / 1,2 / 2,1 / 1,—
+M081,conversations.create,创建群聊会话,浏览器有请求,—,3,200 × 2 / 503 × 1,0,chat/group-daemon-admin.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,7 / 7,—
+M082,conversations.find,查找会话,声明占位,—,0,—,0,—,未观察,声明占位,1 / 1,2 / 2,1 / 1,—
+M083,conversations.get,读取会话详情,浏览器有请求,—,37,200 × 36,0,chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs,是,本批页面有请求,2 / 2,3 / 3,6 / 6,—
+M084,conversations.group.create,建会话分组,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,2 / 2,2 / 2,—
+M085,conversations.group.list,列会话分组,浏览器有请求,—,18,200 × 15,0,chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs,是,本批页面有请求,1 / 1,3 / 3,3 / 3,—
+M086,conversations.history,查会话历史,浏览器有请求,—,140,200 × 128 / 503 × 6,0,chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,4 / 4,—
+M087,conversations.list,列会话,浏览器有请求,—,109,200 × 107,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,5 / 5,—
+M088,conversations.members.add,增加群成员,浏览器有请求,—,2,200 × 1 / 404 × 1,0,chat/group-daemon-admin.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,7 / 7,—
+M089,conversations.members.publish.set,设置成员发布资格,浏览器有请求,—,1,200 × 1,0,feed/feed-unavailable.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,4 / 4,—
+M090,conversations.members.remove,移除群成员,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,3 / 3,A23 · 已测群面板没有移除按钮
+M091,conversations.post,向会话发帖,浏览器有请求,—,10,200 × 9 / 503 × 1,0,chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs,是,本批页面有请求,1 / 1,2 / 2,5 / 5,—
+M092,conversations.read.mark,标记已读,浏览器有请求,—,14,200 × 11,0,chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs,是,本批页面有请求,1 / 1,2 / 2,1 / 1,—
+M093,conversations.title.set,设会话标题,声明占位,—,0,—,0,—,未观察,声明占位,0 / 0,1 / 1,2 / 2,—
+M094,conversations.unread.list,查未读,浏览器有请求,—,33,200 × 31,0,chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs,是,本批页面有请求,1 / 1,2 / 2,1 / 1,—
+M096,daemon.proxy.get,读取代理设置,浏览器有请求,—,0,—,0,—,是,另批页面有请求,1 / 1,2 / 2,3 / 3,—
+M097,daemon.proxy.set,写代理模式或重置,浏览器有请求,—,0,—,0,—,是,另批页面有请求,1 / 1,2 / 2,5 / 5,—
+M098,daemon.proxy.test,测试代理,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,2 / 2,5 / 5,—
+M099,daemon.restart,重启 daemon,声明占位,—,0,—,0,—,未观察,声明占位,2 / 2,2 / 2,4 / 4,—
+M100,daemon.status,查询 daemon 状态,浏览器有请求,—,44,200 × 44,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M101,daemon.subscribe,订阅视图变化流,浏览器有请求,—,93,200 × 87 / 503 × 3,52,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,3 / 4,—
+M103,doctor.model-catalog,诊断模型目录,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M105,feed.blocks.get,取动态块,浏览器有请求,—,1,200 × 1,0,feed/feed-unavailable.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M106,feed.blocks.like.set,点赞或取消,浏览器有请求,—,1,200 × 1,0,feed/feed-unavailable.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M107,feed.blocks.list,列动态块,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,3 / 3,—
+M108,feed.blocks.publish,发布动态块,浏览器有请求,—,6,200 × 6,0,feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs,是,本批页面有请求,1 / 1,2 / 2,2 / 2,—
+M109,feed.blocks.read,标记动态已读,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M110,feed.blocks.recover,恢复动态发布记录,浏览器有请求,—,7,200 × 7,0,feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs,是,本批页面有请求,1 / 1,2 / 2,2 / 2,—
+M111,feed.blocks.ref.resolve,解析动态引用,浏览器有请求,—,2,200 × 2,0,feed/feed-unavailable.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,2 / 2,—
+M112,feed.blocks.related.list,列关联动态,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M113,feed.blocks.replies.list,列动态回复,浏览器有请求,—,2,200 × 2,0,feed/feed-unavailable.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M114,feed.blocks.save.set,收藏或取消,浏览器有请求,—,1,200 × 1,0,feed/feed-unavailable.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M115,feed.blocks.status,查动态状态,浏览器有请求,—,56,200 × 56,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M116,hosts,查主机列表,浏览器有请求,—,33,200 × 33,0,org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 3,—
+M117,identity.users.add,添加本地用户,浏览器有请求,—,1,200 × 1,0,org/contacts-local-user.acceptance.mjs,是,本批页面有请求,1 / 1,2 / 2,1 / 1,—
+M118,identity.users.list,列本地成员与访客,浏览器有请求,—,39,200 × 39,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / org/contacts-local-user.acceptance.mjs,是,本批页面有请求,2 / 2,4 / 4,2 / 2,—
+M120,log.page,翻页读日志,源码调用,13 · 84802b5f3,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,1 / 1,—
+M121,management.adapter.remove,移除适配器,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M122,management.adapter.remove.preview,预览移除适配器,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,2 / 2,1 / 1,—
+M128,message.query,按角色与条件查消息,浏览器有请求,—,84,200 × 84,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,3 / 3,—
+M131,message.send,提交消息,浏览器有请求,—,10,200 × 9 / 503 × 1,0,chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs,是,本批页面有请求,1 / 1,3 / 3,7 / 7,—
+M132,message.send.key_lookup,按发送键查结果,浏览器有请求,—,2,200 × 2,0,chat/chat-daemon.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,3 / 3,—
+M133,message.send.lookup,查发送结果,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M136,mobile.pair.confirm,确认指定手机的配对请求,源码调用,21 · ff835eb0d,0,—,0,—,是,另批页面有请求,1 / 1,2 / 2,2 / 2,—
+M137,mobile.pair.create,发起移动端配对,浏览器有请求,—,0,—,0,—,是,另批页面有请求,1 / 1,2 / 2,2 / 2,—
+M138,mobile.pair.revoke,撤销移动端配对,源码调用,21 · ff835eb0d,0,—,0,—,是,另批页面有请求,1 / 1,2 / 2,2 / 2,—
+M139,mobile.pair.status,查移动端配对,浏览器有请求,—,0,—,0,—,是,另批页面有请求,1 / 1,2 / 2,2 / 2,—
+M140,network.expose,暴露本机服务,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M141,network.exposures,查暴露的端口,源码调用,19 · befc4d471,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,4 / 4,—
+M142,network.modelGateway,查询模型网关,源码调用,19 · befc4d471,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,3 / 3,—
+M145,notifications.list,列通知,浏览器有请求,—,4,200 × 4,0,feed/feed-unavailable.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,2 / 2,—
+M146,notifications.seen,标记通知已看,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M147,notifications.status,读取通知状态,浏览器有请求,—,50,200 × 50,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M148,onboarding.device.ensure,保证引导设备就绪,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M149,onboarding.initialize,初始化引导环境,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M150,onboarding.status,读取引导进度,浏览器有请求,—,52,200 × 52,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,2 / 2,2 / 2,2 / 2,—
+M154,org.address,查看组织地址,源码调用,22 · ff835eb0d,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,1 / 1,T09 · 点击后原因变成通用错误
+M155,org.authority.configure,配置组织权威端,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M156,org.create,创建组织,浏览器有请求,—,6,200 × 4 / 503 × 2,0,org/org-create.acceptance.mjs / org/org-unknown.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,2 / 2,—
+M157,org.delete,删除组织,浏览器有请求,—,2,200 × 2,0,org/org-create.acceptance.mjs,是,本批页面有请求,2 / 2,2 / 2,2 / 2,—
+M158,org.fetch,获取组织上下文,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,0 / 0,—
+M159,org.invite,生成组织邀请,浏览器有请求,—,3,500 × 3,0,org/org-invite.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,2 / 2,本批只验拒绝，未在网页生成链接
+M160,org.join,加入组织,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,3 / 3,0 / 0,—
+M161,org.join.confirm,确认加入组织,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M162,org.join.preview,预览加入组织,浏览器有请求,—,1,500 × 1,0,org/org-surfaces.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,2 / 2,—
+M163,org.leave,退出组织,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,2 / 2,2 / 2,2 / 2,—
+M164,org.list,查看组织列表,浏览器有请求,—,85,200 × 83 / 503 × 2,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,3 / 3,—
+M165,org.network,查看组织网络,浏览器有请求,—,33,200 × 33,0,org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,3 / 3,—
+M166,org.publish,发布组织上下文,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,0 / 0,—
+M167,org.remove,移除组织成员,浏览器有请求,—,1,500 × 1,0,org/org-surfaces.acceptance.mjs,是,本批页面有请求,2 / 2,2 / 2,2 / 2,—
+M168,org.rename,改组织名,浏览器有请求,—,1,200 × 1,0,org/org-create.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M169,org.repair,修复组织,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,2 / 2,2 / 2,0 / 0,—
+M170,org.request,提交加入申请,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M171,org.request_policy.set,设置组织申请策略,源码调用,22 · ff835eb0d,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,1 / 1,—
+M174,orgfs.checkout,检出空间内容,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M175,orgfs.create,建空间,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M176,orgfs.export,导出到本机,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M177,orgfs.import,导入本机文件,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M178,orgfs.invite,邀请空间成员,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M179,orgfs.join,加入空间,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M180,orgfs.ls,列空间目录项,浏览器有请求,—,33,200 × 33,0,org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M181,orgfs.members,列空间成员,浏览器有请求,—,33,200 × 33,0,org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M182,orgfs.mkdir,建目录,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M183,orgfs.move,移动或改名,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M184,orgfs.read,读空间文件内容,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M185,orgfs.remove,删除文件,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M186,orgfs.remove_member,移除空间成员,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M187,orgfs.resolve,解析文件标识,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M188,orgfs.restore,恢复回收站条目,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M189,orgfs.space_purge,执行空间清理,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M190,orgfs.spaces,列空间,浏览器有请求,—,33,200 × 33,0,org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,1 / 1,—
+M191,orgfs.stat,查文件元信息,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M192,orgfs.status,查空间状态,浏览器有请求,—,33,200 × 33,0,org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs,是,本批页面有请求,1 / 1,1 / 1,0 / 0,—
+M193,orgfs.trash,查回收站,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M194,orgfs.watch,按版本查空间变化,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M195,orgfs.write,写文件,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M205,progress.list,查询进度清单,未找到消费,—,0,—,0,—,未观察,未定位消费,0 / 0,0 / 0,0 / 0,—
+M209,routine.list,列例行任务,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,1 / 2,A24 · 客户端有方法，未定位挂载页面
+M215,routine.status,查看例行任务状态,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,1 / 2,A24 · 客户端有方法，未定位挂载页面
+M216,service.connect,使用组织服务,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M217,service.disconnect,断开组织服务,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M218,service.grant,授予服务使用权,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M219,service.grants,查服务授权,源码调用,19 · befc4d471,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,6 / 6,—
+M220,service.guide,获取服务使用说明,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M221,service.list,查看组织服务,源码调用,19 · befc4d471,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,4 / 4,—
+M222,service.revoke,撤销服务使用权,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,2 / 2,—
+M224,targets,查可联系目标,浏览器有请求,—,214,200 × 212,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,2 / 2,4 / 4,4 / 9,—
+M227,top.snapshot,取运行情况快照,源码调用,13 · 84802b5f3,0,—,0,—,是,另批页面有请求,2 / 2,2 / 2,2 / 2,—
+M229,upgrade.steps.status,查迁移步骤,浏览器有请求,—,0,—,0,—,是,另批页面有请求,1 / 1,1 / 1,1 / 1,—
+M231,user.device.list,列个人设备,声明占位,—,0,—,0,—,未观察,声明占位,1 / 1,1 / 1,1 / 1,—
+M239,user.profile.get,取个人资料,浏览器有请求,—,44,403 × 43,0,agents/agent-create-loss.acceptance.mjs / agents/entry-change.acceptance.mjs / agents/lark-unbind.acceptance.mjs / agents/member-start.acceptance.mjs / chat/chat-daemon.acceptance.mjs / chat/group-daemon-admin.acceptance.mjs / chat/group-daemon-flow.acceptance.mjs / chat/recap-draft.acceptance.mjs / feed/feed-unavailable.acceptance.mjs / feed/withdrawal.acceptance.mjs / org/contacts-local-user.acceptance.mjs / org/org-create.acceptance.mjs / org/org-invite.acceptance.mjs / org/org-surfaces.acceptance.mjs / org/org-unknown.acceptance.mjs / shell/login-transition.acceptance.mjs / shell/settings.acceptance.mjs,是,本批页面有请求,1 / 1,2 / 2,1 / 1,—
+M240,user.profile.set,写个人资料,源码调用,25 · a512278fd,0,—,0,—,是,另批页面有请求,1 / 1,2 / 2,1 / 1,25 · 冲突与丢回执，重启后读回
+M241,user.provider.catalog,查提供者目录,源码调用,19 · befc4d471,0,—,0,—,是,另批页面有请求,1 / 1,2 / 2,15 / 15,—
+M242,user.provider.list,查看个人模型提供者,源码调用,19 · befc4d471,0,—,0,—,是,另批页面有请求,1 / 1,2 / 2,5 / 5,—
+M243,user.provider.login,登录个人模型提供者,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,2 / 2,1 / 1,11 / 11,—
+M244,user.provider.login.callback,提交提供者登录回调,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,2 / 2,3 / 3,—
+M245,user.provider.login.cancel,取消提供者登录,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,2 / 2,3 / 3,—
+M246,user.provider.login.status,查提供者登录进度,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,2 / 2,3 / 3,—
+M247,user.provider.logout,登出个人模型提供者,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,2 / 2,4 / 4,—
+M248,user.provider.models,查提供者模型,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,1 / 1,1 / 1,—
+M249,user.provider.setEnabled,启用或禁用提供者,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,2 / 2,18 / 19,—
+M250,user.provider.tools.cancel,取消工具安装,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,3 / 3,1 / 1,—
+M251,user.provider.tools.inspect,检查提供者工具,源码调用,19 · befc4d471,0,—,0,—,是,另批页面有请求,1 / 1,3 / 3,1 / 1,—
+M252,user.provider.tools.install,安装提供者工具,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,3 / 3,1 / 1,—
+M253,user.provider.tools.operation,查工具操作进度,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,2 / 2,4 / 4,1 / 1,—
+M254,user.provider.update,更新提供者配置,源码调用,—,0,—,0,—,未观察,仅代码线索，仍需场景,1 / 1,2 / 2,4 / 4,—
+M267,workflow.list,列工作流,属性引用,—,0,—,0,—,未观察,仅代码线索，仍需场景,0 / 0,2 / 2,1 / 2,A24 · 客户端有方法，未定位挂载页面
