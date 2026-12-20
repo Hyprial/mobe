@@ -245,7 +245,7 @@ describe('the organisation dialog: join', () => {
     expect(writes(double, 'org.join')).toHaveLength(0);
   });
 
-  it.each([LINK, '  "mobe-invite:v3:example-only"  ', "'v3.example-only'"])(
+  it.each([LINK, 'mobe://join/#v3.example-only', '"mobe://join//#v3.example-only"', '  "mobe-invite:v3:example-only"  ', "'v3.example-only'"])(
     'explains the device-only invitation before consent and never applies on cancel (%s)', async link => {
       const double = port(() => joinResult(key));
       const dialog = await openDialog(double);

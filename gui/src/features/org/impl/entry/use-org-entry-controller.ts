@@ -53,11 +53,8 @@ function invitationVersion(raw: string): 'v3' | 'v4' | null {
   const link = raw.trim();
   const quoted = (link.startsWith("'") || link.startsWith('"')) && link.endsWith(link[0]);
   const code = quoted ? link.slice(1, -1).trim() : link;
-  for (const version of ['v3', 'v4'] as const) {
-    if ([`mobe://join#${version}.`, `mobe-invite:${version}:`, `${version}.`].some(prefix => code.startsWith(prefix))) {
-      return version;
-    }
-  }
+  if (/^mobe:\/\/join\/*#v3\./.test(code) || code.startsWith('mobe-invite:v3:') || code.startsWith('v3.')) return 'v3';
+  if (code.startsWith('mobe://join#v4.') || code.startsWith('mobe-invite:v4:') || code.startsWith('v4.')) return 'v4';
   return null;
 }
 
