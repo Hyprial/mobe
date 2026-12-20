@@ -101,3 +101,89 @@ fn unix_sessions_query_a_single_reply_with_payload() {
     listener.close(Some(Duration::from_secs(5))).unwrap();
     let _ = std::fs::remove_file(socket);
 }
+
+#[test]
+fn unix_sessions_query_multiple_intersecting_replies() {
+    let (listener, endpoint, socket) = unix_listener();
+    let mut registration = listener
+        .declare_query_handler(
+            "mobe/v1/org/request/**",
+            Box::new(|key, payload| {
+                assert_eq!(key, "mobe/v1/org/request/node");
+                assert_eq!(payload, Some(b"request".as_slice()));
+                Ok(vec![
+                    ("mobe/v1/org/request/node/one".to_owned(), b"one".to_vec()),
+                    ("mobe/v1/org/request/node/two".to_owned(), b"two".to_vec()),
+                ])
+            }),
+            37,
+        )
+        .unwrap();
+    let client = Transport::new(TransportConfig {
+        connect: vec![endpoint],
+        ..TransportConfig::default()
+    });
+
+    let samples = client
+        .query(
+            "mobe/v1/org/request/node",
+            b"request",
+            Duration::from_secs(5),
+            None,
+            true,
+        )
+        .unwrap();
+
+    assert_eq!(samples.len(), 2);
+    assert!(samples.iter().any(|sample| sample.payload == b"one"));
+    assert!(samples.iter().any(|sample| sample.payload == b"two"));
+
+    registration.close();
+    client.close(Some(Duration::from_secs(5))).unwrap();
+    listener.close(Some(Duration::from_secs(5))).unwrap();
+    let _ = std::fs::remove_file(socket);
+}
+
+#[test]
+fn unix_liveliness_history_and_delete_events_keep_generation() {
+    let (listener, endpoint, socket) = unix_listener();
+    let client = Transport::new(TransportConfig {
+        connect: vec![endpoint],
+        ..TransportConfig::default()
+    });
+    let mut token = client
+        .declare_liveliness("mobe/v1/presence/actor", 1)
+        .unwrap();
+    let (sender, receiver) = sync_channel(2);
+    let mut observer = listener
+        .observe_liveliness(
+            "mobe/v1/presence/**",
+            std::sync::Arc::new(ChannelSink(sender)),
+            true,
+            42,
+        )
+        .unwrap();
+
+    let appeared = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(appeared.key, "mobe/v1/presence/actor");
+    assert_eq!(appeared.kind, SampleKind::Put);
+    assert_eq!(appeared.generation, 42);
+
+    let current = listener
+        .get_liveliness("mobe/v1/presence/**", Duration::from_secs(5))
+        .unwrap();
+    assert!(current
+        .iter()
+        .any(|sample| sample.key == "mobe/v1/presence/actor"));
+
+    token.close();
+    let disappeared = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(disappeared.key, "mobe/v1/presence/actor");
+    assert_eq!(disappeared.kind, SampleKind::Delete);
+    assert_eq!(disappeared.generation, 42);
+
+    observer.close();
+    client.close(Some(Duration::from_secs(5))).unwrap();
+    listener.close(Some(Duration::from_secs(5))).unwrap();
+    let _ = std::fs::remove_file(socket);
+}
