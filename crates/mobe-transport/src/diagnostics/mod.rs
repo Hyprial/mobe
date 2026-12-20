@@ -84,8 +84,11 @@ impl LinkDiagnostics {
     where
         I: IntoIterator<Item = (String, String)>,
     {
-        let current = peers.into_iter().collect::<HashMap<_, _>>();
-        for (peer_node, endpoint) in &current {
+        let current = peers
+            .into_iter()
+            .map(|(peer_node, endpoint)| (endpoint, peer_node))
+            .collect::<HashMap<_, _>>();
+        for (endpoint, peer_node) in &current {
             let previous = self
                 .peer_endpoint_history
                 .insert(peer_node.clone(), endpoint.clone());
