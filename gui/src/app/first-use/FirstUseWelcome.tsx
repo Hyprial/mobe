@@ -85,7 +85,7 @@ export function FirstUseWelcome({ confirmed, onLogin, onRefresh }: FirstUseWelco
           </h2>
           <p className="first-use-welcome__cue">请先登录</p>
           <p className="first-use-welcome__body">
-            前往账号设置完成登录或注册；授权通过后再检查当前设备状态并配置 AI 引擎。
+            前往账号设置完成登录或注册；授权通过后再检查当前设备状态并添加本机模型账号。
           </p>
           <div className="first-use__actions">
             <Button variant="primary" onClick={onLogin}>去登录</Button>

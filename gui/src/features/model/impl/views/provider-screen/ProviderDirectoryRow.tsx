@@ -98,7 +98,7 @@ export function ProviderDirectoryRow({
       actions.onOpenAdd({ provider: row.provider, method: 'subscription' });
       return;
     }
-    onUnavailable('订阅账号登录', catalog === null ? 'user.provider.catalog' : 'user.provider.login');
+    onUnavailable('账号登录', catalog === null ? 'user.provider.catalog' : 'user.provider.login');
   };
 
   const openAddKey = () => {
@@ -123,9 +123,9 @@ export function ProviderDirectoryRow({
   const panel = row.expanded && (
     <div id={panelId} className="model-provider__panel">
       <p className="model-provider__scope-note">更改会影响共用本机模型网关的全部客户端。</p>
-      {(!detail || detail.subscription || accounts.length > 0) && <section className="model-provider__group" aria-label={`订阅账号（${accounts.length}）`}>
+      {(!detail || detail.subscription || accounts.length > 0) && <section className="model-provider__group" aria-label={`账号登录（${accounts.length}）`}>
         <div className="model-provider__group-head">
-          <h3 className="model-provider__group-title">订阅账号</h3>
+          <h3 className="model-provider__group-title">账号登录</h3>
           <span className="model-provider__group-count">{accounts.length}</span>
         </div>
         {accounts.length > 0 ? (
@@ -149,7 +149,7 @@ export function ProviderDirectoryRow({
             ))}
           </ul>
         ) : (
-          <p className="model-provider__group-empty">暂无订阅账号</p>
+          <p className="model-provider__group-empty">还没有账号登录</p>
         )}
         <div className="model-provider__group-footer">
           <Button variant="ghost" size="sm" disabled={writeBlocked} onClick={openAddAccount}>

@@ -315,7 +315,7 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     await waitFor(() => expect(get().model.catalog).toEqual(noSwitchCatalog));
 
     const blocked: Array<[unknown, string]> = [
-      [{ provider: 'example', scope: 'account', accountId: 'acct-1', enabled: false }, '切换订阅账号状态暂不可用。'],
+      [{ provider: 'example', scope: 'account', accountId: 'acct-1', enabled: false }, '切换账号状态暂不可用。'],
       [{ provider: 'example', scope: 'provider', enabled: false }, '切换 example 状态暂不可用。'],
       [{ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false }, '切换 Key 状态暂不可用。'],
       [{ provider: 'example-managed', scope: 'provider', enabled: false }, '切换 example-managed 状态暂不可用。'],

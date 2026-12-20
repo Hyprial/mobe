@@ -2,7 +2,7 @@
  * Decision record (ppx-v1, 2026-12-12):
  * - Pins the V1 device route contract for `provider-keys`: missing `ports.providers` is a denied read so the
  *   section stays hidden on overview and direct `provider-keys` routes fall back to the device overview.
- * - When `ports.providers` is admitted, the section uses the renamed 「模型服务商」 label, opens for the
+ * - When `ports.providers` is admitted, the section uses the 「本机模型账号」 label (#1521; was 「模型服务商」), opens for the
  *   current device, calls the admitted list read, and preserves unavailable feedback for missing actions.
  * - Preserves current-device and authenticated-device access restrictions without fake secrets.
  */
@@ -86,27 +86,27 @@ describe('device provider-keys V1 route', () => {
   it('hides the provider section on overview and falls back on direct denied routes when ports.providers is absent', async () => {
     const overview = mount({ page: 'device' });
     expect(await screen.findByRole('heading', { level: 1, name: 'desk' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '模型服务商' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '本机模型账号' })).toBeNull();
     overview.unmount();
 
     const direct = mount({ page: 'device', section: 'provider-keys' });
     expect(await screen.findByRole('heading', { level: 1, name: 'desk' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 1, name: '模型服务商' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: '本机模型账号' })).toBeNull();
     expect(screen.queryByText('尚未读取模型服务商列表')).toBeNull();
-    expect(screen.queryByRole('button', { name: '模型服务商' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '本机模型账号' })).toBeNull();
     direct.unmount();
 
     mount({ page: 'device', deviceId: 'dev-a', section: 'provider-keys' });
     expect(await screen.findByRole('heading', { level: 1, name: 'desk' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 1, name: '模型服务商' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: '本机模型账号' })).toBeNull();
   });
 
-  it('renames the visible provider section label to 模型服务商 when ports.providers is admitted', async () => {
+  it('renames the visible provider section label to 本机模型账号 when ports.providers is admitted', async () => {
     const providers = providerApis();
     mount({ page: 'device' }, {
       ports: { device: deviceApis(), providers, platforms: {}, profile: {}, avatar: {} },
     });
-    expect(await screen.findByRole('button', { name: '模型服务商' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '本机模型账号' })).toBeInTheDocument();
     expect(screen.queryByText('模型服务商 Key')).toBeNull();
   });
 
@@ -115,12 +115,12 @@ describe('device provider-keys V1 route', () => {
     mount({ page: 'device', section: 'provider-keys' }, {
       ports: { device: deviceApis(), providers, platforms: {}, profile: {}, avatar: {} },
     });
-    expect(await screen.findByRole('heading', { level: 1, name: '模型服务商' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: '本机模型账号' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /alpha-provider/ })).toBeInTheDocument();
     expect(providers.list).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
-    expectUnavailableToast('添加模型服务商暂不可用。');
+    expectUnavailableToast('添加本机模型账号暂不可用。');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByLabelText('Key')).toBeNull();
     expect(providers.list).toHaveBeenCalledTimes(1);
@@ -131,7 +131,7 @@ describe('device provider-keys V1 route', () => {
     mount({ page: 'device', deviceId: 'dev-a', section: 'provider-keys' }, {
       ports: { device: deviceApis(), providers, platforms: {}, profile: {}, avatar: {} },
     });
-    expect(await screen.findByRole('heading', { level: 1, name: '模型服务商' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: '本机模型账号' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /alpha-provider/ })).toBeInTheDocument();
     expect(providers.list).toHaveBeenCalledTimes(1);
   });
@@ -142,9 +142,9 @@ describe('device provider-keys V1 route', () => {
       ports: { device: deviceApis(), providers, platforms: {}, profile: {}, avatar: {} },
     });
     expect(await screen.findByRole('heading', { level: 1, name: 'laptop' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 1, name: '模型服务商' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: '本机模型账号' })).toBeNull();
     expect(providers.list).not.toHaveBeenCalled();
-    expect(screen.getByText('模型服务商')).toBeInTheDocument();
+    expect(screen.getByText('本机模型账号')).toBeInTheDocument();
     expect(screen.queryByText('模型服务商 Key')).toBeNull();
   });
 

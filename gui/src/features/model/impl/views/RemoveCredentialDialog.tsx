@@ -18,7 +18,7 @@ export interface RemoveCredentialDialogProps {
 
 export function RemoveCredentialDialog({ model, actions, displayLabel }: RemoveCredentialDialogProps) {
   const label = model.credential.kind === 'account' ? '退出账号' : '删除 Key';
-  const target = model.credential.kind === 'account' ? '订阅账号' : 'Key';
+  const target = model.credential.kind === 'account' ? '账号登录' : 'Key';
   const shownId = displayLabel ?? maskCredentialLabel(model.credential.id, model.credential.kind, 0).label;
   return (
     <ConfirmDialog

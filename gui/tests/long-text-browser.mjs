@@ -218,9 +218,9 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await check();
         await assertTruncated(page.locator('.device-row .ui-list-row__title').first(), token);
         await open('device', page.locator('.device-row button').first(), deviceReads);
-        await button('模型服务商').waitFor();
+        await button('本机模型账号').waitFor();
         await check();
-        await open('providers', button('模型服务商'));
+        await open('providers', button('本机模型账号'));
         await page.locator('.model-providers').getByText(token, { exact: true }).first().waitFor();
         await check();
         await open('device', button('返回设备页'), deviceReads);

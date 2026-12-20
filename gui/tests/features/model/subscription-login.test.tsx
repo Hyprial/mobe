@@ -46,7 +46,7 @@ async function startLogin(api: ProviderAccountsApi) {
   await flush();
   fireEvent.click(screen.getByRole('button', { name: '添加' }));
   const add = screen.getByRole('dialog', { name: '添加 provider' });
-  fireEvent.click(within(add).getByRole('tab', { name: '订阅账号' }));
+  fireEvent.click(within(add).getByRole('tab', { name: '账号登录' }));
   fireEvent.change(within(add).getByLabelText('Provider 名'), { target: { value: 'example' } });
   fireEvent.click(within(add).getByRole('button', { name: '开始登录' }));
   await flush();
@@ -304,7 +304,7 @@ describe('subscription login', () => {
     const api = fakeApi({ loginStatus: vi.fn(async () => { throw refused; }) });
     const dialog = await startLogin(api);
     await advance(2000);
-    expectUnavailableToast('订阅账号登录暂不可用。');
+    expectUnavailableToast('账号登录暂不可用。');
     expect(within(dialog).getByText('状态暂时读不到')).toBeInTheDocument();
     await advance(10000);
     expect(api.loginStatus).toHaveBeenCalledTimes(1);

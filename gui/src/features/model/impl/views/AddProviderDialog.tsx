@@ -51,7 +51,7 @@ export function AddProviderDialog({ model, actions, onBack, preset, directory }:
   };
   const methods: { id: AddMethod; label: string }[] = [
     ...(model.canImportKey ? [{ id: 'api-key' as const, label: 'API Key' }] : []),
-    ...(model.canLogin ? [{ id: 'subscription' as const, label: '订阅账号' }] : []),
+    ...(model.canLogin ? [{ id: 'subscription' as const, label: '账号登录' }] : []),
   ];
   const submit: DialogAction = model.method === 'api-key'
     ? { label: '保存 Key', onClick: () => actions.onSubmitKey?.(take), variant: 'primary', loading: model.busy }
@@ -69,7 +69,7 @@ export function AddProviderDialog({ model, actions, onBack, preset, directory }:
   return (
     <Dialog
       open
-      title={preset?.name ?? (directory ? model.method === 'subscription' ? '登录订阅账号' : '添加供应商' : '添加 provider')}
+      title={preset?.name ?? (directory ? model.method === 'subscription' ? '用账号登录' : '添加供应商' : '添加 provider')}
       onClose={handleClose}
       closeOnBackdrop={false}
       actions={dialogActions}
