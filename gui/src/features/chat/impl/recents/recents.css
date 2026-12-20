@@ -91,11 +91,16 @@
 .recents__heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   min-height: var(--ui-control-height-sm);
   gap: var(--ui-space-2);
   padding: 0 var(--ui-space-2);
   color: var(--ui-ink-3);
+}
+
+.recents__new {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 var(--ui-space-2);
 }
 
 .recents__heading h2 {

@@ -2,12 +2,14 @@
  * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §2.3, §2.7, layer D):
  * - The recent list is the phone home and the desktop sidebar list. It renders the view model only; the connected
  *   wrapper reads `useConversationDirectory` so the list, search popover and open chat share one directory read.
- * - Each row shows avatar, name, time, optional preview subtitle (`名：文本` for groups, `还没有消息` when empty)
- *   and optional unread badge (0 is hidden by `ListRow`). Without the `unread` port, neither preview nor badge is
+ * - Each row represents one conversation object. It shows the newest conversation's avatar, name, time and
+ *   optional preview subtitle (`名：文本` for groups, `还没有消息` when empty). Its unread badge sums all
+ *   conversations in the object, with 0 hidden by `ListRow`. Without the `unread` port, neither preview nor badge is
  *   drawn.
- * - Opening a row navigates to `chat.conversationId`; the chat page follows the route.
+ * - Opening a row navigates to the newest `chat.conversationId`; the chat page follows the route and exposes the
+ *   object's other direct conversations through its existing tabs.
  * - Loading, failure (with retry) and empty states are explicit. Without the chat ports nothing is rendered.
- * - Both populated and empty lists offer the target picker only when the shell supplies onNew.
+ * - Both populated and empty lists offer the `新建` action only when the shell supplies onNew.
  */
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { Avatar } from '../../../../components/avatar';
@@ -22,24 +24,36 @@ import {
 import { useConversationDirectory } from './use-conversation-directory';
 import './recents.css';
 
-function RecentHeading({ onNew }: { readonly onNew?: () => void }) {
+function RecentHeading() {
   return (
     <div className="recents__heading">
       <h2>最近</h2>
-      {onNew && <Button variant="ghost" size="compact" aria-label="选择对话对象" onClick={onNew}>选择对话对象</Button>}
     </div>
   );
+}
+
+function RecentAction({ onNew }: { readonly onNew?: () => void }) {
+  if (!onNew) return null;
+  return (
+    <div className="recents__new">
+      <Button variant="ghost" size="compact" aria-label="新建" onClick={onNew}>新建</Button>
+    </div>
+  );
+}
+
+function RecentHeader({ onNew }: { readonly onNew?: () => void }) {
+  return <><RecentHeading /><RecentAction onNew={onNew} /></>;
 }
 
 export function RecentsView({ model, actions }: { readonly model: RecentsViewModel; readonly actions: RecentsActions }) {
   if (model.status === 'unavailable') return null;
   if (model.status === 'loading') {
-    return <div className="recents" data-recents="loading"><RecentHeading onNew={actions.onNew} /><LoadingState title="正在读取对话" /></div>;
+    return <div className="recents" data-recents="loading"><RecentHeader onNew={actions.onNew} /><LoadingState title="正在读取对话" /></div>;
   }
   if (model.status === 'error' || model.status === 'unconfirmed') {
     return (
       <div className="recents" data-recents={model.status}>
-        <RecentHeading onNew={actions.onNew} />
+        <RecentHeader onNew={actions.onNew} />
         <ErrorState title={model.status === 'unconfirmed' ? '对话列表尚未确认' : '对话列表读取失败'}
           message={model.error ?? '对话目录暂时读不到。'}
           retryable={actions.onRetry !== undefined} onRetry={actions.onRetry} />
@@ -49,28 +63,28 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
   if (model.status === 'empty') {
     return (
       <div className="recents" data-recents="empty">
-        <RecentHeading onNew={actions.onNew} />
+        <RecentHeader onNew={actions.onNew} />
         <EmptyState title="还没有对话" />
       </div>
     );
   }
   return (
     <nav className="recents" data-recents="ready" aria-label="最近对话">
-      <RecentHeading onNew={actions.onNew} />
+      <RecentHeader onNew={actions.onNew} />
       {model.error && <div className="recents__error">
         <span role="status">{model.error}</span>
         {actions.onRetry && <Button variant="ghost" onClick={actions.onRetry}>重新读取会话列表</Button>}
       </div>}
       <ul className="recents__list">
         {model.rows.map(row => (
-          <li key={row.conversationId} data-conversation-id={row.conversationId}>
+          <li key={`${row.kind}:${row.objectId}`} data-object-id={row.objectId} data-conversation-id={row.conversationId}>
             <ListRow
               title={row.title}
               subtitle={row.preview ?? undefined}
               meta={recentTime(row.lastMessageAtMs, model.now)}
               badge={row.unread}
               leading={<Avatar subject={recentAvatarSubject(row)} size={36} decorative />}
-              selected={row.conversationId === model.selectedId}
+              selected={model.selectedId !== null && row.conversationIds.includes(model.selectedId)}
               onClick={() => actions.onOpen(row.conversationId)}
             />
           </li>
