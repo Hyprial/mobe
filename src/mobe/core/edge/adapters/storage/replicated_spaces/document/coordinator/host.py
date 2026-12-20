@@ -14,6 +14,7 @@
 # - Every space command brackets the registry's pin scope (design §2.5).  Since
 #   #1547 G5 the bracket is ``_space_command_scope``, inside the worker's one
 #   space-lock hold: unpinning no longer takes the space lock a second time.
+#   The same bracket publishes the command's committed text snapshots (G2).
 # - Design §4.7 / §9 R12: ``SpaceSyncHost`` is the ``SyncHost`` of one space.
 #   ``read_vectors`` reads the immutable vector table without the space lock
 #   and only falls back to the lock for content documents not in it;
@@ -213,7 +214,13 @@ class StateDispatch:
         try:
             yield
         finally:
-            registry.end_command()
+            try:
+                self._publish_snapshots(space_id, registry, operation)
+            except Exception as exc:
+                registry.snapshots = {}
+                self._log("warn", "orgfs.snapshots.publish-failed", spaceId=space_id, error=str(exc))
+            finally:
+                registry.end_command()
 
 
 class AdmissionViewOf:

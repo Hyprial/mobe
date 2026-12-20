@@ -105,6 +105,7 @@ class LocalOrgFs(
         self._lock = threading.RLock()
         self._space_locks: dict[str, threading.RLock] = {}
         self._space_state_context = threading.local()
+        self._read_hints = threading.local()
         self._space_state_owners: dict[str, Any] = {}
         self._space_generations: dict[str, int] = {}
         self._beginning_joins: set[str] = set()
