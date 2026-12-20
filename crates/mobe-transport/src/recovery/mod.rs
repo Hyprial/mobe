@@ -411,7 +411,7 @@ fn reopen_locked(inner: &mut Inner) -> TransportResult<()> {
     let _ = inner
         .factory
         .close(old_session, Some(Duration::from_secs(5)));
-    let session = match inner.factory.open(&inner.config) {
+    let mut session = match inner.factory.open(&inner.config) {
         Ok(session) => session,
         Err(error) => {
             inner.state = SessionState::Degraded;
