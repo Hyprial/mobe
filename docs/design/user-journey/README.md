@@ -2,7 +2,7 @@
 
 ## 总旅程
 
-[电脑与手机总旅程](overview.md)维护通用操作、稳定编号、验收标准和[版本记录](overview.md#版本记录)。另见[功能模块图](../product-modules.md)和[手机首版范围](../mobile-v1-scope.md)。相关讨论见 [Issue #1340](https://github.com/Hyprial/mobe/issues/1340)。
+[电脑与手机总旅程](overview.md)维护通用操作、稳定编号、验收标准和[版本记录](overview.md#版本记录)。另见[功能模块图](../product-modules.md)、[手机首版范围](../mobile-v1-scope.md)和[数据需求与验收](../data-requirements.md)。相关讨论见 [Issue #1340](https://github.com/Hyprial/mobe/issues/1340)。
 
 ## 场景旅程
 

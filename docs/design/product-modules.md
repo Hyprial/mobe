@@ -1,6 +1,6 @@
 # mobe 功能模块与两端分工
 
-2026-12-20 · [产品讨论 #1340](https://github.com/Hyprial/mobe/issues/1340) · [0.6.0 手机 v1 功能范围](mobile-v1-scope.md) · [总旅程](user-journey/overview.md) · [验收跟踪 #1346](https://github.com/Hyprial/mobe/issues/1346)
+2026-12-20 · [产品讨论 #1340](https://github.com/Hyprial/mobe/issues/1340) · [0.6.0 手机 v1 功能范围](mobile-v1-scope.md) · [总旅程](user-journey/overview.md) · [数据需求与验收](data-requirements.md) · [验收跟踪 #1346](https://github.com/Hyprial/mobe/issues/1346)
 
 ## 功能模块图
 
