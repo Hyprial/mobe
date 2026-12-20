@@ -199,7 +199,7 @@ it.each([['next', 'serving'], ['epoch', 'reconciled']])('refreshes once on %s/%s
     await initial.connection.client.agent.list({});
     expect(changing).not.toHaveBeenCalled();
     await expect(initial.connection.client.agent.create({} as never)).resolves.toEqual({ id: 'accepted' });
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(changing).toHaveBeenCalledExactlyOnceWith('reconnect');
     expect(connected).toHaveBeenCalledExactlyOnceWith(expect.anything(), true);
     expect(failed).not.toHaveBeenCalled();
@@ -327,7 +327,7 @@ it('coalesces concurrent hints and ignores a late receipt from the retired conne
     await Promise.all([initial.connection.client.agent.list({}), initial.connection.client.agent.list({})]);
     const changing = vi.fn(), connected = vi.fn(), failed = vi.fn();
     stop = watchBrowserSession(initial, { changing, connected, failed }, configured);
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(changing).toHaveBeenCalledExactlyOnceWith('reconnect');
     expect(connected).toHaveBeenCalledOnce();
     const next = connected.mock.calls[0][0] as typeof initial;
