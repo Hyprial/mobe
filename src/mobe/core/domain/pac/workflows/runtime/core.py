@@ -617,9 +617,13 @@ class _GraphWorkflowServiceCore:
                     continue
                 if row["actor_node"]:
                     bad = db.execute(
-                        "SELECT type,json_extract(data_json,'$.errorCode') AS error_code FROM journal "
+                        "SELECT type,json_extract(data_json,'$.errorCode') AS error_code FROM journal j "
                         "WHERE graph_id=? AND type IN ('actor_lost','actor_unowned','launch_failed') "
-                        "AND json_extract(data_json,'$.nodeId')=? ORDER BY seq DESC LIMIT 1",
+                        "AND json_extract(data_json,'$.nodeId')=? "
+                        "AND NOT EXISTS (SELECT 1 FROM actor_activations a "
+                        "WHERE a.graph_id=j.graph_id AND a.node_id=json_extract(j.data_json,'$.nodeId') "
+                        "AND a.desired='up' AND a.operation_id<>json_extract(j.data_json,'$.operationId')) "
+                        "ORDER BY seq DESC LIMIT 1",
                         (graph_id, row["actor_node"]),
                     ).fetchone()
                     if bad:

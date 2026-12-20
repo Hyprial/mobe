@@ -322,7 +322,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
 - `mobe workflow complete/reset GRAPH NODE` uses the current request and evidence;
   reset is explicit rework and never an automatic retry.
 - `mobe workflow worker stop|restart GRAPH ACTOR` controls only graph-owned workers.
-  Stop fails unfinished work immediately; restart keeps it and creates a new incarnation.
+  Stop fails unfinished work immediately. Restart retains unfinished work.
+  After a system timeout in a held graph, the graph owner can restart the worker
+  to rearm the expired relative timeout on the next request. Inspect existing
+  work first. Wait for the new request ID before completing. Live deadlines,
+  absolute deadlines and parent limits still apply.
 - `mobe workflow notify resend GRAPH` retries only undelivered notifications, and
   `workflow migration status` reports schema-8 owner migration.
 - `mobe workflow events GRAPH --snapshot --json` reads one snapshot cursor;
