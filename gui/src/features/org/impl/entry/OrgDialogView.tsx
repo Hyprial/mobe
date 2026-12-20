@@ -53,6 +53,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
   const request = mode === 'request';
   const current = progress && 'step' in progress ? progress.step : '';
   const waiting = (pending?.remaining ?? 0) > 0;
+  const existing = request ? controller.existingMembership : null;
   const fieldLabel = create ? '组织名称' : request ? ORG_COPY.orgAddressLabel : '邀请码或邀请链接';
   const placeholder = create ? '例如 acme' : request ? 'mobe-org:v2:…' : '粘贴一次性邀请链接或邀请码';
   const submitLabel = create ? '创建组织' : request ? ORG_COPY.requestJoin : '核对组织';
@@ -122,7 +123,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         ) : joined ? (
           <Button type="button" variant="primary" onClick={onClose}>完成</Button>
         ) : !checkUnavailable && !requestUnknown && (request || !pending) ? (
-          <Button type="submit" variant="primary" loading={busy || checking} disabled={waiting || cooldown > 0 || checking}>
+          <Button type="submit" variant="primary" loading={busy || checking} disabled={existing !== null || waiting || cooldown > 0 || checking}>
             {submitLabel}
           </Button>
         ) : null}
@@ -135,7 +136,9 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         <Stepper steps={joinSteps(progress)} currentId={current} ariaLabel="加入进度" />
       ) : null}
       {joined ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
-      {pending || outcome ? (
+      {existing !== null ? (
+        <Notice role="status">本机组织列表显示你已加入「<bdi>{existing}</bdi>」，无需重复申请。</Notice>
+      ) : pending || outcome ? (
         <div className={pending || requestUnknown ? 'org-dialog__pending' : undefined}>
           {pending ? (
             <Notice tone="warning" role="status" title={request ? ORG_COPY.requestPendingTitle : ORG_COPY.inviteWait}>

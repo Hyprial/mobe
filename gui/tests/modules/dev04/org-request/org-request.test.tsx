@@ -14,6 +14,7 @@ import {
   LIST_EMPTY,
   LIST_OWNER_AND_MEMBER,
   SAMPLE_ADDRESS,
+  SAMPLE_ORG_ID,
   SAMPLE_JOIN_RESULT,
   callsFor,
   diagnostics,
@@ -27,6 +28,57 @@ import {
 beforeAll(stubRadixPointerApis);
 
 describe('org request mailbox: request join flow', () => {
+  it.each(['owner', 'member'])('recognizes an existing %s from the local list without submitting another request', async (role) => {
+    const row = { ...LIST_OWNER_AND_MEMBER.orgs[0], org: `group-${SAMPLE_ORG_ID}`, role, authorityDevice: role === 'owner' };
+    const port = fakePort((method) => {
+      if (method === 'org.list') return { orgs: [row], leftOrgs: [] };
+      if (method === 'org.network') return networkResult({});
+      return {};
+    });
+    const { user } = await renderLive(port);
+    await openRequestWithTimers();
+    const input = screen.getByLabelText(/^组织地址/, { selector: 'input' });
+    fireEvent.change(input, { target: { value: ` "${SAMPLE_ADDRESS}" ` } });
+    const submit = screen.getByRole('button', { name: '申请加入' });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(/本机组织列表显示你已加入/)).toHaveTextContent(row.name);
+    fireEvent.submit(input.closest('form')!);
+    await user.click(submit);
+    expect(callsFor(port, 'org.request')).toHaveLength(0);
+    expect(callsFor(port, 'org.join')).toHaveLength(0);
+    expect(screen.queryByLabelText('加入进度')).toBeNull();
+    fireEvent.change(input, { target: { value: `${SAMPLE_ADDRESS}=` } });
+    expect(screen.queryByText(/本机组织列表显示你已加入/)).toBeNull();
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(callsFor(port, 'org.request')).toHaveLength(0);
+  });
+
+  it.each([
+    ['a legacy directory', { org: 'group-old' }],
+    ['a different space', { spaceId: 'ddddddda-1234-4234-8234-123456789abc' }],
+    ['an unfinished membership', { state: 'partial' }],
+    ['a pending sync', { authority: {
+      policy: 'owner-grant', authorities: [], eligibleDevices: [], syncState: 'waiting-for-sync',
+      localRole: null, leaseRemainingSeconds: null,
+    } }],
+  ] as const)('does not infer membership from %s', async (_, change) => {
+    const row = { ...LIST_OWNER_AND_MEMBER.orgs[0], org: `group-${SAMPLE_ORG_ID}`, ...change };
+    const port = fakePort((method) => {
+      if (method === 'org.list') return { orgs: [row], leftOrgs: [] };
+      if (method === 'org.network') return networkResult({});
+      if (method === 'org.request') return SAMPLE_JOIN_RESULT;
+      return {};
+    });
+    const { user } = await renderLive(port);
+    await openRequestWithTimers();
+    fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), { target: { value: SAMPLE_ADDRESS } });
+    expect(screen.queryByText(/本机组织列表显示你已加入/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: '申请加入' }));
+    expect(callsFor(port, 'org.request')).toEqual([{ method: 'org.request', params: { address: SAMPLE_ADDRESS } }]);
+  });
+
   it('completes org.request join with the same stepper and joined result as invite join', async () => {
     let joined = false;
     const port = fakePort((method) => {

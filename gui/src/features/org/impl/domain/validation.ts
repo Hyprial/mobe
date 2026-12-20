@@ -104,12 +104,17 @@ export function decodeOrgAddressV2(raw: string): OrgAddressV2Fields | null {
 }
 
 /** Remove only supported operator decoration and return the canonical input bytes. */
-export function normalizeOrgAddressInput(raw: string): string | null {
+export function parseOrgAddressInput(raw: string): { address: string; orgId: string } | null {
   let candidate = raw.trim();
   if (candidate.length >= 2 && candidate[0] === candidate.at(-1) && (candidate[0] === '"' || candidate[0] === "'")) {
     candidate = candidate.slice(1, -1).trim();
   }
-  return decodeOrgAddressV2(candidate) === null ? null : candidate;
+  const fields = decodeOrgAddressV2(candidate);
+  return fields ? { address: candidate, orgId: fields.orgId } : null;
+}
+
+export function normalizeOrgAddressInput(raw: string): string | null {
+  return parseOrgAddressInput(raw)?.address ?? null;
 }
 
 export function validateOrgAddress(raw: string): string | null {

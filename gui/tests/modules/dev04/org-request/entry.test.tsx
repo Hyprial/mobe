@@ -27,6 +27,17 @@ describe('organisation request entry points', () => {
     expect(screen.getByText('状态未知')).toBeInTheDocument();
   });
 
+  it.each(['org.address', 'org.request_policy.set'] as const)('keeps single invites when %s is unavailable', async (blocked) => {
+    const port = directory(true);
+    await renderLive(port, (method) => method === blocked
+      ? { available: false, code: 'METHOD_NOT_FOUND' }
+      : { available: true });
+    act(() => harnessShell().navigate({ page: 'org', orgId: 'group-acme', tab: 'invites' }));
+    expect(await screen.findByRole('button', { name: '生成邀请链接' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: '管理入组申请' })).not.toBeInTheDocument();
+    expect(callsFor(port, blocked)).toHaveLength(0);
+  });
+
   it('opens request mode from the empty organisation page alongside invite join', async () => {
     await renderOrgShell(directory(false));
     act(() => harnessShell().navigate({ page: 'org' }));
