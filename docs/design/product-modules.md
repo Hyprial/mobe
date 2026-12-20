@@ -1,10 +1,10 @@
 # mobe 功能模块与两端分工
 
-2026-12-20 · [产品讨论 #1340](https://github.com/Hyprial/mobe/issues/1340) · [手机 v1 功能范围](mobile-v1-scope.md) · [总旅程](user-journey/overview.md) · [验收跟踪 #1346](https://github.com/Hyprial/mobe/issues/1346)
+2026-12-20 · [产品讨论 #1340](https://github.com/Hyprial/mobe/issues/1340) · [0.6.0 手机 v1 功能范围](mobile-v1-scope.md) · [总旅程](user-journey/overview.md) · [验收跟踪 #1346](https://github.com/Hyprial/mobe/issues/1346)
 
 ## 功能模块图
 
-下图按用户任务归类。每行左边是电脑端目标，右边是手机 v1 目标。手机可独立收发已授权的课程问答。其他会话仍依赖配对电脑。两端现状与证据见下表。
+下图按用户任务归类。每行左边是电脑端目标，右边是 0.6.0 手机 v1 目标。手机可独立收发已授权的课程问答。其他会话仍依赖配对电脑。两端现状与证据见下表。
 
 ```mermaid
 flowchart LR

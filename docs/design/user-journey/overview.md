@@ -14,7 +14,9 @@ P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一�
 
 **继承规则。** 通用操作和恢复方式只在本页维护。场景引用稳定编号，补充角色、对象、交接条件和例外。通用标准变化时，同次检查所有引用场景和泳道图。新增独立操作使用新编号，停用编号保留去向，不挪给其他操作。
 
-陈瑞华已确认[手机首版范围](../mobile-v1-scope.md)和电脑分流方案。设备条件、Allen 的反馈和真机结果仍待核实。参见[功能模块图](../product-modules.md)与 [Issue #1340](https://github.com/Hyprial/mobe/issues/1340)。
+陈瑞华已确认[0.6.0 手机首版范围](../mobile-v1-scope.md)和电脑分流方案。设备条件、Allen 的反馈和真机结果仍待核实。参见[功能模块图](../product-modules.md)与 [Issue #1340](https://github.com/Hyprial/mobe/issues/1340)。
+
+**每版验收。** 先核对本版涉及的通用环节，再验证场景中的角色交接和实际结果。用已知任务对照成功、失败、恢复和重复记录。按实际版本保存通过情况、数据缺口和复算结果。数据可采集与用户行为达标分别记录，具体指标见[课堂场景](scenarios/build-classroom/README.md#持续使用验收)。
 
 ### 版本记录
 
@@ -22,7 +24,8 @@ P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一�
 
 | 日期 | 修改摘要 | 关联 Issue | 版本 |
 | --- | --- | --- | --- |
-| 2026-12-20 | 新增不依赖个人电脑的课程问答与恢复标准 | [#1340](https://github.com/Hyprial/mobe/issues/1340) | 当前页 |
+| 2026-12-20 | 手机首版调整为 0.6.0。补充各版数据核对要求 | [#1346](https://github.com/Hyprial/mobe/issues/1346) | 当前页 |
+| 2026-12-20 | 新增不依赖个人电脑的课程问答与恢复标准 | [#1340](https://github.com/Hyprial/mobe/issues/1340) | [93a155901](https://github.com/Hyprial/mobe/blob/93a155901c69706544418464f8aa97cf8b419816/docs/design/user-journey/overview.md) |
 | 2026-12-20 | 将四项通用验证材料归入 overview_materials，操作和通过标准不变 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [22220f666](https://github.com/Hyprial/mobe/blob/22220f6668a2d4fd750d789bfdd5c672de07bc45/docs/design/user-journey/overview.md) |
 | 2026-12-20 | 按已确认的手机首版方案更新电脑分流、配对与跨端验收 | [#1340](https://github.com/Hyprial/mobe/issues/1340) | [278af9ff6](https://github.com/Hyprial/mobe/blob/278af9ff6bbffe727685f10412eee84823e50ebf/docs/design/user-journey/overview.md) |
 | 2026-12-20 | 明确总旅程与场景的维护方式，更新课堂入口 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [6d9d79e1f](https://github.com/Hyprial/mobe/blob/6d9d79e1f7d825dfe361f487e9151141108c1661/docs/design/user-journey/overview.md) |
