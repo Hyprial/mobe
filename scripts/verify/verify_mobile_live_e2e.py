@@ -73,7 +73,7 @@ def _bootstrap_pc_home(python_exe: str, stack_a_src: Path, home: Path, device_id
     os.chmod(home, 0o700)
     script = (
         "from pathlib import Path; import os, secrets, sys; "
-        "from mobe.daemon import ensure_device_key; "
+        "from mobe.core.edge.adapters.transport.network.interface import ensure_device_key; "
         "from mobe.identity import HomeBinding, write_settings_identity; "
         "home, dev = Path(sys.argv[1]), sys.argv[2]; "
         "(home / 'node-id').write_text(f'd.{secrets.token_hex(16)}\\n', encoding='utf-8'); "

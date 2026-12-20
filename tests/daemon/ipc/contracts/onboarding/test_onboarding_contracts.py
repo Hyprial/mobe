@@ -14,7 +14,7 @@ import json
 import pytest
 from jsonschema import Draft202012Validator
 
-from mobe.daemon import daemon_catalog
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, MethodRegistry
 from mobe.kernel import (
     DaemonRequestError,

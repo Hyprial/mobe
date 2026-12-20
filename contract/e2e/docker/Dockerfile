@@ -57,7 +57,7 @@ RUN --mount=from=golang:1.27.4,source=/usr/local/go,target=/usr/local/go \
     go build -p=2 -mod=readonly -trimpath -ldflags='-s -w' -o /opt/mobe/bin/ \
       ./cmd/mobe-tailcat ./cmd/mobe-tailcat-labrelay
 ENV MOBE_TAILCAT_BINARY=/opt/mobe/bin/mobe-tailcat
-RUN python -c 'from pathlib import Path; from mobe.daemon import verify_tailcat_sidecar; verify_tailcat_sidecar(Path("/tmp/mobe-e2e001-build-verify"))'
+RUN python -c 'from pathlib import Path; from mobe.core.edge.adapters.transport.network.interface import verify_tailcat_sidecar; verify_tailcat_sidecar(Path("/tmp/mobe-e2e001-build-verify"))'
 
 COPY tests/support/org_registry_claim/__init__.py tests/support/org_registry_claim/backend.py /app/org_registry_claim/
 COPY contract/e2e/docker/machine_identity.py /app/e2e_machine_identity.py

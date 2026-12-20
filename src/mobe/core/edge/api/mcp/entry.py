@@ -57,11 +57,11 @@ def _run_claude_channel(args: argparse.Namespace) -> int:
 
     import anyio
 
-    from mobe.daemon import (
-        StatelessDaemonProxy,
-        UnixDaemonConnectionFactory,
-        serve_channel_stdio,
-    )
+    from mobe.core.edge.api.mcp.channel.session import serve_channel_stdio
+
+    from mobe.core.edge.api.mcp.unix import UnixDaemonConnectionFactory
+
+    from mobe.core.edge.api.mcp.proxy import StatelessDaemonProxy
 
     from .channel.member import MemberReportClient
 
@@ -97,7 +97,7 @@ def _run_claude_channel_recover(args: argparse.Namespace) -> int:
 
     require_initialized_mobe_home()
 
-    from mobe.daemon import signal_channel_recovery
+    from mobe.core.edge.api.mcp.channel.loops import signal_channel_recovery
 
     signal_channel_recovery(args.signal_path.expanduser().resolve())
     return 0
@@ -132,11 +132,11 @@ def _run_agent_channel(args: argparse.Namespace) -> int:
 
     import anyio
 
-    from mobe.daemon import (
-        StatelessDaemonProxy,
-        UnixDaemonConnectionFactory,
-        serve_worker_stdio,
-    )
+    from mobe.core.edge.api.mcp.server import serve_worker_stdio
+
+    from mobe.core.edge.api.mcp.unix import UnixDaemonConnectionFactory
+
+    from mobe.core.edge.api.mcp.proxy import StatelessDaemonProxy
 
     async def run() -> None:
         proxy: Any = StatelessDaemonProxy(

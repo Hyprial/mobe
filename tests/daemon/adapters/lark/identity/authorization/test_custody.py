@@ -1,10 +1,10 @@
 """App changes and cleanup failures cannot lose ownership or exceed capacity."""
+import mobe.core.edge.adapters.platform.lark.interface
 
 import json
 
 import pytest
 
-import mobe.daemon as daemon
 from tests.daemon.adapters.lark.identity.authorization.test_service import (
     Effect, Registrar, eventually, grants, home as home,
 )
@@ -34,7 +34,7 @@ class UncertainEffect(Effect):
 def test_changed_app_does_not_reuse_previous_attempt(home, tmp_path, phase):
     registrar = Registrar()
     registrar.auth.value = {"status": phase, "verificationUrl": "https://accounts.feishu.cn/a", "expiresIn": 600}
-    service = daemon.create_lark_authorization_service(home, tmp_path, registrar=registrar)
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path, registrar=registrar)
     try:
         first = service.start("test")
         eventually(service, first["operationId"], phase)
@@ -54,7 +54,7 @@ def test_changed_app_does_not_reuse_previous_attempt(home, tmp_path, phase):
 def test_changed_app_retries_old_cleanup_before_launching_new_worker(home, tmp_path):
     registrar = Registrar()
     previous = registrar.auth = UncertainEffect({"status": "unknown"})
-    service = daemon.create_lark_authorization_service(home, tmp_path, registrar=registrar)
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path, registrar=registrar)
     try:
         first = service.start("test")
         eventually(service, first["operationId"], "unknown")
@@ -79,7 +79,7 @@ def test_changed_app_retries_old_cleanup_before_launching_new_worker(home, tmp_p
 def test_restored_app_cleans_newer_app_before_starting_a_fresh_attempt(home, tmp_path):
     registrar = Registrar()
     registrar.auth.value = {"status": "unknown"}
-    service = daemon.create_lark_authorization_service(home, tmp_path, registrar=registrar)
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path, registrar=registrar)
     try:
         first = service.start("test")
         eventually(service, first["operationId"], "unknown")
@@ -104,7 +104,7 @@ def test_restored_app_cleans_newer_app_before_starting_a_fresh_attempt(home, tmp
 def test_cancel_unknown_proves_cleanup_before_new_app_can_start(home, tmp_path, cleanup_fails):
     registrar = Registrar()
     previous = registrar.auth = UncertainEffect({"status": "unknown"})
-    service = daemon.create_lark_authorization_service(home, tmp_path, registrar=registrar)
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path, registrar=registrar)
     try:
         observed = service.status("test")
         first = service.start("test")
@@ -138,7 +138,7 @@ def test_cancel_unknown_proves_cleanup_before_new_app_can_start(home, tmp_path, 
 def test_fresh_grants_cannot_reconcile_attempt_with_uncertain_custody(home, tmp_path):
     registrar = Registrar()
     effect = registrar.auth = UncertainEffect({"status": "unknown"})
-    service = daemon.create_lark_authorization_service(home, tmp_path, registrar=registrar)
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path, registrar=registrar)
     try:
         first = service.start("test")
         eventually(service, first["operationId"], "unknown")
@@ -166,7 +166,7 @@ def test_uncertain_workers_keep_capacity_and_close_retries_all(home, tmp_path, a
         handles.append(effect)
         return effect
 
-    service = daemon.create_lark_authorization_service(home, tmp_path, registrar=registrar)
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path, registrar=registrar)
     try:
         for i in range(4):
             if action == "authorize":

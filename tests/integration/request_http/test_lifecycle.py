@@ -13,7 +13,7 @@ import time
 import pytest
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog as local_catalog
+from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
 from mobe.gui.request.request_http.server import RequestHttpServer, StartupRefusal
 
@@ -209,7 +209,7 @@ def test_a_local_gui_config_is_refused_by_the_standalone_entry_and_hosts_nothing
     ``bootstrap.json`` and leaves the state locks free for a real daemon.
     """
 
-    from mobe.daemon import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonStateOwnershipFence
 
     (isolation.home / "settings.json").write_text(
         json.dumps({"version": 1}), encoding="utf-8"

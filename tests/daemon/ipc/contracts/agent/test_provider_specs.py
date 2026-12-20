@@ -784,7 +784,7 @@ def test_openapi_projection_carries_no_example_secret_values() -> None:
 def test_published_login_success_params_replay_through_the_real_handler(
     provider_app: Any,
 ) -> None:
-    from mobe.daemon import daemon_openapi
+    from mobe.core.edge.api.interface import daemon_openapi
 
     document = daemon_openapi()
     declarations = {entry["name"]: entry for entry in document["x-mobe-methods"]}

@@ -287,7 +287,8 @@ def main() -> int:
                         str(tool_dir / "mobe" / "bin" / "python"),
                         "-c",
                         "import json, pathlib, sys; "
-                        "from mobe.daemon import locate_tailcat_sidecar, verify_tailcat_sidecar; "
+                        "from mobe.core.edge.adapters.transport.network.interface import "
+                        "locate_tailcat_sidecar, verify_tailcat_sidecar; "
                         "home = pathlib.Path(sys.argv[1]); "
                         "path = locate_tailcat_sidecar(home); "
                         "print(json.dumps({'path': str(path), "

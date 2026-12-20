@@ -23,7 +23,7 @@ from mobe.core.edge.api.request_catalog.daemon.declared import (
 )
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, daemon_openapi
 from mobe.gui.request.request_http.catalog import build_view
-from mobe.daemon import daemon_catalog as local_catalog
+from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.kernel import DaemonRequestError
 
 RETIRED_RECAP = {

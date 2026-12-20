@@ -23,7 +23,8 @@ from mobe.gui.request.request_http.catalog import (
     declaration_digest,
     declaration_document,
 )
-from mobe.daemon import daemon_catalog, daemon_openapi
+from mobe.core.edge.api.interface import daemon_openapi
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.kernel import daemon_request_declarations, daemon_request_examples
 
 ROOT = Path(__file__).resolve().parents[4]
