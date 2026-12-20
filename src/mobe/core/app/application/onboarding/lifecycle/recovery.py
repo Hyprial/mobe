@@ -144,6 +144,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -252,6 +253,40 @@ class ServingRecovery:
         with self._lock:
             self._closed = True
         self.join(_CLOSE_JOIN_SECONDS)
+
+    def interrupted_first_login(self) -> OperationRecord | None:
+        """Match a dead first-login controller before serving recovery completes its receipt."""
+        state = self._journal_reader(self._operations.root)
+        if state is None:
+            return None
+        records = state.snapshot.records
+        init = [r for r in records if r.kind == "initialize" and r.state in _RESUMABLE | {"completed"}]
+        if len(init) != 1 or init[0].state != "unknown":
+            return None
+        receipt = init[0]
+        if not receipt.account_owner or not re.fullmatch(r"first-login-initialize-[0-9a-f]{32}", receipt.operation_key):
+            return None
+        logins = [r for r in records if r.kind in ("login", "register") and r.state == "authenticated"]
+        if len(logins) != 1 or any(r.kind == "logout" for r in records):
+            return None
+        login = logins[0]
+        controllers = {op: (pid, birth) for op, pid, birth in state.controller_identities}
+        if (
+            login.account_owner == receipt.account_owner
+            and login.surface.home_binding == receipt.surface.home_binding
+            and login.surface.host_control_session_id == receipt.surface.host_control_session_id
+            and login.surface.view_session_id == receipt.surface.view_session_id
+            and controllers[login.operation_id] == controllers[receipt.operation_id]
+        ):
+            return receipt
+        return None
+
+    def recovered(self, receipt: OperationRecord) -> bool:
+        owner = self._owner()
+        if self._closed or owner is None or owner != receipt.account_owner:
+            return False
+        result = self._operations.get(self._context(receipt.surface, owner), receipt.operation_id)
+        return result.state == "completed" and result.account_owner == owner
 
     def _run_background(self) -> None:
         try:

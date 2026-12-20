@@ -51,11 +51,11 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
             logs=logs,
         ),
         org_registry_claim=lambda: registry, principal=lambda: principal,
-        claim_and_create_default_org=lambda org, **kwargs: calls.append(("create", org, kwargs))
+        claim_and_create_default_org=lambda org, *, registry_claim, **kwargs: calls.append(("create", org, kwargs))
         or SimpleNamespace(org_id=ORG_ID, created={"org": f"group-{ORG_ID}", "spaceId": ORG_ID}, winning_org=record(default=True, uid=uid)),
         request=lambda address, **_: calls.append(("request", address)) or {"spaceId": ORG_ID},
         address=lambda _: {"address": "verified-address"},
-        set_policy=lambda *args: calls.append(("policy", *args)),
+        set_policy=lambda *args, **kwargs: calls.append(("policy", *args)),
     )
     return OrgRegistryLifecycle(admission), registry, calls
 
@@ -161,14 +161,16 @@ def test_login_join_failure_is_logged_without_turning_login_into_a_failure(monke
 
 def test_pending_login_join_stops_with_the_daemon_and_stays_pending(monkeypatch):
     lifecycle, _, calls = harness(monkeypatch, rows=[record(default=True, address="verified-address")])
-    lifecycle.admission.request = lambda *_args, **_kwargs: (_ for _ in ()).throw(
-        DaemonRequestError(
+
+    def pending(*args, **kwargs):
+        lifecycle.app.stop_event.set()
+        raise DaemonRequestError(
             "REQUEST_PENDING",
             "controlled pending",
             {"requestId": "request-0001", "retryAfterMs": 60_000},
         )
-    )
-    lifecycle.app.stop_event.set()
+
+    lifecycle.admission.request = pending
     serving = []
 
     lifecycle.discover(before_join=lambda: serving.append(True))
@@ -260,7 +262,7 @@ def test_daemon_stop_rejects_org_request_before_any_send(monkeypatch):
 
 def test_claim_loser_publishes_serving_before_a_blocked_locator_read(monkeypatch):
     lifecycle, registry, calls = harness(monkeypatch)
-    lifecycle.admission.claim_and_create_default_org = lambda _: SimpleNamespace(
+    lifecycle.admission.claim_and_create_default_org = lambda _, *, registry_claim: SimpleNamespace(
         org_id=ORG_ID, created=None, winning_org=record(default=True),
     )
     locator_started = Event()
@@ -299,7 +301,7 @@ def test_claim_loser_locator_failure_is_scoped_and_other_groups_proceed(monkeypa
         monkeypatch,
         rows=[record(OTHER_ID, address="group-address")],
     )
-    lifecycle.admission.claim_and_create_default_org = lambda _: SimpleNamespace(
+    lifecycle.admission.claim_and_create_default_org = lambda _, *, registry_claim: SimpleNamespace(
         org_id=ORG_ID, created=None, winning_org=record(default=True),
     )
     registry.default_org = lambda **_kwargs: (_ for _ in ()).throw(
@@ -331,7 +333,7 @@ def test_claim_loser_locator_failure_is_scoped_and_other_groups_proceed(monkeypa
 
 def test_initial_claim_failure_remains_a_login_failure(monkeypatch):
     lifecycle, _, _ = harness(monkeypatch)
-    lifecycle.admission.claim_and_create_default_org = lambda _: (_ for _ in ()).throw(
+    lifecycle.admission.claim_and_create_default_org = lambda _, *, registry_claim: (_ for _ in ()).throw(
         OrgRegistryUnavailable("server-error")
     )
     serving = []
@@ -543,7 +545,7 @@ def test_concurrent_loser_waits_for_exact_winner_locator(monkeypatch):
 
     lifecycle, registry, calls = harness(monkeypatch)
     lifecycle.app.stop_event = Event()
-    lifecycle.admission.claim_and_create_default_org = lambda _: SimpleNamespace(
+    lifecycle.admission.claim_and_create_default_org = lambda _, *, registry_claim: SimpleNamespace(
         org_id=ORG_ID, created=None, winning_org=record(default=True),
     )
     responses = iter([record(default=True), record(default=True, address="winner-locator")])
@@ -729,3 +731,69 @@ def test_first_discovery_falls_back_without_exposing_internal_identity(monkeypat
     lifecycle.discover()
 
     assert ("create", "我的个人组织", {}) in calls
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("phase", ["list", "pre-claim", "claim", "policy", "locator"])
+@pytest.mark.parametrize("event", ["shutdown", "relogin", "unchanged"])
+def test_recovered_discovery_keeps_the_registry_and_session_of_the_first_login(
+    monkeypatch, existing, phase, event,
+):
+    from mobe.core.app.daemon_wiring.onboarding import org_mailbox, org_registry
+    from mobe.core.domain.cells.kinds.org.network.request import operations
+
+    rows = [record(default=True)] if existing else []
+    lifecycle, registry, calls = harness(monkeypatch, rows=rows, intent=existing)
+    original = current = lifecycle.admission.principal()
+    admission, _ = wire_requester(lifecycle, lambda: current, [], monkeypatch)
+    chosen = []
+    claims = []
+
+    def change(at):
+        nonlocal current
+        if at == phase:
+            if event == "shutdown":
+                lifecycle.app.stop_event.set()
+            elif event == "relogin":
+                current = MailboxPrincipal(original.issuer, original.uid, original.owner, original.generation + 1)
+
+    def choose():
+        chosen.append(current)
+        return registry
+
+    def claim(app, org, *, registry_claim, verified_default_org_id, **kwargs):
+        assert registry_claim is registry
+        assert verified_default_org_id == (ORG_ID if existing else None)
+        claims.append(current)
+        change("claim")
+        return SimpleNamespace(
+            org_id=ORG_ID,
+            created={"org": org, "spaceId": ORG_ID},
+            winning_org=record(default=True),
+        )
+
+    registry.list_orgs = lambda: change("list") or rows
+    admission.org_registry_claim = choose
+
+    def publish(app, params):
+        calls.append("policy")
+        change("policy")
+        return params
+
+    admission.registry_lifecycle = lifecycle
+    admission.address = lambda _: {"address": "verified-address"}
+    registry.get_org = lambda _: change("locator") or record(default=True)
+    monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", publish)
+    monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)
+    monkeypatch.setattr(org_registry, "registry_directory_id", lambda *_: ORG_ID)
+    lifecycle._default_creation_name = lambda uid: change("pre-claim") or "个人组织"
+    monkeypatch.setattr(org_mailbox, "claim_and_create_default_org", claim)
+    if event == "unchanged":
+        lifecycle.discover(before_join=lambda: None, bound_principal=original)
+        assert calls == ["policy", ("locator", ORG_ID, "verified-address"), ("upsert", ORG_ID)]
+    else:
+        with pytest.raises(DaemonRequestError) as raised:
+            lifecycle.discover(before_join=lambda: None, bound_principal=original)
+        assert raised.value.code == ("SERVICE_UNAVAILABLE" if event == "shutdown" else "IDENTITY_CONFLICT")
+        assert calls == (["policy"] if phase in {"policy", "locator"} else [])
+    assert claims == ([original] if event == "unchanged" or phase in {"claim", "policy", "locator"} else [])
+    assert chosen == [original]

@@ -100,7 +100,7 @@ class OrgRequestAdmission:
     def address(self, org):
         return ipc_org_address(self.app, {"org": org})
 
-    def set_policy(self, org, accept):
+    def set_policy(self, org, accept, *, bound_principal=None, registry_claim=None):
         if self.app.network_isolated and accept:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
         from mobe.core.domain.cells.kinds.org.network.request.operations import registry_directory_id
@@ -108,9 +108,13 @@ class OrgRequestAdmission:
         with self._registry_policy_lock:
             lifecycle = self.registry_lifecycle
             space_id = registry_directory_id(self.app, org) if lifecycle and lifecycle.enabled else None
+            if lifecycle is not None and bound_principal is not None:
+                lifecycle.require_current(bound_principal)
             result = ipc_org_request_policy_set(self.app, {"org": org, "accept": accept})
             if lifecycle is not None:
-                lifecycle.policy_committed(org, accept, space_id)
+                lifecycle.policy_committed(
+                    org, accept, space_id, bound_principal=bound_principal, registry_claim=registry_claim,
+                )
             return result
 
     def _request_mailbox(self, bound):
@@ -139,14 +143,14 @@ class OrgRequestAdmission:
         return port
 
     def claim_and_create_default_org(
-        self, org, *, timeout=None, verified_default_org_id=None
+        self, org, *, timeout=None, verified_default_org_id=None, registry_claim=None
     ):
         """Narrow E2 seam claiming the account's default UUID before any local allocation."""
 
         return claim_and_create_default_org(
             self.app,
             org,
-            registry_claim=self.org_registry_claim(),
+            registry_claim=self.org_registry_claim() if registry_claim is None else registry_claim,
             timeout=timeout,
             verified_default_org_id=verified_default_org_id,
         )

@@ -291,6 +291,15 @@ daemon 的一个操作——授权、登记设备、同一进程进入 serving �
 bootstrap daemon 并提示下一步 `mobe login`。`login` 的 `--no-daemon`、`--switch-account`
 与 `--dry-run` 选项已移除。
 
+如果第一次 `mobe login` 返回 `SUBMIT_OUTCOME_UNKNOWN`，先用 `mobe daemon status --json`
+检查服务是否已经恢复，再运行 `mobe org list`。转发服务启动中断后，daemon 核对首次登录记录、
+完成设备登记和恢复操作后，会在后台继续发现组织。服务就绪到组织出现可能有一段间隔。
+此时不要创建同名组织，也不要重置本机账号。
+
+- 若组织显示 `waiting-for-sync`，请让持有该组织副本的已有成员设备上线，稍后再检查列表。
+- 若列表持续为空，确认登录服务可访问，使用同一账号再运行一次 `mobe login` 以重试发现。
+  仍缺少预期组织时，请向组织所有者核对成员资格和邀请。空列表和没有修复候选都不能证明账号没有组织。
+
 每个 `MOBE_HOME` 只绑定单一账号，更换账号请改用新的 `MOBE_HOME`（旧 home 遗留数据
 的离线清理/盘点见 [账号绑定与单 home 迁移指南](migration-account-binding.md)）；不要手工改
 owner 或搬运 secrets。daemon 会把 Tailcat identity 绑定到当前机器：Linux 使用 machine-id，

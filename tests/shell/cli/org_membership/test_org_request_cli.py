@@ -205,6 +205,28 @@ def test_org_list_explains_partial_without_retry_or_selection(monkeypatch, tmp_p
     assert calls == ["org.list"] * 3
 
 
+def test_org_list_explains_recovery_without_creating_or_joining(monkeypatch, tmp_path):
+    _isolated_env(monkeypatch, tmp_path)
+    calls = []
+    rows = []
+
+    def request(method, params=None, **kwargs):
+        calls.append(method)
+        return {"ok": True, "orgs": rows}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    for step in ("mobe login", "waiting-for-sync"):
+        human = CliRunner().invoke(_cli_root_app, ["org", "list"])
+        assert human.exit_code == 0
+        assert "mobe org list" in human.stderr and step in human.stderr
+        assert "mobe org create" not in human.stderr
+        machine = CliRunner().invoke(_cli_root_app, ["org", "list", "--json"])
+        assert json.loads(machine.stdout) == {"ok": True, "orgs": rows}
+        assert machine.stderr == ""
+        rows.append({"org": "group-acme", "state": "waiting-for-sync"})
+    assert calls == ["org.list"] * 4
+
+
 def test_org_request_reads_stdin_and_rejects_empty_address(
     monkeypatch, tmp_path: Path
 ) -> None:

@@ -30,7 +30,7 @@ from mobe.cli.commands.org.authority import (
 from mobe.cli.commands.org.context import commands as context_commands
 from mobe.cli.commands.org.maintenance import org_repin
 from mobe.cli.commands.org.member import commands as member_commands
-from mobe.cli.commands.org.member.render import explain_org_readiness
+from mobe.cli.commands.org.member.render import explain_org_discovery, explain_org_readiness
 from mobe.cli.output import CliResult, render_generic
 
 
@@ -412,6 +412,10 @@ def org_list(
             isinstance(row, dict) and row.get("state") == "partial" for row in rows
         ):
             explain_org_readiness(json_output=json_output)
+        if isinstance(rows, list) and (not rows or any(
+            isinstance(row, dict) and row.get("state") == "waiting-for-sync" for row in rows
+        )):
+            explain_org_discovery(waiting=bool(rows), json_output=json_output)
         return CliResult({"ok": True, **result}, render=render_generic)
 
     services.runtime.execute(operation, json_output=json_output)

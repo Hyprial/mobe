@@ -16,6 +16,18 @@ def explain_org_readiness(*, json_output: bool) -> None:
     )
 
 
+def explain_org_discovery(*, waiting: bool, json_output: bool) -> None:
+    hint = (
+        "An organization marked waiting-for-sync needs an existing member device online. "
+        "Bring that device online and check 'mobe org list' again."
+        if waiting else
+        "If login was interrupted, check 'mobe org list' again after startup. "
+        "If an expected organization is still missing, run 'mobe login' with the same account "
+        "to retry discovery or ask an owner for an invitation."
+    )
+    warn(hint, json_output=json_output)
+
+
 def join_progress(*, json_output: bool) -> Callable[[float], None]:
     return partial(_announce_join, json_output=json_output)
 
