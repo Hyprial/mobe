@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mobe import __version__
-from mobe.core.app.plugins import claude_plan, load_manifest, materialize_claude_skill_plugin, pi_plan
+from mobe.core.app.plugins import OPERATOR_CLAUDE_ALLOW_RULES, claude_plan, load_manifest, materialize_claude_skill_plugin, pi_plan
 from mobe.core.edge.adapters.harness.claude.interface import prepare_claude_terminal
 from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal
 from mobe.kernel import CHANNEL_PROTOCOL_VERSION, secure_private_directory, write_private_file_atomic
@@ -73,7 +73,8 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         session_ref=session_ref, mode=mode, config_digest=digest, carrier_endpoint=endpoint,
         executable=Path(executable), cwd=cwd, mcp_module='mobe.core.edge.api.mcp.entry',
         turn_pulse_module='mobe.core.app.turn_pulse', mobe_home=channel.mobe_home, state_dir=channel.state_dir,
-        launch_id=launch_id, allowed_tools=channel.allowed_tools, disallowed_tools=channel.disallowed_tools,
+        launch_id=launch_id, disallowed_tools=channel.disallowed_tools,
+        allowed_tools=(*channel.allowed_tools, *OPERATOR_CLAUDE_ALLOW_RULES) if operator_skill else channel.allowed_tools,
         plugin_dirs=plugins, plugin_mcp_configs=configs,
     )
     try:

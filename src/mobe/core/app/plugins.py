@@ -22,6 +22,9 @@ receives it inside the session plugin, Pi through ``--skill``, and Codex
 through the app-server's process-scoped ``skills/extraRoots/set`` on a
 per-generation root that holds only the planned skills; that Codex root is the
 plan's ``skill_dirs`` and does not change the manifest's Codex skill skipping.
+A main Agent's Claude session also allows ``OPERATOR_CLAUDE_ALLOW_RULES`` so the
+mobe CLI runs without a terminal prompt nobody watches; the skill keeps the
+user's confirmation for destructive commands in the conversation.
 
 The manifest lives at ``$MOBE_HOME/plugins/plugins.json``; relative payload
 paths resolve inside ``$MOBE_HOME/plugins/``. With an empty or missing
@@ -187,6 +190,9 @@ def operator_skill_dir() -> Path:
     raise FileNotFoundError(
         f"missing packaged skill {OPERATOR_SKILL_NAME}/SKILL.md. Reinstall mobe."
     )
+
+
+OPERATOR_CLAUDE_ALLOW_RULES = ("Bash(mobe)", "Bash(mobe *)")
 
 
 def selects_operator_skill(agent: object | None) -> bool:
@@ -456,6 +462,7 @@ def materialize_codex_skill_root(skill_dirs: tuple[Path, ...], target_dir: Path)
 
 
 __all__ = [
+    "OPERATOR_CLAUDE_ALLOW_RULES",
     "OPERATOR_SKILL_NAME",
     "RESERVED_MCP_SERVER",
     "ClaudePlan",
