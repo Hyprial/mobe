@@ -56,6 +56,38 @@ def test_source_bound_artifact(candidate, tmp_path, monkeypatch, track):
         candidate.wheel_for(SHA, tmp_path)
 
 
+@pytest.mark.parametrize("track", ["internal", "nightly", "stable", None])
+def test_a_locally_built_seed_wheel_follows_the_packaging_track(candidate, tmp_path, monkeypatch, track):
+    version = (candidate.ROOT / "VERSION").read_text().strip()
+    expected = track or "stable"
+    if expected != "stable":
+        version += f"+g{SHA[:7]}"
+    built = []
+
+    def build(*args, env, **_kwargs):
+        built.append(env["MOBE_RELEASE_TRACK"])
+        Path(args[2]).mkdir(parents=True)
+        (Path(args[2]) / f"mobe-{version}-cp312-abi3-macosx_13_0_arm64.whl").write_bytes(b"wheel")
+
+    monkeypatch.setattr(candidate, "run", build)
+    monkeypatch.delenv("MOBE_SEED_WHEEL_DIR", raising=False)
+    if track is None:
+        monkeypatch.delenv("MOBE_RELEASE_TRACK", raising=False)
+    else:
+        monkeypatch.setenv("MOBE_RELEASE_TRACK", track)
+    wheel, chosen = candidate.wheel_for(SHA, tmp_path)
+    assert built == [expected]
+    assert chosen == expected
+    assert wheel.name.startswith(f"mobe-{version}-")
+
+
+def test_an_unknown_packaging_track_is_refused(candidate, tmp_path, monkeypatch):
+    monkeypatch.setenv("MOBE_RELEASE_TRACK", "beta")
+    monkeypatch.setattr(candidate, "run", lambda *args, **kwargs: pytest.fail("built a wheel"))
+    with pytest.raises(ValueError, match="MOBE_RELEASE_TRACK"):
+        candidate.wheel_for(SHA, tmp_path)
+
+
 def test_each_native_item_is_ad_hoc_signed_and_verified(candidate, tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(candidate, "run", lambda *args: calls.append(args))

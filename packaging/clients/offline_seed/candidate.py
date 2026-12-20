@@ -1,4 +1,9 @@
-"""Build and verify an arm64 seed before the outer application signature."""
+"""Build and verify an arm64 seed before the outer application signature.
+
+The seed wheel is built for MOBE_RELEASE_TRACK (stable when unset): the formal
+signed job builds it here rather than consuming wheel-macos, so a stable-only
+local build would give an internal or nightly DMG a stable seed (#1598).
+"""
 
 from __future__ import annotations
 
@@ -27,24 +32,25 @@ def run(*args: str | Path, timeout: int = 120, **kwargs) -> None:
 
 
 def wheel_for(commit: str, scratch: Path) -> tuple[Path, str]:
+    track = os.environ.get("MOBE_RELEASE_TRACK") or "stable"
+    if track not in {"stable", "nightly", "internal"}:
+        raise ValueError(f"unsupported MOBE_RELEASE_TRACK {track!r}")
     directory = os.environ.get("MOBE_SEED_WHEEL_DIR")
     if directory:
         folder = Path(directory)
     else:
         folder = scratch / "wheel"
-        env = {**os.environ, "MOBE_RELEASE_TRACK": "stable", "MOBE_TAILCAT_TARGET": "darwin/arm64"}
+        env = {**os.environ, "MOBE_RELEASE_TRACK": track, "MOBE_TAILCAT_TARGET": "darwin/arm64"}
         run("bash", ROOT / "scripts/build/build-wheel.sh", folder, timeout=3600, cwd=ROOT, env=env)
     wheels = list(folder.glob("*.whl"))
     if len(wheels) != 1 or wheels[0].is_symlink() or not wheels[0].is_file():
         raise ValueError("expected one regular arm64 mobe wheel")
     wheel = wheels[0]
     version = (ROOT / "VERSION").read_text().strip()
-    track = "stable"
+    if track != "stable":
+        version += f"+g{commit[:7]}"
     if directory:
         data = json.loads((folder / "manifest.json").read_bytes())
-        track = os.environ["MOBE_RELEASE_TRACK"]
-        if track != "stable":
-            version += f"+g{commit[:7]}"
         with wheel.open("rb") as stream:
             sha = hashlib.file_digest(stream, "sha256").hexdigest()
         actual = {"filename": wheel.name, "bytes": wheel.stat().st_size, "sha256": sha}
