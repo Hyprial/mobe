@@ -21,7 +21,7 @@ def _launched_settings(rig):
 def test_only_the_main_agent_may_run_mobe_commands_without_a_terminal_prompt(rig, is_main):
     _start_claude_member(rig, is_main=is_main)
     allow = _launched_settings(rig)['permissions']['allow']
-    assert ('Bash(mobe)' in allow and 'Bash(mobe *)' in allow) is is_main
+    assert ('Bash(mobe *)' in allow) is is_main
     assert 'Bash' not in allow
     assert not [rule for rule in allow if rule.startswith('Bash(') and not rule.startswith('Bash(mobe')]
 

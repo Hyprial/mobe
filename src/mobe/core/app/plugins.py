@@ -192,7 +192,7 @@ def operator_skill_dir() -> Path:
     )
 
 
-OPERATOR_CLAUDE_ALLOW_RULES = ("Bash(mobe)", "Bash(mobe *)")
+OPERATOR_CLAUDE_ALLOW_RULES = ("Bash(mobe *)",)
 
 
 def selects_operator_skill(agent: object | None) -> bool:
