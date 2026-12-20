@@ -38,6 +38,27 @@ export function localCandidate(snapshot: OrgDomainSnapshot, orgId?: string) {
   return local.size === 1 ? [...local][0] : undefined;
 }
 
+function conflictingAddresses(snapshot: OrgDomainSnapshot) {
+  const accounts = new Map<string, string>();
+  const addresses = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const org of snapshot.orgs ?? []) {
+    if (org.lifecycle !== 'active') continue;
+    for (const { account, chatTargetId: uri } of snapshot.details[org.id]?.people ?? []) {
+      if (!uri || !account) continue;
+      const other = addresses.get(account);
+      if (other && other !== uri) {
+        conflicts.add(uri);
+        conflicts.add(other);
+      }
+      if (accounts.has(uri) && accounts.get(uri) !== account) conflicts.add(uri);
+      addresses.set(account, uri);
+      accounts.set(uri, account);
+    }
+  }
+  return conflicts;
+}
+
 export function contacts(
   snapshot: OrgDomainSnapshot, state: ConnectedChatSnapshot, input: string, localInbox: string | undefined,
   fallback?: { generation: string; orgId?: string },
@@ -47,7 +68,7 @@ export function contacts(
   const targets = new Map(state.targets.map(row => [row.id, row]));
   let uncertain = false;
   let invalidRow = false;
-  const disputed = new Set<string>();
+  const disputed = fallback ? conflictingAddresses(snapshot) : undefined;
   for (const org of snapshot.orgs ?? []) {
     if (org.lifecycle !== 'active' || (fallback?.orgId && org.id !== fallback.orgId)) continue;
     const detail = snapshot.details[org.id];
@@ -79,34 +100,18 @@ export function contacts(
       const target = uri ? targets.get(uri) : undefined;
       if (row.isMe || !isCanonicalUserUri(uri) || uri === mine[0].chatTargetId
         || (fallback ? row.sync !== 'synced' || !name?.trim() : target?.kind !== 'human' || !target.orgs?.includes(org.id))
-        || !account?.trim() || repeated.has(uri) || repeated.has(account)) {
+        || !account?.trim() || disputed?.has(uri) || repeated.has(uri) || repeated.has(account)) {
         if (hit) uncertain = true;
         if (!row.isMe) invalidRow = true;
         continue;
       }
       if (hit) matches.add(uri);
       const previous = rows.get(uri);
-      if (fallback && previous && previous.account !== account) {
-        uncertain = true;
-        disputed.add(uri);
-      }
       if (!previous || hit) rows.set(uri, {
         uri, account, name, orgId: org.id, orgName: org.name,
         ...(fallback ? { verified: { orgId: org.id, uri, account, displayName: name, loginGeneration: fallback.generation } } : {}),
       });
     }
-  }
-  if (fallback) {
-    const unique = new Map<string, string>();
-    for (const { uri, account } of rows.values()) {
-      const other = unique.get(account);
-      if (other && other !== uri) {
-        disputed.add(other);
-        disputed.add(uri);
-      }
-      unique.set(account, uri);
-    }
-    for (const uri of disputed) rows.delete(uri);
   }
   const [first] = matches;
   const exact = matches.size === 1 && !uncertain ? rows.get(first) : undefined;
@@ -120,7 +125,7 @@ export function contacts(
   const choices = [...rows.values()].map(row => ({
     ...row, subtitle: duplicates.has(label(row)) ? label(row) + ' · ' + row.orgId : label(row),
   }));
-  return { choices, exact, unverified: Boolean(fallback && !choices.length && (uncertain || disputed.size || invalidRow)) };
+  return { choices, exact, unverified: Boolean(fallback && !choices.length && (uncertain || invalidRow)) };
 }
 
 export function sameContact(a: Contact | undefined, b: Contact) {

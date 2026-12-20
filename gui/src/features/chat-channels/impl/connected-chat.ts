@@ -102,6 +102,7 @@ export class ConnectedChatController {
   private eligible: readonly ConnectedChatTargetRow[] = [];
   private localUser?: string;
   private readonly people = new TemporaryHumanTargets(() => this.port);
+  readonly createDraftSelection = this.people.createDraftSelection;
   readonly confirmLocalInbox = this.people.confirm;
   readonly setTemporaryHumanTargets = this.people.set;
   readonly clearTemporaryHumanTargets = this.people.clear;

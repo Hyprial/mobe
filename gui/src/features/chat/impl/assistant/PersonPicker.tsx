@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useGuiCapabilities } from '../../../../app/capabilities';
 import { usePageAvailable } from '../../../../app/page-availability';
 import { Avatar } from '../../../../components/avatar';
@@ -28,6 +28,8 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
 }) {
   const capabilities = useGuiCapabilities();
   const chat = useSharedConnectedChat(capabilities);
+  const selection = useMemo(() => capabilities.chatTargets ? undefined : chat?.createDraftSelection(),
+    [capabilities.chatTargets, chat]);
   const { gateway, snapshot, currentSnapshot } = useOrgDomain();
   const available = usePersonDraftAvailable();
   const [check, setCheck] = useState<Check>({ automatic });
@@ -49,7 +51,7 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
       return;
     }
     const fallback = capabilities.chatTargets ? undefined : { generation: capabilities.chatSession!.generation };
-    const { choices, exact, unverified } = contacts(snapshot, state, parsed?.name ?? '', chat.localInboxUri, fallback);
+    const { choices, exact, unverified } = contacts(snapshot, state, parsed?.name ?? '', fallback ? selection?.localUser : chat.localInboxUri, fallback);
     if (unverified) {
       setResult({ error: '组织信息待核对，请重新读取联系人。' });
       return;
@@ -87,12 +89,7 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
       setResult({ conflict: choice, old, priorRecap });
       return;
     }
-    if (fallback && (!choice.verified || !chat.localInboxUri
-      || !chat.setTemporaryHumanTargets([choice.verified], chat.localInboxUri, fallback.generation))) {
-      setResult({ error: '组织信息待核对，请重新读取联系人。' });
-      return;
-    }
-    try {
+    const open = () => {
       chat.select(uri, undefined, stored.conversationId);
       if (chat.getSnapshot().activeTargetId !== uri) return;
       if (body) {
@@ -100,8 +97,10 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
         if (!occupied) chat.setRecapDraft(uri, recap);
       }
       onOpen({ page: 'chat', targetUri: uri, orgId });
-    } finally {
-      if (fallback) chat.clearTemporaryHumanTargets();
+    };
+    if (!fallback) open();
+    else if (!choice.verified || !selection?.apply(choice.verified, fallback.generation, open)) {
+      setResult({ error: '组织信息待核对，请重新读取联系人。' });
     }
   });
 
@@ -124,7 +123,7 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
           return;
         }
       }
-      if (!capabilities.chatTargets && !stopped && !await chat!.confirmLocalInbox(localCandidate(currentSnapshot()))) {
+      if (!capabilities.chatTargets && !stopped && !await selection?.confirm(localCandidate(currentSnapshot()))) {
         if (!stopped) setResult({ error: '组织信息待核对，请重新读取联系人。' });
         return;
       }
@@ -133,9 +132,9 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
     void load().catch(() => { if (!stopped) setResult({ error: '无法读取组织成员，请检查连接后重试。' }); });
     return () => {
       stopped = true;
-      if (!capabilities.chatTargets) chat.clearTemporaryHumanTargets();
+      selection?.clear();
     };
-  }, [chat, check, available, snapshot.status, gateway, scope, initial, draft, recap, capabilities.chatTargets, currentSnapshot]);
+  }, [chat, check, available, snapshot.status, gateway, scope, initial, draft, recap, capabilities.chatTargets, currentSnapshot, selection]);
 
   const [complete, setComplete] = useState<{ check: Check; before: typeof snapshot.details }>();
   useEffect(() => {

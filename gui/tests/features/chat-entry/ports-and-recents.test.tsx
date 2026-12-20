@@ -488,7 +488,7 @@ function DraftChat({ capabilities }: { capabilities: GuiCapabilities }) {
   return <ChatView {...chat} />;
 }
 
-function openPeople(input: string, withAgent = false, options: { noTargets?: boolean; noSend?: boolean; alias?: boolean } = {}) {
+function openPeople(input: string, withAgent = false, options: { noTargets?: boolean; noSend?: boolean; alias?: boolean; second?: OrgPerson[] } = {}) {
   const setting = {
     rows: [person('owner', '本人', SELF, true), person('lin', '小林', LIN)],
     cell: 'c.cc5vdqtv6mwgsdklq47quyrllu', owner: 'owner', authenticated: true,
@@ -508,7 +508,9 @@ function openPeople(input: string, withAgent = false, options: { noTargets?: boo
     initial: {
       ...UNWIRED_SNAPSHOT, currentOrgId: SPACE, status: 'ready',
       orgs: [{ id: SPACE, name: '校样室', spaceId: 's-paper', kind: 'work', role: 'member', lifecycle: 'active',
-        authorityDevice: false, ownerLabel: null, deviceCount: 3, parentId: null, tailnetId: 's' }],
+        authorityDevice: false, ownerLabel: null, deviceCount: 3, parentId: null, tailnetId: 's' },
+      ...options.second ? [{ id: 'extra', name: '工作小组', spaceId: 's-extra', kind: 'work' as const, role: 'member' as const,
+        lifecycle: 'active' as const, authorityDevice: false, ownerLabel: null, deviceCount: 2, parentId: null, tailnetId: 'e' }] : []],
     },
     createGateway: store => ({
       ...createUnwiredGateway(),
@@ -516,9 +518,9 @@ function openPeople(input: string, withAgent = false, options: { noTargets?: boo
         reads(id);
         await setting.wait;
         if (setting.fail) throw new Error('org unavailable');
-        const detail: OrgDetail = { identityIssue: setting.issue, people: setting.rows, agents: [], machines: [], files: {}, trash: {}, config: null,
+        const detail: OrgDetail = { identityIssue: setting.issue, people: id === SPACE ? setting.rows : options.second!, agents: [], machines: [], files: {}, trash: {}, config: null,
           routes: null, stats: null, spaces: [], updatedAt: null };
-        store.update(state => ({ ...state, details: { [id]: detail } }));
+        store.update(state => ({ ...state, details: { ...state.details, [id]: detail } }));
         return { kind: 'ok', value: undefined };
       },
     }),
@@ -542,13 +544,79 @@ function openPeople(input: string, withAgent = false, options: { noTargets?: boo
   fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: input } });
   const pick = (label = '选择接收人') => fireEvent.click(screen.getByRole('button', { name: label }));
   const reset = () => rerender(renderEntry({ ...capabilities, chatSession: { actor: SELF, generation: 'later' } }));
-  const openChat = () => rerender(<OrgDomainProvider source={source}>
-    <GuiCapabilitiesProvider value={capabilities}><DraftChat capabilities={capabilities} /></GuiCapabilitiesProvider>
+  const openChat = (sidebar = false) => rerender(<OrgDomainProvider source={source}>
+    <GuiCapabilitiesProvider value={capabilities}>
+      {sidebar && <MobeCard navigate={navigate} />}
+      <DraftChat capabilities={capabilities} />
+    </GuiCapabilitiesProvider>
   </OrgDomainProvider>);
   return { pick, reset, openChat, reads, navigate, send, list, lookup, login, chat: probe.result.current!, setting };
 }
 
 describe('home contact drafts', () => {
+  it.each(['duplicate owner', 'duplicate account', 'duplicate address', 'other organization'] as const)(
+    'refuses a conflicting identity across active organizations including %s', async reason => {
+      const local = person(reason === 'duplicate owner' ? 'lin' : 'owner', '本人', SELF, true);
+      const other = reason === 'duplicate address' ? person('li', '小李', LIN) : person('lin', '小林', LI);
+      const second = reason === 'duplicate owner' ? [local] : [local, {
+        ...other, sync: reason === 'other organization' ? 'synced' as const : 'syncing' as const,
+      }];
+      const { pick, navigate, chat, send } = openPeople('告诉小林：核对', true, { noTargets: true, second });
+      pick();
+      await screen.findByText(/组织信息待核对/);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(chat.getSnapshot().drafts[LIN]).toBeUndefined();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it('merges the same verified account and address across active organizations', async () => {
+    const second = [person('owner', '本人', SELF, true), person('lin', '小林', LIN)];
+    const { pick, navigate, chat, send } = openPeople('告诉小林：核对', false, { noTargets: true, second });
+    pick();
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    expect(chat.getSnapshot().drafts[LIN]).toBe('核对');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(['cancel', 'close', 'again'])('retains the open conversation when the sidebar picker exits via %s', async action => {
+    const { pick, openChat, navigate, send, chat, login } = openPeople('告诉小林：核对', false, {
+      noTargets: true, alias: action !== 'close',
+    });
+    send.mockImplementationOnce(async params => ({
+      ok: true, operationId: params.idempotencyKey, messageId: 'mine', conversationId: SEND_ID,
+      deliveries: [{ target: LIN, messageId: 'mine', conversationId: SEND_ID }],
+    }));
+    pick();
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    openChat(true);
+    const input = await screen.findByRole('textbox', { name: '发消息' });
+    expect(input).toHaveValue('核对');
+    fireEvent.click(screen.getByRole('button', { name: '和 mobe 对话' }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: '补充' } });
+    fireEvent.click(dialog.getByRole('button', { name: '给联系人发消息' }));
+    const contact = await dialog.findByRole('button', { name: /小林/ });
+    if (action === 'again') {
+      fireEvent.click(contact);
+      fireEvent.click(await dialog.findByRole('button', { name: '接在原草稿后' }));
+      await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2));
+      expect(input).toHaveValue('核对\n补充');
+    } else {
+      if (action === 'cancel') fireEvent.click(dialog.getByRole('button', { name: '返回修改' }));
+      fireEvent.click(dialog.getByRole('button', { name: /关闭/ }));
+      expect(input).toHaveValue('核对');
+      expect(navigate).toHaveBeenCalledTimes(1);
+    }
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '仍可编辑' } });
+    expect(chat.getSnapshot().drafts[LIN]).toBe('仍可编辑');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0][0]).toMatchObject({ to: [LIN], message: '仍可编辑' });
+    if (action === 'close') expect(login).not.toHaveBeenCalled();
+  });
+
   it.each([['owner alias', SELF, 'c.cc5vdqtv6mwgsdklq47quyrllu'],
     ['stable subject', 'user:u.00000000-0000-4000-8000-000000000001', 'c.4cnbnvj5pbgxi4rc5enqkcax5q']])(
     'checks the signed-in User Cell independently before selecting and sending for %s', async (_, uid, cellId) => {

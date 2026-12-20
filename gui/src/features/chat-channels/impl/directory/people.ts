@@ -20,6 +20,7 @@ export class TemporaryHumanTargets {
 
   private epoch = 0;
   private verifiedInbox?: string;
+  private drafting?: TemporaryHumanTargets;
 
   constructor(private readonly session: () => ConnectedChatPort) {}
 
@@ -67,7 +68,29 @@ export class TemporaryHumanTargets {
     return true;
   };
 
-  get(uri: string) {
+  createDraftSelection = () => {
+    const picker = new TemporaryHumanTargets(this.session);
+    return {
+      confirm: picker.confirm,
+      clear: picker.clear,
+      get localUser() { return picker.localUser; },
+      apply: (row: VerifiedOrgContact, generation: string, select: () => void) => {
+        const local = picker.localUser;
+        if (!local || this.drafting || !picker.set([row], local, generation)) return false;
+        this.drafting = picker;
+        try {
+          select();
+          return true;
+        } finally {
+          this.drafting = undefined;
+          picker.clear();
+        }
+      },
+    };
+  };
+
+  get(uri: string): VerifiedOrgContact | undefined {
+    if (this.drafting) return this.drafting.get(uri);
     const port = this.session();
     const row = this.current?.rows.get(uri);
     return row && row.loginGeneration === port.loginGeneration && this.current?.localUser === this.localUser
@@ -75,6 +98,7 @@ export class TemporaryHumanTargets {
   }
 
   async verify(uri: string, read: () => ConnectedChatSnapshot): Promise<boolean> {
+    if (this.drafting) return false;
     const before = read();
     const view = this.current;
     const row = this.get(uri);
