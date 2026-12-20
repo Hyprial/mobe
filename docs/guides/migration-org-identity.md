@@ -46,6 +46,10 @@ When a registry claim or IPC reply times out, the error includes the attempted `
 
 ## Resolve and select organizations
 
+After an upgrade, run `mobe org list --json` and check `notices` before choosing an organization. An old directory can still show `state=active` even though its name-based key no longer works as an organization ID. The notice identifies the affected `spaceId`. The CLI also prints it on standard error.
+
+If `mobe org resolve <spaceId> --json` reports this mismatch, the organization cannot be selected for shared services. Keep the original home intact and [check the authority role of every organization](#rebuild-an-existing-home) before planning a migration. If the role is unknown, stop. Adding `group-` to the UUID or changing a display name cannot repair the old directory key.
+
 `mobe org use <selector>` and `mobe org resolve <selector>` accept the same selectors.
 
 - A full space UUID

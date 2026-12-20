@@ -78,6 +78,13 @@ replica decides from `(doc id, author)` alone, never from the body.
   Results and domain errors carry `notices` (errors under `data`); the CLI
   renders them on stderr, including in JSON mode. An unreadable local settings
   file returns `DAEMON_NOT_READY` without selecting a fallback.
+- An active directory with a canonical space UUID may still use a name-based
+  organization key after an upgrade. `org.list` retains the row and its state
+  and identifies each affected UUID in `notices`. When there is no eligible
+  match, `org.resolve` and `org.use` with that UUID return `INVALID_ARGUMENT`
+  with migration guidance in `data.notices`. The old directory never becomes
+  a candidate. The CLI prints notices once on stderr and preserves the
+  structured notices in JSON. See the [migration guide](../../docs/guides/migration-org-identity.md).
 - `org.list` emits `kind=work`, `current` per row, and top-level
   `notices`; it retains `orgs`, `leftOrgs` and the nullable `authorityDevice`
   on every row. Every row also has required `name`, read from replicated
