@@ -119,7 +119,7 @@ fn get_returns_samples_from_the_open_session() {
 
     let samples = transport
         .get(
-            "mobe/v1/inbox/actor/message",
+            "mobe/v1/receipt/actor/message",
             Duration::from_secs(1),
             None,
             false,
