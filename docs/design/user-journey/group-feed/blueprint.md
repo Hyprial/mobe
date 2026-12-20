@@ -48,13 +48,13 @@
 
 ## 逐步对照
 
-每节标题后注明清单中的旧场景编号。完整对照见[旧编号对照](#旧编号对照)。daemon 方法和错误码都已在 `contract/daemon-request/openapi.json` 中逐一核对：方法按 `operationId`，错误码取自各方法的 `x-mobe-examples`，另有注明的取自错误枚举。GUI 一行写清单描述的入口。写了源码路径的入口已核对，其余入口与现行 GUI 是否一致未逐项核对，记为 UNKNOWN。
+每节标题后注明清单中的旧场景编号。完整对照见[旧编号对照](#旧编号对照)。daemon 方法和错误码都已在 `contract/daemon-request/openapi.json` 中逐一核对：方法按 `operationId`，错误码都在该方法默认错误响应的枚举中。各步只列与本步相关的错误码，省略通用的会话与身份错误。括号里的原因只在契约例子写明时给出。GUI 一行写清单描述的入口。写了源码路径的入口已核对，其余入口与现行 GUI 是否一致未逐项核对，记为 UNKNOWN。
 
 ### GF-1 在群里请助手回答（旧 H01、B10、B11）
 - mobe：不适用（GUI 为先）。mobe 代发时用 skill `skills/mobe/references/messages.md`「Groups and mentions」，命令 `mobe message send --from <USER_URI> --conversation <g.…> --mention <名字> --summary '…' --json '…'`
 - 确认：mobe 代发时复述群、提及的成员和正文；GUI 中自己发送不需要确认
 - daemon：`conversations.get`（成员与候选），`conversations.post`（`mentions`、`replyTo`、`idempotencyKey`），`conversations.history`
-- 错误：`CONVERSATION_NOT_FOUND`、`CONVERSATION_NOT_MEMBER`、`BLOCK_NOT_FOUND`（`replyTo` 指向不存在的消息）、`INVALID_ARGUMENT`
+- 错误：`CONVERSATION_NOT_FOUND`、`CONVERSATION_NOT_MEMBER`、`BLOCK_NOT_FOUND`、`INVALID_ARGUMENT`
 - GUI：群对话、@ 候选、引用回复；助手进群见 [AC-8](../agent-config/blueprint.md#ac-8-让-mobe-把助手拉进群旧-d1)（B11 的 Writer 组织归属与加群同属 AC-8）
 - CLI：`mobe message group show <g.…>`（成员），`mobe message send --conversation <g.…> --mention <名字> [--reply-to <消息>] --summary … "…"`
 - 手机：同一套 GUI 页面经已配对的电脑使用（[d-phone-needs-computer](../../../reference/decisions.md#d-phone-needs-computer)）。`gui/src/app/backend/mobile-shell.tsx` 文件头写明可以渲染对话、历史、发送和状态；群内 @ 未实测，记为 UNKNOWN
@@ -65,7 +65,7 @@
 - 确认：无
 - daemon：无。清单中的「总结新消息」没有对应方法，`conversations.recap.request/status` 已按 #746 §5 删除。按 #746，小结由会话插件以 Agent 身份走 `conversations.post` 写入，再由作者用 `conversations.block.edit` 更新；读取走 `conversations.history`
 - 错误：不适用（没有请求方法）
-- GUI：`RecapCard`（`gui/src/features/chat/impl/message/RecapCard.tsx`）显示小结块、标签、作者编辑表单和发布开关。`gui/src` 中没有「总结新消息」按钮。`chat-view-model.ts` 第 16 行文件头说「summarize 只在会话同时提供 status 与 request 时绘制」，但契约中已没有这两个方法
+- GUI：`RecapCard`（`gui/src/features/chat/impl/message/RecapCard.tsx`）显示小结块、标签、作者编辑表单和发布开关。`gui/src` 的非测试源码中没有「总结」字样，也没有「总结新消息」按钮。`chat-view-model.ts` 第 16 行文件头说「summarize 只在会话同时提供 status 与 request 时绘制」，但契约中已没有这两个方法
 - CLI：无。小结可以从 `mobe message history --conversation <g.…>` 中读到，能否区分小结块记为 UNKNOWN
 - 手机：UNKNOWN
 - 缺口：GF-G1。H12 只是演示约定：真实环境不得用本地定时器伪造助手答复
@@ -74,7 +74,7 @@
 - mobe：不适用（GUI 为先）。若请 mobe 引用小结向助手提建议，用 GF-1 的命令，`--reply-to <小结的 blockId>`；`message.send` 是否接受小结块作为 `replyTo` 记为 UNKNOWN
 - 确认：mobe 代发时复述
 - daemon：`conversations.block.edit`（只限作者），`conversations.post`（`replyTo` 指向小结）
-- 错误：`conversations.block.edit` 返回 `CALLER_NOT_AUTHORIZED`（非作者）、`BLOCK_NOT_FOUND`、`INVALID_ARGUMENT`
+- 错误：`conversations.block.edit` 返回 `CALLER_NOT_AUTHORIZED`（契约例子：owner 尝试编辑他人的块）、`BLOCK_NOT_FOUND`、`INVALID_ARGUMENT`
 - GUI：`RecapCard` 的作者编辑表单（正文与标签）
 - CLI：无编辑命令
 - 手机：UNKNOWN
@@ -84,7 +84,7 @@
 - mobe：没有命令（GF-G7）。建议 `mobe feed publish <g.…> <blockId>`，mobe 先确认
 - 确认：mobe 执行时说明「发到动态后有权读的人都会看到」；GUI 点「分享到动态」不另弹确认
 - daemon：`feed.blocks.publish`（`published:true`，连点无副作用），`conversations.members.publish.set`（发布白名单）
-- 错误：`BLOCK_NOT_PUBLISHABLE`（普通消息不能发布）、`BLOCK_NOT_FOUND`、`CALLER_NOT_AUTHORIZED`（契约错误枚举中有，没有对应的例子）、`CONVERSATION_NOT_MEMBER`、`INVALID_ARGUMENT`
+- 错误：`BLOCK_NOT_PUBLISHABLE`（普通消息不能发布）、`BLOCK_NOT_FOUND`、`CALLER_NOT_AUTHORIZED`、`CONVERSATION_NOT_MEMBER`、`INVALID_ARGUMENT`
 - GUI：`RecapCard` 的发布开关、成功提示与「查看动态」；群成员面板的发布白名单开关（`gui/src/features/chat/impl/panel/use-group-panel.ts`）
 - CLI：无
 - 手机：UNKNOWN
@@ -103,12 +103,12 @@
 ### GF-6 发现新进展（旧 H06、H07、H09、N01、N02、N04、N06、N12）
 - mobe：不适用（GUI 为先）
 - 确认：无
-- daemon：`feed.blocks.status`（`hasUnreadPosts`、`relatedUnread`），`feed.blocks.list`，`feed.blocks.read`（读到正文后逐帖标记），`notifications.status`、`notifications.list`、`notifications.seen`（铃铛）
+- daemon：`feed.blocks.status`（`hasUnreadPosts`、`relatedUnread`），`feed.blocks.list`，`feed.blocks.read`（读到正文后逐帖标记），`notifications.status`、`notifications.list`、`notifications.seen`（铃铛；按 daemon 方法注册表均已实现）
 - 错误：`ORG_SPACE_NOT_JOINED`（按组织筛选时）、`INVALID_ARGUMENT`
 - GUI：动态入口的小点或数字、作者名旁的小点、铃铛（`gui/src/features/notifications/`）
 - CLI：无
 - 手机：UNKNOWN。推送见[通知](../notifications/journey.md)
-- 缺口：GF-G7、GF-G10（铃铛只有声明，没有 CLI）
+- 缺口：GF-G7、GF-G10（铃铛没有 CLI）
 
 ### GF-7 点赞和收藏（旧 B05、N09）
 - mobe：不适用（GUI 为先）
@@ -134,7 +134,7 @@
 - mobe：不适用（GUI 为先）。CLI 不能带 `feedBlockId`（GF-G8）
 - 确认：无
 - daemon：`conversations.post`（`feedBlockId`、`idempotencyKey`），`feed.blocks.replies.list`
-- 错误：`CONVERSATION_NOT_MEMBER`（不在来源群，B12）、`BLOCK_NOT_FOUND`、`SUMMARY_REQUIRED`（契约错误枚举中有）、`INVALID_ARGUMENT`
+- 错误：`CONVERSATION_NOT_MEMBER`、`BLOCK_NOT_FOUND`、`SUMMARY_REQUIRED`、`INVALID_ARGUMENT`
 - GUI：帖子评论框，省略重复的引用块
 - CLI：只能 `mobe message send --conversation <g.…> --reply-to <blockId> …`，与 GUI 的 `feedBlockId` 不等价
 - 手机：UNKNOWN
@@ -188,7 +188,7 @@
 - mobe：没有命令（GF-G7）。建议 `mobe feed unpublish <g.…> <blockId>`，执行前列出影响
 - 确认：列出回复数、收藏数和旧链接将显示的内容，用户确认后执行
 - daemon：`feed.blocks.publish`（`published:false`）
-- 错误：`CALLER_NOT_AUTHORIZED`（不是作者、发布者或对话 owner）、`BLOCK_NOT_FOUND`
+- 错误：`CALLER_NOT_AUTHORIZED`、`BLOCK_NOT_FOUND`
 - GUI：`RecapCard` 的发布开关（`canUnpublish`）
 - CLI：无
 - 手机：UNKNOWN
@@ -206,21 +206,21 @@
 
 ## 规则表
 
-规则正文照录清单 v1.4。GF-D 编号与 `notifications/journey.md` 中已有的引用一致。待决定项改用 `GF-Q` 前缀，括号内是旧编号。各规则涉及的旧场景见 [group-feed.yaml](../group-feed.yaml) 的 `decisions` 与场景的 `decisions` 字段。
+规则正文照录清单 v1.4。清单的依据：12 月 7 日交接决定，陈瑞华于 2026-12-08 确认 D01–D04、帖子分享和个人点赞收藏筛选；本目录原是 PR #272 的旅程交接入口。GF-D 编号与 `notifications/journey.md` 中已有的引用一致。待决定项改用 `GF-Q` 前缀，括号内是旧编号。每条规则的「步骤」由 [group-feed.yaml](../group-feed.yaml) 各场景的 `decisions` 字段经[旧编号对照](#旧编号对照)换算得到。
 
 ### 已确认
 
 <a id="gf-d01"></a>
-**GF-D01（旧 D01）系统通知、新进展和与我有关的互动分别去哪里？**　已确认。铃铛只收系统通知，例如组织成员加入、设备状态或授权变化。新动态（含另行发布的后续小结）归入动态“新进展”。回复我的动态、回复我的留言或 @我，进入“与我有关”并按未读互动计数。同一事件对同一接收人只计一次。点赞按帖子合并展示，不增加互动数字；与本人无关的讨论只更新帖子回复数。自己的操作不提醒自己。影响：分别核对铃铛、动态和来源群。步骤：GF-4、GF-6、GF-7、GF-9、GF-10、GF-12、GF-16。
+**GF-D01（旧 D01）系统通知、新进展和与我有关的互动分别去哪里？**　已确认。铃铛只收系统通知，例如组织成员加入、设备状态或授权变化。新动态（含另行发布的后续小结）归入动态“新进展”。回复我的动态、回复我的留言或 @我，进入“与我有关”并按未读互动计数。同一事件对同一接收人只计一次。点赞按帖子合并展示，不增加互动数字；与本人无关的讨论只更新帖子回复数。自己的操作不提醒自己。影响：分别核对铃铛、动态和来源群。步骤：GF-3、GF-4、GF-6、GF-7、GF-9、GF-10、GF-12、GF-15、GF-16。
 
 <a id="gf-d02"></a>
-**GF-D02（旧 D02）动态入口显示数字还是小点，何时消除？**　已确认。动态入口一次只显示一个提示：有未读回复或 @ 时显示数字；否则有未读新进展时显示小点；二者皆无则不显示。未读新进展在对应帖的作者名旁显示同色小点，读到该帖正文后清除。仅进入动态首页不会清空互动。在“与我有关”定位并读到具体回复，或在群里读到同一条消息，都只消除该消息对应的未读；保留其他互动、群消息和未读帖子。步骤：GF-4、GF-6、GF-7、GF-9、GF-12、GF-16。
+**GF-D02（旧 D02）动态入口显示数字还是小点，何时消除？**　已确认。动态入口一次只显示一个提示：有未读回复或 @ 时显示数字；否则有未读新进展时显示小点；二者皆无则不显示。未读新进展在对应帖的作者名旁显示同色小点，读到该帖正文后清除。仅进入动态首页不会清空互动。在“与我有关”定位并读到具体回复，或在群里读到同一条消息，都只消除该消息对应的未读；保留其他互动、群消息和未读帖子。步骤：GF-3、GF-4、GF-6、GF-7、GF-9、GF-10、GF-11、GF-12、GF-15、GF-16。
 
 <a id="gf-d03"></a>
-**GF-D03（旧 D03）在动态里续写或回复某个人，群聊里引用什么？**　已确认。普通评论关联这篇动态的来源小结。帖子正文已经可见，普通评论输入区和已发送评论省去重复的引用块。回到群聊，同一条消息显示对小结的引用。定向回复保留所选消息的作者和原话。步骤：GF-9、GF-10、GF-11、GF-12、GF-14。
+**GF-D03（旧 D03）在动态里续写或回复某个人，群聊里引用什么？**　已确认。普通评论关联这篇动态的来源小结。帖子正文已经可见，普通评论输入区和已发送评论省去重复的引用块。回到群聊，同一条消息显示对小结的引用。定向回复保留所选消息的作者和原话。步骤：GF-9、GF-10、GF-11、GF-12、GF-14、GF-15、GF-16。
 
 <a id="gf-d04"></a>
-**GF-D04（旧 D04）发布前怎样修改小结？发布后结论改变怎么办？**　已确认。发布前，成员可引用小结提出修改建议。助手成功给出新卡后，同一小结此前的未分享卡置灰，标“已更新”，不设“查看新版”。同一小结只有最新卡可分享。已发布的正文不可编辑。成员可直接在动态下评论，群中同一条消息引用原小结。结论改变时，助手给出新的可分享卡；成员手动发布后，新动态接续原动态。旧回复、旧链接和收藏继续指向原帖。步骤：GF-3、GF-6、GF-14、GF-16。与 #746 冲突，见 GF-G3。
+**GF-D04（旧 D04）发布前怎样修改小结？发布后结论改变怎么办？**　已确认。发布前，成员可引用小结提出修改建议。助手成功给出新卡后，同一小结此前的未分享卡置灰，标“已更新”，不设“查看新版”。同一小结只有最新卡可分享。已发布的正文不可编辑。成员可直接在动态下评论，群中同一条消息引用原小结。结论改变时，助手给出新的可分享卡；成员手动发布后，新动态接续原动态。旧回复、旧链接和收藏继续指向原帖。步骤：GF-3、GF-4、GF-6、GF-11、GF-14、GF-16。与 #746 冲突，见 GF-G3。
 
 <a id="gf-d11"></a>
 **GF-D11（旧 D11）小结何时生成，谁发起？**　已确认。在有可用助手的会话里，上次小结之后积累了可总结的新内容，成员便可点击“总结新消息”。助手随后在原会话发出一张新卡。设计评审群由 Research 总结，成员从卡片手动发布。原型取值：至少 2 条含实际内容的新消息，寒暄、纯确认、系统提示和小结卡不计入。步骤：GF-2。与 #746 冲突，见 GF-G1。
@@ -228,22 +228,22 @@
 ### 待决定
 
 <a id="gf-q05"></a>
-**GF-Q05（旧 D05）首版是否提供取消发布？若提供，旧链接、收藏、回复和原群记录怎样处理？**　待决定。建议：发布写入前取消，保留已经保存的小结且不创建动态。撤销已发布动态前确认影响范围，可放弃。撤销只关闭动态展示和该动态的新续写。来源小结和原群消息不删除。旧链接与收藏显示撤销占位，不再展示正文或历史版本。收藏关系保留到成员自行取消。既有回复按来源对话权限保留。备选：首版暂不提供撤回入口；或仅下架，旧链接与收藏仍可查看原正文。步骤：GF-12、GF-15、GF-16。#746 已有下架，见 GF-G4。
+**GF-Q05（旧 D05）首版是否提供取消发布？若提供，旧链接、收藏、回复和原群记录怎样处理？**　待决定。建议：发布写入前取消，保留已经保存的小结且不创建动态。撤销已发布动态前确认影响范围，可放弃。撤销只关闭动态展示和该动态的新续写。来源小结和原群消息不删除。旧链接与收藏显示撤销占位，不再展示正文或历史版本。收藏关系保留到成员自行取消。既有回复按来源对话权限保留。备选：首版暂不提供撤回入口；或仅下架，旧链接与收藏仍可查看原正文。步骤：GF-4、GF-11、GF-12、GF-15、GF-16。#746 已有下架，见 GF-G4。
 
 <a id="gf-q06"></a>
 **GF-Q06（旧 D06）谁可以撤销动态，撤销后重新发布沿用哪个身份？**　待决定。建议：发布者本人可撤销，Agent 需要明确的代撤销授权，群成员或组织管理身份不自动获得该权限；同一来源小结重新发布生成新动态，旧回复及收藏不迁移。备选：允许组织管理员代撤销并记录操作者；重新发布恢复旧动态及原有回复和收藏。步骤：GF-4、GF-15。#746 规定作者、发布者或对话 owner 可下架，见 GF-G4。
 
 <a id="gf-q07"></a>
-**GF-Q07（旧 D07）重复提交、确认失败与结果未知分别怎样处理？**　待决定。建议：每次明确提交有独立的提交编号，连点、补查和重试沿用同一编号；确认失败保留文字并开放重试；结果未知只核查同次提交，确认未写入后再开放重试；另起的相同文字不按正文去重；同一编号携带不同正文或目标时提示冲突。备选：结果未知时停止写入，只允许刷新核实；写入方没有幂等或核查能力时不自动重发。步骤：GF-4、GF-9、GF-16。契约中 `conversations.post` 已带 `idempotencyKey`，见 GF-G17。
+**GF-Q07（旧 D07）重复提交、确认失败与结果未知分别怎样处理？**　待决定。建议：每次明确提交有独立的提交编号，连点、补查和重试沿用同一编号；确认失败保留文字并开放重试；结果未知只核查同次提交，确认未写入后再开放重试；另起的相同文字不按正文去重；同一编号携带不同正文或目标时提示冲突。备选：结果未知时停止写入，只允许刷新核实；写入方没有幂等或核查能力时不自动重发。步骤：GF-3、GF-4、GF-9、GF-15、GF-16。契约中 `conversations.post` 已带 `idempotencyKey`，见 GF-G17。
 
 <a id="gf-q08"></a>
 **GF-Q08（旧 D08）并发续写、同时请求修订及撤回与发送怎样处理？**　待决定。建议：独立续写分别追加；两人请求修订同一张小结时保留两条建议，按最新可分享卡核对生成结果；发送与撤回按写入方确认的先后裁定。备选：并发的修订建议先并入一轮整理，或先提示成员选择要处理的建议。步骤：GF-3、GF-9、GF-15、GF-16。#746 改为按 CRDT 规则收敛。
 
 <a id="gf-q09"></a>
-**GF-Q09（旧 D09）失去读写权限或来源对象不可用时，哪些内容与动作仍可保留？**　待决定。建议：提交时重新检查目标和写权限；只失去写权限时保留可读正文；失去读权限时停止显示受限正文与系统引用，保留本人未发送文字并禁止提交；区分无权限、读取失败和对象已移除，保留返回路径；权限恢复后仍由成员明确提交。备选：权限变化后锁住整个目标，草稿只存本机；来源不可用时只返回列表。步骤：GF-11、GF-12、GF-16。
+**GF-Q09（旧 D09）失去读写权限或来源对象不可用时，哪些内容与动作仍可保留？**　待决定。建议：提交时重新检查目标和写权限；只失去写权限时保留可读正文；失去读权限时停止显示受限正文与系统引用，保留本人未发送文字并禁止提交；区分无权限、读取失败和对象已移除，保留返回路径；权限恢复后仍由成员明确提交。备选：权限变化后锁住整个目标，草稿只存本机；来源不可用时只返回列表。步骤：GF-3、GF-9、GF-11、GF-12、GF-15、GF-16。
 
 <a id="gf-q10"></a>
-**GF-Q10（旧 D10）草稿保存到哪里，多设备及离线恢复后能否自动提交？**　待决定。建议：首版草稿按账号、原目标和设备分别保存，同设备离开或刷新后可找回，保存失败明确提示，不承诺跨端同步；恢复连接后先核查待确认提交、最新权限与撤回状态，未提交内容由成员明确发送。备选：跨端同步草稿并保留冲突副本；在确认未提交、仍有权限且具备 GF-Q07 的幂等保证后才允许自动补发。步骤：GF-16。部分已由 [d-chat-tab-draft](../../../reference/decisions.md#d-chat-tab-draft) 覆盖。
+**GF-Q10（旧 D10）草稿保存到哪里，多设备及离线恢复后能否自动提交？**　待决定。建议：首版草稿按账号、原目标和设备分别保存，同设备离开或刷新后可找回，保存失败明确提示，不承诺跨端同步；恢复连接后先核查待确认提交、最新权限与撤回状态，未提交内容由成员明确发送。备选：跨端同步草稿并保留冲突副本；在确认未提交、仍有权限且具备 GF-Q07 的幂等保证后才允许自动补发。步骤：GF-4、GF-9、GF-16。部分已由 [d-chat-tab-draft](../../../reference/decisions.md#d-chat-tab-draft) 覆盖。
 
 <a id="gf-q12"></a>
 **GF-Q12（旧 D12）人授权助手代发时，授权绑定到谁、哪张小结和哪个组织？**　待决定。建议：授权绑定发布人、组织和指定小结；有效时以授权人的身份发布，撤销或过期后停止代发并提示重新授权。备选：首版只开放本人手动发布。步骤：GF-4。#746 改为发布白名单，Agent 只能发布自己的小结，见 GF-G5。
@@ -261,7 +261,7 @@
 | GF-G7 | 动态没有 CLI，也没有 skill 章节（`feed.blocks.*` 共 11 个方法） | `mobe feed list\|show\|publish\|unpublish\|like\|save\|related\|status`，同步 `skills/mobe/` |
 | GF-G8 | GUI 群发与评论走 `conversations.post`（`feedBlockId`、`idempotencyKey`），CLI `message send` 走 `message.send`，没有 `--feed-block` | CLI 增加 `--feed-block`，并说明两条路径的结果与错误码一致 |
 | GF-G9 | 没有读未读与标已读的 CLI（`conversations.unread.list`、`conversations.read.mark`） | `mobe message unread`、`mobe message mark-read` |
-| GF-G10 | 铃铛没有 CLI；GLOSSARY 中「通知」一行记为「目前只声明」 | 实现后增加 `mobe notifications list\|seen` |
+| GF-G10 | 铃铛没有 CLI。GLOSSARY「通知」一行仍写「目前只声明」，但按 daemon 方法注册表，`notifications.*` 已实现 | 增加 `mobe notifications list\|seen`，并更新 GLOSSARY |
 | GF-G11 | 编辑小结正文与标签没有 CLI（`conversations.block.edit`） | `mobe message edit <g.…> <blockId>` |
 | GF-G12 | 发布白名单没有 CLI（`conversations.members.publish.set`） | `mobe message group members publish <g.…> <成员> on\|off` |
 | GF-G13 | mobe 拿不到帖子链接，也不能代为发到外部平台 | GF-G7 的 `show` 返回 `ref`；外发由 mobe 先确认 |
