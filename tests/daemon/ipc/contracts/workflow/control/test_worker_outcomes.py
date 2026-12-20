@@ -23,7 +23,7 @@ class WorkflowApplication(_WorkflowSurfaceMixin):
         self._remote_workflow = remote
         self.source = source
 
-    def _workflow_caller(self, params):
+    def workflow_caller(self, params):
         return self.source
 
     def _workflow_creator(self, source, graph_id=None):

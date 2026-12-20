@@ -44,7 +44,7 @@ def test_composed_routine_mutations_use_durable_coordinator(tmp_path: Path) -> N
     app._harnesses = object()  # type: ignore[assignment]
     app._presence = object()  # type: ignore[assignment]
     app._transport = object()  # type: ignore[assignment]  # composed branch guard
-    app._workflow_caller = lambda _params: "user:owner"  # type: ignore[method-assign]
+    app.workflow_caller = lambda _params: "user:owner"  # type: ignore[method-assign]
 
     class LegacyLockForbidden:
         def __enter__(self):  # type: ignore[no-untyped-def]

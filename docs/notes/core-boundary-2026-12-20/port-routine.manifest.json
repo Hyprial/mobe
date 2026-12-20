@@ -1,0 +1,792 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "9c2ea61d441eaeeec22aa554482698d0f666107c",
+  "rules": [
+    {
+      "rule_id": "port-routine.rename.src.mobe.core.app.application.actors.agents_admin.destroys",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "src/mobe/core/app/application/actors/agents_admin/destroys.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_routines_bound_to",
+          "new": "routines_bound_to",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.src.mobe.core.app.application.actors.agents_admin.registry_ops",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "src/mobe/core/app/application/actors/agents_admin/registry_ops.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_routine_actor_key",
+          "new": "routine_actor_key",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.src.mobe.core.app.application.actors.routines",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 23,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "src/mobe/core/app/application/actors/routines.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_add",
+          "new": "routine_add",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_list",
+          "new": "routine_list",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_status",
+          "new": "routine_status",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_audit",
+          "new": "routine_audit",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_remove",
+          "new": "routine_remove",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_set",
+          "new": "routine_set",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_pause",
+          "new": "routine_pause",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_resume",
+          "new": "routine_resume",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_routine_actor_key",
+          "new": "routine_actor_key",
+          "count": 11
+        },
+        {
+          "op": "text_span",
+          "old": "_routine_caller_is",
+          "new": "routine_caller_is",
+          "count": 2
+        },
+        {
+          "op": "text_span",
+          "old": "_routines_bound_to",
+          "new": "routines_bound_to",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.src.mobe.core.app.application.workflows",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 7,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "src/mobe/core/app/application/workflows.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 7
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.src.mobe.core.edge.api.request_catalog.agent.destroy.__init__",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "src/mobe/core/edge/api/request_catalog/agent/destroy/__init__.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_routines_bound_to",
+          "new": "routines_bound_to",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.src.mobe.core.edge.api.request_catalog.agent.relations",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 19,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "src/mobe/core/edge/api/request_catalog/agent/relations.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_list",
+          "new": "routine_list",
+          "count": 3
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_status",
+          "new": "routine_status",
+          "count": 3
+        },
+        {
+          "op": "text_span",
+          "old": "_routine_actor_key",
+          "new": "routine_actor_key",
+          "count": 2
+        },
+        {
+          "op": "text_span",
+          "old": "_routine_caller_is",
+          "new": "routine_caller_is",
+          "count": 4
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 7
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.src.mobe.core.edge.api.request_catalog.routine.__init__",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 5,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "src/mobe/core/edge/api/request_catalog/routine/__init__.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_audit",
+          "new": "routine_audit",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_pause",
+          "new": "routine_pause",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_resume",
+          "new": "routine_resume",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_routine_caller_is",
+          "new": "routine_caller_is",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.src.mobe.core.edge.api.request_catalog.routine.control",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "src/mobe/core/edge/api/request_catalog/routine/control.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_add",
+          "new": "routine_add",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_remove",
+          "new": "routine_remove",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_set",
+          "new": "routine_set",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_routine_caller_is",
+          "new": "routine_caller_is",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.biz.routines.actors.test_routine_application_actor_wiring",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/biz/routines/actors/test_routine_application_actor_wiring.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.biz.routines.actors.test_routine_inflight_settlement",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/biz/routines/actors/test_routine_inflight_settlement.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_list",
+          "new": "routine_list",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.biz.routines.templates.test_routine_missing_graph_removal",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/biz/routines/templates/test_routine_missing_graph_removal.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.application.actors.destroy_confirmation.test_protocol",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/application/actors/destroy_confirmation/test_protocol.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_routines_bound_to",
+          "new": "routines_bound_to",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.agent.naming.test_recreate_after_destroy",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/agent/naming/test_recreate_after_destroy.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_routines_bound_to",
+          "new": "routines_bound_to",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.agent.selector_fence.test_selector_fence",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 10,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/agent/selector_fence/test_selector_fence.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_list",
+          "new": "routine_list",
+          "count": 2
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_status",
+          "new": "routine_status",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_routine_caller_is",
+          "new": "routine_caller_is",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 6
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.agent.test_relations_specs",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 15,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/agent/test_relations_specs.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_list",
+          "new": "routine_list",
+          "count": 3
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_status",
+          "new": "routine_status",
+          "count": 2
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 10
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.routine.control.support",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 8,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/routine/control/support.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_add",
+          "new": "routine_add",
+          "count": 2
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_remove",
+          "new": "routine_remove",
+          "count": 2
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_set",
+          "new": "routine_set",
+          "count": 2
+        },
+        {
+          "op": "text_span",
+          "old": "_routine_caller_is",
+          "new": "routine_caller_is",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.routine.control.test_control_errors",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/routine/control/test_control_errors.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_routine_caller_is",
+          "new": "routine_caller_is",
+          "count": 2
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.routine.control.test_control_real_results",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/routine/control/test_control_real_results.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.routine.test_routine_registry",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 8,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/routine/test_routine_registry.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_pause",
+          "new": "routine_pause",
+          "count": 2
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_resume",
+          "new": "routine_resume",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_routine_caller_is",
+          "new": "routine_caller_is",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 4
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.workflow.control.test_expansion",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/workflow/control/test_expansion.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.workflow.control.test_remote",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/workflow/control/test_remote.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.contracts.workflow.control.test_worker_outcomes",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/contracts/workflow/control/test_worker_outcomes.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.ipc.router_only.test_router_admission_guard",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/ipc/router_only/test_router_admission_guard.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.pac.authority.test_managed_owner",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 5,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/pac/authority/test_managed_owner.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.pac.projection.test_pac_list_overview",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/pac/projection/test_pac_list_overview.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.daemon.routing.addressing.test_id_form_routines",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 8,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/daemon/routing/addressing/test_id_form_routines.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_add",
+          "new": "routine_add",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_set",
+          "new": "routine_set",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "._routines_bound_to(",
+          "new": ".routines_bound_to(",
+          "count": 3
+        },
+        {
+          "op": "text_span",
+          "old": "``_routines_bound_to``",
+          "new": "``routines_bound_to``",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.integration.pac.expansion.test_e2e",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/integration/pac/expansion/test_e2e.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.integration.pac.expansion.test_remote",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/integration/pac/expansion/test_remote.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_workflow_caller",
+          "new": "workflow_caller",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.tests.shell.entrypoints.test_shell_daemon_port_closure",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "tests/shell/entrypoints/test_shell_daemon_port_closure.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_add",
+          "new": "routine_add",
+          "count": 1
+        },
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_remove",
+          "new": "routine_remove",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-routine.rename.scripts.verify.kernel_isolation_survey_retry_rules",
+      "kind": "reference_rule",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Rename DaemonApplication routine and workflow_caller members to public RoutinePort/WorkflowPort names (#1357 step 2, #1414).",
+      "source_path": "scripts/verify/kernel_isolation_survey_retry_rules.py",
+      "format": "text",
+      "operations": [
+        {
+          "op": "text_span",
+          "old": "_ipc_routine_remove",
+          "new": "routine_remove",
+          "count": 1
+        }
+      ]
+    }
+  ]
+}

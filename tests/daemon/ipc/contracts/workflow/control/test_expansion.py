@@ -198,7 +198,7 @@ def test_early_pac_error_survives_ipc_envelope(tmp_path, golden_daemon, monkeypa
     store.close()
     preview = _PreviewApplication(database, home, None)
     if case == "unauthorized":
-        monkeypatch.setattr(preview, "_workflow_caller", lambda params: "user:intruder")
+        monkeypatch.setattr(preview, "workflow_caller", lambda params: "user:intruder")
         monkeypatch.setattr(preview, "_workflow_creator", lambda source: source)
     params = {"graphId": graph_id, "nodeId": "missing" if case == "missing" else "slot", "yaml": child_document(1)}
     with pytest.raises(PacError) as raw:

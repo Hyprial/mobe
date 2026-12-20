@@ -1,8 +1,12 @@
 """Routine request bindings that preserve legacy admission."""
 
-from functools import partial
+from __future__ import annotations
 
-from mobe.core.edge.api.ipc.params import _required_string
+from collections.abc import Mapping
+from functools import partial
+from typing import Any
+
+from mobe.core.edge.api.ports import RoutineWorkflowPort
 from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import DaemonRequestError, IdempotencySpec, MethodError, MethodSpec, canonical_user_uri, ipc_errors
 
@@ -34,19 +38,30 @@ def _spec(name):
     )
 
 
-def _handle(app, params, *, method, trusted_message_origin=None):
-    caller = app._workflow_caller(params)
-    if method != "routine.audit" and app._routine_service is not None:
-        current = app._routine_service.status(name=_required_string(params.get("name"), "name"))
-        if caller != canonical_user_uri(app.owner) and not app._routine_caller_is(
-            caller, current["owner"], current.get("actor")
+def _handle(
+    app: RoutineWorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    method: str,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    del trusted_message_origin
+    caller = app.workflow_caller(params)
+    if method != "routine.audit":
+        current = app.routine_service_status(params.get("name"))
+        if (
+            current is not None
+            and caller != canonical_user_uri(app.owner)
+            and not app.routine_caller_is(
+                caller, current["owner"], current.get("actor")
+            )
         ):
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "caller does not own this routine")
     if method == "routine.audit":
-        return app._ipc_routine_audit()
+        return app.routine_audit()
     if method == "routine.pause":
-        return app._ipc_routine_pause(params)
-    return app._ipc_routine_resume(params)
+        return app.routine_pause(params)
+    return app.routine_resume(params)
 
 
 ROUTINE_BINDINGS = tuple(

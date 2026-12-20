@@ -88,7 +88,7 @@ SPECIAL_DISMISSALS = {
     "_write_recaps": "queue idle wait; each recap is attempted once",
     "_remove_agent_routines": "waits for accepted routine removals; it does not resubmit them",
     "_remove_registered_routine": "joins one accepted routine operation; it does not resubmit it",
-    "_ipc_routine_remove": "joins one accepted routine operation; it does not resubmit it",
+    "routine_remove": "joins one accepted routine operation; it does not resubmit it",
     "offer": "waits for one correlated dispatch decision; it does not replay the offer",
     "_record_failure": "records restart state; the classified harness policy owns replay",
     "invoke": "polls for one hook reply until its deadline; it does not resubmit the hook",

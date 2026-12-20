@@ -1,5 +1,11 @@
 """Read-only routine plan request and its existing domain projection."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from mobe.core.edge.api.ports import RoutinePort
 from mobe.core.edge.api.request_catalog.agent.relations import _LAUNCH
 from mobe.kernel import DaemonRequestError, IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
@@ -45,11 +51,17 @@ SPEC = MethodSpec(
 )
 
 
-def plan(app, params, *, trusted_message_origin=None):
+def plan(
+    app: RoutinePort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> dict[str, Any]:
+    del trusted_message_origin
     from mobe.error.routine import RoutineSchemaPortError
 
     try:
-        spec = app._routine_text_loader(params["yaml"], label=params["label"])
+        spec = app.load_routine_text(params["yaml"], label=params["label"])
     except RoutineSchemaPortError as error:
         raise DaemonRequestError(ipc_errors.ROUTINE_SCHEMA_ERROR, f"routine schema error: {error}") from error
     return {"plan": {

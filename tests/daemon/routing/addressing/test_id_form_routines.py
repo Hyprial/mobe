@@ -5,7 +5,7 @@ before the coordinator agent exists, so it is the name URI; the storage
 migration may later rewrite it to the coordinator's ``a.`` id URI.  Either
 spelling must resolve to the same local agent wherever a binding is
 compared with an agent: the coordinator launch identity check, the
-existing-coordinator restore answer, retirement, ``_routines_bound_to``
+existing-coordinator restore answer, retirement, ``routines_bound_to``
 (agent destroy) and ``agentsWithoutRoutine``.  Answers carry the official
 address.
 """
@@ -174,9 +174,9 @@ def test_routines_bound_to_the_coordinator_resolve_either_spelling(
         list=lambda: {"routines": [routine]}, close=lambda: None
     )
 
-    assert app._routines_bound_to(id_uri) == [routine]
-    assert app._routines_bound_to(NAME_URI) == [routine]
-    assert app._routines_bound_to(other) == []
+    assert app.routines_bound_to(id_uri) == [routine]
+    assert app.routines_bound_to(NAME_URI) == [routine]
+    assert app.routines_bound_to(other) == []
 
 
 def _routable(app) -> None:
@@ -221,7 +221,7 @@ def test_routine_set_keeps_a_binding_migrated_to_the_id_uri(
     app, id_uri = coordinator
     _routine_ipc(app, _routine(id_uri), monkeypatch)
 
-    assert app._ipc_routine_set({"name": "selfdrive", "yaml": "x"}) == {"ok": True}
+    assert app.routine_set({"name": "selfdrive", "yaml": "x"}) == {"ok": True}
 
 
 def test_legacy_routine_add_sees_a_coordinator_owned_under_its_id_uri(
@@ -235,7 +235,7 @@ def test_legacy_routine_add_sees_a_coordinator_owned_under_its_id_uri(
     app._transport = None
 
     with pytest.raises(DaemonRequestError) as failure:
-        app._ipc_routine_add({"yaml": "x", "actor": "user:owner"})
+        app.routine_add({"yaml": "x", "actor": "user:owner"})
 
     assert failure.value.code == "ROUTINE_COORDINATOR_CONFLICT"
 
@@ -336,7 +336,7 @@ def test_routine_caller_matches_its_borrowed_actor_in_either_spelling(
 ) -> None:
     app, id_uri = coordinator
     _borrowing(app, _produces(stored, id_uri))
-    monkeypatch.setattr(app, "_workflow_caller", lambda _params: _produces(caller, id_uri))
+    monkeypatch.setattr(app, "workflow_caller", lambda _params: _produces(caller, id_uri))
 
     result = app.handle(method, {"name": "selfdrive"})
 
@@ -355,7 +355,7 @@ def test_routine_caller_naming_another_agent_stays_refused(
     app, id_uri = coordinator
     other = app.agents.create("other").uri
     _borrowing(app, id_uri)
-    monkeypatch.setattr(app, "_workflow_caller", lambda _params: other)
+    monkeypatch.setattr(app, "workflow_caller", lambda _params: other)
 
     if method == "routine.list":
         assert app.handle(method, {})["routines"] == []

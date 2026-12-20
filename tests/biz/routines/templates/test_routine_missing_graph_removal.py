@@ -34,7 +34,7 @@ def test_removal_joins_graph_owner_and_only_ignores_absence(
     app._restore_done.set()
     app._inbox = app._harnesses = app._presence = object()
     app.owner = "test"
-    app._workflow_caller = lambda params: "user:test"
+    app.workflow_caller = lambda params: "user:test"
     app._routine_service = service
     app._routine_coordinator = None
     app._transport = None

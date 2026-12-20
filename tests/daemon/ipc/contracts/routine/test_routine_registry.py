@@ -5,6 +5,7 @@ import pytest
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.ipc.contracts.agent.test_relations_specs import app as app
+from tests.support.application_port import FakeRoutineWorkflowPort
 
 
 METHODS = ("routine.audit", "routine.pause", "routine.resume")
@@ -12,8 +13,8 @@ METHODS = ("routine.audit", "routine.pause", "routine.resume")
 
 @pytest.mark.parametrize("method", METHODS)
 def test_routine_declared_and_preserves_caller_admission(method):
-    class App:
-        def _workflow_caller(self, params):
+    class App(FakeRoutineWorkflowPort):
+        def workflow_caller(self, params):
             raise DaemonRequestError("PAC_PRINCIPAL_UNVERIFIED", "caller is not bound", {"cause": "CALLER_NOT_AUTHORIZED"})
 
     assert method in METHOD_REGISTRY
@@ -25,19 +26,17 @@ def test_routine_declared_and_preserves_caller_admission(method):
 
 @pytest.mark.parametrize("method", ["routine.pause", "routine.resume"])
 def test_routine_owner_gate_precedes_business_action(method):
-    class Service:
-        def status(self, *, name):
+    class App(FakeRoutineWorkflowPort):
+        owner = "owner"
+
+        def routine_service_status(self, name):
             assert name == "r"
             return {"owner": "user:other", "actor": None}
 
-    class App:
-        owner = "owner"
-        _routine_service = Service()
-
-        def _workflow_caller(self, params):
+        def workflow_caller(self, params):
             return "user:other-caller"
 
-        def _routine_caller_is(self, caller, owner, actor):
+        def routine_caller_is(self, caller, *principals):
             return False
 
     assert method in METHOD_REGISTRY
@@ -96,14 +95,11 @@ def test_all_routine_methods_are_declared_and_the_family_is_closed():
 def test_owner_lookup_keeps_original_port_error(method):
     from mobe.core.app.application.ports import RoutinePortError
 
-    class Service:
-        def status(self, *, name):
+    class App(FakeRoutineWorkflowPort):
+        def routine_service_status(self, name):
             raise RoutinePortError("ROUTINE_NOT_FOUND", "missing", {"source": "status"})
 
-    class App:
-        _routine_service = Service()
-
-        def _workflow_caller(self, params):
+        def workflow_caller(self, params):
             return "user:owner"
 
     with pytest.raises(RoutinePortError) as caught:
@@ -155,21 +151,19 @@ def test_three_methods_over_isolated_socket(app):
     ("routine.resume", "ROUTINE_COMMAND_TIMEOUT"),
 ])
 def test_mutation_errors_keep_code_and_message(method, code):
-    class Service:
-        def status(self, *, name):
+    class App(FakeRoutineWorkflowPort):
+        owner = "owner"
+
+        def routine_service_status(self, name):
             return {"owner": "user:owner", "actor": None}
 
-    class App:
-        owner = "owner"
-        _routine_service = Service()
-
-        def _workflow_caller(self, params):
+        def workflow_caller(self, params):
             return "user:owner"
 
-        def _ipc_routine_pause(self, params):
+        def routine_pause(self, params):
             raise DaemonRequestError(code, "routine refused")
 
-        _ipc_routine_resume = _ipc_routine_pause
+        routine_resume = routine_pause
 
     with pytest.raises(DaemonRequestError) as caught:
         METHOD_REGISTRY.invoke(App(), method, {"name": "daily"})
