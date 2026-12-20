@@ -4,7 +4,7 @@
 
 > **用词（owner 2026-12-20 裁定，见[总旅程裁定](../../overview.md#owner-裁定-2026-12-20)）**　原型界面上的“接入 AI”“AI 引擎”保留原样，便于对照 HTML。它们混了两件事：选哪个 AI 程序干活是 **harness**（每个 Agent 的第一个叫默认 harness）；在模型网关 Magpie 登录的服务商账号或保存的 Key 是**本机模型账号**，属于设备、本机所有 Agent 共用。正式产品按 [Agent 配置旅程](../../agent-config/journey.md)写。
 
-当前验收标准见 [Issue #1265](https://github.com/Hyprial/mobe/issues/1265)。针对 [Issue #912](https://github.com/Hyprial/mobe/issues/912)，原型把安装引导放在选 harness 和添加本机模型账号的操作中。**安装 mobe 时不捆绑 Magpie。登录、入群和群聊都不要求安装额外工具。**
+当前验收标准见 [Issue #1265](/../../issues/1265)。针对 [Issue #912](/../../issues/912)，原型把安装引导放在选 harness 和添加本机模型账号的操作中。**安装 mobe 时不捆绑 Magpie。登录、入群和群聊都不要求安装额外工具。**
 
 ## 打开两个窗口
 

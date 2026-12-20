@@ -2,7 +2,7 @@
 
 ## 1 总览
 
-P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一编号下的分支按目标选用。编号不随页面改名或顺序调整而改变。按当前任务选起点，按 [#1265](https://github.com/Hyprial/mobe/issues/1265) 的四项标准逐步核对。
+P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一编号下的分支按目标选用。编号不随页面改名或顺序调整而改变。按当前任务选起点，按 [#1265](/../../issues/1265) 的四项标准逐步核对。
 
 | 可复用环节 | 电脑 | 手机路径 |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一�
 
 **继承规则。** 通用操作和恢复方式只在本页维护。场景引用稳定编号，补充角色、对象、交接条件和例外。通用标准变化时，同次检查所有引用场景和泳道图。新增独立操作使用新编号，停用编号保留去向，不挪给其他操作。
 
-陈瑞华已确认[0.6.0 手机首版范围](../mobile-v1-scope.md)和电脑分流方案。设备条件、Allen 的反馈和真机结果仍待核实。参见[功能模块图](../product-modules.md)与 [Issue #1340](https://github.com/Hyprial/mobe/issues/1340)。
+陈瑞华已确认[0.6.0 手机首版范围](../mobile-v1-scope.md)和电脑分流方案。设备条件、Allen 的反馈和真机结果仍待核实。参见[功能模块图](../product-modules.md)与 [Issue #1340](/../../issues/1340)。
 
 **每版验收。** 先核对本版涉及的通用环节，再验证场景中的角色交接和实际结果。用已知任务对照成功、失败、恢复和重复记录。按实际版本保存通过情况、数据缺口和复算结果。数据可采集与用户行为达标分别记录，数据口径见[数据需求与验收标准](../data-requirements.md)，课堂交接见[Build 课堂](scenarios/build-classroom/README.md)。
 
@@ -35,23 +35,23 @@ P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一�
 
 | 日期 | 修改摘要 | 关联 Issue | 版本 |
 | --- | --- | --- | --- |
-| 2026-12-20 | 按 owner 裁定改写：手机离不开电脑，课程问答经配对电脑；“AI 引擎 / 接入 AI”改为默认 harness 与本机模型账号。链接 Agent 配置与手机配对两份旅程。原要求在标注中保留 | [#1345](https://github.com/Hyprial/mobe/issues/1345) · [裁定](#owner-裁定-2026-12-20) | 当前页 |
-| 2026-12-20 | P6 补充分享前试问。沿用原编号 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [83664f69f](https://github.com/Hyprial/mobe/blob/83664f69f5d0c3c19c5fde78f1eb3d7fbf71bc58/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 各版共用一份数据需求，旅程步骤不变 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [d1287515d](https://github.com/Hyprial/mobe/blob/d1287515d9be2cb15d28485553d00cdd64c0e8c6/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 手机首版调整为 0.6.0。补充各版数据核对要求 | [#1346](https://github.com/Hyprial/mobe/issues/1346) | [95d447ea1](https://github.com/Hyprial/mobe/blob/95d447ea15f42a3782756facf6ed7b422ea8dcd2/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 新增不依赖个人电脑的课程问答与恢复标准 | [#1340](https://github.com/Hyprial/mobe/issues/1340) | [cb90562eb](https://github.com/Hyprial/mobe/blob/cb90562ebb03fcc1739beee65b0f67c639f98eec/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 将四项通用验证材料归入 overview_materials，操作和通过标准不变 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [83f50acb8](https://github.com/Hyprial/mobe/blob/83f50acb8caeba337ca96579d15f2f9ab9821a5c/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 按已确认的手机首版方案更新电脑分流、配对与跨端验收 | [#1340](https://github.com/Hyprial/mobe/issues/1340) | [cbdd12840](https://github.com/Hyprial/mobe/blob/cbdd128400cd68357a29f89f765f613083191e3d/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 明确总旅程与场景的维护方式，更新课堂入口 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [1aa7e7b87](https://github.com/Hyprial/mobe/blob/1aa7e7b876a5615e97c07b2f8e44343fc5c3678b/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 补充 P7 找回服务并用于新任务的路径 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [e52c0e27f](https://github.com/Hyprial/mobe/blob/e52c0e27f5f69b154df6e0803a7ecb9b534fd903/docs/design/user-journey/overview.md) |
-| 2026-12-19 | 分开通用操作与课堂场景，六项取舍恢复为待确认 | [#1345](https://github.com/Hyprial/mobe/issues/1345) | [4d067aba3](https://github.com/Hyprial/mobe/blob/4d067aba374747306a4f089a835a480d82c8752b/docs/design/user-journey/overview.md) |
-| 2026-12-19 | 首次整理两端旅程。此版对手机范围的判断已撤回 | [#1340](https://github.com/Hyprial/mobe/issues/1340) | [80bcd06ce](https://github.com/Hyprial/mobe/blob/80bcd06ced260e50ae5a30378c8fc043d1f7fec8/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 按 owner 裁定改写：手机离不开电脑，课程问答经配对电脑；“AI 引擎 / 接入 AI”改为默认 harness 与本机模型账号。链接 Agent 配置与手机配对两份旅程。原要求在标注中保留 | [#1345](/../../issues/1345) · [裁定](#owner-裁定-2026-12-20) | 当前页 |
+| 2026-12-20 | P6 补充分享前试问。沿用原编号 | [#1345](/../../issues/1345) | [83664f69f](/../../blob/83664f69f5d0c3c19c5fde78f1eb3d7fbf71bc58/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 各版共用一份数据需求，旅程步骤不变 | [#1345](/../../issues/1345) | [d1287515d](/../../blob/d1287515d9be2cb15d28485553d00cdd64c0e8c6/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 手机首版调整为 0.6.0。补充各版数据核对要求 | [#1346](/../../issues/1346) | [95d447ea1](/../../blob/95d447ea15f42a3782756facf6ed7b422ea8dcd2/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 新增不依赖个人电脑的课程问答与恢复标准 | [#1340](/../../issues/1340) | [cb90562eb](/../../blob/cb90562ebb03fcc1739beee65b0f67c639f98eec/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 将四项通用验证材料归入 overview_materials，操作和通过标准不变 | [#1345](/../../issues/1345) | [83f50acb8](/../../blob/83f50acb8caeba337ca96579d15f2f9ab9821a5c/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 按已确认的手机首版方案更新电脑分流、配对与跨端验收 | [#1340](/../../issues/1340) | [cbdd12840](/../../blob/cbdd128400cd68357a29f89f765f613083191e3d/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 明确总旅程与场景的维护方式，更新课堂入口 | [#1345](/../../issues/1345) | [1aa7e7b87](/../../blob/1aa7e7b876a5615e97c07b2f8e44343fc5c3678b/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 补充 P7 找回服务并用于新任务的路径 | [#1345](/../../issues/1345) | [e52c0e27f](/../../blob/e52c0e27f5f69b154df6e0803a7ecb9b534fd903/docs/design/user-journey/overview.md) |
+| 2026-12-19 | 分开通用操作与课堂场景，六项取舍恢复为待确认 | [#1345](/../../issues/1345) | [4d067aba3](/../../blob/4d067aba374747306a4f089a835a480d82c8752b/docs/design/user-journey/overview.md) |
+| 2026-12-19 | 首次整理两端旅程。此版对手机范围的判断已撤回 | [#1340](/../../issues/1340) | [80bcd06ce](/../../blob/80bcd06ced260e50ae5a30378c8fc043d1f7fec8/docs/design/user-journey/overview.md) |
 
 在仓库根目录运行 `git log --follow -- docs/design/user-journey/overview.md` 查看提交历史。一次合并若只保留一个提交，可从上表打开合并前的快照。
 
 ## 2 电脑 P0–P8
 
-完成 P0、P1 后按目标分流。个人问答走 P2。组织协作走 P3，按需经 P4 联系成员，群聊走 P5。使用服务前先按 P7 核对授权。创建 Agent 或分享前试问走 P6，管理设备走 P8。回访者直接找上次的会话或任务。P0、P1 说明安装和登录入口，不改变 [#1265 登录后的验收范围](https://github.com/Hyprial/mobe/blob/4e4b15bd436a46762f0017676e371d29d213d27b/docs/design/user-journey/dual-demo-522/README.md)。
+完成 P0、P1 后按目标分流。个人问答走 P2。组织协作走 P3，按需经 P4 联系成员，群聊走 P5。使用服务前先按 P7 核对授权。创建 Agent 或分享前试问走 P6，管理设备走 P8。回访者直接找上次的会话或任务。P0、P1 说明安装和登录入口，不改变 [#1265 登录后的验收范围](/../../blob/4e4b15bd436a46762f0017676e371d29d213d27b/docs/design/user-journey/dual-demo-522/README.md)。
 
 | 编号与任务 | 开始前 | 操作路径 | 通过标准 | 失败与恢复 |
 | --- | --- | --- | --- | --- |
@@ -110,4 +110,4 @@ P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一�
 
 **分开核对三种结果。** 课程服务或配对电脑接受发送要查原发送标识对应的唯一回执。收件人收到要在对方会话中核对发送人和消息内容。Agent 答复要在原会话核对答复者、所回应的问题和实际答案。每项单独记录，缺少收件端证据时不能仅凭电脑回执判定已送达。
 
-实测时分别记录版本、系统、起点、操作结果、恢复动作与证据。按[真机验证计划](../tauri-mobile-client-core-2026-12-06.md)区分局域网收发、切换恢复和异地网络。进度以 [GitHub 项目](https://github.com/orgs/Hyprial/projects/1)的“用户旅程”视图为准。
+实测时分别记录版本、系统、起点、操作结果、恢复动作与证据。按[真机验证计划](../tauri-mobile-client-core-2026-12-06.md)区分局域网收发、切换恢复和异地网络。进度以 GitHub 组织项目 1的“用户旅程”视图为准。

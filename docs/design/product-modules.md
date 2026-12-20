@@ -1,6 +1,6 @@
 # mobe 功能模块与两端分工
 
-2026-12-20 · [产品讨论 #1340](https://github.com/Hyprial/mobe/issues/1340) · [0.6.0 手机 v1 功能范围](mobile-v1-scope.md) · [总旅程](user-journey/overview.md) · [数据需求与验收](data-requirements.md) · [验收跟踪 #1346](https://github.com/Hyprial/mobe/issues/1346)
+2026-12-20 · [产品讨论 #1340](/../../issues/1340) · [0.6.0 手机 v1 功能范围](mobile-v1-scope.md) · [总旅程](user-journey/overview.md) · [数据需求与验收](data-requirements.md) · [验收跟踪 #1346](/../../issues/1346)
 
 ## 功能模块图
 
@@ -63,6 +63,6 @@ Build 课堂复用组织、会话、Agent、服务与权限模块。老师按 P6
 
 ## 核对依据
 
-- 电脑端核对[页面清单](../../gui/src/state/routes.ts)、[侧栏](../../gui/src/app/shell/Sidebar.tsx)和[首次使用实测 #1265](https://github.com/Hyprial/mobe/issues/1265#issuecomment-7861351289)。
-- 手机端核对[#1340 的现状说明](https://github.com/Hyprial/mobe/issues/1340)、[配对接口](../../src/mobe/core/edge/api/request_catalog/mobile/methods.py)、[手机连接代码](../../gui/src/app/backend/mobile-shell.tsx)和[跨端架构](tauri-mobile-client-core-2026-12-06.md)。
-- 实测结论按版本记录在[验收跟踪 #1346](https://github.com/Hyprial/mobe/issues/1346)。[手机验证计划](../guides/mobile-g1-g3-verification.md)只说明测试方法。更新现状时标注核对日期和证据，调整目标时同步范围文档和受影响的旅程。
+- 电脑端核对[页面清单](../../gui/src/state/routes.ts)、[侧栏](../../gui/src/app/shell/Sidebar.tsx)和[首次使用实测 #1265](/../../issues/1265#issuecomment-7861351289)。
+- 手机端核对[#1340 的现状说明](/../../issues/1340)、[配对接口](../../src/mobe/core/edge/api/request_catalog/mobile/methods.py)、[手机连接代码](../../gui/src/app/backend/mobile-shell.tsx)和[跨端架构](tauri-mobile-client-core-2026-12-06.md)。
+- 实测结论按版本记录在[验收跟踪 #1346](/../../issues/1346)。[手机验证计划](../guides/mobile-g1-g3-verification.md)只说明测试方法。更新现状时标注核对日期和证据，调整目标时同步范围文档和受影响的旅程。

@@ -2,7 +2,7 @@
 
 ## 总旅程
 
-[电脑与手机总旅程](overview.md)维护通用操作、稳定编号、验收标准和[版本记录](overview.md#版本记录)。另见[功能模块图](../product-modules.md)、[手机首版范围](../mobile-v1-scope.md)和[数据需求与验收](../data-requirements.md)。相关讨论见 [Issue #1340](https://github.com/Hyprial/mobe/issues/1340)。
+[电脑与手机总旅程](overview.md)维护通用操作、稳定编号、验收标准和[版本记录](overview.md#版本记录)。另见[功能模块图](../product-modules.md)、[手机首版范围](../mobile-v1-scope.md)和[数据需求与验收](../data-requirements.md)。相关讨论见 [Issue #1340](/../../issues/1340)。
 
 ## 场景旅程
 
@@ -17,7 +17,7 @@
 | 案例 | 验证材料 |
 | --- | --- |
 | 首次使用与个人问答（P0–P2） | [首次对话](overview_materials/first-conversation/journey.yaml) · [操作卡片](overview_materials/first-conversation/guide-cards.md) |
-| [外部用户加入服务群并获得回复 · Issue #1279](https://github.com/Hyprial/mobe/issues/1279)（P3–P5） | [双人演示](overview_materials/dual-demo-522/README.md) · [Issue #1265](https://github.com/Hyprial/mobe/issues/1265) |
+| [外部用户加入服务群并获得回复 · Issue #1279](/../../issues/1279)（P3–P5） | [双人演示](overview_materials/dual-demo-522/README.md) · [Issue #1265](/../../issues/1265) |
 | 群聊与动态（P5） | [下方验收清单](#群聊与动态) · [场景数据](overview_materials/group-feed.yaml) · [分享](recording/share-via-feishu/README.md) · [删除](recording/withdraw-post/SCRIPT.md) · [回复恢复](recording/reply-recovery/journey.yaml) |
 | 跨成员接力（P5、P6） | [任务交接](overview_materials/member-agent-handoff.yaml) · [录制脚本](recording/member-agent-handoff/SCRIPT.md) |
 

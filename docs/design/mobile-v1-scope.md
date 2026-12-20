@@ -1,8 +1,8 @@
 # 手机首版范围
 
-产品方向与路线图 → 0.6.0 手机首版（规划中） · [路线图中的手机首版目标](https://github.com/Hyprial/mobe/issues/1340#issuecomment-7881413620) · [Issue #1340](https://github.com/Hyprial/mobe/issues/1340)
+产品方向与路线图 → 0.6.0 手机首版（规划中） · [路线图中的手机首版目标](/../../issues/1340#issuecomment-7881413620) · [Issue #1340](/../../issues/1340)
 
-2026-12-20，陈瑞华已确认以下产品方案。首批学生的设备条件和 Allen 的反馈仍待核实。开发与实测状态另见 [Issue #1346](https://github.com/Hyprial/mobe/issues/1346)。
+2026-12-20，陈瑞华已确认以下产品方案。首批学生的设备条件和 Allen 的反馈仍待核实。开发与实测状态另见 [Issue #1346](/../../issues/1346)。
 
 ## 目标与分工
 
