@@ -383,7 +383,8 @@ def test_member_choices_skip_malformed_rows_and_mark_partial():
     reply = accounts.model_choices("codex")
     assert [x["id"] for x in reply["models"]] == ["group/team", "good/demo", "good/kept"]
     assert reply["partial"] is True
-    providers[:] = [{**good, "models": good["models"][:2]}]
+    disabled = {key: value for key, value in good.items() if key != "ready"}
+    providers[:] = [{**good, "models": good["models"][:2]}, {**disabled, "id": "parked", "off": True}]
     groups[:] = [{"id": "group/team"}]
     assert "partial" not in accounts.model_choices("codex")
     for state, detail in (({"providers": {}}, "directory_shape"),

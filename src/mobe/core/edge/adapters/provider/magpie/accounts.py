@@ -257,7 +257,8 @@ def _selection_rows(state, dropped):
     counts = Counter(row["id"] for row in rows)
     kept = [
         row for row in rows
-        if counts[row["id"]] == 1 and type(row.get("off")) is bool and type(row.get("ready")) is bool
+        if counts[row["id"]] == 1 and type(row.get("off")) is bool
+        and (row["off"] or type(row.get("ready")) is bool)
     ]
     if len(kept) != len(state["providers"]):
         dropped.append("provider")

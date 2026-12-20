@@ -7,6 +7,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { DomainError } from '../../../../src/client';
 import type { AgentCellGetResult } from '../../../../src/client/generated/types';
 import { agentsModule } from '../../../../src/app/routes/agents';
 import { connectContractMock } from '../../../../src/dev/contract-mock/index';
@@ -19,6 +20,7 @@ import {
   type AgentEditControllerInput,
   type AgentEditPorts,
 } from '../../../../src/features/agents/impl/edit/use-agent-edit-controller';
+import { describeCatalogFailure } from '../../../../src/features/agents/impl/edit/model/failure';
 import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 import type { Selection } from '../../../../src/dev/contract-mock/index';
 
@@ -982,6 +984,18 @@ describe('agents route module ports and availability', () => {
     expect(refused.model.readModelChoices).toBeUndefined();
     expect(refused.panel.readMember).toBeDefined();
     expect(refused.panel.readMember).toBe(refused.model.readMember);
+  });
+
+  it('carries the daemon reason and the partial flag from the contract to the picker port', async () => {
+    const failing = await connectContractMock({ scenario: 'success', cases: { 'user.provider.models': 'unavailable' } });
+    const refusal = await createAgentPorts(failing.connection).model.readModelChoices?.('codex', new AbortController().signal)
+      .then(() => null, (error: unknown) => error);
+    expect(refusal).toBeInstanceOf(DomainError);
+    expect(refusal).toMatchObject({ code: 'SERVICE_UNAVAILABLE', data: { reason: 'gateway-timeout' } });
+    expect(describeCatalogFailure(refusal)).toBe('模型网关未及时响应（gateway-timeout）');
+    const partial = await connectContractMock({ scenario: 'success', cases: { 'user.provider.models': 'partial' } });
+    const result = await createAgentPorts(partial.connection).model.readModelChoices?.('pi', new AbortController().signal);
+    expect(result?.partial).toBe(true);
   });
 
   it('leaves out a port the catalog refuses', async () => {
