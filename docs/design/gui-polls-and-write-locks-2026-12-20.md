@@ -10,7 +10,7 @@
 - **两把锁不能都去掉。**CRDT 合并让写入**不需要排序**，但每个内存中的 pycrdt Doc 和每个 space 的提交日志仍然只能**一次一个写者**。
   - 全局 `_FILE_LOCK` 可以去掉，改为按会话的锁。
   - space 的单写者不能靠 CRDT 去掉。每条消息写入都同时改该 space 共享的 tree Doc，并经同一个 `batch.pending` 提交。另外，消息写本来就不在调用线程上取 `authority_lock`。
-- **因此「不同会话并发写的延迟随 N 平坦」要三件事一起做：**去掉全局锁，space actor 批量提交，快照读不排提交队列。只换锁不会变平（§B.6 实测）。
+- **因此「不同会话并发写的延迟随 N 平坦」不能靠换锁得到。**调用方采样显示，space 的唯一写者被调用线程上的读取饿住，其中大部分读取来自每条消息重复做的归属解析。先减少这些读取（G0、G5、G2），再换成按会话的锁，最后做批量提交（G1）。只换锁不会变平，实测还可能变慢（§B.6）。
 
 ## 现状证据
 
@@ -117,7 +117,7 @@
   - `write_text`、`mkdir` 等属于 `_SPACE_STATE_METHODS`（`document/model.py:70-83`），在构造 `authority_lock` 之前就转交给每个 space 唯一的 actor（`space_state.py:424-509`）。
   - actor 的 lane 只有一个 worker，提交时持有 `_space_lock(space)`。
   - 调用线程在 `space_state.py:489` 等待时，持有的是全局 `_FILE_LOCK`，不是 space 锁。
-  - 走 `model.py:287` 的只有读取类方法：`read_text`、`read_text_snapshot`、`stat` 等。那 35.9% 因此是读取在排 lane worker 的提交。采样只保留了叶子帧，具体是哪个调用方的读取没有归属，记 UNKNOWN。
+  - 走 `model.py:287` 的只有读取类方法：`read_text`、`read_text_snapshot`、`stat`、`space_meta`、`members` 等。调用方采样（B.6）显示这些读取约三分之二来自归属解析，约三分之一来自群文件预读，快照读与回读合计不到 2%。
 - **一次消息写入改两份 Doc：**
   - 该文件的内容 Doc；
   - 该 space **共享**的 tree Doc（该文件行的 `required_content_frontier`、大小和摘要）。
@@ -159,16 +159,19 @@
 
 **准入随锁一起改（同一切片，不作为后续）：**全局锁去掉后，N 个并行写者可能超过 space 命令队列 64 或 effect 预留 32，此时得到 `resource-exhausted`，不再排队。`update_blocks` 对它做有界退避重试，另加一个按进程的并发上限，具体值由测试定。测试必须用超过 64 个写者，N=20 测不出来。
 
-### B.5 让不同会话真正并行（#1547）
+### B.5 让不同会话真正并行（#1547、#1546、#1550）
 
-以下都保持「每个 space 一个写者」，不改存储格式：
+以下都保持「每个 space 一个写者」，不改存储格式。顺序按 B.6 的调用方采样排定：
 
-- **G1 批量提交：**space actor 一次取空邮箱中的全部写命令，各自做 Doc 操作，然后只提交**一次** `StateStore` 批次：一个 `batch.pending`，一组 fsync。随后一次性做提交后 effect，并给每条命令各自的结果。k 条消息的 fsync 从约 5k 次降到约 5 次。批次失败时其中每条写入都失败，由各自调用方按现有规则处理；失败恢复按批次进行，`StateStoreBroken` 仍丢弃该 space 的 Doc。
-- **G2 快照读不排队：**每次提交后发布不可变的 `(version, text)` 文档快照，与现有向量表的做法相同。`read_text_snapshot`、`stat` 与回读改从快照回答，不再取 `_space_lock`。
-- **G3 少一次往返：**写命令返回它提交的值，回读改用这份结果。这仍是「读回已存的内容」，只是由存储它的 actor 回答。
-- **不采用 G4：**按文档拆 `batch.pending`，并把 tree 行更新移出热路径，只有这样不同文件的提交才能在同一 space 内真正并行。它改变 OrgFS 设计 §2.4，需要负责人另行决定。先测 G1–G3 的效果。
+1. **G0 缓存归属解析（#1547）：**每条群消息的 `read_status`、`write_space`、`read_spaces` 都经 `home_spaces` → `_matches_home`（`app/composition/cells/spaces.py:135-160`），对每个 owner home space 读一次 `space_meta` 和 `members`，每条消息要读好几次。这些读取占全部处理中样本的 25–30%。改为按 meta 文档已提交版本失效的快照：本地与远端的成员变更都会推进该版本，避免把写入路由到 owner 已不独占的 space。
+2. **G5 每条命令只取一次 space 锁（#1547）：**lane worker 提交后为调用 `registry.end_command()` 再取一次 `_space_lock`（`coordinator/host.py:210-214`），这一次等待占 worker 样本的 22–25%。把它并入同一次持锁，或改为无锁解除钉住。
+3. **G2 快照读不排队（#1547）：**每次提交后发布不可变的 `(version, text)` 文档快照，与现有向量表的做法相同。`read_text_snapshot`、`stat`、已提交文档的 `read_text` 与回读改从快照回答，不再取 `_space_lock`。这去掉剩余的读取队列和写者饥饿。
+4. **会话锁（#1546，B.4）：**前三步去掉读压力之后才有收益。可以并行开发，但只在 #1547 合入后、交错复测不劣于基线时合入。
+5. **G1 批量提交（#1550）：**space actor 一次取空邮箱中的全部写命令，各自做 Doc 操作，然后只提交**一次** `StateStore` 批次：一个 `batch.pending`。k 条消息的 fsync 级步骤从约 5k 次降到约 k+4 次。fsync 类工作约占 worker 忙时的 50–55%，所以 G1 最多省下约一半服务时间。批次失败时其中每条写入都失败，由各自调用方按现有规则处理；失败恢复按批次进行，`StateStoreBroken` 仍丢弃该 space 的 Doc。
+6. **G3 少一次往返（#1550）：**写命令返回它提交的值，回读改用这份结果。这仍是「读回已存的内容」，只是由存储它的 actor 回答。
+7. **不采用 G4：**按文档拆 `batch.pending`，或让内容写入不取 space 锁。只有这样不同文件的提交才能在同一 space 内真正并行，但它改变 OrgFS 设计 §2.4，需要负责人另行决定。先测 G0–G3 的效果。
 
-**KP-213：**会话锁和 G1–G3 都不新增 actor 回合内的阻塞等待。`with lock:` 不在扫描范围内。G1 在已有的 space actor 内完成。按会话建 actor 会新增 `tell` 加等待，因此不采用。
+**KP-213：**以上都不新增 actor 回合内的阻塞等待。`with lock:` 不在扫描范围内。G1 在已有的 space actor 内完成。按会话建 actor 会新增 `tell` 加等待，因此不采用。
 
 ### B.6 原型实测
 
@@ -186,13 +189,40 @@
 
 单位为 ms，是 IPC 发出到收到回执的时间。
 
-- **结果：**每一次运行，N=20 都是 N=1 的 15–80 倍，原型没有让曲线变平。两组之间的差异小于负载波动，延迟差记 UNKNOWN。
+- **第一组结果：**每一次运行，N=20 都是 N=1 的 15–80 倍，原型没有让曲线变平。两组之间的差异小于负载波动，延迟差记 UNKNOWN。
 - **排队点转移（原型加采样，N=20，17 649 个处理中样本）：**
   - `_FILE_LOCK` 处 0%，基线为 54.9%；
   - `space_state.py:489` 等待 space actor 唯一 worker 完成提交 53.1%；
   - `model.py:287` 调用线程上的读取等待该 worker 持有的 `_space_lock` 44.0%；
   - N=5 形状相同。
-- **结论：**去掉全局锁后，不同会话的预读和回调可以重叠，但提交仍在每个 space 一个 worker 上串行，读取排在提交之后。要让延迟变平，还需要 B.5 的 G1 和 G2。只换锁做不到。
+- **第二组：交错采样并记录调用方帧。**基线、原型、基线、原型，每层 10 轮，N=1 与 N=20。负载高时只比较占比和 makespan/N。
+
+| 运行 | N=20 时 load | makespan/N（ms） |
+|---|---:|---:|
+| 基线 1 | 55 | 45.6 |
+| 原型 1 | 100 | 75.1 |
+| 基线 2 | 51 | 98.1 |
+| 原型 2 | 71 | 121.8 |
+
+两组配对中原型都更慢。原型运行时负载也更高，所以方向未证实，但与下面的写者饥饿一致。
+
+| 处理中样本的等待点（N=20） | 基线 1 | 基线 2 | 原型 1 | 原型 2 |
+|---|---:|---:|---:|---:|
+| `_FILE_LOCK`（全部来自 `GroupLog._append`） | 51.5% | 52.8% | — | — |
+| 写入等待 space actor（`space_state.py:489`） | 6.3% | 6.3% | 48.3% | 47.0% |
+| `authority_lock`（`model.py:287`）合计 | 39.7% | 37.8% | 49.3% | 50.3% |
+| 　其中归属解析 `_matches_home` | 26.0% | 25.3% | 29.7% | 30.4% |
+| 　其中 `GroupLog._read_files` | 12.4% | 11.2% | 13.1% | 12.8% |
+| 　其中快照读与回读 | 1.3% | 1.2% | 6.5% | 7.1% |
+
+- **lane worker 自身（基线 / 原型）：**
+  - 等待自己的 `_space_lock` 占 31% / 41–43%，其中提交后为 `end_command` 再次取锁占 22% / 25%；
+  - `batch.pending` 写入、fsync、改名与目录 fsync 占 36–37% / 28%；
+  - 增量追加与 fsync 占 14–15% / 12%；
+  - 提交后 effect 占 9–11%；
+  - Doc 操作、tree 行与登记约 3%。
+- **结论：**`_space_lock` 是不公平的 `RLock`。去掉全局锁后，20 个线程同时读取，唯一写者等自己的锁更久。所以只换锁没有收益，甚至可能变慢。先做 G0、G5、G2 去掉读压力，再换锁，最后批量提交。
+- **未测：**N=40 的准入检查在两组都因测量器连接被拒（`ECONNREFUSED`）失败，原因未查，记 BLOCKED。超过 32 个并发写者时是否会得到 `resource-exhausted`，记 UNKNOWN。
 - 这组数字只用于判断排队点，不作为收益估计。每一步在安静主机或固定 CPU 上，用 reference-abi 和 native 交替复测。
 
 ### B.7 测试
@@ -203,6 +233,8 @@
 | 同会话并发写不丢消息 | `groups/test_group_log.py:283` 等 | M>2 线程跨两个会话，逐条核对不丢；`associate` 与根群成员变更并发 |
 | 超过队列上限时不报错 | 无 | 超过 64 个并发写者，结果为有界等待而不是 `resource-exhausted` |
 | 跨副本收敛 | `orgfs/contracts/multinode/test_convergence.py` 等 | G1：一次批量提交包含多个文件和一条远端更新，重开后收敛 |
+| G0 归属缓存不过期 | 无 | 本地与远端成员变更后，下一次写入按新成员表选择 space；缓存命中时不调用 `space_meta`、`members` |
+| G5 单次持锁 | 无 | 一条写命令在 lane worker 上只取一次 `_space_lock` |
 | G2 快照一致 | 无 | 提交后快照的版本与 `stat` 一致；并发读不进入 `model.py:287` |
 
 ## 切片与顺序
@@ -213,10 +245,11 @@
 | #1543 | `agents` 帧与变更源 | #1534 合入 | `subscription/{hub,__init__}.py`、`request_catalog/daemon/subscription.py`、`registry/{_records,_lifecycle}.py`、`desired_state/store.py`、`liveness.py`、生成的契约文件 |
 | #1544 | GUI 目录由帧驱动 | #1543 | `gui/src/client/subscription.ts`、`connection.ts`（#1542 之后）、`capabilities.tsx`、`use-agent-directory.ts` |
 | #1545 | host 订阅代替探测和 watcher ping | #1543（共用 `subscription/__init__.py`） | `request_http/server.py`、`request_http/streams/`、`kernel/impl/ipc/gui_host.py` |
-| #1546 | 会话锁与准入 | 无 | `record/blocks/__init__.py`、`groups/log.py` |
-| #1547 | 批量提交与快照读 | #1546 | `replicated_spaces/document/{space_state,model}.py`、`coordinator/`、`state/files.py` |
+| #1547 | 读取不排提交队列：G0、G5、G2 | 无 | `app/composition/cells/spaces.py`、`replicated_spaces/document/`（`coordinator/host.py`、`coordinator/registry.py`、`model.py`） |
+| #1546 | 会话锁与准入 | 可并行开发，#1547 合入且复测不劣后再合入 | `record/blocks/__init__.py`、`groups/log.py` |
+| #1550 | 批量提交与返回已存值：G1、G3 | #1547、#1546 | `replicated_spaces/document/space_state.py`、`state/files.py`、`coordinator/commit.py` |
 
-- #1542 与 #1546 可以立即并行。#1547 在 #1546 之后，#1543 在 #1534 之后。
+- #1542、#1545、#1546、#1547 可以立即并行开发（每次最多三个）。#1546 在 #1547 之后合入，#1550 在两者之后，#1543 在 #1534 之后，#1544 在 #1543 之后。
 - 每个切片：先写会失败的测试，跑焦点测试、结构与模块边界门（完整 40 位 `--base-ref`），全量 pytest 由 CI 分片完成。GUI 切片另跑 Vitest 与 `check_gui_*`，因为默认 gate 不跑它们。
 
 ## 验收
@@ -227,10 +260,10 @@
   - host 侧 `ping` 与 `onboarding.status` 0 次；
   - 发帖与入站延迟不劣于复测基线。
 - **真实 daemon 场景：**重启、登录、登出、Agent 启停与离线都能在 DOM 中看到变化，逐项报告 PASS/FAIL。
-- **(F) 复测：**
-  - #1546 之后：锁等待从 `_FILE_LOCK` 转移，延迟曲线**不要求**变平。
-  - #1547 之后：比较 N=1/5/20 的 makespan/N 与锁等待占比，同机交错运行，记录 load。
-  - 目标是不同会话的延迟随 N 基本平坦。若 G1–G3 之后仍随 N 线性增长，据此决定是否提出 G4。
+- **(F) 复测：**每一步合入前后在同机交错运行（A-B-A-B），带调用方帧采样，记录 load，比较等待占比、worker 等锁占比与 makespan/N。
+  - #1547 之后：`model.py:287` 的归属解析与 `end_command` 二次取锁消失，makespan/N 下降。
+  - #1546 之后：不劣于 #1547 的结果。
+  - #1550 之后：目标是不同会话的延迟随 N 基本平坦。若仍随 N 线性增长，据此决定是否提出 G4。
 - native 后端、原生壳、手机分别报告，未测记 UNKNOWN。
 
 ## 不做 / UNKNOWN
