@@ -186,7 +186,7 @@ describe('Batch 4 member directory surfaces', () => {
     expect(list).toContain('border-radius: var(--ui-radius-row);');
     expect(row).toContain('min-height: 46px;');
     expect(row).toContain('padding-inline: var(--ui-space-3);');
-    expect(block(contactsCss, '.contacts__message-unavailable')).toContain('white-space: nowrap;');
+    expect(block(contactsCss, '.contacts__message-unconfirmed')).toContain('white-space: nowrap;');
     expect(contactsCss).toContain('@container (width < 480px)');
     expect(contactsCss).toContain('grid-column: 1 / -1;');
   });

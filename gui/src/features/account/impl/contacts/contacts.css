@@ -51,7 +51,7 @@
   flex: none;
 }
 
-.contacts__message-unavailable {
+.contacts__message-unconfirmed {
   display: inline-flex;
   align-items: center;
   gap: var(--ui-space-2);

@@ -55,8 +55,8 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
                 发消息
               </Button>
             ) : row.kind === 'agent' && onMessage ? (
-              <span className="contacts__message-unavailable">
-                <Button variant="secondary" size="sm" disabled aria-label={`给 ${row.name} 发消息 · 状态未确认`} title="状态未确认">
+              <span className="contacts__message-unconfirmed">
+                <Button variant="secondary" size="sm" disabled={row.kind === 'agent' && target == null} aria-label={`给 ${row.name} 发消息 · 状态未确认`} title="状态未确认">
                   发消息
                 </Button>
                 <span>状态未确认</span>
