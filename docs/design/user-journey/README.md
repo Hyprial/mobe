@@ -331,29 +331,66 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 ## 用户旅程的写法
 
-适用于 `docs/design/user-journey/` 下的所有旅程（负责人 2026-12-20 裁定，[d-journey-template](../../reference/decisions.md#d-journey-template)）。
+适用于 `docs/design/user-journey/` 下的所有旅程（负责人 2026-12-20 批准，[d-journey-layers](../../reference/decisions.md#d-journey-layers)、[d-mobe-first](../../reference/decisions.md#d-mobe-first)）。取代 #1508 的逐步模板（[d-journey-template](../../reference/decisions.md#d-journey-template)），那条模板现在只用在服务蓝图里。
 
-- **一份旅程一个目录**：`docs/design/user-journey/<名字>/journey.md`。文件头第一行是状态（草稿、评审中、临时参考、已定）和本文的编号前缀。
-- **每一步先写 daemon 方法**，再各写一行 **GUI**、**CLI**、**手机**：
+### 三层
 
-  ```markdown
-  ### UP-2 换轨道
-  - 初态：……
-  - daemon：`autoupdate.configure`
-  - GUI：……
-  - CLI：`mobe config set updateTrack <轨道>`
-  - 手机：不适用
-  - 期望：……
-  - 失败：……
-  ```
+| 层 | 写什么 | 不写什么 | 文件 |
+| --- | --- | --- | --- |
+| **产品旅程** | 谁（人物与目标），然后按阶段写：触发、用户做什么、看到什么、在想什么、痛点、怎样算完成、出错怎样恢复 | 系统用语：daemon、方法名、命令、错误码、cell、组件名 | `<名字>/journey.md` |
+| **服务蓝图** | 产品旅程的每一步背后：mobe 用哪个 skill 或命令、调用哪个 daemon 方法、哪里要用户确认、会返回哪些错误码；GUI、CLI、手机三端是否等价；缺口 | 人物与情绪 | `<名字>/blueprint.md` |
+| **业务场景** | 把几条产品旅程组合到一个具体场景（如 Build 课堂），写角色、数据和验收 | 不改通用旅程；场景需要的新能力回到对应旅程与蓝图登记 | `scenarios/<名字>/README.md` |
 
-  没有对应方法时写「无」并给出缺口编号；只在本机完成、不经 daemon 的写「无，本机……」。某一端不涉及时写「不适用」，不省略该行。
-- **GUI 与 CLI 只允许交互方式不同**：同一步调用同一个 daemon 方法，得到同一个结果和同样的错误码。CLI 做不到 GUI 能做的事（或反过来）时，记为缺口。
-- **编号带文档前缀**，跨文档引用时写全（如 `AC-G12`、`MP-P1`），避免重名：
+产品旅程和服务蓝图用同一套步骤编号，蓝图按编号逐步对应。
+
+### mobe 优先
+
+- **主路径是「告诉 mobe」**：用户用自然语言告诉 mobe 要做什么 → mobe 通过它的 skill 和命令去做，遇到有风险的操作（删除、停用、重置、改权限、花钱、对外发送）先向用户确认 → GUI 显示结果。
+- **只有直接操作明显更快或更直观时，才以 GUI 为先**：扫码、从列表里挑选、阅读聊天与动态等。每个以 GUI 为先的步骤写明理由。
+- **起步阶段由安装器和 GUI 引导**：安装、给 mobe 选第一个 AI 程序、添加第一个模型账号。mobe 在有 AI 程序之前不能行动。
+- mobe 能做到的事，GUI 和 CLI 也必须能做到；三端是否等价在服务蓝图里核对，缺口记在蓝图。
+
+### 产品旅程的格式
+
+文件第一行是状态（草稿、评审中、临时参考、已定）、编号前缀和对应蓝图的链接。先写人物与目标，再按阶段写：
+
+```markdown
+### AC-2 建一个新 Agent
+- 触发：……
+- 用户：对 mobe 说「……」
+- 看到：mobe 复述要建的内容并请用户确认；确认后 GUI 打开新 Agent
+- 在想：……
+- 痛点：……
+- 完成：……
+- 恢复：……
+- 方式：告诉 mobe（或：GUI 为先，因为……；或：起步，由 GUI 引导）
+```
+
+### 服务蓝图的格式
+
+每一步一节，编号与产品旅程相同：
+
+```markdown
+### AC-2 建一个新 Agent
+- mobe：skill `skills/mobe/references/agents.md`「Create」，命令 `mobe agent create --name <名字>`
+- 确认：无（新建不覆盖已有内容）
+- daemon：`agent.create`
+- 错误：……
+- GUI：……
+- CLI：……
+- 手机：不适用
+- 缺口：AC-G…
+```
+
+没有对应方法时写「无」并给出缺口编号；只在本机完成、不经 daemon 的写「无，本机……」；某一端不涉及时写「不适用」，不省略该行。同一步 GUI、CLI 和 mobe 调用同一个 daemon 方法，得到同一个结果和同样的错误码，否则记为缺口。
+
+### 编号与 skill
+
+- 编号带文档前缀，跨文档引用时写全（如 `AC-G12`、`MP-P1`）：
 
   | 前缀 | 旅程 |
   | --- | --- |
-  | AC | [Agent 配置](agent-config/journey.md) |
+  | AC | [Agent 配置](agent-config/journey.md)（三层样例，[蓝图](agent-config/blueprint.md)） |
   | MP | [手机配对](mobile-pairing/journey.md) |
   | GF | 群聊与动态（本页与 `group-feed.yaml`） |
   | IN | [安装与首次启动](install/journey.md) |
@@ -362,5 +399,6 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
   | NT | [通知](notifications/journey.md) |
   | MD | [多设备](multi-device/journey.md) |
 
-  新旅程从 `-S`（起点）、`-G`（缺口）、`-Q`（待决定）开始编号。AC、MP、GF 三份早于本规则，正文保留原编号，下次修订时改写为本格式。
-- **mobe skill 属于旅程核对的一部分**：旅程中的 CLI 步骤改变时，同步 `skills/mobe/` 与 `src/mobe/skills/` 中对应的说明。
+  步骤用 `-1`、`-2`…，缺口用 `-G`，待决定用 `-Q`。
+- **mobe skill 是服务蓝图的一部分**：蓝图里 mobe 用到的命令改变时，同步公开 skill `skills/mobe/`。
+- 过渡：Agent 配置是第一份三层样例。负责人核对样例后，其余旅程按本规则改写（#1531）；改写前它们保留 #1508 的写法，那些步骤视为蓝图内容。
