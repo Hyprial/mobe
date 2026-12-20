@@ -5,8 +5,11 @@ An unavailable observation remains unconfirmed, not an empty authorization.
 HTTP socket operations have a two-second timeout; this is not a total deadline.
 """
 
+from __future__ import annotations
+
 from collections.abc import Mapping
 from typing import Any
+from mobe.core.edge.api.ports import AdapterPort
 from mobe.kernel import ipc_errors
 from mobe.core.edge.adapters.platform.lark.interface import CAPABILITY_IDS
 
@@ -37,8 +40,10 @@ ADAPTER_AUTHORIZATION_STATUS = MethodSpec(
 )
 
 
-def adapter_authorization_status(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
-    return app._ipc_adapter_authorization_status(dict(params), trusted_message_origin=trusted_message_origin)
+def adapter_authorization_status(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_authorization_status(dict(params), trusted_message_origin=trusted_message_origin)
 
 
 ADAPTER_AUTHORIZATION_BINDINGS = ((ADAPTER_AUTHORIZATION_STATUS, adapter_authorization_status),)
@@ -97,16 +102,22 @@ ADAPTER_AUTHORIZATION_OPERATION = _operation_spec("adapter.authorization.operati
 ADAPTER_AUTHORIZATION_CANCEL = _operation_spec("adapter.authorization.cancel", _ID_PARAMS, mutates=True)
 
 
-def adapter_authorization_begin(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_authorization_operation(dict(params), action="begin", trusted_message_origin=trusted_message_origin)
+def adapter_authorization_begin(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_authorization_operation(dict(params), action="begin", trusted_message_origin=trusted_message_origin)
 
 
-def adapter_authorization_operation(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_authorization_operation(dict(params), action="operation", trusted_message_origin=trusted_message_origin)
+def adapter_authorization_operation(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_authorization_operation(dict(params), action="operation", trusted_message_origin=trusted_message_origin)
 
 
-def adapter_authorization_cancel(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_authorization_operation(dict(params), action="cancel", trusted_message_origin=trusted_message_origin)
+def adapter_authorization_cancel(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_authorization_operation(dict(params), action="cancel", trusted_message_origin=trusted_message_origin)
 
 
 ADAPTER_AUTHORIZATION_BINDINGS += (

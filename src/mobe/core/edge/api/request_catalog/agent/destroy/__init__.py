@@ -32,7 +32,7 @@ def _snapshot(app, agent):
     return {
         "name": agent.actor,
         "homeToken": receipt.resource_token if receipt is not None else None,
-        "adapterBindings": sorted(app._agent_adapter_bindings(agent)),
+        "adapterBindings": sorted(app.agent_adapter_bindings(agent)),
         "routines": sorted((str(row.get("name", "")), str(row.get("registrationId", ""))) for row in routines),
         "modelBindingCleanup": counts,
         "modelBindingDigest": digest,

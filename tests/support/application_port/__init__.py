@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .adapter import FakeAdapterPort, FakeAdapterRemoval
 from .routine import FakeRoutinePort
 from .workflow import FakeWorkflowPort
 
@@ -11,6 +12,8 @@ class FakeRoutineWorkflowPort(FakeRoutinePort, FakeWorkflowPort):
 
 
 __all__ = [
+    "FakeAdapterPort",
+    "FakeAdapterRemoval",
     "FakeRoutinePort",
     "FakeRoutineWorkflowPort",
     "FakeWorkflowPort",

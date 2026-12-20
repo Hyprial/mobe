@@ -5,9 +5,12 @@ survives reload failure; callers may reload configuration, not replay the write.
 The API never overwrites an existing name or returns credentials or file paths.
 """
 
+from __future__ import annotations
+
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import AdapterPort
 from mobe.kernel import (
     HttpBinding, IdentityBinding, MethodError, MethodExample, MethodExampleError,
     MethodExampleSet, MethodSpec, ipc_errors,
@@ -46,8 +49,10 @@ ADAPTER_REGISTER = MethodSpec(
 )
 
 
-def adapter_register(app: Any, params: Mapping[str, Any], *, trusted_message_origin=None):
-    return app._ipc_adapter_register(dict(params), trusted_message_origin=trusted_message_origin)
+def adapter_register(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_register(dict(params), trusted_message_origin=trusted_message_origin)
 
 
 ADAPTER_REGISTRATION_BINDINGS = ((ADAPTER_REGISTER, adapter_register),)
@@ -100,16 +105,22 @@ ADAPTER_ONBOARD_OPERATION = _onboard_spec("adapter.onboard.operation", _READ, mu
 ADAPTER_ONBOARD_CANCEL = _onboard_spec("adapter.onboard.cancel", _ID, mutates=True)
 
 
-def adapter_onboard_begin(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_onboard(dict(params), action="begin", trusted_message_origin=trusted_message_origin)
+def adapter_onboard_begin(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_onboard(dict(params), action="begin", trusted_message_origin=trusted_message_origin)
 
 
-def adapter_onboard_operation(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_onboard(dict(params), action="operation", trusted_message_origin=trusted_message_origin)
+def adapter_onboard_operation(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_onboard(dict(params), action="operation", trusted_message_origin=trusted_message_origin)
 
 
-def adapter_onboard_cancel(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_onboard(dict(params), action="cancel", trusted_message_origin=trusted_message_origin)
+def adapter_onboard_cancel(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_onboard(dict(params), action="cancel", trusted_message_origin=trusted_message_origin)
 
 
 ADAPTER_REGISTRATION_BINDINGS += ((ADAPTER_ONBOARD_BEGIN, adapter_onboard_begin),

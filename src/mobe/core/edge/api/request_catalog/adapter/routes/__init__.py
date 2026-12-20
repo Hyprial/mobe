@@ -17,6 +17,12 @@ the platform is logged as ``adapter.routes.send`` with the adapter, route,
 sender and state (and ``larkCode`` on a platform refusal).
 """
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from mobe.core.edge.api.ports import AdapterPort
 from mobe.kernel import HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
 from mobe.core.edge.api.request_catalog.address_errors import AGENT_ADDRESS_RETIRED_ERROR
@@ -86,24 +92,34 @@ SEND = MethodSpec(
 )
 
 
-def route_list(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_routes(dict(params), action="list", trusted_message_origin=trusted_message_origin)
+def route_list(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_routes(dict(params), action="list", trusted_message_origin=trusted_message_origin)
 
 
-def candidates(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_routes(dict(params), action="candidates", trusted_message_origin=trusted_message_origin)
+def candidates(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_routes(dict(params), action="candidates", trusted_message_origin=trusted_message_origin)
 
 
-def add(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_routes(dict(params), action="add", trusted_message_origin=trusted_message_origin)
+def add(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_routes(dict(params), action="add", trusted_message_origin=trusted_message_origin)
 
 
-def remove(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_routes(dict(params), action="remove", trusted_message_origin=trusted_message_origin)
+def remove(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_routes(dict(params), action="remove", trusted_message_origin=trusted_message_origin)
 
 
-def send(app, params, *, trusted_message_origin=None):
-    return app._ipc_adapter_routes_send(dict(params), trusted_message_origin=trusted_message_origin)
+def send(
+    app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> Any:
+    return app.adapter_routes_send(dict(params), trusted_message_origin=trusted_message_origin)
 
 
 BINDINGS = ((LIST, route_list), (CANDIDATES, candidates), (ADD, add), (REMOVE, remove), (SEND, send))

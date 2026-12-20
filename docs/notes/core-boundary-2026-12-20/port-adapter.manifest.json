@@ -1,0 +1,252 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "36b4467dcc137e118947fc30b7bd1d098af09083",
+  "rules": [
+    {
+      "rule_id": "port-adapter.member-rename.adapter_list",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_list",
+      "new_name": "adapter_list",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/__init__.py",
+        "tests/shell/cli/adapters/test_cli_adapter_surface.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_status",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_status",
+      "new_name": "adapter_status",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_start",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_start",
+      "new_name": "adapter_start",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/lifecycle.py",
+        "tests/daemon/harnesses/collision/test_admission.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_stop",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_stop",
+      "new_name": "adapter_stop",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/lifecycle.py",
+        "tests/daemon/adapters/lark/lifecycle/test_lark_lifecycle_single_writer.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_reload",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 8,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_reload",
+      "new_name": "adapter_reload",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/lifecycle.py",
+        "tests/daemon/application/adapters/routes/test_methods.py",
+        "tests/daemon/application/adapters/test_platform_registration.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_register",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_register",
+      "new_name": "adapter_register",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/registration.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_onboard",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_onboard",
+      "new_name": "adapter_onboard",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/registration.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_routes",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 5,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_routes",
+      "new_name": "adapter_routes",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/routes/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_routes_send",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_routes_send",
+      "new_name": "adapter_routes_send",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/routes/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_identities_list",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_identities_list",
+      "new_name": "adapter_identities_list",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/identities.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_identities_sync",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_identities_sync",
+      "new_name": "adapter_identities_sync",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/identities.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_authorization_status",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_authorization_status",
+      "new_name": "adapter_authorization_status",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/authorization.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_authorization_operation",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+      "class_name": "_AdapterAdminMixin",
+      "old_name": "_ipc_adapter_authorization_operation",
+      "new_name": "adapter_authorization_operation",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/authorization.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.agent_adapter_bindings",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_agent_adapter_bindings",
+      "new_name": "agent_adapter_bindings",
+      "paths": [
+        "src/mobe/core/app/application/actors/agents_admin/destroys.py",
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/agent/destroy/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-adapter.member-rename.adapter_removal_service",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication adapter-domain members to public AdapterPort names (#1357 step 3, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_adapter_removal_service",
+      "new_name": "adapter_removal_service",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/adapter/removal/__init__.py"
+      ]
+    }
+  ]
+}

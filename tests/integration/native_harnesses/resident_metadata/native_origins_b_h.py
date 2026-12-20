@@ -681,6 +681,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/__init__.py": ("binding", ("new-module: edge/services package public face (#1332)",)),
     "core/edge/services/forwarding/slots/endpoints.py": ("resident", ("relocated from core/app/bootstrap/discovery.py: forwarding slot locator helpers and fixed-pool endpoint port contracts (#1332)",)),
     "core/edge/api/ports/__init__.py": ("resident", ("new-module: edge.api consumer-owned application ports package and combined RoutineWorkflowPort (#1357, #1414)",)),
+    "core/edge/api/ports/adapter.py": ("resident", ("new-module: edge.api consumer-owned AdapterPort and AdapterRemoval Protocols (#1357, #1414)",)),
     "core/edge/api/ports/routine.py": ("resident", ("new-module: edge.api consumer-owned RoutinePort Protocol (#1357, #1414)",)),
     "core/edge/api/ports/workflow.py": ("resident", ("new-module: edge.api consumer-owned WorkflowPort Protocol (#1357, #1414)",)),
     "core/runtime/ports/agent_runtime/__init__.py": ("binding", ("new-module: agent-runtime port vocabulary package entry (#1334)",)),
