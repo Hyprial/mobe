@@ -1,14 +1,14 @@
 /**
- * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §1.18, §2.3, §2.7, §3.2 R5, §3.3 Q3, layer D):
- * - One row per conversation the daemon lists: every direct conversation head (`c.` document id) and every group
- *   (`g.` id), newest first. A target without a conversation is not a recent conversation and gets no row.
- * - The row id is the id the route carries (`chat.conversationId`): the document id of a direct conversation, the
- *   group id of a group. The legacy send id never reaches the route.
- * - A direct row is named by the target the daemon listed for its peer; without one the peer address is shown
- *   as is rather than a guessed name.
- * - Preview text and unread counts come strictly from `conversations.unread.list`. Without that port (or for a
- *   conversation the port did not return), `preview` is null and `unread` is 0 so the row shows time only and no
- *   badge. When an item has `preview: null`, the row shows 「还没有消息」; a group preview prefixes `名：`.
+ * Decision record (GUI rework P1, 2026-12-20; P1-plan §1.1, §1.18, §2.3, §2.7, §3.2 R5, §3.3 Q3, layer D):
+ * - One row represents one conversation object. Direct heads are grouped by peer and group heads are grouped by
+ *   their group id. A target without a conversation is not a recent object and gets no row.
+ * - The newest conversation supplies the row's route id, preview, timestamp, title and avatar. `conversationIds`
+ *   retains every conversation in the object, ordered newest first. Opening the route id exposes the other direct
+ *   conversations through the existing chat tabs.
+ * - Unread counts sum across the object's conversations. Preview text and unread counts come strictly from
+ *   `conversations.unread.list`. Without that port (or for a conversation the port did not return), `preview` is
+ *   null and that conversation contributes 0 unread. When an item has `preview: null`, the row shows 「还没有消息」;
+ *   a group preview prefixes `名：`.
  * - `hasPreview` distinguishes a real message excerpt from the empty-conversation placeholder so search only
  *   matches real previews.
  * - Avatars resolve through `features/avatar` keys (`avatarKey`); without resolved data, rows fall back cleanly
@@ -29,7 +29,9 @@ export interface RecentRowAvatar {
 }
 
 export interface RecentRow {
+  readonly objectId: string;
   readonly conversationId: string;
+  readonly conversationIds: readonly string[];
   readonly kind: 'direct' | 'group';
   readonly title: string;
   readonly avatar: RecentRowAvatar;
@@ -126,7 +128,28 @@ export function recentAvatarSubject(row: Pick<RecentRow, 'title' | 'avatar'>): A
   };
 }
 
-/** Builds sorted recent conversation rows from directory heads, optional unread summaries, and optional avatars. */
+/** Merges one conversation into the row for its object, keeping newest metadata and summed unread counts. */
+function mergeRecentRow(rows: Map<string, RecentRow>, row: RecentRow): void {
+  const key = `${row.kind}:${row.objectId}`;
+  const known = rows.get(key);
+  if (!known) {
+    rows.set(key, row);
+    return;
+  }
+  const hasConversation = known.conversationIds.includes(row.conversationId);
+  const isNewer = row.lastMessageAtMs > known.lastMessageAtMs
+    || (row.lastMessageAtMs === known.lastMessageAtMs && row.conversationId.localeCompare(known.conversationId) < 0);
+  const conversationIds = hasConversation
+    ? known.conversationIds
+    : isNewer ? [row.conversationId, ...known.conversationIds] : [...known.conversationIds, row.conversationId];
+  rows.set(key, {
+    ...(isNewer ? row : known),
+    conversationIds,
+    unread: hasConversation ? (isNewer ? row.unread : known.unread) : known.unread + row.unread,
+  });
+}
+
+/** Builds sorted recent object rows from directory heads, optional unread summaries, and optional avatars. */
 export function recentRows(
   source: Pick<RecentsSource, 'targets' | 'sessions' | 'groups'>,
   enrichment?: RecentsEnrichment,
@@ -139,24 +162,24 @@ export function recentRows(
     const stableId = target?.agentId ?? head.peer;
     const key = directAvatarKey(person, stableId);
     const summary = formatPreview('direct', enrichment?.unread?.get(head.documentId));
-    const row: RecentRow = {
+    mergeRecentRow(rows, {
+      objectId: head.peer,
       conversationId: head.documentId,
+      conversationIds: [head.documentId],
       kind: 'direct',
       title: target?.displayName || head.peer,
       avatar: buildAvatar(person ? 'person' : 'agent', stableId, key, enrichment?.avatars),
       lastMessageAtMs: head.lastMessageAtMs,
       ...summary,
-    };
-    const known = rows.get(row.conversationId);
-    if (!known || known.lastMessageAtMs < row.lastMessageAtMs) rows.set(row.conversationId, row);
+    });
   }
   for (const group of source.groups) {
-    const known = rows.get(group.conversationId);
-    if (known && known.lastMessageAtMs >= group.lastMessageAtMs) continue;
     const key = avatarKey({ kind: 'group', conversationId: group.conversationId });
     const summary = formatPreview('group', enrichment?.unread?.get(group.conversationId));
-    rows.set(group.conversationId, {
+    mergeRecentRow(rows, {
+      objectId: group.conversationId,
       conversationId: group.conversationId,
+      conversationIds: [group.conversationId],
       kind: 'group',
       title: group.title,
       avatar: buildAvatar('group', group.conversationId, key, enrichment?.avatars),

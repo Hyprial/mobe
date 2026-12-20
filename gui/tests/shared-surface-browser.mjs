@@ -145,7 +145,7 @@ test('popover, sheet and dialog enter and leave through the shared Motion preset
       assert.ok(await account.evaluate(el => el === document.activeElement), `${where}: focus returns before the fade ends`);
       await layer.waitFor({ state: 'detached' });
       if (width > 820) {
-        await sidebar.getByRole('button', { name: '新建', exact: true }).click();
+        await sidebar.getByRole('toolbar', { name: '工具' }).getByRole('button', { name: '新建', exact: true }).click();
         const plus = sidebar.locator('.app-anchored__layer');
         await plus.waitFor();
         assert.deepEqual(await plus.evaluate(ownMotion), [{ duration: 180, frames: ['0 translateY(-4px)', '1 none'] }], `${where}: dropdown`);

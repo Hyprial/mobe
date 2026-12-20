@@ -81,7 +81,7 @@ const SCENARIO_NO_TARGET_HINT = 'the linked-session baseline seeds no chat targe
 const ORGANISATION_ENTRIES = ['j5', 'j6', 'j7', 'linked'];
 const ORGANISATION_SOURCE_HINT = 'the preview composition injects no organization source; owner of the composition data: P3';
 async function offeredInPlus(page) {
-  const plus = page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true });
+  const plus = page.getByRole('toolbar', { name: '工具' }).getByRole('button', { name: '新建', exact: true });
   if ((await plus.count()) === 0) return 'no ＋ button';
   await plus.click();
   const menu = page.getByRole('menu', { name: '新建' });

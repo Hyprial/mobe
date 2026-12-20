@@ -170,6 +170,8 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await inspect(page, currentView);
       };
       const button = name => page.getByRole('button', { name, exact: true });
+      const toolbarButton = name => page.getByRole('toolbar', { name: '工具' })
+        .getByRole('button', { name, exact: true });
       const back = () => open('home', button(width <= 820 ? '返回' : '返回对话'));
       try {
         await page.goto(view.launchUrl());
@@ -236,7 +238,7 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await button('更换头像').waitFor();
         await check();
         await back();
-        await open('new', button('新建'));
+        await open('new', toolbarButton('新建'));
         await check();
         await page.keyboard.press('Escape');
         await open('services', button('服务'), [

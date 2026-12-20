@@ -175,6 +175,33 @@ describe('recentRows preview, unread and avatar projection', () => {
     ]);
   });
 
+  it('aggregates direct conversations by peer and sums unread counts', () => {
+    const older = 'c.111111111111111111111111';
+    const newer = 'c.222222222222222222222222';
+    const rows = recentRows({
+      ...source,
+      sessions: [
+        { documentId: older, conversationId: 'dc.older', peer: WORKER, lastMessageAtMs: NOW - 120_000 },
+        { documentId: newer, conversationId: 'dc.newer', peer: WORKER, lastMessageAtMs: NOW - 30_000 },
+        source.sessions[1],
+      ],
+    }, {
+      unread: new Map([
+        [older, { conversationId: older, unreadCount: 2, lastReadMessageId: 'm-1', preview: { messageId: 'm-2', fromDisplayName: 'Worker', excerpt: '旧消息', bodyOmitted: false } }],
+        [newer, { conversationId: newer, unreadCount: 3, lastReadMessageId: 'm-3', preview: { messageId: 'm-4', fromDisplayName: 'Worker', excerpt: '最新消息', bodyOmitted: false } }],
+      ]),
+    });
+    const worker = rows.find(row => row.avatar.stableId === WORKER_ID);
+    expect(rows).toHaveLength(3);
+    expect(worker).toMatchObject({
+      objectId: WORKER,
+      conversationId: newer,
+      conversationIds: [newer, older],
+      preview: '最新消息',
+      unread: 5,
+    });
+  });
+
   it('formats group previews as 名：文本, empty conversations as 还没有消息, and preserves unread counts', () => {
     const unread = new Map<string, ConversationUnreadItem>([
       [GROUP_ID, {
@@ -250,7 +277,7 @@ describe('ConnectedRecents and MobeCard', () => {
 
     const nav = await screen.findByRole('navigation', { name: '最近对话' });
     expect(within(nav).getByRole('heading', { name: '最近' })).toBeInTheDocument();
-    expect(within(nav).getByRole('button', { name: '选择对话对象' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: '新建' })).toBeInTheDocument();
     expect(await within(nav).findByText('小周：明天过一下原型')).toBeInTheDocument();
     expect(within(nav).getByText('整理完了')).toBeInTheDocument();
     expect(within(nav).getByText('还没有消息')).toBeInTheDocument();

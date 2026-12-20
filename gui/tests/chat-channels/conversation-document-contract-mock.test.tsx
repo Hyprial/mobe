@@ -3,7 +3,7 @@
  * - Contract Mock integration for conversation documents on the one `ChatView` driven by `useChatController` and
  *   `ConnectedRecents`: every answer comes from published daemon-request examples through the Contract Mock engine,
  *   the product transport and its generated client.
- * - Verifies reading the default conversation document, switching to a second document in recents, sending through
+ * - Verifies reading the default conversation document, switching to a second document through the object's tabs, sending through
  *   the echoed idempotency key, preserving `bodyOmitted` reasons, and adopting the daemon-assigned default
  *   conversation id on a first send without `conversationId`.
  * - (layer H) The same examples also drive a fake daemon transport behind the generated client. Both entries
@@ -78,9 +78,10 @@ it('the preview shows the worker conversation from conversations.history and swi
   const list = await screen.findByRole('list', { name: '消息' });
   expect(await within(list).findByText('hello')).toBeVisible();
 
-  const secondRow = container.querySelector<HTMLButtonElement>(`[data-conversation-id="${CONVERSATION_ONE_DOCUMENT}"] button`);
-  expect(secondRow).not.toBeNull();
-  await user.click(secondRow!);
+  const tabs = screen.getByRole('tablist', { name: /worker 的对话/ });
+  const secondTab = tabs.querySelector<HTMLButtonElement>(`[data-tab-id="${CONVERSATION_ONE_DOCUMENT}"]`);
+  expect(secondTab).not.toBeNull();
+  await user.click(secondTab!);
   const secondList = await screen.findByRole('list', { name: '消息' });
   expect(await within(secondList).findByText('演示消息，请确认收到。')).toBeVisible();
   expect(within(secondList).queryByText('hello')).not.toBeInTheDocument();
