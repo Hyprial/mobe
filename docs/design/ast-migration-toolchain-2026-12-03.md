@@ -1,5 +1,7 @@
 # 用 LibCST 迁移目标模块结构
 
+当前状态：部分实现（#163；未实现：§6 第 3 条的过渡期归属是否逐项指定，UNKNOWN）。§5「在 PR 中提交机械重放声明」现行，AGENTS.md 链接它作为参数说明。§6 第 1 条已结案：`mobe.cli:main` 在 `src/mobe/cli/`，Q1 取 `cli/` + `gui/`，Q2 见目标结构 §9；第 2 条的 M1–M7 已由 `check_module_boundaries.py` 执行
+
 **建议先做第 0 步的边界检查，再批准第 1 步的 PAC 搬迁。** 现有工具可以预演文件、资源和引用的确定性变换。PAC 试点实际移动了虚拟工作区中的 86 个文件，83 个内容哈希相同。仅产品与测试就有 859 个静态 import 站点引用旧包；决定哪些符号进入 PAC 公共面，才决定这些站点应改到哪里。目录移动量与公共面改造量应分别估算。
 
 本文是待审设计。读码与扫描基线为 `bc09f694ffbb4c9b17dc5f4df53830ec7c456742`。[目标结构 §3、§4、§6、§8](module-structure-target-2026-12-03.md) 定义落点与顺序，[架构决议](architecture-boundaries-2026-12-03.md) 定义接口约束。本文以[术语表](../../GLOSSARY.md)及 12 月裁决为准。PAC 持有任务图，messaging 持有 conversation，Cell 声明包括 agent、org 和拟新增的 user。
@@ -77,10 +79,10 @@ M6/M7 的字符串、运行时数据流与构造位置不能单靠 `IntraRule` �
 
 ## 5. 一次迁移 PR 的执行与回退
 
-1. **固定起点。** 从目标分支新 HEAD 建独立工作树，记录工具、manifest、基线和输入哈希。先跑 `uv run --no-project --python 3.12 python scripts/ci/check_structural_limits.py` 及同前缀的 `scripts/ci/check_module_boundaries.py`。生成当前引用证据，把 `evidence.references_path` 指向该报告；审查拼接与未决项。`_uncovered_references` 按子串与已触及文件过滤，最多列 500 条；另按站点核销。
+1. **固定起点。** 从目标分支新 HEAD 建独立工作树，记录工具、manifest、基线和输入哈希。先跑结构门与模块边界门（命令见 [AGENTS.md「环境与命令」](../../AGENTS.md#环境与命令)）。生成当前引用证据，把 `evidence.references_path` 指向该报告；审查拼接与未决项。`_uncovered_references` 按子串与已触及文件过滤，最多列 500 条；另按站点核销。
 2. **先预览，后批准。** 用附录命令在新外部目录输出 draft diff。审查实际移动、逐规则计数、新旧公共导出、M 规则变更、运行时资源和人工修改清单。负责人或指定审查者批准具体版本后将相应规则改为 `approved`，在实际执行的隔离树重跑 `plan` 并比较 diff。采用新 `plan.json` 的 token；它绑定 manifest 内容、工具、基线和工作树绝对路径。
 3. **执行并核验。** 用 `uv run --project scripts/refactor --python 3.12 python -m scripts.refactor.run apply --manifest "$M" --root . --stage S2 --confirm "$TOKEN"` 执行已审阶段，再以同一入口 `verify --manifest "$M" --root . --stage S2 --run-commands`。按实际阶段替换 `S2`。manifest 的 `verification` 登记必需检查。检查 `.refactor-state` 的输入/输出和 `verified_at`，比较预览与实际工作树（含未跟踪目标）。受保护的配置、生成物、门禁等配套 diff 同 PR 审核；若须改变已钉住的输出，修正规则重新预演。禁止把仅执行了 apply 当作 verify 通过。[执行器](../../scripts/refactor/run.py) · [验收器](../../scripts/refactor/verify.py)
-4. **验收整批改动。** 再跑两道结构与边界门；含代码目录最多 7 个直接文件（含同目录数据），代码文件最多 1,000 行。先跑切片焦点，如 `uv run pytest tests/daemon/pac tests/biz/routines tests/integration/pac tests/tooling/architecture/boundaries`；工具扩展加 `tests/tooling/refactor` 焦点回归，行为或门禁改动保存先失败再通过的证据。改 `src/mobe/` 的实施 PR 在隔离测试环境追加 `uv run --with libcst==1.9.0 pytest tests/`、`uv run ruff check .`。按影响运行 `./contract/run-all.sh --isolated-only`、wheel 安装态资源/入口、CI 选套件测试及真实场景；分别记录 PASS / FAIL / BLOCKED。产品数据、公开字段或生命周期发生变化时独立说明契约与升级影响。
+4. **验收整批改动。** 再跑两道结构与边界门，限额以 [AGENTS.md「仓库布局纪律」](../../AGENTS.md#仓库布局纪律) 与检查器为准。先跑切片焦点，如 `uv run pytest tests/daemon/pac tests/biz/routines tests/integration/pac tests/tooling/architecture/boundaries`；工具扩展加 `tests/tooling/refactor` 焦点回归，行为或门禁改动保存先失败再通过的证据。本地门与全量 pytest 的分工见 [AGENTS.md「测试纪律」](../../AGENTS.md#测试纪律)（[d-local-tests](../reference/decisions.md#d-local-tests)）。按影响运行 `./contract/run-all.sh --isolated-only`、wheel 安装态资源/入口、CI 选套件测试及真实场景；分别记录 PASS / FAIL / BLOCKED。产品数据、公开字段或生命周期发生变化时独立说明契约与升级影响。
 5. **按目录排期。** 切片负责人列出源、目标、反向消费者和共享门禁文件，与在途线核对交集并约定从最后一次 rebase 到合入的短冻结窗口。PAC 先行也要核对间接消费者。steps 4/5/6/7 分别等 API、模型连接/Magpie、#112 S9、Magpie 的具体落点稳定。在途线可继续开发非交集；共用的 gate/清单由该切片整合。按上述步骤号表达先后，不假定相关 PR 已合入。
 6. **基线变化与回退。** 用 `git diff --name-status OLD..NEW` 与映射源/目标/消费者求交，在新 HEAD 重算输入、映射、计数、门禁和预览，比对旧审批的语义差异；有差异重新审。工具没有 manifest rebase 命令。避免手工合并生成的 diff。写入中断时保留失败树和 `last-failure.json`（逐文件 replace 可能已写一部分），从同一干净基线重放。已合入的独立切片用 `git revert` 连同门禁与消费者一并回退，依赖它的后继先逆序回退。数据格式变化另出有恢复方案的 PR；单纯回退路径不能恢复持久化语义。
 
