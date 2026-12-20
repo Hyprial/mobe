@@ -1,6 +1,6 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub mod config;
@@ -167,34 +167,65 @@ impl Registration {
     }
 }
 
-struct UnimplementedSessionFactory;
+struct ZenohSessionFactory;
 
-impl SessionFactory for UnimplementedSessionFactory {
-    fn open(&self, _config: &TransportConfig) -> TransportResult<Box<dyn Session>> {
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
+impl SessionFactory for ZenohSessionFactory {
+    fn open(&self, config: &TransportConfig) -> TransportResult<Box<dyn Session>> {
+        use zenoh::Wait;
+
+        let native_config = zenoh::config::Config::from_json5(&config.to_json5()?)
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        let session = zenoh::open(native_config)
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        Ok(Box::new(ZenohSession { session }))
     }
 
     fn close(
         &self,
-        _session: Box<dyn Session>,
-        _deadline: Option<Duration>,
+        mut session: Box<dyn Session>,
+        deadline: Option<Duration>,
     ) -> TransportResult<()> {
-        Ok(())
+        session.close(deadline)
+    }
+}
+
+struct ZenohSession {
+    session: zenoh::Session,
+}
+
+impl Session for ZenohSession {
+    fn close(&mut self, _deadline: Option<Duration>) -> TransportResult<()> {
+        use zenoh::Wait;
+
+        self.session
+            .close()
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))
+    }
+
+    fn put(&mut self, key: &str, payload: &[u8]) -> TransportResult<()> {
+        use zenoh::Wait;
+
+        self.session
+            .put(key, payload.to_vec())
+            .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))
     }
 }
 
 pub struct Transport {
     config: TransportConfig,
     factory: Arc<dyn SessionFactory>,
+    session: Mutex<Option<Box<dyn Session>>>,
     closed: AtomicBool,
 }
 
 impl Transport {
     pub fn new(config: TransportConfig) -> Self {
-        Self::with_factory(config, Arc::new(UnimplementedSessionFactory))
-            .expect("the default skeleton factory is always valid")
+        Self::with_factory(config, Arc::new(ZenohSessionFactory))
+            .expect("the default transport configuration should open")
     }
 
     pub fn with_factory(
@@ -202,9 +233,11 @@ impl Transport {
         factory: Arc<dyn SessionFactory>,
     ) -> TransportResult<Self> {
         config.validate()?;
+        let session = factory.open(&config)?;
         Ok(Self {
             config,
             factory,
+            session: Mutex::new(Some(session)),
             closed: AtomicBool::new(false),
         })
     }
@@ -214,16 +247,34 @@ impl Transport {
     }
 
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
-        let _ = deadline;
-        self.closed.store(true, Ordering::Release);
-        Ok(())
+        if self.closed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        let Some(session) = session.take() else {
+            self.closed.store(true, Ordering::Release);
+            return Ok(());
+        };
+        let result = self.factory.close(session, deadline);
+        if result.is_ok() {
+            self.closed.store(true, Ordering::Release);
+        }
+        result
     }
 
-    pub fn put(&self, _key_expr: &str, _payload: &[u8]) -> TransportResult<()> {
+    pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
         self.ensure_open()?;
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .put(key_expr, payload)
     }
 
     pub fn get(
