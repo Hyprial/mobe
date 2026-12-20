@@ -112,12 +112,13 @@ def test_result_schema_accepts_run_and_dry_run_and_is_closed() -> None:
         assert not validator.is_valid(partial), key
 
 
-def test_declared_errors_are_every_teleport_code_and_three_existing_ones() -> None:
+def test_declared_errors_are_every_teleport_code_and_four_existing_ones() -> None:
     codes = {error.code for error in _spec().errors}
     assert codes == FROZEN_ERROR_CODES | {
         ipc_errors.INVALID_ARGUMENT,
         ipc_errors.AGENT_NOT_FOUND,
         ipc_errors.USER_AGENT_IMMUTABLE,
+        ipc_errors.MAIN_AGENT_NOT_MOVABLE,
     }
 
 

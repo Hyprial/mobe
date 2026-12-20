@@ -65,7 +65,7 @@ CODE = "USER_AGENT_IMMUTABLE"
 
 REFUSED_CATALOG = frozenset({
     "agent.model.configure", "agent.model.cancel",
-    "agent.attach", "agent.destroy.preview",
+    "agent.attach", "agent.destroy.preview", "agent.reset.preview",
     "agent.detach", "agent.grant", "agent.harness-args.clear",
     "agent.harness-args.set", "agent.provider.login",
     "agent.rename", "agent.restore-policy", "agent.secret.grant",
@@ -80,7 +80,7 @@ NAME_GATED = frozenset({"agent.create"})
 ALLOWED = REVOKES | frozenset({
     "agent.tui.attach",
     "agent.model.status",
-    "agent.destroy",
+    "agent.destroy", "agent.reset",
     "agent.get", "agent.grant.check", "agent.grant.visibility", "agent.grants",
     "agent.harness-args.get", "agent.harness-args.validate", "agent.home-census",
     "agent.library.list", "agent.list", "agent.provider.default",
@@ -369,6 +369,7 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
                                "expectedBindingRevision": 0},
         "agent.attach": {"name": target},
         "agent.destroy.preview": {"name": target},
+        "agent.reset.preview": {"name": target},
         "agent.detach": {"name": target},
         "agent.harness-args.clear": {"name": target, "harness": "codex",
                                      "expectedHarnessArgs": {}},

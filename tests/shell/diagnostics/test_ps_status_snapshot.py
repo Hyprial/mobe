@@ -359,6 +359,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
         assert agent_id is None or str(agent_id).startswith("a.")
         ids[row["actor"]] = str(agent_id)
         assert row.pop("displayName", None) is None
+        assert row.pop("main") is False
         if row["capabilities"]:
             assert isinstance(row["capabilities"].pop("updated_at_ms"), int)
 
@@ -485,6 +486,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
         agent_id = row.pop("agentId", None)
         assert agent_id is None or str(agent_id).startswith("a.")
         assert row.pop("displayName", None) is None
+        assert row.pop("main") is False
         assert "lastActiveAtMs" in row
         assert set(row.pop("activityHints")) == {
             "createdAtMs",

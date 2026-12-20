@@ -17,7 +17,7 @@ from pathlib import Path
 from mobe.kernel import DaemonRequestError, canonical_agent_uri, ipc_errors
 from mobe.error import codes
 
-from ..entity import translated_agent_errors
+from ..entity import refuse_main_agent_target, translated_agent_errors
 from .specs import ERROR_CODES, EXECUTE, PREVIEW
 from ...preview import confirmation_caller as _caller
 
@@ -61,6 +61,7 @@ def preview(app, params, *, trusted_message_origin=None):
 
     caller, session = _caller(app, params, trusted_message_origin)
     refuse_user_agent_target(app.agents, params["name"], "destroy")
+    refuse_main_agent_target(app.agents, params["name"], "destroy")
     try:
         with translated_agent_errors():
             agent = app.agents.require(params["name"])

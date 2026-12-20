@@ -498,6 +498,8 @@ def after_p4(old):
     - agent_secret_grants, retired_session_refs: agent_id stamped; a live
       incarnation's retired refs follow its uri. Legacy grants gain exactly
       route_required=0; all existing grant columns remain unchanged.
+    - agents: the main Agent marker column is_main (#1518) is added as 0 on
+      every row; an opened registry never marks an existing Agent.
     - lifecycle_resources: an agent-record payload gains agentId (from its own
       entityToken) and displayName null; its uri moves only when the payload
       still equalled the row (Agent.to_json), so a drifted fence keeps its drift.
@@ -511,6 +513,9 @@ def after_p4(old):
     if "route_required" not in new["columns"]["agent_secret_grants"]:
         new["columns"]["agent_secret_grants"].append("route_required")
         new["rows"]["agent_secret_grants"] = [row + [0] for row in new["rows"]["agent_secret_grants"]]
+    if "is_main" not in new["columns"]["agents"]:
+        new["columns"]["agents"].append("is_main")
+        new["rows"]["agents"] = [row + [0] for row in new["rows"]["agents"]]
     for table, names in OPTIONAL_TABLES.items():
         new["columns"].setdefault(table, names)
         new["rows"].setdefault(table, [])

@@ -120,6 +120,8 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         "agent.create",
         "agent.destroy.preview",
         "agent.destroy",
+        "agent.reset",
+        "agent.reset.preview",
         "agent.stop",
         "agent.start",
         "agent.secret.grant",

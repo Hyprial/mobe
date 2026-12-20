@@ -18,6 +18,15 @@ a reader refuses anything that does not match this contract exactly.
 
 ## Read-only received status
 
+`service.grants` lists the caller's account-wide management records in
+`granted`. The bounded recipient scan for `received` also covers services
+exposed by another device of that account. A grant targeting this device or
+`@members` can therefore occur in both lists with the same `grantId`. A
+device does not receive its own exposure. If the account directory exceeds
+the scan limit, `limitedGrantors` names it and the complete management read
+does not supply any rows to `received`. Port, expiry and revocation filters
+apply as usual.
+
 `service.grants` adds four fields to each `received` row (not to `granted`,
 `service.grant`, or `service.revoke`):
 
@@ -335,7 +344,7 @@ ciphertext, plaintext, or a parser or directory error text. Component is
 | `service.grant.withdrawn` | info | `org, grantId, grantor, reason` | recipient, once when a grant's Key is withdrawn or it stops being offered to service-connect. A pending Key withdrawal delays the event until cleanup is settled. A missing Key or an owner replacement also settles cleanup. |
 | `service.grant.scan_limited` | warn | `org, phase, reason`, plus `grantor` for a per-grantor limit | recipient; `periodic`: when a limit starts or its reason changes; `startup`: once per check, so up to once every 60 s while service-connect is not running |
 | `service.grant.recheck_failed` | warn | `errorType` | recipient, an activation recheck failed |
-| `service.grant.gateway.state` | info, or warn for the states marked warn below | `org, grantor, grantId, state` | recipient, when the managed provider of a model-gateway grant changes state; not repeated while the state stays the same |
+| `service.grant.gateway.state` | info, or warn for the states marked warn below | `org, grantor, grantId, state`, plus `step, reason` on a diagnosed warning | recipient, once per change of state or sanitized diagnosis for that grant |
 | `service.grant.key_unavailable` | warn | `org, port, grantId, recipient, reason` | exposing side; once per `(org, grantId, reason)` until it changes or recovers |
 | `service.grant.directory_unavailable` | warn | `org` (empty for `orgs`), `step` | exposing side; once per `(org, step)` until it recovers |
 | `service.grant.roster_unreadable` | warn | `code` | exposing side |
@@ -395,8 +404,33 @@ daemon was stopped is not.
 | `removed` | info | the grant no longer derives an entry; the provider was withdrawn |
 | `held` | info | the grant is only unreadable now; the provider is kept as it is |
 | `unavailable` | warn | the ledger cannot be read or written, or Magpie failed or gave an unknown outcome; retried next pass |
-| `withdrawing` | warn | a withdrawal failed or still reads back present; ownership is kept and it is retried |
+| `withdrawing` | warn | withdrawal, removal readback or the final ledger write failed. The next pass rechecks the recorded ownership |
 | `conflict` | warn | the object under the id is not the daemon's; ownership is released and nothing is changed |
+
+A gateway warning identifies the operation with `step`. The codes describe
+local observations. A working service mapping alone cannot confirm that the
+recipient's provider exists.
+
+| Step | Observation |
+| --- | --- |
+| `ledger-read` | The private ownership ledger could not be read or validated. |
+| `ledger-write` | The daemon could not reserve ownership before saving or persist its release after withdrawal. |
+| `management` | Opening management access, listing providers or checking the current object failed. |
+| `save`, `delete` | The respective management request failed, possibly while obtaining access. The event does not establish whether the write committed. |
+| `save-readback`, `delete-readback` | The returned directory did not confirm the requested change. The next pass checks the directory again. |
+
+`reason` is one of `ledger_unreadable`, `ledger_unwritable`,
+`management_unavailable`, `authorization_rejected`, `gateway_address`,
+`gateway_discovery`, `gateway_identity`, `gateway_offline`, `gateway_response`, `gateway_timeout`,
+`private_state_invalid`, `private_state_unavailable`, `request_refused`,
+`target_not_found`, `service_unavailable`, `service_missing`,
+`service_manager_unavailable`, `outcome_unknown` or `conflict`.
+Only a gateway response error with the adapter's exact timeout marker yields
+`gateway_timeout`. An uncertain write still reports `outcome_unknown`.
+Unrecognized step or reason values become `unknown` before deduplication.
+Only these codes are added. The event never includes exception text, paths,
+credentials, management request or response data. Normal states omit both
+fields. A conflict takes precedence over a failure to persist that release.
 
 `service.grant.scan_limited`: `phase` is `startup` or `periodic`; `reason` is
 `documents`, `bytes` (per grantor, with `grantor`), `grantors` or `deadline`

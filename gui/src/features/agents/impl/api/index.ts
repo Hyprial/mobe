@@ -110,6 +110,8 @@ export interface AgentDirectoryRow {
   readonly model: string | null;
   readonly harness: string | null;
   readonly preferredHarness: string | null;
+  /** `agent.list` 的 `main`：本设备的主 Agent（每台设备至多一个），不可删除，只能重置；映射总是给出布尔值，手写测试行可省略。 */
+  readonly main?: boolean;
   /** Only curated product capabilities belong in visible badges. */
   readonly capabilities: readonly string[];
   readonly runState: AgentRunStateFacts;
@@ -426,6 +428,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     model: asNullableString(row.model),
     harness: asNullableString(row.harness),
     preferredHarness: asNullableString(row.preferredHarness),
+    main: row.main === true,
     capabilities: [],
     runState: runStateFactsOf(row.runState),
     ...(row.startupFailure && typeof row.startupFailure === 'object'

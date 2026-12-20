@@ -33,6 +33,8 @@ CALLS = (
     ("userKey.sign", {"purpose": "org.join", "payload": {}}),
     ("agent.destroy.preview", {"name": "worker"}),
     ("agent.destroy", {"operationId": "op-unknown"}),
+    ("agent.reset.preview", {"name": "worker"}),
+    ("agent.reset", {"operationId": "op-unknown"}),
     ("management.adapter.remove.preview", {"name": "lark-main"}),
     ("management.adapter.remove", {"operationId": "op-unknown"}),
 )

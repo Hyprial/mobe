@@ -41,6 +41,8 @@ _IPC_STATS_METHODS = frozenset(
         "agent.config.rebind",
         "agent.destroy",
         "agent.destroy.preview",
+        "agent.reset",
+        "agent.reset.preview",
         "agent.get",
         "agent.grant",
         "agent.grants",
