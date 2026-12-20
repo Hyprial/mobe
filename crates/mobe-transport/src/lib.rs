@@ -155,6 +155,19 @@ pub trait Session: Send {
         ))
     }
 
+    fn query(
+        &mut self,
+        _key_expr: &str,
+        _payload: &[u8],
+        _timeout: Duration,
+        _all_replies: bool,
+        _errors: Option<&mut Vec<String>>,
+    ) -> TransportResult<Vec<TransportSample>> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
     fn declare(&mut self, _key: &str, _generation: u64) -> TransportResult<()> {
         Ok(())
     }
@@ -244,6 +257,34 @@ impl Session for ZenohSession {
         let replies = self
             .session
             .get(key_expr)
+            .target(QueryTarget::All)
+            .consolidation(consolidation)
+            .timeout(timeout)
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        collect_replies(replies, errors)
+    }
+
+    fn query(
+        &mut self,
+        key_expr: &str,
+        payload: &[u8],
+        timeout: Duration,
+        all_replies: bool,
+        errors: Option<&mut Vec<String>>,
+    ) -> TransportResult<Vec<TransportSample>> {
+        use zenoh::query::{ConsolidationMode, QueryTarget};
+        use zenoh::Wait;
+
+        let consolidation = if all_replies {
+            ConsolidationMode::None
+        } else {
+            ConsolidationMode::Auto
+        };
+        let replies = self
+            .session
+            .get(key_expr)
+            .payload(payload.to_vec())
             .target(QueryTarget::All)
             .consolidation(consolidation)
             .timeout(timeout)
@@ -365,16 +406,24 @@ impl Transport {
 
     pub fn query(
         &self,
-        _key_expr: &str,
-        _payload: &[u8],
-        _timeout: Duration,
-        _errors: Option<&mut Vec<String>>,
-        _all_replies: bool,
+        key_expr: &str,
+        payload: &[u8],
+        timeout: Duration,
+        errors: Option<&mut Vec<String>>,
+        all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
         self.ensure_open()?;
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session.as_mut().ok_or(TransportError::Closed)?.query(
+            key_expr,
+            payload,
+            timeout,
+            all_replies,
+            errors,
+        )
     }
 
     pub fn get_liveliness(

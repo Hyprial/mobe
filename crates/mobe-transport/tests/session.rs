@@ -42,6 +42,23 @@ impl Session for RecordingSession {
             generation: 0,
         }])
     }
+
+    fn query(
+        &mut self,
+        _key_expr: &str,
+        payload: &[u8],
+        _timeout: Duration,
+        _all_replies: bool,
+        _errors: Option<&mut Vec<String>>,
+    ) -> Result<Vec<mobe_transport::TransportSample>, TransportError> {
+        assert_eq!(payload, b"request");
+        Ok(vec![mobe_transport::TransportSample {
+            key: "mobe/v1/org/request/node".to_owned(),
+            payload: vec![7, 8, 9],
+            kind: mobe_transport::SampleKind::Put,
+            generation: 0,
+        }])
+    }
 }
 
 struct RecordingFactory {
@@ -111,6 +128,25 @@ fn get_returns_samples_from_the_open_session() {
 
     assert_eq!(samples[0].payload, vec![4, 5, 6]);
     assert_eq!(samples[0].kind, mobe_transport::SampleKind::Put);
+}
+
+#[test]
+fn query_forwards_the_payload_to_the_open_session() {
+    let calls = Calls::default();
+    let transport = transport(calls);
+
+    let samples = transport
+        .query(
+            "mobe/v1/org/request/node",
+            b"request",
+            Duration::from_secs(1),
+            None,
+            true,
+        )
+        .unwrap();
+
+    assert_eq!(samples[0].key, "mobe/v1/org/request/node");
+    assert_eq!(samples[0].payload, vec![7, 8, 9]);
 }
 
 #[test]
