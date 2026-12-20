@@ -12,23 +12,19 @@ count a gated or skipped run as E2E evidence.
 ## Keep implementation changes and scenarios together
 
 Before changing CLI, daemon, provider, PAC, OrgFS, routing or protocol behavior,
-run the implementation impact plan on the full branch range:
+you may list the affected scenarios on the full branch range:
 
 ```sh
 uv run --no-project --python 3.12 python scripts/ci/check_e2e_impact.py \
   --base origin/dev --head HEAD --plan-only
 ```
 
-Address every reported scenario in a visible PR-body `E2E-Impact:` line as
-`updated`, `unchanged` with a concrete contract judgment and original-scenario
-validation record/plan, or `not-applicable` with a reason and `requires-review`.
-Unknown product/protocol paths need exact-path `E2E-Unknown:` review reasons.
-Keep `covers` in `contract/e2e/scenarios.json` current; shared and dedicated
-runner/helper changes also affect scenarios. Never mechanically change a test
-when its contract remains valid, or claim a declaration proves an E2E PASS.
-Real execution evidence must identify its fixed source SHA independently.
-The format, local body check and explicit first-adoption bootstrap boundary
-are in [the impact guide](../../../docs/guides/e2e-impact.md).
+This is optional. PRs do not carry `E2E-Impact:` or `E2E-Unknown:` lines, and no
+CI path reads them. Keep `covers` in `contract/e2e/scenarios.json` current;
+shared and dedicated runner/helper changes also affect scenarios. Never
+mechanically change a test when its contract remains valid. A plan is not an
+E2E PASS: real execution evidence must identify its fixed source SHA
+independently. See [the impact guide](../../../docs/guides/e2e-impact.md).
 
 ## Preflight environment and accounts first
 
@@ -124,10 +120,21 @@ credentials that are not needed in the report.
    daemon at them under any circumstances.** A missing account, credential,
    scope, or chat is a blocked scenario, not a skipped green one.
 
-   Local credential files for the test App: the gateway named `mobe-e2e` in
+   **Test-App credential exception.** This is the only allowed exception to
+   "never read anything under `~/.mobe`". It covers E2E-004
+   (`contract/e2e/run-feishu-roundtrip.py`) and the Lark leg of E2E-013
+   (`run-all-harness-lifecycle.py`, secret file only). When
+   `MOBE_E2E_LARK_APP_ID` and `MOBE_E2E_LARK_APP_SECRET` are both set (the
+   controlled CI run), the runners take the App credential from the
+   environment and do not open these files; E2E-004 then also needs
+   `MOBE_E2E_LARK_CHAT_ID`. Prefer that path. Without them, E2E-004 reads
+   exactly two local files for the dedicated test App: the gateway named `mobe-e2e` in
    `~/.mobe/channels.json` and `~/.mobe/secrets/lark-mobe-e2e.json` (a setup
    from before the App name lost its personal handle renames both). The
-   runners use `/opt/homebrew/bin/lark-cli` unless `MOBE_E2E_LARK_CLI` names
+   boundary: read only those two files, only the `mobe-e2e` entry, read-only;
+   never print, copy or persist the values; never use them to point at a
+   production App; never start, stop, inspect or reuse the production daemon,
+   its sockets or any other `~/.mobe` state. The runners use `/opt/homebrew/bin/lark-cli` unless `MOBE_E2E_LARK_CLI` names
    another path. The controlled run is
    `.github/workflows/e2e-lark-credentialed.yml` on the self-hosted
    `lark-e2e` runner. Daily `nightly-auto.yml` dispatches it from `dev` for
@@ -194,7 +201,13 @@ acceptance.
   Never call launchctl/systemctl to clean up a test: stop its isolated daemon and
   remove only its isolated unit files. The pytest session tripwire lists real
   user unit names and mtimes only; any change fails the session. Never inspect,
-  mutate, stop, or reuse processes, sockets, or state from `~/.mobe`.
+  mutate, stop, or reuse processes, sockets, or state from `~/.mobe`; the only
+  exception is the read-only E2E-004 test-App credential files in Preflight
+  step 4.
+- Start isolated test daemons with `MOBE_NETWORK_ISOLATED=1` (pytest's
+  `isolated_environment` already sets it). Scenarios that need forwarding,
+  a tailnet or a second machine cannot use it; their runners own the network
+  setup. See `docs/guides/network-isolation.md`.
 - Every test-owned home, state directory, socket, database, correlation
   store, and Zenoh endpoint is disposable. Use unique actor, adapter, and
   marker names so evidence cannot be confused with production traffic.
@@ -207,8 +220,8 @@ acceptance.
   markers are the runner's unique non-secret `CONTRACT_LARK_*_<nonce>` texts.
 - Never print a secret, enable shell tracing, dump the environment, or place
   an App secret or token in argv, shell history, logs, evidence, `.env`
-  files, or repository files. The Feishu runner consumes only the approved
-  read-only local credential files; if a flow would require printing or
+  files, or repository files. The Feishu runner consumes only the injected
+  environment credential or the read-only files named in Preflight step 4; if a flow would require printing or
   persisting plaintext, stop and report the block.
 - Leave no test process behind. After each scenario, verify the runner's
   daemons, adapters, providers, tmux sessions, and containers are gone.
@@ -347,7 +360,7 @@ or modify desired-state files to validate this behavior. Contract:
 ## User-key local verification (U2 prerequisite only)
 
 Run `uv run pytest tests/identity/provider_keys/user_key tests/identity/user_key
- tests/daemon/user_key tests/daemon/identity/proofs
+ tests/daemon/user_key
  tests/integration/native_harnesses/test_native_resident_tripwires.py` as one command
 (that file merges the `resident_metadata/native_origins_*.py` parts into `NATIVE_ORIGINS`).
 These tests use synthetic issuers and isolated state. They prove local JWT/JWKS,
@@ -367,7 +380,7 @@ login credentials or an existing organization to make this local slice pass.
 ## Provider-key integration and refusal checks
 
 Run `uv run pytest tests/daemon/provider_keys tests/identity/provider_keys
- tests/integration/provider_keys tests/shell/cli/users/provider
+ tests/integration/provider_keys tests/shell/cli/provider
  tests/daemon/ipc/contracts/setup/test_internal_secret_fence.py` as one command.
 Keep the default provider authority `legacy`, HTTP exposure false and production
 signer disabled. A revoked grant refuses the whole owner-key launch. A corrupt
@@ -561,18 +574,15 @@ families, no STUN service, isolated child HOME, and synthetic credentials. They
 prove hostname CONNECT, TLS/DERP, map retrieval, invite redemption and safe 407
 failure diagnostics. The pinned region client has no custom-dialer seam; direct
 DERP is disabled by the map, while the HTTPS map test uses a rejecting dialer.
-For OS-enforced UDP denial on Darwin, use the `sandbox-exec` recipe in
-`docs/evidence/tailcat-http-proxy-2026-10-31.md`; it passed full redemption and
-roster retrieval three times with outbound UDP and non-loopback TCP denied.
+OS-enforced UDP denial on Darwin (`sandbox-exec`) has no recorded recipe or
+evidence in this repository; report it as UNKNOWN unless you run and record it.
 Do not inject `TS_DEBUG_ALWAYS_USE_DERP` into these subprocesses: the pinned
 upstream's debug-only rebind replaces blocking dummy UDP sockets without closing
 the old readers and can hang client shutdown. The production launcher strips it.
 
-A passed local test is not cloud acceptance. The proxy-only cloud join was measured
-on the Claude Code cloud PC on 2026-11-03
-(`docs/evidence/tailcat-http-proxy-nofork-cloud-2026-11-03.md`): the invite redemption
-passed over the proxy, and the OrgFS leg still failed separately. Repeat that measurement
-for a new sidecar build; report BLOCKED where no proxy-only host is available. Error `data.proxy=configured`
+A passed local test is not cloud acceptance. No proxy-only cloud join evidence is
+recorded in this repository. Measure invite redemption and the OrgFS leg separately on
+a proxy-only host for each new sidecar build; report BLOCKED where no such host is available. Error `data.proxy=configured`
 means configuration exists, not that a particular connection used it; `stage=sidecar`
 and `cause=response-timeout` do not prove a network cause. Safe DERP classifications
 refer only to observations during the current control dial, including optional
@@ -935,7 +945,7 @@ chmod them or erase drift as an automatic repair. An authorized operator uses
 ### Stored harness arguments across starts
 
 For stored launch-argument changes, run
-`uv run pytest tests/identity/agents/registry/entity/test_lifecycle.py tests/daemon/harnesses/interactive/claude_connector/test_launch.py tests/kernel/contracts/test_harness_args_policy.py tests/identity/agents/registry/test_agent_read_port.py tests/shell/cli/agents/test_cli_headless_resume.py tests/daemon/application/transport/channel/sessions/test_guarded_resume.py`.
+`uv run pytest tests/identity/agents/registry/entity/test_lifecycle.py tests/daemon/harnesses/interactive/claude_connector/test_launch.py tests/kernel/contracts/test_harness_args_policy.py tests/identity/agents/registry/test_agent_read_port.py tests/shell/cli/agents/test_cli_headless_resume.py`.
 Include out-of-band writes in both directions, a projection-refresh control,
 runtime session bookkeeping, resume preflight/rollback snapshots, explicit-option precedence and invalid permission
 modes. Runtime metadata updates preserve current stored arguments; launch reads
