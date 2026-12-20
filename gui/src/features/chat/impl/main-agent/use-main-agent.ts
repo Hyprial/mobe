@@ -1,0 +1,103 @@
+/**
+ * Decision record (main-agent line S3a, 2026-12-20; journey A1):
+ * - One read of `agent.list` per connection serves the sidebar slot, the recents filter and the main Agent's
+ *   conversation, so they never disagree on which Agent is main. The store is keyed by the connection's
+ *   `AgentsApi`; a relogin supplies a new one and therefore a new store.
+ * - A new subscriber (for example the main Agent's conversation opening after its 运行 settings changed) reads
+ *   again; while anything is subscribed the list is re-read every ten seconds when the page is visible.
+ * - A failed first read is an error the slot can retry. A failed later read keeps the last good answer.
+ * - Without the `agent.list` port, or without a trusted session, the state is `unavailable`.
+ */
+import { useEffect, useSyncExternalStore } from 'react';
+import type { GuiCapabilities } from '../../../../app/capabilities';
+import type { AgentsApi } from '../../../agents';
+import { mainAgentOf, type MainAgent } from './main-agent';
+
+export type MainAgentState =
+  | { readonly status: 'unavailable' }
+  | { readonly status: 'loading' }
+  | { readonly status: 'ready'; readonly agent: MainAgent }
+  | { readonly status: 'missing' }
+  | { readonly status: 'error' };
+
+export type MainAgentRead = MainAgentState & { readonly retry?: () => void };
+
+const POLL_MS = 10_000;
+const UNAVAILABLE: MainAgentState = { status: 'unavailable' };
+const LOADING: MainAgentState = { status: 'loading' };
+
+class MainAgentStore {
+  private state: MainAgentState = LOADING;
+  private readonly listeners = new Set<() => void>();
+  private reading: Promise<void> | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly list: NonNullable<AgentsApi['list']>) {}
+
+  getSnapshot = () => this.state;
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+      if (!this.listeners.size) clearTimeout(this.timer);
+    };
+  };
+
+  refresh = (): Promise<void> => {
+    if (this.reading) return this.reading;
+    clearTimeout(this.timer);
+    this.reading = this.list().then(rows => {
+      const agent = mainAgentOf(rows);
+      this.set(agent ? { status: 'ready', agent } : { status: 'missing' });
+    }, () => {
+      if (this.state.status !== 'ready') this.set({ status: 'error' });
+    }).finally(() => {
+      this.reading = null;
+      this.schedule();
+    });
+    return this.reading;
+  };
+
+  retry = () => {
+    if (this.state.status !== 'ready') this.set(LOADING);
+    void this.refresh();
+  };
+
+  private schedule() {
+    clearTimeout(this.timer);
+    if (!this.listeners.size) return;
+    this.timer = setTimeout(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') this.schedule();
+      else void this.refresh();
+    }, POLL_MS);
+  }
+
+  private set(next: MainAgentState) {
+    const same = next.status === this.state.status && (next.status !== 'ready' || this.state.status !== 'ready'
+      || JSON.stringify(next.agent) === JSON.stringify(this.state.agent));
+    if (same) return;
+    this.state = next;
+    this.listeners.forEach(listener => listener());
+  }
+}
+
+const STORES = new WeakMap<AgentsApi, MainAgentStore>();
+
+function storeOf(api: AgentsApi | undefined): MainAgentStore | undefined {
+  const list = api?.list?.bind(api);
+  if (!api || !list) return undefined;
+  let store = STORES.get(api);
+  if (!store) STORES.set(api, (store = new MainAgentStore(list)));
+  return store;
+}
+
+const noSubscription = () => () => {};
+const unavailable = () => UNAVAILABLE;
+
+export function useMainAgent(capabilities: GuiCapabilities): MainAgentRead {
+  const store = capabilities.chatSession?.actor ? storeOf(capabilities.agents) : undefined;
+  const state = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getSnapshot ?? unavailable);
+  useEffect(() => { void store?.refresh(); }, [store]);
+  return store ? { ...state, retry: store.retry } : state;
+}

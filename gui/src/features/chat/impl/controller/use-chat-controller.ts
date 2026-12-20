@@ -23,6 +23,8 @@
  * - Quoting an agent's message pre-selects the agent (the send controller's rule) and puts `@Name ` in front of
  *   the draft, so the draft shows every mention that will be sent.
  * - The route's `focusMessageId` passes to the view unchanged; finding the message is the stream's.
+ * - (main-agent S3a, 2026-12-20) The projection passes through `useMainAgentChat`, which changes only the main
+ *   Agent's direct conversation (local contact quick action, harness prompt, quick actions).
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -70,6 +72,7 @@ import { useGroupTabs } from './group-tabs';
 import { useReadMarker } from './use-read-marker';
 import { useVerifiedContact } from '../assistant/use-verified-contact';
 import { useMemberDirectory, useTargetConversation } from './use-target-conversation';
+import { useMainAgentChat, type MainAgentChat } from '../main-agent/use-main-agent-chat';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
@@ -119,6 +122,7 @@ interface ProjectionInput extends ChatControllerInput {
 export interface ChatController {
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
+  readonly mainAgent?: MainAgentChat;
 }
 
 const NO_CHAT: ConnectedChatSnapshot = {
@@ -173,7 +177,8 @@ export function useChatController(input: ChatControllerInput): ChatController {
   reporter.current = notifyUnavailable;
   const reportUnavailable = useCallback<Reporter>((subject, detail) => reporter.current(subject, detail), []);
   const controller = useSharedConnectedChat(input.capabilities, reportUnavailable);
-  return useChatProjection({ ...input, controller, reportUnavailable });
+  const chat = useChatProjection({ ...input, controller, reportUnavailable });
+  return useMainAgentChat(chat, { capabilities: input.capabilities, controller, navigate: input.navigate });
 }
 
 function useChatProjection({
