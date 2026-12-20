@@ -358,6 +358,8 @@ def test_bound_owner_reads_and_posts_to_the_same_group(golden_daemon, monkeypatc
     named = {**fresh, "conversationId": "new-chat-tab", "idempotencyKey": "op_" + ("t" * 25)}
     tabbed = call("message.send", named, rev=revisions["message.send"], op_key=named["idempotencyKey"])
     assert tabbed["deliveries"][0]["target"] == picked
+    direct = call("conversations.list", {"kinds": ["direct"]})["conversations"]
+    assert direct and {row["peer"] for row in direct} <= set(names)
     posted = call("conversations.post", {**POST_PARAMS, **target}, rev=revisions["conversations.post"], op_key=OP_KEY)
     assert posted["operationId"] == OP_KEY
     history = call("conversations.history", {**target, "mode": "tail"})
@@ -365,7 +367,7 @@ def test_bound_owner_reads_and_posts_to_the_same_group(golden_daemon, monkeypatc
     assert len(rows) == 1 and rows[0]["from"] == canonical_user_uri(app.owner)
 
 
-def test_targets_is_admitted_read_only_with_the_caller_supplied_by_the_pc(tmp_path: Path) -> None:
+def test_targets_is_admitted_read_only_for_agents_with_the_caller_supplied_by_the_pc(tmp_path: Path) -> None:
     app, _owner_uid, target_host, bearer = _paired_app(tmp_path)
     seen: list[dict[str, Any]] = []
     row = {
@@ -389,7 +391,8 @@ def test_targets_is_admitted_read_only_with_the_caller_supplied_by_the_pc(tmp_pa
     assert session is not None
     listed = next(item for item in ok_frame["methods"] if item["name"] == "targets")
     assert listed["mutates"] is False and listed["callable"] is True
-    assert set(listed["paramsSchema"]["properties"]) == {"kind"}
+    assert listed["paramsSchema"]["properties"] == {"kind": {"const": "agent"}}
+    assert listed["paramsSchema"]["required"] == ["kind"]
     assert "targets" not in VERIFIED_WRITES
 
     answered, close = handle_rpc_request(app, session, _rpc("targets", {"kind": "agent"}))
@@ -400,8 +403,10 @@ def test_targets_is_admitted_read_only_with_the_caller_supplied_by_the_pc(tmp_pa
         refused, _ = handle_rpc_request(app, session, _rpc("targets", {"kind": "agent", field: "user:evil"}))
         assert refused["code"] == ipc_errors.INVALID_ARGUMENT and refused["data"] == {"field": field}
         assert refused["dispatch"] == "not-dispatched"
-    unknown, _ = handle_rpc_request(app, session, _rpc("targets", {"kind": "agent", "org": "o.x"}))
-    assert unknown["code"] == ipc_errors.INVALID_ARGUMENT
+    for params in ({"kind": "agent", "org": "o.x"}, {"kind": "user"}, {"kind": None}, {}):
+        narrowed, narrowed_close = handle_rpc_request(app, session, _rpc("targets", params))
+        assert not narrowed_close and narrowed["code"] == ipc_errors.INVALID_ARGUMENT
+        assert narrowed["dispatch"] == "not-dispatched"
     keyed, _ = handle_rpc_request(app, session, _rpc("targets", {"kind": "agent"}, op_key=OP_KEY))
     assert keyed["code"] == ipc_errors.INVALID_ARGUMENT and keyed["data"] == {"field": "operationKey"}
     assert seen == [{"kind": "agent"}]
