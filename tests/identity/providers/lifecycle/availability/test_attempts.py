@@ -7,7 +7,8 @@ import json
 import os
 from pathlib import Path
 import pytest
-from mobe.daemon import AttemptIdentity, unavailable_notice
+from mobe.core.app.correlation.availability_loud import unavailable_notice
+from mobe.core.app.correlation.availability_loud import AttemptIdentity
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app import DaemonEventBridge
 from mobe.core.runtime.agent.desired_state import DesiredStateStore

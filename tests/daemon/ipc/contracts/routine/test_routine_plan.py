@@ -103,7 +103,7 @@ def test_nonfinite_duration_preserves_existing_projection(plan_socket, tmp_path,
 
 
 def test_loader_keeps_default_label_and_accepts_explicit_label():
-    from mobe.daemon import RoutineSchemaPortError
+    from mobe.core.app.application.ports import RoutineSchemaPortError
 
     with pytest.raises(RoutineSchemaPortError) as default:
         routine_text_loader("name: daily")

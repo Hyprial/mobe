@@ -23,7 +23,8 @@ from mobe.core.app.updates import installation
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.cli.commands.upgrade import auto_restart
-from mobe.daemon import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
+from mobe.core.app.autoupdate import AUTOUPDATE_CHILD_ENV
+from mobe.core.app.autoupdate import AUTOUPDATE_TRIGGER_ENV
 from mobe.kernel import ipc_errors
 import mobe.core.app.updates.pending as _pending_module
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)

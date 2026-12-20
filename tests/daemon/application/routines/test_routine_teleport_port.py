@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.daemon import RoutinePortError
+from mobe.core.app.application.ports import RoutinePortError
 from mobe.core.app.application import DaemonRequestError
 from mobe.core.app.application.ports import RoutineServicePort
 from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter

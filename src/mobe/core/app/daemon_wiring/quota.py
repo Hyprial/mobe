@@ -3,7 +3,7 @@
 from mobe.core.app.biz_hooks.quota.policy import QuotaWatchdog
 
 from mobe.core.app.biz_hooks.quota.consumer import QuotaHookConsumer
-from mobe.daemon import QuotaWatchdogDeps
+from mobe.core.app.application.ports import QuotaWatchdogDeps
 
 
 class _QuotaEvaluator(QuotaWatchdog):

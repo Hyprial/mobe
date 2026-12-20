@@ -17,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from mobe.daemon import AttemptIdentity, unavailable_notice
+from mobe.core.app.correlation.availability_loud import unavailable_notice
+
+from mobe.core.app.correlation.availability_loud import AttemptIdentity
 from mobe.core.runtime.ports import HarnessResult, HarnessResultStatus
 from mobe.core.domain.messaging.inbox.contracts.api import (
     DeliveryLifecycle,
@@ -341,7 +343,7 @@ def test_an_ordinary_request_from_an_agent_still_gets_its_notice(
 
 
 def test_a_route_address_is_not_a_human_facing_requester() -> None:
-    from mobe.daemon import is_human_facing_requester
+    from mobe.core.app.correlation.availability_loud import is_human_facing_requester
 
     assert all(is_human_facing_requester(sender) for sender in HUMAN_FACING)
     assert is_human_facing_requester("route:mobe-introducer-feishu:customer-dm") is False

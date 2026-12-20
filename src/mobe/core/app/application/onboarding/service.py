@@ -221,7 +221,7 @@ def _require_context(
 
 
 def _profile_with_source(home: Path) -> tuple[AuthProfile, str]:
-    from mobe.daemon import resolve_profile
+    from mobe.core.app.configuration.network_profile import resolve_profile
 
     network, source = resolve_profile(mobe_home=Path(home))
     return AuthProfile(issuer=network.issuer, client_id=network.client_id), source

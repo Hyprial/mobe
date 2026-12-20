@@ -5,8 +5,9 @@ interpreter as owned; a command invoked in-process (tests, embedding) returns
 normally and never reaches the exit.  The exit helper runs after the result
 envelope is emitted and flushes both streams before it leaves.
 """
-
 from __future__ import annotations
+
+import mobe.core.app.application.onboarding.lifecycle.ownerless
 
 import json
 from pathlib import Path
@@ -14,7 +15,6 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-import mobe.daemon as _daemon_public
 import mobe.cli.commands.daemon.commands as _daemon_commands
 import mobe.cli.runtime.entry  # noqa: F401
 import mobe.core.app.daemon_wiring.onboarding as _onboarding
@@ -77,7 +77,7 @@ def test_an_owned_interpreter_leaves_dirty_after_a_failed_loop(monkeypatch, owne
     leaves = _record_leaves(monkeypatch)
 
     def refuse(**_kwargs: object) -> None:
-        raise _daemon_public.BootstrapLaunchError("BOOTSTRAP_AUTH_FAILED", "authorization failed")
+        raise mobe.core.app.application.onboarding.lifecycle.ownerless.BootstrapLaunchError("BOOTSTRAP_AUTH_FAILED", "authorization failed")
 
     monkeypatch.setattr(_wiring_launch, "launch_daemon_lifecycle", refuse)
 

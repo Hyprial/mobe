@@ -15,7 +15,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 from typing import Any, Callable, TextIO
 
-from mobe.daemon import NetworkProfile
+from mobe.core.app.configuration.network_profile import NetworkProfile
 from mobe.identity import DeviceRecord, read_onboarding_identity
 from mobe.kernel import canonical_user_uri
 

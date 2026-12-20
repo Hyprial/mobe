@@ -1,6 +1,7 @@
 """``daemon run`` on an ownerless home: the lifecycle loop, with the terminal login loop gone."""
-
 from __future__ import annotations
+
+import mobe.core.app.application.onboarding.lifecycle.ownerless
 
 import json
 import os
@@ -10,7 +11,6 @@ from tempfile import TemporaryDirectory
 import pytest
 from typer.testing import CliRunner
 
-import mobe.daemon as _daemon_public
 import mobe.core.app.daemon_wiring.onboarding.launch as _wiring_launch
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
@@ -72,7 +72,7 @@ def test_daemon_run_reports_a_bootstrap_refusal_code(
     _isolate_services(monkeypatch, tmp_path)
 
     def refuse(**_kwargs: object) -> None:
-        raise _daemon_public.BootstrapLaunchError(
+        raise mobe.core.app.application.onboarding.lifecycle.ownerless.BootstrapLaunchError(
             "BOOTSTRAP_AUTH_FAILED", "authorization failed"
         )
 

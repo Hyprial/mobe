@@ -8,7 +8,8 @@ import stat
 import pytest
 
 import mobe.identity as identity
-from mobe.daemon import DaemonApplication, export_bundle
+from mobe.core.app.application import DaemonApplication
+from mobe.core.engine.interface import export_bundle
 from mobe.kernel import DaemonRequestError
 
 

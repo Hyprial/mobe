@@ -448,7 +448,7 @@ def publishing_routine(composed):
     """Real registry, lifecycle actor, routine writer and PAC; synthetic process only."""
     from dataclasses import replace
     import yaml
-    from mobe.daemon import RoutineRuntimeDeps
+    from mobe.core.app.application.ports import RoutineRuntimeDeps
     from mobe.core.app.application.actors.stored_agent_uris import resolve_routine_target
     from mobe.core.domain.pac.graphs.reactor import NullSender
     from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService

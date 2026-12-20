@@ -157,7 +157,7 @@ from _service_grant_fixture import (  # noqa: E402
 )
 from _service_grant_runtime import checked_result as checked_result  # noqa: E402
 from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE  # noqa: E402
-from mobe.daemon import NetworkProfile  # noqa: E402
+from mobe.core.app.configuration.network_profile import NetworkProfile  # noqa: E402
 
 SCENARIO = "E2E-034"
 OVERALL_TIMEOUT_SECONDS = 1800

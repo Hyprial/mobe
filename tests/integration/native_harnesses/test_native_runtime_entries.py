@@ -134,7 +134,9 @@ def _mobe_bin() -> Path:
 
 def test_upgrade_identity_probe_uses_child_installed_native_provider():
     runner = _load("contract/e2e/run-upgrade-continuity.py")
-    from mobe.daemon import read_process_identity
+    from mobe.core.edge.api.mcp.channel.ownership import (
+        _read_process_identity as read_process_identity,
+    )
 
     assert runner.read_target_process_identity(_mobe_bin(), os.getpid()) == (
         read_process_identity(os.getpid())
@@ -168,7 +170,7 @@ def test_native_retry_policy_is_an_empty_immutable_compatibility_token():
 
 
 def test_real_routine_adapter_preserves_generation_fenced_timer_admission(tmp_path, monkeypatch):
-    from mobe.daemon import RoutineRuntimeDeps
+    from mobe.core.app.application.ports import RoutineRuntimeDeps
     from mobe.core.app.application.ports import RoutineServicePort
     from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
     from mobe.kernel import PortAdmission

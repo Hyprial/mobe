@@ -32,7 +32,7 @@ def ownerless(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture
 def open_driven(ownerless):
-    from mobe.daemon import BootstrapWireHost
+    from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost
 
     served: list[ServedWire] = []
 

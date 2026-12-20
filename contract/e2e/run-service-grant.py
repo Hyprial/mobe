@@ -17,7 +17,12 @@ from tempfile import mkdtemp
 from typing import Any, Iterable, NoReturn, Sequence
 from urllib.parse import urlsplit
 
-from mobe.daemon import DEFAULT_PROFILE, NetworkProfile, read_profile, validate_profile
+from mobe.core.app.configuration.network_profile import (
+    DEFAULT_PROFILE,
+    NetworkProfile,
+    read_profile,
+    validate_profile,
+)
 from mobe.kernel import write_private_file_atomic
 
 _SIBLINGS = str(Path(__file__).resolve().parent)

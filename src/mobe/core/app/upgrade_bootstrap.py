@@ -14,36 +14,36 @@ import sys
 def prime_post_install_imports() -> frozenset[str]:
     """Load every module the post-install restart tail may resolve lazily."""
 
-    from mobe.daemon import (
-        AUTOUPDATE_CHILD_ENV,
-        AUTOUPDATE_TRIGGER_ENV,
-        DECLARED_HARNESSES,
-        DesiredStateStore,
-        ForwardingConfigurationError,
+    from mobe.core.app.autoupdate import AUTOUPDATE_CHILD_ENV, read_last_run, write_last_run
+    from mobe.core.app.autoupdate.alert import (
         RestartProcessObservation,
         RestartProcessState,
+        latest_start_failure,
+        restart_failure_detail,
+        run_self_check,
+        start_failure_line,
+    )
+    from mobe.core.app.configuration.impl.forwarding_config import ForwardingConfigurationError
+    from mobe.core.app.configuration.network_profile import resolve_profile
+    from mobe.core.app.operations.service import (
         ServiceConfig,
         ServiceManager,
         ServiceOwnershipError,
-        ensure_dispatch_policy,
-        harness_desired_generation,
-        latest_start_failure,
-        node_owner_or_none,
-        owner_process_status,
-        process_cpu_seconds,
-        read_last_run,
-        read_process_identity,
-        resolve_node_owner,
-        resolve_profile,
-        restart_failure_detail,
-        restore_followup_budget_seconds,
-        run_mcp_entry,
-        run_self_check,
-        run_upgrade_steps,
-        start_failure_line,
-        tcp_probe,
-        write_last_run,
     )
+    from mobe.core.app.processes.process_diagnostics import process_cpu_seconds
+    from mobe.core.domain.messaging.interface import ensure_dispatch_policy
+    from mobe.core.edge.adapters.transport.network.interface import tcp_probe
+    from mobe.core.edge.api import prime_mcp_modules
+    from mobe.core.runtime.agent.interface import DesiredStateStore
+    from mobe.kernel import node_owner_or_none, resolve_node_owner, restore_followup_budget_seconds
+
+    from mobe.core.app.upgrade.runner import run_upgrade_steps
+
+    from mobe.core.app.autoupdate import AUTOUPDATE_TRIGGER_ENV
+
+    from mobe.core.runtime.harness import harness_desired_generation
+
+    from mobe.kernel import DECLARED_HARNESSES
     from mobe.identity import (
         EXPECTED_IDENTITY_GENERATION_ENV,
         AgentRegistry,
@@ -55,6 +55,8 @@ def prime_post_install_imports() -> frozenset[str]:
     from mobe.gui import termination as gui_termination
     from mobe.core.app.login import generation as login_generation
     from mobe.gui.install import launch as gui_install_launch
+
+    owner_process_status, read_process_identity, run_mcp_entry = prime_mcp_modules()
 
     _ = (
         AUTOUPDATE_CHILD_ENV,
