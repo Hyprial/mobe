@@ -262,12 +262,14 @@ class FacadeContent:
         if blocks and (base_version is not None or expect_version is None):
             raise OrgFsError("invalid-argument", {"message": "block updates require expect_version"})
         current = current_doc.value()
-        if base_version is None:
-            base = current
+        if atomic_json:
+            if base_version is not None and existing.version != base_version:
+                raise OrgFsError("stale-write", {"baseVersion": base_version})
+            value = content
         else:
-            base = self._base_text(space, existing, base_version)
-        value = self._three_way(base, current, content)
-        if value == current:
+            base = current if base_version is None else self._base_text(space, existing, base_version)
+            value = self._three_way(base, current, content)
+        if value == current and not (atomic_json and migrating_to_blocks):
             if existing.required_content_frontier is None:
                 raw = value.encode()
 

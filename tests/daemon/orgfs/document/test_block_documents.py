@@ -212,3 +212,54 @@ def test_atomic_json_and_regular_blocks_keep_their_local_kind(atomic):
         assert fs.read_text(space, "row")[0] == wire(one="right")
     finally:
         node.close()
+
+@pytest.mark.parametrize("initial", ["", wire(clock="0")])
+def test_atomic_json_rejects_stale_text_merge(initial):
+    node = Node("user:alice", "node-alice")
+    try:
+        fs = node.fs
+        space = fs.create_space("stale").space_id
+        fs.write_text(space, "row", initial, atomic_json=bool(initial))
+        _, base = fs.read_text(space, "row")
+        first = fs.write_text(space, "row", wire(clock="1"), base_version=base, atomic_json=True)
+        with pytest.raises(OrgFsError) as rejected:
+            fs.write_text(space, "row", wire(clock="2"), base_version=base, atomic_json=True)
+        assert rejected.value.code == "stale-write"
+        assert fs.read_text(space, "row") == (wire(clock="1"), first.version)
+    finally:
+        node.close()
+
+
+def test_same_bytes_move_device_text_to_atomic_json():
+    node = Node("user:alice", "node-alice")
+    try:
+        fs = node.fs
+        space = fs.create_space("same").space_id
+        body = wire(clock="0")
+        original = fs.write_text(space, "row", body)
+        migrated = fs.write_text(space, "row", body, expect_version=original.version, atomic_json=True)
+        with pytest.raises(OrgFsError, match="invalid-argument"):
+            fs.write_text(space, "row", "not a device")
+        assert fs.read_text(space, "row") == (body, migrated.version)
+        again = fs.write_text(space, "row", body, expect_version=migrated.version, atomic_json=True)
+        assert again.version == migrated.version
+    finally:
+        node.close()
+
+
+def test_concurrent_device_updates_keep_one_complete_object_after_replay_and_reopen():
+    seed = _ContentDocument(client_id=1)
+    seed.set(wire(at="2026-10-19T05:52:31.000000Z", generation=1), atomic_json=True)
+    peers = [_ContentDocument(client_id=i, update=seed.export()) for i in (2, 3)]
+    versions = [wire(at="2026-10-19T05:52:31.793458Z", generation=2),
+                wire(at="2026-10-19T05:52:31.438541Z", generation=3)]
+    for peer, version in zip(peers, versions, strict=True):
+        peer.set(version, atomic_json=True)
+    updates = [peer.export() for peer in reversed(peers)]
+    for peer, other in zip(peers, updates, strict=True):
+        peer.update(other)
+        peer.update(other)
+        assert peer.value() in versions
+        assert _ContentDocument(update=peer.export()).value() == peer.value()
+        assert StagedDoc("content", peer.export()).materialize().text == peer.value()
+    assert peers[0].value() == peers[1].value()
