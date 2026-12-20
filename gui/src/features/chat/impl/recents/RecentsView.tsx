@@ -9,6 +9,8 @@
  * - Opening a row navigates to the newest `chat.conversationId`; the chat page follows the route and exposes the
  *   object's other direct conversations through its existing tabs.
  * - Loading, failure (with retry) and empty states are explicit. Without the chat ports nothing is rendered.
+ * - (main-agent S3a, 2026-12-20) The main Agent is pinned in the identity slot above, so its direct rows are left
+ *   out here by address or agent id; a list holding only those rows is empty. Search still finds them.
  * - Both populated and empty lists offer the `新建` action only when the shell supplies onNew.
  */
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -22,6 +24,8 @@ import {
   type RecentsViewModel,
 } from './recents-view-model';
 import { useConversationDirectory } from './use-conversation-directory';
+import { withoutMainAgent } from '../main-agent/main-agent';
+import { useMainAgent } from '../main-agent/use-main-agent';
 import './recents.css';
 
 function RecentHeading() {
@@ -109,10 +113,13 @@ export function ConnectedRecents({
   readonly onNew?: () => void;
 }) {
   const directory = useConversationDirectory({ capabilities, ports });
+  const main = useMainAgent(capabilities);
   if (directory.status === 'unavailable') return null;
+  const rows = withoutMainAgent(directory.rows, main.status === 'ready' ? main.agent : null);
+  const emptied = directory.status === 'ready' && rows.length === 0;
   const model: RecentsViewModel = {
-    status: directory.status,
-    rows: directory.rows,
+    status: emptied ? (directory.error ? 'unconfirmed' : 'empty') : directory.status,
+    rows,
     selectedId,
     error: directory.error,
     now: Date.now(),

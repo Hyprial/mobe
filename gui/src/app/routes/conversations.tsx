@@ -20,6 +20,9 @@
  *   Whether a connection can chat is read from its ports alone, never from a composition flag: the page renders
  *   for every composition and shows its own notice without a port; `available.chat` and the recents read the
  *   same ports.
+ * - (main-agent S3a, 2026-12-20; journey A1) The identity slot is the main Agent and opens its conversation; it
+ *   reads the same ports as recents. The local engine-setup dialog that hung off the old card is gone, so this
+ *   module no longer creates the provider-accounts port (the device settings route keeps its own).
  * - (P1 layer C) Until the viewed-organisation selector is exported, recap publishing uses the same shell
  *   organisation choice as the feed page; without an explicit choice the daemon selects the destination.
  */
@@ -41,7 +44,6 @@ import {
   type ConversationPorts,
 } from '../../features/chat';
 import { SearchView, useSearchController } from '../../features/chat-search';
-import { createProviderAccountsApi, EngineSetup, type ProviderAccountsApi } from '../../features/model';
 import { useJoinOrCreate } from '../../features/org';
 import { useCallback } from 'react';
 import { unavailableNotice } from '../../components/notifications';
@@ -49,7 +51,7 @@ import type { ChatRoute, GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type AvailabilityContext, type RouteContext } from './types';
 
-type ChatPorts = ConversationPorts & { readonly providers?: ProviderAccountsApi };
+type ChatPorts = ConversationPorts;
 type Ctx = RouteContext<ChatPorts>;
 
 function useConversationNavigation({ shell: { navigate, notify }, canCall }: Ctx) {
@@ -144,7 +146,7 @@ function useChatEntryAvailable({ capabilities }: AvailabilityContext<Conversatio
 
 export const conversationsModule = defineRouteModule<ChatPorts>({
   id: 'conversations',
-  createPorts: (input) => ({ ...createConversationPorts(input), providers: createProviderAccountsApi(input) }),
+  createPorts: (input) => createConversationPorts(input),
   pages: {
     chat: (ctx) => <ChatRoutePage ctx={ctx} route={ctx.route} />,
     'chat-new': (ctx) => <ChatNewRoute ctx={ctx} />,
@@ -170,8 +172,7 @@ export const conversationsModule = defineRouteModule<ChatPorts>({
   },
 
   sidebar: {
-    mobeCard: (ctx) => <MobeCard navigate={ctx.shell.navigate}
-      setup={ctx.authenticated && ctx.ports?.providers?.tools && <EngineSetup api={ctx.ports.providers} />} />,
+    mobeCard: (ctx) => <MobeCard navigate={ctx.shell.navigate} ports={ctx.ports} route={ctx.shell.route} />,
     recents: (ctx) => <Recents ctx={ctx} />,
   },
 });
