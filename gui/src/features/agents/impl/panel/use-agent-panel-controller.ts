@@ -364,14 +364,12 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const cwd = loaded.row?.cwd ?? null;
   const copyCwd = useCallback(async () => {
     if (!cwd) return;
-    try {
-      const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
-      if (!clipboard?.writeText) throw new Error('clipboard unavailable');
-      await clipboard.writeText(cwd);
-      shellRef.current.toast('已复制工作目录');
-    } catch {
-      shellRef.current.notify({ tone: 'warning', text: '未能复制工作目录' });
-    }
+    const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+    const copied = clipboard?.writeText
+      ? await clipboard.writeText(cwd).then(() => true, () => false)
+      : false;
+    if (copied) shellRef.current.toast('已复制工作目录');
+    else shellRef.current.notify({ tone: 'warning', text: '未能复制工作目录' });
   }, [cwd]);
   const actions: AgentPanelActions = {
     onTab: selectTab,
