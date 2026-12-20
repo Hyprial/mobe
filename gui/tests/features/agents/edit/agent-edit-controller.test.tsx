@@ -974,7 +974,7 @@ describe('agents route module ports and availability', () => {
     expect(allowed.model.readMember).toBeDefined();
     expect(allowed.panel.readMember).toBe(allowed.model.readMember);
     const choices = await allowed.model.readModelChoices?.('pi', new AbortController().signal);
-    expect(choices?.map((entry) => entry.id)).toContain('example/demo');
+    expect(choices?.models.map((entry) => entry.id)).toContain('example/demo');
     const methodAccess = (method: string) => method === 'user.provider.models'
       ? { available: false, code: 'METHOD_NOT_FOUND' }
       : { available: true };

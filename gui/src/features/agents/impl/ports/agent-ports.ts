@@ -121,7 +121,7 @@ export function createAgentPorts(input: AgentPortInput): AgentPorts {
     const model: HarnessModelPorts = {
       ...createModelBindingPorts(input.client.agent?.model, input.methodAccess),
       ...(typeof choices === 'function' && accessRefusal(input.methodAccess, 'user.provider.models') === null ? {
-        readModelChoices: async (harness, signal) => (await choices({ harness }, { signal })).models,
+        readModelChoices: (harness, signal) => choices({ harness }, { signal }),
       } : {}),
     };
     ports = {
