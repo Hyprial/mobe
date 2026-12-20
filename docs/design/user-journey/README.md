@@ -8,7 +8,7 @@
 
 | 场景 | 文档与材料 |
 | --- | --- |
-| Build 课堂 | [课堂六步与课后观察](scenarios/build-classroom/README.md) · [角色泳道图](scenarios/build-classroom/build-swimlane.svg) |
+| Build 课堂 | [课前试问、课堂六步、作品抽查与课后观察](scenarios/build-classroom/README.md) · [角色泳道图](scenarios/build-classroom/build-swimlane.svg) |
 
 ## 总旅程的验证材料
 

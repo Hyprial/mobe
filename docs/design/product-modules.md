@@ -59,7 +59,7 @@ flowchart LR
 
 课程服务、课程 Agent 和模型需要在师生个人电脑离线时持续运行。部署方式待验证。
 
-Build 课堂组合组织、会话、服务与权限模块。跨成员接力还涉及成员身份和结果引用，属于[待验证场景](user-journey/overview_materials/member-agent-handoff.yaml)。不能据此认定已有独立的课堂管理模块或跨成员自动接力能力。
+Build 课堂复用组织、会话、Agent、服务与权限模块。老师按 P6 准备并试问。学生修改作品和老师抽查可沿用原渠道，不新增作业管理模块。跨成员接力还涉及成员身份和结果引用，属于[待验证场景](user-journey/overview_materials/member-agent-handoff.yaml)。不能据此认定已有独立的课堂管理模块或跨成员自动接力能力。
 
 ## 核对依据
 
