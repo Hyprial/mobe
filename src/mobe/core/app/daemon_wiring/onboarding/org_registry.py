@@ -237,6 +237,12 @@ class OrgRegistryLifecycle:
                 continue
             self.app._log("info", "org", "org.request.joined", orgId=item.record.org_id)
 
+    def require_current(self, principal: Any) -> None:
+        if self.app.stop_event.is_set():
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "the daemon is stopping")
+        if self.admission.principal() != principal:
+            raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
+
     def _discover(
         self,
         registry: Any,
@@ -252,19 +258,26 @@ class OrgRegistryLifecycle:
         default = next((row for row in known.values() if row.is_default_for_creator), None)
         local = local_organizations(self.app)
         left = left_organization_ids(self.app)
-        if self.admission.principal() != principal:
-            raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
+        self.require_current(principal)
+
+        def claim(name, **kwargs):
+            self.require_current(principal)
+            result = self.admission.claim_and_create_default_org(name, registry_claim=registry, **kwargs)
+            self.require_current(principal)
+            return result
+
         def automatic(row):
             replica = local.get(row.org_id)
             if row.org_id in left or not row.creator or (replica and replica.seat == "removed"):
                 return False
+            self.require_current(principal)
             return activate_authority(self.admission, registry, row, principal, replica)
 
         default_name = self._default_creation_name(principal.uid)
         if default is None:
-            outcome = self.admission.claim_and_create_default_org(default_name)
+            outcome = claim(default_name)
             if outcome.created is not None:
-                self._created_default(registry, outcome, outcome.winning_org, fresh=True)
+                self._created_default(principal, registry, outcome, outcome.winning_org, fresh=True)
                 local.pop(outcome.org_id, None)
             else:
                 default = outcome.winning_org
@@ -300,17 +313,21 @@ class OrgRegistryLifecycle:
                 )
                 pending_name = None if intent is None else intent.get("initialName")
                 name = pending_name if isinstance(pending_name, str) else default_name
-                outcome = self.admission.claim_and_create_default_org(name, verified_default_org_id=default.org_id)
-                self._created_default(registry, outcome, default, fresh=outcome.winning_org is not None)
+                outcome = claim(name, verified_default_org_id=default.org_id)
+                self._created_default(principal, registry, outcome, default, fresh=outcome.winning_org is not None)
             elif default.org_id not in left:
                 self._request(default, principal, required=True, before_join=before_join, pending=pending)
 
         for record in known.values():
-            if record.is_default_for_creator or self._reconcile_teardown(record, local, registry):
+            if record.is_default_for_creator:
+                continue
+            self.require_current(principal)
+            if self._reconcile_teardown(record, local, registry):
                 continue
             replica = local.get(record.org_id)
             if automatic(record):
                 continue
+            self.require_current(principal)
             if record.org_id in left or (replica is not None and replica.seat == "removed"):
                 registry.delete_self(record.org_id)
             else:
@@ -322,6 +339,7 @@ class OrgRegistryLifecycle:
         for org_id, replica in local.items():
             if org_id not in known and replica.seat == "active" and org_id not in left:
                 if registry.get_join_address(org_id) is not None:
+                    self.require_current(principal)
                     registry.upsert_self(org_id)
 
     def _default_creation_name(self, uid: str) -> str:
@@ -376,8 +394,7 @@ class OrgRegistryLifecycle:
     ) -> None:
         if record.join_address is None and not required:
             return
-        if self.admission.principal() != principal:
-            raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
+        self.require_current(principal)
         if before_join is not None and not join_announced:
             before_join(record.org_id)
         try:
@@ -404,7 +421,9 @@ class OrgRegistryLifecycle:
         if before_join is not None:
             self.app._log("info", "org", "org.request.joined", orgId=record.org_id)
 
-    def _created_default(self, registry: Any, outcome: Any, record: OrgRegistryRecord | None, *, fresh: bool) -> None:
+    def _created_default(
+        self, principal: Any, registry: Any, outcome: Any, record: OrgRegistryRecord | None, *, fresh: bool,
+    ) -> None:
         created = outcome.created
         if (
             record is None or not record.is_default_for_creator or created is None
@@ -413,7 +432,7 @@ class OrgRegistryLifecycle:
             raise OrgRegistryUnavailable("response-mismatch")
         org = created["org"]
         if fresh:
-            self.admission.set_policy(org, True)
+            self.admission.set_policy(org, True, bound_principal=principal, registry_claim=registry)
         else:
             try:
                 locator = self.admission.address(org)["address"]
@@ -422,14 +441,20 @@ class OrgRegistryLifecycle:
                     raise
             else:
                 if locator != record.join_address:
+                    self.require_current(principal)
                     registry.set_join_address(record.org_id, locator)
+        self.require_current(principal)
         registry.upsert_self(record.org_id)
 
-    def policy_committed(self, org: str, accept: bool, space_id: str | None) -> None:
+    def policy_committed(
+        self, org: str, accept: bool, space_id: str | None, *, bound_principal: Any = None, registry_claim: Any = None,
+    ) -> None:
         if space_id is None or not self.enabled:
             return
         try:
-            registry = self.admission.org_registry_claim()
+            if bound_principal is not None:
+                self.require_current(bound_principal)
+            registry = self.admission.org_registry_claim() if registry_claim is None else registry_claim
             if registry is None:
                 return
             record = registry.get_org(space_id)
@@ -437,6 +462,8 @@ class OrgRegistryLifecycle:
                 if registry_directory_id(self.app, org) != space_id:
                     raise OrgRegistryUnavailable("response-mismatch")
                 locator = self.admission.address(org)["address"] if accept else None
+                if bound_principal is not None:
+                    self.require_current(bound_principal)
                 registry.set_join_address(space_id, locator)
         except OrgRegistryError as error:
             raise _registry_failure(error) from None
