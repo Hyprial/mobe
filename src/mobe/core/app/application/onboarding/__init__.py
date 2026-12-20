@@ -195,6 +195,39 @@ class _OnboardingAssemblyMixin:
         gateway.first_run_attempt = self._first_run_attempt_port(gateway, service.root)
         self.install_onboarding(gateway)
         self._onboarding_serving = True
+        self._resume_first_login_discovery(gateway._recovery)
+
+    def _resume_first_login_discovery(self, recovery: Any) -> None:
+        admission = getattr(self, "org_request_admission", None)
+        discovery = getattr(admission, "registry_lifecycle", None)
+        if discovery is None or not discovery.enabled:
+            return
+
+        def failed(error: Exception) -> None:
+            self._log("warn", "org", "org.discovery.failed", code=getattr(error, "code", None) or ipc_errors.DAEMON_ERROR)
+
+        try:
+            receipt = recovery.interrupted_first_login()
+            if receipt is None:
+                return
+            principal = admission.principal()
+            if principal.owner != receipt.account_owner:
+                return
+        except Exception as error:
+            failed(error)
+            return
+
+        def discover() -> None:
+            try:
+                while not self.stop_event.is_set():
+                    if recovery.join(0.25):
+                        if recovery.recovered(receipt) and not self.stop_event.is_set():
+                            discovery.discover(before_join=lambda: None, bound_principal=principal)
+                        return
+            except Exception as error:
+                failed(error)
+
+        self._organization_discovery_after_restore = discover
 
     def _discover_organizations_on_login(
         self, *, before_join: Callable[[], None] | None = None

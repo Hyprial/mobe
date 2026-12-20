@@ -121,9 +121,13 @@ class OrgRegistryLifecycle:
     def enabled(self) -> bool:
         return bool(getattr(self.app, "user_issuer", "") and not getattr(self.app, "network_isolated", False))
 
-    def discover(self, *, before_join: Callable[[], None] | None = None) -> None:
+    def discover(
+        self, *, before_join: Callable[[], None] | None = None, bound_principal: Any = None,
+    ) -> None:
         if not self.enabled:
             return
+        if bound_principal is not None and self.admission.principal() != bound_principal:
+            raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
         joining = False
         join_org_id = ""
 
@@ -143,6 +147,7 @@ class OrgRegistryLifecycle:
                         registry,
                         before_join=mark_join if before_join is not None else None,
                         pending=pending,
+                        bound_principal=bound_principal,
                     )
             except _RegistryUnavailableForRequest as error:
                 raise DaemonRequestError(
@@ -238,8 +243,11 @@ class OrgRegistryLifecycle:
         *,
         before_join: Callable[[str], None] | None = None,
         pending: list[_PendingLoginJoin] | None = None,
+        bound_principal: Any = None,
     ) -> None:
         principal = self.admission.principal()
+        if bound_principal is not None and principal != bound_principal:
+            raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
         known = {record.org_id: record for record in registry.list_orgs()}
         default = next((row for row in known.values() if row.is_default_for_creator), None)
         local = local_organizations(self.app)
