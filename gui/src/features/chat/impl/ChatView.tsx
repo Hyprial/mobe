@@ -231,7 +231,7 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
       {!closed && model.subject && model.composer.capability === 'readonly' && (
         <p className="chat-view__line" role="note">{model.composer.readonlyReason ?? '当前连接不能发消息，只能查看。'}</p>
       )}
-      {model.subject && mainAgent && <MainAgentAssist assist={mainAgent} />}
+      {mainAgent && <MainAgentAssist assist={mainAgent} />}
       {model.subject && model.composer.capability === 'ready' && (
         <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
           onRecapDraftChange={actions.onRecapDraftChange}

@@ -32,12 +32,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useReducer } from 'react';
 import { App } from '../../src/App';
 import { connectContractMock } from '../../src/dev/contract-mock';
 import { AppShell } from '../../src/app/AppShell';
-import { GuiCapabilitiesProvider } from '../../src/app/capabilities';
+import { GuiCapabilitiesProvider, type GuiCapabilities } from '../../src/app/capabilities';
 import { ROUTE_REGISTRY } from '../../src/app/routes';
 import { COMPACT_QUERY, useCompactLayout } from '../../src/app/shell/use-compact-layout';
 import { appReducer, createEmptyState } from '../../src/state/appReducer';
@@ -50,10 +50,13 @@ const selectorsOf = (rule: string): string[] => (rule.split('{')[0] ?? '').split
 const bodyOf = (rule: string): string => rule.split('{')[1] ?? '';
 const PHONE_CAPABILITIES = { ...AUTHENTICATED_TEST_CAPABILITIES, agents: { list: async () => [] } };
 
-function PhoneHarness({ page = 'chat' }: { readonly page?: 'chat' | 'contacts' | 'settings' }) {
+function PhoneHarness({ page = 'chat', capabilities = PHONE_CAPABILITIES }: {
+  readonly page?: 'chat' | 'contacts' | 'settings';
+  readonly capabilities?: GuiCapabilities;
+}) {
   const [state, dispatch] = useReducer(appReducer, undefined, () => appReducer(createEmptyState(), { type: 'navigate', ...pageRoute(page) }));
   return (
-    <GuiCapabilitiesProvider value={PHONE_CAPABILITIES}>
+    <GuiCapabilitiesProvider value={capabilities}>
       <AppShell state={state} dispatch={dispatch} />
     </GuiCapabilitiesProvider>
   );
@@ -141,6 +144,19 @@ describe('phone layout', () => {
     fireEvent.click(screen.getByRole('button', { name: '我的账号' }));
     fireEvent.click(within(screen.getByRole('menu', { name: '账号' })).getByRole('menuitem', { name: /^通讯录/ }));
     expect(await screen.findByRole('heading', { level: 1, name: '通讯录' })).toBeInTheDocument();
+  });
+
+  it('puts the main Agent slot on the phone home and opens its conversation from there', async () => {
+    stubViewport(390);
+    const main = { actor: 'mobe', agentId: 'a.mainaaaaaaaaaaaaaaaaaaaaaa', uri: 'agent:owner:node:mobe', displayName: 'mobe', owner: 'owner',
+      host: 'node', provider: null, model: null, harness: null, preferredHarness: null, capabilities: [],
+      runState: { runtime: 'offline' as const }, cwd: null, homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null,
+      lastActiveAtMs: null, main: true };
+    const { container } = render(<PhoneHarness capabilities={{ ...PHONE_CAPABILITIES, chatSession: { actor: 'user:owner', generation: 'one' }, agents: { list: async () => [main] } }} />);
+    const sidebar = within(screen.getByRole('navigation', { name: '侧栏' }));
+    fireEvent.click(await sidebar.findByRole('button', { name: '和 mobe 对话' }));
+    await waitFor(() => expect(frame(container)?.classList.contains('app-frame--home')).toBe(false));
+    expect(frame(container)?.getAttribute('data-shell-page')).toBe('chat');
   });
 
   it('offers no sidebar collapse on a phone, where the sidebar is the home screen', () => {

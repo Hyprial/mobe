@@ -178,7 +178,9 @@ export function useChatController(input: ChatControllerInput): ChatController {
   const reportUnavailable = useCallback<Reporter>((subject, detail) => reporter.current(subject, detail), []);
   const controller = useSharedConnectedChat(input.capabilities, reportUnavailable);
   const chat = useChatProjection({ ...input, controller, reportUnavailable });
-  return useMainAgentChat(chat, { capabilities: input.capabilities, controller, navigate: input.navigate });
+  return useMainAgentChat(chat, {
+    capabilities: input.capabilities, controller, navigate: input.navigate, routeTarget: input.route.conversationId ? undefined : input.route.targetUri,
+  });
 }
 
 function useChatProjection({

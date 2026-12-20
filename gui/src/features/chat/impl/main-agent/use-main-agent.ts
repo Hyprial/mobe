@@ -2,7 +2,8 @@
  * Decision record (main-agent line S3a, 2026-12-20; journey A1):
  * - One read of `agent.list` per connection serves the sidebar slot, the recents filter and the main Agent's
  *   conversation, so they never disagree on which Agent is main. The store is keyed by the connection's
- *   `AgentsApi`; a relogin supplies a new one and therefore a new store.
+ *   `AgentsApi` and the session actor and generation, so a principal change or relogin reads afresh even when
+ *   the connection keeps its `AgentsApi`.
  * - A new subscriber (for example the main Agent's conversation opening after its 运行 settings changed) reads
  *   again; while anything is subscribed the list is re-read every ten seconds when the page is visible.
  * - A failed first read is an error the slot can retry. A failed later read keeps the last good answer.
@@ -82,13 +83,18 @@ class MainAgentStore {
   }
 }
 
-const STORES = new WeakMap<AgentsApi, MainAgentStore>();
+const STORES = new WeakMap<AgentsApi, Map<string, MainAgentStore>>();
 
-function storeOf(api: AgentsApi | undefined): MainAgentStore | undefined {
+function storeOf(api: AgentsApi | undefined, session: string): MainAgentStore | undefined {
   const list = api?.list?.bind(api);
   if (!api || !list) return undefined;
-  let store = STORES.get(api);
-  if (!store) STORES.set(api, (store = new MainAgentStore(list)));
+  let sessions = STORES.get(api);
+  if (!sessions) STORES.set(api, (sessions = new Map()));
+  let store = sessions.get(session);
+  if (!store) {
+    sessions.clear();
+    sessions.set(session, (store = new MainAgentStore(list)));
+  }
   return store;
 }
 
@@ -96,7 +102,8 @@ const noSubscription = () => () => {};
 const unavailable = () => UNAVAILABLE;
 
 export function useMainAgent(capabilities: GuiCapabilities): MainAgentRead {
-  const store = capabilities.chatSession?.actor ? storeOf(capabilities.agents) : undefined;
+  const session = capabilities.chatSession;
+  const store = session?.actor ? storeOf(capabilities.agents, JSON.stringify([session.actor, session.generation])) : undefined;
   const state = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getSnapshot ?? unavailable);
   useEffect(() => { void store?.refresh(); }, [store]);
   return store ? { ...state, retry: store.retry } : state;

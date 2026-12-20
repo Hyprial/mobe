@@ -3,6 +3,8 @@
  * - Pins the sidebar identity slot as the `agent.list` row marked `main` (name, opening its conversation, unread
  *   from the shared directory, retryable read errors), recents leaving that Agent out, and the main Agent's
  *   conversation: harness prompt, local contact quick action that never sends, and ordinary messages.
+ * - The send API keeps an unsettled operation key in sessionStorage; it is cleared before each test so the
+ *   other-Agent negative control does not depend on test order.
  * - jsdom evidence with injected ports only; proves neither a real daemon nor the Contract Mock runtime.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -34,15 +36,17 @@ function row(uri: string, agentId: string, displayName: string, extra: Partial<R
   };
 }
 
+beforeEach(() => { sessionStorage.clear(); });
+
 const mainRow = (extra: Partial<Row> = {}) => row(MAIN, MAIN_ID, 'mobe', { main: true, ...extra });
 const workerRow = row(WORKER, WORKER_ID, 'Worker', { harness: 'codex' });
 
-function setup(list: () => Promise<readonly Row[]>) {
+function setup(list: () => Promise<readonly Row[]>, fresh: { readonly deliverable: boolean } | null = null) {
   const read: MessageReadApi = {
     query: async () => [],
     conversations: async () => ({
       entries: [
-        { documentId: DOC_MAIN, conversationId: 'dc.main', peer: MAIN, lastMessageAtMs: NOW - 1_000 },
+        ...(fresh ? [] : [{ documentId: DOC_MAIN, conversationId: 'dc.main', peer: MAIN, lastMessageAtMs: NOW - 1_000 }]),
         { documentId: DOC_WORKER, conversationId: 'dc.worker', peer: WORKER, lastMessageAtMs: NOW - 60_000 },
       ],
       groups: [],
@@ -62,7 +66,7 @@ function setup(list: () => Promise<readonly Row[]>) {
     ...createWebGuiCapabilities(),
     messageRead: read,
     chatTargets: async kind => kind === 'agent' ? [
-      { targetKind: 'agent', targetUri: MAIN, actor: MAIN, deliverable: true, agentId: MAIN_ID, displayName: 'mobe' },
+      { targetKind: 'agent', targetUri: MAIN, actor: MAIN, deliverable: fresh?.deliverable ?? true, agentId: MAIN_ID, displayName: 'mobe' },
       { targetKind: 'agent', targetUri: WORKER, actor: WORKER, deliverable: true, agentId: WORKER_ID, displayName: 'Worker' },
     ] : [],
     chatSession: { actor: OWNER, generation: 'one' },
@@ -127,6 +131,17 @@ describe('main Agent identity slot', () => {
     fireEvent.click(within(alert).getByRole('button', { name: '重新读取' }));
     expect(await screen.findByRole('button', { name: '和 mobe 对话' })).toBeVisible();
     expect(agentsList.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('reads the main Agent again after a relogin on the same connection', async () => {
+    let rows: readonly Row[] = [mainRow()];
+    const { capabilities } = setup(async () => rows);
+    const card = (value: GuiCapabilities) => <GuiCapabilitiesProvider value={value}><MobeCard navigate={vi.fn()} /></GuiCapabilitiesProvider>;
+    const { rerender } = renderWithNotifications(card(capabilities));
+    await screen.findByRole('button', { name: '和 mobe 对话' });
+    rows = [mainRow({ agentId: 'a.otheraaaaaaaaaaaaaaaaaaaaa', displayName: '另一个' })];
+    rerender(card({ ...capabilities, chatSession: { actor: OWNER, generation: 'two' } }));
+    expect(await screen.findByRole('button', { name: '和 另一个 对话' })).toBeVisible();
   });
 
   it('carries the main conversation unread count and leaves it out of recents', async () => {
@@ -238,5 +253,30 @@ describe('main Agent conversation', () => {
     renderChat(capabilities, { conversationId: DOC_MAIN }, new Set(['group-new'] as const));
     await screen.findByRole('button', { name: '给 mobe 选一个 harness' });
     expect(screen.queryByRole('button', { name: '新建群聊' })).toBeNull();
+  });
+});
+
+describe('main Agent conversation on first use (journey A1)', () => {
+  it('opens a fresh main Agent by address with the harness prompt and the local contact action', async () => {
+    const { capabilities, send } = setup(async () => [mainRow()], { deliverable: true });
+    const navigate = renderChat(capabilities, { targetUri: MAIN });
+    expect(await screen.findByRole('button', { name: '给 mobe 选一个 harness' })).toBeVisible();
+    const input = await screen.findByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: '给小林发消息：明天十点见' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByRole('dialog')).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '返回修改' }));
+    fireEvent.click(screen.getByRole('button', { name: '给 mobe 选一个 harness' }));
+    expect(navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: MAIN_ID, tab: 'run' });
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('给小林发消息：明天十点见');
+  });
+
+  it('keeps the harness prompt when the fresh main Agent cannot receive messages yet', async () => {
+    const { capabilities, send } = setup(async () => [mainRow()], { deliverable: false });
+    renderChat(capabilities, { targetUri: MAIN });
+    expect(await screen.findByRole('button', { name: '给 mobe 选一个 harness' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
   });
 });
