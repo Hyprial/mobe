@@ -340,6 +340,16 @@ describe('ChatView workspace behaviors', () => {
       observers.get(stream)?.();
       expect(stream.scrollTop).toBe(1000);
 
+      scrollMetrics(stream, 600, 1000, 400);
+      scrollMetrics(stream, 670, 1000, 200);
+      observers.get(stream)?.();
+      expect(stream.scrollTop).toBe(1000);
+
+      scrollMetrics(stream, 600, 1000, 400);
+      scrollMetrics(stream, 450, 1000, 200);
+      observers.get(stream)?.();
+      expect(stream.scrollTop).toBe(450);
+
       scrollMetrics(stream, 800);
       Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 1200 });
       observers.get(list)?.();

@@ -50,6 +50,7 @@ export function MessageList({
   const scroller = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const pinned = useRef(true);
+  const lastViewport = useRef<{ height: number; top: number } | null>(null);
   const askedAt = useRef<number | null>(null);
   const [locating, setLocating] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -68,6 +69,7 @@ export function MessageList({
     if (!node || !rows || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       if (pinned.current) node.scrollTop = node.scrollHeight;
+      lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
     });
     observer.observe(node);
     observer.observe(rows);
@@ -128,6 +130,11 @@ export function MessageList({
       className="chat-stream"
       onScroll={(event) => {
         const node = event.currentTarget;
+        const previous = lastViewport.current;
+        if (pinned.current && previous && node.clientHeight < previous.height && node.scrollTop >= previous.top) {
+          node.scrollTop = node.scrollHeight;
+        }
+        lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
         pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX;
         if (pinned.current && !locating && document.visibilityState !== 'hidden') onLatestVisible?.();
         if (node.scrollTop <= NEAR_TOP_PX && loadOlder && !loadingOlder) loadOlder();
