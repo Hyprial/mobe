@@ -4,7 +4,7 @@
 
 ## 与 2026-12-13 小结设计的出入
 
-清单 v1.4（12 月 7–8 日交接）早于[对话中的小结块与动态视图](../../conversation-recap-blocks-2026-12-13.md)（#746，已确认设计）。契约 `contract/daemon-request/openapi.json`、GUI 与 [GLOSSARY](../../../../GLOSSARY.md)「Recap」「动态」两行都已按 #746 写。下表的冲突不在本文中裁决：规则表保留清单原有的状态，产品旅程按清单写，并给受影响的步骤标「待核对」。负责人与瑞华核对后，再改旅程或规则。`docs/reference/decisions.md` 目前没有 #746 小结块模型的决定行。
+清单 v1.4（12 月 7–8 日交接）早于[对话中的小结块与动态视图](../../conversation-recap-blocks-2026-12-13.md)（#746，已确认设计，决策 [d-recap-blocks](../../../reference/decisions.md#d-recap-blocks)）。契约 `contract/daemon-request/openapi.json`、GUI 与 [GLOSSARY](../../../../GLOSSARY.md)「Recap」「动态」两行都已按 #746 写。下表的冲突不在本文中裁决：规则表保留清单原有的状态，产品旅程按清单写，并给受影响的步骤标「待核对」。负责人与瑞华核对后，再改旅程或规则。`docs/reference/decisions.md` 目前没有 #746 小结块模型的决定行。
 
 | 主题 | 清单 v1.4 | #746、契约与 GUI | 涉及 | 缺口 |
 | --- | --- | --- | --- | --- |
