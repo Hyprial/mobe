@@ -1,8 +1,18 @@
-"""Operator settings commands."""
+"""Operator settings commands.
+
+``config get`` reads back the keys ``config set`` writes through the
+daemon's ``config.get`` request; the daemon owns the readers and the CLI only
+picks a key and renders it (#1452, owner ruling 2026-12-20).  Like ``config
+set``, ``updateTrack`` before ``mobe init`` is read from the installation
+alone, without a home or a daemon.
+"""
 
 from __future__ import annotations
 
+import json
+
 import typer
+from mobe.cli.output import CliResult
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.cli.commands.common.groups import group
 
@@ -15,6 +25,68 @@ UPDATE_TRACK_KEY = "updateTrack"
 config_app = group(
     help="Read and write operator switches in settings.json."
 )
+
+def _updates():
+    from mobe.daemon import updates
+
+    return updates
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _render_settings(data: JsonObject) -> str:
+    invalid = set(data["invalid"])
+    return "\n".join(
+        f"{key} = {'(unreadable)' if key in invalid else _text(value)}"
+        for key, value in data["settings"].items()
+    )
+
+
+@config_app.command("get")
+def config_get(
+    key: str | None = typer.Argument(
+        None, help="Config key, as accepted by config set; omit to list every setting."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
+) -> None:
+    """Show an operator switch, or all of them, as ``config set`` stores it."""
+    updates = _updates()
+
+    services = get_services()
+    canonical = updates.AUTOUPGRADE_SETTINGS_KEY if key in updates.AUTOUPGRADE_KEY_ALIASES else key
+    before_init = canonical == UPDATE_TRACK_KEY and not services._mobe_home().exists()
+
+    def operation() -> JsonObject | CliResult:
+        if before_init:
+            track = updates.UpdateSettings(services._mobe_home()).read()["track"]
+            return CliResult({"ok": True, "key": UPDATE_TRACK_KEY, "value": track},
+                             render=lambda data: _text(data["value"]))
+        result = services.runtime.request("config.get", {})
+        settings = result.get("settings") if isinstance(result, dict) else None
+        invalid = result.get("invalid") if isinstance(result, dict) else None
+        if not isinstance(settings, dict) or not isinstance(invalid, list):
+            raise services.CliError("INVALID_RESPONSE", "daemon config.get must return settings and invalid")
+        if canonical is None:
+            return CliResult({"ok": True, "settings": settings, "invalid": invalid}, render=_render_settings)
+        if canonical not in settings:
+            raise services.CliError(
+                "INVALID_CONFIGURATION",
+                f"unknown config key {key!r}; supported: " + ", ".join(settings),
+            )
+        if canonical in invalid:
+            raise services.CliError(
+                "INVALID_CONFIGURATION",
+                f"{canonical} cannot be read; repair it with mobe config set {canonical} <value>",
+            )
+        return CliResult({"ok": True, "key": canonical, "value": settings[canonical]},
+                         render=lambda data: _text(data["value"]))
+
+    services.runtime.execute(
+        operation, json_output=json_output, allow_missing_home=before_init, ensure_daemon=not before_init,
+    )
+
 
 @config_app.command("set")
 def config_set(
@@ -54,7 +126,7 @@ def config_set(
     ``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes
     effect on the next daemon start.
     """
-    from mobe.daemon import updates
+    updates = _updates()
 
     services = get_services()
     before_init = key == UPDATE_TRACK_KEY and not services._mobe_home().exists()

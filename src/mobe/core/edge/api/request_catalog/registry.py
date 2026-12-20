@@ -407,7 +407,7 @@ def _build_registry() -> MethodRegistry:
     from .message.send import MESSAGE_SEND_BINDINGS, MESSAGE_SEND_KEY_LOOKUP_BINDINGS
     from .mobile import MOBILE_BINDINGS
     from .network import NETWORK_BINDINGS
-    from .maintenance import MAINTENANCE_BINDINGS, update_settings
+    from .maintenance import MAINTENANCE_BINDINGS, operator_settings, update_settings
     from .maintenance.controls import BINDINGS as MAINTENANCE_CONTROL_BINDINGS
     from .maintenance.process_status import PS_BINDING
     from .restore_light import RESTORE_LIGHT_BINDINGS
@@ -464,6 +464,7 @@ def _build_registry() -> MethodRegistry:
         *MOBILE_BINDINGS,
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
         BoundMethod(update_settings.SPEC, update_settings.configure, preauthorize=update_settings.admit),
+        BoundMethod(operator_settings.SPEC, operator_settings.read, preauthorize=update_settings.admit),
         *MAINTENANCE_BINDINGS, *MAINTENANCE_CONTROL_BINDINGS, PS_BINDING,
         *RESTORE_LIGHT_BINDINGS,
         *IDENTITY_PRODUCTION_READ_BINDINGS,
@@ -568,7 +569,7 @@ def daemon_openapi() -> JsonObject:
     from .identity.write_examples import IDENTITY_WRITE_EXAMPLES
     from .identity.binding.examples import EXAMPLES as IDENTITY_BINDING_EXAMPLES
     from .network.examples import NETWORK_EXAMPLES
-    from .maintenance import MAINTENANCE_EXAMPLES, update_settings
+    from .maintenance import MAINTENANCE_EXAMPLES, operator_settings, update_settings
     from .message.examples import MESSAGE_EXAMPLES, OUTBOX_EXAMPLES
     from .message.directory import TARGETS_EXAMPLES
     from .message.progress import PROGRESS_LIST_EXAMPLES
@@ -608,6 +609,7 @@ def daemon_openapi() -> JsonObject:
             *ADAPTER_ROUTE_EXAMPLES,
             *NETWORK_EXAMPLES, *MESSAGE_EXAMPLES, *OUTBOX_EXAMPLES, MESSAGE_SEND_EXAMPLES,
             *IDENTITY_EXAMPLES, *IDENTITY_BINDING_EXAMPLES, *MAINTENANCE_EXAMPLES, update_settings.EXAMPLES,
+            operator_settings.EXAMPLES,
             MESSAGE_SEND_KEY_LOOKUP_EXAMPLES, TARGETS_EXAMPLES,
             PROGRESS_LIST_EXAMPLES, *IDENTITY_WRITE_EXAMPLES, *SETUP_EXAMPLES,
             *ORG_REQUEST_EXAMPLES, *ORG_MANAGEMENT_EXAMPLES, *TOP_INSPECT_EXAMPLES, *ORGFS_READ_EXAMPLES, *ORGFS_WRITE_EXAMPLES,

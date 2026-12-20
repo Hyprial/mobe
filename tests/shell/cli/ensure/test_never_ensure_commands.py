@@ -37,6 +37,8 @@ NEVER_ENSURE = [
     ["logout"],
     ["init"],
     ["version"],
+    ["--version"],
+    ["-V"],
     ["help"],
     ["socialware", "install"],
     ["adapter", "remove", "example"],

@@ -88,6 +88,7 @@ from .network.request import (
     stop_org_request_mailbox_worker_for_app,
 )
 from .network.tailnet.seat_fence import withdraw_seat_grants
+from .orgfs_migration import read_org_fetch_source
 
 from .network.request.requester import (
     CallBudget, MailboxRequester, call_budget_seconds, step_caps,
@@ -96,6 +97,7 @@ from .network.request.requester import (
 
 __all__ = [
     "OrgFsDirectoryStore",
+    "read_org_fetch_source",
     "AdmissionSeats",
     "CallBudget",
     "CreateClaimPlan",
