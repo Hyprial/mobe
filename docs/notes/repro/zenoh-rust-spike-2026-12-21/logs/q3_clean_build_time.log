@@ -1,0 +1,7 @@
+     Removed 2276 files, 797.6MiB total
+cores=32 load_before=0.91 1.20 1.05
+    Finished `release` profile [optimized] target(s) in 42.05s
+WALL=42.08 s  USER=321.42 s  SYS=32.91 s  MAXRSS=1292972 KB
+EXIT=0
+-rwxrwxr-x 2 <user> <user> 14971544 Dec 20 16:19 target/release/libzspike.so
+SCRIPT_EXIT=0

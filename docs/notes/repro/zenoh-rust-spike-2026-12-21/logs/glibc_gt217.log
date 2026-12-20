@@ -1,0 +1,12 @@
+=== symbols needing GLIBC > 2.17 (would break manylinux2014 if linked against newer glibc) ===
+-- zspike.stripped.so
+   GLIBC_2.29 (1): pow
+   GLIBC_2.32 (1): pthread_getattr_np
+   GLIBC_2.33 (2): fstat64 stat64
+   GLIBC_2.34 (11): dlsym pthread_attr_getguardsize pthread_attr_getstack pthread_attr_setstacksize pthread_create pthread_detach pthread_join pthread_key_create pthread_key_delete pthread_setname_np pthread_setspecific
+-- zbase.stripped.so
+   GLIBC_2.33 (2): fstat64 stat64
+   GLIBC_2.34 (3): pthread_key_create pthread_key_delete pthread_setspecific
+
+=== definition of the pyo3-only baseline: does it link anything beyond libstd? ===
+3

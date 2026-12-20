@@ -1,0 +1,14 @@
+[package]
+name = "zbase"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "zbase"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"] }
+
+[profile.release]
+debug = false

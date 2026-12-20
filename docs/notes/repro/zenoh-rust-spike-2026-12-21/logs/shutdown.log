@@ -1,0 +1,137 @@
+== control-nothing        EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+== control-handlers       EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] 3 handler entities                 os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] handles dropped                    os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+== qable-cb-del           HUNG   (killed after 6.0s; main() returned: yes)
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] queryable(cb)                      os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] handle dropped                     os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] main() returns now -> interpreter shutdown
+== qable-cb-gc            HUNG   (killed after 6.0s; main() returned: yes)
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] queryable(cb)                      os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] gc.collect()                       os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] main() returns now -> interpreter shutdown
+== sub-cb-del             HUNG   (killed after 6.0s; main() returned: yes)
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] subscriber(cb)                     os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] handle dropped                     os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] main() returns now -> interpreter shutdown
+== lsub-cb-del            HUNG   (killed after 6.0s; main() returned: yes)
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] liveliness sub(cb)                 os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] handle dropped                     os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] main() returns now -> interpreter shutdown
+== qable-cb-undeclare     EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] queryable(cb)                      os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] VARIANT RAISED                     os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+   stderr: Traceback (most recent call last):
+     File "<string>", line 19, in <module>
+     File "<string>", line 4, in <module>
+     File "<string>", line 13, in step
+     File "<string>", line 9, in os_thr
+     File "<string>", line 9, in <genexpr>
+   FileNotFoundError: [Errno 2] No such file or directory: '/proc/1981609/task/1981614/comm'
+== sub-cb-undeclare       EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] subscriber(cb)                     os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] VARIANT RAISED                     os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+   stderr: Traceback (most recent call last):
+     File "<string>", line 19, in <module>
+     File "<string>", line 4, in <module>
+     File "<string>", line 13, in step
+     File "<string>", line 9, in os_thr
+     File "<string>", line 9, in <genexpr>
+   FileNotFoundError: [Errno 2] No such file or directory: '/proc/1981615/task/1981618/comm'
+== lsub-cb-undeclare      EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] liveliness sub(cb)                 os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] VARIANT RAISED                     os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+   stderr: Traceback (most recent call last):
+     File "<string>", line 19, in <module>
+     File "<string>", line 4, in <module>
+     File "<string>", line 13, in step
+     File "<string>", line 9, in os_thr
+     File "<string>", line 9, in <genexpr>
+   FileNotFoundError: [Errno 2] No such file or directory: '/proc/1981619/task/1981622/comm'
+== qable-cb-close         EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] queryable(cb)                      os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] after s.close()                    os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+== sub-cb-close           EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] subscriber(cb)                     os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] after s.close()                    os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+== qable3-cb-close        EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] 3 queryables(cb)                   os=['app-0', 'net-0', 'python', 'python', 'python', 'python'] py=[('Thread-1*', False), ('Thread-2*', False), ('Thread-3*', False)]
+   [ 0.00s] VARIANT RAISED                     os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+   stderr: Traceback (most recent call last):
+     File "<string>", line 19, in <module>
+     File "<string>", line 4, in <module>
+     File "<string>", line 13, in step
+     File "<string>", line 9, in os_thr
+     File "<string>", line 9, in <genexpr>
+   FileNotFoundError: [Errno 2] No such file or directory: '/proc/1981631/task/1981636/comm'
+== qable-cb-daemon-hack   HUNG   (killed after 6.0s; main() returned: yes)
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] queryable(cb)                      os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] closure threads flagged daemon     os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.00s] main() returns now -> interpreter shutdown
+== get-cb                 EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] VARIANT RAISED                     os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+   stderr: Traceback (most recent call last):
+     File "<string>", line 19, in <module>
+     File "<string>", line 3, in <module>
+     File "<string>", line 13, in step
+     File "<string>", line 9, in os_thr
+     File "<string>", line 9, in <genexpr>
+   FileNotFoundError: [Errno 2] No such file or directory: '/proc/1982077/task/1982080/comm'
+== liveget-cb             EXITED code=0  0.0s after start
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] VARIANT RAISED                     os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] main() returns now -> interpreter shutdown
+   stderr: Traceback (most recent call last):
+     File "<string>", line 19, in <module>
+     File "<string>", line 2, in <module>
+     File "<string>", line 13, in step
+     File "<string>", line 9, in os_thr
+     File "<string>", line 9, in <genexpr>
+   FileNotFoundError: [Errno 2] No such file or directory: '/proc/1982081/task/1982084/comm'
+== events-cb              HUNG   (killed after 6.0s; main() returned: yes)
+   [ 0.00s] session open                       os=['app-0', 'net-0', 'python'] py=[]
+   [ 0.00s] transport events listener(cb)      os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.20s] 0.2 s later                        os=['app-0', 'net-0', 'python', 'python'] py=[('Thread-1*', False)]
+   [ 0.20s] main() returns now -> interpreter shutdown
+
+SUMMARY (exits by itself?):
+   exit  control-nothing
+   exit  control-handlers
+   HANG  qable-cb-del
+   HANG  qable-cb-gc
+   HANG  sub-cb-del
+   HANG  lsub-cb-del
+   exit  qable-cb-undeclare
+   exit  sub-cb-undeclare
+   exit  lsub-cb-undeclare
+   exit  qable-cb-close
+   exit  sub-cb-close
+   exit  qable3-cb-close
+   HANG  qable-cb-daemon-hack
+   exit  get-cb
+   exit  liveget-cb
+   HANG  events-cb
+DONE_0
