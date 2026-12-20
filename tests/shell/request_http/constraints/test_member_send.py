@@ -1,3 +1,7 @@
+# Decision 2026-12-20: the deadline test starts its fake clock at a whole number of seconds after the
+# real clock. The server computes budget - (now - start); with a fractional start, (start + 90) - start
+# can round below 90, leaving a positive budget in the "expired" case (about 1 in 10 start values under
+# 600 s of uptime, as on fresh CI runners), so the send was dispatched. Integral floats keep it exact.
 """HTTP target syntax, trusted sender and fresh directory admission for member messages."""
 
 from dataclasses import replace
@@ -136,7 +140,7 @@ def test_unavailable_directory_never_dispatches_a_read_or_send(absent):
 ])
 def test_directory_read_and_send_share_the_admitted_binding_and_deadline(monkeypatch, case, elapsed):
     server = _server([])
-    start = time.monotonic()
+    start = float(int(time.monotonic()) + 1)
     clock = SimpleNamespace(now=start)
     monkeypatch.setattr(carrier, "time", SimpleNamespace(monotonic=lambda: clock.now))
     calls = []
