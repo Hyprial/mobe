@@ -746,13 +746,19 @@ textarea.ui-native-control {
 
 /* Empty / loading / unsupported / error states */
 .ui-state {
+  box-sizing: border-box;
   display: grid;
+  align-content: center;
   justify-items: center;
   gap: var(--ui-space-2);
+  width: 100%;
+  max-width: var(--ui-measure-content);
   min-width: 0;
+  min-height: 180px;
+  margin-inline: auto;
   padding: var(--ui-space-8) var(--ui-space-4);
-  border: 0;
-  border-radius: var(--ui-radius-md);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-ground-2);
   color: var(--ui-ink-1);
   font-family: var(--ui-font-ui);
