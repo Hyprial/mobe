@@ -5317,3 +5317,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 修复。探针以 `-p no:unraisableexception` 运行，窗口里不再有全量 GC。探针还让 worker 在 unconfigure 之后开始的每次全量 GC 多花 0.5 秒，使竞态每次都朝同一方向判定：插件开着时 5 次 GC 至少 2.5 秒，测试每次失败（与 CI 相同的断言），关掉后每次通过。
 - 负责人。测试基础设施维护者。
 
+## KP-475 `import_module` 规则改写无空格相对导入 `from .import <name>` 时抛出未捕获的 `CSTValidationError`
+
+- 现象。对父包执行 `import_module` 规则（如 `mobe.daemon` → `mobe.kernel`）且目标文件含无空格相对导入 `from .import contracts` 时，`_FilePlanner._rebase_from`（`scripts/refactor/transforms/imports.py`）在把 `module=None` 替换为非空模块节点时保留了原有的空 `whitespace_before_import`，触发 LibCST 抛出未捕获的 `CSTValidationError: Must have at least one space before import.`。
+- 影响。如果仓库中存在无空格的 `from .import <name>`（或 `from ..import <name>`）且命中 `import_module` 改写规则，refactor 工具会直接崩溃而非返回可诊断的拒绝或完成改写。该问题早于 `ci/refactor-import-prefilter-2` 分支即已在 `origin/dev` 存在。
+- 规避。在目标源码的相对导入的点与 `import` 之间补一个空格（`from . import contracts`），符合 PEP 8 / Ruff 格式化约定即可正常改写。
+- 决定。本 PR 不修（not fixed in this PR）。`ci/refactor-import-prefilter-2` 只优化 prefilter 并以与 `origin/dev` 字节等价为约束；在 `tests/tooling/refactor/transforms/prefilter/test_statement_shape_prefilter.py` 增加 `pytest.raises(cst.CSTValidationError)` 行为钉（pin）固定当前行为，留待后续 refactor planner 专项修复。
+- 依据。2026-12-20 独立对抗性复核在 `origin/dev`（`62737e6619`）与候选分支上对 `src/mobe/daemon/core/f0.py`（`from .import contracts`）运行 `import_module`（`mobe.daemon` → `mobe.kernel`），两端均抛出完全相同的 `libcst._nodes.base.CSTValidationError: Must have at least one space before import.`。
+- 负责人。core-boundary line（core-boundary 线）。
+
