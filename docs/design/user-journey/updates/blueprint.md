@@ -45,16 +45,16 @@
 
 本旅程的特殊之处：**主 Agent 跑在 daemon 上**。凡是重启 daemon 的步骤（UP-5、UP-6、UP-7、UP-10 的部分修复），mobe 自己的回合也会被中断，重启后无法回报结果（UP-G10）。
 
-下文错误码分两类：daemon 契约中的码，和只在 CLI 本地产生的码（标「CLI 本地」）。
+下文错误码分两类：daemon 契约中的码，和只在 CLI 本地产生的码（标「CLI 本地」）。daemon 方法分两类：`contract/daemon-request/openapi.json` 中有 operationId 的，和只经本机 IPC、不在 HTTP 契约中的（标「仅 IPC」：`ps`、`ping`、`config.get`、`autoupdate.trigger`、`upgrade.steps.run`）。CLI 与 GUI 落到不同方法的地方记为缺口。
 
 ## 逐步对照
 
 原草稿的编号写在每节标题后，便于对照。
 
 ### UP-1 问现在的版本（旧 UP-1）
-- mobe：skill `setup.md`「Updates and tracks」；命令 `mobe version --json`、`mobe config get updateTrack`、`mobe daemon upgrade status --json`
+- mobe：skill `setup.md`「Updates and tracks」；命令 `mobe version --json`（本机读取，不经 daemon）、`mobe daemon status --json`（daemon 自报版本；只凭 CLI 版本不能判定升级完成）、`mobe config get updateTrack`、`mobe daemon upgrade status --json`
 - 确认：无（只读）
-- daemon：`daemon.status`（daemon 自报 `version`）、`autoupdate.status`（轨道、开关、计划、上次运行）。当前与可用版本、待重启状态**不在** `autoupdate.status` 的契约里，由 `mobe daemon upgrade status` 在 CLI 本地读安装回执与清单得到（UP-G8）
+- daemon：GUI 读 `daemon.status`（daemon 自报 `version`）；`mobe daemon status` 读 `ps`（仅 IPC），两者不同（UP-G11）。`autoupdate.status`（轨道、开关、计划、`lastRun`）。当前与可用版本没有契约字段，由 `mobe daemon upgrade status` 在 CLI 本地读安装回执与清单得到；`restartRequired` 只在 `lastRun` 记录里，契约把 `lastRun` 当未定义结构的对象（UP-G8）
 - 错误：`autoupdate.status` 的 `HTTP_NOT_READY`、`DAEMON_NOT_READY`、`DAEMON_RESTORING` 视为未就绪，其余失败与结果未知分开显示（`use-updates-controller.ts`）
 - GUI：设备 → 这台设备：「版本」取自 `daemon.status`；「服务更新与迁移记录」显示升级调度、自动升级、更新轨道、每日计划、下次计划、上次触发与执行结果、版本记录（`autoupdate.history`）。没有「可用版本」「待重启」
 - CLI：同 mobe 的命令
@@ -84,7 +84,7 @@
 ### UP-4 新版本在后台装好（旧 UP-3 前半）
 - mobe：不适用（自动）
 - 确认：无
-- daemon：调度器内部完成，子进程运行隐藏的 `mobe daemon upgrade run`，经 `autoupdate.trigger` 交给 daemon。`autoupdate.trigger` 不在 HTTP 契约中，只经本机 IPC（`src/mobe/core/edge/api/request_catalog/maintenance/controls.py`）。结果由 `autoupdate.status`、`autoupdate.history` 读取
+- daemon：daemon 的调度器起子进程（带 `AUTOUPDATE_CHILD_ENV`）运行隐藏的 `mobe daemon upgrade run`，由子进程在本地安装 wheel、写运行记录并调用空闲判定。从调度器之外启动的 `run`（手动或残留的旧定时器）只经 `autoupdate.trigger`（仅 IPC，`src/mobe/core/edge/api/request_catalog/maintenance/controls.py`）交给 daemon（`src/mobe/cli/commands/upgrade/autoupdate.py`）。结果由 `autoupdate.status`、`autoupdate.history` 读取
 - 错误：清单或 wheel 摘要不符时不安装；`UPGRADE_UV_NOT_FOUND`、`UPGRADE_VERSION_MISMATCH`（CLI 本地）；旧入口在失败时仍可用（升级轨道指南「升级源」）
 - GUI：「上次执行」成功 / 失败；「调度异常」时提示刷新核对。没有「已装好、等待切换」
 - CLI：`mobe daemon upgrade status` 显示待重启状态
@@ -95,31 +95,31 @@
 - mobe：skill `setup.md`「Updates and tracks」；命令 `mobe daemon upgrade apply`
 - 确认：列出正在回答的 Agent，说明会中断它们和 mobe 自己的回合
 - daemon：自动路径读 `top.snapshot` 判空闲；重启本身由 CLI 本地完成（优雅停止、由服务管理器或直接启动），不经 `daemon.restart`。新 daemon 自行核对 pending 的目标版本（含 `+g<sha>`）后清除 pending
-- 错误：没有服务管理器时装好但不切换（KP-429），状态给出 `restartRequired: true`；daemon 停在旧版（F3，#1453）；旧版写的服务文件无法认定归属时报出路径、原因和重新登记命令（#1459）
+- 错误：没有服务管理器时装好但不切换（KP-429），`lastRun` 给出 `restartRequired: true`；daemon 停在旧版（F3）：#1459 认定根因是旧服务文件的入口写法，已由 #1261 修复（在 0.5.6.3 与 dev），真实 launchd 上的自动切换未实测，#1453 仍 open；旧版写的服务文件无法认定归属时报出路径、原因和重新登记命令（#1459）
 - GUI：设备页「重启服务」（`daemon.restart`），确认框写「daemon 会先停止再启动，界面会在它回来后重新连接」，不列出会被中断的回合
 - CLI：`mobe daemon upgrade apply`（无待重启时什么也不做）
 - 手机：重启期间连接中断；有没有单独的说明：无
-- 缺口：UP-G2、UP-G3、UP-G9（`apply` 不检查忙碌、没有影响预览）、UP-G10、UP-G11（GUI 与 CLI 重启不是同一路径）；KP-427（交互式回合不算忙，已登记不修）
+- 缺口：UP-G2、UP-G3、UP-G9（`apply` 不检查忙碌、没有影响预览）、UP-G10、UP-G11（GUI 与 CLI 重启不是同一路径）、UP-G14（skill 没写 `upgrade apply`）；KP-427（交互式回合不算忙，已登记不修）
 
 ### UP-6 让 mobe 现在就更新（旧 UP-4）
 - mobe：skill `setup.md`「Updates and tracks」；命令先 `mobe daemon upgrade status --json` 看可用版本，再 `mobe daemon upgrade`；也可 `mobe daemon upgrade --no-restart` 后 `mobe daemon restart`（后者检查忙碌并提问）
 - 确认：旧版本 → 新版本、会立即重启、列出被中断的 Agent 与 mobe 自己
-- daemon：安装不经 daemon 方法，由 CLI 本地下载、校验、`uv tool install`；之后读 `ping`、`ps` 跟进恢复；重启同 UP-5
+- daemon：安装不经 daemon 方法，由 CLI 本地下载、校验、`uv tool install`；之后读 `ping`、`ps`（仅 IPC）跟进恢复，并经 `upgrade.steps.run`（仅 IPC）执行升级步骤；重启同 UP-5
 - 错误：开发者安装返回 `ok:true, skipped:true` 与 `skipReason`，不是错误；`declinedDowngrade`；`UPGRADE_UV_NOT_FOUND`、`UPGRADE_VERSION_MISMATCH`（CLI 本地）；有待处理的升级步骤时提示 `mobe doctor --fix`
 - GUI：没有「立即更新」
 - CLI：同 mobe 的命令；输出只有结论：旧版本 → 新版本、重启结果、下一步（#1458）
 - 手机：同 UP-5
-- 缺口：UP-G4（GUI 没有「立即更新」，daemon 契约里没有给本机 GUI 的安装方法）、UP-G9、UP-G10
+- 缺口：UP-G4（GUI 没有「立即更新」，daemon 契约里没有给本机 GUI 的安装方法）、UP-G9、UP-G10、UP-G14（skill 没写 `--no-restart`）
 
 ### UP-7 退回旧版本（新增，原草稿 UP-2「不会降级」的反向）
-- mobe：skill `setup.md`「Updates and tracks」只写了「不会降级」，没有写怎样退回；命令 `mobe config set updateTrack stable`，再 `mobe daemon upgrade --allow-downgrade`
+- mobe：skill `setup.md`「Updates and tracks」只写了「不会降级」，没有写怎样退回（UP-G14）；命令 `mobe config set updateTrack stable`，再 `mobe daemon upgrade --allow-downgrade`
 - 确认：说明将安装较旧的版本并重启
 - daemon：同 UP-2、UP-6
 - 错误：同 UP-6
 - GUI：没有退回入口
 - CLI：同 mobe 的命令
 - 手机：不适用
-- 缺口：UP-G4（GUI 入口）；skill 需补「退回」一句（随实现同步 `skills/mobe/`）
+- 缺口：UP-G4（GUI 入口）、UP-G9、UP-G10（退回同样立即重启）、UP-G14
 
 ### UP-8 让桌面 app 跟上（旧 UP-5）
 - mobe：不适用。app 运行时 install.sh 不替换它（设计 6.1 第 6 步），mobe 在 app 里回答，无法完成这一步
@@ -146,7 +146,7 @@
 ### UP-10 更新后不对劲（新增，原草稿「失败汇总」）
 - mobe：skill `setup.md`「Diagnose without changing state」；命令 `mobe version`、`mobe daemon status --json`、`mobe doctor --json`；修复 `mobe doctor --fix`、`mobe daemon restart`
 - 确认：`doctor --fix` 与重启前说明要改什么（重写服务文件、重新执行升级步骤、重启）
-- daemon：`daemon.status`、`upgrade.steps.status`；`doctor --fix` 的服务文件修复在 CLI 本地完成
+- daemon：`mobe doctor` 读 `ps`（仅 IPC）、`upgrade.steps.status` 等；`doctor --fix` 经 `upgrade.steps.run`（仅 IPC）重跑升级步骤，服务文件修复在 CLI 本地完成；GUI 设备页读 `daemon.status`、`upgrade.steps.status`
 - 错误：CLI 与 daemon 版本不一致时，任一方法返回 `METHOD_NOT_FOUND` 后补一次 `ping`，版本不同则保留原码，补两边版本与 `mobe daemon restart`（`src/mobe/cli/commands/common/support.py`，#1459）；无法认定归属的服务文件报出路径、原因和重新登记命令（`src/mobe/cli/commands/daemon/service.py`，#1459）；`RESTART_WOULD_INTERRUPT`、`RESTART_DECLINED`（CLI 本地）
 - GUI：设备页显示 daemon 未就绪 / 失败 / 未知；「迁移记录」列出升级步骤状态。daemon 不在时 mobe 不能回答
 - CLI：同 mobe 的命令
@@ -159,8 +159,8 @@
 | --- | --- | --- |
 | CLI 与 daemon 版本不一致 | 报错写明两个版本号和 `mobe daemon restart` | #1459（F1，已修） |
 | 旧版写的服务文件无法认定归属 | 报出文件路径、原因和手工重新登记的命令；`mobe doctor --fix` 可重写 | #1459（F2、F9、F10，已修） |
-| 自动升级后 daemon 停在旧版 | 目标：显示需要重启（UP-5） | #1453 F3（open） |
-| 没有服务管理器 | 装好但不切换，`restartRequired: true` | KP-429（不修） |
+| 自动升级后 daemon 停在旧版 | 目标：显示需要重启（UP-5） | #1453 F3：根因由 #1261 修复，真实 launchd 未实测 |
+| 没有服务管理器 | 装好但不切换，`lastRun.restartRequired: true` | KP-429（不修） |
 | 交互式成员正在回答 | 自动切换看不出忙碌，可能打断 | KP-427（0.5.6 不修） |
 | 换到较低轨道 | 不降级，并写明原因；退回见 UP-7 | 升级轨道指南 |
 | app 正在运行 | 不替换，提示退出后重新运行 | 五端同发设计 6.1 |
@@ -177,12 +177,13 @@
 | UP-G5 | 原生壳 | app 内看不到 app 与 CLI 的版本 | 「关于」显示两边版本 |
 | UP-G6 | 原生壳 | app 自身不随自动升级更新 | 见 UP-Q1 |
 | UP-G7 | daemon、契约、GUI、CLI | 配对记录不含手机 App 版本 | 配对与重连时上报，`mobile.pair.status` 返回 |
-| UP-G8 | daemon、契约、GUI | `autoupdate.status` 没有当前 / 可用版本、待重启和 `restartRequired`；这些只在 CLI 本地算出，GUI 看不到「有新版本」「已装好待切换」 | daemon 返回这些字段，GUI 与 CLI 共用 |
+| UP-G8 | daemon、契约、GUI | `autoupdate.status` 没有当前 / 可用版本与待重启字段，只在 CLI 本地算出；`restartRequired` 藏在未定义结构的 `lastRun` 里，GUI 不用。GUI 看不到「有新版本」「已装好待切换」 | daemon 返回并在契约中定义这些字段，GUI 与 CLI 共用 |
 | UP-G9 | CLI | `mobe daemon upgrade` 与 `upgrade apply` 立即重启，不检查正在回答的 Agent，也没有影响预览；只有 `mobe daemon restart` 检查 | 与 `daemon restart` 一样检查并提问，并提供只读预览供 mobe 组装确认卡片 |
 | UP-G10 | mobe、daemon | mobe 跑在 daemon 上，重启 daemon 时自己的回合被中断，重启后不能回报结果 | 重启前记下「待回报」，新 daemon 起来后由 mobe 续报 |
-| UP-G11 | daemon、GUI、CLI | GUI 重启走 `daemon.restart`，CLI 重启在本地停止再启动，两条路径不同；CLI 检查被中断的回合，GUI 确认框不列出；`daemon.restart` 是否检查：UNKNOWN | 统一到同一方法，同样的影响预览与错误码 |
+| UP-G11 | daemon、GUI、CLI | GUI 与 CLI 落到不同方法：重启 GUI 走 `daemon.restart`、CLI 在本地停止再启动；读状态 GUI 走 `daemon.status`、CLI 走 `ps`（仅 IPC）。CLI 检查被中断的回合，GUI 确认框不列出；`daemon.restart` 是否检查：UNKNOWN | 统一到同一方法，同样的影响预览与错误码 |
 | UP-G12 | 发布、手机 | 三个轨道的 iOS 构建进同一个 TestFlight 群组，手机不跟随电脑的轨道 | 按轨道分群组，或手机提示与电脑轨道不同；待负责人裁定 |
 | UP-G13 | install.sh、CLI | install.sh 安装 mobe.app、回执 `app` 块、doctor `app_cli_version` 已设计（#1486）未实现 | #1484 |
+| UP-G14 | skill | `skills/mobe/references/setup.md`「Updates and tracks」没有 `mobe daemon upgrade apply`、`--no-restart`、`--allow-downgrade`，也没写重启会中断 mobe 自己 | 随 UP-G9、UP-G10 的实现同步 skill |
 
 ## 待决定
 
