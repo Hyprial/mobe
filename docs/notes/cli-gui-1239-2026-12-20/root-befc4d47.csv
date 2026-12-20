@@ -1,0 +1,290 @@
+动作或组编号,路径（省略 mobe）,分类,顶层展示组,b281d414f 在清单中的位置,befc4d471 在清单中的位置,清单内容,旧帮助退出,新帮助退出,旧输出长度,新输出长度,去颜色后整段相同,本次 Usage,回调位置（提取）
+根,根命令,根,根,不入清单,不入清单,单验,0,0,7036,7237,否,是,—
+C001,login,动作,Getting started,1,1,同,0,0,4423,4423,是,是,src/mobe/cli/commands/login/commands.py:16
+C007,gui,动作,Getting started,7,2,同,0,0,6634,6634,是,是,src/mobe/cli/commands/gui/commands.py:97
+C005,doctor,动作,Getting started,5,3,同,0,0,2011,2011,是,是,src/mobe/cli/commands/doctor/commands.py:840
+C004,version,动作,Getting started,4,4,同,0,0,1810,1810,是,是,src/mobe/cli/commands/meta/commands.py:65
+C006,log,动作,Everyday,6,5,同,0,0,3619,3619,是,是,src/mobe/cli/commands/log/log.py:104
+C002,logout,动作,Advanced,2,6,同,0,0,4021,4021,是,是,src/mobe/cli/commands/login/commands.py:91
+C003,help,动作,Advanced,3,7,同,0,0,1810,1810,是,是,src/mobe/cli/commands/meta/commands.py:51
+C213,init,动作,Getting started,263,8,同,0,0,3418,3418,是,是,src/mobe/cli/commands/init/init.py:188
+G13,message,导航组,Everyday,62,9,同,0,0,5227,5227,是,是,—
+C050,message send,动作,Everyday,63,10,同,0,0,4423,4423,是,是,src/mobe/cli/commands/message/send.py:307
+C051,message probe-delivery-paths,动作,Everyday,64,11,同,0,0,2011,2011,是,是,src/mobe/cli/commands/message/send.py:464
+C052,message ack,动作,Everyday,65,12,同,0,0,2815,2815,是,是,src/mobe/cli/commands/message/ack.py:13
+C053,message reply,动作,Everyday,66,13,同,0,0,4624,4624,是,是,src/mobe/cli/commands/message/reply.py:17
+C054,message read,动作,Everyday,67,14,同,0,0,3418,3418,是,是,src/mobe/cli/commands/message/read.py:33
+C055,message history,动作,Everyday,68,15,同,0,0,3820,3820,是,是,src/mobe/cli/commands/message/threads/history.py:57
+C056,message batch,动作,Everyday,69,16,同,0,0,3016,3016,是,是,src/mobe/cli/commands/message/observe/batch.py:34
+C057,message inbox,动作,Everyday,70,17,同,0,0,3016,3016,是,是,src/mobe/cli/commands/message/observe/inbox.py:15
+C058,message retry-member-delivery,动作,Everyday,71,18,同,0,0,3418,3418,是,是,src/mobe/cli/commands/message/observe/inbox.py:40
+C059,message status,动作,Everyday,72,19,同,0,0,3619,3619,是,是,src/mobe/cli/commands/message/observe/status.py:14
+C060,message targets,动作,Everyday,73,20,同,0,0,3016,3016,是,是,src/mobe/cli/commands/message/observe/targets.py:57
+C061,message trajectory,动作,Everyday,74,21,同,0,0,2413,2413,是,是,src/mobe/cli/commands/message/observe/trajectory.py:364
+G14,message outbox,导航组,Everyday,75,22,同,0,0,2413,2413,是,是,—
+C062,message outbox list,动作,Everyday,76,23,同,0,0,2011,2011,是,是,src/mobe/cli/commands/message/outbox.py:92
+C063,message outbox prune,动作,Everyday,77,24,同,0,0,2011,2011,是,是,src/mobe/cli/commands/message/outbox.py:119
+G15,message delivery,导航组,Everyday,78,25,同,0,0,2212,2212,是,是,—
+C064,message delivery status,动作,Everyday,79,26,同,0,0,3619,3619,是,是,src/mobe/cli/commands/message/delivery.py:16
+G16,message conversation,导航组,Everyday,80,27,同,0,0,2212,2212,是,是,—
+C065,message conversation list,动作,Everyday,81,28,同,0,0,3217,3217,是,是,src/mobe/cli/commands/message/threads/conversation.py:61
+G17,message group,导航组,Everyday,82,29,同,0,0,2815,2815,是,是,—
+C066,message group create,动作,Everyday,83,30,同,0,0,2212,2212,是,是,src/mobe/cli/commands/message/group/groups.py:46
+C067,message group show,动作,Everyday,84,31,同,0,0,2413,2413,是,是,src/mobe/cli/commands/message/group/groups.py:70
+C068,message group list,动作,Everyday,85,32,同,0,0,2212,2212,是,是,src/mobe/cli/commands/message/group/groups.py:88
+G18,message group members,导航组,Everyday,86,33,同,0,0,2413,2413,是,是,—
+C069,message group members add,动作,Everyday,87,34,同,0,0,3016,3016,是,是,src/mobe/cli/commands/message/group/members.py:16
+C070,message group members remove,动作,Everyday,88,35,同,0,0,2614,2614,是,是,src/mobe/cli/commands/message/group/members.py:47
+G20,agent,导航组,Everyday,92,36,同,0,0,7036,7036,是,是,—
+C073,agent create,动作,Everyday,93,37,同,0,0,7237,7237,是,是,src/mobe/cli/commands/agent/create.py:17
+C074,agent attach,动作,Everyday,94,38,同,0,0,4825,4825,是,是,src/mobe/cli/commands/agent/attach/__init__.py:70
+C075,agent detach,动作,Everyday,95,39,同,0,0,3418,3418,是,是,src/mobe/cli/commands/agent/attach/__init__.py:97
+C076,agent list,动作,Everyday,96,40,同,0,0,2815,2815,是,是,src/mobe/cli/commands/agent/admin.py:43
+C077,agent readiness,动作,Everyday,97,41,同,0,0,5227,5227,是,是,src/mobe/cli/commands/agent/home.py:32
+C078,agent teleport,动作,Everyday,98,42,同,0,0,4423,4423,是,是,src/mobe/cli/commands/agent/teleport/__init__.py:70
+C079,agent unblock,动作,Everyday,99,43,同,0,0,2413,2413,是,是,src/mobe/cli/commands/agent/admin.py:86
+C080,agent rename,动作,Everyday,100,44,同,0,0,2614,2614,是,是,src/mobe/cli/commands/agent/admin.py:99
+C081,agent restore,动作,Everyday,101,45,同,0,0,3820,3820,是,是,src/mobe/cli/commands/agent/restore.py:15
+C082,agent grant,动作,Everyday,102,46,同,0,0,7639,7639,是,是,src/mobe/cli/commands/agent/grant.py:14
+C083,agent grants,动作,Everyday,103,47,同,0,0,2413,2413,是,是,src/mobe/cli/commands/agent/grant.py:215
+C084,agent destroy,动作,Everyday,104,48,同,0,0,4021,4021,是,是,src/mobe/cli/commands/agent/admin.py:120
+C085,agent top,动作,Everyday,105,49,同,0,0,6433,6433,是,是,src/mobe/cli/commands/daemon/top.py:329
+C086,agent start,动作,Everyday,106,50,同,0,0,5026,5026,是,是,src/mobe/cli/commands/agent/runtime/start.py:63
+C087,agent stop,动作,Everyday,107,51,同,0,0,5227,5227,是,是,src/mobe/cli/commands/agent/runtime/down.py:15
+G21,agent secret,导航组,Everyday,108,52,同,0,0,3619,3619,是,是,—
+C088,agent secret set,动作,Everyday,109,53,同,0,0,2614,2614,是,是,src/mobe/cli/commands/agent/secret.py:471
+C089,agent secret rotate,动作,Everyday,110,54,同,0,0,2614,2614,是,是,src/mobe/cli/commands/agent/secret.py:500
+C090,agent secret remove,动作,Everyday,111,55,同,0,0,2815,2815,是,是,src/mobe/cli/commands/agent/secret.py:527
+C091,agent secret history,动作,Everyday,112,56,同,0,0,2212,2212,是,是,src/mobe/cli/commands/agent/secret.py:629
+C092,agent secret grant,动作,Everyday,113,57,同,0,0,3820,3820,是,是,src/mobe/cli/commands/agent/secret.py:669
+C093,agent secret ls,动作,Everyday,114,58,同,0,0,2413,2413,是,是,src/mobe/cli/commands/agent/secret.py:704
+C094,agent secret list,动作,Everyday,115,59,同,0,0,2212,2212,是,是,src/mobe/cli/commands/agent/secret.py:717
+C095,agent secret revoke,动作,Everyday,116,60,同,0,0,2614,2614,是,是,src/mobe/cli/commands/agent/secret.py:761
+G22,agent home,导航组,Everyday,117,61,同,0,0,2413,2413,是,是,—
+C096,agent home census,动作,Everyday,118,62,同,0,0,1810,1810,是,是,src/mobe/cli/commands/agent/home.py:20
+G23,agent home migrate,导航组,Everyday,119,63,同,0,0,2614,2614,是,是,—
+C097,agent home migrate preflight,动作,Everyday,120,64,同,0,0,2614,2614,是,是,src/mobe/cli/commands/agent/home.py:251
+C098,agent home migrate execute,动作,Everyday,121,65,同,0,0,2614,2614,是,是,src/mobe/cli/commands/agent/home.py:283
+C099,agent home migrate rollback,动作,Everyday,122,66,同,0,0,3217,3217,是,是,src/mobe/cli/commands/agent/home.py:310
+G24,agent config,导航组,Everyday,123,67,同,0,0,2212,2212,是,是,—
+C100,agent config rebind,动作,Everyday,124,68,同,0,0,3016,3016,是,是,src/mobe/cli/commands/agent/config_rebind/__init__.py:15
+C101,agent tiers,动作,Everyday,125,69,同,0,0,2614,2614,是,是,src/mobe/cli/commands/agent/runtime/tiers.py:34
+C102,agent tiers probe,动作,Everyday,126,70,同,0,0,2614,2614,是,是,src/mobe/cli/commands/agent/runtime/tiers.py:58
+G25,agent provider,导航组,Everyday,127,71,同,0,0,2413,2413,是,是,—
+C103,agent provider login,动作,Everyday,128,72,同,0,0,6433,6433,是,是,src/mobe/cli/commands/agent/provider/commands.py:230
+C104,agent provider default,动作,Everyday,129,73,同,0,0,2815,2815,是,是,src/mobe/cli/commands/agent/provider/commands.py:383
+G26,agent cell,导航组,Everyday,130,74,同,0,0,2413,2413,是,是,—
+C105,agent cell show,动作,Everyday,131,75,同,0,0,2413,2413,是,是,src/mobe/cli/commands/agent/cell/commands.py:150
+C106,agent cell apply,动作,Everyday,132,76,同,0,0,2815,2815,是,是,src/mobe/cli/commands/agent/cell/commands.py:171
+G27,agent model,导航组,Everyday,133,77,同,0,0,2614,2614,是,是,—
+C107,agent model configure,动作,Everyday,134,78,同,0,0,4222,4222,是,是,src/mobe/cli/commands/agent/model/__init__.py:43
+C108,agent model status,动作,Everyday,135,79,同,0,0,2815,2815,是,是,src/mobe/cli/commands/agent/model/__init__.py:73
+C109,agent model cancel,动作,Everyday,136,80,同,0,0,3016,3016,是,是,src/mobe/cli/commands/agent/model/__init__.py:85
+G28,agent tui,导航组,Everyday,137,81,同,0,0,2212,2212,是,是,—
+C110,agent tui attach,动作,Everyday,138,82,同,0,0,2614,2614,是,是,src/mobe/cli/commands/agent/tui/__init__.py:43
+G29,agent args,导航组,Everyday,139,83,同,0,0,2815,2815,是,是,—
+C111,agent args show,动作,Everyday,140,84,同,0,0,2413,2413,是,是,src/mobe/cli/commands/agent/harness_args/__init__.py:196
+C112,agent args validate,动作,Everyday,141,85,同,0,0,2413,2413,是,是,src/mobe/cli/commands/agent/harness_args/__init__.py:282
+C113,agent args set,动作,Everyday,142,86,同,0,0,3016,3016,是,是,src/mobe/cli/commands/agent/harness_args/__init__.py:210
+C114,agent args clear,动作,Everyday,143,87,同,0,0,3217,3217,是,是,src/mobe/cli/commands/agent/harness_args/__init__.py:304
+G12,provider,导航组,Everyday,58,88,同,0,0,2614,2614,是,是,—
+C047,provider list,动作,Everyday,59,89,同,0,0,2011,2011,是,是,src/mobe/cli/commands/provider/commands.py:75
+C048,provider login,动作,Everyday,60,90,同,0,0,2815,2815,是,是,src/mobe/cli/commands/provider/commands.py:91
+C049,provider logout,动作,Everyday,61,91,同,0,0,3016,3016,是,是,src/mobe/cli/commands/provider/commands.py:133
+G01,adapter,导航组,Everyday,8,92,同,0,0,5026,5026,是,是,—
+C008,adapter downgrade-state,动作,Everyday,9,93,同,0,0,1810,1810,是,是,src/mobe/cli/commands/adapter/admin.py:25
+C009,adapter add,动作,Everyday,10,94,同,0,0,4624,4624,是,是,src/mobe/cli/commands/adapter/admin.py:393
+C010,adapter remove,动作,Everyday,11,95,同,0,0,4222,4222,是,是,src/mobe/cli/commands/adapter/admin.py:533
+C011,adapter start,动作,Everyday,12,96,同,0,0,2413,2413,是,是,src/mobe/cli/commands/adapter/admin.py:596
+C012,adapter stop,动作,Everyday,13,97,同,0,0,2413,2413,是,是,src/mobe/cli/commands/adapter/admin.py:610
+C013,adapter status,动作,Everyday,14,98,同,0,0,2413,2413,是,是,src/mobe/cli/commands/adapter/admin.py:623
+C014,adapter reload,动作,Everyday,15,99,同,0,0,1810,1810,是,是,src/mobe/cli/commands/adapter/admin.py:637
+C015,adapter list,动作,Everyday,16,100,同,0,0,1810,1810,是,是,src/mobe/cli/commands/adapter/admin.py:647
+G02,adapter route,导航组,Everyday,17,101,同,0,0,2815,2815,是,是,—
+C016,adapter route list,动作,Everyday,18,102,同,0,0,2413,2413,是,是,src/mobe/cli/commands/adapter/routes.py:62
+C017,adapter route candidates,动作,Everyday,19,103,同,0,0,3418,3418,是,是,src/mobe/cli/commands/adapter/routes.py:77
+C018,adapter route add,动作,Everyday,20,104,同,0,0,3619,3619,是,是,src/mobe/cli/commands/adapter/routes.py:97
+C019,adapter route remove,动作,Everyday,21,105,同,0,0,2815,2815,是,是,src/mobe/cli/commands/adapter/routes.py:128
+G03,adapter identities,导航组,Everyday,22,106,同,0,0,2614,2614,是,是,—
+C020,adapter identities sync,动作,Everyday,23,107,同,0,0,3820,3820,是,是,src/mobe/cli/commands/adapter/data.py:57
+C021,adapter identities list,动作,Everyday,24,108,同,0,0,2614,2614,是,是,src/mobe/cli/commands/adapter/data.py:94
+C022,adapter identities find,动作,Everyday,25,109,同,0,0,2815,2815,是,是,src/mobe/cli/commands/adapter/data.py:120
+G04,adapter media,导航组,Everyday,26,110,同,0,0,2413,2413,是,是,—
+C023,adapter media get,动作,Everyday,27,111,同,0,0,3820,3820,是,是,src/mobe/cli/commands/adapter/data.py:164
+G05,adapter scopes,导航组,Everyday,28,112,同,0,0,2413,2413,是,是,—
+C024,adapter scopes check,动作,Everyday,29,113,同,0,0,2413,2413,是,是,src/mobe/cli/commands/adapter/admin.py:657
+C025,adapter scopes authorize,动作,Everyday,30,114,同,0,0,7438,7438,是,是,src/mobe/cli/commands/adapter/authorize.py:137
+G06,adapter user-auth,导航组,Everyday,31,115,同,0,0,2413,2413,是,是,—
+C026,adapter user-auth check,动作,Everyday,32,116,同,0,0,4825,4825,是,是,src/mobe/cli/commands/adapter/lark_auth.py:108
+C027,adapter user-auth complete,动作,Everyday,33,117,同,0,0,2614,2614,是,是,src/mobe/cli/commands/adapter/lark_auth.py:193
+G19,config,导航组,Everyday,89,118,同,0,0,2413,2413,是,是,—
+C071,config get,动作,Everyday,90,119,同,0,0,2413,2413,是,是,src/mobe/cli/commands/config/settings.py:47
+C072,config set,动作,Everyday,91,120,同,0,0,6232,6232,是,是,src/mobe/cli/commands/config/settings.py:91
+G07,daemon,导航组,Everyday,34,121,同,0,0,3619,3619,是,是,—
+C028,daemon status,动作,Everyday,35,122,同,0,0,1810,1810,是,是,src/mobe/cli/commands/daemon/commands.py:61
+C029,daemon start,动作,Everyday,36,123,同,0,0,2413,2413,是,是,src/mobe/cli/commands/daemon/commands.py:111
+C030,daemon run,动作,Everyday,37,124,同,0,0,2011,2011,是,是,src/mobe/cli/commands/daemon/commands.py:274
+C031,daemon stop,动作,Everyday,38,125,同,0,0,2011,2011,是,是,src/mobe/cli/commands/daemon/commands.py:440
+C032,daemon restart,动作,Everyday,39,126,同,0,0,2011,2011,是,是,src/mobe/cli/commands/daemon/restart.py:189
+G08,daemon service,导航组,Everyday,40,127,同,0,0,2614,2614,是,是,—
+C033,daemon service status,动作,Everyday,41,128,同,0,0,1810,1810,是,是,src/mobe/cli/commands/daemon/service.py:289
+C034,daemon service install,动作,Everyday,42,129,同,0,0,2011,2011,是,是,src/mobe/cli/commands/daemon/service.py:310
+C035,daemon service uninstall,动作,Everyday,43,130,同,0,0,2011,2011,是,是,src/mobe/cli/commands/daemon/service.py:329
+C036,daemon upgrade,动作,Everyday,44,131,同,0,0,3217,3217,是,是,src/mobe/cli/commands/upgrade/commands.py:532
+C037,daemon upgrade status,动作,Everyday,45,132,同,0,0,1810,1810,是,是,src/mobe/cli/commands/upgrade/autoupdate.py:28
+C038,daemon upgrade apply,动作,Everyday,46,133,同,0,0,2413,2413,是,是,src/mobe/cli/commands/upgrade/autoupdate.py:292
+C039,daemon upgrade run,动作,Everyday,47,134,同,0,0,1810,1810,是,是,src/mobe/cli/commands/upgrade/autoupdate.py:370
+G09,daemon proxy,导航组,Everyday,48,135,同,0,0,2815,2815,是,是,—
+C040,daemon proxy show,动作,Everyday,49,136,同,0,0,1810,1810,是,是,src/mobe/cli/commands/daemon/proxy/__init__.py:178
+C041,daemon proxy reset,动作,Everyday,50,137,同,0,0,2011,2011,是,是,src/mobe/cli/commands/daemon/proxy/__init__.py:268
+C042,daemon proxy test,动作,Everyday,51,138,同,0,0,3016,3016,是,是,src/mobe/cli/commands/daemon/proxy/__init__.py:389
+G10,daemon proxy set,导航组,Everyday,52,139,同,0,0,2614,2614,是,是,—
+C043,daemon proxy set auto,动作,Everyday,53,140,同,0,0,2212,2212,是,是,src/mobe/cli/commands/daemon/proxy/__init__.py:193
+C044,daemon proxy set off,动作,Everyday,54,141,同,0,0,2212,2212,是,是,src/mobe/cli/commands/daemon/proxy/__init__.py:216
+C045,daemon proxy set custom,动作,Everyday,55,142,同,0,0,2413,2413,是,是,src/mobe/cli/commands/daemon/proxy/__init__.py:239
+G30,org,导航组,Advanced,144,143,同,0,0,7438,7438,是,是,—
+C115,org repin,动作,Advanced,145,144,同,0,0,4222,4222,是,是,src/mobe/cli/commands/org/maintenance.py:8
+C116,org pin-authority,动作,Advanced,146,145,同,0,0,4222,4222,是,是,src/mobe/cli/commands/org/authority.py:25
+C117,org migration-status,动作,Advanced,147,146,同,0,0,1810,1810,是,是,src/mobe/cli/commands/org/authority.py:73
+C118,org create,动作,Advanced,148,147,同,0,0,2815,2815,是,是,src/mobe/cli/commands/org/commands.py:122
+C119,org resolve,动作,Advanced,149,148,同,0,0,2413,2413,是,是,src/mobe/cli/commands/org/commands.py:180
+C120,org authority,动作,Advanced,150,149,同,0,0,3016,3016,是,是,src/mobe/cli/commands/org/commands.py:203
+C121,org rename,动作,Advanced,151,150,同,0,0,2614,2614,是,是,src/mobe/cli/commands/org/commands.py:228
+C122,org repair,动作,Advanced,152,151,同,0,0,2614,2614,是,是,src/mobe/cli/commands/org/commands.py:249
+C123,org invite,动作,Advanced,153,152,同,0,0,3016,3016,是,是,src/mobe/cli/commands/org/member/commands.py:36
+C124,org join,动作,Advanced,154,153,同,0,0,2413,2413,是,是,src/mobe/cli/commands/org/member/commands.py:101
+C125,org address,动作,Advanced,155,154,同,0,0,2413,2413,是,是,src/mobe/cli/commands/org/member/commands.py:133
+C126,org request,动作,Advanced,156,155,同,0,0,2413,2413,是,是,src/mobe/cli/commands/org/member/commands.py:163
+C127,org leave,动作,Advanced,157,156,同,0,0,2614,2614,是,是,src/mobe/cli/commands/org/member/commands.py:219
+C128,org remove,动作,Advanced,158,157,同,0,0,3619,3619,是,是,src/mobe/cli/commands/org/member/commands.py:248
+C129,org delete,动作,Advanced,159,158,同,0,0,3619,3619,是,是,src/mobe/cli/commands/org/commands.py:323
+C130,org use,动作,Advanced,160,159,同,0,0,2614,2614,是,是,src/mobe/cli/commands/org/commands.py:379
+C131,org list,动作,Advanced,161,160,同,0,0,1810,1810,是,是,src/mobe/cli/commands/org/commands.py:398
+C132,org network,动作,Advanced,162,161,同,0,0,3016,3016,是,是,src/mobe/cli/commands/org/commands.py:429
+G31,org acl,导航组,Advanced,163,162,同,0,0,2614,2614,是,是,—
+C133,org acl grant,动作,Advanced,164,163,同,0,0,2815,2815,是,是,src/mobe/cli/commands/org/acl.py:78
+C134,org acl revoke,动作,Advanced,165,164,同,0,0,2614,2614,是,是,src/mobe/cli/commands/org/acl.py:110
+C135,org acl ls,动作,Advanced,166,165,同,0,0,2413,2413,是,是,src/mobe/cli/commands/org/acl.py:133
+G32,org context,导航组,Advanced,167,166,同,0,0,3217,3217,是,是,—
+C136,org context validate,动作,Advanced,168,167,同,0,0,3217,3217,是,是,src/mobe/cli/commands/org/context/commands.py:52
+C137,org context show,动作,Advanced,169,168,同,0,0,2614,2614,是,是,src/mobe/cli/commands/org/context/commands.py:162
+C138,org context status,动作,Advanced,170,169,同,0,0,1810,1810,是,是,src/mobe/cli/commands/org/context/commands.py:247
+C139,org context fetch,动作,Advanced,171,170,同,0,0,2212,2212,是,是,src/mobe/cli/commands/org/context/commands.py:264
+C140,org context import,动作,Advanced,172,171,同,0,0,2614,2614,是,是,src/mobe/cli/commands/org/context/commands.py:298
+G33,org request-policy,导航组,Advanced,173,172,同,0,0,2212,2212,是,是,—
+C141,org request-policy set,动作,Advanced,174,173,同,0,0,2815,2815,是,是,src/mobe/cli/commands/org/member/commands.py:182
+G34,org group,导航组,Advanced,175,174,同,0,0,2212,2212,是,是,—
+C142,org group invite,动作,Advanced,176,175,同,0,0,3016,3016,是,是,src/mobe/cli/commands/org/member/commands.py:36
+G35,org service,导航组,Advanced,177,176,同,0,0,4222,4222,是,是,—
+C143,org service connect,动作,Advanced,178,177,同,0,0,2413,2413,是,是,src/mobe/cli/commands/service/commands.py:32
+C144,org service disconnect,动作,Advanced,179,178,同,0,0,2413,2413,是,是,src/mobe/cli/commands/service/commands.py:47
+C145,org service list,动作,Advanced,180,179,同,0,0,1810,1810,是,是,src/mobe/cli/commands/service/commands.py:62
+C146,org service guide,动作,Advanced,181,180,同,0,0,2614,2614,是,是,src/mobe/cli/commands/service/commands.py:76
+C147,org service grant,动作,Advanced,182,181,同,0,0,3820,3820,是,是,src/mobe/cli/commands/service/grants.py:172
+C148,org service revoke,动作,Advanced,183,182,同,0,0,2614,2614,是,是,src/mobe/cli/commands/service/grants.py:232
+C149,org service grants,动作,Advanced,184,183,同,0,0,2413,2413,是,是,src/mobe/cli/commands/service/grants.py:258
+C150,org service expose,动作,Advanced,185,184,同,0,0,4021,4021,是,是,src/mobe/cli/commands/service/network.py:23
+C151,org service unexpose,动作,Advanced,186,185,同,0,0,2413,2413,是,是,src/mobe/cli/commands/service/network.py:59
+C152,org service exposures,动作,Advanced,187,186,同,0,0,1810,1810,是,是,src/mobe/cli/commands/service/network.py:92
+C153,org service whois,动作,Advanced,188,187,同,0,0,3217,3217,是,是,src/mobe/cli/commands/service/network.py:125
+G36,org work,导航组,Advanced,189,188,同,0,0,2413,2413,是,是,—
+C154,org work ls,动作,Advanced,190,189,同,0,0,2011,2011,是,是,src/mobe/cli/commands/work/commands.py:26
+C155,org work show,动作,Advanced,191,190,同,0,0,2815,2815,是,是,src/mobe/cli/commands/work/commands.py:40
+G37,org fs,导航组,Advanced,192,191,同,0,0,4825,4825,是,是,—
+C156,org fs ls,动作,Advanced,193,192,同,0,0,2614,2614,是,是,src/mobe/cli/commands/fs/commands.py:70
+C157,org fs resolve,动作,Advanced,194,193,同,0,0,2614,2614,是,是,src/mobe/cli/commands/fs/commands.py:81
+C158,org fs read,动作,Advanced,195,194,同,0,0,2815,2815,是,是,src/mobe/cli/commands/fs/commands.py:109
+C159,org fs write,动作,Advanced,196,195,同,0,0,3217,3217,是,是,src/mobe/cli/commands/fs/commands.py:125
+C160,org fs mkdir,动作,Advanced,197,196,同,0,0,2614,2614,是,是,src/mobe/cli/commands/fs/commands.py:144
+C161,org fs mv,动作,Advanced,198,197,同,0,0,2815,2815,是,是,src/mobe/cli/commands/fs/commands.py:154
+C162,org fs rm,动作,Advanced,199,198,同,0,0,2815,2815,是,是,src/mobe/cli/commands/fs/commands.py:169
+C163,org fs watch,动作,Advanced,200,199,同,0,0,2815,2815,是,是,src/mobe/cli/commands/fs/commands.py:185
+C164,org fs import,动作,Advanced,201,200,同,0,0,2815,2815,是,是,src/mobe/cli/commands/fs/commands.py:210
+C165,org fs export,动作,Advanced,202,201,同,0,0,3217,3217,是,是,src/mobe/cli/commands/fs/commands.py:230
+G38,org fs space,导航组,Advanced,203,202,同,0,0,3217,3217,是,是,—
+C166,org fs space list,动作,Advanced,204,203,同,0,0,1810,1810,是,是,src/mobe/cli/commands/fs/commands.py:53
+C167,org fs space create,动作,Advanced,205,204,同,0,0,2413,2413,是,是,src/mobe/cli/commands/fs/commands.py:60
+C168,org fs space join,动作,Advanced,206,205,同,0,0,2413,2413,是,是,src/mobe/cli/commands/fs/commands.py:335
+C169,org fs space web,动作,Advanced,207,206,同,0,0,3820,3820,是,是,src/mobe/cli/commands/fs/commands.py:344
+C170,org fs space status,动作,Advanced,208,207,同,0,0,2413,2413,是,是,src/mobe/cli/commands/fs/commands.py:448
+C171,org fs space checkout,动作,Advanced,209,208,同,0,0,2614,2614,是,是,src/mobe/cli/commands/fs/commands.py:457
+G39,org fs member,导航组,Advanced,210,209,同,0,0,2614,2614,是,是,—
+C172,org fs member invite,动作,Advanced,211,210,同,0,0,3016,3016,是,是,src/mobe/cli/commands/fs/commands.py:254
+C173,org fs member remove,动作,Advanced,212,211,同,0,0,2614,2614,是,是,src/mobe/cli/commands/fs/commands.py:316
+C174,org fs member list,动作,Advanced,213,212,同,0,0,2413,2413,是,是,src/mobe/cli/commands/fs/commands.py:326
+G40,org fs trash,导航组,Advanced,214,213,同,0,0,2413,2413,是,是,—
+C175,org fs trash list,动作,Advanced,215,214,同,0,0,2614,2614,是,是,src/mobe/cli/commands/fs/commands.py:423
+C176,org fs trash restore,动作,Advanced,216,215,同,0,0,2815,2815,是,是,src/mobe/cli/commands/fs/commands.py:433
+G41,org fs purge,导航组,Advanced,217,216,同,0,0,2212,2212,是,是,—
+C177,org fs purge run,动作,Advanced,218,217,同,0,0,3217,3217,是,是,src/mobe/cli/commands/fs/commands.py:475
+G42,profile,导航组,Advanced,219,218,同,0,0,2815,2815,是,是,—
+C178,profile list,动作,Advanced,220,219,同,0,0,1810,1810,是,是,src/mobe/cli/commands/profile/commands.py:75
+C179,profile show,动作,Advanced,221,220,同,0,0,2212,2212,是,是,src/mobe/cli/commands/profile/commands.py:103
+C180,profile use,动作,Advanced,222,221,同,0,0,3619,3619,是,是,src/mobe/cli/commands/profile/commands.py:126
+C181,profile create,动作,Advanced,223,222,同,0,0,4222,4222,是,是,src/mobe/cli/commands/profile/commands.py:170
+G43,host,导航组,Advanced,224,223,同,0,0,2614,2614,是,是,—
+C182,host list,动作,Advanced,225,224,同,0,0,2815,2815,是,是,src/mobe/cli/commands/host/hosts.py:42
+C183,host status,动作,Advanced,226,225,同,0,0,1810,1810,是,是,src/mobe/cli/commands/host/hosts.py:89
+C184,host create,动作,Advanced,227,226,同,0,0,1810,1810,是,是,src/mobe/cli/commands/host/hosts.py:98
+G44,workflow,导航组,Advanced,228,227,同,0,0,4624,4624,是,是,—
+C185,workflow plan,动作,Advanced,229,228,同,0,0,2614,2614,是,是,src/mobe/cli/commands/workflow/run.py:101
+C186,workflow run,动作,Advanced,230,229,同,0,0,3016,3016,是,是,src/mobe/cli/commands/workflow/run.py:164
+C187,workflow list,动作,Advanced,231,230,同,0,0,3016,3016,是,是,src/mobe/cli/commands/workflow/inspect.py:25
+C188,workflow inspect,动作,Advanced,232,231,同,0,0,2815,2815,是,是,src/mobe/cli/commands/workflow/inspect.py:68
+C189,workflow cancel,动作,Advanced,233,232,同,0,0,2413,2413,是,是,src/mobe/cli/commands/workflow/inspect.py:119
+C190,workflow events,动作,Advanced,234,233,同,0,0,3217,3217,是,是,src/mobe/cli/commands/workflow/inspect.py:127
+C191,workflow reset,动作,Advanced,235,234,同,0,0,2815,2815,是,是,src/mobe/cli/commands/workflow/control.py:63
+C192,workflow complete,动作,Advanced,236,235,同,0,0,3418,3418,是,是,src/mobe/cli/commands/workflow/control.py:173
+C193,workflow fail,动作,Advanced,237,236,同,0,0,3217,3217,是,是,src/mobe/cli/commands/workflow/control.py:221
+C194,workflow gc,动作,Advanced,238,237,同,0,0,3016,3016,是,是,src/mobe/cli/commands/workflow/misc.py:22
+G45,workflow history,导航组,Advanced,239,238,同,0,0,2413,2413,是,是,—
+C195,workflow history list,动作,Advanced,240,239,同,0,0,2011,2011,是,是,src/mobe/cli/commands/workflow/inspect.py:179
+C196,workflow history status,动作,Advanced,241,240,同,0,0,2413,2413,是,是,src/mobe/cli/commands/workflow/inspect.py:187
+G46,workflow overview,导航组,Advanced,242,241,同,0,0,2413,2413,是,是,—
+C197,workflow overview show,动作,Advanced,243,242,同,0,0,2212,2212,是,是,src/mobe/cli/commands/workflow/overview.py:82
+C198,workflow overview publish,动作,Advanced,244,243,同,0,0,5830,5830,是,是,src/mobe/cli/commands/workflow/overview.py:111
+G47,workflow worker,导航组,Advanced,245,244,同,0,0,2413,2413,是,是,—
+C199,workflow worker stop,动作,Advanced,246,245,同,0,0,2614,2614,是,是,src/mobe/cli/commands/workflow/control.py:100
+C200,workflow worker restart,动作,Advanced,247,246,同,0,0,2614,2614,是,是,src/mobe/cli/commands/workflow/control.py:109
+G48,workflow notify,导航组,Advanced,248,247,同,0,0,2212,2212,是,是,—
+C201,workflow notify resend,动作,Advanced,249,248,同,0,0,2413,2413,是,是,src/mobe/cli/commands/workflow/control.py:118
+G49,workflow migration,导航组,Advanced,250,249,同,0,0,2212,2212,是,是,—
+C202,workflow migration status,动作,Advanced,251,250,同,0,0,1810,1810,是,是,src/mobe/cli/commands/workflow/control.py:137
+G50,routine,导航组,Advanced,252,251,同,0,0,3820,3820,是,是,—
+C203,routine plan,动作,Advanced,253,252,同,0,0,2413,2413,是,是,src/mobe/cli/commands/routine/commands.py:75
+C204,routine add,动作,Advanced,254,253,同,0,0,4222,4222,是,是,src/mobe/cli/commands/routine/commands.py:125
+C205,routine list,动作,Advanced,255,254,同,0,0,2011,2011,是,是,src/mobe/cli/commands/routine/commands.py:191
+C206,routine status,动作,Advanced,256,255,同,0,0,2413,2413,是,是,src/mobe/cli/commands/routine/commands.py:220
+C207,routine remove,动作,Advanced,257,256,同,0,0,2413,2413,是,是,src/mobe/cli/commands/routine/commands.py:238
+C208,routine set,动作,Advanced,258,257,同,0,0,2614,2614,是,是,src/mobe/cli/commands/routine/commands.py:258
+C209,routine pause,动作,Advanced,259,258,同,0,0,2413,2413,是,是,src/mobe/cli/commands/routine/commands.py:287
+C210,routine resume,动作,Advanced,260,259,同,0,0,2413,2413,是,是,src/mobe/cli/commands/routine/commands.py:307
+C211,routine templates,动作,Advanced,261,260,同,0,0,2413,2413,是,是,src/mobe/cli/commands/routine/commands.py:37
+C212,routine templates show,动作,Advanced,262,261,同,0,0,2413,2413,是,是,src/mobe/cli/commands/routine/commands.py:57
+G51,user,导航组,Advanced,264,262,同,0,0,3016,3016,是,是,—
+C214,user list,动作,Advanced,265,263,同,0,0,1810,1810,是,是,src/mobe/cli/commands/user/commands.py:76
+C215,user add,动作,Advanced,266,264,同,0,0,3016,3016,是,是,src/mobe/cli/commands/user/commands.py:92
+C216,user show,动作,Advanced,267,265,同,0,0,2413,2413,是,是,src/mobe/cli/commands/user/commands.py:153
+G52,user device,导航组,Advanced,268,266,同,0,0,3016,3016,是,是,—
+C217,user device status,动作,Advanced,269,267,同,0,0,2413,2413,是,是,src/mobe/cli/commands/user/device.py:49
+C218,user device approve,动作,Advanced,270,268,同,0,0,2212,2212,是,是,src/mobe/cli/commands/user/device.py:55
+C219,user device register-local,动作,Advanced,271,269,同,0,0,3217,3217,是,是,src/mobe/cli/commands/user/device.py:76
+G53,user device pairing,导航组,Advanced,272,270,同,0,0,2614,2614,是,是,—
+C220,user device pairing propose,动作,Advanced,273,271,同,0,0,2815,2815,是,是,src/mobe/cli/commands/user/device.py:99
+C221,user device pairing confirm,动作,Advanced,274,272,同,0,0,2413,2413,是,是,src/mobe/cli/commands/user/device.py:120
+C222,user device pairing join,动作,Advanced,275,273,同,0,0,2413,2413,是,是,src/mobe/cli/commands/user/device.py:131
+G54,user device receiver,导航组,Advanced,276,274,同,0,0,2413,2413,是,是,—
+C223,user device receiver vote,动作,Advanced,277,275,同,0,0,2815,2815,是,是,src/mobe/cli/commands/user/device.py:152
+C224,user device receiver select,动作,Advanced,278,276,同,0,0,3016,3016,是,是,src/mobe/cli/commands/user/device.py:184
+G55,user key,导航组,Advanced,279,277,同,0,0,2815,2815,是,是,—
+C225,user key status,动作,Advanced,280,278,同,0,0,1810,1810,是,是,src/mobe/cli/commands/user/key.py:35
+C226,user key renew,动作,Advanced,281,279,同,0,0,1810,1810,是,是,src/mobe/cli/commands/user/key.py:41
+C227,user key rotate,动作,Advanced,282,280,同,0,0,1810,1810,是,是,src/mobe/cli/commands/user/key.py:47
+C228,user key revoke,动作,Advanced,283,281,同,0,0,2011,2011,是,是,src/mobe/cli/commands/user/key.py:53
+G56,mobile,导航组,Advanced,284,282,同,0,0,2815,2815,是,是,—
+C229,mobile pair,动作,Advanced,285,283,同,0,0,2011,2011,是,是,src/mobe/cli/commands/mobile/commands.py:130
+C230,mobile status,动作,Advanced,286,284,同,0,0,1810,1810,是,是,src/mobe/cli/commands/mobile/commands.py:147
+C231,mobile confirm,动作,Advanced,287,285,同,0,0,2413,2413,是,是,src/mobe/cli/commands/mobile/commands.py:196
+C232,mobile revoke,动作,Advanced,288,286,同,0,0,2212,2212,是,是,src/mobe/cli/commands/mobile/commands.py:224
+G11,socialware,导航组,Advanced,56,287,同,0,0,2212,2212,是,是,—
+C046,socialware install,动作,Advanced,57,288,同,0,0,4222,4222,是,是,src/mobe/cli/commands/socialware/commands.py:19

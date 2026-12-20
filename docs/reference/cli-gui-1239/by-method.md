@@ -4,7 +4,7 @@
 
 状态行指自动对账方案。以下为 `711da4aa4` 的逐行审阅结果。[全字段](current/methods.csv) · [另一张简表](by-command.md) · [对账口径](01-methods.md) · [问题](02-findings.md) · [增量](08-delta.md) · [验证账](07-evidence.md)
 
-后续版本另列[命令](latest-cli.csv)、[方法](latest-methods.csv)、[分层证据](10-proof.md)与[最新对账](14-close.md)。这里的版本号与运行结论保留原样。
+后续版本另列[命令](latest-cli.csv)、[方法](latest-methods.csv)、[分层证据](10-proof.md)、[设备和安装](14-close.md)、[逐项复采](17-changes.md)和[任务验证](18-journeys.md)。这里的版本号与运行结论保留原样。
 
 每行都有注册名和 MethodSpec。CLI 只列主命令编号，若没有则列辅助编号。HTTP 列为声明，不能推出可调用。最后两列取标准服务夹具的直接探针，故意错误输入与未授权请求包含在内。`RESULT` 仅表示取得结果包。页面真实点击需另查网页消费和读回。
 
