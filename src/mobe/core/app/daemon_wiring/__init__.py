@@ -1,4 +1,9 @@
+# Decision 2026-12-20 (#1357): the static application-port conformance assertions live here, in the
+# composition root (design application-port section 4), not in application/__init__.py, which is at
+# the 1000-line limit. They run only under TYPE_CHECKING; runtime conformance is tested per port.
 """Explicit upper composition callbacks for DaemonApplication."""
+
+from typing import TYPE_CHECKING, cast
 
 from .routines import routine_runtime_factory, routine_text_loader
 from .usage import usage_factory
@@ -104,3 +109,12 @@ __all__ = [
     "org_request_verifier_factory",
     "usage_factory",
 ]
+
+
+if TYPE_CHECKING:
+    from mobe.core.app.application import DaemonApplication
+    from mobe.core.edge.api.interface import AdapterPort, RoutinePort, WorkflowPort
+
+    _check_adapter_port: AdapterPort = cast("DaemonApplication", None)
+    _check_routine_port: RoutinePort = cast("DaemonApplication", None)
+    _check_workflow_port: WorkflowPort = cast("DaemonApplication", None)
