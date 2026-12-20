@@ -21,23 +21,19 @@ fn socket_path() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("mobe-transport-{suffix}.sock"))
 }
 
-fn unix_pair() -> (Transport, Transport, std::path::PathBuf) {
+fn unix_listener() -> (Transport, String, std::path::PathBuf) {
     let socket = socket_path();
     let endpoint = format!("unixsock-stream/{}", socket.display());
     let listener = Transport::new(TransportConfig {
         listen: vec![endpoint.clone()],
         ..TransportConfig::default()
     });
-    let client = Transport::new(TransportConfig {
-        connect: vec![endpoint],
-        ..TransportConfig::default()
-    });
-    (listener, client, socket)
+    (listener, endpoint, socket)
 }
 
 #[test]
 fn unix_sessions_put_and_deliver_samples_with_generation() {
-    let (listener, client, socket) = unix_pair();
+    let (listener, endpoint, socket) = unix_listener();
     let (sender, receiver) = sync_channel(1);
     let mut registration = listener
         .subscribe(
@@ -46,6 +42,10 @@ fn unix_sessions_put_and_deliver_samples_with_generation() {
             23,
         )
         .unwrap();
+    let client = Transport::new(TransportConfig {
+        connect: vec![endpoint],
+        ..TransportConfig::default()
+    });
 
     client
         .put("mobe/v1/inbox/actor/message", b"payload")
@@ -65,7 +65,7 @@ fn unix_sessions_put_and_deliver_samples_with_generation() {
 
 #[test]
 fn unix_sessions_query_a_single_reply_with_payload() {
-    let (listener, client, socket) = unix_pair();
+    let (listener, endpoint, socket) = unix_listener();
     let mut registration = listener
         .declare_queryable(
             "mobe/v1/org/request/node",
@@ -76,6 +76,10 @@ fn unix_sessions_query_a_single_reply_with_payload() {
             31,
         )
         .unwrap();
+    let client = Transport::new(TransportConfig {
+        connect: vec![endpoint],
+        ..TransportConfig::default()
+    });
 
     let samples = client
         .query(
