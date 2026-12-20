@@ -13,6 +13,33 @@ from mobe.kernel.impl.primitives.uri import parse_agent_uri
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 SUMMARY_MAX_BYTES = 512
 SUMMARY_REQUIRED_DATA_KEYS = ("summaryBytes", "maxBytes")
+_SUMMARY_MARKER = "…[全文 {size} 字节，用 read_body 读取]"
+
+
+def summary_from_text(text: str) -> str:
+    """Derive a summary from text a person wrote.
+
+    Short text is its own summary.  Longer text keeps the longest prefix that
+    fits on a UTF-8 character boundary beside an explicit marker naming the
+    full byte count, so the reader knows the body was not truncated.  The
+    result is deterministic: a retried Lark inbound must reproduce the same
+    receipt digest.
+    """
+
+    size = len(text.encode("utf-8"))
+    if size <= SUMMARY_MAX_BYTES:
+        return text
+    marker = _SUMMARY_MARKER.format(size=size)
+    budget = SUMMARY_MAX_BYTES - len(marker.encode("utf-8"))
+    used = 0
+    end = 0
+    for index, character in enumerate(text):
+        width = len(character.encode("utf-8"))
+        if used + width > budget:
+            break
+        used += width
+        end = index + 1
+    return text[:end] + marker
 IPC_MESSAGE_READ_BODY = "message.read_body"
 SettleHint = Literal["ack", "keep"]
 IPC_MESSAGE_SETTLE_HINT = "message.settle_hint"

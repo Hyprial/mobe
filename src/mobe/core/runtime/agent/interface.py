@@ -1,6 +1,7 @@
 """Agent Runtime's binding operations for daemon composition and persistence."""
 
 from .desired_state.bindings.models import LogicalConfiguration, stored_configuration
+from .desired_state.store import DesiredStateStore
 from .desired_state_io import (
     DesiredStateIoCompleted,
     DesiredStateIoFactory,
@@ -19,6 +20,7 @@ __all__ = [
     "DesiredStateIoLane",
     "DesiredStateIoRequest",
     "DesiredStateOperation",
+    "DesiredStateStore",
     "GatewayModels",
     "LogicalConfiguration",
     "StateCostOrigin",

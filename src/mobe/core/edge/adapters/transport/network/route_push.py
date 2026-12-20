@@ -72,7 +72,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.core.edge.api.ipc.params import JsonObject
 from mobe.core.edge.adapters.transport.network.route_delivery import (
     RouteDeliveryError,
@@ -85,6 +84,12 @@ from mobe.kernel import ipc_errors
 
 
 _SENDER_DISPLAY_MAX_CHARS = 80
+
+
+def _lark_api_error():
+    from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
+
+    return LarkApiError
 
 
 def display_sender(sender: str) -> str:
@@ -257,6 +262,7 @@ def push_to_adapter_route(
     fanout = len(resolved) > 1
     posts: list[RoutePost] = []
     failures: list[tuple[str, str, Any, BaseException]] = []
+    lark_api_error = _lark_api_error()
     for item in resolved:
         key = f"{idempotency_key}:{item.route}" if fanout else idempotency_key
         if admitted is not None and not admitted():
@@ -266,7 +272,7 @@ def push_to_adapter_route(
             native_message_id = gateway.send_chat(item.chat_id, attributed, idempotency_key=key)
         except (NameError, ImportError):
             raise
-        except LarkApiError as error:
+        except lark_api_error as error:
             failures.append((NOT_SENT, "provider-refused", item, error))
         except Exception as error:  # noqa: BLE001 - post outcome boundary
             failures.append((UNKNOWN, "outcome-unknown", item, error))
@@ -329,6 +335,7 @@ def _send_resources(
 ) -> tuple[tuple[JsonObject, ...], tuple[str, str, Any, BaseException] | None]:
     """Post each resource after the text; stop at the first that fails."""
 
+    lark_api_error = _lark_api_error()
     delivered: list[JsonObject] = []
     for index, resource in enumerate(resources):
         if admitted is not None and not admitted():
@@ -339,7 +346,7 @@ def _send_resources(
             )
         except (NameError, ImportError):
             raise
-        except LarkApiError as error:
+        except lark_api_error as error:
             return tuple(delivered), (NOT_SENT, "provider-refused", item, error)
         except Exception as error:  # noqa: BLE001 - post outcome boundary
             return tuple(delivered), (UNKNOWN, "outcome-unknown", item, error)
@@ -441,7 +448,7 @@ def _failed(member: str, adapter: str, route: str | None, failure: PushFailure) 
     cause = failure.__cause__
     lark_code: int | None = None
     data: JsonObject | None = None
-    if isinstance(cause, LarkApiError) and failure.route and failure.chat_id:
+    if isinstance(cause, _lark_api_error()) and failure.route and failure.chat_id:
         lark_code = cause.code
         data = dict(map_lark_send_error(
             cause, adapter=failure.adapter, route=failure.route, chat_id=failure.chat_id,

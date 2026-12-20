@@ -7,6 +7,7 @@ __all__ = [
     "invoke_member_report",
     "mobile_ingress_socket_path",
     "open_mobile_access_store",
+    "prime_mcp_modules",
 ]
 
 
@@ -58,3 +59,11 @@ def invoke_registered_request(app, method, params):
     from .request_catalog import METHOD_REGISTRY
 
     return METHOD_REGISTRY.invoke(app, method, params)
+
+
+def prime_mcp_modules():
+    """Load the MCP entry and channel-ownership modules before wheel replacement."""
+    from .mcp.channel.ownership import _owner_process_status, _read_process_identity
+    from .mcp.entry import main
+
+    return (_owner_process_status, _read_process_identity, main)

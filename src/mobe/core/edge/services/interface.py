@@ -17,10 +17,11 @@ from .forwarding.slots.endpoints import (
     TCP_SLOT_GROW_SPEC,
     slot_locator,
 )
-from .service_connect.models import ServiceConnectError
+from .service_connect.models import CatalogEntry, ServiceConnectError
 
 __all__ = [
     "ADMISSION_KEYS",
+    "CatalogEntry",
     "EndpointDiscovery",
     "ForwardingController",
     "ForwardingEndpointsFactory",

@@ -51,7 +51,7 @@ from .conversations import (
 from .conversations.groups.log import FeedReplyUnavailable
 from .conversations.ids import default_conversation_id, endpoint_key
 from .conversations.read import row_conversation
-from .dispatch.matrix import workflow_reminders
+from .dispatch.matrix import ensure_dispatch_policy, workflow_reminders
 from .dispatch.runtime.diagnostics import DispatchDiagnostics
 from .feed import PersonalState, ViewerState
 from .inbox import (
@@ -131,6 +131,7 @@ __all__ = [
     "row_conversation",
     "edit_key",
     "effective_can_publish",
+    "ensure_dispatch_policy",
     "merge_overlays",
     "parse_block_overlays",
     "posted_block",

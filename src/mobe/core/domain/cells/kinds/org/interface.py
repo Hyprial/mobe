@@ -21,6 +21,7 @@ Decisions recorded here instead of inline:
   face. They depend on organization actor and application composition.
 """
 
+from .document import parse_document, serialize_document
 from .impl import AdmissionSeats
 from .network.create import (
     CreateClaimPlan,
@@ -156,8 +157,10 @@ __all__ = [
     "notify_org_request_policy_changed_for_app",
     "org_accept_requests",
     "org_address",
+    "parse_document",
     "process_org_mailbox_once",
     "read_accept_requests",
+    "serialize_document",
     "set_request_policy",
     "start_org_request_mailbox_worker_for_app",
     "stop_org_request_mailbox_worker_for_app",
