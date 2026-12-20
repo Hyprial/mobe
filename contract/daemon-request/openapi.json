@@ -107040,6 +107040,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -107193,6 +107222,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -107614,6 +107646,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -107710,6 +107771,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -108113,6 +108177,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -108234,6 +108327,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -108539,6 +108635,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -108629,6 +108754,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -108859,6 +108987,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -108948,6 +109105,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -109192,6 +109352,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -109283,6 +109472,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -109590,6 +109782,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -109710,6 +109931,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -109802,6 +110026,13 @@
                     "harness": "pi"
                   }
                 },
+                "partial": {
+                  "description": "Malformed directory rows were skipped.",
+                  "summary": "partial",
+                  "value": {
+                    "harness": "pi"
+                  }
+                },
                 "unavailable": {
                   "description": "Account service unavailable.",
                   "summary": "unavailable",
@@ -109813,6 +110044,9 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {
+                    "harness": "pi"
+                  },
                   {
                     "harness": "pi"
                   },
@@ -109871,6 +110105,25 @@
                       ]
                     },
                     {
+                      "models": [
+                        {
+                          "id": "group/work",
+                          "kind": "group",
+                          "name": "Work"
+                        },
+                        {
+                          "context": 8192,
+                          "icon": "deepseek-color",
+                          "id": "example/demo",
+                          "kind": "model",
+                          "label": "Example API",
+                          "name": "Demo",
+                          "provider": "example"
+                        }
+                      ],
+                      "partial": true
+                    },
+                    {
                       "models": []
                     }
                   ],
@@ -109927,6 +110180,9 @@
                         "type": "object"
                       },
                       "type": "array"
+                    },
+                    "partial": {
+                      "const": true
                     }
                   },
                   "required": [
@@ -110045,6 +110301,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -110145,12 +110430,42 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
             "name": "unavailable",
             "params": {
               "harness": "pi"
+            }
+          },
+          {
+            "description": "Malformed directory rows were skipped.",
+            "kind": "success",
+            "name": "partial",
+            "params": {
+              "harness": "pi"
+            },
+            "result": {
+              "models": [
+                {
+                  "id": "group/work",
+                  "kind": "group",
+                  "name": "Work"
+                },
+                {
+                  "context": 8192,
+                  "icon": "deepseek-color",
+                  "id": "example/demo",
+                  "kind": "model",
+                  "label": "Example API",
+                  "name": "Demo",
+                  "provider": "example"
+                }
+              ],
+              "partial": true
             }
           },
           {
@@ -110592,6 +110907,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -110729,6 +111073,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -111098,6 +111445,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -111190,6 +111566,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -111469,6 +111848,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -111563,6 +111971,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -111830,6 +112241,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -111923,6 +112363,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -112183,6 +112626,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -112275,6 +112747,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -112889,6 +113364,35 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -113033,6 +113537,9 @@
             "description": "Account service unavailable.",
             "error": {
               "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
               "message": "Model account service unavailable."
             },
             "kind": "domain-error",
@@ -206062,8 +206569,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -206541,6 +207076,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -206727,8 +207265,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -206881,6 +207447,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -206947,8 +207516,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -207175,6 +207772,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -207281,8 +207881,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -207396,6 +208024,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -207458,8 +208089,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -207547,6 +208206,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -207607,8 +208269,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -207719,6 +208409,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -207779,8 +208472,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -207935,6 +208656,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -208026,8 +208750,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -208124,6 +208876,9 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "partial": {
+            "const": true
           }
         },
         "required": [
@@ -208175,12 +208930,42 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
           "name": "unavailable",
           "params": {
             "harness": "pi"
+          }
+        },
+        {
+          "description": "Malformed directory rows were skipped.",
+          "kind": "success",
+          "name": "partial",
+          "params": {
+            "harness": "pi"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ],
+            "partial": true
           }
         },
         {
@@ -208247,8 +209032,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -208443,6 +209256,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -208614,8 +209430,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -208733,6 +209577,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -208793,8 +209640,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -208933,6 +209808,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -208993,8 +209871,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -209116,6 +210022,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -209178,8 +210087,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -209297,6 +210234,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",
@@ -209357,8 +210297,36 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": ""
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -209754,6 +210722,9 @@
           "description": "Account service unavailable.",
           "error": {
             "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
             "message": "Model account service unavailable."
           },
           "kind": "domain-error",

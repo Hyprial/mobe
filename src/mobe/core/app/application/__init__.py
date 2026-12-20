@@ -325,7 +325,7 @@ class DaemonApplication(
     ) -> None:
         self.state_dir = Path(state_dir)
         self.model_provider = build_model_provider(self.state_dir)
-        self.provider_accounts = build_provider_accounts(self.state_dir)
+        self.provider_accounts = build_provider_accounts(self.state_dir, log=self._log)
         self._exposure_store = ExposureStore(self.state_dir / "network-exposures.json")
         self._mobile_access_store = open_mobile_access_store(
             self.state_dir / "mobile-access.json", log=self._log

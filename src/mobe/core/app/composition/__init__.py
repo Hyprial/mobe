@@ -70,10 +70,11 @@ def build_device_tools(shutdown: Event) -> DeviceToolManager:
     return DeviceToolManager(shutdown)
 
 
-def build_provider_accounts(state_dir: Path) -> MagpieAccounts:
+def build_provider_accounts(state_dir: Path, *, log=None) -> MagpieAccounts:
     return MagpieAccounts(
         MagpieManagement(_magpie_service(state_dir)),
         policy=_mutation_policy(state_dir),
+        log=log,
     )
 
 

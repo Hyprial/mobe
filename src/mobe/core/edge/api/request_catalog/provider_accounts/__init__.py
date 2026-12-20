@@ -1,4 +1,12 @@
-"""Daemon requests for the operator's model service accounts."""
+"""Daemon requests for the operator's model service accounts.
+
+A model account failure with no specific error code answers
+``SERVICE_UNAVAILABLE`` with ``data.reason`` from a closed list, so the GUI can
+say what failed. Every failure also writes one warning to the daemon log with
+fixed fields only: the action, the answered code, that reason and the gateway
+HTTP status. Parameters, secrets and exception text never reach the log or the
+reply.
+"""
 
 from functools import partial
 
@@ -84,7 +92,7 @@ MODEL_CHOICE = obj(
     },
     ["id", "name", "kind"],
 )
-MODEL_CHOICES = obj({"models": items(MODEL_CHOICE)})
+MODEL_CHOICES = obj({"models": items(MODEL_CHOICE), "partial": {"const": True}}, ["models"])
 DIRECTORY_MODEL = obj(
     {
         **MODEL_FIELDS, "on": FLAG, "images": FLAG, "noAPI": FLAG, "efforts": items(NAME),
@@ -347,6 +355,37 @@ _UNAVAILABLE = (
     ipc_errors.SERVICE_UNAVAILABLE,
     "The model account service is unavailable.",
 )
+_REASONS = frozenset({
+    "authorization_rejected", "gateway_address", "gateway_discovery", "gateway_identity",
+    "gateway_offline", "gateway_response", "management_unavailable", "private_state_invalid",
+    "private_state_unavailable", "service_manager_unavailable", "service_missing", "service_unavailable",
+})
+_DETAILS = {
+    "timeout": "gateway-timeout",
+    "directory_shape": "directory-invalid",
+    "directory_file_error": "directory-file-error",
+}
+UNAVAILABLE_REASONS = tuple(sorted(
+    {reason.replace("_", "-") for reason in _REASONS} | set(_DETAILS.values()) | {"unknown"}
+))
+_UNAVAILABLE_ERROR = MethodError(
+    ipc_errors.SERVICE_UNAVAILABLE,
+    data_schema=obj({"reason": {"enum": list(UNAVAILABLE_REASONS)}}),
+    description="The model account service is unavailable; data.reason names the failed step.",
+)
+
+
+def _wire_reason(error):
+    detail = _DETAILS.get(getattr(error, "detail", None))
+    if error.reason == "gateway_response" and detail is not None:
+        return detail
+    return error.reason.replace("_", "-") if error.reason in _REASONS else "unknown"
+
+
+def _record(accounts, event, **fields):
+    record = getattr(accounts, "record", None)
+    if callable(record):
+        record(event, **fields)
 
 
 def handle(action, app, params, *, trusted_message_origin=None):
@@ -386,7 +425,10 @@ def handle(action, app, params, *, trusted_message_origin=None):
     data = None
     try:
         if action == "models":
-            return accounts.model_choices(params["harness"])
+            result = accounts.model_choices(params["harness"])
+            if result.get("partial"):
+                _record(accounts, "provider.models.partial", harness=params["harness"], count=len(result["models"]))
+            return result
         if action == "update":
             return accounts.update_entry(**params)
         if action == "list":
@@ -410,15 +452,23 @@ def handle(action, app, params, *, trusted_message_origin=None):
             return accounts.cancel(operation)
         return accounts.status(operation, wait_seconds=params.get("waitSeconds", 0))
     except ModelProviderError as error:
+        mapping = {**_ERRORS, **_ACTION_ERRORS.get(action, {})}
         if action in _LEDGER_ACTIONS and error.reason == "grant_ledger_unreadable":
             code = _LEDGER_UNAVAILABLE.code
             message = _LEDGER_UNAVAILABLE.description
             data = {"reason": "grant-ledger-unreadable"}
+        elif error.reason in mapping:
+            code, message = mapping[error.reason]
         else:
-            mapping = {**_ERRORS, **_ACTION_ERRORS.get(action, {})}
-            code, message = mapping.get(error.reason, _UNAVAILABLE)
-    except Exception:
+            code, message = _UNAVAILABLE
+            data = {"reason": _wire_reason(error)}
+        reason = data["reason"] if data else error.reason.replace("_", "-")
+        status = error.gateway_status if type(error.gateway_status) is int else None
+        _record(accounts, "provider.request.failed", action=action, code=code, reason=reason, gatewayStatus=status)
+    except Exception as error:
         code, message = ipc_errors.DAEMON_ERROR, "Model account operation failed."
+        _record(accounts, "provider.request.failed", action=action, code=code, reason="unknown",
+                causeType=type(error).__name__)
     raise DaemonRequestError(code, message, data)
 
 
@@ -429,7 +479,10 @@ def binding(name, schemas):
     errors = {code for code, _ in (*mapped, _UNAVAILABLE)} | {
         ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_ERROR
     }
-    declared = [MethodError(code) for code in sorted(errors)]
+    declared = [
+        _UNAVAILABLE_ERROR if code == _UNAVAILABLE_ERROR.code else MethodError(code)
+        for code in sorted(errors)
+    ]
     if action in _LEDGER_ACTIONS:
         declared.append(_LEDGER_UNAVAILABLE)
     return MethodSpec(
