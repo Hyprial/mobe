@@ -11,7 +11,7 @@
 | 铃铛 | 侧栏工具栏的铃铛，弹出最近通知，另有通知页。数据来自 `notifications.list`、`notifications.status`、`notifications.seen` | `gui/src/features/notifications/` |
 | 通知种类 | 只有一种：`org-member-joined`（有人加入你的组织），点击打开组织成员页 | `src/mobe/core/app/application/messaging/notifications.py` |
 | 未读消息 | 侧栏按对话显示未读数，来自对话列表 | `conversations.list` |
-| 动态 | 新帖不增加铃铛数，动态入口出现小点（GF-D01、GF-D02） | [群聊与动态](../README.md)、`group-feed.yaml` |
+| 动态 | 新帖不增加铃铛数，动态入口出现小点（GF-D01、GF-D02） | [群聊与动态](../README.md)、`overview_materials/group-feed.yaml` |
 | 系统通知 | 桌面系统通知、手机推送都没有设计；手机首版只有 App 内未读 | #1347 M4（开放 PR） |
 | CLI | 没有查看通知的命令；`mobe message inbox` 读的是 Agent 收件箱，不是用户通知 | `mobe message --help` |
 

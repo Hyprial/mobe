@@ -382,7 +382,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
   | --- | --- |
   | AC | [Agent 配置](agent-config/journey.md) |
   | MP | [手机配对](mobile-pairing/journey.md) |
-  | GF | 群聊与动态（本页与 `group-feed.yaml`） |
+  | GF | 群聊与动态（本页与 `overview_materials/group-feed.yaml`） |
   | IN | [安装与首次启动](install/journey.md) |
   | UP | [更新与发布轨道](updates/journey.md) |
   | DR | [doctor 与排障](doctor/journey.md) |
