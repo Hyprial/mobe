@@ -31,6 +31,17 @@
 #   no tauri*.conf.json states one, and the cargo build gets TAURI_CONFIG from
 #   client_packaging_manifest.py desktop-version-config android (X.Y.Z), which
 #   tauri-codegen merges into the compiled configuration.
+# - Persistent signing key (owner approved 2026-12-20): CI builds and signs in two
+#   invocations so the key never meets the build. --build-only runs everything
+#   up to the aligned unsigned APK, records its paths in staged-apk.env under
+#   MOBE_ANDROID_OUT, and refuses MOBE_ANDROID_KEYSTORE and
+#   MOBE_ANDROID_STORE_PASS. --sign-staged needs MOBE_ANDROID_KEYSTORE,
+#   MOBE_ANDROID_STORE_PASS, MOBE_ANDROID_KEY_ALIAS and the pinned certificate
+#   MOBE_ANDROID_CERT_SHA256 (64 lowercase hex digits), skips the build, and runs
+#   the sign, verify and record stages of android-package/sign.sh on the staged
+#   APK; a missing value fails instead of falling back to a generated key. The
+#   default mode still builds and signs in one go with a key generated under
+#   MOBE_ANDROID_OUT (mobile-guard and local builds).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,13 +53,17 @@ usage() {
     cat <<'EOF'
 usage:
   MOBE_ANDROID_OUT=<dir> ANDROID_SDK_ROOT=<sdk> ANDROID_NDK_ROOT=<ndk> JAVA_HOME=<jdk> \
-    scripts/build/package-android-apk.sh [arm64|x86_64]
+    scripts/build/package-android-apk.sh [--build-only|--sign-staged] [arm64|x86_64]
 required env: MOBE_ANDROID_OUT, ANDROID_SDK_ROOT, ANDROID_NDK_ROOT, JAVA_HOME
 optional env: GO_BIN, CARGO_BIN, RUSTC_BIN, CARGO_HOME, GOMODCACHE, GRADLE_BIN,
   MOBE_ANDROID_GRADLE_DIST_ZIP, MOBE_ANDROID_API (default 34), MOBE_ANDROID_BUILD_TOOLS,
   MOBE_ANDROID_KEYSTORE (fail-closed if set and missing), MOBE_ANDROID_KEY_ALIAS,
   MOBE_ANDROID_STORE_PASS (passed via env), MOBE_SKIP_GUI_BUILD,
-  MOBE_ANDROID_VERSION_CODE (integer 1..2100000000, default 1)
+  MOBE_ANDROID_VERSION_CODE (integer 1..2100000000, default 1),
+  MOBE_ANDROID_CERT_SHA256 (pinned signer certificate, 64 lowercase hex digits)
+--build-only stops at the aligned unsigned APK and refuses any key input;
+--sign-staged signs that APK and needs MOBE_ANDROID_KEYSTORE, MOBE_ANDROID_KEY_ALIAS,
+MOBE_ANDROID_STORE_PASS and MOBE_ANDROID_CERT_SHA256.
 versionName is read from the repository VERSION file.
 EOF
 }
@@ -80,6 +95,11 @@ run_python() {
 }
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then usage; exit 0; fi
+STAGE="all"
+case "${1:-}" in
+    --build-only) STAGE="build"; shift ;;
+    --sign-staged) STAGE="sign"; shift ;;
+esac
 ABI_MODE="${1:-arm64}"
 case "$ABI_MODE" in
     arm64)
@@ -111,6 +131,18 @@ VERSION_NAME="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 VERSION_CODE="${MOBE_ANDROID_VERSION_CODE:-1}"
 [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE <= 2100000000 )) || \
     fail "MOBE_ANDROID_VERSION_CODE must be an integer from 1 to 2100000000, got: '$VERSION_CODE'"
+
+EXPECTED_CERT_SHA256="${MOBE_ANDROID_CERT_SHA256:-}"
+[[ -z "$EXPECTED_CERT_SHA256" || "$EXPECTED_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]] || \
+    fail "MOBE_ANDROID_CERT_SHA256 must be 64 lowercase hex digits"
+if [[ "$STAGE" == "build" ]]; then
+    [[ -z "${MOBE_ANDROID_KEYSTORE:-}" && -z "${MOBE_ANDROID_STORE_PASS:-}" ]] || \
+        fail "--build-only refuses MOBE_ANDROID_KEYSTORE and MOBE_ANDROID_STORE_PASS; the key belongs to --sign-staged only"
+elif [[ "$STAGE" == "sign" ]]; then
+    for name in MOBE_ANDROID_KEYSTORE MOBE_ANDROID_STORE_PASS MOBE_ANDROID_KEY_ALIAS MOBE_ANDROID_CERT_SHA256; do
+        [[ -n "${!name:-}" ]] || fail "--sign-staged needs $name"
+    done
+fi
 
 OUT="${MOBE_ANDROID_OUT:-}"
 [[ -n "$OUT" ]] || fail "MOBE_ANDROID_OUT is required and must point to an isolated directory"
@@ -215,6 +247,26 @@ for tool in "$ZIPALIGN_BIN" "$APKSIGNER_BIN" "$DEXDUMP_BIN" "$AAPT2_BIN"; do
     [[ -x "$tool" ]] || fail "missing Android build tool: $tool"
 done
 
+source "$SCRIPT_DIR/android-package/sign.sh"
+STAGED_ENV="$OUT/staged-apk.env"
+FRONTEND_INDEX="$ROOT/gui/dist/index.html"
+if [[ "$STAGE" == "sign" ]]; then
+    [[ -f "$STAGED_ENV" ]] || fail "--sign-staged needs a --build-only run in MOBE_ANDROID_OUT: missing $STAGED_ENV"
+    source "$STAGED_ENV"
+    [[ "$STAGED_ABI" == "$ANDROID_ABI" ]] || fail "staged APK is for $STAGED_ABI, not $ANDROID_ABI"
+    API_LEVEL="$STAGED_API_LEVEL" VERSION_NAME="$STAGED_VERSION_NAME" VERSION_CODE="$STAGED_VERSION_CODE"
+    ALIGNED_APK="$STAGED_ALIGNED_APK" SHELL_SO_STAGED="$STAGED_SHELL_SO" TAILCAT_SO="$STAGED_TAILCAT_SO"
+    FRONTEND_INDEX="$STAGED_FRONTEND_INDEX"
+    for staged in "$ALIGNED_APK" "$SHELL_SO_STAGED" "$TAILCAT_SO" "$FRONTEND_INDEX"; do
+        [[ -f "$staged" ]] || fail "staged file is missing: $staged"
+    done
+    SIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI.apk"
+    KEYSTORE_PATH="$EXPLICIT_KEYSTORE"
+    SIGNING_METHOD="persistent-keystore"
+    sign_verify_and_record
+    exit 0
+fi
+
 NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/$(ndk_host)/bin"
 NDK_CLANG="$NDK_BIN/${NDK_COMPILER_PREFIX}-clang"
 NDK_AR="$NDK_BIN/llvm-ar"
@@ -232,7 +284,7 @@ if [[ "${MOBE_SKIP_GUI_BUILD:-0}" != "1" ]]; then
     npm --prefix "$ROOT/gui" run build
     npm --prefix "$ROOT/gui" run verify:production-copy
 fi
-[[ -f "$ROOT/gui/dist/index.html" ]] || fail "missing built frontend asset: $ROOT/gui/dist/index.html"
+[[ -f "$FRONTEND_INDEX" ]] || fail "missing built frontend asset: $FRONTEND_INDEX"
 
 TAILCAT_OUT="$OUT/tailcat"
 env HOME="$ISOLATED_JVM_HOME" MOBE_MOBILE_OUT="$TAILCAT_OUT" GO_BIN="$GO_BIN" CARGO_BIN="$CARGO_BIN" \
@@ -415,10 +467,27 @@ ALIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI-aligned.apk"
 SIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI.apk"
 "$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
 
+if [[ "$STAGE" == "build" ]]; then
+    {
+        printf 'STAGED_ABI=%q\n' "$ANDROID_ABI"
+        printf 'STAGED_API_LEVEL=%q\n' "$API_LEVEL"
+        printf 'STAGED_VERSION_NAME=%q\n' "$VERSION_NAME"
+        printf 'STAGED_VERSION_CODE=%q\n' "$VERSION_CODE"
+        printf 'STAGED_ALIGNED_APK=%q\n' "$ALIGNED_APK"
+        printf 'STAGED_SHELL_SO=%q\n' "$SHELL_SO_STAGED"
+        printf 'STAGED_TAILCAT_SO=%q\n' "$TAILCAT_SO"
+        printf 'STAGED_FRONTEND_INDEX=%q\n' "$FRONTEND_INDEX"
+    } > "$STAGED_ENV"
+    printf 'Android aligned unsigned APK staged: %s\n' "$ALIGNED_APK"
+    exit 0
+fi
+
 if [[ -n "$EXPLICIT_KEYSTORE" ]]; then
     KEYSTORE_PATH="$EXPLICIT_KEYSTORE"
+    SIGNING_METHOD="explicit-keystore"
 else
     KEYSTORE_PATH="$OUT/keystore/mobe-mobile-local.p12"
+    SIGNING_METHOD="local-ephemeral-keystore"
     if [[ ! -f "$KEYSTORE_PATH" ]]; then
         mkdir -p "$(dirname "$KEYSTORE_PATH")"
         env MOBE_KEYSTORE_PASSWORD="$STORE_PASS" "$KEYTOOL_BIN" -genkeypair -noprompt \
@@ -426,62 +495,6 @@ else
             -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Mobe Mobile Local,O=Mobe,C=US"
     fi
 fi
-
-env MOBE_KEYSTORE_PASSWORD="$STORE_PASS" "$APKSIGNER_BIN" sign \
-    --ks "$KEYSTORE_PATH" --ks-key-alias "$KEY_ALIAS" --ks-pass "env:MOBE_KEYSTORE_PASSWORD" \
-    --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-    --out "$SIGNED_APK" "$ALIGNED_APK"
-
-VERIFY_LOG="$OUT/apksigner-verify.txt"
-"$APKSIGNER_BIN" verify --verbose --print-certs "$SIGNED_APK" > "$VERIFY_LOG" 2>&1
-
-DEX_CHECK_DIR="$OUT/dex-check"
-rm -rf "$DEX_CHECK_DIR"
-mkdir -p "$DEX_CHECK_DIR"
-unzip -q "$SIGNED_APK" 'classes*.dex' -d "$DEX_CHECK_DIR"
-DEX_CLASSES_LOG="$OUT/dex-classes.txt"
-: > "$DEX_CLASSES_LOG"
-for dex_file in "$DEX_CHECK_DIR"/classes*.dex; do
-    "$DEXDUMP_BIN" "$dex_file" | grep "Class descriptor" >> "$DEX_CLASSES_LOG" || true
-done
-
-for cls in "Lapp/mobe/mobile/MainActivity;" "Lapp/mobe/mobile/TauriActivity;" "Lapp/mobe/mobile/WryActivity;" "Lapp/mobe/mobile/Rust;" "Lapp/mobe/mobile/RustWebView;" "Lapp/mobe/mobile/Ipc;"; do
-    grep -Fq "$cls" "$DEX_CLASSES_LOG" || fail "missing required Tauri/Wry host class in DEX: $cls"
-done
-
-BADGING_LOG="$OUT/aapt2-badging.txt"
-"$AAPT2_BIN" dump badging "$SIGNED_APK" > "$BADGING_LOG"
-grep -Fq "package: name='app.mobe.mobile' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$BADGING_LOG" || \
-    fail "signed APK does not carry versionCode $VERSION_CODE and versionName $VERSION_NAME: $(head -n 1 "$BADGING_LOG")"
-
-MANIFEST_PATH="$OUT/manifest.json"
-run_python - "$SIGNED_APK" "$SHELL_SO_STAGED" "$TAILCAT_SO" "$ROOT/gui/dist/index.html" "$VERIFY_LOG" "$DEX_CLASSES_LOG" "$MANIFEST_PATH" "$API_LEVEL" "$ANDROID_ABI" "$VERSION_NAME" "$VERSION_CODE" <<'PY'
-import hashlib, json, os, sys, zipfile
-apk, shell_so, tailcat_so, idx_html, v_log, d_log, m_path, api, abi, version_name, version_code = sys.argv[1:]
-def sha(p):
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for c in iter(lambda: f.read(65536), b""):
-            h.update(c)
-    return h.hexdigest()
-entries = sorted(zipfile.ZipFile(apk).namelist())
-v_lines = [l.strip() for l in open(v_log, encoding="utf-8") if l.strip()]
-dex_txt = open(d_log, encoding="utf-8").read()
-req = ["Lapp/mobe/mobile/MainActivity;", "Lapp/mobe/mobile/TauriActivity;", "Lapp/mobe/mobile/WryActivity;", "Lapp/mobe/mobile/Rust;", "Lapp/mobe/mobile/RustWebView;", "Lapp/mobe/mobile/Ipc;"]
-manifest = {
-    "platform": "android", "packageId": "app.mobe.mobile", "versionName": version_name, "versionCode": int(version_code),
-    "minSdk": 26, "targetSdk": int(api), "abis": [abi],
-    "apk": {"path": apk, "bytes": os.path.getsize(apk), "sha256": sha(apk)},
-    "embeddedLibraries": {
-        f"lib/{abi}/libmobe_native_shell.so": {"bytes": os.path.getsize(shell_so), "sha256": sha(shell_so)},
-        f"lib/{abi}/libmobe_tailcat_mobile.so": {"bytes": os.path.getsize(tailcat_so), "sha256": sha(tailcat_so)},
-    },
-    "frontendIndexSha256": sha(idx_html), "apkEntryCount": len(entries),
-    "hasClassesDex": "classes.dex" in entries, "hasAssetsIndex": "assets/index.html" in entries,
-    "verifiedTauriHostClasses": [c for c in req if c in dex_txt],
-    "apksignerVerified": True, "apksignerSummary": v_lines,
-}
-open(m_path, "w", encoding="utf-8").write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-PY
-
-printf 'Android APK ready: %s\nAndroid manifest: %s\n' "$SIGNED_APK" "$MANIFEST_PATH"
+[[ -z "$EXPECTED_CERT_SHA256" || -n "$EXPLICIT_KEYSTORE" ]] || \
+    fail "MOBE_ANDROID_CERT_SHA256 pins a key, so it needs MOBE_ANDROID_KEYSTORE"
+sign_verify_and_record

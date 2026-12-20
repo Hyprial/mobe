@@ -25,6 +25,17 @@
 # - Android versionCode (#1373 follow-up, 2026-12-20): the mobile-android job passes
 #   MOBE_ANDROID_VERSION_CODE = run_number * 100 + run_attempt (attempt at most 99), so each
 #   later candidate APK upgrades over an earlier one; versionName is VERSION, set by the script.
+# - Android persistent signing key (owner ruling 2026-12-20): mobile-android runs in the
+#   non-gated environment android-candidate (deployment branch policy: dev only, no
+#   reviewers), so a candidate APK needs no approval; release-signing holds no Android
+#   secret. The job builds with --build-only before any key is present; only the
+#   sign_android_apk step gets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and the
+#   ANDROID_KEY_ALIAS variable, decodes the keystore to a mode-600 file under RUNNER_TEMP
+#   (outside MOBE_ANDROID_OUT and the publish directory), runs --sign-staged with the
+#   pinned certificate SHA-256, and removes the file on exit; the always() step
+#   cleanup_android_signing deletes the directory. check_android_signing_secrets sees only
+#   whether each value is set. A missing value fails the job; there is no fallback key.
+#   Shape: tests/tooling/release/shell/signing/policy/test_android_signing.py.
 # - Security: all external actions pinned to full 40-char commit SHAs; top-level permissions are
 #   contents: read; only release requests contents: write; checkout uses persist-credentials: false;
 #   no caching or credential uploads in desktop-macos-signed.
@@ -780,8 +791,9 @@ jobs:
 
   mobile-android:
     needs: admit
-    if: needs.admit.outputs.run_android == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && needs.admit.outputs.run_android == 'true'
     runs-on: ubuntu-24.04
+    environment: android-candidate
     timeout-minutes: 60
     env:
       SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
@@ -789,6 +801,19 @@ jobs:
       SIGNING_MODE: ${{ needs.admit.outputs.signing }}
       EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
     steps:
+      - id: check_android_signing_secrets
+        env:
+          HAS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS != '' }}
+        run: |
+          set -euo pipefail
+          for name in HAS_ANDROID_KEYSTORE_BASE64 HAS_ANDROID_KEYSTORE_PASSWORD HAS_ANDROID_KEY_ALIAS; do
+            if [[ "${!name}" != "true" ]]; then
+              printf 'Missing in the android-candidate environment: %s\n' "${name#HAS_}" >&2
+              exit 1
+            fi
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.admit.outputs.source_sha }}
@@ -815,12 +840,10 @@ jobs:
           rustc -vV
           go version
           npm --prefix gui ci
-      - name: Package Android arm64 APK (candidate local keystore)
+      - id: build_android_apk
+        name: Build the aligned unsigned Android arm64 APK (no key present)
         run: |
           set -euo pipefail
-          if [[ "$SIGNING_MODE" == "formal" ]]; then
-            echo "note: Android stays candidate (local ephemeral keystore); formal Android signing is pending credentials"
-          fi
           sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
           if [[ -z "$ndk_root" || ! -d "$ndk_root" ]]; then
@@ -837,6 +860,12 @@ jobs:
             set -o pipefail
             test "$sdk_rc" -eq 0
           fi
+          {
+            printf 'ANDROID_SDK_ROOT=%s\n' "$sdk_root"
+            printf 'ANDROID_NDK_ROOT=%s\n' "$ndk_root"
+            printf 'JAVA_HOME=%s\n' "$jdk_home"
+            printf 'MOBE_ANDROID_OUT=%s\n' "$RUNNER_TEMP/mobe-android-out"
+          } >> "$GITHUB_ENV"
           export ANDROID_SDK_ROOT="$sdk_root"
           export ANDROID_NDK_ROOT="$ndk_root"
           export JAVA_HOME="$jdk_home"
@@ -844,10 +873,36 @@ jobs:
           export GOMODCACHE="$RUNNER_TEMP/mobe-android-gomod"
           export GOCACHE="$RUNNER_TEMP/mobe-android-gocache"
           export MOBE_ANDROID_OUT="$RUNNER_TEMP/mobe-android-out"
-          unset MOBE_ANDROID_KEYSTORE
           test "$GITHUB_RUN_ATTEMPT" -le 99
           export MOBE_ANDROID_VERSION_CODE="$(( GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT ))"
-          bash scripts/build/package-android-apk.sh arm64
+          bash scripts/build/package-android-apk.sh --build-only arm64
+      - id: sign_android_apk
+        name: Sign the staged APK with the persistent key and verify its certificate
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MOBE_ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+          MOBE_ANDROID_CERT_SHA256: 8d6254deb4775d8b0d24551b717ab22e3f6105ca39b7ee36f24b4d4ae52bc0cc
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore_b64="$ANDROID_KEYSTORE_BASE64"
+          store_pass="$ANDROID_KEYSTORE_PASSWORD"
+          export -n ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD
+          unset ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD
+          dir="$RUNNER_TEMP/mobe-android-signing"
+          mkdir -p "$dir"
+          chmod 700 "$dir"
+          keystore="$dir/release.p12"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$keystore_b64" | base64 -d > "$keystore"
+          unset keystore_b64
+          chmod 600 "$keystore"
+          MOBE_ANDROID_KEYSTORE="$keystore" MOBE_ANDROID_STORE_PASS="$store_pass" \
+            bash scripts/build/package-android-apk.sh --sign-staged arm64
+      - id: cleanup_android_signing
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/mobe-android-signing"
       - name: Stage Android publishable candidate outputs and manifest
         run: |
           set -euo pipefail
@@ -858,7 +913,7 @@ jobs:
           cp "$out/mobe-mobile-arm64-v8a.apk" "$pub/"
           cp "$out/apksigner-verify.txt" "$pub/"
           cp "$out/dex-classes.txt" "$pub/"
-          uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-android "$out/manifest.json" "$pub"
+          ANDROID_SIGNING_REQUIRED=persistent-keystore uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-android "$out/manifest.json" "$pub"
       - name: Upload Android candidate package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
