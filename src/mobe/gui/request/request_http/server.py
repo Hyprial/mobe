@@ -496,10 +496,12 @@ class RequestHttpServer:
             current = self._view
             stream = self._host_stream
             session = stream.session()
+            stream.local.skipped = False
             try:
                 if (current is not None and not (force or self._needs_rehandshake or self._catalog_stale)
                         and (current.backend.readiness is not None or current.backend.phase == "bootstrap")):
                     if stream.proves(current):
+                        stream.local.skipped = True
                         return current, current.backend.phase
                     probe = ping_backend(self._probe(self.request_once, 5), str(self.config.socket_path))
                     if probe == current.backend:
@@ -714,6 +716,7 @@ class RequestHttpServer:
             try:
                 admitted = self._admit(started)
                 view, _phase = self.refresh(force=not retry, binding=admitted)
+                self._host_stream.require_owner(admitted, view.routes.get(name))
                 self._still(admitted)
             except HttpFailure as failure:
                 return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)

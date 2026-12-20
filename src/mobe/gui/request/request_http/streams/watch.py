@@ -10,6 +10,11 @@ and the view, so stale events of an earlier binding are dropped.
 
 The stream proves only that epoch, phase and readiness have not changed since it
 opened under this binding; never call authorization, principal or contract pin.
+So when it stands in for the probe, a route whose daemon call carries no owner
+selector (identity mode ``none``) still asks ``onboarding.status`` for the owner
+before dispatch: between ``seal()`` and the end reaching this host such a call
+could otherwise reach the next account.  ``targets`` does the same inside
+``GuiRuntimeHost``.  Owner-selector routes are rechecked by the daemon per call.
 Health lapses ``HEALTH_SECONDS`` after the last frame or heartbeat.  A view is
 proved only after one probe or fetch that began after the open frame, because the
 frames carry no readiness.  A stream that cannot open leaves the probe in place
@@ -25,7 +30,9 @@ import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from mobe.kernel import canonical_user_uri, connect_local_ipc
+from mobe.kernel import canonical_user_uri, connect_local_ipc, ipc_errors
+
+from ..errors import HttpFailure
 
 if TYPE_CHECKING:
     from ..catalog import CatalogView
@@ -35,6 +42,8 @@ HEALTH_SECONDS = 45.0
 BACKOFF_SECONDS = (1.0, 30.0)
 _READ_SECONDS = HEALTH_SECONDS + 5.0
 _MAX_FRAME = 4096
+_OWNER_SELECTORS = frozenset({"local-owner-selector", "local-owner-user-selector"})
+_OWNER_SECONDS = 2.0
 
 
 class _IpcFrames:
@@ -102,6 +111,7 @@ class HostStream:
         self._frames: Any = None
         self._wake = threading.Event()
         self.ended = threading.Event()
+        self.local = threading.local()
 
     def restart(self, binding: _Binding | None) -> None:
         """Bump the generation and stop the current stream; open one for ``binding`` if given."""
@@ -145,6 +155,23 @@ class HostStream:
             if server._binding is not binding or view is None or not self.proves(view):
                 return None
             return self._generation, self._session
+
+    def require_owner(self, binding: _Binding, route: Any) -> None:
+        """After a skipped probe, verify the owner for a route the daemon cannot bind to it."""
+        config = binding.config
+        if (not getattr(self.local, "skipped", False) or config.owner is None or route is None
+                or route.name == "targets" or route.http_binding["identity"]["mode"] in _OWNER_SELECTORS):
+            return
+        try:
+            status = binding.request_once("onboarding.status", {}, socket_path=config.socket_path, timeout=_OWNER_SECONDS)
+        except Exception as error:
+            raise HttpFailure(ipc_errors.DAEMON_UNAVAILABLE, "the GUI owner cannot be verified",
+                              dispatch="not-dispatched") from error
+        if not isinstance(status, dict) or status.get("owner") != config.owner:
+            with self._server._refresh_lock:
+                self._server._needs_rehandshake = True
+            raise HttpFailure(ipc_errors.DAEMON_UNAVAILABLE, "the GUI owner cannot be verified",
+                              dispatch="not-dispatched")
 
     def watch(self) -> str | None:
         """For the principal watcher: ``ended`` once after an end, ``healthy`` while alive."""

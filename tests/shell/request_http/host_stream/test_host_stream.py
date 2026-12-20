@@ -295,8 +295,14 @@ def _mock_example(method):
     return next(item for item in document["methods"][method]["examples"] if item["kind"] == "success")
 
 
-@pytest.mark.parametrize("method", ["agent.list", "notifications.status", "feed.blocks.status", "org.list"])
-def test_hundred_idle_gui_polls_send_no_probe_ipc(entry, method):
+def calls_of(daemon, method):
+    return sum(name == method for name, _ in daemon.calls)
+
+
+@pytest.mark.parametrize(("method", "owner_checks"), [
+    ("agent.list", 100), ("notifications.status", 100), ("org.list", 100), ("feed.blocks.status", 0),
+])
+def test_hundred_idle_gui_polls_send_no_ping_and_check_the_owner_only_without_a_selector(entry, method, owner_checks):
     daemon, server, opener, _host = entry
     example = _mock_example(method)
     daemon.handlers[method] = lambda _params: example["result"]
@@ -304,11 +310,12 @@ def test_hundred_idle_gui_polls_send_no_probe_ipc(entry, method):
     for _ in range(100):
         result = server._invoke(method, "test", time.monotonic(), dict(example["params"]), None)
         assert result.status == 200, result.payload
-    assert probes(daemon) == 0
-    assert sum(name == method for name, _ in daemon.calls) == 100
+    assert calls_of(daemon, "ping") == 0
+    assert calls_of(daemon, "onboarding.status") == owner_checks
+    assert calls_of(daemon, method) == 100
 
 
-def test_human_direct_sends_and_directory_reads_skip_the_probe_while_proved(entry):
+def test_human_direct_sends_and_directory_reads_skip_the_ping_but_check_the_owner(entry):
     daemon, server, opener, host = entry
     peer = "user:u.ou_" + "a" * 32
     row = {"targetKind": "user", "targetUri": peer, "actor": peer, "status": "unknown",
@@ -325,8 +332,9 @@ def test_human_direct_sends_and_directory_reads_skip_the_probe_while_proved(entr
         result = server._invoke("message.send", "test", time.monotonic(), body, None)
         assert result.status == 200, result.payload
         assert server._invoke("targets", "test", time.monotonic(), {"kind": "user"}, None).status == 200
-    assert probes(daemon) == 0
-    assert sum(name == "targets" for name, _ in daemon.calls) == 40
+    assert calls_of(daemon, "ping") == 0
+    assert calls_of(daemon, "onboarding.status") == 80
+    assert calls_of(daemon, "targets") == 40
     opener.refuse = True
     opener.streams[-1].queue.put(None)
     assert settle(lambda: server.principal_watch() != "healthy")
@@ -334,3 +342,26 @@ def test_human_direct_sends_and_directory_reads_skip_the_probe_while_proved(entr
     daemon.calls.clear()
     assert server._invoke("targets", "test", time.monotonic(), {"kind": "user"}, None).status == 200
     assert sum(name == "onboarding.status" for name, _ in daemon.calls) >= 2
+
+
+def test_owner_change_before_the_end_reaches_the_host_refuses_unbound_reads(entry):
+    daemon, server, opener, _host = entry
+    peer = "user:u.ou_" + "a" * 32
+    row = {"targetKind": "user", "targetUri": peer, "actor": peer, "status": "unknown",
+           "deliverable": True, "orgs": ["group-shared"]}
+    daemon.handlers["targets"] = lambda _params: {"targets": [row]}
+    example = _mock_example("agent.list")
+    daemon.handlers["agent.list"] = lambda _params: example["result"]
+    healthy(server, opener, daemon)
+    daemon.owner = OTHER
+    assert server.principal_watch() == "healthy"
+    directory = server._invoke("targets", "test", time.monotonic(), {"kind": "user"}, None)
+    assert directory.status != 200 and "result" not in directory.payload
+    agents = server._invoke("agent.list", "test", time.monotonic(), {}, None)
+    assert agents.status != 200 and agents.dispatch == "not-dispatched"
+    body = {"message": "hello", "summary": "hello", "idempotencyKey": "0" * 43, "to": [peer]}
+    send = server._invoke("message.send", "test", time.monotonic(), body, None)
+    assert send.status != 200
+    assert not daemon.dispatched("targets")
+    assert not daemon.dispatched("agent.list")
+    assert not daemon.dispatched("message.send")

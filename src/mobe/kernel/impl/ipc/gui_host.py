@@ -352,8 +352,10 @@ class GuiRuntimeHost:
         ``stream_proof`` is installed by the request entry that owns this host: it returns
         a token while that entry's own daemon subscription proves the binding's epoch, phase
         and readiness unchanged, and ``None`` otherwise.  An unchanged token before and
-        after the read stands in for the ping and owner checks (#1545); it is called outside
-        ``_lock`` because the entry takes its own lock before this one.
+        after the read stands in for the ping only (#1545).  ``targets`` carries no owner
+        selector the daemon could check, and the stream never proves the principal, so the
+        ``onboarding.status`` owner check still runs before and after every read.  The proof
+        is called outside ``_lock`` because the entry takes its own lock before this one.
         """
         budget = _default_request_timeout("targets") if timeout is None else timeout
         deadline = time.monotonic() + budget
@@ -365,6 +367,12 @@ class GuiRuntimeHost:
                 raise ipc_errors.IpcTimeoutError("target discovery timed out", before_send=before_send)
             return left if limit is None else min(left, limit)
 
+        def verified_owner():
+            owner = self._current_owner(remaining(PROBE_TIMEOUT_SECONDS))
+            remaining()
+            if owner != self.owner:
+                raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
+
         def current_epoch():
             self._check_admission(socket_path)
             try:
@@ -374,10 +382,7 @@ class GuiRuntimeHost:
                 raise
             if ping.get("phase") not in {"serving", "reconciled"} or not ping.get("epoch"):
                 raise ipc_errors.DaemonUnavailableError("the daemon is not serving the GUI")
-            owner = self._current_owner(remaining(PROBE_TIMEOUT_SECONDS))
-            remaining()
-            if owner != self.owner:
-                raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
+            verified_owner()
             return ping["epoch"]
 
         proof = self.stream_proof
@@ -388,12 +393,15 @@ class GuiRuntimeHost:
                 epoch = current_epoch()
             else:
                 self._check_admission(socket_path)
+                verified_owner()
                 epoch = token
         duration = remaining()
         before_send = False
         result = daemon_request_once("targets", params or {}, socket_path=self.socket_path, timeout=duration)
         after = proof() if token is not None and proof is not None else None
         with self._lock:
+            if token is not None and after == epoch:
+                verified_owner()
             if self._identity_revision != revision or (after if token is not None else current_epoch()) != epoch:
                 raise ipc_errors.DaemonUnavailableError("the GUI binding changed during target discovery")
             return result

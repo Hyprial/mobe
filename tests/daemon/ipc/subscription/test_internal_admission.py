@@ -200,3 +200,16 @@ def test_bootstrap_wire_admits_the_host_stream_as_internal(monkeypatch):
                 running.stop()
     finally:
         home.cleanup()
+
+
+def test_owner_selector_reads_are_rechecked_by_the_daemon_on_every_call(golden_daemon, monkeypatch):
+    from mobe.kernel import canonical_user_uri
+
+    app = group_daemon(golden_daemon, monkeypatch).app
+    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
+    selector = {"from": canonical_user_uri(app.owner)}
+    assert app.handle("conversations.list", dict(selector), _trusted_message_origin="ipc")["ok"] is True
+    monkeypatch.setattr(app, "owner", "another-account")
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle("conversations.list", dict(selector), _trusted_message_origin="ipc")
+    assert refused.value.code == ipc_errors.SENDER_NOT_AUTHENTICATED
