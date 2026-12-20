@@ -25,7 +25,7 @@ impl CallbackLanes {
     pub(crate) fn new() -> TransportResult<Self> {
         let mut senders = Vec::with_capacity(CALLBACK_LANE_COUNT);
         for lane in 0..CALLBACK_LANE_COUNT {
-            let (sender, receiver) = sync_channel(CALLBACK_QUEUE_CAPACITY);
+            let (sender, receiver) = sync_channel::<CallbackMessage>(CALLBACK_QUEUE_CAPACITY);
             let thread_name = format!("mobe-transport-callback-{lane}");
             thread::Builder::new()
                 .name(thread_name)
