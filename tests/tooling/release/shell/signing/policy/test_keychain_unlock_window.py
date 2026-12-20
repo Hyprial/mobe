@@ -5,6 +5,12 @@ and build before provisioning the keychain, then run exactly one staged
 signing step. An unconditional cleanup deletes the temporary keychain before
 verification, launches, manifest emission or upload. No build or app launch
 may execute with the signing identity available.
+
+Automatic tracks (P1, owner 2026-12-20): exactly one step,
+verify_signing_certificate, runs between provisioning and signing. It holds no
+secret and only reads the imported certificate's public SHA-256 to compare it
+with packaging/clients/signing-certificates.json, so a wrong identity stops
+the job before anything is signed.
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ from tests.tooling.release.shell.support import ROOT
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "package-clients.yml"
 PACKAGE_SCRIPT_PATH = ROOT / "scripts" / "build" / "package-macos-shell.sh"
 SIGNING_JOB = "desktop-macos-signed"
+VERIFY_ID = "verify_signing_certificate"
 
 FORBIDDEN_IN_UNLOCK_WINDOW: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("npm", re.compile(r"\bnpm\b")),
@@ -92,6 +99,7 @@ def keychain_window_offenders(document: dict[str, Any]) -> list[str]:
         **stage_indices,
         PREPARE_ID: [idx for idx, step in enumerate(steps) if step.get("id") == PREPARE_ID],
         CLEANUP_ID: [idx for idx, step in enumerate(steps) if step.get("id") == CLEANUP_ID],
+        VERIFY_ID: [idx for idx, step in enumerate(steps) if step.get("id") == VERIFY_ID],
         "Team ID verification": [idx for idx, run in enumerate(runs) if "TeamIdentifier=" in run and "EXPECTED_TEAM_ID" in run],
         "manifest": [idx for idx, run in enumerate(runs) if "client_packaging_manifest.py" in run and "emit-macos" in run],
     }
@@ -101,11 +109,14 @@ def keychain_window_offenders(document: dict[str, Any]) -> list[str]:
     if any(len(indices) != 1 for indices in positions.values()):
         return offenders
 
-    build, prepare, sign, cleanup, smoke, team, manifest = (
-        positions[stage][0] for stage in ("--build-only", PREPARE_ID, "--developer-id", CLEANUP_ID, "--smoke-signed", "Team ID verification", "manifest")
+    build, prepare, verify, sign, cleanup, smoke, team, manifest = (
+        positions[stage][0]
+        for stage in ("--build-only", PREPARE_ID, VERIFY_ID, "--developer-id", CLEANUP_ID, "--smoke-signed", "Team ID verification", "manifest")
     )
-    if not (build < prepare == sign - 1 and cleanup == sign + 1 < smoke < team < manifest):
-        offenders.append("expected build, then consecutive provision/sign/cleanup steps, then smoke, Team ID check and manifest")
+    if not (build < prepare == verify - 1 == sign - 2 and cleanup == sign + 1 < smoke < team < manifest):
+        offenders.append("expected build, then consecutive provision/verify/sign/cleanup steps, then smoke, Team ID check and manifest")
+    if "secrets." in str(steps[verify]) or "check_signing_cert_expiry.py fingerprint" not in str(steps[verify].get("run") or ""):
+        offenders.append("the certificate check holds no secret and only runs the registry fingerprint check")
     uploads = [idx for idx, step in enumerate(steps) if str(step.get("uses") or "").startswith("actions/upload-artifact@")]
     if not uploads or min(uploads) <= cleanup:
         offenders.append("artifact uploads must run after cleanup")

@@ -39,6 +39,21 @@
 #   written with mode 600 and removed by the upload step and again by cleanup.
 #   The Apple Distribution certificate expires after a year: renewal is in
 #   docs/guides/ios-testflight.md.
+# - Tracks (owner 2026-12-20; docs/design/internal-five-platform-release-2026-12-20.md
+#   section 4): the dispatch names a track. stable uploads from the
+#   approval-gated release-signing environment and keeps the ancestor rule;
+#   internal and nightly upload from the non-gated, dev-only ios-auto-upload
+#   environment and only the commit their track tag names. admit maps the track
+#   to the environment once; the upload job reads it as signing_environment, and
+#   the profile name comes from that environment's IOS_APPSTORE_PROFILE_NAME
+#   variable. admit refuses an expired certificate and the upload job checks
+#   the imported certificate's public SHA-256 against
+#   packaging/clients/signing-certificates.json before it signs.
+# - After the upload, add_build_to_testers waits for processing, requires the
+#   build to be marked usesNonExemptEncryption=false (no "Missing Compliance"
+#   stop) and gives it to the internal tester group (IOS_TESTFLIGHT_GROUP, or
+#   the app's only internal group): a group with access to all builds already
+#   has it, any other internal group gets it added. It reuses the upload key.
 name: TestFlight
 
 on:
@@ -48,6 +63,11 @@ on:
         description: Full lowercase commit SHA reachable from the dev dispatch
         required: true
         type: string
+      track:
+        description: Distribution track (internal and nightly upload only the commit their track tag names)
+        required: true
+        type: choice
+        options: [internal, nightly, stable]
 
 permissions:
   contents: read
@@ -64,6 +84,7 @@ jobs:
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
       marketing_version: ${{ steps.verify.outputs.marketing_version }}
+      signing_environment: ${{ steps.verify.outputs.signing_environment }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -73,32 +94,51 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ inputs.ref }}
+          TRACK: ${{ inputs.track }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [[ "$(git cat-file -t "$TARGET")" == commit ]] || exit 1
           git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA" || exit 1
+          case "$TRACK" in
+            stable) environment=release-signing ;;
+            internal|nightly)
+              environment=ios-auto-upload
+              pointer="$(git rev-parse --verify --quiet "refs/tags/$TRACK^{commit}" || true)"
+              [[ "$pointer" == "$TARGET" ]] || { printf 'The %s track names %s, not %s\n' "$TRACK" "${pointer:-no commit}" "$TARGET" >&2; exit 1; } ;;
+            *) exit 1 ;;
+          esac
           version="$(git show "$TARGET:VERSION")"
           [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || exit 1
           {
             printf 'sha=%s\n' "$TARGET"
             printf 'marketing_version=%s\n' "${BASH_REMATCH[1]}"
+            printf 'signing_environment=%s\n' "$environment"
           } >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Refuse an upload whose signing certificate has expired
+        env:
+          SIGNING_ENVIRONMENT: ${{ steps.verify.outputs.signing_environment }}
+        run: uv run --no-project --python 3.12 python scripts/ci/check_signing_cert_expiry.py expiry --environment "$SIGNING_ENVIRONMENT" --fail-on-expired
 
   upload:
     needs: admit
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
     runs-on: macos-15
-    environment: release-signing
-    timeout-minutes: 90
+    environment: ${{ needs.admit.outputs.signing_environment }}
+    timeout-minutes: 150
     env:
       TARGET_SHA: ${{ needs.admit.outputs.sha }}
+      SIGNING_ENVIRONMENT: ${{ needs.admit.outputs.signing_environment }}
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       RUSTUP_TOOLCHAIN: '1.93.1'
-      PROFILE_NAME: mobe CI App Store
+      PROFILE_NAME: ${{ vars.IOS_APPSTORE_PROFILE_NAME }}
     steps:
       - id: check_app_store_secrets
-        name: Fail early when a release-signing secret or variable is missing
+        name: Fail early when a signing secret or variable is missing
         env:
           HAS_IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 != '' }}
           HAS_IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD != '' }}
@@ -107,14 +147,15 @@ jobs:
           HAS_ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID != '' }}
           HAS_ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID != '' }}
           HAS_TEAM_ID: ${{ vars.APPLE_TEAM_ID != '' }}
+          HAS_PROFILE_NAME: ${{ vars.IOS_APPSTORE_PROFILE_NAME != '' }}
         run: |
           set -euo pipefail
           missing=0
           for name in IOS_DIST_CERT_P12_BASE64 IOS_DIST_CERT_PASSWORD IOS_APPSTORE_PROFILE_BASE64 \
-              ASC_API_KEY_P8_BASE64 ASC_API_KEY_ID ASC_API_ISSUER_ID TEAM_ID; do
+              ASC_API_KEY_P8_BASE64 ASC_API_KEY_ID ASC_API_ISSUER_ID TEAM_ID PROFILE_NAME; do
             flag="HAS_$name"
             if [[ "${!flag}" != true ]]; then
-              printf 'Missing in the release-signing environment: %s\n' "$name" >&2
+              printf 'Missing in the %s environment: %s\n' "$SIGNING_ENVIRONMENT" "$name" >&2
               missing=1
             fi
           done
@@ -141,6 +182,7 @@ jobs:
           MOBE_IOS_MARKETING_VERSION: ${{ needs.admit.outputs.marketing_version }}
           MOBE_IOS_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
           MOBE_IOS_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          MOBE_IOS_PROFILE_NAME: ${{ vars.IOS_APPSTORE_PROFILE_NAME }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
@@ -165,7 +207,7 @@ jobs:
           for name in IOS_DIST_CERT_P12_BASE64 IOS_DIST_CERT_PASSWORD IOS_APPSTORE_PROFILE_BASE64 TEAM_ID; do
             export -n "${name?}"
           done
-          [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { printf 'The release-signing team ID variable is not a 10-character team ID\n' >&2; exit 1; }
+          [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { printf 'The team ID variable is not a 10-character team ID\n' >&2; exit 1; }
           dir="$RUNNER_TEMP/mobe-ios-signing"
           keychain="$dir/ios-signing.keychain-db"
           p12="$dir/distribution.p12"
@@ -231,6 +273,16 @@ jobs:
             printf '%s\n' "$target/$uuid.mobileprovision" >> "$dir/installed-profiles.txt"
           done
           rm -f "$profile"
+      - id: verify_signing_certificate
+        name: Check the imported Apple Distribution certificate against the certificate registry
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/mobe-ios-signing/ios-signing.keychain-db"
+          hashes=$(security find-certificate -a -Z -c 'Apple Distribution:' "$keychain" | sed -n 's/^SHA-256 hash: //p')
+          test "$(printf '%s\n' "$hashes" | grep -c .)" = 1
+          printf 'Imported Apple Distribution certificate SHA-256: %s\n' "$hashes"
+          uv run --no-project --python 3.12 python scripts/ci/check_signing_cert_expiry.py fingerprint \
+            --environment "$SIGNING_ENVIRONMENT" --kind apple-distribution --sha256 "$hashes"
       - id: upload_to_testflight
         name: Sign with the distribution certificate and upload to TestFlight
         env:
@@ -255,6 +307,29 @@ jobs:
             -authenticationKeyPath "$p8" \
             -authenticationKeyID "$ASC_API_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_API_ISSUER_ID"
+      - id: add_build_to_testers
+        name: Wait for processing, check export compliance and give the build to the internal testers
+        env:
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          MARKETING_VERSION: ${{ needs.admit.outputs.marketing_version }}
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+          TESTFLIGHT_GROUP: ${{ vars.IOS_TESTFLIGHT_GROUP }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in ASC_API_KEY_P8_BASE64 ASC_API_KEY_ID ASC_API_ISSUER_ID; do
+            export -n "${name?}"
+          done
+          p8="$RUNNER_TEMP/mobe-ios-signing/asc-api-key.p8"
+          trap 'rm -f "$p8"' EXIT
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 -D > "$p8"
+          chmod 600 "$p8"
+          unset ASC_API_KEY_P8_BASE64
+          ASC_API_KEY_PATH="$p8" ASC_API_KEY_ID="$ASC_API_KEY_ID" ASC_API_ISSUER_ID="$ASC_API_ISSUER_ID" \
+            uv run --no-project --python 3.12 python scripts/build/ios-package/testflight_group.py \
+            --marketing-version "$MARKETING_VERSION" --build-number "$BUILD_NUMBER" --group "$TESTFLIGHT_GROUP"
       - id: cleanup_app_store_credentials
         name: Delete the keychain, the profiles, the API key and the export directory
         if: always()

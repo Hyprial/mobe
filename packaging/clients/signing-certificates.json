@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "certificates": [
+    {
+      "environment": "macos-auto-signing",
+      "kind": "developer-id-application",
+      "sha256": "25390F780985ACED35554A4A941BE204C112F042841B7A84DD21FEF9A073C9E7",
+      "notAfter": "2028-01-19T10:51:00Z"
+    },
+    {
+      "environment": "ios-auto-upload",
+      "kind": "apple-distribution",
+      "sha256": "3E62203141FFBAA54AFB6C58DCA51FB8834A4AEA62CBB064DA13F30FE0982A83",
+      "notAfter": "2027-12-20T10:54:00Z"
+    },
+    {
+      "environment": "release-signing",
+      "kind": "developer-id-application",
+      "sha256": null,
+      "notAfter": "2027-12-19T00:00:00Z",
+      "todo": "Fill in the SHA-256 that the next stable signing run prints; until then the fingerprint is not enforced."
+    },
+    {
+      "environment": "release-signing",
+      "kind": "apple-distribution",
+      "sha256": null,
+      "notAfter": "2027-12-19T00:00:00Z",
+      "todo": "Fill in the SHA-256 that the next stable TestFlight run prints; until then the fingerprint is not enforced."
+    }
+  ]
+}

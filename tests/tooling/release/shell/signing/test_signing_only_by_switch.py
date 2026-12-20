@@ -157,6 +157,8 @@ APP_STORE_BUILD_STEP = "build_app_store_archive"
 APP_STORE_PREPARE_STEP = "prepare_app_store_credentials"
 APP_STORE_UPLOAD_STEP = "upload_to_testflight"
 APP_STORE_CLEANUP_STEP = "cleanup_app_store_credentials"
+APP_STORE_VERIFY_STEP = "verify_signing_certificate"
+APP_STORE_TESTERS_STEP = "add_build_to_testers"
 APP_STORE_CERT_SECRET_NAMES = ("IOS_DIST_CERT_P12_BASE64", "IOS_DIST_CERT_PASSWORD", "IOS_APPSTORE_PROFILE_BASE64")
 APP_STORE_KEY_SECRET_NAMES = ("ASC_API_KEY_P8_BASE64", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID")
 APP_STORE_SECRET_NAMES = (*APP_STORE_CERT_SECRET_NAMES, *APP_STORE_KEY_SECRET_NAMES)
@@ -164,17 +166,25 @@ APP_STORE_STEP_ENVS = {
     APP_STORE_CHECK_STEP: {
         **{f"HAS_{name}": "${{ secrets." + name + " != '' }}" for name in APP_STORE_SECRET_NAMES},
         "HAS_TEAM_ID": "${{ vars.APPLE_TEAM_ID != '' }}",
+        "HAS_PROFILE_NAME": "${{ vars.IOS_APPSTORE_PROFILE_NAME != '' }}",
     },
     APP_STORE_BUILD_STEP: {
         "MOBE_IOS_MARKETING_VERSION": "${{ needs.admit.outputs.marketing_version }}",
         "MOBE_IOS_BUILD_NUMBER": "${{ github.run_number }}.${{ github.run_attempt }}",
         "MOBE_IOS_TEAM_ID": "${{ vars.APPLE_TEAM_ID }}",
+        "MOBE_IOS_PROFILE_NAME": "${{ vars.IOS_APPSTORE_PROFILE_NAME }}",
     },
     APP_STORE_PREPARE_STEP: {
         **{name: "${{ secrets." + name + " }}" for name in APP_STORE_CERT_SECRET_NAMES},
         "TEAM_ID": "${{ vars.APPLE_TEAM_ID }}",
     },
     APP_STORE_UPLOAD_STEP: {name: "${{ secrets." + name + " }}" for name in APP_STORE_KEY_SECRET_NAMES},
+    APP_STORE_TESTERS_STEP: {
+        **{name: "${{ secrets." + name + " }}" for name in APP_STORE_KEY_SECRET_NAMES},
+        "MARKETING_VERSION": "${{ needs.admit.outputs.marketing_version }}",
+        "BUILD_NUMBER": "${{ github.run_number }}.${{ github.run_attempt }}",
+        "TESTFLIGHT_GROUP": "${{ vars.IOS_TESTFLIGHT_GROUP }}",
+    },
 }
 APP_STORE_PREPARE_COMMANDS = frozenset({
     "security import", "create-keychain", "unlock-keychain", "set-keychain-settings",
@@ -188,6 +198,7 @@ APP_STORE_STEP_TOKENS = {
     APP_STORE_CHECK_STEP: frozenset({"ASC_API_"}),
     APP_STORE_BUILD_STEP: frozenset({APP_STORE_PACKAGE}),
     APP_STORE_UPLOAD_STEP: frozenset(APP_STORE_UPLOAD_TOKENS),
+    APP_STORE_TESTERS_STEP: frozenset({"ASC_API_"}),
 }
 ANDROID_JOB = "mobile-android"
 ANDROID_ENVIRONMENT = "android-candidate"
@@ -411,7 +422,7 @@ def _app_store_step_offenders(step: dict[str, Any], where: str) -> list[str]:
     if step_id == APP_STORE_PREPARE_STEP:
         if not APP_STORE_PREPARE_COMMANDS <= _command_hits(run) or "-T /usr/bin/codesign" not in run or re.search(r"(?:^|\s)-A\b", run):
             offenders.append(f"{where}: provisioning must install the certificate without allow-all access")
-    if step_id in (APP_STORE_PREPARE_STEP, APP_STORE_UPLOAD_STEP) and re.search(r"\b(?:set\s+-[^\s]*x|set\s+-o\s+xtrace|bash\s+-[^\s]*x)\b", run):
+    if step_id in (APP_STORE_PREPARE_STEP, APP_STORE_UPLOAD_STEP, APP_STORE_TESTERS_STEP) and re.search(r"\b(?:set\s+-[^\s]*x|set\s+-o\s+xtrace|bash\s+-[^\s]*x)\b", run):
         offenders.append(f"{where}: credential steps cannot trace commands")
     if step_id == APP_STORE_CLEANUP_STEP and (step.get("if") != "always()" or not CLEANUP_COMMANDS <= _command_hits(run)):
         offenders.append(f"{where}: cleanup must always restore the search list and delete the keychain")
@@ -530,8 +541,9 @@ def signing_workflow_offenders(document: dict[str, Any], workflow_name: str) -> 
                 ))
         if is_app_store_job:
             step_ids = [step.get("id") for step in job.get("steps") or [] if isinstance(step, dict) and step.get("id")]
-            if step_ids != [APP_STORE_CHECK_STEP, APP_STORE_BUILD_STEP, APP_STORE_PREPARE_STEP, APP_STORE_UPLOAD_STEP, APP_STORE_CLEANUP_STEP]:
-                offenders.append(f"{where}: expected the check, build, prepare, upload and cleanup steps once each, in order: {step_ids}")
+            if step_ids != [APP_STORE_CHECK_STEP, APP_STORE_BUILD_STEP, APP_STORE_PREPARE_STEP, APP_STORE_VERIFY_STEP, APP_STORE_UPLOAD_STEP,
+                            APP_STORE_TESTERS_STEP, APP_STORE_CLEANUP_STEP]:
+                offenders.append(f"{where}: expected the check, build, prepare, verify, upload, testers and cleanup steps once each, in order: {step_ids}")
         for text in _strings_of(job):
             if "sign_bundle" in text:
                 offenders.append(f"{workflow_name}::{job_name}: direct sign_bundle reference is forbidden")
@@ -693,7 +705,7 @@ def test_no_repository_file_names_an_apple_secret_or_holds_key_material() -> Non
     files = _repository_files()
     assert PACKAGE_SCRIPT in files and set(_workflows()) <= set(files)
     assert APPLE_SECRET.search("${{ secrets.ASC_API_KEY_P8_BASE64 }}") and APPLE_SECRET.search("secrets['APPSTORE_KEY']")
-    expected_secrets = {SIGNING_WORKFLOW: (*SIGNING_SECRET_NAMES, "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEYSTORE_PASSWORD"), APP_STORE_WORKFLOW: APP_STORE_SECRET_NAMES * 2}
+    expected_secrets = {SIGNING_WORKFLOW: (*SIGNING_SECRET_NAMES, "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEYSTORE_PASSWORD"), APP_STORE_WORKFLOW: APP_STORE_SECRET_NAMES * 2 + APP_STORE_KEY_SECRET_NAMES}
     for path in files:
         text = path.read_text(encoding="utf-8", errors="ignore")
         if path.parent == WORKFLOW_DIRS[0] and path.name in expected_secrets:

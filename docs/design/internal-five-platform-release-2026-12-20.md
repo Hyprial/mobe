@@ -38,7 +38,7 @@
 ## 2. 负责人裁定（2026-12-20，经协调者转达，并记录在 #1473）
 
 1. internal、nightly、stable 三个轨道都五端同发。
-2. internal 与 nightly 的签名**不需要负责人审批**，按 workflow 规则自动发布。为它们设计一个只允许 dev、不设审批的签名环境（与 `android-candidate` 同类），覆盖 macOS 签名与公证、Windows 签名、Android 签名和 TestFlight 上传。
+2. internal 与 nightly 的签名**不需要负责人审批**，按 workflow 规则自动发布。为它们设计一个只允许 dev、不设审批的签名环境（与 `android-candidate` 同类），覆盖 macOS 签名与公证、Android 签名和 TestFlight 上传（Windows 签名按第 10 节裁定暂不做，P6 延后）。
 3. stable 保留人工、经审批的正式发布。
 
 “每次审批还是不设审批”不再是待选问题。下文第 4 节只设计环境的形状和风险控制。
@@ -107,7 +107,7 @@
 - **部署分支策略：只允许 `dev`。** 选「Selected branches」，只填 `dev`，不允许 tag，不设审批人，与 `android-candidate` 相同。
 - **触发与 ref：** 只能是 `workflow_dispatch`，`github.ref == refs/heads/dev`，没有 `pull_request*` 触发（现有 admit 作业的检查保留）。
 - **源提交：** `source_sha` 必须在 dev 历史中，并且等于所请求轨道的当前指针（internal 或 nightly 的 tag）。对不上就拒绝，所以 dev 上任意一个未晋升的提交都不会被签名。
-- **哪些 workflow 可以用：** 只有 `package-clients.yml` 的 `desktop-macos-signed`、`desktop-windows`（签名步骤）、`mobile-android`，以及 `testflight.yml::upload`。GitHub 环境本身不能限定 workflow 文件，所以这条由策略测试固定：扩展 `test_signing_only_by_switch.py` 和 `test_repository_scan.py`，把「环境名 → 允许的 workflow、作业、步骤」写成一张表，其他任何文件引用这些环境名或 secret 名都失败。
+- **哪些 workflow 可以用：** 只有 `package-clients.yml` 的 `desktop-macos-signed`、`mobile-android`，以及 `testflight.yml::upload`（Windows 暂不签名）。GitHub 环境本身不能限定 workflow 文件，所以这条由策略测试固定：P1 实现为 `gate_scope_policy.py` 只许 `desktop-macos-signed` 与 `testflight.yml::upload` 以 admit 输出 `signing_environment` 选环境，其他作业提到三个签名环境之一即失败；admit 的轨道到环境映射由测试固定。
 - **凭据只到用它的那一步。** 沿用现有做法：先在不持有凭据的情况下构建；只在签名步骤解出凭据，放到 `RUNNER_TEMP` 下的临时 keychain 或 600 权限文件；`always()` 清理；签名之后再做验证和冒烟。
 - **并发与频率：** 编排器以 `(track, version)` 去重，已 `complete` 的版本不再签名；每个轨道每天最多一次自动发布（internal 定时一次，nightly 随晋升一次），公证提交量因此有上限。
 

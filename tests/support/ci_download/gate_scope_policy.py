@@ -36,6 +36,14 @@ and only other job that may use `release-signing`. It is held to the same
 hosted runner, dispatch-only and no-self-hosted rules, with the guard
 `workflow_dispatch` on refs/heads/dev.
 
+Automatic tracks (owner 2026-12-20, P1 of
+docs/design/internal-five-platform-release-2026-12-20.md): the same two jobs
+sign internal and nightly releases in the non-gated, dev-only
+`macos-auto-signing` and `ios-auto-upload` environments. Each job names its
+environment only as its admit job's signing_environment output, which admit
+maps from the track (tests pin both maps); no other job may name any of the
+three signing environments or that output.
+
 The nightly-auto.yml orchestrator (owner 2026-12-15) may dispatch the
 full suite, both dev-only E2Es and the nightly promoter. It shares the
 scheduled job constraints below. Only the promoter holds the release App.
@@ -157,6 +165,8 @@ OIDC_PUBLISH_JOBS = {("pypi-publish.yml", "publish"): "pypi"}
 SIGNING_RUNNER_JOB = ("package-clients.yml", "desktop-macos-signed")
 SIGNING_RUNNER_LABEL = "macos-15"
 SIGNING_ENVIRONMENT = "release-signing"
+SIGNING_ENVIRONMENTS = frozenset({SIGNING_ENVIRONMENT, "macos-auto-signing", "ios-auto-upload"})
+SIGNING_ENVIRONMENT_EXPRESSION = "${{ needs.admit.outputs.signing_environment }}"
 SIGNING_GUARD = (
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && "
     "needs.admit.outputs.run_macos_signed == 'true' && needs.admit.outputs.signing == 'formal'"
@@ -444,7 +454,7 @@ def scheduled_publication_grant_allowed(document: dict[str, Any], name: str, job
 
 
 def signing_runner_offenders(document: dict[str, Any], name: str) -> list[Finding]:
-    """Restrict the release-signing environment to the registered dispatch-only hosted macOS jobs."""
+    """Restrict the signing environments to the registered dispatch-only hosted macOS jobs."""
 
     found: list[Finding] = []
     jobs = jobs_of(document)
@@ -461,15 +471,15 @@ def signing_runner_offenders(document: dict[str, Any], name: str) -> list[Findin
         if name in signing_workflows and "self-hosted" in labels:
             found.append(Finding(name, 0, f"job {job_name} uses forbidden 'self-hosted' label"))
         if (name, job_name) not in SIGNING_RUNNER_GUARDS:
-            if env_name == SIGNING_ENVIRONMENT:
-                found.append(Finding(name, 0, f"job {job_name} may not use {SIGNING_ENVIRONMENT}"))
+            if env_name in SIGNING_ENVIRONMENTS or "signing_environment" in str(job.get("environment") or ""):
+                found.append(Finding(name, 0, f"job {job_name} may not use a signing environment ({env_name!r})"))
             continue
         if trigger_names(document) != {"workflow_dispatch"}:
             found.append(Finding(name, 0, f"signing workflow triggers {sorted(trigger_names(document))}, must be only workflow_dispatch"))
         if raw_runs_on != SIGNING_RUNNER_LABEL:
             found.append(Finding(name, 0, f"job {job_name} runs-on is {raw_runs_on!r}, must be {SIGNING_RUNNER_LABEL!r}"))
-        if env_name != SIGNING_ENVIRONMENT:
-            found.append(Finding(name, 0, f"job {job_name} environment is {env_name!r}, must be {SIGNING_ENVIRONMENT!r}"))
+        if env_name != SIGNING_ENVIRONMENT_EXPRESSION:
+            found.append(Finding(name, 0, f"job {job_name} environment is {env_name!r}, must be {SIGNING_ENVIRONMENT_EXPRESSION!r}"))
         if _condition(job.get("if")) != SIGNING_RUNNER_GUARDS[(name, job_name)]:
             found.append(Finding(name, 0, f"job {job_name} must keep its registered dispatch and dev guards"))
     return found
