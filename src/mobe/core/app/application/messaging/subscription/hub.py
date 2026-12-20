@@ -29,11 +29,12 @@ class SubscriptionHub:
     def open(
         self, *, document: str | None, root: str | None, state: Callable[[], tuple[str, str]],
         authorize: Callable[[], None], authorize_document: Callable[[], None] | None = None,
+        direct: frozenset[str] | None = None,
     ) -> Iterator[Subscription]:
         with self._changed:
             if self._sealed or len(self._active) >= self._capacity:
                 raise ipc_errors.DaemonUnavailableError("Subscription capacity unavailable")
-            subscription = Subscription(self, document, root, state, authorize, authorize_document)
+            subscription = Subscription(self, document, root, state, authorize, authorize_document, direct)
             self._active.add(subscription)
         try:
             authorize()
@@ -46,9 +47,13 @@ class SubscriptionHub:
                 subscription._closed = True
                 self._changed.notify_all()
 
-    def history(self, document: str, *, reset: bool = False, membership: bool = False) -> None:
+    def history(
+        self, document: str, *, reset: bool = False, membership: bool = False, direct: frozenset[str] | None = None,
+    ) -> None:
         with self._changed:
             for subscription in self._active:
+                if direct is not None and subscription.direct == direct:
+                    subscription._reset = "resync"
                 if subscription.document == document:
                     subscription._dirty = True
                     if reset:
@@ -73,9 +78,10 @@ class Subscription:
     def __init__(
         self, hub: SubscriptionHub, document: str | None, root: str | None,
         state: Callable[[], tuple[str, str]], authorize: Callable[[], None],
-        authorize_document: Callable[[], None] | None,
+        authorize_document: Callable[[], None] | None, direct: frozenset[str] | None,
     ) -> None:
         self.document = document
+        self.direct = direct
         self.root = root
         self._hub = hub
         self._state = state

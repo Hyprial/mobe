@@ -36,7 +36,12 @@ SUBSCRIPTION = MethodSpec(
     http_binding=HttpBinding(IdentityBinding("local-owner-user-selector", "from")),
     params_schema={
         "type": "object", "additionalProperties": False,
-        "properties": {"from": {**_TEXT, "x-mobe-http-forbidden": True}, "conversationId": _DOCUMENT},
+        "properties": {
+            "from": {**_TEXT, "x-mobe-http-forbidden": True},
+            "conversationId": _DOCUMENT,
+            "directPeer": {**_TEXT, "pattern": r"^user:u\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$"},
+        },
+        "not": {"type": "object", "required": ["conversationId", "directPeer"]},
     },
     result_schema={"type": "object", "properties": _FIELDS, "additionalProperties": False, "oneOf": _FRAMES},
     errors=tuple(MethodError(code) for code in (

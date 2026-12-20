@@ -9,6 +9,7 @@ import pytest
 from tests.shell.request_http.launch.support import ACTOR, embedded, status_of
 
 PATH = "/daemon/request/daemon.subscribe"
+PEER = "user:u.ou_" + "a" * 32
 
 
 class Peer:
@@ -55,7 +56,11 @@ def server(tmp_path):
 def test_no_unary_fallback_or_self_asserted_identity(server):
     assert status_of(server.asgi_app(), "POST", PATH, server.token, {})[0] == 400
     headers = {"accept": "text/event-stream", "x-mobe-catalog-digest": server.current_view().http_contract_digest}
-    for body in ({"from": ACTOR}, {"actor": ACTOR}, {"conversationId": "not-a-document"}):
+    for body in (
+        {"from": ACTOR}, {"actor": ACTOR}, {"conversationId": "not-a-document"},
+        {"directPeer": PEER, "from": ACTOR}, {"directPeer": "user:alias"},
+        {"conversationId": "c." + "a" * 26, "directPeer": PEER},
+    ):
         assert status_of(server.asgi_app(), "POST", PATH, server.token, body, headers=headers)[0] == 400
     assert status_of(server.asgi_app(), "POST", PATH, server.token, {}, headers={**headers, "x-mobe-catalog-digest": "old"})[0] == 409
 
@@ -97,7 +102,8 @@ def test_reject_before_start_without_exposing_daemon_details(server, monkeypatch
     assert peer.closed.is_set()
 
 
-def test_stream_first_frame_heartbeat_and_disconnect(server, monkeypatch):
+@pytest.mark.parametrize("params", [{}, {"directPeer": PEER}])
+def test_stream_first_frame_heartbeat_and_disconnect(server, monkeypatch, params):
     from mobe.gui.request.request_http import streams
 
     peer = Peer()
@@ -106,8 +112,9 @@ def test_stream_first_frame_heartbeat_and_disconnect(server, monkeypatch):
 
     async def drive():
         queue = asyncio.Queue()
-        await queue.put({"type": "http.request", "body": b"{}"})
-        headers = {"host": "localhost", "authorization": "Bearer " + server.token, "content-length": "2",
+        body = json.dumps(params).encode()
+        await queue.put({"type": "http.request", "body": body})
+        headers = {"host": "localhost", "authorization": "Bearer " + server.token, "content-length": str(len(body)),
                    "accept": "text/event-stream", "content-type": "application/json",
                    "x-mobe-catalog-digest": server.current_view().http_contract_digest}
         scope = {"type": "http", "http_version": "1.1", "path": PATH, "query_string": b"", "method": "POST",
@@ -128,5 +135,5 @@ def test_stream_first_frame_heartbeat_and_disconnect(server, monkeypatch):
     assert headers[b"x-mobe-backend-phase"] == b"serving"
     assert messages[1]["body"].startswith(b"event: reset\ndata: ") and messages[1]["more_body"]
     assert messages[2]["body"] == b": ping\n\n"
-    assert peer.sent[0]["params"] == {"from": ACTOR} and peer.sent[0]["serverStream"] is True
+    assert peer.sent[0]["params"] == {"from": ACTOR, **params} and peer.sent[0]["serverStream"] is True
     assert peer.closed.is_set()

@@ -38,7 +38,7 @@ export interface BackendConnection {
   readonly methods: readonly BackendMethod[] | null;
   readonly methodStatus: (method: string) => MethodAvailability;
   readonly methodAccess: MethodAccess;
-  readonly watchHistory?: (documentId: string, notify: (kind: 'history' | 'reset' | 'interrupted') => void) => () => void;
+  readonly watchHistory?: (documentOrPeer: string, notify: (kind: 'history' | 'reset' | 'interrupted') => void) => () => void;
   readonly beginTransition?: (reason: BackendTransition) => void;
 }
 

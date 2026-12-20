@@ -80,9 +80,18 @@ projection and receives the default no-selector binding (`identity.mode=none`);
 that never infers a caller from a business parameter. Runtime routing additionally
 requires an admitted audience and mode. The daemon checks session and domain authorization.
 
-`daemon.subscribe` is a read-only `server-stream` method. POST a JSON object with an optional
-`conversationId` (the history document), the current catalog digest and `Accept: text/event-stream`.
-The host injects the principal. A dedicated local IPC request sets `serverStream` to `true` and
+`daemon.subscribe` is a read-only `server-stream` method. POST a JSON object, the current
+catalog digest and `Accept: text/event-stream`. The host injects the principal.
+Use `{}` for catalog changes alone or select one history document with `conversationId`.
+For a human chat awaiting its first document, `directPeer` accepts one canonical remote
+user URI. The selectors are mutually exclusive. Bootstrap accepts only `{}`.
+The daemon pins the operator’s active user address and login generation. A local interaction
+commit for that pair signals `reset` with `reason=resync`. This notice contains no document
+identifier, message, identity or membership information. A binding change ends the stream.
+Reconcile via `conversations.list` and switch to the document scope once available.
+History reads still require their own authorization.
+
+A dedicated local IPC request sets `serverStream` to `true` and
 receives newline-delimited envelopes with the same ID and version. Each carries one `result`
 or `heartbeat: true`. Before admission the ordinary error envelope applies. The HTTP 200
 schema describes one event. The first event is `reset` with `reason=open` and `seq=1`.
