@@ -397,7 +397,7 @@ class StatementShapeParseSkipPinTests(RepoFixture):
             "src/mobe/agents/logger_only.py",
             "import logging\n\n"
             "LOGGER = logging.getLogger('mobe.daemon.onboarding')\n"
-            "PLIST = 'com.hyprial.mobe.daemon'\n"
+            "PLIST = 'com.example.mobe.daemon'\n"
             "name = 'demo'\n",
         )
         self.write(
