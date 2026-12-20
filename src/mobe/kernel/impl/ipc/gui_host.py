@@ -121,7 +121,7 @@ from mobe.kernel.impl.contracts.daemon.ipc_errors import (
     OnboardingGatewayError,
 )
 from mobe.kernel.impl.contracts.ports import RequestPortError
-from mobe.kernel.impl.ipc.client import daemon_request_once
+from mobe.kernel.impl.ipc.client import _default_request_timeout, daemon_request_once
 
 #: The four methods a GUI runtime host serves in both phases (A4 freeze).
 METHODS = frozenset(
@@ -219,6 +219,7 @@ class GuiRuntimeHost:
         self.socket_path = self.state_dir / "daemon.sock"
         self._lock = threading.RLock()
         self._closed = False
+        self._identity_revision = 0
         # Retained for call-site compatibility: the request-http config still
         # names the supervisor runtime directory, and this host reads nothing
         # from it — the supervisor logout-custody file has no reader anymore
@@ -337,16 +338,57 @@ class GuiRuntimeHost:
 
     # -- request entry -----------------------------------------------------
 
-    def __call__(self, method: str, params=None, *, socket_path: Path, timeout=None):
+    def _check_admission(self, socket_path: Path) -> None:
+        if self._closed or Path(socket_path) != self.socket_path:
+            raise ipc_errors.DaemonUnavailableError("the GUI host is unavailable")
+        if self._stale and not self.forwarding:
+            raise ipc_errors.DaemonUnavailableError("the daemon changed phase; the GUI entry is rebinding")
+
+    def _read_targets(self, params, socket_path: Path, timeout: float | None):
+        """Keep slow organization reads out of the host lock and discard superseded results."""
+        budget = _default_request_timeout("targets") if timeout is None else timeout
+        deadline = time.monotonic() + budget
+        before_send = True
+
+        def remaining(limit: float | None = None) -> float:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise ipc_errors.IpcTimeoutError("target discovery timed out", before_send=before_send)
+            return left if limit is None else min(left, limit)
+
+        def current_epoch():
+            self._check_admission(socket_path)
+            try:
+                ping = self._serving_ping(catalog=True, timeout=remaining(PROBE_TIMEOUT_SECONDS))
+            except ipc_errors.DaemonUnavailableError:
+                remaining()
+                raise
+            if ping.get("phase") not in {"serving", "reconciled"} or not ping.get("epoch"):
+                raise ipc_errors.DaemonUnavailableError("the daemon is not serving the GUI")
+            owner = self._current_owner(remaining(PROBE_TIMEOUT_SECONDS))
+            remaining()
+            if owner != self.owner:
+                raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
+            return ping["epoch"]
+
         with self._lock:
-            if self._closed or Path(socket_path) != self.socket_path:
-                raise ipc_errors.DaemonUnavailableError(
-                    "the GUI host is unavailable"
-                )
-            if self._stale and not self.forwarding:
-                raise ipc_errors.DaemonUnavailableError(
-                    "the daemon changed phase; the GUI entry is rebinding"
-                )
+            revision = self._identity_revision
+            epoch = current_epoch()
+        duration = remaining()
+        before_send = False
+        result = daemon_request_once("targets", params or {}, socket_path=self.socket_path, timeout=duration)
+        with self._lock:
+            if self._identity_revision != revision or current_epoch() != epoch:
+                raise ipc_errors.DaemonUnavailableError("the GUI binding changed during target discovery")
+            return result
+
+    def __call__(self, method: str, params=None, *, socket_path: Path, timeout=None):
+        if method == "targets" and not self.forwarding:
+            return self._read_targets(params, socket_path, timeout)
+        with self._lock:
+            self._check_admission(socket_path)
+            if method in ("auth.logout", "auth.relogin", "auth.login.begin"):
+                self._identity_revision += 1
             if method == "ping" and params and params.get("catalogReadiness") is True:
                 if self.forwarding:
                     ping = daemon_request_once(method, params, socket_path=self.socket_path, timeout=timeout)

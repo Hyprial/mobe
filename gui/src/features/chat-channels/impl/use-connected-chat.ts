@@ -5,7 +5,7 @@ import { useHistorySubscription } from './use-history-subscription';
 
 export function useConnectedChat(
   capabilities: GuiCapabilities,
-  ports: { readonly chatTargets: NonNullable<GuiCapabilities['chatTargets']>; readonly messageRead: NonNullable<GuiCapabilities['messageRead']> },
+  ports: { readonly chatTargets?: GuiCapabilities['chatTargets']; readonly messageRead: NonNullable<GuiCapabilities['messageRead']> },
   reportUnavailable?: ConnectedChatPort['reportUnavailable'],
 ): ConnectedChatController {
   const { chatTargets, messageRead } = ports;
@@ -17,9 +17,11 @@ export function useConnectedChat(
     history: (documentId, cursor, mode) => messageRead.history(documentId, cursor, mode),
     send: capabilities.chatSend,
     identity: capabilities.chatSession?.actor,
+    loginGeneration: capabilities.chatSession?.generation,
+    login: capabilities.chatLogin,
     reportUnavailable,
   }), [chatTargets, messageRead, capabilities.groupChatRead, capabilities.chatSend,
-    capabilities.chatSession?.actor, capabilities.chatSession?.generation, reportUnavailable]);
+    capabilities.chatSession?.actor, capabilities.chatSession?.generation, capabilities.chatLogin, reportUnavailable]);
   useEffect(() => {
     void controller.start();
     return () => controller.close();

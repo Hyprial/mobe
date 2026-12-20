@@ -1,6 +1,7 @@
 from __future__ import annotations
 import hashlib
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Iterator
@@ -17,6 +18,7 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
 )
 from mobe.core.domain.messaging.inbox.history import (
     HistoryHydrator,
+    history_receipts,
     conversation_messages as _conversation_messages,
 )
 from mobe.core.domain.messaging.inbox.send_lookup import key_lookup_send, lookup_send
@@ -88,6 +90,22 @@ class InboxReadProjection:
         if row is None:
             return False
         return digest == (hashlib.sha256(row[0]).hexdigest() if row[1] is None else row[2])
+
+    def direct_origin(self, *, sender: str, recipient: str, conversation: str) -> tuple[str, str] | None:
+        """Most recent local receipt in this direction. The caller must verify the route again."""
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT origin_node, idempotency_key FROM inbox
+                   WHERE sender=? AND recipient=? AND conversation_id=? AND lifecycle='durable_service'
+                     AND intent IN ('request','reply') AND arrival_id >
+                         COALESCE((SELECT floor_position FROM history_cutover WHERE source='inbox'),0)
+                   ORDER BY arrival_id DESC LIMIT 1""",
+                (sender, recipient, conversation),
+            ).fetchone()
+        if row is None or not isinstance(row[0], str) or not isinstance(row[1], str):
+            return None
+        match = re.fullmatch(r"dm:([0-9a-f]{64}):[0-9a-f]{64}", row[1])
+        return (row[0], match[1]) if match else None
 
     def owner_returns(self, *, user, local, peer, after, since):
         """Only locally committed replies to this peer's own requests, in arrival order."""
@@ -859,6 +877,10 @@ class InboxReadProjection:
                 (message_id, recipient),
             ).fetchone()
         return None if row is None else self._status(row)
+
+    def history_receipts(self, sender: str, messages) -> dict[str, str]:
+        with self._connect() as connection:
+            return history_receipts(connection, sender, messages)
 
     def delivery_status_records(
         self,

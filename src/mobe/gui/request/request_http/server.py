@@ -844,6 +844,8 @@ class RequestHttpServer:
             code = ipc_errors.DAEMON_DISCONNECTED
         elif isinstance(error, ipc_errors.IpcTimeoutError):
             code = ipc_errors.IPC_TIMEOUT
+            if error.before_send:
+                dispatch = "not-dispatched"
         elif isinstance(error, (RequestPortError, DaemonRequestError)):
             raw = getattr(error, "code", ipc_errors.DAEMON_ERROR)
             data = getattr(error, "data", None)

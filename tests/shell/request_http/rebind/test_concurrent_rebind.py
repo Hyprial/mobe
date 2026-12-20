@@ -10,12 +10,129 @@ fake daemon and on the refresh lock, not sleeps.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
+from types import SimpleNamespace
 
+import pytest
+
+from mobe.gui.request.request_http.errors import retryable
 from mobe.gui.request.request_http.server import RequestHttpServer
+from mobe.kernel import ipc_errors
+from mobe.kernel.impl.ipc import gui_host
 
-from .support import OTHER, OWNER, Gate, PhaseDaemon, get, gui_config, list_result, with_owner, write_home
+from .support import (
+    OTHER, OWNER, Gate, PhaseDaemon, get, gui_config, install_daemon, list_result,
+    new_host, post, with_owner, write_home,
+)
+
+
+@pytest.mark.parametrize("change", ["none", "close", "owner", "phase", "restoring", "restart", "logout"])
+def test_slow_targets_leave_other_gui_requests_responsive(tmp_path, monkeypatch, change):
+    daemon = install_daemon(monkeypatch, tmp_path, phase="serving", owner=OWNER)
+    host = new_host(tmp_path)
+    started = threading.Event()
+    release = threading.Event()
+    expected = {"targets": []}
+
+    def directory(params):
+        assert params == {"kind": "user"}
+        started.set()
+        assert release.wait(10)
+        return expected
+
+    daemon.handlers["targets"] = directory
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(host, "targets", {"kind": "user"}, socket_path=daemon.socket_path, timeout=15)
+        try:
+            assert started.wait(5)
+            probe = pool.submit(host, "ping", {"catalogReadiness": True}, socket_path=daemon.socket_path)
+            assert probe.result(timeout=2)["owner"] == OWNER
+            if change == "close":
+                host.close()
+            elif change == "owner":
+                daemon.become_serving(OTHER)
+            elif change == "phase":
+                daemon.become_bootstrap()
+            elif change == "restoring":
+                daemon.phase = "restoring"
+            elif change == "restart":
+                daemon.become_serving(OWNER)
+            elif change == "logout":
+                host("auth.logout", {}, socket_path=daemon.socket_path)
+        finally:
+            release.set()
+        if change == "none":
+            assert pending.result(timeout=5) == expected
+        else:
+            with pytest.raises(ipc_errors.DaemonUnavailableError):
+                pending.result(timeout=5)
+    assert [m for m, _ in daemon.calls].count("targets") == 1
+
+
+def test_host_counts_probes_and_discards_late_target_results(tmp_path, monkeypatch):
+    daemon = install_daemon(monkeypatch, tmp_path, phase="serving", owner=OWNER)
+    host = new_host(tmp_path)
+    now = 20.0
+    budgets = []
+
+    def request(method, params=None, *, socket_path, timeout):
+        nonlocal now
+        budgets.append((method, timeout))
+        now += 1.0 if method != "targets" else 3.0
+        return daemon(method, params, socket_path=socket_path, timeout=timeout)
+
+    monkeypatch.setattr(gui_host, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(gui_host, "daemon_request_once", request)
+    with pytest.raises(ipc_errors.DaemonUnavailableError):
+        host("targets", {}, socket_path=tmp_path / "another.sock")
+    assert not budgets
+    with pytest.raises(ipc_errors.IpcTimeoutError):
+        host("targets", {}, socket_path=daemon.socket_path, timeout=5)
+    assert budgets == [("ping", 2), ("onboarding.status", 2), ("targets", 3)]
+
+
+@pytest.mark.parametrize("stage", ["before", "directory", "after"])
+def test_targets_timeout_through_http_is_retryable(tmp_path, monkeypatch, stage):
+    daemon = install_daemon(monkeypatch, tmp_path, phase="serving", owner=OWNER)
+    host = new_host(tmp_path)
+    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host)
+    server.start()
+    now = 20.0
+    reads = 0
+
+    def request(method, params=None, *, socket_path, timeout):
+        nonlocal now, reads
+        if method == "targets":
+            reads += 1
+            if stage == "directory":
+                now += 46
+            return {"targets": []}
+        if method == "onboarding.status" and stage == ("after" if reads else "before"):
+            now += 46
+        return daemon(method, params, socket_path=socket_path, timeout=timeout)
+
+    try:
+        monkeypatch.setattr(gui_host, "time", SimpleNamespace(monotonic=lambda: now))
+        monkeypatch.setattr(gui_host, "daemon_request_once", request)
+        status, payload = post(server, "targets", {"kind": "user"})
+        assert status == 504
+        assert payload["code"] == "IPC_TIMEOUT" and retryable(payload["code"])
+        assert payload["dispatch"] == ("not-dispatched" if stage == "before" else "unknown")
+        assert "result" not in payload
+        assert reads == (0 if stage == "before" else 1)
+    finally:
+        server.shutdown()
+        host.close()
+
+
+def test_targets_advertise_a_bounded_multi_org_read():
+    from mobe.core.edge.api.request_catalog.message.directory import TARGETS_SPEC
+
+    assert TARGETS_SPEC.call_timeout_seconds == 45
+    assert TARGETS_SPEC.retry == "safe"
+    assert not TARGETS_SPEC.mutates
 
 
 class RecordingServer(RequestHttpServer):

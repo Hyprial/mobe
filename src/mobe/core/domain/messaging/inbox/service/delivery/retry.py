@@ -780,6 +780,15 @@ class InboxServiceRetryMixin:
         if local_notice is not None:
             self._persist_system_notice_locked(local_notice)
 
+    def _receipt_committed(self, message: InboxMessage) -> None:
+        """Notify human history subscribers without changing a committed outcome."""
+        if not message.direct_user or message.agent_direct:
+            return
+        try:
+            self._history_committed(message)
+        except Exception:
+            pass
+
     def _finish_outbox_dlq(
         self,
         row: sqlite3.Row,
@@ -791,6 +800,8 @@ class InboxServiceRetryMixin:
         """Run non-transactional observations after a DLQ transition commits."""
 
         message = self._row_message(row)
+        if reason == "TTL_EXPIRED":
+            self._receipt_committed(message)
         self._log_dlq(message, int(row["attempts"]), reason, now_ms)
         if emit_failure:
             self._emit_failure(message, reason)

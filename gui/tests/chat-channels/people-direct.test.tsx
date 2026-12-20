@@ -200,6 +200,97 @@ it('binds text and recap to the first incoming document when the tab actually pe
   store.retire(true);
 });
 
+it.each([false, true])('merges late device receipts across a paged direct conversation (new arrival %s)', async arrival => {
+  const { controller, heads, history, send } = directory();
+  const mine = message('mine', LOCAL, PEER, 30);
+  const next = message('next', PEER, LOCAL, 35);
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 30 });
+  history.mockResolvedValueOnce({ entries: [mine], nextCursor: null, headCursor: 'h30', nextOlderCursor: 'older' });
+  await controller.start();
+  controller.select(PEER);
+  await waitFor(() => expect(controller.getSnapshot().entries[PEER]?.historyStatus).toBe('ready'));
+  history.mockResolvedValueOnce({ entries: [message('old', PEER, LOCAL, 5)], nextCursor: null, nextOlderCursor: 'oldest' });
+  await controller.loadMore(PEER);
+  controller.setDraft(PEER, 'keep');
+  const headCursor = arrival ? 'h35' : 'h30';
+  const entries = arrival ? [next] : [];
+  history.mockResolvedValueOnce({ entries, nextCursor: null, headCursor })
+    .mockResolvedValueOnce({ entries: [{ ...mine, deliveryReceipt: 'delivered' }, ...entries],
+      nextCursor: null, headCursor: 'tail', nextOlderCursor: 'displaced' });
+  await controller.refresh();
+  expect(history).toHaveBeenNthCalledWith(3, documentId, 'h30', 'after');
+  expect(history).toHaveBeenNthCalledWith(4, documentId, undefined, 'tail');
+  const snapshot = controller.getSnapshot();
+  expect(snapshot.entries[PEER]).toMatchObject({
+    messages: [{ text: 'old' }, { text: 'mine', deliveryReceipt: 'delivered' }, ...(arrival ? [{ text: 'next' }] : [])],
+    headCursor, nextCursor: 'oldest',
+  });
+  expect(snapshot.drafts[PEER]).toBe('keep');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([{ recordAvailable: false }, { pageCompleteness: 'syncing' as const }])(
+  'keeps local edits and cursors when the supplemental tail is incomplete %j', async incomplete => {
+    vi.useFakeTimers();
+    const { controller, heads, history, send } = directory();
+    const original = message('original', LOCAL, PEER, 30);
+    const edited = { ...original, editedAtMs: 31, message: 'local change' };
+    const next = message('incoming', PEER, LOCAL, 35);
+    heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 30 });
+    try {
+      history.mockResolvedValueOnce({ entries: [edited], headCursor: 'h30', nextCursor: null, nextOlderCursor: 'older' });
+      await controller.start();
+      controller.select(PEER);
+      await vi.advanceTimersByTimeAsync(1);
+      controller.setDraft(PEER, 'keep');
+      history.mockResolvedValueOnce({ entries: [next], nextCursor: null, headCursor: 'h35' })
+        .mockResolvedValueOnce({ entries: [{ ...original, deliveryReceipt: 'delivered' }, next],
+          headCursor: 'stale', nextCursor: null, ...incomplete })
+        .mockResolvedValueOnce({ entries: [], nextCursor: null, headCursor: 'h35' })
+        .mockResolvedValueOnce({ entries: [edited, next], nextCursor: null, headCursor: 'h35' });
+      await controller.refresh();
+      const current = () => controller.getSnapshot().entries[PEER];
+      expect(current()).toMatchObject({
+        messages: [{ text: 'local change', editedAtMs: 31 }, { text: 'incoming' }],
+        headCursor: 'h35', nextCursor: 'older',
+      });
+      expect(current().messages[0].deliveryReceipt).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(history).toHaveBeenCalledTimes(5);
+      expect(history).toHaveBeenNthCalledWith(4, documentId, 'h35', 'after');
+      expect(history).toHaveBeenLastCalledWith(documentId, undefined, 'tail');
+      expect(current()).toMatchObject({ headCursor: 'h35', nextCursor: 'older', messages: [{ text: 'local change' }, { text: 'incoming' }] });
+      expect(controller.getSnapshot().drafts[PEER]).toBe('keep');
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      controller.close();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it('shows evidence only on my outgoing human rows, without asserting that the person read them', async () => {
+  const { caps, heads, history, send } = directory();
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 5 });
+  history.mockResolvedValue({ entries: [
+    { ...message('delivered', LOCAL, PEER, 1), deliveryReceipt: 'delivered' },
+    { ...message('expired', LOCAL, PEER, 2), deliveryReceipt: 'expired' },
+    message('local', LOCAL, PEER, 3),
+    { ...message('revised', LOCAL, PEER, 3), deliveryReceipt: 'delivered', editedAtMs: 10 },
+    { ...message('theirs', PEER, LOCAL, 4), deliveryReceipt: 'delivered' },
+    { ...message('different', OTHER, PEER, 5), deliveryReceipt: 'delivered' },
+  ], nextCursor: null });
+  render(<Chat caps={caps} targetUri={PEER} />);
+  await screen.findByText('theirs');
+  expect(screen.getByText('delivered').closest('li')).toHaveTextContent('已送达对方设备');
+  expect(screen.getByText('expired').closest('li')).toHaveTextContent('已过期，送达未确认');
+  expect(screen.getByText('local').closest('li')).toHaveTextContent('送达未确认');
+  expect(screen.getByText('revised').closest('li')).toHaveTextContent('送达未确认');
+  for (const id of ['theirs', 'different']) expect(screen.getByText(id).closest('li')).not.toHaveTextContent('送达');
+  expect(screen.queryByText(/已读/)).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it('picks up a late, older inbound row without losing the forward cursor or duplicating entries', async () => {
   const { controller, heads, history, send } = directory();
   const recent = message('mine', LOCAL, PEER, 30);
@@ -221,7 +312,9 @@ it('picks up a late, older inbound row without losing the forward cursor or dupl
   });
   history.mockResolvedValueOnce({ entries: [message('next', PEER, LOCAL, 35)], nextCursor: null, headCursor: 'h35' });
   await controller.refresh();
-  expect(history).toHaveBeenLastCalledWith(documentId, 'h30', 'after');
+  expect(history).toHaveBeenNthCalledWith(4, documentId, 'h30', 'after');
+  expect(history).toHaveBeenNthCalledWith(5, documentId, undefined, 'tail');
+  expect(history).toHaveBeenCalledTimes(5);
   expect(controller.getSnapshot().entries[PEER]).toMatchObject({
     messages: [{ text: 'late' }, { text: 'mine' }, { text: 'next' }], headCursor: 'h35', nextCursor: 'older',
   });

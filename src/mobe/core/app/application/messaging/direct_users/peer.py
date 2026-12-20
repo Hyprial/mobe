@@ -8,7 +8,6 @@ import hashlib
 import json
 import time
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
 
 from mobe.core.domain.messaging.interface import (
     DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxMessage, check_summary,
@@ -147,7 +146,7 @@ def _validate_request(message):
         message.intent != "request" or message.expires_at_ms is not None
         or not isinstance(key, str) or not key.rpartition(":")[0].endswith(f":{message.recipient}")
         or not key.rpartition(":")[2].isdecimal()
-        or message.message_id != str(uuid5(NAMESPACE_URL, f"mobe:dm:{message.sender}:{key}"))
+        or message.message_id != InboxMessage.direct_request_id(message.sender, key)
         or not isinstance(payload, dict) or not isinstance(payload.get("message"), str)
         or not payload["message"] or payload.get("origin") not in ({"via": "session"}, {"via": "daemon"})
         or set(payload) != {"message", "topic", "origin", *posted_block(payload)}
@@ -337,16 +336,23 @@ class DirectMessages:
             return
 
 
-def recipient_pin(app, recipient: str, *, agent: str | None = None) -> str:
+def recipient_pin(app, recipient: str, *, agent: str | None = None, origin: tuple[str, str] | None = None) -> str:
+    fallback = None
     found_recipient = False
     if getattr(app, "_direct_messages", None) is not None:
         for route in routes_for(app):
             if canonical_user_uri(route.peer["uid"]) == recipient:
                 if agent is None:
-                    return route.pin
+                    if origin is None or origin == (route.peer["deviceId"], route.pin):
+                        return route.pin
+                    if fallback is None:
+                        fallback = route.pin
+                    continue
                 found_recipient = True
                 if _published(app, route, agent, incoming=False):
                     return f"agent-dm:{route.pin}"
+    if fallback is not None:
+        return fallback
     message = "no verified direct recipient"
     if found_recipient:
         message = "Agent publication is missing or ambiguous in the shared organization"

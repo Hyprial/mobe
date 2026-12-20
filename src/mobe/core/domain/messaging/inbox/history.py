@@ -40,8 +40,10 @@ without converting or deleting stored rows.
 
 from __future__ import annotations
 
+import re
 import sqlite3
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -49,16 +51,74 @@ from mobe.core.domain.messaging.delivery import (
     BODY_SOURCES,
     SOURCE_INBOX,
     SOURCE_SENDER_COPY,
+    payload_sha256,
 )
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.envelope.columns import envelope_fields
 from mobe.core.domain.messaging.inbox.envelope.rules import message_class_of
-from mobe.kernel import is_thread_id_segment
+from mobe.kernel import is_thread_id_segment, reply_message_id
 
 HistoryHydrator = Callable[[sqlite3.Row, InboxMessage], InboxMessage]
 HISTORY_PAGE_MAX = 200
 HISTORY_READ_LIMIT_MAX = HISTORY_PAGE_MAX + 1
 SOURCE_OUTBOX = "outbox"
+
+
+def history_receipts(
+    connection: sqlite3.Connection, sender: str, messages: Sequence[Any],
+) -> dict[str, str]:
+    """Verify a bounded page against the sender copy and the same local ledger snapshot."""
+    if len(messages) > HISTORY_PAGE_MAX:
+        raise ValueError("too many history receipt candidates")
+    candidates = {message.message_id: message for message in messages}
+    if not candidates or len(candidates) != len(messages):
+        return {}
+    marks = ",".join("?" for _ in candidates)
+    rows = connection.execute(
+        f"""SELECT s.message_id, s.recipient, s.conversation_id, s.intent, s.created_at_ms,
+                   s.idempotency_key, s.payload, s.body_dropped_at_ms, s.body_payload_sha256,
+                   s.reply_device, d.state, d.reason
+              FROM sender_copies s JOIN delivery_status d ON d.message_id=s.message_id
+             WHERE s.sender=? AND s.message_id IN ({marks})
+               AND s.lifecycle='durable_service' AND s.intent IN ('request','reply')
+               AND s.rowid > COALESCE((SELECT floor_position FROM history_cutover WHERE source='sender_copies'),0)
+               AND d.sender=s.sender AND d.recipient=s.recipient AND d.conversation_id=s.conversation_id
+               AND d.idempotency_key=s.idempotency_key AND s.idempotency_key<>''
+               AND d.recorded_at_ms>=s.created_at_ms AND d.purge_after_ms>?
+               AND NOT EXISTS (SELECT 1 FROM outbox WHERE message_id=s.message_id)
+               AND NOT EXISTS (SELECT 1 FROM custody WHERE message_id=s.message_id)""",
+        (sender, *candidates, time.time_ns() // 1_000_000),
+    )
+    result = {}
+    for row in rows:
+        message = candidates[row["message_id"]]
+        key = row["idempotency_key"]
+        if (
+            message.sender != sender or message.recipient != row["recipient"]
+            or message.conversation_id != row["conversation_id"] or message.intent != row["intent"]
+            or message.created_at_ms != row["created_at_ms"]
+            or getattr(message, "idempotency_key", key) != key
+            or not re.fullmatch(r"[0-9a-f]{64}", row["reply_device"] or "")
+        ):
+            continue
+        if message.message_id != InboxMessage.direct_request_id(sender, key) and not (
+            message.intent == "reply" and key.startswith("reply:") and key[6:]
+            and message.message_id == reply_message_id(key[6:])
+        ):
+            continue
+        digest = payload_sha256(message.payload)
+        if getattr(message, "payload_sha256", digest) != digest:
+            continue
+        if row["body_dropped_at_ms"] is None and message.payload != row["payload"]:
+            continue
+        if row["body_dropped_at_ms"] is not None or row["body_payload_sha256"] is not None:
+            if digest != row["body_payload_sha256"]:
+                continue
+        if row["state"] == "fetched" and row["reason"] == "ACK_RECEIVED":
+            result[message.message_id] = "delivered"
+        elif row["state"] == "expired" and row["reason"] == "TTL_EXPIRED":
+            result[message.message_id] = "expired"
+    return result
 
 
 def ensure_history_cutover(connection: sqlite3.Connection) -> None:

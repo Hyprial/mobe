@@ -239,6 +239,15 @@ response remains `dispatch=unknown` and is recovered by `message.send.key_lookup
 never by an automatic resend. Generated clients and Contract Mock consume the
 same projected schema.
 
+A standalone `targets` read has a 45-second deadline. The daemon verifies
+membership across the available organizations, which can take several
+network round trips. The GUI keeps other requests responsive during
+discovery and rechecks the session owner and daemon epoch before using
+the result. The generated client allows 55 seconds including its transport
+margin. Direct IPC uses the declared deadline unless given an explicit
+timeout or `MOBE_IPC_ROUNDTRIP_SECONDS`. The pre-send check below uses
+the remaining send budget.
+
 The HTTP `message.send` deadline is 90 seconds. A remote member's directory
 check and the send share that deadline. This allows for roster reads during
 admission and route selection, plus time for local processing. The server
@@ -321,6 +330,23 @@ Acceptance records local custody. A transport acknowledgement confirms
 receipt by the destination inbox. Each participant opens history using
 the document ID from their own `conversations.list` and uses the listed
 `legacyConversationId` for a subsequent send.
+
+For messages the signed-in operator sent to another person, a visible
+`conversations.history` entry can include `deliveryReceipt`. A value of
+`delivered` confirms receipt by the other person's device. It says nothing
+about whether the person has read the message. A value of `expired` means
+the delivery TTL elapsed without confirmation. Local acceptance alone is
+insufficient. Show delivery as unconfirmed if the field is absent.
+
+The daemon checks the current page against local sender copies and terminal
+records in one read, up to 200 entries. It matches the original send
+conversation, endpoints, message, operation key and payload. Pending, missing,
+inconsistent or unavailable evidence leaves the field absent. A local edit
+also drops the field because the receipt covers only the original message.
+The field is absent for incoming messages, groups, Agents, adapters, delegated
+reads and signed-out users. Rereading the tail can update an existing entry
+without a new message. History reads initiate no delivery, remote query or
+resend. `message.status` remains IPC only.
 
 A registered, authenticated Agent may use `message.send` over IPC to open or
 continue a private conversation with a remote canonical UID. The caller

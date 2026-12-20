@@ -78,6 +78,7 @@ export interface GuiCapabilities {
   readonly chatDrafts?: { readonly owner: string; readonly store: TabDrafts };
   readonly chatSession?: { readonly actor: string; readonly generation: string };
   readonly chatTargets?: ConnectedChatPort['targets'];
+  readonly chatLogin?: ConnectedChatPort['login'];
   readonly orgSource?: OrgDomainSource;
   /** Distinguishes an authoritative host source from an isolated fixture source. */
   readonly orgSourceKind?: 'host' | 'isolated';
@@ -167,6 +168,8 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     ...(connection.beginTransition && served('daemon.restart')
       ? { beginTransition: () => connection.beginTransition?.('reconnect') } : {}),
     ...(chatSession ? { chatSession } : {}),
+    ...(!targetsReadable && chatSendable && chatSession && served('onboarding.status')
+      ? { chatLogin: () => client.onboarding.status({}) } : {}),
     ...(accessRefusal(methodAccess, 'org.list') === null
       ? { orgSource: createOrgLiveSource(client, methodAccess), orgSourceKind: 'host' as const }
       : {}),

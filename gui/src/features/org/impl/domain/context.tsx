@@ -45,6 +45,7 @@ export interface OrgDomainSource {
 }
 
 export interface OrgDomainValue {
+  readonly currentSnapshot: () => OrgDomainSnapshot;
   /** 没有 provider 时为 false：各 tab 保持基线视图，组织相关的新入口都不渲染。 */
   readonly provided: boolean;
   readonly snapshot: OrgDomainSnapshot;
@@ -73,6 +74,7 @@ export interface OrgDomainValue {
 const noop = () => undefined;
 
 const DEFAULT_VALUE: OrgDomainValue = {
+  currentSnapshot: () => UNWIRED_SNAPSHOT,
   provided: false,
   snapshot: UNWIRED_SNAPSHOT,
   gateway: createUnwiredGateway(),
@@ -184,9 +186,11 @@ export function OrgDomainProvider({
     (tab: OrgTab) => (source.provides?.(tab) ?? true) && (source.tabRefusal?.(tab) ?? null) === null,
     [source],
   );
+  const currentSnapshot = useCallback(() => snapshotRef.current, []);
   const value = useMemo<OrgDomainValue>(
     () => ({
       provided: true,
+      currentSnapshot,
       snapshot,
       gateway,
       refusal,
@@ -204,6 +208,7 @@ export function OrgDomainProvider({
       markPostLoginHandled,
     }),
     [
+      currentSnapshot,
       snapshot,
       gateway,
       refusal,

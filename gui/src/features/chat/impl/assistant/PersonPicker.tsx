@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useGuiCapabilities } from '../../../../app/capabilities';
 import { usePageAvailable } from '../../../../app/page-availability';
 import { Avatar } from '../../../../components/avatar';
@@ -7,7 +7,7 @@ import type { GuiRoute } from '../../../../state/routes';
 import type { RecapDraft } from '../../../chat-channels';
 import { useOrgDomain } from '../../../org';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
-import { contacts, parseRecipient, sameContact, type Contact } from './contact-draft';
+import { contacts, contactScope, localCandidate, parseRecipient, sameContact, type Contact } from './contact-draft';
 
 type Check = { readonly choice?: Contact; readonly automatic?: boolean; readonly appendTo?: string; readonly priorRecap?: RecapDraft };
 type Result = { choices: ReturnType<typeof contacts>['choices'] } | { error: string } | { conflict: Contact; old: string; priorRecap?: RecapDraft };
@@ -15,8 +15,8 @@ type Result = { choices: ReturnType<typeof contacts>['choices'] } | { error: str
 export function usePersonDraftAvailable() {
   const capabilities = useGuiCapabilities();
   const { provided, tabShown, snapshot } = useOrgDomain();
-  return usePageAvailable('chat') && provided && snapshot.status == 'ready' && Boolean(snapshot.orgs) && tabShown('members') && Boolean(capabilities.chatSend
-    && capabilities.chatSession?.actor && capabilities.messageRead && capabilities.chatTargets);
+  return usePageAvailable('chat') && provided && snapshot.status === 'ready' && Boolean(snapshot.orgs) && tabShown('members') && Boolean(capabilities.chatSend
+    && capabilities.chatSession?.actor && capabilities.chatSession.generation && capabilities.messageRead);
 }
 
 export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
@@ -28,11 +28,13 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
 }) {
   const capabilities = useGuiCapabilities();
   const chat = useSharedConnectedChat(capabilities);
-  const { gateway, snapshot } = useOrgDomain();
+  const selection = useMemo(() => capabilities.chatTargets ? undefined : chat?.createDraftSelection(),
+    [capabilities.chatTargets, chat]);
+  const { gateway, snapshot, currentSnapshot } = useOrgDomain();
   const available = usePersonDraftAvailable();
   const [check, setCheck] = useState<Check>({ automatic });
   const [result, setResult] = useState<Result>();
-  const scope = JSON.stringify([snapshot.currentOrgId, snapshot.orgs?.map(row => [row.id, row.spaceId, row.lifecycle])]);
+  const scope = contactScope(snapshot);
   const [initial] = useState({ scope, gateway });
   const parsed = parseRecipient(draft);
   const body = automatic && parsed?.exact ? parsed.text : draft;
@@ -48,7 +50,12 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
       setResult({ error: '未能核对最新成员，请重新读取。' });
       return;
     }
-    const { choices, exact } = contacts(snapshot, state, parsed?.name ?? '', chat.localInboxUri);
+    const fallback = capabilities.chatTargets ? undefined : { generation: capabilities.chatSession!.generation };
+    const { choices, exact, unverified } = contacts(snapshot, state, parsed?.name ?? '', fallback ? selection?.localUser : chat.localInboxUri, fallback);
+    if (unverified) {
+      setResult({ error: '组织信息待核对，请重新读取联系人。' });
+      return;
+    }
     if (!check.choice) {
       if (check.automatic && parsed?.exact && exact) read({ choice: exact, automatic: true });
       else setResult({ choices });
@@ -82,12 +89,19 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
       setResult({ conflict: choice, old, priorRecap });
       return;
     }
-    chat.select(uri, undefined, stored.conversationId);
-    if (body) {
-      chat.setDraft(uri, old ? old + '\n' + body : body);
-      if (!occupied) chat.setRecapDraft(uri, recap);
+    const open = () => {
+      chat.select(uri, undefined, stored.conversationId);
+      if (chat.getSnapshot().activeTargetId !== uri) return;
+      if (body) {
+        chat.setDraft(uri, old ? old + '\n' + body : body);
+        if (!occupied) chat.setRecapDraft(uri, recap);
+      }
+      onOpen({ page: 'chat', targetUri: uri, orgId });
+    };
+    if (!fallback) open();
+    else if (!choice.verified || !selection?.apply(choice.verified, fallback.generation, open)) {
+      setResult({ error: '组织信息待核对，请重新读取联系人。' });
     }
-    onOpen({ page: 'chat', targetUri: uri, orgId });
   });
 
   const currentRoster = useEffectEvent(() => snapshot);
@@ -99,15 +113,28 @@ export function PersonPicker({ draft, recap, automatic, onBack, onOpen }: {
     async function load() {
       await chat!.start();
       if (stopped) return;
-      const refresh = chat!.getSnapshot().status === 'error' ? chat!.retry() : chat!.refreshTargets();
-      const [outcomes] = await Promise.all([Promise.all(orgs.map(row => gateway.loadOrgDetail(row.id))), refresh]);
-      if (stopped) return;
-      if (outcomes.some(item => item.kind !== 'ok')) setResult({ error: '无法读取组织成员，请检查连接后重试。' });
-      else setComplete({ check, before: current.details });
+      await (chat!.getSnapshot().status === 'error' ? chat!.retry() : chat!.refreshTargets());
+      for (const row of orgs) {
+        if (stopped) return;
+        const result = await gateway.loadOrgDetail(row.id);
+        if (stopped) return;
+        if (result.kind !== 'ok') {
+          setResult({ error: '无法读取组织成员，请检查连接后重试。' });
+          return;
+        }
+      }
+      if (!capabilities.chatTargets && !stopped && !await selection?.confirm(localCandidate(currentSnapshot()))) {
+        if (!stopped) setResult({ error: '组织信息待核对，请重新读取联系人。' });
+        return;
+      }
+      if (!stopped) setComplete({ check, before: current.details });
     }
     void load().catch(() => { if (!stopped) setResult({ error: '无法读取组织成员，请检查连接后重试。' }); });
-    return () => { stopped = true; };
-  }, [chat, check, available, snapshot.status, gateway, scope, initial, draft, recap]);
+    return () => {
+      stopped = true;
+      selection?.clear();
+    };
+  }, [chat, check, available, snapshot.status, gateway, scope, initial, draft, recap, capabilities.chatTargets, currentSnapshot, selection]);
 
   const [complete, setComplete] = useState<{ check: Check; before: typeof snapshot.details }>();
   useEffect(() => {

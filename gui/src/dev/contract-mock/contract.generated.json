@@ -8070,6 +8070,9 @@
             "conversationId": "c.conversationoneaaaaaaaaaaa"
           },
           {
+            "conversationId": "c.privateconversationaaaaaaa"
+          },
+          {
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
           },
           {
@@ -8245,6 +8248,37 @@
           "name": "malformed-conversation-id",
           "params": {
             "conversationId": "not-a-cell"
+          }
+        },
+        {
+          "description": "the other person's device acknowledged the operator's private message",
+          "kind": "success",
+          "name": "direct-device-delivery",
+          "params": {
+            "conversationId": "c.privateconversationaaaaaaa"
+          },
+          "result": {
+            "conversationId": "c.privateconversationaaaaaaa",
+            "entries": [
+              {
+                "conversationId": "dc.private-conversation",
+                "createdAtMs": 1790000000000,
+                "deliveryReceipt": "delivered",
+                "from": "user:u.ou_aaaaaaaaaaaaaaaa",
+                "intent": "request",
+                "kind": "message",
+                "message": "演示消息，请确认收到。",
+                "messageClass": "interaction",
+                "messageId": "direct-message-1",
+                "origin": {},
+                "to": "user:u.ou_bbbbbbbbbbbbbbbb"
+              }
+            ],
+            "legacyConversationId": "dc.private-conversation",
+            "nextCursor": null,
+            "ok": true,
+            "pageCompleteness": "complete",
+            "recordAvailable": true
           }
         },
         {

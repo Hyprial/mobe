@@ -177,6 +177,7 @@ async function readHistory(
         typeof entry.from !== 'string' || typeof entry.to !== 'string' || typeof entry.message !== 'string' ||
         typeof entry.createdAtMs !== 'number' || !Number.isFinite(entry.createdAtMs) || !isObject(entry.origin) ||
         (entry.messageClass !== undefined && !MESSAGE_CLASSES.includes(entry.messageClass as string)) ||
+        (entry.deliveryReceipt !== undefined && entry.deliveryReceipt !== 'delivered' && entry.deliveryReceipt !== 'expired') ||
         (entry.bodyOmitted !== undefined && !nonempty(entry.bodyOmitted)) ||
         !validBlockFields(entry) ||
         !validGroupEntryFields(entry)) {
