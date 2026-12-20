@@ -51,6 +51,7 @@ def pair(tmp_path):
     finally:
         for home in a, b:
             home.recorder.close()
+            assert home.fs.close_effects()
 
 
 def entry(position, *, text="original", author=AGENT, recipient=USER, via="session"):

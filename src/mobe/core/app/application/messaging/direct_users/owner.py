@@ -11,18 +11,22 @@ import time
 
 from mobe.core.domain.cells.kinds.org.interface import owner_devices
 from mobe.core.domain.messaging.interface import (
-    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, decode_delivery_frame, encode_delivery_frame,
+    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, RecordUnavailable,
+    decode_delivery_frame, encode_delivery_frame,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.identity import EncryptionKey, UserKey, machine_fingerprint
-from mobe.kernel import DaemonRequestError, canonical_user_uri, is_group_id_segment, reply_message_id
+from mobe.kernel import (
+    MEMBERSHIP_BUDGETS, DaemonRequestError, canonical_user_uri, is_group_id_segment, reply_message_id,
+)
 
+from . import owner_history
 from .owner_channel import Challenges, Link, canonical, digest, packet, require
 from .peer import _published, routes_for
 
 FAILURES = (
     OrgFsError, InboxAuthorityUnavailable, DaemonRequestError, UserKey.Error, OSError,
-    ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error,
+    ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error, RecordUnavailable, OverflowError,
 )
 
 
@@ -127,6 +131,7 @@ class OwnerExchange:
         self.app = direct.app
         self.stop = threading.Event()
         self.challenges = Challenges()
+        self.scans = {}
         self._progress = None
         self.worker = threading.Thread(target=self._run, name="mobe-owner-return", daemon=True)
         self.endpoint = direct.session.declare_query_handler(self._key(self.app.node_id), self._answer)
@@ -145,9 +150,9 @@ class OwnerExchange:
         keys = self.direct.keys
         return f"{keys.prefix}/owner-direct/v1/{keys.encode_identity(device)}"
 
-    def _current(self, device, pin):
+    def _current(self, device, pin, *, space_id=None):
         require(not self.stop.is_set())
-        for route in routes_for(self.app, owner_devices=True):
+        for route in routes_for(self.app, owner_devices=True, space_id=space_id):
             if route.peer["deviceId"] == device:
                 link = _link(self.direct, route)
                 if link.pin == pin:
@@ -155,7 +160,8 @@ class OwnerExchange:
         raise ValueError("owner delivery unavailable")
 
     def _recheck(self, link):
-        require(self._current(link.remote, link.pin) == link)
+        require(self._current(link.remote, link.pin, space_id=link.route.view["spaceId"]) == link)
+        require(not self.stop.is_set())
 
     def _answer(self, selector, payload):
         try:
@@ -170,6 +176,9 @@ class OwnerExchange:
 
     def _handle(self, link, request):
         offer = request["offer"]
+        require(isinstance(offer, dict))
+        if offer.get("purpose") == owner_history.OFFER:
+            return owner_history.handle(self, link, request)
         require(set(offer) == {"purpose", "nonce", "generation", "item", "digest"})
         require(offer["purpose"] == "return" and type(offer["generation"]) is int)
         require(all(isinstance(offer[f], str) and len(offer[f]) == 64 for f in ("digest", "nonce")))
@@ -192,8 +201,11 @@ class OwnerExchange:
         return {"committed": digest(canonical(request))}
 
     def _ask(self, link, request):
+        timeout = MEMBERSHIP_BUDGETS["dm-roster"].seconds if request["offer"]["purpose"] == owner_history.OFFER else 4.0
+        payload = link.seal(request)
+        require(not self.stop.is_set())
         samples = self.direct.session.query(
-            self._key(link.remote), link.seal(request), timeout=4.0, all_replies=True,
+            self._key(link.remote), payload, timeout=timeout, all_replies=True,
         )
         for sample in samples:
             try:
@@ -283,6 +295,12 @@ class OwnerExchange:
                 return
             try:
                 self._returns(route)
+            except FAILURES:
+                pass
+            if getattr(self.app, "_conversation_recorder", None) is None or self.stop.is_set():
+                continue
+            try:
+                owner_history.sync(self, _link(self.direct, route))
             except FAILURES:
                 continue
 
