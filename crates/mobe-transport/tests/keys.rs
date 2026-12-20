@@ -54,7 +54,7 @@ fn query_key_validation_accepts_selector_parameters() {
 
     let error = transport
         .query(
-            "mobe/v1/org/request/node?kind=request",
+            "mobe/v1/agent-teleport/node/chunk/id?kind=request",
             b"payload",
             Duration::from_secs(1),
             None,

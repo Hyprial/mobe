@@ -81,7 +81,7 @@ fn operation_signatures_are_byte_oriented() {
         .unwrap_err();
     transport
         .query(
-            "mobe/v1/org/request/node",
+            "mobe/v1/agent-teleport/node/chunk/id",
             b"payload",
             Duration::from_secs(1),
             None,

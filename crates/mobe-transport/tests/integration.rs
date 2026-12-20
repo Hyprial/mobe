@@ -82,9 +82,8 @@ fn unix_sessions_query_a_single_reply_with_payload() {
     });
 
     let samples = client
-        .query(
+        .get(
             "mobe/v1/org/request/node",
-            b"request",
             Duration::from_secs(5),
             None,
             false,
@@ -107,13 +106,13 @@ fn unix_sessions_query_multiple_intersecting_replies() {
     let (listener, endpoint, socket) = unix_listener();
     let mut registration = listener
         .declare_query_handler(
-            "mobe/v1/org/request/**",
+            "mobe/v1/org/fs/blob/*",
             Box::new(|key, payload| {
-                assert_eq!(key, "mobe/v1/org/request/**");
+                assert_eq!(key, "mobe/v1/org/fs/blob/*");
                 assert_eq!(payload, Some(b"request".as_slice()));
                 Ok(vec![
-                    ("mobe/v1/org/request/node/one".to_owned(), b"one".to_vec()),
-                    ("mobe/v1/org/request/node/two".to_owned(), b"two".to_vec()),
+                    ("mobe/v1/org/fs/blob/one".to_owned(), b"one".to_vec()),
+                    ("mobe/v1/org/fs/blob/two".to_owned(), b"two".to_vec()),
                 ])
             }),
             37,
@@ -126,7 +125,7 @@ fn unix_sessions_query_multiple_intersecting_replies() {
 
     let samples = client
         .query(
-            "mobe/v1/org/request/**",
+            "mobe/v1/org/fs/blob/*",
             b"request",
             Duration::from_secs(5),
             None,
