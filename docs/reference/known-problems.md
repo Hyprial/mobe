@@ -307,6 +307,7 @@
 | KP-473 | 旧候选 APK 换用持久签名密钥后不能覆盖升级 | 一次性，不修，2026-12-20 |
 | KP-474 | Windows 套件 harness 自测 `test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet` 偶发只记到 `worker-unconfigure`：pytest unraisableexception 清理的 5 次全量 GC 超过 2 秒泄漏计时 | 已修复（只改测试），2026-12-20 |
 | KP-476 | 自由线程 Python（3.14t）上 daemon 导入 eclipse-zenoh 后重新开启 GIL，actor handler 仍然串行 | 暂不排期，zenoh 发布 cp314t 后重启，2026-12-20 |
+| KP-477 | E2E-001 本地诊断重启时丢失启动端点 | 待修夹具，保留单次启动语义，2026-12-21 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5352,3 +5353,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
   - 隔离 home（`MOBE_NETWORK_ISOLATED=1`）中的 daemon 冒烟：在 3.14t 上启动、`daemon status`、发送与投递确认（`fetched/ACK_RECEIVED`）均正常，前台 `daemon run` 的 stderr 出现上述 GIL 警告。
   - 依赖导入探针：其余依赖（cffi、cryptography、httptools、pydantic-core、PyYAML、rpds-py、charset-normalizer 有 cp314t wheel；mcp、fastapi、uvicorn、httpx、lark-oapi 等为纯 Python）逐个单独导入后 GIL 保持关闭。
 - 负责人。daemon 并发线（daemon-concurrency）；重启条件满足前不投入。
+
+## KP-477 E2E-001 本地诊断重启时丢失启动端点
+
+- 现象与影响。2026-12-21 在 macOS 的隔离目录执行 `uv run --frozen --no-sync python contract/e2e/run-two-machine-roundtrip.py --local`。在 `a512278fd` 和 `27339d3a1` 上，第一阶段请求、回复和确认完成，第二阶段检查监听端点时都得到动态端口，无法继续验证重启后的往返。与 KP-444 的组织成员准备失败分属不同阶段。
+- 依据。[`run_local`](../../contract/e2e/_two_machine/local.py) 只在首次启动传入 `--listen` 与 `--connect`，重启时调用两次无参数的 `start()`。[启动器](../../src/mobe/cli/commands/common/daemon_start.py) 只在本次启动应用这两个参数。测试进程没有在下一次启动提供原端点，断言仍要求沿用首次端点。
+- 规避与决定。仅限排查时在隔离测试进程中把首轮分配的两端地址分别放入每次启动的 `MOBE_ZENOH_LISTEN` 和 `MOBE_ZENOH_CONNECT`。两版按此方式保留原端点与消息断言，两个阶段都通过。原脚本仍记 FAIL，Docker 跨网络未验。由 E2E-001 夹具维护者跟进每次重新传入端点，保留产品单次启动语义。
