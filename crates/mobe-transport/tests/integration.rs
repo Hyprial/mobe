@@ -126,7 +126,7 @@ fn unix_sessions_query_multiple_intersecting_replies() {
 
     let samples = client
         .query(
-            "mobe/v1/org/request/node",
+            "mobe/v1/org/request/**",
             b"request",
             Duration::from_secs(5),
             None,
