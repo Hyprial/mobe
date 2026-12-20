@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 506,
+  "primedModuleCount": 507,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -301,6 +301,7 @@
     "mobe.cli.commands.workflow.misc",
     "mobe.cli.commands.workflow.overview",
     "mobe.cli.commands.workflow.run",
+    "mobe.cli.help_panels",
     "mobe.cli.inventory",
     "mobe.cli.output",
     "mobe.cli.output.channels",

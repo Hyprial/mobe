@@ -112,18 +112,72 @@
       ]
     },
     {
-      "path": "logout",
-      "family": "login",
+      "path": "gui",
+      "family": "gui",
       "kind": "leaf",
       "hidden": false,
       "directHidden": false,
       "executable": true,
-      "callbackModule": "mobe.cli.commands.login.commands",
-      "help": "Remove this home's user login without removing machine or agent keys.\n\nLogout is one daemon request: the daemon removes secrets/login.json plus\nthe OIDC identity fields that login wrote in settings.json. It never\nremoves agent credentials, Tailcat device keys, or unrelated settings. The\ncommand starts the daemon when none runs; a serving daemon then returns to\nthe no-account phase in the same process, and the command does not wait for\nthat. A home with no user login reports not-logged-in.\n\nIt does not revoke already-issued access tokens at the issuer.\nSuch tokens can remain valid until expiry.",
+      "callbackModule": "mobe.cli.commands.gui.commands",
+      "help": "Start the GUI and wait in the foreground.\n\nOn macOS, if you installed the mobe app, open it from Applications instead.\n\nOne host process serves the GUI and the same-origin session, and with the\ndaemon driver it relays requests to the daemon in-process (request-http\nv1), so no separate backend process is started; the explicit contract-mock\ndriver instead runs its own Node child.  The daemon is the only long-lived\nbackend and keeps running when the GUI is closed.  The installed\nwheel serves its built-in verified assets; a source checkout builds the GUI\nand serves ``gui/dist``, and ``--live-source`` puts the Vite development\nserver behind the host instead.  ``--with-dev-tools`` adds the developer\ntool layer to either; ``dev`` is both flags.  The backend driver defaults\nto the daemon.  Retired verbs are rejected.",
       "params": [
         {
           "opts": [
-            "--yes"
+            "action"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Omit for the built GUI; `dev` is an alias for --with-dev-tools --live-source.",
+          "nargs": 1,
+          "metavar": "[dev]",
+          "default": "",
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--ip"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Frontend bind address (IP or localhost; default loopback).",
+          "nargs": 1,
+          "metavar": null,
+          "default": "127.0.0.1",
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--port"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Frontend port; 0 picks a free loopback port and the startup record names it; conflicts fail instead of falling back.",
+          "nargs": 1,
+          "metavar": null,
+          "default": 4173,
+          "choices": [],
+          "min": 0,
+          "max": 65535
+        },
+        {
+          "opts": [
+            "--no-open"
           ],
           "secondaryOpts": [],
           "required": false,
@@ -131,7 +185,79 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Confirm removal of this home's user login.",
+          "help": "Print the GUI URL without opening a browser.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--gui-home"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "path",
+          "help": "Live source only (`--live-source` or `dev`): the gui/ project directory (with package.json) inside a Git worktree; overrides MOBE_DEV_GUI_HOME. The built GUI rejects this option.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--with-dev-tools"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Serve the developer tool layer (module index, data source, and the API docs page when the daemon driver is used); `dev` implies it.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--live-source"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Serve the GUI source through the Vite dev server behind the host, so edits reload in the browser; needs Git, Node and npm. `dev` implies it.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--stdin-stop"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Stop cleanly (exit 0) when standard input reaches EOF or a `shutdown` line arrives; stdin is ignored without it.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -149,67 +275,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "help",
-      "family": "meta",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.meta.commands",
-      "help": "Show the top-level command inventory registered with Typer.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "version",
-      "family": "meta",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.meta.commands",
-      "help": "Show the installed version and update source.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
+          "help": "Emit one startup JSON record.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -247,6 +313,36 @@
           "min": null,
           "max": null
         },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "version",
+      "family": "meta",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.meta.commands",
+      "help": "Show the installed version and update source.",
+      "params": [
         {
           "opts": [
             "--json"
@@ -460,1669 +556,14 @@
       ]
     },
     {
-      "path": "gui",
-      "family": "gui",
+      "path": "logout",
+      "family": "login",
       "kind": "leaf",
       "hidden": false,
       "directHidden": false,
       "executable": true,
-      "callbackModule": "mobe.cli.commands.gui.commands",
-      "help": "Start the GUI and wait in the foreground.\n\nOn macOS, if you installed the mobe app, open it from Applications instead.\n\nOne host process serves the GUI and the same-origin session, and with the\ndaemon driver it relays requests to the daemon in-process (request-http\nv1), so no separate backend process is started; the explicit contract-mock\ndriver instead runs its own Node child.  The daemon is the only long-lived\nbackend and keeps running when the GUI is closed.  The installed\nwheel serves its built-in verified assets; a source checkout builds the GUI\nand serves ``gui/dist``, and ``--live-source`` puts the Vite development\nserver behind the host instead.  ``--with-dev-tools`` adds the developer\ntool layer to either; ``dev`` is both flags.  The backend driver defaults\nto the daemon.  Retired verbs are rejected.",
-      "params": [
-        {
-          "opts": [
-            "action"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Omit for the built GUI; `dev` is an alias for --with-dev-tools --live-source.",
-          "nargs": 1,
-          "metavar": "[dev]",
-          "default": "",
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--ip"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Frontend bind address (IP or localhost; default loopback).",
-          "nargs": 1,
-          "metavar": null,
-          "default": "127.0.0.1",
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--port"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "int range",
-          "help": "Frontend port; 0 picks a free loopback port and the startup record names it; conflicts fail instead of falling back.",
-          "nargs": 1,
-          "metavar": null,
-          "default": 4173,
-          "choices": [],
-          "min": 0,
-          "max": 65535
-        },
-        {
-          "opts": [
-            "--no-open"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Print the GUI URL without opening a browser.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--gui-home"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "path",
-          "help": "Live source only (`--live-source` or `dev`): the gui/ project directory (with package.json) inside a Git worktree; overrides MOBE_DEV_GUI_HOME. The built GUI rejects this option.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--with-dev-tools"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Serve the developer tool layer (module index, data source, and the API docs page when the daemon driver is used); `dev` implies it.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--live-source"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Serve the GUI source through the Vite dev server behind the host, so edits reload in the browser; needs Git, Node and npm. `dev` implies it.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--stdin-stop"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Stop cleanly (exit 0) when standard input reaches EOF or a `shutdown` line arrives; stdin is ignored without it.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit one startup JSON record.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter",
-      "family": "adapter",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Manage external-platform adapters.",
-      "params": []
-    },
-    {
-      "path": "adapter downgrade-state",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.admin",
-      "help": "Offline: restore pre-migration schema 2 before installing an older binary.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter add",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.admin",
-      "help": "Create or adopt a Lark App and register it as an adapter.\n\nWith no existing-App parameters, run the official human-authorized App\nonboarding flow.  Supplying --app-id selects the registration-only path:\nthe App secret comes from --secret-file, stdin, or the hidden prompt and no\nplatform App is created or changed.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Gateway name; also names the credential file lark-<name>.json.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--app-id"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Register this existing Lark App instead of onboarding one.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--new"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Always create a new App, ignoring MOBE_LARK_APP_ID/SECRET.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--route"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": true,
-          "hidden": false,
-          "type": "str",
-          "help": "Direct route as name=native_chat_id; repeatable.",
-          "nargs": 1,
-          "metavar": null,
-          "default": [],
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--default-route"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Route name to use as the gateway default.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--secret-file"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "path",
-          "help": "For --app-id, read the existing App secret from this file. Never pass the secret on the command line; use this flag, stdin, or the hidden prompt.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--force"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Overwrite an existing adapter of the same name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter remove",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.admin",
-      "help": "De-register an external-platform (Lark) adapter from local config.\n\nThe adapter must be stopped first ('mobe adapter stop <name>'), or pass\n--force to stop it as part of the removal. Removes the channels.json\ngateway entry, the secrets/lark-<name>.json credential and the\ndesired-state harness entry. Agent cell documents that bind the adapter\nare left unchanged ('mobe agent cell apply' edits them). A running\ndaemon forgets the adapter from 'mobe adapter list' after 'mobe\nadapter reload' (it keeps a snapshot of the gateway list).",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Gateway name to de-register.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--force"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Stop a running adapter first, then remove it.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter start",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.admin",
-      "help": "Start an external-platform adapter.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": null,
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter stop",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.admin",
-      "help": "Stop an external-platform adapter.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": null,
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter status",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.admin",
-      "help": "Show one adapter; nextRetryAt is a daemon-monotonic deadline, not Unix time.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": null,
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter reload",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.admin",
-      "help": "Reload adapter configs into the running daemon (incremental).",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter list",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.admin",
-      "help": "List external-platform adapters.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter route",
-      "family": "adapter",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Manage one adapter's outbound routes (named chats of that adapter).",
-      "params": []
-    },
-    {
-      "path": "adapter route list",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.routes",
-      "help": "Show the routes bound on one adapter, as the daemon reports them.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Configured adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter route candidates",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.routes",
-      "help": "List the chat ids this adapter has already seen inbound traffic from.\n\nThis is the machine-side answer to \"which chat should a first route point\nat\": the user talks to the bot once and the id is observed, instead of being\ncopied by hand.  Read-only by construction -- it never creates adapter state.\nThe adapter must be configured.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Configured adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter route add",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.routes",
-      "help": "Bind one outbound route on an existing adapter.\n\nTouches only ``channels.json`` -- never the App credential -- and the daemon\nreloads the adapter. A route name that is already bound is refused; remove\nit first to point it at another chat.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Configured adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "route"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Route as name=native_chat_id (the chat/user id to send to).",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--default"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Also make this the gateway's default route.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter route remove",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.routes",
-      "help": "Unbind one outbound route from an adapter.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Configured adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "route_name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Route name to unbind.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--force"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Remove even when it is the default route (clears the default).",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter identities",
-      "family": "adapter",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Record and query platform-identity mappings (who is who): platform id ↔ display name, with provenance and confidence. Identity lookups run on recorded data, never on live-chat deduction.",
-      "params": []
-    },
-    {
-      "path": "adapter identities sync",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.data",
-      "help": "Enumerate this adapter's identities from the platform into the store.\n\nRecords the App itself, its bot open_id, and every member of every group\nthe App belongs to — draining every pagination cursor (a truncated member\nview once produced a confidently wrong who-is-who). Uses the adapter's\nown App credential: open_ids are namespaced per App, so ids enumerated\nthrough any other App would never match this adapter's events. Read-only\nplatform calls; nothing is sent to any chat.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Configured Lark adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter identities list",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.data",
-      "help": "List recorded identities for one adapter's namespace.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Lark adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--kind"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Filter by identity kind: user, bot or app.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter identities find",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.data",
-      "help": "Find recorded identities by display name and/or platform id.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Lark adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--name"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Display-name substring to search for.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--id"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Exact platform id (open_id or app_id).",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter media",
-      "family": "adapter",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Retrieve platform media referenced by inbound stand-ins. Image and file messages reach agents as labels carrying a ref:<message_id>/<key> handle (shell-aware for forwards); 'media get' turns that handle into a local file on demand (directed pull — nothing is auto-inlined).",
-      "params": []
-    },
-    {
-      "path": "adapter media get",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.data",
-      "help": "Download one referenced image/file via the adapter's own credential.\n\nWorks for refs harvested anywhere a stand-in appears — direct messages,\nrich-text posts, and merge-forward children at any nesting depth. A\nforwarded ref retains the child id and names the top-level shell required\nby Lark's resource endpoint. The payload is stored under\n<mobe-home>/media/<adapter>/ (0700) and the local path is printed.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Configured Lark adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "ref"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Media reference exactly as printed in the stand-in label: <message_id>/<key> or <shell_id>/<child_id>/<key>, optionally prefixed with 'ref:'.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter scopes",
-      "family": "adapter",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Inspect and authorize Lark App tenant scopes.",
-      "params": []
-    },
-    {
-      "path": "adapter scopes check",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.admin",
-      "help": "Inventory declared and tenant-authorized Lark App scopes.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Configured Lark adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter scopes authorize",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.authorize",
-      "help": "Get the App's scopes authorized by the tenant.\n\nDefault: ask the tenant admin to approve the scopes the App has *already*\ndeclared (the v6 scopes/apply endpoint). It cannot add an undeclared scope,\npublish an App version, or approve the request; the returned official URL is\nthe manual administrator handoff. An App with nothing declared but\nunapproved therefore comes back as 'nothing_to_request'.\n\n--interactive instead runs the official device-authorization flow against\nthis adapter's existing App and prints a verification link. Because the\nscope/event declaration rides along with that link as the 'addons'\nparameter, one confirmation both declares and authorizes the scopes -- which\nis the only way to reach a capability the App never declared. The link goes\nto stderr, so '--json' stdout stays exactly one JSON value.\n\nOptional capabilities are never requested implicitly: pass --capability\ngroup-history to include im:message.group_msg, which lets the App read every\nmessage in its groups rather than only @-mentions.\n\n--scope is a separate, link-only handoff for already-known scope names. It\ncannot be combined with --interactive or --capability and never calls a\nLark API.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Configured Lark adapter name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--interactive"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Mint a one-click authorization link that declares AND authorizes the scopes, instead of only requesting already-declared ones.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--capability"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": true,
-          "hidden": false,
-          "type": "str",
-          "help": "Optional gateway capability to add to an --interactive request; repeatable. Required capabilities are always included. See 'mobe adapter scopes check <name>' for the capability ids.",
-          "nargs": 1,
-          "metavar": null,
-          "default": [],
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--scope"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": true,
-          "hidden": false,
-          "type": "str",
-          "help": "Generate a preselected administrator permission link for this scope; repeatable. Does not call Lark or change declared capabilities.",
-          "nargs": 1,
-          "metavar": null,
-          "default": [],
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter user-auth",
-      "family": "adapter",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Watch the lark-cli USER credential: detect expiry, walk the device flow to 'one click away', and push the link to a human.",
-      "params": []
-    },
-    {
-      "path": "adapter user-auth check",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.lark_auth",
-      "help": "Check the lark-cli user identity; escalate to a one-click link.\n\n* ready/valid -> silent ok, nobody is bothered;\n* needs_refresh -> one side-effect-free read triggers lark-cli's lazy\n  refresh; if that recovers the token, still silent (this is the\n  unattended path and it never notifies);\n* missing/dead refresh -> `lark-cli auth login --no-wait` mints a\n  verification link that is pushed to --notify-route, then\n  `mobe adapter user-auth complete` finishes the flow after the human clicks.\n  Re-notification is cooled down per app (default 1h) and a still-valid\n  pending link is never replaced by a newer one.",
-      "params": [
-        {
-          "opts": [
-            "--notify-route"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Adapter route name (as in `mobe adapter route list`) that receives the authorization link. Precedence: this flag > $MOBE_LARK_REAUTH_NOTIFY_ROUTE > the route remembered from an earlier run. Without one, the link only lands in the local state file and this command's output.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--from"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Registered local identity the notification is sent from ($MOBE_LARK_REAUTH_FROM is the fallback). Required for delivery.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--domain"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": true,
-          "hidden": false,
-          "type": "str",
-          "help": "Business domain(s) to request when re-authorization is needed; repeatable. Default: all (a default, not a law -- whether a fresh login restores previously granted scopes is unverified).",
-          "nargs": 1,
-          "metavar": null,
-          "default": [],
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "adapter user-auth complete",
-      "family": "adapter",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.adapter.lark_auth",
-      "help": "Finish a pending device flow after the human clicked the link.\n\nPolls the pending device code (from the 0600 state file) until the\nplatform confirms the authorization or the code expires; on success the\nremembered route gets a single all-clear notice.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon",
-      "family": "daemon",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Run, stop, start, and inspect the Harness daemon.",
-      "params": []
-    },
-    {
-      "path": "daemon status",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.commands",
-      "help": "Show exactly the daemon portion of ``mobe daemon status``.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon start",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.commands",
-      "help": "Start the daemon in the background and return once it is serving.\n\nThis is the same launch primitive ``init`` uses.  Use ``daemon run`` when a\nsupervisor or process manager owns the foreground daemon process.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon run",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.commands",
-      "help": "Run the daemon in the foreground until SIGINT or SIGTERM (debug/process manager).",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON after shutdown.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--bootstrap"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Explicitly cold-start an empty home and become its daemon (same process).",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon stop",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.commands",
-      "help": "Ask the isolated daemon owning this socket to stop gracefully.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--expected-epoch"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Refuse to stop a different daemon generation.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon restart",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.restart",
-      "help": "Safely stop and start the daemon, reporting interrupted worker turns.",
+      "callbackModule": "mobe.cli.commands.login.commands",
+      "help": "Remove this home's user login without removing machine or agent keys.\n\nLogout is one daemon request: the daemon removes secrets/login.json plus\nthe OIDC identity fields that login wrote in settings.json. It never\nremoves agent credentials, Tailcat device keys, or unrelated settings. The\ncommand starts the daemon when none runs; a serving daemon then returns to\nthe no-account phase in the same process, and the command does not wait for\nthat. A home with no user login reports not-logged-in.\n\nIt does not revoke already-issued access tokens at the issuer.\nSuch tokens can remain valid until expiry.",
       "params": [
         {
           "opts": [
@@ -2134,7 +575,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Restart even when active worker turns will be interrupted.",
+          "help": "Confirm removal of this home's user login.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -2163,25 +604,14 @@
       ]
     },
     {
-      "path": "daemon service",
-      "family": "daemon",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Install, remove, and inspect the per-user daemon supervisor service.",
-      "params": []
-    },
-    {
-      "path": "daemon service status",
-      "family": "daemon",
+      "path": "help",
+      "family": "meta",
       "kind": "leaf",
       "hidden": false,
       "directHidden": false,
       "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.service",
-      "help": "Inspect service ownership, rendered configuration, and process custody.",
+      "callbackModule": "mobe.cli.commands.meta.commands",
+      "help": "Show the top-level command inventory registered with Typer.",
       "params": [
         {
           "opts": [
@@ -2204,663 +634,18 @@
       ]
     },
     {
-      "path": "daemon service install",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.service",
-      "help": "Install and bootstrap the owned per-user service.",
-      "params": [
-        {
-          "opts": [
-            "--yes"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Confirm service installation.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon service uninstall",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.service",
-      "help": "Unload and remove only an attributable mobe service file.",
-      "params": [
-        {
-          "opts": [
-            "--yes"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Confirm service removal.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon upgrade",
-      "family": "upgrade",
+      "path": "init",
+      "family": "init",
       "kind": "group",
       "hidden": false,
       "directHidden": false,
       "executable": true,
-      "callbackModule": "mobe.cli.commands.upgrade.commands",
-      "help": "Upgrade the whole installation and manage automatic upgrades.",
+      "callbackModule": "mobe.cli.commands.init.init",
+      "help": "Initialize home and daemon.",
       "params": [
         {
           "opts": [
-            "--force"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Reinstall the track's wheel even when it is the installed one.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--allow-downgrade"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Install the track's wheel even when it is older than the installed version.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--no-restart"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Install the wheel but leave an existing daemon on its current code.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon upgrade status",
-      "family": "upgrade",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.upgrade.autoupdate",
-      "help": "Show whether automatic upgrade is on, when it runs, and what it last did.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon upgrade apply",
-      "family": "upgrade",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.upgrade.autoupdate",
-      "help": "Restart the daemon onto the version the timer installed.\n\nThe timer starts this by itself when no agent turn is open; run it yourself\nto restart now.  With nothing pending it does nothing.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon upgrade run",
-      "family": "upgrade",
-      "kind": "leaf",
-      "hidden": true,
-      "directHidden": true,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.upgrade.autoupdate",
-      "help": "Timer entry point: upgrade from the track, record the run, restart when idle.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon proxy",
-      "family": "daemon",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Inspect and configure this home's daemon proxy.",
-      "params": []
-    },
-    {
-      "path": "daemon proxy show",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.proxy",
-      "help": "Show this home's saved daemon proxy settings and resolved source.",
-      "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon proxy reset",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.proxy",
-      "help": "Reset daemon proxy settings to auto mode with no saved exclusions.",
-      "params": [
-        {
-          "opts": [
-            "--expected-revision"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "int",
-          "help": "Expected current proxy revision; skips reading before writing.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon proxy test",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.proxy",
-      "help": "Test the saved daemon proxy link against Cloudflare's public HTTPS trace.\n\nRunning this command explicitly authorizes bounded HTTPS checks to\nCloudflare's fixed public trace destination. When a proxy route is active,\nit compares the proxy leg against an independent direct control leg.\nResults are transient and are not saved.",
-      "params": [
-        {
-          "opts": [
-            "--expected-revision"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "int",
-          "help": "Test this saved revision without first reading current settings.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon proxy set",
-      "family": "daemon",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Configure this home's daemon proxy mode and exclusions.",
-      "params": []
-    },
-    {
-      "path": "daemon proxy set auto",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.proxy",
-      "help": "Set daemon proxy mode to auto with optional saved exclusions.",
-      "params": [
-        {
-          "opts": [
-            "--no-proxy"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": true,
-          "hidden": false,
-          "type": "str",
-          "help": "Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--expected-revision"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "int",
-          "help": "Expected current proxy revision; skips reading before writing.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon proxy set off",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.proxy",
-      "help": "Set daemon proxy mode to off (direct) with optional saved exclusions.",
-      "params": [
-        {
-          "opts": [
-            "--no-proxy"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": true,
-          "hidden": false,
-          "type": "str",
-          "help": "Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--expected-revision"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "int",
-          "help": "Expected current proxy revision; skips reading before writing.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "daemon proxy set custom",
-      "family": "daemon",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.daemon.proxy",
-      "help": "Set a custom daemon proxy endpoint read from stdin with optional exclusions.",
-      "params": [
-        {
-          "opts": [
-            "--stdin"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Read one custom proxy endpoint line from non-interactive stdin.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--no-proxy"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": true,
-          "hidden": false,
-          "type": "str",
-          "help": "Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--expected-revision"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "int",
-          "help": "Expected current proxy revision; skips reading before writing.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "socialware",
-      "family": "socialware",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Install and manage socialware applications (coming soon).",
-      "params": []
-    },
-    {
-      "path": "socialware install",
-      "family": "socialware",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.socialware.commands",
-      "help": "Application installation is retired; this entry will return in a future release.\n\nThe application install system (catalog, artifact download, manifests,\nreceipts and command mounting) was removed on 2026-10-03.  The command\nname stays reserved so scripts fail loudly with COMING_SOON instead of\nan unknown-command error; every argument and option is accepted and\nignored, and the command never reports success.",
-      "params": [
-        {
-          "opts": [
-            "names"
+            "--listen"
           ],
           "secondaryOpts": [],
           "required": false,
@@ -2868,8 +653,8 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Accepted and ignored.",
-          "nargs": -1,
+          "help": "Zenoh endpoint(s) to listen on, comma-separated (persisted in desired state; pass empty string to clear).",
+          "nargs": 1,
           "metavar": null,
           "default": null,
           "choices": [],
@@ -2878,54 +663,18 @@
         },
         {
           "opts": [
-            "--yes"
+            "--connect"
           ],
           "secondaryOpts": [],
           "required": false,
-          "isFlag": true,
+          "isFlag": false,
           "multiple": false,
           "hidden": false,
-          "type": "boolean",
-          "help": "Accepted and ignored.",
+          "type": "str",
+          "help": "Zenoh endpoint(s) to connect to, comma-separated (persisted in desired state; pass empty string to clear).",
           "nargs": 1,
           "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--check"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Accepted and ignored.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--force"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Accepted and ignored.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
+          "default": null,
           "choices": [],
           "min": null,
           "max": null
@@ -2947,41 +696,20 @@
           "choices": [],
           "min": null,
           "max": null
-        }
-      ]
-    },
-    {
-      "path": "provider",
-      "family": "provider",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Manage model service accounts and keys.",
-      "params": []
-    },
-    {
-      "path": "provider list",
-      "family": "provider",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.provider.commands",
-      "help": "List configured providers and the references available for logout.",
-      "params": [
+        },
         {
           "opts": [
-            "--provider"
+            "--service"
           ],
-          "secondaryOpts": [],
+          "secondaryOpts": [
+            "--no-service"
+          ],
           "required": false,
-          "isFlag": false,
+          "isFlag": true,
           "multiple": false,
           "hidden": false,
-          "type": "str",
-          "help": "Show only this provider ID.",
+          "type": "boolean",
+          "help": "Install the per-user launchd/systemd service. Without either flag, interactive init offers once and non-interactive init leaves it unchanged.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -2991,204 +719,18 @@
         },
         {
           "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Print the result as JSON.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "provider login",
-      "family": "provider",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.provider.commands",
-      "help": "Add an API key (hidden prompt or --stdin) or sign in to a subscription.",
-      "params": [
-        {
-          "opts": [
-            "provider"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Gateway preset ID or configured provider ID.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--stdin"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Read one API key line from non-interactive stdin.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--subscription"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Sign in to a subscription account; shows a link and a code and waits.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Print the result as JSON.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "provider logout",
-      "family": "provider",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.provider.commands",
-      "help": "Remove a single key or subscription account from a provider.",
-      "params": [
-        {
-          "opts": [
-            "provider"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Configured provider ID from provider list.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--key-id"
+            "--ready-timeout"
           ],
           "secondaryOpts": [],
           "required": false,
           "isFlag": false,
           "multiple": false,
           "hidden": false,
-          "type": "str",
-          "help": "Remove this key reference from provider list.",
+          "type": "float",
+          "help": "Seconds allowed without startup phase progress while the daemon reaches its serving boundary (socket bound, ping answering) before failing the start (env: MOBE_INIT_READY_TIMEOUT). Restore runs off this path and reports through ping's phase. Continuously advancing startup is bounded by a separate two-minute hard cap.",
           "nargs": 1,
           "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--account-id"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Remove this subscription account reference from provider list.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--yes"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Confirm removal without prompting.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Print the result as JSON.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
+          "default": 30.0,
           "choices": [],
           "min": null,
           "max": null
@@ -4998,131 +2540,6 @@
           "hidden": false,
           "type": "str",
           "help": "Member id as 'message group show' lists it, or the member's name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "config",
-      "family": "config",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": false,
-      "callbackModule": null,
-      "help": "Read and write operator switches in settings.json.",
-      "params": []
-    },
-    {
-      "path": "config get",
-      "family": "config",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.config.settings",
-      "help": "Show an operator switch, or all of them, as ``config set`` stores it.",
-      "params": [
-        {
-          "opts": [
-            "key"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Config key, as accepted by config set; omit to list every setting.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "config set",
-      "family": "config",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.config.settings",
-      "help": "Set an operator switch in settings.json.\n\n``autoUpgrade`` gates the daemon's scheduled self-upgrade.  A script\ninstall (install.sh / install.ps1) upgrades automatically unless this is\nexplicitly ``false``; developer installs never do.  The manual\n``mobe daemon upgrade`` is an operator's explicit act and stays ungated.\n\n``updateTrack`` is the script install's track.  It is stored in the\ninstaller receipt (``$XDG_CONFIG_HOME/mobe/install.json``), not in\nsettings.json: it belongs to the installation, not to one home.\n\n``forwarding.mode`` is the durable forwarding switch: ``auto`` (the\ndefault) forwards through the sidecar on a sidecar-joined home, ``off``\ndisables it -- including any explicit or generated forwarding variables\n-- and ``on`` refuses to start the daemon without it.\n``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes\neffect on the next daemon start.",
-      "params": [
-        {
-          "opts": [
-            "key"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Config key (supported: autoUpgrade, updateTrack, forwarding.mode, org.fetchSource, dispatch.reminder, modelBinding.operationLimit).",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "value"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "New value (autoUpgrade: true|false; updateTrack: stable|nightly|internal; forwarding.mode: off|auto|on; org.fetchSource: mesh|orgfs; dispatch.reminder: text, empty disables).",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9193,6 +6610,2580 @@
           "hidden": false,
           "type": "str",
           "help": "Audit reason.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "provider",
+      "family": "provider",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Manage model service accounts and keys.",
+      "params": []
+    },
+    {
+      "path": "provider list",
+      "family": "provider",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.provider.commands",
+      "help": "List configured providers and the references available for logout.",
+      "params": [
+        {
+          "opts": [
+            "--provider"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Show only this provider ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Print the result as JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "provider login",
+      "family": "provider",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.provider.commands",
+      "help": "Add an API key (hidden prompt or --stdin) or sign in to a subscription.",
+      "params": [
+        {
+          "opts": [
+            "provider"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Gateway preset ID or configured provider ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--stdin"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Read one API key line from non-interactive stdin.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--subscription"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Sign in to a subscription account; shows a link and a code and waits.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Print the result as JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "provider logout",
+      "family": "provider",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.provider.commands",
+      "help": "Remove a single key or subscription account from a provider.",
+      "params": [
+        {
+          "opts": [
+            "provider"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured provider ID from provider list.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--key-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Remove this key reference from provider list.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--account-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Remove this subscription account reference from provider list.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--yes"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Confirm removal without prompting.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Print the result as JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter",
+      "family": "adapter",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Manage external-platform adapters.",
+      "params": []
+    },
+    {
+      "path": "adapter downgrade-state",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.admin",
+      "help": "Offline: restore pre-migration schema 2 before installing an older binary.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter add",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.admin",
+      "help": "Create or adopt a Lark App and register it as an adapter.\n\nWith no existing-App parameters, run the official human-authorized App\nonboarding flow.  Supplying --app-id selects the registration-only path:\nthe App secret comes from --secret-file, stdin, or the hidden prompt and no\nplatform App is created or changed.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Gateway name; also names the credential file lark-<name>.json.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--app-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Register this existing Lark App instead of onboarding one.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--new"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Always create a new App, ignoring MOBE_LARK_APP_ID/SECRET.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--route"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Direct route as name=native_chat_id; repeatable.",
+          "nargs": 1,
+          "metavar": null,
+          "default": [],
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--default-route"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Route name to use as the gateway default.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--secret-file"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "path",
+          "help": "For --app-id, read the existing App secret from this file. Never pass the secret on the command line; use this flag, stdin, or the hidden prompt.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--force"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Overwrite an existing adapter of the same name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter remove",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.admin",
+      "help": "De-register an external-platform (Lark) adapter from local config.\n\nThe adapter must be stopped first ('mobe adapter stop <name>'), or pass\n--force to stop it as part of the removal. Removes the channels.json\ngateway entry, the secrets/lark-<name>.json credential and the\ndesired-state harness entry. Agent cell documents that bind the adapter\nare left unchanged ('mobe agent cell apply' edits them). A running\ndaemon forgets the adapter from 'mobe adapter list' after 'mobe\nadapter reload' (it keeps a snapshot of the gateway list).",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Gateway name to de-register.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--force"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Stop a running adapter first, then remove it.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter start",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.admin",
+      "help": "Start an external-platform adapter.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": null,
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter stop",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.admin",
+      "help": "Stop an external-platform adapter.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": null,
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter status",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.admin",
+      "help": "Show one adapter; nextRetryAt is a daemon-monotonic deadline, not Unix time.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": null,
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter reload",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.admin",
+      "help": "Reload adapter configs into the running daemon (incremental).",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter list",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.admin",
+      "help": "List external-platform adapters.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter route",
+      "family": "adapter",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Manage one adapter's outbound routes (named chats of that adapter).",
+      "params": []
+    },
+    {
+      "path": "adapter route list",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.routes",
+      "help": "Show the routes bound on one adapter, as the daemon reports them.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter route candidates",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.routes",
+      "help": "List the chat ids this adapter has already seen inbound traffic from.\n\nThis is the machine-side answer to \"which chat should a first route point\nat\": the user talks to the bot once and the id is observed, instead of being\ncopied by hand.  Read-only by construction -- it never creates adapter state.\nThe adapter must be configured.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter route add",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.routes",
+      "help": "Bind one outbound route on an existing adapter.\n\nTouches only ``channels.json`` -- never the App credential -- and the daemon\nreloads the adapter. A route name that is already bound is refused; remove\nit first to point it at another chat.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "route"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Route as name=native_chat_id (the chat/user id to send to).",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--default"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Also make this the gateway's default route.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter route remove",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.routes",
+      "help": "Unbind one outbound route from an adapter.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "route_name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Route name to unbind.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--force"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Remove even when it is the default route (clears the default).",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter identities",
+      "family": "adapter",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Record and query platform-identity mappings (who is who): platform id ↔ display name, with provenance and confidence. Identity lookups run on recorded data, never on live-chat deduction.",
+      "params": []
+    },
+    {
+      "path": "adapter identities sync",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.data",
+      "help": "Enumerate this adapter's identities from the platform into the store.\n\nRecords the App itself, its bot open_id, and every member of every group\nthe App belongs to — draining every pagination cursor (a truncated member\nview once produced a confidently wrong who-is-who). Uses the adapter's\nown App credential: open_ids are namespaced per App, so ids enumerated\nthrough any other App would never match this adapter's events. Read-only\nplatform calls; nothing is sent to any chat.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured Lark adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter identities list",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.data",
+      "help": "List recorded identities for one adapter's namespace.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Lark adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--kind"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Filter by identity kind: user, bot or app.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter identities find",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.data",
+      "help": "Find recorded identities by display name and/or platform id.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Lark adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--name"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Display-name substring to search for.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Exact platform id (open_id or app_id).",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter media",
+      "family": "adapter",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Retrieve platform media referenced by inbound stand-ins. Image and file messages reach agents as labels carrying a ref:<message_id>/<key> handle (shell-aware for forwards); 'media get' turns that handle into a local file on demand (directed pull — nothing is auto-inlined).",
+      "params": []
+    },
+    {
+      "path": "adapter media get",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.data",
+      "help": "Download one referenced image/file via the adapter's own credential.\n\nWorks for refs harvested anywhere a stand-in appears — direct messages,\nrich-text posts, and merge-forward children at any nesting depth. A\nforwarded ref retains the child id and names the top-level shell required\nby Lark's resource endpoint. The payload is stored under\n<mobe-home>/media/<adapter>/ (0700) and the local path is printed.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured Lark adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "ref"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Media reference exactly as printed in the stand-in label: <message_id>/<key> or <shell_id>/<child_id>/<key>, optionally prefixed with 'ref:'.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter scopes",
+      "family": "adapter",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Inspect and authorize Lark App tenant scopes.",
+      "params": []
+    },
+    {
+      "path": "adapter scopes check",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.admin",
+      "help": "Inventory declared and tenant-authorized Lark App scopes.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured Lark adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter scopes authorize",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.authorize",
+      "help": "Get the App's scopes authorized by the tenant.\n\nDefault: ask the tenant admin to approve the scopes the App has *already*\ndeclared (the v6 scopes/apply endpoint). It cannot add an undeclared scope,\npublish an App version, or approve the request; the returned official URL is\nthe manual administrator handoff. An App with nothing declared but\nunapproved therefore comes back as 'nothing_to_request'.\n\n--interactive instead runs the official device-authorization flow against\nthis adapter's existing App and prints a verification link. Because the\nscope/event declaration rides along with that link as the 'addons'\nparameter, one confirmation both declares and authorizes the scopes -- which\nis the only way to reach a capability the App never declared. The link goes\nto stderr, so '--json' stdout stays exactly one JSON value.\n\nOptional capabilities are never requested implicitly: pass --capability\ngroup-history to include im:message.group_msg, which lets the App read every\nmessage in its groups rather than only @-mentions.\n\n--scope is a separate, link-only handoff for already-known scope names. It\ncannot be combined with --interactive or --capability and never calls a\nLark API.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured Lark adapter name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--interactive"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Mint a one-click authorization link that declares AND authorizes the scopes, instead of only requesting already-declared ones.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--capability"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Optional gateway capability to add to an --interactive request; repeatable. Required capabilities are always included. See 'mobe adapter scopes check <name>' for the capability ids.",
+          "nargs": 1,
+          "metavar": null,
+          "default": [],
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--scope"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Generate a preselected administrator permission link for this scope; repeatable. Does not call Lark or change declared capabilities.",
+          "nargs": 1,
+          "metavar": null,
+          "default": [],
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter user-auth",
+      "family": "adapter",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Watch the lark-cli USER credential: detect expiry, walk the device flow to 'one click away', and push the link to a human.",
+      "params": []
+    },
+    {
+      "path": "adapter user-auth check",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.lark_auth",
+      "help": "Check the lark-cli user identity; escalate to a one-click link.\n\n* ready/valid -> silent ok, nobody is bothered;\n* needs_refresh -> one side-effect-free read triggers lark-cli's lazy\n  refresh; if that recovers the token, still silent (this is the\n  unattended path and it never notifies);\n* missing/dead refresh -> `lark-cli auth login --no-wait` mints a\n  verification link that is pushed to --notify-route, then\n  `mobe adapter user-auth complete` finishes the flow after the human clicks.\n  Re-notification is cooled down per app (default 1h) and a still-valid\n  pending link is never replaced by a newer one.",
+      "params": [
+        {
+          "opts": [
+            "--notify-route"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Adapter route name (as in `mobe adapter route list`) that receives the authorization link. Precedence: this flag > $MOBE_LARK_REAUTH_NOTIFY_ROUTE > the route remembered from an earlier run. Without one, the link only lands in the local state file and this command's output.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--from"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Registered local identity the notification is sent from ($MOBE_LARK_REAUTH_FROM is the fallback). Required for delivery.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--domain"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Business domain(s) to request when re-authorization is needed; repeatable. Default: all (a default, not a law -- whether a fresh login restores previously granted scopes is unverified).",
+          "nargs": 1,
+          "metavar": null,
+          "default": [],
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "adapter user-auth complete",
+      "family": "adapter",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.adapter.lark_auth",
+      "help": "Finish a pending device flow after the human clicked the link.\n\nPolls the pending device code (from the 0600 state file) until the\nplatform confirms the authorization or the code expires; on success the\nremembered route gets a single all-clear notice.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "config",
+      "family": "config",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Read and write operator switches in settings.json.",
+      "params": []
+    },
+    {
+      "path": "config get",
+      "family": "config",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.config.settings",
+      "help": "Show an operator switch, or all of them, as ``config set`` stores it.",
+      "params": [
+        {
+          "opts": [
+            "key"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Config key, as accepted by config set; omit to list every setting.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "config set",
+      "family": "config",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.config.settings",
+      "help": "Set an operator switch in settings.json.\n\n``autoUpgrade`` gates the daemon's scheduled self-upgrade.  A script\ninstall (install.sh / install.ps1) upgrades automatically unless this is\nexplicitly ``false``; developer installs never do.  The manual\n``mobe daemon upgrade`` is an operator's explicit act and stays ungated.\n\n``updateTrack`` is the script install's track.  It is stored in the\ninstaller receipt (``$XDG_CONFIG_HOME/mobe/install.json``), not in\nsettings.json: it belongs to the installation, not to one home.\n\n``forwarding.mode`` is the durable forwarding switch: ``auto`` (the\ndefault) forwards through the sidecar on a sidecar-joined home, ``off``\ndisables it -- including any explicit or generated forwarding variables\n-- and ``on`` refuses to start the daemon without it.\n``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes\neffect on the next daemon start.",
+      "params": [
+        {
+          "opts": [
+            "key"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Config key (supported: autoUpgrade, updateTrack, forwarding.mode, org.fetchSource, dispatch.reminder, modelBinding.operationLimit).",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "value"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "New value (autoUpgrade: true|false; updateTrack: stable|nightly|internal; forwarding.mode: off|auto|on; org.fetchSource: mesh|orgfs; dispatch.reminder: text, empty disables).",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon",
+      "family": "daemon",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Run, stop, start, and inspect the Harness daemon.",
+      "params": []
+    },
+    {
+      "path": "daemon status",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.commands",
+      "help": "Show exactly the daemon portion of ``mobe daemon status``.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon start",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.commands",
+      "help": "Start the daemon in the background and return once it is serving.\n\nThis is the same launch primitive ``init`` uses.  Use ``daemon run`` when a\nsupervisor or process manager owns the foreground daemon process.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon run",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.commands",
+      "help": "Run the daemon in the foreground until SIGINT or SIGTERM (debug/process manager).",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON after shutdown.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--bootstrap"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Explicitly cold-start an empty home and become its daemon (same process).",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon stop",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.commands",
+      "help": "Ask the isolated daemon owning this socket to stop gracefully.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expected-epoch"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Refuse to stop a different daemon generation.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon restart",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.restart",
+      "help": "Safely stop and start the daemon, reporting interrupted worker turns.",
+      "params": [
+        {
+          "opts": [
+            "--yes"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Restart even when active worker turns will be interrupted.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon service",
+      "family": "daemon",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Install, remove, and inspect the per-user daemon supervisor service.",
+      "params": []
+    },
+    {
+      "path": "daemon service status",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.service",
+      "help": "Inspect service ownership, rendered configuration, and process custody.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon service install",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.service",
+      "help": "Install and bootstrap the owned per-user service.",
+      "params": [
+        {
+          "opts": [
+            "--yes"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Confirm service installation.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon service uninstall",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.service",
+      "help": "Unload and remove only an attributable mobe service file.",
+      "params": [
+        {
+          "opts": [
+            "--yes"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Confirm service removal.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon upgrade",
+      "family": "upgrade",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.upgrade.commands",
+      "help": "Upgrade the whole installation and manage automatic upgrades.",
+      "params": [
+        {
+          "opts": [
+            "--force"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Reinstall the track's wheel even when it is the installed one.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--allow-downgrade"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Install the track's wheel even when it is older than the installed version.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--no-restart"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Install the wheel but leave an existing daemon on its current code.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon upgrade status",
+      "family": "upgrade",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.upgrade.autoupdate",
+      "help": "Show whether automatic upgrade is on, when it runs, and what it last did.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon upgrade apply",
+      "family": "upgrade",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.upgrade.autoupdate",
+      "help": "Restart the daemon onto the version the timer installed.\n\nThe timer starts this by itself when no agent turn is open; run it yourself\nto restart now.  With nothing pending it does nothing.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon upgrade run",
+      "family": "upgrade",
+      "kind": "leaf",
+      "hidden": true,
+      "directHidden": true,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.upgrade.autoupdate",
+      "help": "Timer entry point: upgrade from the track, record the run, restart when idle.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy",
+      "family": "daemon",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Inspect and configure this home's daemon proxy.",
+      "params": []
+    },
+    {
+      "path": "daemon proxy show",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Show this home's saved daemon proxy settings and resolved source.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy reset",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Reset daemon proxy settings to auto mode with no saved exclusions.",
+      "params": [
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Expected current proxy revision; skips reading before writing.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy test",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Test the saved daemon proxy link against Cloudflare's public HTTPS trace.\n\nRunning this command explicitly authorizes bounded HTTPS checks to\nCloudflare's fixed public trace destination. When a proxy route is active,\nit compares the proxy leg against an independent direct control leg.\nResults are transient and are not saved.",
+      "params": [
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Test this saved revision without first reading current settings.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy set",
+      "family": "daemon",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Configure this home's daemon proxy mode and exclusions.",
+      "params": []
+    },
+    {
+      "path": "daemon proxy set auto",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Set daemon proxy mode to auto with optional saved exclusions.",
+      "params": [
+        {
+          "opts": [
+            "--no-proxy"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Expected current proxy revision; skips reading before writing.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy set off",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Set daemon proxy mode to off (direct) with optional saved exclusions.",
+      "params": [
+        {
+          "opts": [
+            "--no-proxy"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Expected current proxy revision; skips reading before writing.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy set custom",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Set a custom daemon proxy endpoint read from stdin with optional exclusions.",
+      "params": [
+        {
+          "opts": [
+            "--stdin"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Read one custom proxy endpoint line from non-interactive stdin.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--no-proxy"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Expected current proxy revision; skips reading before writing.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -16194,110 +16185,6 @@
       ]
     },
     {
-      "path": "init",
-      "family": "init",
-      "kind": "group",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.init.init",
-      "help": "Initialize home and daemon.",
-      "params": [
-        {
-          "opts": [
-            "--listen"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Zenoh endpoint(s) to listen on, comma-separated (persisted in desired state; pass empty string to clear).",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--connect"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Zenoh endpoint(s) to connect to, comma-separated (persisted in desired state; pass empty string to clear).",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--service"
-          ],
-          "secondaryOpts": [
-            "--no-service"
-          ],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Install the per-user launchd/systemd service. Without either flag, interactive init offers once and non-interactive init leaves it unchanged.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--ready-timeout"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "float",
-          "help": "Seconds allowed without startup phase progress while the daemon reaches its serving boundary (socket bound, ping answering) before failing the start (env: MOBE_INIT_READY_TIMEOUT). Restore runs off this path and reports through ping's phase. Continuously advancing startup is bounded by a separate two-minute hard cap.",
-          "nargs": 1,
-          "metavar": null,
-          "default": 30.0,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
       "path": "user",
       "family": "user",
       "kind": "group",
@@ -17629,6 +17516,119 @@
           "nargs": 1,
           "metavar": null,
           "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "socialware",
+      "family": "socialware",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Install and manage socialware applications (coming soon).",
+      "params": []
+    },
+    {
+      "path": "socialware install",
+      "family": "socialware",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.socialware.commands",
+      "help": "Application installation is retired; this entry will return in a future release.\n\nThe application install system (catalog, artifact download, manifests,\nreceipts and command mounting) was removed on 2026-10-03.  The command\nname stays reserved so scripts fail loudly with COMING_SOON instead of\nan unknown-command error; every argument and option is accepted and\nignored, and the command never reports success.",
+      "params": [
+        {
+          "opts": [
+            "names"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Accepted and ignored.",
+          "nargs": -1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--yes"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Accepted and ignored.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--check"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Accepted and ignored.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--force"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Accepted and ignored.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
           "choices": [],
           "min": null,
           "max": null
