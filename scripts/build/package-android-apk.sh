@@ -17,6 +17,16 @@
 #   without it the soft keyboard neither resizes nor pans the window, covers the
 #   lower pairing form, and the WebView's 100dvh scroll container cannot bring
 #   发起配对 above the keyboard.
+# - versionName and versionCode (#1373 follow-up, 2026-12-20): versionName is the
+#   repository VERSION file verbatim (four parts, such as 0.5.6.3; Android allows
+#   any string, unlike CFBundleShortVersionString), so a packaged APK no longer
+#   reports a stale hard-coded version. versionCode comes from
+#   MOBE_ANDROID_VERSION_CODE (an integer from 1 to 2100000000, the Play limit;
+#   default 1 for local builds); package-clients.yml passes
+#   run_number * 100 + run_attempt so every later CI build has a higher code and
+#   installs as an upgrade over an earlier one. Both are checked before any
+#   toolchain check, written into build.gradle.kts and the raw manifest, and read
+#   back from the signed APK with aapt2 dump badging. Signing keys are unchanged.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,7 +43,9 @@ required env: MOBE_ANDROID_OUT, ANDROID_SDK_ROOT, ANDROID_NDK_ROOT, JAVA_HOME
 optional env: GO_BIN, CARGO_BIN, RUSTC_BIN, CARGO_HOME, GOMODCACHE, GRADLE_BIN,
   MOBE_ANDROID_GRADLE_DIST_ZIP, MOBE_ANDROID_API (default 34), MOBE_ANDROID_BUILD_TOOLS,
   MOBE_ANDROID_KEYSTORE (fail-closed if set and missing), MOBE_ANDROID_KEY_ALIAS,
-  MOBE_ANDROID_STORE_PASS (passed via env), MOBE_SKIP_GUI_BUILD
+  MOBE_ANDROID_STORE_PASS (passed via env), MOBE_SKIP_GUI_BUILD,
+  MOBE_ANDROID_VERSION_CODE (integer 1..2100000000, default 1)
+versionName is read from the repository VERSION file.
 EOF
 }
 
@@ -88,6 +100,13 @@ case "$ABI_MODE" in
         fail "unsupported target ABI mode: $ABI_MODE (expected: arm64 or x86_64)"
         ;;
 esac
+
+VERSION_NAME="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+[[ "$VERSION_NAME" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2,3}$ ]] || \
+    fail "VERSION must be three or four dot-separated integers, got: '$VERSION_NAME'"
+VERSION_CODE="${MOBE_ANDROID_VERSION_CODE:-1}"
+[[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE <= 2100000000 )) || \
+    fail "MOBE_ANDROID_VERSION_CODE must be an integer from 1 to 2100000000, got: '$VERSION_CODE'"
 
 OUT="${MOBE_ANDROID_OUT:-}"
 [[ -n "$OUT" ]] || fail "MOBE_ANDROID_OUT is required and must point to an isolated directory"
@@ -187,7 +206,8 @@ BUILD_TOOLS_DIR="$(resolve_build_tools)"
 ZIPALIGN_BIN="$BUILD_TOOLS_DIR/zipalign"
 APKSIGNER_BIN="$BUILD_TOOLS_DIR/apksigner"
 DEXDUMP_BIN="$BUILD_TOOLS_DIR/dexdump"
-for tool in "$ZIPALIGN_BIN" "$APKSIGNER_BIN" "$DEXDUMP_BIN"; do
+AAPT2_BIN="$BUILD_TOOLS_DIR/aapt2"
+for tool in "$ZIPALIGN_BIN" "$APKSIGNER_BIN" "$DEXDUMP_BIN" "$AAPT2_BIN"; do
     [[ -x "$tool" ]] || fail "missing Android build tool: $tool"
 done
 
@@ -343,7 +363,7 @@ android {
   namespace = "app.mobe.mobile"; compileSdk = $API_LEVEL
   defaultConfig {
     applicationId = "app.mobe.mobile"; minSdk = 26; targetSdk = $API_LEVEL
-    versionCode = 1; versionName = "0.2.0"
+    versionCode = $VERSION_CODE; versionName = "$VERSION_NAME"
     ndk { abiFilters += listOf("$ANDROID_ABI") }
   }
   buildTypes { getByName("release") { isMinifyEnabled = false } }
@@ -424,10 +444,15 @@ for cls in "Lapp/mobe/mobile/MainActivity;" "Lapp/mobe/mobile/TauriActivity;" "L
     grep -Fq "$cls" "$DEX_CLASSES_LOG" || fail "missing required Tauri/Wry host class in DEX: $cls"
 done
 
+BADGING_LOG="$OUT/aapt2-badging.txt"
+"$AAPT2_BIN" dump badging "$SIGNED_APK" > "$BADGING_LOG"
+grep -Fq "package: name='app.mobe.mobile' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$BADGING_LOG" || \
+    fail "signed APK does not carry versionCode $VERSION_CODE and versionName $VERSION_NAME: $(head -n 1 "$BADGING_LOG")"
+
 MANIFEST_PATH="$OUT/manifest.json"
-run_python - "$SIGNED_APK" "$SHELL_SO_STAGED" "$TAILCAT_SO" "$ROOT/gui/dist/index.html" "$VERIFY_LOG" "$DEX_CLASSES_LOG" "$MANIFEST_PATH" "$API_LEVEL" "$ANDROID_ABI" <<'PY'
+run_python - "$SIGNED_APK" "$SHELL_SO_STAGED" "$TAILCAT_SO" "$ROOT/gui/dist/index.html" "$VERIFY_LOG" "$DEX_CLASSES_LOG" "$MANIFEST_PATH" "$API_LEVEL" "$ANDROID_ABI" "$VERSION_NAME" "$VERSION_CODE" <<'PY'
 import hashlib, json, os, sys, zipfile
-apk, shell_so, tailcat_so, idx_html, v_log, d_log, m_path, api, abi = sys.argv[1:]
+apk, shell_so, tailcat_so, idx_html, v_log, d_log, m_path, api, abi, version_name, version_code = sys.argv[1:]
 def sha(p):
     h = hashlib.sha256()
     with open(p, "rb") as f:
@@ -439,7 +464,7 @@ v_lines = [l.strip() for l in open(v_log, encoding="utf-8") if l.strip()]
 dex_txt = open(d_log, encoding="utf-8").read()
 req = ["Lapp/mobe/mobile/MainActivity;", "Lapp/mobe/mobile/TauriActivity;", "Lapp/mobe/mobile/WryActivity;", "Lapp/mobe/mobile/Rust;", "Lapp/mobe/mobile/RustWebView;", "Lapp/mobe/mobile/Ipc;"]
 manifest = {
-    "platform": "android", "packageId": "app.mobe.mobile", "versionName": "0.2.0",
+    "platform": "android", "packageId": "app.mobe.mobile", "versionName": version_name, "versionCode": int(version_code),
     "minSdk": 26, "targetSdk": int(api), "abis": [abi],
     "apk": {"path": apk, "bytes": os.path.getsize(apk), "sha256": sha(apk)},
     "embeddedLibraries": {
