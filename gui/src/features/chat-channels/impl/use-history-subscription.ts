@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { GuiCapabilities } from '../../../app/capabilities';
+import { isCanonicalUserUri } from '../../../lib/user-address';
 
 interface HistoryReader {
   refresh(): Promise<void>;
@@ -10,11 +11,13 @@ export function useHistorySubscription(
   reader: HistoryReader | null,
   documentId: string | null,
   watchHistory: GuiCapabilities['watchHistory'],
+  waitingPeer?: string | null,
 ): boolean {
-  const scope = useMemo(() => ({ reader, documentId, watchHistory }), [reader, documentId, watchHistory]);
+  const target = documentId ?? (isCanonicalUserUri(waitingPeer) ? waitingPeer : null);
+  const scope = useMemo(() => ({ reader, target, watchHistory }), [reader, target, watchHistory]);
   const [interrupted, setInterrupted] = useState<typeof scope | null>(null);
   useEffect(() => {
-    const { reader, documentId, watchHistory } = scope;
+    const { reader, target, watchHistory } = scope;
     if (!reader) return;
     let active = true;
     let hidden = document.visibilityState === 'hidden';
@@ -24,7 +27,7 @@ export function useHistorySubscription(
       if (wasHidden && !hidden) void reader.refresh();
     };
     document.addEventListener('visibilitychange', foreground);
-    const stop = documentId && watchHistory ? watchHistory(documentId, kind => {
+    const stop = target && watchHistory ? watchHistory(target, kind => {
       if (!active || document.visibilityState === 'hidden') return;
       if (kind === 'interrupted') {
         setInterrupted(scope);

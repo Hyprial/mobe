@@ -112,3 +112,26 @@ it('streams on WebViews without AbortSignal.any and still aborts on retirement',
     if (original) Object.defineProperty(AbortSignal, 'any', original);
   }
 });
+
+it('watches one direct peer until its document opens and ignores late peer notices', async () => {
+  const { connection, streams } = fixture();
+  const notify = vi.fn();
+  const directPeer = 'user:u.ou_aaaaaaaaaaaaaaaa';
+  const releasePeer = connection.watchHistory!(directPeer, notify);
+  try {
+    await Promise.resolve();
+    expect(streams[0].params).toEqual({ directPeer });
+    streams[0].emit({});
+    streams[0].emit({ type: 'reset', reason: 'resync', seq: 2 });
+    connection.watchHistory!(doc, notify);
+    releasePeer();
+    await Promise.resolve();
+    expect(streams[0].signal.aborted).toBe(true);
+    expect(streams[1].params).toEqual({ conversationId: doc });
+    streams[0].emit({ type: 'reset', reason: 'resync', seq: 3 });
+    streams[1].emit({});
+    expect(notify.mock.calls).toEqual([['reset'], ['reset'], ['reset']]);
+  } finally {
+    connection.retire();
+  }
+});

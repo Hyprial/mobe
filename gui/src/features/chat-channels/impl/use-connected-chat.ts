@@ -28,6 +28,9 @@ export function useConnectedChat(
   }, [controller]);
   const { activeTargetId, entries } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const entry = activeTargetId ? entries[activeTargetId] : undefined;
-  useHistorySubscription(entry && !entry.historyRevoked ? controller : null, entry?.documentId ?? null, capabilities.watchHistory);
+  useHistorySubscription(
+    entry && !entry.historyRevoked ? controller : null, entry?.documentId ?? null, capabilities.watchHistory,
+    entry && !entry.conversationId ? activeTargetId : null,
+  );
   return controller;
 }

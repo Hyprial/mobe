@@ -44963,9 +44963,21 @@
    "owner": "daemon.catalog",
    "paramsSchema": {
     "additionalProperties": false,
+    "not": {
+     "required": [
+      "conversationId",
+      "directPeer"
+     ],
+     "type": "object"
+    },
     "properties": {
      "conversationId": {
       "pattern": "^[cg]\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "directPeer": {
+      "minLength": 1,
+      "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
       "type": "string"
      },
      "from": {

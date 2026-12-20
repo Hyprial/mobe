@@ -21,6 +21,8 @@ from tests.daemon.conversations.group_messages.group_message_support import (
 )
 from tests.daemon.delivery.message.history_support import _cell, _deliver, harness as harness
 from tests.daemon.onboarding.wire.wire_support import OwnerlessHome, ServedWire
+from tests.daemon.transport.inbox.test_direct_peer import people as people
+from tests.daemon.transport.inbox.test_user_direct import ALICE, BOB
 from tests.support.golden.app import golden_daemon as golden_daemon
 from tests.support.runtime._tmp import mobe_test_tmp_root
 
@@ -95,6 +97,7 @@ def test_group_append_wakes_only_its_document_and_leaves_unary_ipc_available(gol
     ({"from": "user:someone-else"}, True, "SENDER_NOT_AUTHENTICATED"),
     ({"from": OWNER}, False, "SENDER_NOT_AUTHENTICATED"),
     ({"from": OWNER, "sessionRef": "agent"}, True, "INVALID_ARGUMENT"),
+    ({"from": OWNER, "conversationId": mint_group_id(b"other"), "directPeer": ALICE}, True, "INVALID_ARGUMENT"),
     ({"from": OWNER, "conversationId": "../file"}, True, "INVALID_ARGUMENT"),
     ({"from": OWNER, "conversationId": mint_group_id(b"missing")}, True, "CONVERSATION_NOT_MEMBER"),
 ])
@@ -161,6 +164,8 @@ def test_ownerless_bootstrap_only_accepts_directory_and_closes_on_promotion(monk
             try:
                 with request(host, serverStream=True) as wrong_owner:
                     assert read_frame(wrong_owner)["error"]["code"] == "INVALID_ARGUMENT"
+                with request(host, params={"directPeer": ALICE}, serverStream=True) as peer:
+                    assert read_frame(peer)["error"]["code"] == "INVALID_ARGUMENT"
                 with request(host, params={}, serverStream=True) as stream:
                     assert read_frame(stream)["result"] == {
                         "seq": 1, "type": "reset", "reason": "open",
@@ -205,3 +210,67 @@ def test_heartbeat_does_not_read_history_and_expiry_closes():
         stream._expiry = 0
         assert stream.next_frame(lambda: False)["result"]["reason"] == "expiry"
         assert stream.next_frame(lambda: False) is None
+
+
+def test_first_incoming_commit_resets_only_its_operator_pair(people, monkeypatch):
+    from tests.daemon.transport.inbox.test_history_receipt import send
+
+    first, second = people
+    service = second._inbox_coordinator._active_handler._service
+    monkeypatch.setattr(service, "_on_history_commit", second._notify_inbox_history)
+    owner = "user:" + second.owner
+    monkeypatch.setattr(second, "_is_local_operator", lambda *_, **_desktop: True)
+    peer = {"from": owner, "directPeer": ALICE}
+    other = {"from": owner, "directPeer": "user:u.00000000-0000-4000-8000-000000000003"}
+    with (
+        serving(second),
+        request(second, params=peer, serverStream=True) as stream,
+        request(second, params=other, serverStream=True) as unrelated,
+        request(second, params={"from": owner}, serverStream=True) as catalog,
+    ):
+        for connection in (stream, unrelated, catalog):
+            assert read_frame(connection)["result"]["reason"] == "open"
+        receipt = send(first)
+        assert read_frame(stream)["result"] == {
+            "type": "reset", "reason": "resync", "seq": 2, "epoch": second.epoch, "phase": "serving",
+        }
+        assert [row.message_id for row in second._inbox.pending_messages(BOB)] == [receipt["messageId"]]
+        second._readiness_first_round.set()
+        second._subscriptions.catalog_changed()
+        for connection in (unrelated, catalog):
+            assert read_frame(connection)["result"]["type"] == "catalog"
+
+
+@pytest.mark.parametrize("peer", [None, "", "user:alias", "agent:owner:node:worker", BOB, ALICE + " "])
+def test_peer_subscription_rejects_invalid_self_or_unbound_selectors(people, monkeypatch, peer):
+    app = people[1]
+    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
+    params = {"from": "user:" + app.owner, "directPeer": peer}
+    with serving(app), request(app, params=params, serverStream=True) as stream:
+        assert read_frame(stream)["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_peer_subscription_requires_an_active_bound_operator(people, monkeypatch):
+    app = people[1]
+    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
+    monkeypatch.setattr(app, "_bound_inbox_uid", lambda: None)
+    params = {"from": "user:" + app.owner, "directPeer": ALICE}
+    with serving(app), request(app, params=params, serverStream=True) as stream:
+        assert read_frame(stream)["error"]["code"] == "SENDER_NOT_AUTHENTICATED"
+
+
+@pytest.mark.parametrize("change", ["logout", "relogin"])
+def test_peer_subscription_drops_notices_after_binding_changes(people, monkeypatch, change):
+    from mobe.core.app.application.messaging.inbox_surface.history import receipts
+
+    app = people[1]
+    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
+    params = {"from": "user:" + app.owner, "directPeer": ALICE}
+    with serving(app), request(app, params=params, serverStream=True) as stream:
+        assert read_frame(stream)["result"]["reason"] == "open"
+        if change == "relogin":
+            generation = receipts.read_login_generation(app.mobe_home)
+            monkeypatch.setattr(receipts, "read_login_generation", lambda _: generation + 1)
+        else:
+            monkeypatch.setattr(app, "_bound_inbox_uid", lambda: None)
+        assert stream.recv(1) == b""

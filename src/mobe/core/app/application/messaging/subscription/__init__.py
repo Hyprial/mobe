@@ -6,7 +6,10 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any
 
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_cell_id_segment, is_group_id_segment
+from mobe.kernel import (
+    DaemonRequestError, canonical_user_uri, ipc_errors, is_cell_id_segment, is_group_id_segment,
+    is_user_id_segment, parse_user_uri,
+)
 
 from .hub import Subscription, SubscriptionHub
 
@@ -14,8 +17,8 @@ if TYPE_CHECKING:
     from mobe.core.domain.messaging.interface import InboxMessage
 
 
-def subscription_params(params: object, *, bootstrap: bool = False) -> tuple[str | None, str | None]:
-    allowed = set() if bootstrap else {"from", "conversationId"}
+def subscription_params(params: object, *, bootstrap: bool = False) -> tuple[str | None, str | None, str | None]:
+    allowed = set() if bootstrap else {"from", "conversationId", "directPeer"}
     if not isinstance(params, Mapping) or set(params) - allowed:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Invalid subscription parameters")
     subject = params.get("from")
@@ -26,7 +29,12 @@ def subscription_params(params: object, *, bootstrap: bool = False) -> tuple[str
         not isinstance(document, str) or not (is_cell_id_segment(document) or is_group_id_segment(document))
     ):
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Invalid conversation document identifier")
-    return subject, document
+    peer = params.get("directPeer")
+    if "directPeer" in params and (
+        document is not None or not isinstance(peer, str) or not is_user_id_segment(parse_user_uri(peer) or "")
+    ):
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Invalid direct peer scope")
+    return subject, document, peer
 
 
 def require_authorized(authorize: Callable[[], bool]) -> None:
@@ -70,17 +78,35 @@ class _SubscriptionMixin:
         self: Any, params: Mapping[str, Any], *, authorize: Callable[[], bool],
     ) -> AbstractContextManager[Subscription]:
         """Open from a dedicated transport with an already bound admission callback."""
-        owner, document = subscription_params(params)
+        from ..inbox_surface.history.receipts import operator_binding
+
+        owner, document, peer = subscription_params(params)
         assert owner is not None
-        caller = {"from": owner}
+        binding = None
+        reader = None
+        direct = None
 
         def verify() -> None:
             if self.stop_event.is_set():
                 raise ipc_errors.DaemonUnavailableError("Daemon is stopping")
             require_authorized(lambda: owner == canonical_user_uri(self.owner) and authorize())
+            if binding is not None:
+                require_authorized(lambda: operator_binding(self, reader) == binding)
 
         verify()
-        subject = self._history_caller("conversations.history", caller, "ipc").subject if document else owner
+        subject = owner
+        if document or peer:
+            reader = self._history_caller("conversations.history", {"from": owner}, "ipc")
+            subject = reader.subject
+        if peer:
+            if not self._restore_done.is_set() or self._inbox is None:
+                raise DaemonRequestError(ipc_errors.DAEMON_NOT_READY, "Conversation discovery unavailable during restore")
+            binding = operator_binding(self, reader)
+            if binding is None:
+                raise self._sender_not_authenticated(subject)
+            if binding[0] == peer:
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "A direct peer must be a different user")
+            direct = frozenset((binding[0], peer))
         scope = _history_scope(self, subject, document) if document else None
 
         def verify_document() -> None:
@@ -88,7 +114,7 @@ class _SubscriptionMixin:
                 raise _denied_document()
 
         return self._subscriptions.open(
-            document=document, root=scope[0] if scope is not None else None, state=self._subscription_state,
+            document=document, direct=direct, root=scope[0] if scope is not None else None, state=self._subscription_state,
             authorize=verify, authorize_document=verify_document,
         )
 
@@ -108,7 +134,8 @@ class _SubscriptionMixin:
         thread, _ = row_conversation(message.sender, message.recipient, message.thread_id, _thread_key(self))
         if thread is not None:
             document = conversation_cell_id(conversation_authority(self), thread, message.conversation_id)
-            self._subscriptions.history(document, reset=True)
+            direct = frozenset((message.sender, message.recipient)) if message.direct_user and not message.agent_direct else None
+            self._subscriptions.history(document, reset=True, direct=direct)
 
     def _notify_replicated_history(self: Any, path: str) -> None:
         from mobe.core.domain.messaging.interface import block_path

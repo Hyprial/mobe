@@ -1,4 +1,4 @@
-import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { TransportError } from '../../src/client';
 import { ChatView, useChatController } from '../../src/features/chat';
@@ -503,4 +503,38 @@ it('refuses owner names and malformed addresses before dispatch', async () => {
     expect(await api.send({ to: [to], message: 'ignored' })).toMatchObject({ reason: 'target-not-canonical' });
   }
   expect(send).not.toHaveBeenCalled();
+});
+
+it('receives a first message after bounded discovery is idle and hands off to its document', async () => {
+  const { caps, heads, history, send } = directory();
+  const list = caps.messageRead!.conversations;
+  const stop = vi.fn();
+  const watch = vi.fn<NonNullable<GuiCapabilities['watchHistory']>>(() => stop);
+  vi.useFakeTimers();
+  const view = render(<Chat caps={{ ...caps, watchHistory: watch }} targetUri={PEER} />);
+  try {
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: 'my unfinished draft' } });
+    await act(async () => vi.advanceTimersByTimeAsync(240_000));
+    expect(watch).toHaveBeenCalledExactlyOnceWith(PEER, expect.any(Function));
+    const before = vi.mocked(list).mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(240_000));
+    expect(list).toHaveBeenCalledTimes(before);
+    heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 1 });
+    history.mockResolvedValue({ entries: [message('late first', PEER, LOCAL, 1)], nextCursor: null });
+    const notice = watch.mock.calls[0][1];
+    await act(async () => { notice('reset'); });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(watch).toHaveBeenLastCalledWith(documentId, expect.any(Function));
+    expect(screen.getByText('late first')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('my unfinished draft');
+    const reads = history.mock.calls.length;
+    await act(async () => { notice('reset'); });
+    expect(history).toHaveBeenCalledTimes(reads);
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
 });

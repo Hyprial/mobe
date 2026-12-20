@@ -238,8 +238,8 @@ def test_late_receipt_wakes_the_sender_document_only_after_commit(people, monkey
     service = app._inbox_coordinator._active_handler._service
     notices = []
 
-    def notify(document, *, reset):
-        notices.append((document, reset, service._db.in_transaction))
+    def notify(document, *, reset, direct):
+        notices.append((document, reset, service._db.in_transaction, direct))
 
     monkeypatch.setattr(app._subscriptions, "history", notify)
     monkeypatch.setattr(service, "_on_history_commit", app._notify_inbox_history)
@@ -248,7 +248,7 @@ def test_late_receipt_wakes_the_sender_document_only_after_commit(people, monkey
     app._inbox.retry_due(now_ms=now)
     assert history(app, receipt)["deliveryReceipt"] == terminal
     app._inbox.retry_due(now_ms=now + 1)
-    assert notices == [(head["conversationId"], True, False)]
+    assert notices == [(head["conversationId"], True, False, frozenset((ALICE, BOB)))]
     assert not app._inbox.outbox_items()
     if terminal == "delivered":
         assert "deliveryReceipt" not in history(receiver, receipt, BOB)
