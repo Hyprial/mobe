@@ -113,8 +113,8 @@ TMPDIR="$root/t" uv run --no-sync --offline python -m pytest -q --tb=short \
 
 ## #1596 合入后，真人私聊能补哪段证据
 
-后续复核版本 `485baae2eadbb917a3ef7b921e8f0d30bba099c6`。和 `a512278fd` 比，`git diff --name-only` 仅三个文件，分别是 [#1352 的核验说明](https://github.com/Hyprial/mobe/blob/485baae2eadbb917a3ef7b921e8f0d30bba099c6/docs/notes/human-dm-1352-2026-12-21/README.md)、[双账号 staging 记录](https://github.com/Hyprial/mobe/blob/485baae2eadbb917a3ef7b921e8f0d30bba099c6/docs/notes/human-dm-1352-2026-12-21/staging.md) 和 `tests/daemon/transport/inbox/test_direct_peer.py`。产品、契约、脚本和构建输入没有差异，因此保留逐项采样版本。在新工作树重新校验本地包和原生模块来源，仅复跑变更文件。
+后续复核版本 `485baae2eadbb917a3ef7b921e8f0d30bba099c6`。和 `a512278fd` 比，`git diff --name-only` 仅三个文件，分别是 [#1352 的核验说明](../../notes/human-dm-1352-2026-12-21/README.md)、[双账号 staging 记录](../../notes/human-dm-1352-2026-12-21/staging.md) 和 `tests/daemon/transport/inbox/test_direct_peer.py`。产品、契约、脚本和构建输入没有差异，因此保留逐项采样版本。在新工作树重新校验本地包和原生模块来源，仅复跑变更文件。
 
 - **本次运行。** 对 `native` 和 `reference-abi` 分别使用独立临时目录，`MOBE_ACTOR_BACKEND=<后端> uv run --offline --no-sync python -m pytest -q --tb=short tests/daemon/transport/inbox/test_direct_peer.py`，各 22 项通过、2 条依赖警告。这是同一文件两种实现，不能算作 44 个不同的功能。见该文件第 225 行起的 `test_verified_accounts_share_both_directions_and_history`。用两个不同 home 的应用对象、受控成员与设备路由，旧回执端有真实查询端点。两个方向都能在目标里找到对方，`status` 仍可为 `unknown`。双方首次发送有待发项，推进后同操作重放返回原编号，双方都能读到两条消息且无残余待发。没有向旧平台查询真人投递或转发。本组没有操作真实用户账号。
-- **复核已有独立记录。** 读回[工作流 50668040162](https://github.com/Hyprial/mobe/actions/runs/50668040162)的元数据，确认尝试 1 成功，源为 `befc4d471`，不是这次对 `485baae2e` 的本地运行。根据上面链接的仓库记录，该次使用两个测试账号、两个 daemon 和 Chromium，双向首发、重启读回与移除后的拒绝有证据。移除后浏览器未提供发送入口，没有提交。另经 daemon 得到 `TARGET_UNRESOLVED`，两次读取没有多出历史或待发。不能把这一段写成“浏览器提交后看到拒绝”。没有重新跑受保护环境。
+- **复核已有独立记录。** 读回工作流 `50668040162` 的元数据，确认尝试 1 成功，源为 `befc4d471`，不是这次对 `485baae2e` 的本地运行。根据上面链接的仓库记录，该次使用两个测试账号、两个 daemon 和 Chromium，双向首发、重启读回与移除后的拒绝有证据。移除后浏览器未提供发送入口，没有提交。另经 daemon 得到 `TARGET_UNRESOLVED`，两次读取没有多出历史或待发。不能把这一段写成“浏览器提交后看到拒绝”。没有重新跑受保护环境。
 - **对方法清单的意义。** 将 C060、C050、C055 各自的目标发现、发出、历史读回连起来看。M224 `targets` 的状态不直接判定 M131 `message.send` 的结果，返回已入队也不能独自证明对端历史已保存。上述两个来源不能代替全参数 CLI 与 GUI 一致、任意账号间通信或真实跨物理机验收。第 25 篇的群成员面板实验与这里的组织成员移除是两种操作。

@@ -2,7 +2,7 @@
 
 当前状态：未实现
 
-状态行指拟议的核查机制。**两件事分开判断。** 读组织地址时，底层知道为什么失败，两个客户端都拿不到那个具体原因。多组织核验邀请时，等待时间会随到达时机而变。后者是 [#1594](https://github.com/Hyprial/mobe/pull/1594) 的改动，前者在它之前就有。
+状态行指拟议的核查机制。**两件事分开判断。** 读组织地址时，底层知道为什么失败，两个客户端都拿不到那个具体原因。多组织核验邀请时，等待时间会随到达时机而变。后者是 #1594 的改动，前者在它之前就有。
 
 对照 `dev@ff835eb0de6a67d9601da5164e9340be4821ceaa` 和 `dev@a512278fd7ea949c7a09f8ffe28123322c58e299`。同一台 macOS 机器，Python 3.12，分开的工作树与临时目录。关闭对外通信，使用测试身份，不创建真实组织，不邀请真实成员。
 
@@ -29,7 +29,7 @@
 
 ## 二、两个组织同时等邀请核验，改动有效到哪一步
 
-[#1594 的说明](https://github.com/Hyprial/mobe/blob/a512278fd7ea949c7a09f8ffe28123322c58e299/docs/notes/invite-wait-1272-2026-12-21/README.md)和 `src/mobe/core/domain/cells/kinds/org/network/request/worker.py` 第 695–741 行。前版每一轮扫完再等待固定间隔。新版找最先到期的下次读取，已经过期就不再补等，失败仍按各自状态退避。两个组织仍共享一个依次执行读取的工作线程。没有增加命令、按钮或方法名。
+[#1594 的说明](../../notes/invite-wait-1272-2026-12-21/README.md)和 `src/mobe/core/domain/cells/kinds/org/network/request/worker.py` 第 695–741 行。前版每一轮扫完再等待固定间隔。新版找最先到期的下次读取，已经过期就不再补等，失败仍按各自状态退避。两个组织仍共享一个依次执行读取的工作线程。没有增加命令、按钮或方法名。
 
 **仓库测试**　在两个临时目录都用 `uv run --offline --no-sync python -m pytest -q`。将新版 `tests/daemon/org/network/request_mailbox/test_poll_backoff.py` 原字节复制到仓库外，分别对两个版本加载。旧版 2 通过、3 失败，三个失败依次涉及慢邮箱的独立期限、繁忙结束后处理已过期邮箱、失败退避别拖累另一邮箱。新版同一文件 5 通过。新版整个 `tests/daemon/org/network/request_mailbox` 有 97 项通过，另有 2 条三方弃用警告。两组有重叠。
 
