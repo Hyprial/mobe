@@ -48,7 +48,7 @@
 
 - 变更号 #1308，研发负责角色为 GUI 维护者，面向同一套共享 Web 组件。预览、正式网页和原生壳沿用 `gui/src/features/org/impl/entry/OrgDialogView.tsx` 和 `overview/MemberChatRecovery.tsx`。前者通过现有组织入口控制器判断提示，后者由组织页及通讯录共同使用。没有新增样式、请求来源、预览专用页面或浏览器自报身份。
 - 普通邀请预览用既有 Notice，在确认按钮上用 `aria-describedby` 关联提示。只在可用时显示申请加入的指引。核对中保留加载状态，失败保留恢复入口，未核验不出现可点击的私聊操作。真实 Chrome 宽度 1440 和 390 的预览均有提示且未横向溢出。屏幕阅读器和纯键盘全程 UNKNOWN。
-- `uv run pytest -q tests/daemon/transport/inbox/test_direct_peer.py tests/daemon/transport/inbox/test_agent_direct.py tests/kernel/ipc/test_transport.py` 对应私聊、隐式键和重连覆盖。各层精确命令和审核记录见上表链接，分组结果不累加。
+- `uv run pytest -q tests/daemon/transport/inbox/test_direct_peer.py tests/daemon/transport/inbox/test_agent_direct.py tests/kernel/ipc/test_transport.py` 对应私聊、隐式键和重连覆盖。各层精确命令和审核记录见上表编号对应的子 PR，分组结果不累加。
 - `npm --prefix gui run build`、`npm --prefix gui run client:reference:check` 和 `npm --prefix gui run test:unit`。最终 GUI 单测 276 文件，3,799 过，13 跳过。构建还核对模块边界、类型和正式文案。
 - `./contract/run-all.sh --isolated-only` 通过。全量回归另发现直发投影的旧摘要失配。单文件复现 1 败 2 过。对比 #1418 前后的完整 OpenAPI JSON，仅多了操作和方法对象中两处 90 秒声明。同步两个全文摘要并显式断言二者都等于 90，保留字段和必填项精确校验。连同预算用例 58 过，复跑原 692 项全部通过。
 - `uv run python contract/e2e/run-outbox-deadletter.py`，E2E-017 通过 7 项。
