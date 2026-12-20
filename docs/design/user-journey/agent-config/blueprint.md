@@ -1,6 +1,6 @@
 # Agent 配置：服务蓝图
 
-> **状态**　评审中，三层写法的第一份样例（#1528），编号前缀 AC，与[产品旅程](journey.md)逐步对应。负责人 2026-12-20 对 #1456 的裁定和「mobe 是不是一个 Agent」的回答沿用 #1469，见[已定事项](#已定事项)与[主 Agent](#主-agentmobe)。本文不改变已上线行为，实现另开 `impl` 议题。
+> **状态**　已定（负责人 2026-12-20 批准），三层写法的第一份样例（#1528），编号前缀 AC，与[产品旅程](journey.md)逐步对应。负责人 2026-12-20 对 #1456 的裁定和「mobe 是不是一个 Agent」的回答沿用 #1469，见[已定事项](#已定事项)与[主 Agent](#主-agentmobe)。本文不改变已上线行为，实现另开 `impl` 议题。
 
 ## 已定事项
 
@@ -13,6 +13,7 @@
 5. 「为 mobe 配置 AI 引擎」实际配置的是本机模型账号，GUI 的说法是错的。
 6. mobe 是侧栏左上角置顶的主 Agent，详见[主 Agent](#主-agentmobe)。
 7. 主路径是「告诉 mobe」（[d-mobe-first](../../../reference/decisions.md#d-mobe-first)）：mobe 经 skill 和命令执行，有风险的操作先确认，GUI 显示结果。
+8. 负责人 2026-12-20：主 Agent 以登录用户的身份执行 `mobe` 命令；删除类和改变账号的命令一律先问，用户没有确认时绝不加 `--yes`（S6 #1530 实现）。确认是同一个确认请求的两种呈现：GUI 卡片（将要执行什么、会有什么影响，「确认」「取消」，桌面与手机共用）和终端里的 yes/no 提示（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)）。
 
 ## 用词
 
@@ -39,7 +40,9 @@
 
 ## mobe 的执行方式
 
-「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/`](../../../../skills/mobe/SKILL.md) 调用 `mobe` 命令，命令再调用 daemon 方法。所以每一步 mobe、CLI 和 GUI 落到同一个 daemon 方法上，结果和错误码相同。确认发生在 mobe 的对话里：mobe 先复述要做的事和影响，用户回答确认后才执行。
+「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/`](../../../../skills/mobe/SKILL.md) 调用 `mobe` 命令，命令再调用 daemon 方法。所以每一步 mobe、CLI 和 GUI 落到同一个 daemon 方法上，结果和错误码相同。
+
+主 Agent 以登录用户的身份执行这些命令。删除类和改变账号的命令（`destroy`、`reset`、`stop`、`provider logout`、停用账号、改群成员等）一律先发确认请求，用户确认之前不执行、也不加 `--yes`。确认请求只有一个，呈现两种：GUI 里是一张卡片，写明将要执行什么和会有什么影响，按钮「确认」「取消」，桌面和手机共用；终端里是 yes/no 提示。取消或不回答都不执行。由 S6（#1530）实现。下文各步「确认」一行写的就是这张卡片的内容。
 
 ## 逐步对照
 
@@ -93,7 +96,7 @@
 - GUI：新建 → 创建 Agent，创建后直达设置页「运行」一节；mobe 完成后 GUI 打开新 Agent 的对话
 - CLI：同 mobe 的命令
 - 手机：不适用
-- 缺口：AC-G3（mobe 也要手填修订号）、AC-Q1（mobe 的 harness 能否以本人身份执行这些命令）、AC-G14（mobe 完成后让 GUI 打开指定对象）
+- 缺口：AC-G3（mobe 也要手填修订号）、AC-G14（mobe 完成后让 GUI 打开指定对象）
 
 ### AC-6 和助手对话（旧 C1）
 - 同 AC-4，对象换成新 Agent；回复者显示 Agent 名字，不显示 harness 名
@@ -206,7 +209,7 @@
 - 手机：不适用
 - 缺口：AC-G10（启用与停用）、AC-G15（删除前列出受影响的 Agent）
 
-## 缺口与待定
+## 缺口
 
 | 编号 | 缺口 | 建议 |
 | --- | --- | --- |
@@ -228,8 +231,6 @@
 | AC-N2 | `agent start` 的参数叫 `harness_kind`，`agent create` 叫 `--preferred-harness` | 帮助文本统一说「harness」 |
 | AC-N3 | `agent create --provider/--model` 只是偏好 | 帮助文本说明模型以 `agent model configure` 为准 |
 | AC-N4 | `mobe agent provider` 与 `mobe provider` 同名不同义 | 按 GLOSSARY 已定的退役计划处理 |
-| AC-Q1 | mobe 的 harness 能否以本人身份执行这些 `mobe` 命令，权限边界在哪里 | 待定，实现前确认 |
-| AC-Q2 | 确认只在对话里用文字完成，还是 GUI 显示确认卡片 | 待定 |
 
 ## 主 Agent（mobe）
 

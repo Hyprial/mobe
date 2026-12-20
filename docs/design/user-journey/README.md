@@ -345,7 +345,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 ### mobe 优先
 
-- **主路径是「告诉 mobe」**：用户用自然语言告诉 mobe 要做什么 → mobe 通过它的 skill 和命令去做，遇到有风险的操作（删除、停用、重置、改权限、花钱、对外发送）先向用户确认 → GUI 显示结果。
+- **主路径是「告诉 mobe」**：用户用自然语言告诉 mobe 要做什么 → mobe 通过它的 skill 和命令去做，遇到有风险的操作（删除、停用、重置、改权限、花钱、对外发送）先向用户确认 → GUI 显示结果。mobe 以登录用户身份执行命令，未经确认绝不加 `--yes`；确认在 GUI 是一张卡片（将要执行什么、影响、确认 / 取消），在终端是 yes/no 提示（[d-confirm-request](../../reference/decisions.md#d-confirm-request)）。
 - **只有直接操作明显更快或更直观时，才以 GUI 为先**：扫码、从列表里挑选、阅读聊天与动态等。每个以 GUI 为先的步骤写明理由。
 - **起步阶段由安装器和 GUI 引导**：安装、给 mobe 选第一个 AI 程序、添加第一个模型账号。mobe 在有 AI 程序之前不能行动。
 - mobe 能做到的事，GUI 和 CLI 也必须能做到；三端是否等价在服务蓝图里核对，缺口记在蓝图。
