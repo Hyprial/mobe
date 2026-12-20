@@ -9,6 +9,7 @@ from mobe.core.edge.api.request_catalog.maintenance import MAINTENANCE_BINDINGS
 from mobe.core.edge.api.request_catalog.maintenance.read_specs import autoupdate_status
 from mobe.core.edge.api.request_catalog.maintenance.steps import upgrade_steps_status
 from mobe.kernel import DaemonRequestError, validate_method_specs
+from tests.support.application_port import FakeMaintenancePort
 
 
 def test_read_contracts_do_not_admit_upgrade_execution():
@@ -36,13 +37,18 @@ def test_scheduler_read_uses_existing_handler():
         )
     app = App()
     result = autoupdate_status(app, {})
-    assert result == app._ipc_autoupdate_status()
+    assert result == app.autoupdate_status()
     Draft202012Validator(MAINTENANCE_BINDINGS[0][0].result_schema).validate(result)
 
 
 def test_missing_scheduler_is_not_an_empty_success():
+    class NotReadyApp(FakeMaintenancePort):
+        @property
+        def autoupdate_ready(self) -> bool:
+            return False
+
     with pytest.raises(DaemonRequestError) as error:
-        autoupdate_status(SimpleNamespace(), {})
+        autoupdate_status(NotReadyApp(), {})
     assert error.value.code == 'DAEMON_NOT_READY'
 
 
@@ -52,11 +58,14 @@ def test_steps_read_preserves_existing_projection_without_writes(tmp_path, monke
     monkeypatch.setattr(mcp_entry, 'legacy_processes', lambda: [])
     expected = {**upgrade_step_status(tmp_path), 'legacyProcesses': []}
     before = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob('*'))
-    app = SimpleNamespace(
-        state_dir=tmp_path,
-        _ipc_upgrade_steps_status=lambda: {**upgrade_step_status(tmp_path), 'legacyProcesses': mcp_entry.legacy_processes()},
-    )
-    result = upgrade_steps_status(app, {})
+
+    class StepsApp(FakeMaintenancePort):
+        state_dir = tmp_path
+
+        def upgrade_steps_status(self):
+            return {**upgrade_step_status(tmp_path), 'legacyProcesses': mcp_entry.legacy_processes()}
+
+    result = upgrade_steps_status(StepsApp(), {})
     assert result == expected
     assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob('*')) == before
     Draft202012Validator(MAINTENANCE_BINDINGS[1][0].result_schema).validate(result)

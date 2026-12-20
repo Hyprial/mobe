@@ -52,7 +52,7 @@ def test_minimal_and_rich_real_producer_state_projections(tmp_path: Path) -> Non
     minimal_app = base_application(tmp_path / "minimal")
     try:
         minimal = minimal_app.handle("ps", {})
-        direct = minimal_app._ipc_ps({})
+        direct = minimal_app.ps({})
         assert set(minimal) == set(direct) == TOP_LEVEL_CORE_FIELDS
         assert minimal["daemon"]["ipcStats"]["processCpuSeconds"] <= (
             direct["daemon"]["ipcStats"]["processCpuSeconds"]

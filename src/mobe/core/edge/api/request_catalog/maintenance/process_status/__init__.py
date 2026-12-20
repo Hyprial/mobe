@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import MaintenancePort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 _JSON: dict[str, Any] = {
@@ -645,15 +646,15 @@ PS_SPEC = MethodSpec(
 
 
 def _handle_ps(
-    app: Any,
+    app: MaintenancePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    """Delegate a copied legacy parameter mapping directly to ``app._ipc_ps``."""
+    """Delegate a copied legacy parameter mapping directly to ``app.ps``."""
 
     del trusted_message_origin
-    return app._ipc_ps(dict(params))
+    return app.ps(dict(params))
 
 
 PS_BINDING = (PS_SPEC, _handle_ps)

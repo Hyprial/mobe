@@ -3,7 +3,6 @@ from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_
 import importlib
 from copy import deepcopy
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -106,12 +105,20 @@ def test_context_ambiguity_is_reported_not_guessed(tmp_path, case):
 def test_methodspec_upgrade_surface_and_target_home(tmp_path, monkeypatch):
     from mobe.core.app.application.wiring.services import _WiringServicesMixin
     from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+    from tests.support.application_port import FakeMaintenancePort
     assert "upgrade.steps.run" in METHOD_REGISTRY and "upgrade.steps.status" in METHOD_REGISTRY
     module = importlib.import_module("mobe.core.app.upgrade")
     seen = []
     monkeypatch.setattr(module, "run_upgrade_steps", lambda state, **kw: seen.append(kw) or {"steps": [], "pending": []})
-    app = SimpleNamespace(state_dir=tmp_path / "state", mobe_home=tmp_path / "target")
-    app._ipc_upgrade_steps_run = lambda **kw: _WiringServicesMixin._ipc_upgrade_steps_run(app, **kw)
+
+    class _App(FakeMaintenancePort):
+        state_dir = tmp_path / "state"
+        mobe_home = tmp_path / "target"
+
+        def upgrade_steps_run(self, *, membership_migration):
+            return _WiringServicesMixin.upgrade_steps_run(self, membership_migration=membership_migration)
+
+    app = _App()
     result = METHOD_REGISTRY.invoke(app, "upgrade.steps.run", {})
     assert result["pending"] == []
     assert seen[0]["mobe_home"] == app.mobe_home

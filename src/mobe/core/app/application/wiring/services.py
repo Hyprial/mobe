@@ -113,7 +113,7 @@ class _WiringServicesMixin:
 
         return remove_member(self, params, trusted_origin=trusted_origin)
 
-    def _ipc_upgrade_steps_status(self) -> dict[str, Any]:
+    def upgrade_steps_status(self) -> dict[str, Any]:
         from mobe.core.app.upgrade import upgrade_step_status
         from mobe.core.app.upgrade.steps.mcp_entry import legacy_processes
 
@@ -121,7 +121,7 @@ class _WiringServicesMixin:
         result["legacyProcesses"] = legacy_processes()
         return result
 
-    def _ipc_upgrade_steps_run(self, *, membership_migration: Any) -> dict[str, Any]:
+    def upgrade_steps_run(self, *, membership_migration: Any) -> dict[str, Any]:
         from mobe.core.app.upgrade import run_upgrade_steps
 
         return run_upgrade_steps(

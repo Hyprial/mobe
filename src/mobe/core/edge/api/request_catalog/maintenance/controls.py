@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
+from mobe.core.edge.api.ports import MaintenancePort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ..agent.lifecycle import _STOP_ERRORS, _STOP_RESULT
@@ -184,7 +185,7 @@ DOWN_SPEC = MethodSpec(
 
 
 def _handle_autoupdate_trigger(
-    app: Any,
+    app: MaintenancePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -192,7 +193,7 @@ def _handle_autoupdate_trigger(
     """Delegate ``autoupdate.trigger`` to the existing daemon producer."""
 
     del params, trusted_message_origin
-    return app._ipc_autoupdate_trigger()
+    return app.autoupdate_trigger()
 
 
 def _handle_down(
