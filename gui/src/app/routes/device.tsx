@@ -165,7 +165,7 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
   const provider = model.scope === 'current' && ctx.authenticated && ports.providers?.tools ? ports.providers : null;
   return (
     <ShellPage title={model.title} actions={provider && <Button size="sm" onClick={() => setShowTools(true)}>第三方依赖</Button>}>
-      {provider && showTools && <Dialog open title="第三方依赖" onClose={() => setShowTools(false)}
+      {provider && showTools && <Dialog open title="第三方依赖" className="device-tools-dialog" onClose={() => setShowTools(false)}
         actions={[{ label: '返回当前设备', onClick: () => setShowTools(false) }]}>
         <DeviceTools api={provider} />
       </Dialog>}
