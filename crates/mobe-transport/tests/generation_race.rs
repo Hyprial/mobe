@@ -1,7 +1,8 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mobe_transport::recovery::{SessionOwner, Subscription};
+use mobe_transport::recovery::SessionOwner;
 use mobe_transport::{
     SampleKind, Session, SessionFactory, Sink, TransportConfig, TransportError, TransportSample,
 };
@@ -26,10 +27,15 @@ impl Session for RecordingSession {
 
 struct RecordingFactory {
     declarations: Arc<Mutex<Vec<(String, u64)>>>,
+    open_failures: Arc<AtomicUsize>,
 }
 
 impl SessionFactory for RecordingFactory {
     fn open(&self, _config: &TransportConfig) -> Result<Box<dyn Session>, TransportError> {
+        if self.open_failures.load(Ordering::Acquire) > 0 {
+            self.open_failures.fetch_sub(1, Ordering::AcqRel);
+            return Err(TransportError::Native("open failed".to_owned()));
+        }
         Ok(Box::new(RecordingSession {
             declarations: Arc::clone(&self.declarations),
         }))
@@ -54,13 +60,19 @@ impl Sink for RecordingSink {
     }
 }
 
-fn owner() -> (SessionOwner, Arc<Mutex<Vec<(String, u64)>>>) {
+fn owner() -> (
+    SessionOwner,
+    Arc<Mutex<Vec<(String, u64)>>>,
+    Arc<AtomicUsize>,
+) {
     let declarations = Arc::new(Mutex::new(Vec::new()));
+    let open_failures = Arc::new(AtomicUsize::new(0));
     let factory = RecordingFactory {
         declarations: Arc::clone(&declarations),
+        open_failures: Arc::clone(&open_failures),
     };
     let owner = SessionOwner::with_factory(TransportConfig::default(), Arc::new(factory)).unwrap();
-    (owner, declarations)
+    (owner, declarations, open_failures)
 }
 
 fn sample(generation: u64) -> TransportSample {
@@ -74,7 +86,7 @@ fn sample(generation: u64) -> TransportSample {
 
 #[test]
 fn declaration_generation_is_preserved_after_reconfigure() {
-    let (owner, declarations) = owner();
+    let (owner, declarations, _) = owner();
     let received = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::new(RecordingSink {
         received: Arc::clone(&received),
@@ -100,12 +112,21 @@ fn declaration_generation_is_preserved_after_reconfigure() {
 
 #[test]
 fn degraded_recovery_replays_the_caller_generation_unchanged() {
-    let (owner, declarations) = owner();
+    let (owner, declarations, open_failures) = owner();
     let received = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::new(RecordingSink {
         received: Arc::clone(&received),
     });
     let subscription = owner.subscribe("mobe/v1/inbox/**", sink, 99).unwrap();
+    open_failures.store(2, Ordering::Release);
+    let config = TransportConfig {
+        connect: vec!["tcp/127.0.0.1:9005".to_owned()],
+        ..TransportConfig::default()
+    };
+    assert_eq!(
+        owner.reconfigure(config),
+        Err(TransportError::Native("open failed".to_owned()))
+    );
 
     owner.recover().unwrap();
     owner.dispatch_sample(&subscription, sample(99)).unwrap();
@@ -122,7 +143,7 @@ fn degraded_recovery_replays_the_caller_generation_unchanged() {
 
 #[test]
 fn late_samples_keep_their_caller_generation_after_reopen() {
-    let (owner, _) = owner();
+    let (owner, _, _) = owner();
     let received = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::new(RecordingSink {
         received: Arc::clone(&received),
@@ -137,7 +158,7 @@ fn late_samples_keep_their_caller_generation_after_reopen() {
 
 #[test]
 fn close_stops_callback_delivery_after_the_native_session_is_closed() {
-    let (owner, _) = owner();
+    let (owner, _, _) = owner();
     let received = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::new(RecordingSink {
         received: Arc::clone(&received),
@@ -151,5 +172,3 @@ fn close_stops_callback_delivery_after_the_native_session_is_closed() {
     );
     assert!(received.lock().unwrap().is_empty());
 }
-
-fn hold_subscription(_subscription: Subscription) {}
