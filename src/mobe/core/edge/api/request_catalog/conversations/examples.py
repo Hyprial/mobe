@@ -239,6 +239,27 @@ CONVERSATION_EXAMPLES = (
                     ipc_errors.INVALID_ARGUMENT, "conversationId is malformed"
                 ),
             ),
+            MethodExample(
+                name="direct-device-delivery", kind="success",
+                description="the other person's device acknowledged the operator's private message",
+                params={"from": _OPERATOR, "conversationId": "c.privateconversationaaaaaaa"},
+                result={
+                    "ok": True,
+                    "conversationId": "c.privateconversationaaaaaaa",
+                    "entries": [{
+                        **_ENTRY,
+                        "messageId": "direct-message-1",
+                        "conversationId": "dc.private-conversation",
+                        "from": "user:u.ou_aaaaaaaaaaaaaaaa",
+                        "to": "user:u.ou_bbbbbbbbbbbbbbbb",
+                        "deliveryReceipt": "delivered",
+                    }],
+                    "nextCursor": None,
+                    "legacyConversationId": "dc.private-conversation",
+                    "recordAvailable": True,
+                    "pageCompleteness": "complete",
+                },
+            ),
             *GROUP_HISTORY_CASES,
         ),
     ),

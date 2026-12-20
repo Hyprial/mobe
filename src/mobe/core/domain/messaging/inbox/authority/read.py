@@ -17,6 +17,7 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
 )
 from mobe.core.domain.messaging.inbox.history import (
     HistoryHydrator,
+    history_receipts,
     conversation_messages as _conversation_messages,
 )
 from mobe.core.domain.messaging.inbox.send_lookup import key_lookup_send, lookup_send
@@ -859,6 +860,10 @@ class InboxReadProjection:
                 (message_id, recipient),
             ).fetchone()
         return None if row is None else self._status(row)
+
+    def history_receipts(self, sender: str, messages) -> dict[str, str]:
+        with self._connect() as connection:
+            return history_receipts(connection, sender, messages)
 
     def delivery_status_records(
         self,
