@@ -155,7 +155,8 @@ Apple 现在签发的 Developer ID Application 证书有效期约 13 个月，�
 | --- | --- | --- |
 | Developer ID Application（stable） | `release-signing` | 2027-12-19 |
 | Developer ID Application（internal / nightly） | `macos-auto-signing` | 2028-01-19 |
-| Apple Distribution（stable 与自动轨道各一张） | `release-signing`、`ios-auto-upload` | P1 完成时补记 |
+| Apple Distribution（stable） | `release-signing` | 2027-12-19 |
+| Apple Distribution（internal / nightly） | `ios-auto-upload` | 2027-12-20 |
 
 API key 没有到期日，不在此列。P1 的实施范围包括以下四项：
 
@@ -164,7 +165,7 @@ API key 没有到期日，不在此列。P1 的实施范围包括以下四项：
 3. **到期检查。** 新增脚本 `scripts/ci/check_signing_cert_expiry.py`。它只读登记文件，不使用 secret，在 gate 的静态作业和 `nightly-auto.yml` 的摘要中运行：
    - 距到期不足 60 天时输出 `::warning::`；
    - 已过期时输出 `::error::`，让自动发布在准入阶段就带明确原因停止，而不是在签名作业中失败。
-4. **ROADMAP 条目。** 写入两张 Developer ID 证书的到期日、触发条件（上述 60 天警告）、续期步骤（按 P1 操作手册重新申请、导出、写入环境、更新登记），以及续期后如何验证。
+4. **ROADMAP 条目。** 写入上表四张证书的到期日、触发条件（上述 60 天警告）、续期步骤（按 P1 操作手册重新申请、导出、写入环境、更新登记），以及续期后如何验证。
 
 ## 5. 问题三：桌面包放在哪里，install.sh 怎样找到它
 
