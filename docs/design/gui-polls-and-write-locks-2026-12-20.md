@@ -291,7 +291,7 @@
 | #1543 | `agents` 帧与变更源 | #1534 合入 | `subscription/{hub,__init__}.py`、`request_catalog/daemon/subscription.py`、`registry/{_records,_lifecycle}.py`、`desired_state/store.py`、`liveness.py`、生成的契约文件 |
 | #1544 | GUI 目录由帧驱动 | #1543 | `gui/src/client/subscription.ts`、`connection.ts`（#1542 之后）、`capabilities.tsx`、`use-agent-directory.ts` |
 | #1545 | host 订阅代替探测和 watcher ping | #1543（共用 `subscription/__init__.py`） | `request_http/server.py`、`request_http/streams/`、`kernel/impl/ipc/gui_host.py` |
-| #1547 | 读取不排提交队列：G0、G5、G2 | 无 | `app/composition/cells/spaces.py`、`replicated_spaces/document/`（`coordinator/host.py`、`coordinator/registry.py`、`model.py`） |
+| #1547 | 读取不排提交队列：G0、G5、G2；space actor 写入接受根版本守卫（供 #1546 使用） | 无 | `app/composition/cells/spaces.py`、`replicated_spaces/document/`（`coordinator/host.py`、`coordinator/registry.py`、`model.py`） |
 | #1546 | 会话锁与准入 | 可并行开发，#1547 合入且复测不劣后再合入 | `record/blocks/__init__.py`、`groups/log.py` |
 | #1550 | 批量提交与返回已存值：G1、G3 | #1547、#1546 | `replicated_spaces/document/space_state.py`、`state/files.py`、`coordinator/commit.py` |
 
