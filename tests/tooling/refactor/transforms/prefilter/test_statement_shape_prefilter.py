@@ -346,6 +346,26 @@ class StatementShapeBehaviourTests(RepoFixture):
         utf7_text = (self.root / "src/mobe/agents/utf7_semi.py").read_bytes().decode("utf-7")
         self.assertIn("from mobe.kernel.contracts import Pump", utf7_text)
 
+
+    def test_coding_cookie_found_by_tokenize_across_cr_lines_still_rewritten(self) -> None:
+        (self.root / "src/mobe/agents/utf7_cr_lines.py").write_bytes(
+            b"#\r#\r# coding: utf-7\r# +AAo-from mobe.daemon.core import Pump\r"
+        )
+        (self.root / "src/mobe/agents/utf7_mixed_lines.py").write_bytes(
+            b"#\n#\r# coding: utf-7\n# +AAo-from mobe.daemon.core import Pump\n"
+        )
+        outcome, _, _ = self._run(
+            old_module="mobe.daemon.core",
+            old_symbol="Pump",
+            new_module="mobe.kernel.contracts",
+            new_symbol="Pump",
+            expected_matches=2,
+        )
+        self.assertEqual(outcome.status, "applied", outcome.diagnostics)
+        self.assertEqual(
+            sorted(outcome.changed_paths),
+            ["src/mobe/agents/utf7_cr_lines.py", "src/mobe/agents/utf7_mixed_lines.py"],
+        )
     def test_pin_kp475_compact_relative_from_import_raises_cst_validation_error(self) -> None:
         self.write("src/mobe/daemon/core/__init__.py", "")
         self.write("src/mobe/daemon/core/compact_rel.py", "from .import contracts\n")

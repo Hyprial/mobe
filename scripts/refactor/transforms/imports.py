@@ -17,10 +17,11 @@
 # required symbol or star target (and for `cst.Import` in symbol mode, a `.old_symbol` attribute access,
 # since `_FilePlanner` only rewrites/refuses dotted chains ending in `.old_symbol`). Both `_IMPORT_STMT_RE`
 # and `_FROM_STMT_RE` use trailing lookaheads so a comment/string like `# usage: import \` never consumes
-# the newline boundary before a real statement on the next line. Files with a PEP 263 coding cookie in
-# lines 1-2 naming any encoding outside UTF-8 (`utf-8`, `utf-8-sig`), ASCII, or Latin-1 (`iso8859-1` and
-# aliases) bypass the shape check and pass as may-match so multibyte trail bytes (e.g. Shift_JIS `0x5C`)
-# or shifted encodings (e.g. UTF-7 `+ADs-`) cannot hide statement boundaries. `_STAR_IMPORT_RE` and
+# the newline boundary before a real statement on the next line. The source encoding comes from
+# `tokenize.detect_encoding`, the same call `decode_source` makes, so the cookie is found exactly where the
+# decoder finds it (it splits lines only on LF); any encoding outside UTF-8 (`utf-8`, `utf-8-sig`), ASCII,
+# or Latin-1, or a detection error, bypasses the shape check and passes as may-match, so multibyte trail
+# bytes (e.g. Shift_JIS `0x5C`) or shifted encodings (e.g. UTF-7 `+ADs-`) cannot hide statement boundaries. `_STAR_IMPORT_RE` and
 # `_REL_FROM_RE` stay verbatim from dev (`\\\r?\n`) so byte-equivalence with dev holds by construction;
 # CR-only (`\\\r`) continuations in star/relative imports remain a known round-1 gap, unchanged here.
 # Parse/decode errors: dev aborts the run with `ToolError` if an unparseable or undecodable file passes

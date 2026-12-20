@@ -12,14 +12,14 @@
 from __future__ import annotations
 
 import codecs
+import io
 import re
+import tokenize
 
 from .common import ModuleIndex
 
 _STAR_IMPORT_RE = re.compile(rb"import(?:[ \t\f]|\\\r?\n)*\*")
 _REL_FROM_RE = re.compile(rb"from(?:[ \t\f]|\\\r?\n)*\.")
-_LINE_END_RE = re.compile(rb"\r\n|\n|\r")
-_CODING_COOKIE_RE = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
 _SAFE_CODECS = frozenset({"utf-8", "utf-8-sig", "ascii", "iso8859-1"})
 _IMPORT_STMT_RE = re.compile(
     rb"(?:^|[\r\n;:])[ \t\f]*import(?=[ \t\f]|\\(?:\r\n|\r|\n))"
@@ -158,30 +158,16 @@ def _strip_bom(data: bytes) -> bytes:
     return data
 
 
-def _first_two_lines(buf: bytes) -> tuple[bytes, ...]:
-    first = _LINE_END_RE.search(buf)
-    if first is None:
-        return (buf,)
-    line1 = buf[: first.start()]
-    rest_start = first.end()
-    second = _LINE_END_RE.search(buf, rest_start)
-    line2 = buf[rest_start:] if second is None else buf[rest_start : second.start()]
-    return (line1, line2)
-
-
-def _has_non_safe_coding_cookie(buf: bytes) -> bool:
-    for line in _first_two_lines(buf):
-        if b"coding" not in line:
-            continue
-        match = _CODING_COOKIE_RE.match(line)
-        if match is None:
-            continue
-        try:
-            codec_name = codecs.lookup(match.group(1).decode("ascii")).name
-        except (LookupError, UnicodeDecodeError):
-            return True
-        return codec_name not in _SAFE_CODECS
-    return False
+def _has_non_safe_coding_cookie(data: bytes) -> bool:
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+    except SyntaxError:
+        return True
+    try:
+        codec_name = codecs.lookup(encoding).name
+    except LookupError:
+        return True
+    return codec_name not in _SAFE_CODECS
 
 
 def _has_import_stmt(buf: bytes, matcher: ModuleMatcher, *, exact: bool) -> bool:
@@ -302,9 +288,9 @@ def may_match_old(
         return False
     if not old_matcher.is_ascii:
         return True
-    buf = _strip_bom(data)
-    if _has_non_safe_coding_cookie(buf):
+    if _has_non_safe_coding_cookie(data):
         return True
+    buf = _strip_bom(data)
     exact = symbol_mode
     if b"from" in buf and _has_from_stmt(
         buf,
@@ -342,9 +328,9 @@ def may_have_new_form(
             return False
     if not new_matcher.is_ascii:
         return True
-    buf = _strip_bom(data)
-    if _has_non_safe_coding_cookie(buf):
+    if _has_non_safe_coding_cookie(data):
         return True
+    buf = _strip_bom(data)
     if has_abs:
         if _has_import_stmt(buf, new_matcher, exact=True):
             return True
