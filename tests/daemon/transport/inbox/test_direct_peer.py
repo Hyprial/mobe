@@ -357,3 +357,61 @@ def test_direct_receipt_uses_the_receiver_bound_at_startup(pair, monkeypatch):
         scope.setattr(second, "_inbox", None)
         assert first.dm.deliver(message)
     assert [row.message_id for row in second._inbox.pending_messages(BOB)] == [message.message_id]
+
+@pytest.mark.parametrize("scenario", ["same", "different", "changed", "removed"])
+def test_operator_send_prefers_only_current_origin_in_that_conversation(people, scenario):
+    from tests.daemon.conversations.user_target.user_target_support import conversation_entries, operator_send
+
+    first, second = people
+    sent = operator_send(first, BOB, "question-first", sender=ALICE)
+    pending, = first._inbox.outbox_items()
+    first._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    original, = second._test_routes
+    other = replace(original, peer={**original.peer, "deviceId": "other-device"})
+    if scenario == "changed":
+        original = replace(original, view={**original.view, "revision": "b" * 64})
+    second._test_routes = (other,) if scenario == "removed" else (other, original)
+    conversation = "another" if scenario == "different" else sent["conversationId"]
+    params = {
+        "from": BOB, "to": [ALICE], "summary": "answer", "message": "answer",
+        "idempotencyKey": "return-answer", "conversationId": conversation,
+    }
+    answer = second.handle("message.send", params)
+    queued, = second._inbox.outbox_items()
+    assert queued.message.reply_device == (original if scenario == "same" else other).pin
+    if scenario == "same":
+        second._inbox.retry_due(now_ms=queued.next_attempt_ms + 1)
+        assert second.handle("message.send", params)["messageId"] == answer["messageId"]
+        rows = conversation_entries(first, ALICE, conversation)
+        assert [row["message"] for row in rows if row["messageId"] == answer["messageId"]] == ["answer"]
+        assert not second._inbox.outbox_items()
+
+@pytest.mark.parametrize("mark", ["valid", "agent", "malformed", "wrong-device"])
+def test_newest_local_direct_origin_cannot_repin_existing_delivery(people, mark):
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    sent = operator_send(first, BOB, "ordered-question", sender=ALICE)
+    pending, = first._inbox.outbox_items()
+    first._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    original, = second._test_routes
+    other = replace(original, peer={**original.peer, "deviceId": "another-device"})
+    second._test_routes = (original, other)
+    answer = operator_send(second, ALICE, "pinned", sender=BOB)
+    received, = second._inbox.pending_messages(BOB)
+    marker = f"dm:{other.pin}:{'0' * 64}"
+    if mark == "malformed":
+        marker = marker[:-1]
+    elif mark == "agent":
+        marker = "agent-" + marker
+    later = replace(
+        received, message_id="later", created_at_ms=received.created_at_ms - 1,
+        origin_node=original.peer["deviceId"] if mark == "wrong-device" else other.peer["deviceId"],
+        idempotency_key=marker,
+    )
+    assert second._inbox.receive(later).acknowledged
+    assert operator_send(second, ALICE, "pinned", sender=BOB)["messageId"] == answer["messageId"]
+    fresh = operator_send(second, ALICE, "fresh", sender=BOB)
+    assert fresh["conversationId"] == sent["conversationId"]
+    pins = {item.message.message_id: item.message.reply_device for item in second._inbox.outbox_items()}
+    assert pins == {answer["messageId"]: original.pin, fresh["messageId"]: (other if mark == "valid" else original).pin}

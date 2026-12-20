@@ -336,16 +336,23 @@ class DirectMessages:
             return
 
 
-def recipient_pin(app, recipient: str, *, agent: str | None = None) -> str:
+def recipient_pin(app, recipient: str, *, agent: str | None = None, origin: tuple[str, str] | None = None) -> str:
+    fallback = None
     found_recipient = False
     if getattr(app, "_direct_messages", None) is not None:
         for route in routes_for(app):
             if canonical_user_uri(route.peer["uid"]) == recipient:
                 if agent is None:
-                    return route.pin
+                    if origin is None or origin == (route.peer["deviceId"], route.pin):
+                        return route.pin
+                    if fallback is None:
+                        fallback = route.pin
+                    continue
                 found_recipient = True
                 if _published(app, route, agent, incoming=False):
                     return f"agent-dm:{route.pin}"
+    if fallback is not None:
+        return fallback
     message = "no verified direct recipient"
     if found_recipient:
         message = "Agent publication is missing or ambiguous in the shared organization"
