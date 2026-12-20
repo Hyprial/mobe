@@ -6,15 +6,16 @@ interface SelectionProps {
   readonly query: string;
   readonly selected: readonly { readonly id: string; readonly label: string }[];
   readonly locked: boolean;
+  readonly searchLabel?: string;
   readonly onSearch?: (value: string) => void;
   readonly onToggle: (id: string, checked: boolean) => void;
 }
 
-export function MemberSelection({ query, selected, locked, onSearch, onToggle }: SelectionProps) {
+export function MemberSelection({ query, selected, locked, searchLabel = '搜索成员', onSearch, onToggle }: SelectionProps) {
   const searchId = useId();
   return <>
     {onSearch && (
-      <Field htmlFor={searchId} label="搜索成员">
+      <Field htmlFor={searchId} label={searchLabel}>
         <input id={searchId} type="search" value={query} disabled={locked}
           placeholder="按名称、属主或设备搜索" onChange={event => onSearch(event.target.value)} />
       </Field>

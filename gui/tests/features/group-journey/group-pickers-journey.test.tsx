@@ -246,7 +246,7 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     expect(within(selectedRegion).getByText('已选 0 位')).toBeInTheDocument();
     expect(screen.getAllByText(/Alice 的 Agent · 设备 mac-mini/).length).toBeGreaterThanOrEqual(2);
 
-    const search = screen.getByRole('searchbox', { name: '搜索成员' });
+    const search = screen.getByRole('searchbox', { name: '成员' });
     expect(search.closest('.ui-field')).not.toBeNull();
     fireEvent.change(search, { target: { value: '小周' } });
     expect(screen.queryByRole('switch', { name: 'Research · Agent' })).toBeNull();

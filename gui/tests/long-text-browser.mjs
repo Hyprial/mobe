@@ -254,7 +254,7 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await check();
         await button('创建 Agent').click({ trial: true });
         await button('新增本地用户').click({ trial: true });
-        await open('agent', page.locator('.contacts__row:not(:has(.ui-button)) .ui-list-row').filter({ hasText: 'worker' }));
+        await open('agent', page.locator('.contacts__row .ui-list-row').filter({ hasText: 'worker' }).first());
         await open('library', page.getByRole('tab', { name: '资料库' }));
         await page.getByText(token + '.md', { exact: true }).waitFor();
         await check();

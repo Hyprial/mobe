@@ -393,7 +393,7 @@ test('contacts and chat stay usable in the narrowest desktop column with a panel
     await page.getByRole('menuitem', { name: '通讯录' }).click();
     await main.locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();
     await main.getByRole('button', { name: /^给 .* 发消息$/ }).first().waitFor();
-    await main.locator('.contacts__row:not(:has(.ui-button)) .ui-list-row').filter({ hasText: 'worker' }).click();
+    await main.locator('.contacts__row .ui-list-row').filter({ hasText: 'worker' }).first().click();
     await button('关闭面板').waitFor();
     await inspect('contacts');
     await button('新增本地用户').click({ trial: true });
