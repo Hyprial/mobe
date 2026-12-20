@@ -69,7 +69,7 @@
   - Agent 注册表写入：`registry/_records.py`、`registry/_lifecycle.py`，覆盖创建、改名、配置、删除、会话引用和阻断。
   - 期望状态提交：`runtime/agent/desired_state/store.py` 的 `save` 以及 `mark_harness_*`、`shelve_*`，覆盖启动、停止、重置和 harness 失败。
   - 心跳：`liveness.py` 的 `bind`、`release`，以及 `touch` 由陈旧转为新鲜的那一次。
-  - 心跳过期：交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 在每次 `touch` 后按 `last_seen + ttl` 安排一次进程内检查，跨过边界时通知。
+  - 心跳过期：交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有 Agent 中最早的 `last_seen + ttl`。每次 `touch` 时按需重排，不按 Agent 开线程。到期命令投递给持有心跳表的 actor，在其回合内比较并通知，不做阻塞等待，符合 KP-213 与 actor-turn-audit。实现时在 PR 中写明接收命令的是哪个 actor。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，提前重排时不发。
 - **安全重读：**`runState` 与恢复投影来自时间和 actor 状态，没有写入钩子。GUI 在页面可见时保留 60 s 一次的安全重读，直到验收证明钩子完整、没有漏掉的迁移，再另行删除。
   - 模型绑定写入（`desired_state/bindings/store.py` 的 `ModelBindingStore._write`）与 Agent cell 成员更新（`cell_admin.update_agent_cell`），这两处不经上面的写入点。
 - **与主 Agent 线（#1534）的顺序：**生成的契约文件必然冲突。本切片在 #1534 合入后从 dev 重新生成。`agent.reset` 跨六个写入口（停止运行、移除 harness、清模型绑定、cell 更新、注册表保存、工作区），因此在 reset 处理完成处再显式通知一次，位置在 #1534 合入后与该线核对。主 Agent 标记随注册表保存发出。
@@ -84,7 +84,7 @@
 
 - host 为每个绑定持有**一条内部订阅**（owner 绑定用 `{"from": owner}`，bootstrap 用 `{}`）。它走独立连接，不进 `GuiRuntimeHost._lock`，占 daemon 32 条订阅名额中的 1 条，换绑和关闭时停止。
 - **跳过探测的条件：**流健康，即 45 s 内收到过帧或心跳，最后一帧的 `(epoch, phase)` 与当前视图一致，而且没有结束。否则下一个请求照旧探测并在需要时重取目录。
-- **就绪进入订阅状态：**`_subscription_state` 加入 `catalogReadiness`，只在内部比较，帧字段不变。同一 epoch、同一阶段内的就绪变化（如 Lark 客户端接入）因此也会产生终止性 `catalog` 帧。daemon 每次唤醒都会重读这个状态，约每 0.1 s 一次。
+- **就绪由推送送达：**同一 epoch、同一阶段内的就绪变化（如 Lark 客户端接入、onboarding host 注册）由就绪的拥有方经注入的回调端口调用 `SubscriptionHub.readiness_changed()`，与 `agents_changed()` 同一种端口。hub 只在收到推送后重读一次 `catalogReadiness`，与当前值比较，变化时发终止性 `catalog` 帧。帧字段不变。不在 hub 每次唤醒（约 0.1 s）时重读就绪，以免再加一个短超时空闲循环。
 - `observe_catalog` 发现不一致时直接把视图标为过期，而不是只返回布尔值。
 - **重启竞态：**请求可能在 host 得知 EOF 之前用旧视图发出，窗口从约 1 ms 变为流延迟（≤0.5 s）。daemon 已按自身状态回答 `DAEMON_UNAVAILABLE` 或 `DAEMON_RESTORING`，两者都是 `not-dispatched`。只有在 `not-dispatched` 时，host 才强制刷新并**重试一次**。`unknown` 结果和已派发的写入从不重试，这与[目录刷新设计](gui-catalog-2026-12-18.md) §3 一致。另一种做法是让 IPC 信封携带 `expectedEpoch`、daemon 用新错误码拒绝。那需要改 kernel 信封并登记错误码，本设计不采用。
 - **owner 核对改由什么承担：**
@@ -143,7 +143,7 @@
 1. **会话锁**（新），取代 `_FILE_LOCK`。
    - 范围不变：快照读、变更、带版本写、回读。
    - 采用固定条带：64 个 `RLock`，按会话 ID 哈希选取。不用无界字典，保留可重入。
-   - **规则：一次只持有一把会话锁。**`associate` 不再依赖锁读根群，改为把根群版本带进回调重新核对。这同时覆盖远端更新，旧的全局锁对远端更新从未生效。
+   - **规则：一次只持有一把会话锁。**两个会话可能落在同一条带上，`RLock` 会静默允许同线程再次进入，所以这条规则禁止的是「持有一个会话时再取另一个会话」，不论是否同条带。测试环境下记录每个线程当前持有的会话 ID，取第二个不同会话时断言失败。合并前评审逐个核对。`associate` 不再依赖锁读根群，改为把根群版本带进回调重新核对。这同时覆盖远端更新，旧的全局锁对远端更新从未生效。
 2. **`_space_lock[space]`**，不变。它是 space 的 Doc 与提交日志的唯一写者互斥，写入只在 lane worker 上取。
 3. 门面登记用的 `self._lock` 与 `BlockStore` 缓存锁，仍是叶子锁。
 
@@ -268,7 +268,7 @@
 
 ## 不做 / UNKNOWN
 
-- daemon 空闲 CPU 与线程数不在本设计范围，复测之后另议。
+- daemon 空闲 CPU 与线程数不在本设计范围，复测之后另议。订阅 hub 的约 0.1 s 唤醒与 0.5 s 重新授权也属于这类短超时循环，本设计不新增依赖它的逻辑，是否改为纯事件驱动随空闲 CPU 议题一起决定。
 - 不新增 IPC epoch 栅栏和错误码。
 - 手机不接收 `agents` 帧，以后按能力协商开启。
 - **UNKNOWN：**
