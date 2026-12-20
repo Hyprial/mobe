@@ -34,7 +34,6 @@ fn unix_sessions_put_and_deliver_samples_with_generation() {
         ..TransportConfig::default()
     };
     let listener = Transport::new(listener_config);
-    let client = Transport::new(client_config);
     let (sender, receiver) = sync_channel(1);
     let mut registration = listener
         .subscribe(
@@ -43,6 +42,7 @@ fn unix_sessions_put_and_deliver_samples_with_generation() {
             23,
         )
         .unwrap();
+    let client = Transport::new(client_config);
 
     client
         .put("mobe/v1/inbox/actor/message", b"payload")
