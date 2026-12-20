@@ -39,6 +39,7 @@ def test_new_cross_platform_primitives_are_exported_on_kernel_and_manysys() -> N
         "host_machine_identifier",
         "is_directory_link",
         "link_directory",
+        "native_app_uses_applications_folder",
         "open_descriptor_count",
         "posix_runtime_bus_dir",
         "probe_process_group_or_pid",

@@ -24,6 +24,7 @@ from mobe.kernel import (
     file_modes_are_significant,
     host_machine_identifier,
     manysys,
+    native_app_uses_applications_folder,
     open_descriptor_count,
     posix_runtime_bus_dir,
     process_birth_identity,
@@ -644,3 +645,11 @@ def test_darwin_machine_identifier_falls_back_when_ioreg_fails(
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(account_module.subprocess, "run", run)
     assert host_machine_identifier()[0] == "fallback-host-node"
+
+
+@pytest.mark.parametrize(("host", "expected"), [("darwin", True), ("linux", False), ("win32", False)])
+def test_native_app_uses_applications_folder_only_on_macos(
+    monkeypatch: pytest.MonkeyPatch, host: str, expected: bool
+) -> None:
+    monkeypatch.setattr(sys, "platform", host)
+    assert native_app_uses_applications_folder() is expected

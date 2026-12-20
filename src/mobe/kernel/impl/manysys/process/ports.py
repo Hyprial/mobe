@@ -63,6 +63,11 @@ def file_modes_are_significant() -> bool:
     return sys.platform != "win32"
 
 
+def native_app_uses_applications_folder() -> bool:
+    """Whether the native mobe app installs into an Applications folder on this platform (macOS)."""
+    return sys.platform == "darwin"
+
+
 def executable_filename(stem: str) -> str:
     """Return ``stem`` with ``.exe`` on Windows and unchanged elsewhere."""
     return f"{stem}.exe" if sys.platform == "win32" else stem

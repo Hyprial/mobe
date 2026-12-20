@@ -20,9 +20,10 @@ put the app there.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Mapping
 from typing import Any
+
+from mobe.kernel import native_app_uses_applications_folder
 
 from ..worktree import auto_worktree_payload
 from .resources import redact_remote
@@ -136,7 +137,7 @@ def _render_everyday(payload: Mapping[str, Any]) -> str:
         "Keep this terminal open while you use mobe; press Ctrl-C here to quit.",
         "To reopen mobe after closing its browser tab, press Ctrl-C and run `mobe gui` again.",
     ]
-    if sys.platform == "darwin":
+    if native_app_uses_applications_folder():
         lines.append(NATIVE_APP_POINTER)
     if payload.get("handoff_path"):
         lines.append(f"Open the address in {payload['handoff_path']} (it works once).")
