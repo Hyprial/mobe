@@ -428,11 +428,12 @@ class _MessageSendMixin(_SendReceiptsMixin):
 
             if source != local_target:
                 raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user binding changed")
-            for target in user_targets:
-                if target != source:
+            for target, conversation in zip(requested_targets, conversations, strict=True):
+                if target in user_targets and target != source:
                     if caller.via != "operator" or caller.on_behalf_of is not None:
                         raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "direct user requires a bound sender")
-                    direct_pins[target] = recipient_pin(self, target)
+                    origin_route = self._inbox.direct_origin(sender=target, recipient=source, conversation=conversation)
+                    direct_pins[target] = recipient_pin(self, target, origin=origin_route)
         spans: list[tuple[int, str]] = []
         for index, target in enumerate(requested_targets):
             _require_deliverable_send_target(target)
