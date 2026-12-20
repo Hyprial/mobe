@@ -752,7 +752,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             return { kind: 'ok', value: await api.invite(orgId, verifyAccount) };
           } catch (error) {
-            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.inviteUnknown);
+            if (unknownOutcome(error) || errorCode(error) === 'ORG_ACTOR_TIMEOUT') {
+              return unknownFailure(error, ORG_COPY.inviteUnknown);
+            }
             return failed(error);
           }
         },

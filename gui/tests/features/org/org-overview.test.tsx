@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DomainError, type RequestDiagnostics } from '../../../src/client';
 import { createUnwiredGateway, OrgDomainProvider, UNWIRED_SNAPSHOT, useViewedOrgDetail, type OrgGateway, type OrgSummary } from '../../../src/features/org';
 import type { GuiRoute } from '../../../src/state/routes';
 import {
@@ -53,6 +54,23 @@ function network(org: string) {
     },
     self: { deviceId: 'dev-a', owner: 'user:me' },
   };
+}
+
+function verifiedInvite(link: string) {
+  return {
+    org: 'group-acme', spaceId: 'space-acme', aclSpaceId: 'acl-acme',
+    link, deepLink: link, invite: 'mobe-invite:v4:test-credential', command: `mobe org join '${link}'`,
+    expiresAt: '2026-12-09T16:30:00Z',
+  };
+}
+
+function inviteFailure(code: string, dispatch: RequestDiagnostics['dispatch'], status: number) {
+  const data = code === 'ORG_ACTOR_TIMEOUT' ? { timeoutSeconds: 10 }
+    : code === 'HTTP_NOT_READY' ? { reason: 'ACCOUNT_REQUIRED' } : null;
+  return new DomainError(code, code, data, {
+    method: 'org.invite', status, dispatch, requestId: null, catalogDigest: null,
+    attempts: 1, startedAt: 0, durationMs: 1,
+  });
 }
 
 function backend(overrides: Partial<Record<string, OrgHandler>> = {}) {
@@ -448,11 +466,7 @@ describe('organisation overview page', () => {
 
   it('issues one verified invite without entering the recipient name and removes the link when closed', async () => {
     const link = 'mobe://join#v4.test-credential';
-    const port = backend({ 'org.invite': () => ({
-      org: 'group-acme', spaceId: 'space-acme', aclSpaceId: 'acl-acme',
-      link, deepLink: link, invite: 'mobe-invite:v4:test-credential', command: `mobe org join '${link}'`,
-      expiresAt: '2026-12-09T16:30:00Z',
-    }) });
+    const port = backend({ 'org.invite': () => verifiedInvite(link) });
     await openOrg(port, { page: 'org', tab: 'invites' });
     fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
     const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
@@ -473,6 +487,62 @@ describe('organisation overview page', () => {
     expect(screen.queryByText(link)).toBeNull();
     expect(window.location.href).not.toContain('test-credential');
     expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('test-credential');
+  });
+
+  it.each([
+    ['MEMBERSHIP_NOT_INITIALIZED', 'dispatched', 500, '组织网络尚未就绪', '请检查本机网络连接，确认管理设备在线'],
+    ['DAEMON_RESTORING', 'not-dispatched', 503, '本机服务正在恢复', '请等待恢复完成'],
+    ['DAEMON_UNAVAILABLE', 'not-dispatched', 503, '无法连接本机服务', '请确认 mobe 正在运行'],
+    ['HTTP_NOT_READY', 'not-dispatched', 503, '邀请功能尚未就绪', '请确认已登录'],
+  ] as const)('offers manual invite recovery for %s without sending another request', async (code, dispatch, status, reason, check) => {
+    const link = 'mobe://join#v4.test-credential';
+    let ready = false;
+    const port = backend({ 'org.invite': () => {
+      if (!ready) throw inviteFailure(code, dispatch, status);
+      return verifiedInvite(link);
+    } });
+    await openOrg(port, { page: 'org', tab: 'invites' });
+    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
+    const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
+    const submit = within(dialog).getByRole('button', { name: '生成邀请链接' });
+    fireEvent.click(submit);
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(reason);
+    expect(alert).toHaveTextContent(check);
+    expect(alert).toHaveTextContent('再点「生成邀请链接」');
+    expect(screen.queryByText(link)).toBeNull();
+    expect(submit).toBeEnabled();
+    const invite = { method: 'org.invite', params: { org: 'group-acme', verifyAccount: true } };
+    expect(port.calls.filter(call => call.method === 'org.invite')).toEqual([invite]);
+    ready = true;
+    fireEvent.click(submit);
+    const receipt = await screen.findByRole('dialog', { name: '邀请链接已生成' });
+    expect(within(receipt).getByText(link)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(port.calls.filter(call => call.method === 'org.invite')).toEqual([invite, invite]);
+  });
+
+  it.each([
+    ['IPC_TIMEOUT', 'unknown', 504, '结果未知', false],
+    ['ORG_ACTOR_TIMEOUT', 'dispatched', 504, '结果未知', false],
+    ['AUTHORITY_REQUIRED', 'dispatched', 500, '只有组织的管理设备能生成邀请', true],
+  ] as const)('withholds network invite recovery for %s with %s dispatch', async (code, dispatch, status, message, retry) => {
+    const port = backend({ 'org.invite': () => { throw inviteFailure(code, dispatch, status); } });
+    await openOrg(port, { page: 'org', tab: 'invites' });
+    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
+    const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
+    fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent('再点');
+    const generate = within(dialog).queryByRole('button', { name: '生成邀请链接' });
+    if (retry) expect(generate).toBeEnabled();
+    else {
+      expect(generate).toBeNull();
+      expect(within(dialog).queryByRole('button', { name: '取消' })).toBeNull();
+      expect(within(dialog).getAllByRole('button', { name: '关闭' }).length).toBeGreaterThan(0);
+    }
+    expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(1);
   });
 
   it('never shows an unverified receipt from a legacy daemon', async () => {
