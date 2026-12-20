@@ -1,22 +1,28 @@
 # Decision 2026-12-20 (#1357, CI replay budget, round 2): conservative byte-level
 # statement-shape prefilter for `scripts/refactor/transforms/imports.py`.
-# Files are parsed with LibCST only when they can contain an `import` or `from`
-# statement matching the rule's target module (absolute or relative via
-# `ModuleIndex.resolve_relative`) and required symbol/star shape.
-# See the file-header decision block of `scripts/refactor/transforms/imports.py`
-# for the full derivation and equivalence proof.
+# Structured as a strict conjunction with dev's round-1 prefilter: a file is parsed
+# with LibCST only if dev's round-1 prefilter passes AND (target is non-ASCII, or the
+# file carries a non-UTF-8/ASCII/Latin-1 PEP 263 coding cookie, or the conservative
+# statement-shape check passes). `_STAR_IMPORT_RE` and `_REL_FROM_RE` stay verbatim
+# (`\\\r?\n`) as on dev; see the file-header decision block of
+# `scripts/refactor/transforms/imports.py` for the full derivation, known round-1
+# CR-only gap, parse/decode error caveat, and equivalence proof.
 """Conservative statement-shape prefilter for LibCST import rewrites."""
 
 from __future__ import annotations
 
+import codecs
 import re
 
 from .common import ModuleIndex
 
-_STAR_IMPORT_RE = re.compile(rb"import(?:[ \t\f]|\\(?:\r\n|\r|\n))*\*")
-_REL_FROM_RE = re.compile(rb"from(?:[ \t\f]|\\(?:\r\n|\r|\n))*\.")
+_STAR_IMPORT_RE = re.compile(rb"import(?:[ \t\f]|\\\r?\n)*\*")
+_REL_FROM_RE = re.compile(rb"from(?:[ \t\f]|\\\r?\n)*\.")
+_LINE_END_RE = re.compile(rb"\r\n|\n|\r")
+_CODING_COOKIE_RE = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+_SAFE_CODECS = frozenset({"utf-8", "utf-8-sig", "ascii", "iso8859-1"})
 _IMPORT_STMT_RE = re.compile(
-    rb"(?:^|[\r\n;:])[ \t\f]*import(?:[ \t\f]++|\\(?:\r\n|\r|\n))++"
+    rb"(?:^|[\r\n;:])[ \t\f]*import(?=[ \t\f]|\\(?:\r\n|\r|\n))"
 )
 _FROM_STMT_RE = re.compile(
     rb"(?:^|[\r\n;:])[ \t\f]*from(?=[ \t\f.]|\\(?:\r\n|\r|\n))"
@@ -152,9 +158,37 @@ def _strip_bom(data: bytes) -> bytes:
     return data
 
 
+def _first_two_lines(buf: bytes) -> tuple[bytes, ...]:
+    first = _LINE_END_RE.search(buf)
+    if first is None:
+        return (buf,)
+    line1 = buf[: first.start()]
+    rest_start = first.end()
+    second = _LINE_END_RE.search(buf, rest_start)
+    line2 = buf[rest_start:] if second is None else buf[rest_start : second.start()]
+    return (line1, line2)
+
+
+def _has_non_safe_coding_cookie(buf: bytes) -> bool:
+    for line in _first_two_lines(buf):
+        if b"coding" not in line:
+            continue
+        match = _CODING_COOKIE_RE.match(line)
+        if match is None:
+            continue
+        try:
+            codec_name = codecs.lookup(match.group(1).decode("ascii")).name
+        except (LookupError, UnicodeDecodeError):
+            return True
+        return codec_name not in _SAFE_CODECS
+    return False
+
+
 def _has_import_stmt(buf: bytes, matcher: ModuleMatcher, *, exact: bool) -> bool:
     for match in _IMPORT_STMT_RE.finditer(buf):
-        line_match = _LOGICAL_LINE_RE.match(buf, match.end())
+        ws_match = _WS_RUN_RE.match(buf, match.end())
+        start = ws_match.end() if ws_match is not None else match.end()
+        line_match = _LOGICAL_LINE_RE.match(buf, start)
         if line_match is None:
             continue
         body = line_match.group(0)
@@ -269,6 +303,8 @@ def may_match_old(
     if not old_matcher.is_ascii:
         return True
     buf = _strip_bom(data)
+    if _has_non_safe_coding_cookie(buf):
+        return True
     exact = symbol_mode
     if b"from" in buf and _has_from_stmt(
         buf,
@@ -298,16 +334,23 @@ def may_have_new_form(
 ) -> bool:
     if b"import" not in data:
         return False
+    has_abs = new_matcher.matches_suffix(data, 0)
+    if not has_abs:
+        if symbol_mode and new_sym_bytes is not None and new_sym_bytes not in data:
+            return False
+        if not new_matcher.can_reference_relative(data, package):
+            return False
     if not new_matcher.is_ascii:
         return True
-    has_abs = new_matcher.matches_suffix(data, 0)
+    buf = _strip_bom(data)
+    if _has_non_safe_coding_cookie(buf):
+        return True
     if has_abs:
-        buf = _strip_bom(data)
         if _has_import_stmt(buf, new_matcher, exact=True):
             return True
         if symbol_mode and new_sym_bytes is not None and new_sym_bytes not in buf:
             return False
-        if b"from" in buf and _has_from_stmt(
+        return b"from" in buf and _has_from_stmt(
             buf,
             package,
             index,
@@ -315,14 +358,7 @@ def may_have_new_form(
             exact=True,
             sym_re=new_sym_re if symbol_mode else None,
             allow_star=False,
-        ):
-            return True
-        return False
-    if symbol_mode and new_sym_bytes is not None and new_sym_bytes not in data:
-        return False
-    if not new_matcher.can_reference_relative(data, package):
-        return False
-    buf = _strip_bom(data)
+        )
     return _has_from_stmt(
         buf,
         package,

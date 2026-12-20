@@ -10,18 +10,24 @@
 # new_module (e.g. mobe.kernel in ~2,383 files) for `_count_new_form`, and ~500 files mentioning
 # mobe.daemon outside imports (logger names, launchd labels, docstrings, unrelated relative imports in
 # mobe.*) when paired with short symbols (name, support, launch). Round 2 adds a conservative byte-level
-# statement-shape check (`scripts/refactor/transforms/import_prefilter.py`) on both sides before
-# `ctx.parse`: a file is parsed only if it can contain an `import` or `from` statement (absolute or
-# relative via `ModuleIndex.resolve_relative`) matching the required exact/subpackage module and, in
-# symbol mode, the required symbol or star target (and for `cst.Import` in symbol mode, a `.old_symbol`
-# attribute access, since `_FilePlanner` only rewrites/refuses dotted chains ending in `.old_symbol`).
-# It accounts for UTF-8 BOM, backslash line continuations, horizontal whitespace and comments where
-# Python's grammar allows them (including `)` and trailing `\` inside comments of parenthesised
-# `from ... import (...)`), comma-separated `import a, b.c as d` lists, `;`-separated statements, and
-# block or inline `:` suites (`if TYPE_CHECKING:`, `def`, `try`); any unclosed parenthesised shape passes
-# conservatively. `_collect_import_statements` walks only LibCST statement containers rather than
-# expressions/whitespace. `_count_new_form` stays exact without skipping the count; output stays
-# byte-identical to `origin/dev` across all executable manifests.
+# statement-shape check (`scripts/refactor/transforms/import_prefilter.py`) strictly conjoined with dev's
+# round-1 prefilter: a file is parsed only if dev's round-1 prefilter passes AND the round-2 shape check
+# passes (or bypasses). The shape check requires an `import` or `from` statement (absolute or relative via
+# `ModuleIndex.resolve_relative`) matching the required exact/subpackage module and, in symbol mode, the
+# required symbol or star target (and for `cst.Import` in symbol mode, a `.old_symbol` attribute access,
+# since `_FilePlanner` only rewrites/refuses dotted chains ending in `.old_symbol`). Both `_IMPORT_STMT_RE`
+# and `_FROM_STMT_RE` use trailing lookaheads so a comment/string like `# usage: import \` never consumes
+# the newline boundary before a real statement on the next line. Files with a PEP 263 coding cookie in
+# lines 1-2 naming any encoding outside UTF-8 (`utf-8`, `utf-8-sig`), ASCII, or Latin-1 (`iso8859-1` and
+# aliases) bypass the shape check and pass as may-match so multibyte trail bytes (e.g. Shift_JIS `0x5C`)
+# or shifted encodings (e.g. UTF-7 `+ADs-`) cannot hide statement boundaries. `_STAR_IMPORT_RE` and
+# `_REL_FROM_RE` stay verbatim from dev (`\\\r?\n`) so byte-equivalence with dev holds by construction;
+# CR-only (`\\\r`) continuations in star/relative imports remain a known round-1 gap, unchanged here.
+# Parse/decode errors: dev aborts the run with `ToolError` if an unparseable or undecodable file passes
+# its prefilter, whereas round 2 may skip such a file when the shape check rejects it; outcomes can
+# therefore differ only where dev raises `ToolError`, and every replay that succeeds on dev produces
+# byte-identical output. `_collect_import_statements` walks only LibCST statement containers rather than
+# expressions/whitespace. `_count_new_form` stays exact without skipping the count.
 """Import rewrite transform with binding-aware usage updates.
 
 Supported rule kinds:

@@ -5,6 +5,9 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
+import libcst as cst
+import pytest
+
 from scripts.refactor.transforms import imports
 from scripts.refactor.transforms.common import Rule
 from scripts.refactor.transforms.parsing import TransformContext
@@ -279,6 +282,87 @@ class StatementShapeBehaviourTests(RepoFixture):
         self.assertEqual(outcome.status, "applied", outcome.diagnostics)
         self.assertEqual(outcome.changed_paths, ["src/mobe/agents/real.py"])
         self.assertEqual(self.assertRead("src/mobe/agents/doc_string.py"), original)
+
+    def test_comment_import_backslash_does_not_eat_next_line_boundary(self) -> None:
+        (self.root / "src/mobe/agents/cmt_lf.py").write_bytes(
+            b"# usage: import \\\nimport mobe.daemon.core\nmobe.daemon.core.Pump()\n"
+        )
+        (self.root / "src/mobe/agents/cmt_crlf.py").write_bytes(
+            b"# usage: import \\\r\nimport mobe.daemon.core\r\nmobe.daemon.core.Pump()\r\n"
+        )
+        (self.root / "src/mobe/agents/cmt_semi.py").write_bytes(
+            b"x = 1  # ;import \\\nimport mobe.daemon.core\nmobe.daemon.core.Pump()\n"
+        )
+        outcome, _, _ = self._run(
+            old_module="mobe.daemon.core",
+            old_symbol="Pump",
+            new_module="mobe.kernel.contracts",
+            new_symbol="Pump",
+            expected_matches=3,
+        )
+        self.assertEqual(outcome.status, "applied", outcome.diagnostics)
+        for rel in (
+            "src/mobe/agents/cmt_lf.py",
+            "src/mobe/agents/cmt_crlf.py",
+            "src/mobe/agents/cmt_semi.py",
+        ):
+            self.assertIn("mobe.kernel.contracts.Pump()", self.assertRead(rel))
+
+    def test_non_utf8_coding_cookies_shift_jis_and_utf7_still_rewritten(self) -> None:
+        (self.root / "src/mobe/agents/sjis_mid.py").write_bytes(
+            "# -*- coding: shift_jis -*-\n"
+            "import mobe.daemon.core as \u30bd, os\n"
+            "\u30bd.Pump()\n".encode("shift_jis")
+        )
+        (self.root / "src/mobe/agents/sjis_not_eof.py").write_bytes(
+            "# -*- coding: shift_jis -*-\n"
+            "import mobe.daemon.core as \u30bd\n"
+            "\u30bd.Pump()\n"
+            "x = 1\n".encode("shift_jis")
+        )
+        (self.root / "src/mobe/agents/utf7_semi.py").write_bytes(
+            b"# coding: utf-7\n"
+            b"x = 1+ADs- from mobe.daemon.core import Pump\n"
+            b"y = Pump()\n"
+        )
+        outcome, _, _ = self._run(
+            old_module="mobe.daemon.core",
+            old_symbol="Pump",
+            new_module="mobe.kernel.contracts",
+            new_symbol="Pump",
+            expected_matches=3,
+        )
+        self.assertEqual(outcome.status, "applied", outcome.diagnostics)
+        self.assertEqual(
+            sorted(outcome.changed_paths),
+            [
+                "src/mobe/agents/sjis_mid.py",
+                "src/mobe/agents/sjis_not_eof.py",
+                "src/mobe/agents/utf7_semi.py",
+            ],
+        )
+        sjis_text = (self.root / "src/mobe/agents/sjis_mid.py").read_bytes().decode("shift_jis")
+        self.assertIn("mobe.kernel.contracts.Pump()", sjis_text)
+        utf7_text = (self.root / "src/mobe/agents/utf7_semi.py").read_bytes().decode("utf-7")
+        self.assertIn("from mobe.kernel.contracts import Pump", utf7_text)
+
+    def test_pin_kp475_compact_relative_from_import_raises_cst_validation_error(self) -> None:
+        self.write("src/mobe/daemon/core/__init__.py", "")
+        self.write("src/mobe/daemon/core/compact_rel.py", "from .import contracts\n")
+        rule = _make_rule(
+            kind="import_module",
+            old_module="mobe.daemon",
+            old_symbol=None,
+            new_module="mobe.kernel",
+            new_symbol=None,
+            expected_matches=1,
+        )
+        _, ctx = self.build_workspace()
+        with pytest.raises(
+            cst.CSTValidationError,
+            match="Must have at least one space before import",
+        ):
+            imports.apply_rule(rule, ctx)
 
 
 class StatementShapeParseSkipPinTests(RepoFixture):
