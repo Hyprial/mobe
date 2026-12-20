@@ -175,7 +175,7 @@ mobe agent secret grant <agent> \
 
 哪些 provider 是 daemon 建的，记在私有台账 `state/service-grants/gateway-ledger.json`（0600）里，每行是一份授权的 `[org, 授权人, grantId]`，没有 Key。daemon 在保存 provider 之前先写台账，确认 provider 已删掉之后才删这一行，所以停机或崩溃之后重启也能找回要撤的 provider。
 
-每次 provider 的状态变化，daemon 记一条 `service.grant.gateway.state`（组件 `service`，字段 org、授权人、grantId、state；状态不变时不重复记）：
+在组件 `service` 的 `service.grant.gateway.state` 事件中，用 `org`、`grantor` 和 `grantId` 找到同一份授权。每当 `state` 或脱敏后的故障阶段、原因发生变化，daemon 记录一次。
 
 | 状态 | 级别 | 含义 | provider |
 | --- | --- | --- | --- |
@@ -184,8 +184,17 @@ mobe agent secret grant <agent> \
 | `removed` | info | 这份授权不再给本机提供可连接的服务：撤销、到期、本机离开 org、授权人取消暴露，或授权人的设备行缺失、冲突（第 5 节的拒绝） | 已撤下 |
 | `held` | info | 授权只是暂时读不到：所在 org 读不出、授权人目录超出读取上限，或授权依赖的设备内容还没同步到 | 原样保留，不撤 |
 | `unavailable` | warn | 本机台账读不出或写不进，或 Magpie 暂时不可用、保存结果未知 | 台账读写失败时不碰 Magpie；保存失败时可能已存在，台账照记；下一周期重试 |
-| `withdrawing` | warn | 撤下失败或撤下之后读回仍在 | 台账保留，下一周期重试；不算撤回成功 |
+| `withdrawing` | warn | 撤下失败、读回仍在或台账清理未写入 | 下一周期核对台账及 provider，等待确认清理完成 |
 | `conflict` | warn | 这个 id 下的对象已被改过（名字、preset、Key 或 `chat` 不再是 daemon 写的样子），或者不是 daemon 建的 | daemon 放手：不改、不删，之后也不再管理 |
+
+映射能返回模型回答，只能说明这条连接可用。要确认本机 provider 已配置，请查同一授权的 `ready` 事件，再用本机 provider 调用一次。
+
+遇到警告时，可根据 `step` 和 `reason` 定位问题。
+
+- `ledger-read` 或 `ledger-write` 表示台账读取、预登记或清理受阻。先检查本机的存储和访问权限，保留台账。
+- `management` 表示访问本机 Magpie、读取目录或检查已有 provider 时遇到问题。结合 `gateway_offline`、`authorization_rejected` 等原因检查本机服务及管理授权。
+- `save` 或 `delete` 表示管理请求没有成功返回。`save-readback` 或 `delete-readback` 表示返回的目录无法确认操作结果。遇到 `outcome_unknown` 时保留现场，等下一轮自动复查，避免重复操作。
+- `unknown` 表示没有可安全记录的分类。恢复后正常状态不带上一次的故障信息。日志不会附上本机路径、密钥或接口报文。
 
 每个状态与级别、连接后建立、撤销与到期后撤下、org 读不出时保留，都有测试实测，Magpie 一侧用的是测试替身：`tests/core/edge/adapters/provider/magpie/test_grant_provider.py`、`tests/daemon/service_grants/gateway_kind/test_gateway_lifecycle.py`。离开 org、取消暴露与设备行缺失、冲突走同一条路径：授权从接收方的快照里消失，与第 4 节收回 Key 的判定相同（**读代码推断**，没有逐项的模型网关用例）。
 
