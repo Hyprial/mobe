@@ -351,6 +351,13 @@ def test_bound_owner_reads_and_posts_to_the_same_group(golden_daemon, monkeypatc
     assert call("conversations.get", target)["self"] == canonical_user_uri(app.owner)
     names = {row["targetUri"]: row.get("displayName") for row in call("targets", {"kind": "agent"})["targets"]}
     assert names and all(isinstance(name, str) and name for name in names.values())
+    picked = sorted(names)[0]
+    fresh = {"to": [picked], "message": "hi", "summary": "hi", "idempotencyKey": "op_" + ("n" * 25)}
+    started = call("message.send", fresh, rev=revisions["message.send"], op_key=fresh["idempotencyKey"])
+    assert [row["target"] for row in started["deliveries"]] == [picked]
+    named = {**fresh, "conversationId": "new-chat-tab", "idempotencyKey": "op_" + ("t" * 25)}
+    tabbed = call("message.send", named, rev=revisions["message.send"], op_key=named["idempotencyKey"])
+    assert tabbed["deliveries"][0]["target"] == picked
     posted = call("conversations.post", {**POST_PARAMS, **target}, rev=revisions["conversations.post"], op_key=OP_KEY)
     assert posted["operationId"] == OP_KEY
     history = call("conversations.history", {**target, "mode": "tail"})
