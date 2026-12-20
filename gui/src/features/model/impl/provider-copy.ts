@@ -19,13 +19,16 @@ import type { ProviderAction, ProviderDispatch } from './provider-accounts-api';
 
 export const PAGE_COPY = {
   running: '所有 Agent 共用下面的账号和 Key。Key 由本机模型网关保管，mobe 不保存、也不显示 Key。',
-  empty: '还没有 provider。添加一个订阅账号或 API Key，Agent 就能调用模型。',
+  emptyTitle: '还没有本机模型账号',
+  empty: '添加一个账号登录或 API Key。账号和 Key 属于这台设备，本机所有 Agent 共用。',
+  loading: '正在读取本机模型账号',
   readFailed: '读取失败，列表状态未知',
-  serviceError: '模型账号服务没有响应。',
-  serviceErrorTitle: '模型账号服务没有响应',
-  serviceErrorHint: '本机模型网关可能没有安装或没有运行，mobe 会在需要时尝试启动它。',
-  forbidden: '当前身份不能管理 provider。',
-  forbiddenTitle: '没有管理 provider 的权限',
+  serviceError: '模型网关 Magpie 没有响应。',
+  serviceErrorTitle: '模型网关 Magpie 没有响应',
+  recheck: '重新检查',
+  serviceErrorHint: '这是本机模型网关的问题，不代表没有账号。Magpie 可能没有安装或没有运行，mobe 会在需要时尝试启动它，也可以在「第三方依赖」里核对。',
+  forbidden: '当前身份不能管理本机模型账号。',
+  forbiddenTitle: '没有管理本机模型账号的权限',
   unknown: '操作结果未知，已暂停重复提交。请刷新列表核对。',
   keySaved: 'Key 已交给本机网关保存',
   removed: '已删除。',
@@ -126,7 +129,7 @@ export function refusalSubject(action: ProviderAction): string {
     case 'begin-login':
     case 'poll':
     case 'callback':
-    case 'cancel': return '订阅账号登录';
+    case 'cancel': return '账号登录';
     case 'remove': return '删除账号或 Key';
     case 'catalog': return '读取预设服务商目录';
     case 'set-enabled': return '切换启用状态';

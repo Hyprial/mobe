@@ -11,6 +11,9 @@ Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
 - Parses the iOS Info.plist heredoc statically for both target modes and requires a
   UILaunchScreen dictionary plus the script's plutil check for it (#1353, 2026-12-20),
   so the check runs on Linux CI without Xcode.
+- Pairing by QR uses the WebView camera (#1478, 2026-12-20): the iOS plist carries
+  NSCameraUsageDescription (checked by the script with plutil) and the Android
+  manifest asks for CAMERA without requiring camera hardware.
 - Android versionName is VERSION and versionCode is MOBE_ANDROID_VERSION_CODE
   (#1373 follow-up, 2026-12-20): a copy of the script under a temporary root
   with its own VERSION file shows both are read and validated before any
@@ -395,6 +398,20 @@ def test_ios_info_plist_declares_a_launch_screen_for_native_size() -> None:
         assert info["CFBundleIdentifier"] == "app.mobe.mobile"
     script = IOS_SCRIPT.read_text(encoding="utf-8")
     assert 'plutil -extract UILaunchScreen raw -expect dictionary "$APP_BUNDLE/Info.plist"' in script
+
+
+def test_mobile_packages_declare_camera_use_for_pairing_qr() -> None:
+    """The phone scans the pairing QR with the WebView camera; iOS needs a usage string, Android the CAMERA permission (#1478)."""
+
+    for mode in ("simulator", "device"):
+        reason = _ios_info_plist(mode).get("NSCameraUsageDescription")
+        assert isinstance(reason, str) and "QR" in reason, mode
+    assert 'plutil -extract NSCameraUsageDescription raw -expect string "$APP_BUNDLE/Info.plist"' in IOS_SCRIPT.read_text(encoding="utf-8")
+    text = ANDROID_SCRIPT.read_text(encoding="utf-8")
+    start = text.index('cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF\n')
+    manifest = text[start : text.index("\nEOF\n", start)]
+    assert '<uses-permission android:name="android.permission.CAMERA" />' in manifest
+    assert '<uses-feature android:name="android.hardware.camera" android:required="false" />' in manifest
 
 
 def test_ios_simulator_bundle_carries_keychain_entitlements() -> None:

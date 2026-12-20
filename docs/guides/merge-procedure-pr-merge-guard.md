@@ -32,12 +32,12 @@ PR 页/API: merged=true, head.sha=f1e995e98
 
 ```bash
 # 合前（任一 checkout，只要能 fetch）
-python scripts/ci/pr_merge_guard.py --pr 2160 --repo . --base dev
+uv run --no-project --python 3.12 python scripts/ci/pr_merge_guard.py --pr 2160 --repo . --base dev
 #   --remote 省略时**自动探测**：仓库里恰好一个 remote 才采用；0 个或多个 ⇒ rc=3（ambiguous_remote）
 #   这是刻意的：默认 origin 会在"本机远端叫 internal"这种环境里静默查错对象
 
 # 合后：断言那个 sha 真的进了主干
-python scripts/ci/pr_merge_guard.py --pr 2160 --repo . --remote origin --base dev \
+uv run --no-project --python 3.12 python scripts/ci/pr_merge_guard.py --pr 2160 --repo . --remote origin --base dev \
     --expect-in-base a6b510d2c
 ```
 
@@ -45,7 +45,7 @@ python scripts/ci/pr_merge_guard.py --pr 2160 --repo . --remote origin --base de
 
 ## 为什么不用 `--remote origin` 默认值
 
-同一台机器上 checkout 的远端可能叫 `internal`（本仓就是）。默认 `origin` 会让工具**静默查错远端**，
+同一台机器上 checkout 的远端可能不叫 `origin`（例如 `internal`）。默认 `origin` 会让工具**静默查错远端**，
 或者在"没有 origin"时报一个看起来像网络问题的错。所以：唯一远端自动采用；歧义一律 `rc=3`，
 并在 stderr 打印候选列表。
 

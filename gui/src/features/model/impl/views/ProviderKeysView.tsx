@@ -158,7 +158,7 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
     setPreferred(undefined);
     if (writeBlocked) return;
     if (catalog === null) {
-      handleUnavailable('添加模型服务商', 'user.provider.catalog');
+      handleUnavailable('添加本机模型账号', 'user.provider.catalog');
       return;
     }
     if (catalog !== undefined) {
@@ -170,14 +170,14 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
       actions.onOpenAdd();
       return;
     }
-    handleUnavailable('添加模型服务商', 'user.provider.login');
+    handleUnavailable('添加本机模型账号', 'user.provider.login');
   };
 
   const handleChoose = (preset: AddPreset) => {
     setChoiceOpen(false);
     if (writeBlocked) return;
     if (catalog === null) {
-      handleUnavailable(preset.method === 'subscription' ? '订阅账号登录' : '添加 Key', 'user.provider.catalog');
+      handleUnavailable(preset.method === 'subscription' ? '账号登录' : '添加 Key', 'user.provider.catalog');
       return;
     }
     if (actions.onOpenAdd) {
@@ -185,7 +185,7 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
       actions.onOpenAdd(preset);
       return;
     }
-    handleUnavailable(preset.method === 'subscription' ? '订阅账号登录' : '添加 Key', 'user.provider.login');
+    handleUnavailable(preset.method === 'subscription' ? '账号登录' : '添加 Key', 'user.provider.login');
   };
 
   const handleBackFromAdd = () => {
@@ -226,7 +226,7 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
 
   const renderDirectory = () => {
     if (model.gateway === 'running' && displayProviders.length === 0) {
-      return <EmptyState title="没有 provider" description={PAGE_COPY.empty} />;
+      return <EmptyState title={PAGE_COPY.emptyTitle} description={PAGE_COPY.empty} />;
     }
     if (filtered.totalMatches === 0) {
       return (
@@ -277,7 +277,7 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
       const title = model.gateway === 'service-error' ? PAGE_COPY.serviceErrorTitle : PAGE_COPY.readFailed;
       return (
         <>
-          <Notice tone="warning" role="alert" action={{ label: '重新读取', onClick: actions.onRefresh }}>
+          <Notice tone="warning" role="alert" action={{ label: model.gateway === 'service-error' ? PAGE_COPY.recheck : '重新读取', onClick: actions.onRefresh }}>
             {`${title}。当前显示上次读取结果，写入操作已暂停。`}
           </Notice>
           {renderDirectory()}
@@ -286,11 +286,11 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
     }
     switch (model.gateway) {
       case 'loading':
-        return <LoadingState title="正在读取 provider" />;
+        return <LoadingState title={PAGE_COPY.loading} />;
       case 'read-failed':
         return <ErrorState title={PAGE_COPY.readFailed} message="刷新后再核对账号和 Key。" retryable retryLabel="重新读取" onRetry={actions.onRefresh} />;
       case 'service-error':
-        return <ErrorState title={PAGE_COPY.serviceErrorTitle} message={PAGE_COPY.serviceErrorHint} retryable retryLabel="重新读取" onRetry={actions.onRefresh} />;
+        return <ErrorState title={PAGE_COPY.serviceErrorTitle} message={PAGE_COPY.serviceErrorHint} retryable retryLabel={PAGE_COPY.recheck} onRetry={actions.onRefresh} />;
       case 'forbidden':
         return <ErrorState title={PAGE_COPY.forbiddenTitle} message={PAGE_COPY.forbidden} />;
       case 'running':
@@ -419,7 +419,7 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
         <RemoveCredentialDialog
           model={dialog}
           actions={actions}
-          displayLabel={masked ? (dialog.credential.kind === 'account' ? '所选订阅账号' : '所选 Key')
+          displayLabel={masked ? (dialog.credential.kind === 'account' ? '所选账号' : '所选 Key')
             : removeDisplayLabel(displayProviders, dialog.provider, dialog.credential)}
         />
       ) : null}

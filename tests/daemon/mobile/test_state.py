@@ -117,9 +117,28 @@ def test_pending_confirm_locks_first_client_and_blocks_hijack(tmp_path: Path) ->
     _err(lambda: s.confirm(owner_uid=UID, client_public=CP_B), E.TARGET_NOT_FOUND)
     conf = s.confirm(owner_uid=UID, client_public=CP_A)
     assert conf.client_public == CP_A and conf.installation_name == 'Phone A'
-    fn: Any = s.confirm
-    with pytest.raises(TypeError):
-        fn(owner_uid=UID)
+    _err(lambda: s.confirm(owner_uid=UID), E.INVALID_ARGUMENT)
+    _err(lambda: s.confirm(owner_uid=UID, client_public=CP_A, request_id=CP_A[8:16]), E.INVALID_ARGUMENT)
+
+
+def test_confirm_by_request_id_still_requires_a_live_waiting_request(tmp_path: Path) -> None:
+    s, _, clk = _new(tmp_path)
+    _err(lambda: s.confirm(owner_uid=UID, request_id=CP_A[8:16]), E.PREVIEW_EXPIRED, 'pairing-expired')
+    c = _mk(s)
+    _err(lambda: s.confirm(owner_uid=UID, request_id=CP_A[8:16]), E.TARGET_NOT_FOUND)
+    assert _req(s, c.secret, CP_A, name='Phone A').status == 'pending'
+    _err(lambda: s.confirm(owner_uid=UID, request_id=CP_B[8:16]), E.TARGET_NOT_FOUND)
+    clk.advance_ms(PAIRING_TTL_MS)
+    _err(lambda: s.confirm(owner_uid=UID, request_id=CP_A[8:16]), E.PREVIEW_EXPIRED, 'pairing-expired')
+    _err(lambda: s.confirm(owner_uid=UID, request_id=CP_A[8:16]), E.PREVIEW_EXPIRED, 'pairing-expired')
+
+
+def test_request_id_that_matches_two_waiting_phones_is_refused_not_guessed() -> None:
+    twin = 'nodekey:' + CP_A[8:16] + 'c' * 56
+    assert mobile_state.match_request_id([CP_A], CP_A[8:16]) == CP_A
+    assert mobile_state.match_request_id([CP_A, CP_B], CP_B[8:16]) == CP_B
+    _err(lambda: mobile_state.match_request_id([CP_B], CP_A[8:16]), E.TARGET_NOT_FOUND)
+    _err(lambda: mobile_state.match_request_id([CP_A, twin], CP_A[8:16]), E.AMBIGUOUS_TARGET, 'request-id-ambiguous')
 
 
 def test_tombstoned_secrets_return_preview_expired_without_burning_new_budget(tmp_path: Path) -> None:

@@ -320,6 +320,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "user.profile.set",
         "feed.blocks.replies.list",
         "feed.blocks.ref.resolve",
+        "mobile.pair.create", "mobile.pair.status", "mobile.pair.confirm", "mobile.pair.revoke",
     } | EXPECTED
     declarations = document["x-mobe-methods"]
     http_with_examples = {

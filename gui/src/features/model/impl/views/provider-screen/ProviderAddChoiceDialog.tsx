@@ -50,9 +50,9 @@ const SECTIONS: readonly {
 }[] = [
   {
     kind: 'subscription',
-    label: '订阅账号',
+    label: '账号登录',
     icon: 'user',
-    subject: '订阅账号登录',
+    subject: '账号登录',
     emptyHint: '发起浏览器或设备码订阅登录',
     prefillHint: (provider) => `使用「${provider}」开始订阅登录`,
   },
@@ -141,7 +141,7 @@ export function ProviderAddChoiceDialog({
   const selectTarget = (kind: AddMethod, provider: string, fromPreset: boolean) => {
     if (!canChooseTarget(catalog, kind, provider, configuredProviders, portFor(kind))) {
       onUnavailable(
-        kind === 'subscription' ? '订阅账号登录' : '添加 Key',
+        kind === 'subscription' ? '账号登录' : '添加 Key',
         catalog === null ? 'user.provider.catalog' : 'user.provider.login',
       );
       return;
@@ -258,7 +258,7 @@ export function ProviderAddChoiceDialog({
                   </div>
                 ) : null}
                 {manual && <ListRow
-                  title={directory ? (section.kind === 'subscription' ? '登录订阅账号' : '输入供应商 ID') : '手动输入服务商名'}
+                  title={directory ? (section.kind === 'subscription' ? '用账号登录' : '输入供应商 ID') : '手动输入服务商名'}
                   subtitle={directory ? undefined : prefill ? section.prefillHint(prefill) : section.emptyHint}
                   leading={<Icon name={section.icon} size="sm" />}
                   trailing={<Icon name="arrow-right" size="sm" />}

@@ -5,10 +5,10 @@ import { startActualGui, stopChild } from '../support/cli.mjs';
 import { ipcCall, startRealDaemon } from '../support/daemon.mjs';
 import { CONNECTED_READY, driverEnabled, recordNotRun, withRoot } from '../support/home.mjs';
 
-async function openAgent(page, name) {
+async function openAgent(page, name, start = true) {
   await openContacts(page);
   await page.locator('[data-contacts-group="agents"]').getByText(name, { exact: true }).click();
-  await page.getByRole('switch', { name: '启用' }).click();
+  if (start) await page.getByRole('switch', { name: '启用' }).click();
 }
 
 test('the real Agent panel checks the published member and an explicit Pi approval before dispatch', { timeout: 120_000 }, async () => {
@@ -49,11 +49,12 @@ test('the real Agent panel checks the published member and an explicit Pi approv
       await page.goto(gui.launchUrl);
       await page.locator(CONNECTED_READY).waitFor();
       await openAgent(page, 'blank');
-      await page.getByText(/为入口成员选择运行程序和模型/).waitFor();
+      await page.getByText(/给 harness 选好程序和模型/).waitFor();
       await page.reload();
       await page.locator(CONNECTED_READY).waitFor();
-      await openAgent(page, name);
-      await page.getByText(/请先在「成员」中选择入口成员/).waitFor();
+      await openAgent(page, name, false);
+      await page.getByText('有 2 个 harness，请先选默认 harness').waitFor();
+      assert.equal(await page.getByRole('switch', { name: '启用' }).isDisabled(), true);
       await update('review');
       await page.setViewportSize({ width: 390, height: 900 });
       await page.reload();

@@ -116,7 +116,7 @@ describe('V1 expanded provider groups, masking, switches and action menu', () =>
     renderWithNotifications(<Page api={makeApi()} />);
     fireEvent.click(await screen.findByRole('button', { name: /alpha-provider/ }));
 
-    const accountsGroup = screen.getByRole('region', { name: /订阅账号/ });
+    const accountsGroup = screen.getByRole('region', { name: /账号登录/ });
     const keysGroup = screen.getByRole('region', { name: /API Key/ });
     expect(within(accountsGroup).getByText('al***@example.invalid')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('alice.smith@example.invalid');
@@ -153,8 +153,8 @@ describe('V1 expanded provider groups, masking, switches and action menu', () =>
     renderWithNotifications(<Page api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /alpha-provider/ }));
 
-    fireEvent.click(screen.getByRole('button', { name: '订阅账号 al***@example.invalid 操作菜单' }));
-    fireEvent.click(within(screen.getByRole('menu', { name: '订阅账号 al***@example.invalid 操作菜单' })).getByRole('menuitem', { name: '退出账号' }));
+    fireEvent.click(screen.getByRole('button', { name: '账号登录 al***@example.invalid 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: '账号登录 al***@example.invalid 操作菜单' })).getByRole('menuitem', { name: '退出账号' }));
     const emailDialog = await screen.findByRole('dialog', { name: '退出账号' });
     expect(within(emailDialog).getByText('al***@example.invalid')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('alice.smith@example.invalid');
@@ -164,10 +164,10 @@ describe('V1 expanded provider groups, masking, switches and action menu', () =>
       id: 'alice.smith@example.invalid',
     }));
 
-    fireEvent.click(screen.getByRole('button', { name: '订阅账号 订阅账号 #2 操作菜单' }));
-    fireEvent.click(within(screen.getByRole('menu', { name: '订阅账号 订阅账号 #2 操作菜单' })).getByRole('menuitem', { name: '退出账号' }));
+    fireEvent.click(screen.getByRole('button', { name: '账号登录 账号登录 #2 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: '账号登录 账号登录 #2 操作菜单' })).getByRole('menuitem', { name: '退出账号' }));
     const payloadDialog = await screen.findByRole('dialog', { name: '退出账号' });
-    expect(within(payloadDialog).getByText('订阅账号 #2')).toBeInTheDocument();
+    expect(within(payloadDialog).getByText('账号登录 #2')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('second-raw-payload');
     fireEvent.click(within(payloadDialog).getByRole('button', { name: '退出账号' }));
     await waitFor(() => expect(api.removeCredential).toHaveBeenCalledWith('alpha-provider', {
@@ -267,9 +267,9 @@ describe('V1 add choice UI, missing ports and stale reads', () => {
     expectUnavailableToast('读取预设服务商目录暂不可用。');
     dismissToasts();
 
-    const subSection = within(choice).getByRole('region', { name: '订阅账号' });
+    const subSection = within(choice).getByRole('region', { name: '账号登录' });
     fireEvent.click(within(subSection).getByRole('button', { name: /手动输入服务商名/ }));
-    expectUnavailableToast('订阅账号登录暂不可用。');
+    expectUnavailableToast('账号登录暂不可用。');
     expect(screen.queryByRole('dialog', { name: '添加 provider' })).toBeNull();
     dismissToasts();
 
@@ -287,13 +287,13 @@ describe('V1 add choice UI, missing ports and stale reads', () => {
     await screen.findByRole('button', { name: /alpha-provider/ });
 
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
-    expectUnavailableToast('添加模型服务商暂不可用。');
+    expectUnavailableToast('添加本机模型账号暂不可用。');
     expect(screen.queryByRole('dialog')).toBeNull();
     dismissToasts();
 
     fireEvent.click(screen.getByRole('button', { name: /alpha-provider/ }));
     fireEvent.click(screen.getByRole('button', { name: '再登录一个账号' }));
-    expectUnavailableToast('订阅账号登录暂不可用。');
+    expectUnavailableToast('账号登录暂不可用。');
     dismissToasts();
     fireEvent.click(screen.getByRole('button', { name: '再添加一把 Key' }));
     expectUnavailableToast('添加 Key暂不可用。');
@@ -331,7 +331,7 @@ describe('V1 add choice UI, missing ports and stale reads', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
     });
-    expect(await screen.findByText('没有管理 provider 的权限')).toBeInTheDocument();
+    expect(await screen.findByText('没有管理本机模型账号的权限')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /alpha-provider/ })).toBeNull();
     expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '选择服务商' })).toBeDisabled();
@@ -355,7 +355,7 @@ describe('V1 add choice UI, missing ports and stale reads', () => {
       masked: true,
     });
     expect(maskCredentialLabel('https://secret.invalid/callback?code=1', 'account', 2)).toEqual({
-      label: '订阅账号 #3',
+      label: '账号登录 #3',
       masked: true,
     });
     expect(maskCredentialLabel('   ', 'key', 1)).toEqual({
@@ -381,7 +381,7 @@ describe('V1 add choice UI, missing ports and stale reads', () => {
       const disclosure = await screen.findByRole('button', { name: new RegExp(longProvider.provider) });
       expect(disclosure).toBeInTheDocument();
       fireEvent.click(disclosure);
-      expect(screen.getByRole('region', { name: /订阅账号/ })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: /账号登录/ })).toBeInTheDocument();
       expect(screen.getByRole('region', { name: /API Key/ })).toBeInTheDocument();
       unmount();
     }

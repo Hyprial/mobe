@@ -59851,6 +59851,1293 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/mobile.pair.confirm": {
+      "post": {
+        "operationId": "mobile.pair.confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "allowed": {
+                  "description": "Allow the pending phone.",
+                  "summary": "allowed",
+                  "value": {
+                    "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "allowed-by-request-id": {
+                  "description": "Allow the pending phone by the short id that status lists.",
+                  "summary": "allowed-by-request-id",
+                  "value": {
+                    "requestId": "aaaaaaaa"
+                  }
+                },
+                "expired": {
+                  "description": "The pending request expired before the owner allowed it.",
+                  "summary": "expired",
+                  "value": {
+                    "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "requestId": "aaaaaaaa"
+                  },
+                  {
+                    "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "properties": {
+                  "clientPublic": {
+                    "pattern": "^nodekey:[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "requestId": {
+                    "pattern": "^[0-9a-f]{8}$",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "expiresAtMs": 1794412800000,
+                      "generation": 3,
+                      "installationName": "Pixel 8",
+                      "status": "confirmed",
+                      "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+                    },
+                    {
+                      "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "expiresAtMs": 1794412800000,
+                      "generation": 3,
+                      "installationName": "Pixel 8",
+                      "status": "confirmed",
+                      "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+                    }
+                  ],
+                  "properties": {
+                    "clientPublic": {
+                      "pattern": "^nodekey:[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "expiresAtMs": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "generation": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "installationName": {
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "status": {
+                      "const": "confirmed"
+                    },
+                    "targetHost": {
+                      "pattern": "^h\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "targetHost",
+                    "clientPublic",
+                    "installationName",
+                    "expiresAtMs",
+                    "generation"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "mobile.pair.confirm result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_UNRESOLVED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_RESTORING"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PREVIEW_EXPIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.mobile: mobile.pair.confirm",
+        "tags": [
+          "daemon.mobile"
+        ],
+        "x-mobe-audience": [
+          "local-operator",
+          "internal"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "Confirming always names one pending phone."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Allow the pending phone.",
+            "kind": "success",
+            "name": "allowed",
+            "params": {
+              "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "result": {
+              "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "expiresAtMs": 1794412800000,
+              "generation": 3,
+              "installationName": "Pixel 8",
+              "status": "confirmed",
+              "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+            }
+          },
+          {
+            "description": "Reject unexpected parameters on mobile.pair.confirm.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "mobile.pair.confirm params do not match the declared schema at <root>"
+            },
+            "kind": "invalid-params",
+            "name": "unexpected-param",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "Allow the pending phone by the short id that status lists.",
+            "kind": "success",
+            "name": "allowed-by-request-id",
+            "params": {
+              "requestId": "aaaaaaaa"
+            },
+            "result": {
+              "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "expiresAtMs": 1794412800000,
+              "generation": 3,
+              "installationName": "Pixel 8",
+              "status": "confirmed",
+              "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+            }
+          },
+          {
+            "description": "The pending request expired before the owner allowed it.",
+            "error": {
+              "code": "PREVIEW_EXPIRED",
+              "data": {
+                "reason": "pending pairing expired"
+              },
+              "message": "pending pairing expired"
+            },
+            "kind": "domain-error",
+            "name": "expired",
+            "params": {
+              "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/mobile.pair.create": {
+      "post": {
+        "operationId": "mobile.pair.create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "created": {
+                  "description": "Start a pairing session and return its QR link and short code.",
+                  "summary": "created",
+                  "value": {}
+                },
+                "forwarding-unavailable": {
+                  "description": "Refuse while the forwarding sidecar is not ready.",
+                  "summary": "forwarding-unavailable",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {}
+                ],
+                "properties": {
+                  "port": {
+                    "maximum": 65535,
+                    "minimum": 1024,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "expiresAtMs": 1794412800000,
+                      "generation": 2,
+                      "introCode": "{\"address\":\"tcEXAMPLEADDRESS\",\"kind\":\"mobe-mobile-intro\",\"port\":7449,\"serverPublic\":\"nodekey:0000000000000000000000000000000000000000000000000000000000000001\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+                      "pairingCode": "{\"expiresAtMs\":1794412800000,\"kind\":\"mobe-mobile-pairing\",\"secret\":\"EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+                      "pairingLink": "mobe://pair?v=1&h=h.g6emb5da7ocvmy7ms74nhhexwz&a=tcEXAMPLEADDRESS&k=nodekey:0000000000000000000000000000000000000000000000000000000000000001&p=7449&s=EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&e=1794412800000",
+                      "shortCode": "48213057",
+                      "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+                    }
+                  ],
+                  "properties": {
+                    "expiresAtMs": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "generation": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "introCode": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "pairingCode": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "pairingLink": {
+                      "pattern": "^mobe://pair\\?v=1&",
+                      "type": "string"
+                    },
+                    "shortCode": {
+                      "pattern": "^[1-9][0-9]{7}$",
+                      "type": "string"
+                    },
+                    "targetHost": {
+                      "pattern": "^h\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "targetHost",
+                    "expiresAtMs",
+                    "generation",
+                    "pairingCode",
+                    "shortCode",
+                    "introCode",
+                    "pairingLink"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "mobile.pair.create result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_UNRESOLVED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_RESTORING"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "FORWARDING_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SIDECAR_EXPOSE_UNSUPPORTED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.mobile: mobile.pair.create",
+        "tags": [
+          "daemon.mobile"
+        ],
+        "x-mobe-audience": [
+          "local-operator",
+          "internal"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "Creating a pairing session always returns a new session."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Start a pairing session and return its QR link and short code.",
+            "kind": "success",
+            "name": "created",
+            "params": {},
+            "result": {
+              "expiresAtMs": 1794412800000,
+              "generation": 2,
+              "introCode": "{\"address\":\"tcEXAMPLEADDRESS\",\"kind\":\"mobe-mobile-intro\",\"port\":7449,\"serverPublic\":\"nodekey:0000000000000000000000000000000000000000000000000000000000000001\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+              "pairingCode": "{\"expiresAtMs\":1794412800000,\"kind\":\"mobe-mobile-pairing\",\"secret\":\"EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+              "pairingLink": "mobe://pair?v=1&h=h.g6emb5da7ocvmy7ms74nhhexwz&a=tcEXAMPLEADDRESS&k=nodekey:0000000000000000000000000000000000000000000000000000000000000001&p=7449&s=EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&e=1794412800000",
+              "shortCode": "48213057",
+              "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+            }
+          },
+          {
+            "description": "Reject unexpected parameters on mobile.pair.create.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "mobile.pair.create params do not match the declared schema at <root>"
+            },
+            "kind": "invalid-params",
+            "name": "unexpected-param",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "Refuse while the forwarding sidecar is not ready.",
+            "error": {
+              "code": "FORWARDING_UNAVAILABLE",
+              "message": "forwarding sidecar is not ready"
+            },
+            "kind": "domain-error",
+            "name": "forwarding-unavailable",
+            "params": {}
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/mobile.pair.revoke": {
+      "post": {
+        "operationId": "mobile.pair.revoke",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "revoked": {
+                  "description": "Revoke one paired phone.",
+                  "summary": "revoked",
+                  "value": {
+                    "bindingId": "mb_example_1"
+                  }
+                },
+                "unknown-phone": {
+                  "description": "No binding matches the given phone.",
+                  "summary": "unknown-phone",
+                  "value": {
+                    "bindingId": "mb_missing"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "bindingId": "mb_example_1"
+                  },
+                  {
+                    "bindingId": "mb_missing"
+                  }
+                ],
+                "properties": {
+                  "bindingId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "clientPublic": {
+                    "pattern": "^nodekey:[0-9a-f]{64}$",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "bindingId": "mb_example_1",
+                      "clientPublic": "nodekey:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                      "generation": 4,
+                      "revoked": true
+                    }
+                  ],
+                  "properties": {
+                    "bindingId": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "clientPublic": {
+                      "pattern": "^nodekey:[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "generation": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "revoked": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "revoked",
+                    "bindingId",
+                    "clientPublic",
+                    "generation"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "mobile.pair.revoke result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_UNRESOLVED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_RESTORING"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.mobile: mobile.pair.revoke",
+        "tags": [
+          "daemon.mobile"
+        ],
+        "x-mobe-audience": [
+          "local-operator",
+          "internal"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "Revoking always names one binding."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Revoke one paired phone.",
+            "kind": "success",
+            "name": "revoked",
+            "params": {
+              "bindingId": "mb_example_1"
+            },
+            "result": {
+              "bindingId": "mb_example_1",
+              "clientPublic": "nodekey:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "generation": 4,
+              "revoked": true
+            }
+          },
+          {
+            "description": "Reject unexpected parameters on mobile.pair.revoke.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "mobile.pair.revoke params do not match the declared schema at <root>"
+            },
+            "kind": "invalid-params",
+            "name": "unexpected-param",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "No binding matches the given phone.",
+            "error": {
+              "code": "TARGET_NOT_FOUND",
+              "data": {
+                "reason": "binding not found"
+              },
+              "message": "mobile binding not found"
+            },
+            "kind": "domain-error",
+            "name": "unknown-phone",
+            "params": {
+              "bindingId": "mb_missing"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/mobile.pair.status": {
+      "post": {
+        "operationId": "mobile.pair.status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "no-phones": {
+                  "description": "No pairing session and no paired phones.",
+                  "summary": "no-phones",
+                  "value": {}
+                },
+                "phone-waiting": {
+                  "description": "A phone waits for the owner to allow it; one phone is already paired.",
+                  "summary": "phone-waiting",
+                  "value": {}
+                },
+                "restoring": {
+                  "description": "Refuse while the daemon restores.",
+                  "summary": "restoring",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {},
+                  {}
+                ],
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "bindings": [
+                        {
+                          "bindingId": "mb_example_1",
+                          "clientPublic": "nodekey:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                          "createdAtMs": 1794326400000,
+                          "installationName": "iPhone 15",
+                          "revokedAtMs": null,
+                          "status": "ACTIVE"
+                        }
+                      ],
+                      "generation": 2,
+                      "pending": {
+                        "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "expiresAtMs": 1794412800000,
+                        "installationName": "Pixel 8",
+                        "requestId": "aaaaaaaa",
+                        "status": "PENDING_CONFIRM",
+                        "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+                      },
+                      "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+                    },
+                    {
+                      "bindings": [],
+                      "generation": 0,
+                      "pending": null,
+                      "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+                    }
+                  ],
+                  "properties": {
+                    "bindings": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bindingId": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "clientPublic": {
+                            "pattern": "^nodekey:[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "createdAtMs": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "installationName": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "revokedAtMs": {
+                            "anyOf": [
+                              {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "status": {
+                            "enum": [
+                              "ACTIVE",
+                              "REVOKED"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "bindingId",
+                          "clientPublic",
+                          "installationName",
+                          "status",
+                          "createdAtMs",
+                          "revokedAtMs"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "generation": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "pending": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "clientPublic": {
+                              "anyOf": [
+                                {
+                                  "pattern": "^nodekey:[0-9a-f]{64}$",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "expiresAtMs": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "installationName": {
+                              "anyOf": [
+                                {
+                                  "maxLength": 64,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "requestId": {
+                              "anyOf": [
+                                {
+                                  "pattern": "^[0-9a-f]{8}$",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "status": {
+                              "enum": [
+                                "PENDING_CONFIRM",
+                                "CONFIRMED"
+                              ]
+                            },
+                            "targetHost": {
+                              "pattern": "^h\\.[a-z2-7]{26}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "targetHost",
+                            "expiresAtMs",
+                            "clientPublic",
+                            "installationName",
+                            "requestId"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "targetHost": {
+                      "anyOf": [
+                        {
+                          "pattern": "^h\\.[a-z2-7]{26}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "targetHost",
+                    "generation",
+                    "pending",
+                    "bindings"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "mobile.pair.status result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_UNRESOLVED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_RESTORING"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.mobile: mobile.pair.status",
+        "tags": [
+          "daemon.mobile"
+        ],
+        "x-mobe-audience": [
+          "local-operator",
+          "internal"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-examples": [
+          {
+            "description": "A phone waits for the owner to allow it; one phone is already paired.",
+            "kind": "success",
+            "name": "phone-waiting",
+            "params": {},
+            "result": {
+              "bindings": [
+                {
+                  "bindingId": "mb_example_1",
+                  "clientPublic": "nodekey:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "createdAtMs": 1794326400000,
+                  "installationName": "iPhone 15",
+                  "revokedAtMs": null,
+                  "status": "ACTIVE"
+                }
+              ],
+              "generation": 2,
+              "pending": {
+                "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "expiresAtMs": 1794412800000,
+                "installationName": "Pixel 8",
+                "requestId": "aaaaaaaa",
+                "status": "PENDING_CONFIRM",
+                "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+              },
+              "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+            }
+          },
+          {
+            "description": "No pairing session and no paired phones.",
+            "kind": "empty",
+            "name": "no-phones",
+            "params": {},
+            "reason": "A home that never paired a phone has no session and no bindings.",
+            "result": {
+              "bindings": [],
+              "generation": 0,
+              "pending": null,
+              "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+            }
+          },
+          {
+            "description": "Reject unexpected parameters on mobile.pair.status.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "mobile.pair.status params do not match the declared schema at <root>"
+            },
+            "kind": "invalid-params",
+            "name": "unexpected-param",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "Refuse while the daemon restores.",
+            "error": {
+              "code": "DAEMON_RESTORING",
+              "message": "daemon restore is in progress"
+            },
+            "kind": "domain-error",
+            "name": "restoring",
+            "params": {}
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/network.expose": {
       "post": {
         "operationId": "network.expose",
@@ -164290,6 +165577,7 @@
     },
     {
       "audience": [
+        "local-operator",
         "internal"
       ],
       "confirmation": "none",
@@ -164347,10 +165635,33 @@
             "type": "object"
           },
           "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
         }
       ],
-      "httpBinding": null,
-      "httpExposed": false,
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
       "mode": "unary",
       "mutates": true,
       "name": "mobile.pair.confirm",
@@ -164361,11 +165672,12 @@
           "clientPublic": {
             "pattern": "^nodekey:[0-9a-f]{64}$",
             "type": "string"
+          },
+          "requestId": {
+            "pattern": "^[0-9a-f]{8}$",
+            "type": "string"
           }
         },
-        "required": [
-          "clientPublic"
-        ],
         "type": "object"
       },
       "resultSchema": {
@@ -164406,10 +165718,75 @@
         ],
         "type": "object"
       },
-      "retry": "never"
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "Confirming always names one pending phone."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Allow the pending phone.",
+          "kind": "success",
+          "name": "allowed",
+          "params": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expiresAtMs": 1794412800000,
+            "generation": 3,
+            "installationName": "Pixel 8",
+            "status": "confirmed",
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on mobile.pair.confirm.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "mobile.pair.confirm params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Allow the pending phone by the short id that status lists.",
+          "kind": "success",
+          "name": "allowed-by-request-id",
+          "params": {
+            "requestId": "aaaaaaaa"
+          },
+          "result": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expiresAtMs": 1794412800000,
+            "generation": 3,
+            "installationName": "Pixel 8",
+            "status": "confirmed",
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "The pending request expired before the owner allowed it.",
+          "error": {
+            "code": "PREVIEW_EXPIRED",
+            "data": {
+              "reason": "pending pairing expired"
+            },
+            "message": "pending pairing expired"
+          },
+          "kind": "domain-error",
+          "name": "expired",
+          "params": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
     },
     {
       "audience": [
+        "local-operator",
         "internal"
       ],
       "confirmation": "none",
@@ -164445,8 +165822,14 @@
           "description": ""
         }
       ],
-      "httpBinding": null,
-      "httpExposed": false,
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
       "mode": "unary",
       "mutates": true,
       "name": "mobile.pair.create",
@@ -164481,6 +165864,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "pairingLink": {
+            "pattern": "^mobe://pair\\?v=1&",
+            "type": "string"
+          },
           "shortCode": {
             "pattern": "^[1-9][0-9]{7}$",
             "type": "string"
@@ -164496,14 +165883,58 @@
           "generation",
           "pairingCode",
           "shortCode",
-          "introCode"
+          "introCode",
+          "pairingLink"
         ],
         "type": "object"
       },
-      "retry": "never"
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "Creating a pairing session always returns a new session."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Start a pairing session and return its QR link and short code.",
+          "kind": "success",
+          "name": "created",
+          "params": {},
+          "result": {
+            "expiresAtMs": 1794412800000,
+            "generation": 2,
+            "introCode": "{\"address\":\"tcEXAMPLEADDRESS\",\"kind\":\"mobe-mobile-intro\",\"port\":7449,\"serverPublic\":\"nodekey:0000000000000000000000000000000000000000000000000000000000000001\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+            "pairingCode": "{\"expiresAtMs\":1794412800000,\"kind\":\"mobe-mobile-pairing\",\"secret\":\"EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+            "pairingLink": "mobe://pair?v=1&h=h.g6emb5da7ocvmy7ms74nhhexwz&a=tcEXAMPLEADDRESS&k=nodekey:0000000000000000000000000000000000000000000000000000000000000001&p=7449&s=EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&e=1794412800000",
+            "shortCode": "48213057",
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on mobile.pair.create.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "mobile.pair.create params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Refuse while the forwarding sidecar is not ready.",
+          "error": {
+            "code": "FORWARDING_UNAVAILABLE",
+            "message": "forwarding sidecar is not ready"
+          },
+          "kind": "domain-error",
+          "name": "forwarding-unavailable",
+          "params": {}
+        }
+      ]
     },
     {
       "audience": [
+        "local-operator",
         "internal"
       ],
       "confirmation": "none",
@@ -164546,8 +165977,14 @@
           "description": ""
         }
       ],
-      "httpBinding": null,
-      "httpExposed": false,
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
       "mode": "unary",
       "mutates": true,
       "name": "mobile.pair.revoke",
@@ -164593,10 +166030,57 @@
         ],
         "type": "object"
       },
-      "retry": "never"
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "Revoking always names one binding."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Revoke one paired phone.",
+          "kind": "success",
+          "name": "revoked",
+          "params": {
+            "bindingId": "mb_example_1"
+          },
+          "result": {
+            "bindingId": "mb_example_1",
+            "clientPublic": "nodekey:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "generation": 4,
+            "revoked": true
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on mobile.pair.revoke.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "mobile.pair.revoke params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "No binding matches the given phone.",
+          "error": {
+            "code": "TARGET_NOT_FOUND",
+            "data": {
+              "reason": "binding not found"
+            },
+            "message": "mobile binding not found"
+          },
+          "kind": "domain-error",
+          "name": "unknown-phone",
+          "params": {
+            "bindingId": "mb_missing"
+          }
+        }
+      ]
     },
     {
       "audience": [
+        "local-operator",
         "internal"
       ],
       "confirmation": "none",
@@ -164622,8 +166106,14 @@
           "description": ""
         }
       ],
-      "httpBinding": null,
-      "httpExposed": false,
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
       "mode": "unary",
       "mutates": false,
       "name": "mobile.pair.status",
@@ -164723,6 +166213,17 @@
                       }
                     ]
                   },
+                  "requestId": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[0-9a-f]{8}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "status": {
                     "enum": [
                       "PENDING_CONFIRM",
@@ -164739,7 +166240,8 @@
                   "targetHost",
                   "expiresAtMs",
                   "clientPublic",
-                  "installationName"
+                  "installationName",
+                  "requestId"
                 ],
                 "type": "object"
               },
@@ -164768,7 +166270,72 @@
         ],
         "type": "object"
       },
-      "retry": "safe"
+      "retry": "safe",
+      "x-mobe-examples": [
+        {
+          "description": "A phone waits for the owner to allow it; one phone is already paired.",
+          "kind": "success",
+          "name": "phone-waiting",
+          "params": {},
+          "result": {
+            "bindings": [
+              {
+                "bindingId": "mb_example_1",
+                "clientPublic": "nodekey:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "createdAtMs": 1794326400000,
+                "installationName": "iPhone 15",
+                "revokedAtMs": null,
+                "status": "ACTIVE"
+              }
+            ],
+            "generation": 2,
+            "pending": {
+              "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "expiresAtMs": 1794412800000,
+              "installationName": "Pixel 8",
+              "requestId": "aaaaaaaa",
+              "status": "PENDING_CONFIRM",
+              "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+            },
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "No pairing session and no paired phones.",
+          "kind": "empty",
+          "name": "no-phones",
+          "params": {},
+          "reason": "A home that never paired a phone has no session and no bindings.",
+          "result": {
+            "bindings": [],
+            "generation": 0,
+            "pending": null,
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on mobile.pair.status.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "mobile.pair.status params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Refuse while the daemon restores.",
+          "error": {
+            "code": "DAEMON_RESTORING",
+            "message": "daemon restore is in progress"
+          },
+          "kind": "domain-error",
+          "name": "restoring",
+          "params": {}
+        }
+      ]
     },
     {
       "audience": [

@@ -19,6 +19,9 @@
  *   unnegotiated methods omit `mode`. `createMobileTransport` enforces at most
  *   one active stream per generation and cancels active streams on retire or
  *   page visibility hide.
+ * - Pairing by QR (#1478): the unpaired page leads with 扫码配对 (`MobileScanPairing`, camera port injectable
+ *   through `camera`), which imports the scanned intro code and starts pairing in one step; the paste forms stay
+ *   under 手动配对. The device name field is shared by both paths.
  * Decision update (#1487, 2026-12-20; owner phone feedback):
  * - The connected view has no connection bar. The connected computer, switching, adding and disconnecting are a
  *   host link (`features/settings`) that this root creates once, publishes its state into, and hands to the App in
@@ -43,10 +46,12 @@ import {
   type RequestDiagnostics,
 } from '../../client';
 import { Button, LoadingState } from '../../components/primitives';
+import { browserQrCamera, type QrCamera } from '../../components/qr';
 import type { AccountActions } from '../../features/account';
 import { createHostLinkStore, type HostLinkActions, type HostLinkPort } from '../../features/settings';
 import type { GuiPage } from '../../state/gui-view-model';
 import { createBackendConnection } from './connection';
+import { MobileScanPairing, defaultInstallationName, type ScannedPairing } from './mobile-pairing';
 import type { BackendMethod, ManagedBackendConnection } from './types';
 
 export interface MobileVersionMismatchInfo {
@@ -202,6 +207,7 @@ export interface MobileShellRootProps {
   readonly brandMark?: string;
   readonly pollIntervalMs?: number;
   readonly renderConnected: (props: MobileConnectedRenderProps) => ReactNode;
+  readonly camera?: QrCamera;
 }
 
 /** Return the frozen mobile shell bridge injected by Tauri mobile, or undefined on desktop/web. */
@@ -466,7 +472,9 @@ export function MobileShellRoot({
   brandMark,
   pollIntervalMs = 1500,
   renderConnected,
+  camera,
 }: MobileShellRootProps) {
+  const qrCamera = useMemo(() => camera ?? browserQrCamera(), [camera]);
   const [state, setState] = useState<MobileShellState | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingNotice, setPendingNotice] = useState<string | null>(null);
@@ -476,7 +484,9 @@ export function MobileShellRoot({
   const [hostLabel, setHostLabel] = useState('');
   const [selectedHost, setSelectedHost] = useState('');
   const [pairingCode, setPairingCode] = useState('');
-  const [installName, setInstallName] = useState('My Phone');
+  const [installName, setInstallName] = useState(() =>
+    defaultInstallationName(typeof navigator === 'undefined' ? '' : navigator.userAgent),
+  );
   const lastPageRef = useRef<GuiPage>('chat');
   const activeConnectionRef = useRef<ManagedBackendConnection | null>(null);
   const activeStreamsRef = useRef<Set<() => void>>(new Set());
@@ -676,6 +686,29 @@ export function MobileShellRoot({
     }
   };
 
+  const handleScanned = async (scanned: ScannedPairing) => {
+    setBusy(true);
+    setFormError(null);
+    try {
+      applyShellState(await bridge.importIntro(scanned.introCode, null));
+      applyShellState(
+        await bridge.startPairing(scanned.targetHost, scanned.pairingCode, installName.trim() || 'My Phone'),
+      );
+    } catch (error) {
+      const normalized = normalizeBridgeError(error);
+      setFormError(normalized);
+      if (normalized.versionMismatch) {
+        void refreshState();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleScanRejected = (message: string) => {
+    setFormError({ code: 'PAIRING_QR_REJECTED', dispatch: 'not-dispatched', message });
+  };
+
   const handlePollNow = async () => {
     setBusy(true);
     setFormError(null);
@@ -873,7 +906,7 @@ export function MobileShellRoot({
         {brandMark && <img className="bootstrap-card__mark" src={brandMark} alt="mobe" />}
         <h1 className="bootstrap-card__title">配对并连接目标电脑</h1>
         <p className="bootstrap-card__body">
-          第一步导入目标电脑的引介码，第二步输入 8 位配对短码或粘贴配对码并在电脑端确认。
+          在电脑上打开「设置 → 设备 → 连接手机 → 配对手机」（或运行 <code>mobe mobile pair</code>），然后扫码，再在电脑上点「允许」。
         </p>
 
         {noticeText && (
@@ -914,74 +947,76 @@ export function MobileShellRoot({
           </div>
         )}
 
-        <form className="mobile-shell__form" onSubmit={(event) => void handleImportIntro(event)}>
-          <h2 className="mobile-shell__section-title">1. 导入目标电脑引介码</h2>
-          <label className="mobile-shell__field">
-            <span>引介码 JSON</span>
-            <textarea
-              rows={3}
-              value={introText}
-              onChange={(event) => setIntroText(event.target.value)}
-              placeholder='{"v":1,"kind":"mobe-mobile-intro",...}'
-              required
-            />
-          </label>
-          <label className="mobile-shell__field">
-            <span>电脑备注名（可选）</span>
-            <input
-              type="text"
-              value={hostLabel}
-              onChange={(event) => setHostLabel(event.target.value)}
-              placeholder="例如：办公电脑"
-            />
-          </label>
-          <Button type="submit" variant="secondary" disabled={busy || !introText.trim()}>
-            导入引介码
-          </Button>
-        </form>
+        <MobileScanPairing
+          camera={qrCamera}
+          busy={busy}
+          installName={installName}
+          onInstallNameChange={setInstallName}
+          onScanned={(scanned) => void handleScanned(scanned)}
+          onRejected={handleScanRejected}
+        />
 
-        <form className="mobile-shell__form" onSubmit={(event) => void handleStartPairing(event)}>
-          <h2 className="mobile-shell__section-title">2. 输入配对短码或配对码</h2>
-          {state.hosts.length > 0 && (
+        <details className="mobile-shell__manual">
+          <summary>手动配对（粘贴引介码，输入配对短码）</summary>
+          <form className="mobile-shell__form" onSubmit={(event) => void handleImportIntro(event)}>
+            <h2 className="mobile-shell__section-title">1. 导入目标电脑引介码</h2>
             <label className="mobile-shell__field">
-              <span>目标电脑</span>
-              <select
-                aria-label="选择配对目标电脑"
-                value={selectedHost}
-                onChange={(event) => setSelectedHost(event.target.value)}
-              >
-                {state.hosts.map((host) => (
-                  <option key={host.targetHost} value={host.targetHost}>
-                    {host.label} ({host.targetHost})
-                  </option>
-                ))}
-              </select>
+              <span>引介码 JSON</span>
+              <textarea
+                rows={3}
+                value={introText}
+                onChange={(event) => setIntroText(event.target.value)}
+                placeholder='{"v":1,"kind":"mobe-mobile-intro",...}'
+                required
+              />
             </label>
-          )}
-          <label className="mobile-shell__field">
-            <span>8 位配对短码或配对码 JSON</span>
-            <input
-              type="text"
-              value={pairingCode}
-              onChange={(event) => setPairingCode(event.target.value)}
-              placeholder="4821 3057"
-              required
-            />
-          </label>
-          <label className="mobile-shell__field">
-            <span>本机设备名称</span>
-            <input
-              type="text"
-              value={installName}
-              onChange={(event) => setInstallName(event.target.value)}
-              placeholder="My Phone"
-              required
-            />
-          </label>
-          <Button type="submit" variant="primary" disabled={busy || !pairingCode.trim()}>
-            发起配对
-          </Button>
-        </form>
+            <label className="mobile-shell__field">
+              <span>电脑备注名（可选）</span>
+              <input
+                type="text"
+                value={hostLabel}
+                onChange={(event) => setHostLabel(event.target.value)}
+                placeholder="例如：办公电脑"
+              />
+            </label>
+            <Button type="submit" variant="secondary" disabled={busy || !introText.trim()}>
+              导入引介码
+            </Button>
+          </form>
+
+          <form className="mobile-shell__form" onSubmit={(event) => void handleStartPairing(event)}>
+            <h2 className="mobile-shell__section-title">2. 输入配对短码或配对码</h2>
+            {state.hosts.length > 0 && (
+              <label className="mobile-shell__field">
+                <span>目标电脑</span>
+                <select
+                  aria-label="选择配对目标电脑"
+                  value={selectedHost}
+                  onChange={(event) => setSelectedHost(event.target.value)}
+                >
+                  {state.hosts.map((host) => (
+                    <option key={host.targetHost} value={host.targetHost}>
+                      {host.label} ({host.targetHost})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="mobile-shell__field">
+              <span>8 位配对短码或配对码 JSON</span>
+              <input
+                type="text"
+                value={pairingCode}
+                onChange={(event) => setPairingCode(event.target.value)}
+                placeholder="4821 3057"
+                required
+              />
+            </label>
+            <Button type="submit" variant="primary" disabled={busy || !pairingCode.trim() || !installName.trim()}>
+              发起配对
+            </Button>
+          </form>
+        </details>
       </section>
     </main>
   );

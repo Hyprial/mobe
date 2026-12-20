@@ -1,6 +1,6 @@
 /**
  * GUI rework P2 layer 5 (2026-12-09; P2-plan §1.7, §1.8, §2.1): the agents route module inside the real shell on the
- * in-browser Contract Mock. The object panel opens in the shell's panel slot from `panels.agent`; 编辑 closes it and
+ * in-browser Contract Mock. The object panel opens in the shell's panel slot from `panels.agent`; 编辑资料 closes it and
  * opens the edit page; the edit page's 「删除 Agent」 uses the shared dialog and returns to chat after a deletion.
  */
 import { useReducer } from 'react';
@@ -78,7 +78,7 @@ describe('agents route module in the shell', () => {
   it('returns from optional setup to the unsubmitted Agent draft', async () => {
     const { create, start, send } = await directory();
     fireEvent.click(screen.getByRole('button', { name: '配置 AI 引擎' }));
-    const dialog = within(await screen.findByRole('dialog', { name: '添加 AI 引擎' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '添加本机模型账号' }));
     fireEvent.click(dialog.getByRole('radio', { name: 'Pi' }));
     expect(await dialog.findByText('未安装')).toBeVisible();
     fireEvent.click(dialog.getByRole('button', { name: '返回 Agent' }));
@@ -164,11 +164,11 @@ describe('agents route module in the shell', () => {
       { type: 'shell-panel', subject: { kind: 'agent', agentId: 'worker' } },
     ]);
     const panel = await screen.findByRole('complementary', { name: 'worker' }, { timeout: 5000 });
-    await waitFor(() => expect(within(panel).getByRole('button', { name: '编辑' })).toBeTruthy());
+    await waitFor(() => expect(within(panel).getByRole('button', { name: '编辑资料' })).toBeTruthy());
     expect(within(panel).getByText('/work/worker')).toBeTruthy();
 
-    await act(async () => { fireEvent.click(within(panel).getByRole('button', { name: '编辑' })); });
-    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker' }));
+    await act(async () => { fireEvent.click(within(panel).getByRole('button', { name: '编辑资料' })); });
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', tab: 'basics' }));
     expect(screen.queryByRole('complementary', { name: 'worker' })).toBeNull();
     const edit = within(await screen.findByRole('region', { name: /worker/ }));
     await edit.findByRole('tab', { name: '成员' });

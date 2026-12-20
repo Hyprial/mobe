@@ -43,13 +43,13 @@ async function checkAgent(page, name) {
   const agents = page.locator('[data-contacts-group="agents"]');
   await agents.getByRole('button', { name: new RegExp('^' + name) }).click();
   const panel = page.getByRole('complementary', { name, exact: true });
-  await panel.getByRole('button', { name: '编辑', exact: true }).waitFor();
+  await panel.getByRole('button', { name: '编辑资料', exact: true }).waitFor();
   await panel.getByRole('tab', { name: '资料库' }).click();
   await page.getByText('资料库暂不可用。', { exact: true }).waitFor();
   assert.equal(await panel.getByRole('list', { name: '资料库' }).count(), 0);
   assert.equal(await panel.locator('.ui-avatar__image').count(), 0);
   assert.ok(await panel.locator('.ui-avatar').count() > 0);
-  await panel.getByRole('button', { name: '编辑', exact: true }).click();
+  await panel.getByRole('button', { name: '编辑资料', exact: true }).click();
   const edit = page.getByRole('region', { name: '编辑 ' + name });
   await edit.getByRole('textbox', { name: '名字', exact: true }).waitFor();
   await edit.getByRole('button', { name: '更换头像' }).waitFor();

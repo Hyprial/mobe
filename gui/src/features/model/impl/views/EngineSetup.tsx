@@ -10,7 +10,7 @@ export function EngineSetup({ api, initialEngine = 'codex', fixed = false }: {
   const [method, setMethod] = useState<Method>('api-key');
   return <div className="device-tools ai-setup">
     <div className="device-tools__group ai-setup__panel">
-      {fixed ? <strong>{engines[engine]}</strong> : <SetupChoice title="AI 引擎" value={engine} onChange={setEngine}
+      {fixed ? <strong>{engines[engine]}</strong> : <SetupChoice title="Harness" value={engine} onChange={setEngine}
         options={(Object.keys(engines) as Engine[]).map(value => ({ value, label: engines[value] }))} />}
       <SetupChoice title="授权方式" value={method} onChange={setMethod}
         options={[{ value: 'api-key', label: 'API Key' }, { value: 'subscription', label: '账号登录' }]} />

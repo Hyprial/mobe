@@ -597,6 +597,7 @@ def daemon_openapi() -> JsonObject:
     from .avatar.examples import EXAMPLES as AVATAR_EXAMPLES
     from .agent.library.examples import EXAMPLES as AGENT_LIBRARY_EXAMPLES
     from .daemon_proxy.examples import EXAMPLES as DAEMON_PROXY_EXAMPLES
+    from .mobile.examples import EXAMPLES as MOBILE_PAIR_EXAMPLES
     from .daemon.subscription import SUBSCRIPTION_EXAMPLES
 
     return export_openapi(
@@ -619,6 +620,6 @@ def daemon_openapi() -> JsonObject:
             *MODEL_EXAMPLES,
             *CONVERSATION_BLOCK_EXAMPLES, *CONVERSATION_SURFACE_EXAMPLES, *FEED_BLOCK_EXAMPLES,
             *NOTIFICATION_EXAMPLES, *USER_ACCOUNT_EXAMPLES, *AVATAR_EXAMPLES, *AGENT_LIBRARY_EXAMPLES,
-            *DAEMON_PROXY_EXAMPLES,
+            *DAEMON_PROXY_EXAMPLES, *MOBILE_PAIR_EXAMPLES,
         ),
     )

@@ -75,7 +75,7 @@ async function runLarkUnbindBrowser(gui, daemon, evidenceDir, { adapter, expecte
     const before = await readCell(expected);
     assert.equal(await readBinding(), expected);
     const panel = await openAgent(expectedName, adapter);
-    await panel.getByRole('button', { name: '编辑', exact: true }).click();
+    await panel.getByRole('button', { name: '编辑资料', exact: true }).click();
     await editor.getByRole('tab', { name: '成员', exact: true }).click();
     await platforms.getByRole('button').filter({ hasText: adapter }).click();
     const dialog = page.getByRole('dialog', { name: `平台接入 ${adapter}`, exact: true });
@@ -176,7 +176,7 @@ async function runLarkUnbindBrowser(gui, daemon, evidenceDir, { adapter, expecte
     const unboundPanel = await openAgent(expectedName, '未绑定');
     const [adapterList] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname === '/daemon/request/adapter.list'),
-      unboundPanel.getByRole('button', { name: '编辑', exact: true }).click(),
+      unboundPanel.getByRole('button', { name: '编辑资料', exact: true }).click(),
     ]);
     assert.equal(adapterList.status(), 200);
     await adapterList.finished();

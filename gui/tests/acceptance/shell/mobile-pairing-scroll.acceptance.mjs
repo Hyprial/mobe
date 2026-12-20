@@ -6,6 +6,8 @@
  *   CDP touch scroll gestures were tried first but do not scroll in headless Chrome on the Linux CI host.
  * - Each phone size is checked at full height and with 260 px taken by an on-screen keyboard. The submit control
  *   must end inside the safe area, be the topmost element at its centre, and a tap on it must reach the bridge.
+ * - Since #1478 the paste forms sit under the 手动配对 fold below 扫码配对; the test reaches and taps that fold the
+ *   same way before checking the short-code field, so the fallback path stays reachable by scrolling too.
  * - The bridge is a layout stub on `window.__MOBE_MOBILE_BRIDGE__`, as in `mobile-footer.acceptance.mjs`; no
  *   request is fulfilled by the test.
  */
@@ -75,6 +77,10 @@ test('unpaired mobile page scrolls its pairing form into reach at phone sizes', 
         await page.getByRole('heading', { name: '配对并连接目标电脑' }).waitFor();
         await page.evaluate(() => document.fonts.ready);
         await page.setViewportSize({ width, height: available });
+
+        const manual = page.locator('summary', { hasText: '手动配对' });
+        await wheelUntilVisible(page, manual);
+        await tapCentre(page, manual);
 
         const code = page.getByRole('textbox', { name: '8 位配对短码或配对码 JSON' });
         await wheelUntilVisible(page, code);

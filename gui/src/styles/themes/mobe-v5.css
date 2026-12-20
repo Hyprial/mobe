@@ -59,6 +59,10 @@
   --accent-foreground: #37401c;
   --destructive: #e5484d;
   --badge-danger: #ce2c31;
+  --qr-dark: #000000;
+  --qr-light: #ffffff;
+  --camera-backdrop: #000000;
+  --camera-frame: rgba(255, 255, 255, 0.85);
   --destructive-contrast: #ffffff;
   --destructive-foreground: #ce2c31;
   --destructive-wash: #feebec;
@@ -153,6 +157,10 @@
   --accent-foreground: #e3f7ba;
   --destructive: #e5484d;
   --badge-danger: #ce2c31;
+  --qr-dark: #000000;
+  --qr-light: #ffffff;
+  --camera-backdrop: #000000;
+  --camera-frame: rgba(255, 255, 255, 0.85);
   --destructive-contrast: #ffffff;
   --destructive-foreground: #ff9592;
   --destructive-wash: #3b1219;

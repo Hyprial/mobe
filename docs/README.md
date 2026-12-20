@@ -27,6 +27,24 @@ Rules for this tree:
 - The documentation classifier scans runtime files and `GLOSSARY.md` for references.
   Moving or renaming a referenced page needs a matching test or script change.
 
+<a id="status-line"></a>
+
+## Status line
+
+Design records and investigation reports (anywhere outside `notes/` and `evidence/`,
+which stay byte for byte) carry one status line right below the title:
+
+```text
+当前状态：已由 #NNNN 实现
+当前状态：部分实现（#NNNN；未实现：<what is left>）
+当前状态：未实现
+```
+
+The pull request that implements the behaviour updates the line in the same pull request,
+naming itself. A document that a later decision replaced says so on the same line and links
+the row in [decisions.md](reference/decisions.md). Existing documents get the line the next
+time they are edited.
+
 ## Guides — operate a node
 
 | Page | Use it to |

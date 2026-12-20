@@ -128,7 +128,7 @@ function switchSubject(target: unknown): string {
     if (record.scope === 'provider' && typeof record.provider === 'string' && validProviderName(record.provider)) {
       return `切换 ${record.provider} 状态`;
     }
-    if (record.scope === 'account') return '切换订阅账号状态';
+    if (record.scope === 'account') return '切换账号状态';
   }
   return refusalSubject('set-enabled');
 }

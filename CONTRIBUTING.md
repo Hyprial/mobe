@@ -13,18 +13,9 @@ uv run --with libcst==1.9.0 pytest tests/
 uv run ruff check .
 ```
 
-旧独立 GUI（`src/gui`）与旧 Tauri 外壳（`app`）已退场，仓库里不再有；共享网页 UI
-以根 `gui/` 为唯一主线。CLI 只公开裸 `mobe gui`
-（先 `npm run build`，再由 Python 会话 host 提供 `gui/dist`）和 `mobe gui dev`（Vite 热更新，
-Python 会话 host 反向代理 Vite dev server），在包含
-`gui/package.json` 的源码 checkout 内运行；`mobe gui dev` 可用 `--gui-home` 或
-`MOBE_DEV_GUI_HOME` 指向另一个工作树的 `gui/`。`dev` 等价于 `--with-dev-tools --live-source`
-两个独立开关（开发工具层、源码热更新），详见 `docs/guides/gui-dev-mode.md`。它经 admission 接入真实 daemon：会话 host 在自己的进程内提供 `request_http`
-（安装态与源码态同由 Python 会话 host 承载，已无 Node host，`mobe gui` 只起一个 Python 子进程），
-不恢复旧 Python Web/backend。daemon 是唯一常驻后端：`mobe gui` 在 home 的每种状态下都先确保
-daemon（前提：home 目录已存在且为私有，否则先报 `GUI_HOME_NOT_INITIALIZED` / `GUI_HOME_UNSAFE`），关闭 GUI 不停 daemon，登录与登出在原 GUI 进程内换绑 principal。最小原生壳在 `clients/native/`，
-打包在 `packaging/clients/`。操作契约见
-[docs/guides/gui-dev-mode.md](docs/guides/gui-dev-mode.md)，退场与恢复范围见
+共享网页 UI 以根 `gui/` 为唯一主线，CLI 只公开 `mobe gui` 与 `mobe gui dev`；daemon 是唯一常驻后端。
+启动、开发模式与退役项见 [docs/guides/gui-dev-mode.md](docs/guides/gui-dev-mode.md)，最小原生壳在
+`clients/native/`，打包在 `packaging/clients/`。旧 `src/gui`、`app` 的退场与恢复范围见
 [docs/design/gui-retirement-restore-ledger-2026-10-27.md](docs/design/gui-retirement-restore-ledger-2026-10-27.md)。
 
 仓库提供的 [uv 命令 hook](.agents/hooks/README.md) 会避免 agent harness 误用
@@ -34,10 +25,9 @@ daemon（前提：home 目录已存在且为私有，否则先报 `GUI_HOME_NOT_
 
 ## 测试
 
-- 先运行直接覆盖改动的焦点测试，再运行 `uv run --with libcst==1.9.0 pytest tests/` 全量套件。
-  全套包含一次性迁移工具测试；LibCST 的 pin 来自 `scripts/refactor/pyproject.toml`，
-  `--with` 为临时工具叠加，不进入产品依赖或根锁文件。
-- 交付前运行全仓 `uv run ruff check .`。
+- 本地先运行直接覆盖改动的焦点测试和静态门；全量 `uv run --with libcst==1.9.0 pytest tests/`
+  由 CI 的 pytest 分片执行，Ruff 由 CI 对每个 PR 运行。本地义务与静态门清单见
+  [AGENTS.md「测试纪律」](AGENTS.md#测试纪律)。
 - 涉及跨实现协议时，运行 `./contract/run-all.sh --isolated-only`；需要真实环境的
   场景必须明确报告 PASS、FAIL 或 BLOCKED，不能用 skip 代替结论。
 - daemon、provider、Lark 和分发链路的选择与证据要求见
@@ -55,15 +45,13 @@ CI planner 实际读取它。参见 [dev-first PR 规则](docs/guides/dev-source
 | 分支 | 用途 | 接受的 PR 来源 |
 | --- | --- | --- |
 | `dev` | 唯一集成主线；从已验证的固定 SHA 选择发布候选 | 完成的功能、修复、文档、CI 与集成 PR |
-| `intg/<主题>` | 一条工作线的集成分支，由线主维护；层在本地门通过后直接合入，只在里程碑、别的线依赖或发版切点开节点 PR 进 dev | 不逐层收 PR；节点 PR 以 dev 为目标，跑完整 CI 后由协调者合入 |
+| `intg/<主题>` | 一条工作线的集成分支，由线主维护；层在本地门通过后直接合入，只在里程碑、别的线依赖或发版切点开节点 PR 进 dev | 不逐层收 PR；节点 PR 以 dev 为目标，跑完整 CI 后按下文「合入」由合并值守合入 |
 | `release/v<版本>` | 历史发布线保留祖先；新建时仅承载发布准备 WIP，回流 dev | 不继续接收功能 PR |
 | `main` | 保留历史发布祖先；push 不再触发正式发布 | 按发布维护需要处理 |
 
 功能分支命名为 `<type>/<slug>`（如 `feat/…`、`fix/…`、`docs/…`），完成后以 dev 为
 目标；WIP retarget 后仍保持 Draft。发布候选必须更新对应版本的 CHANGELOG，并使用
-不可变 `v<VERSION>` tag；stable 由正式发布链推进。0.5.5.4 收敛期间 internal 与正式
-发布写入保持冻结，详见 [发布规则](docs/guides/release-rules.md) 和
-[dev 来源分支规则](docs/guides/dev-source-branch-rule.md)。
+不可变 `v<VERSION>` tag；stable 由正式发布链推进，详见 [发布规则](docs/guides/release-rules.md)。
 
 ## 设计先行
 
@@ -73,6 +61,9 @@ CI planner 实际读取它。参见 [dev-first PR 规则](docs/guides/dev-source
 等它合入 `dev` 再实现。多层改动按依赖顺序通过 `intg/<line>` 集成，按上表在节点开 PR 进 `dev`。
 
 ### PR 正文怎么写
+
+正文第一个非空行必须是 `Submitted-by: agent:<URI>`（提交者身份；PR 作者账号可能共用），
+`contributing-rules` 检查，格式见 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
 
 进 `dev` 的每个 PR 只推进一个目标，不能直接填父议题。正文末尾写 `Issue: #n`，另起一行写
 `Part-of: #n`（还有后续交付）或 `Closes: #n`（最后一次交付），二选一，编号必须相同。
@@ -123,14 +114,23 @@ GitHub 原生关闭关键字仍可能生效。不批量迁移旧议题。
 
 ## 提交与 Pull Request
 
-1. 从目标分支的新 head 建立短分支，保持每个提交可读、可测试。
+1. 从目标分支的新 head 建立短分支（`<type>/<slug>`，type 与 conventional commit 类型同一套），
+   保持每个提交可读、可测试。
 2. 在 PR 正文说明动机、改动、验证命令和实测结果；未测项显式写 UNKNOWN 或 BLOCKED。
-3. 若改变可分发的 agent 操作方式，说明 Skill-Impact，并同步相关 skill。
+3. 若改变 agent 操作方式（CLI 命令、参数或 skill），同步相关 skill，并在正文写一行
+   `Skill-Impact: updated` 或 `Skill-Impact: not-needed: <理由>`。`contributing-rules` 只提醒，不阻断。
 4. 若改动改变已发布字段（JSON 键、诊断字段、事件名、错误码）的语义，同步
    contract/ 下引用它的文件；确不同步时在 PR 正文写一行
-   `Contract-Impact: <为什么这次放行是安全的>`。CI 的 contract-impact 门
-   按 PR 自身增量逐字判定（scripts/verify/check_contract_impact.py）。
-5. 不自行绕过分支保护，不把 PR 绿等同于合并后目标分支也绿。
+   `Contract-Impact: <为什么这次放行是安全的>`。`contributing-rules` 按 PR 自身增量逐字判定
+   （scripts/verify/check_contract_impact.py），不满足即红。
+5. <a id="changelog"></a>面向用户的改动（使用 CLI、GUI、桌面或手机应用、安装与升级时能察觉的变化）在
+   [CHANGELOG.md](CHANGELOG.md) 的 `## [Next]` 下按 Added / Changed / Fixed / Removed 加一行：写给用户看，
+   末尾带 PR 号，如 `（#1459）`。不面向用户的改动不写；改了产品路径但不需要时在正文写
+   `Changelog: not-needed: <理由>`。`contributing-rules` 只提醒，不阻断；发版时 `[Next]` 改为版本节。
+6. 实现设计或调查文档描述的行为时，在同一 PR 更新该文档的状态行，规则见 [docs/README.md](docs/README.md#status-line)。
+7. 进 `dev` 的 PR 在 `gate` 对最新 head 为 success 后，由负责人（或经其授权的协调者）发 ready 评论，再由合并值守
+   合入；作者不合自己的 PR。只有签名、凭据和发布相关的 workflow 改动须负责人本人合入。
+8. 不自行绕过分支保护，不把 PR 绿等同于合并后目标分支也绿。
 
 GitHub 上的 PR、评审和 CI 操作用 `gh` CLI（`gh pr create`、`gh pr view`、`gh run watch` 等），
 分支规则见 [docs/guides/github-branch-rules.md](docs/guides/github-branch-rules.md)；PAC 派单工作流

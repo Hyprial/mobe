@@ -1,0 +1,123 @@
+/**
+ * Decision record (#1478 phone pairing by QR, 2026-12-20; design PR #1480 as a temporary reference):
+ * - The pairing QR carries the daemon's `pairingLink` (`mobe://pair?v=1&h&a&k&p&s&e`, built by
+ *   `request_catalog/mobile/codec.encode_pairing_link`). This file only unpacks that transport envelope back into
+ *   the intro and pairing code JSON (canonical, sorted keys) and hands both to the unchanged Rust bridge through
+ *   `importIntro` then `startPairing`; the bridge still validates every field. The phone never sees a short code
+ *   or a key it has to copy.
+ * - A code that is not a mobe pairing link, or whose session has expired on this phone's clock, is refused before
+ *   any bridge call, with copy that says what to do next.
+ * - 扫码配对 is the primary action; the paste forms stay below it as 手动配对 for phones without a usable camera.
+ *   The device name defaults to a model family read from the user agent (a WebView cannot read the exact model).
+ */
+import { useState } from 'react';
+import { Button } from '../../components/primitives';
+import { QrCameraScanner, type QrCamera } from '../../components/qr';
+
+const PREFIX = 'mobe://pair?';
+const KEYS = ['v', 'h', 'a', 'k', 'p', 's', 'e'] as const;
+const TARGET_HOST = /^h\.[a-z2-7]{26}$/;
+const ADDRESS = /^tc[A-Za-z0-9_-]+$/;
+const NODEKEY = /^nodekey:[0-9a-f]{64}$/;
+const SECRET = /^[A-Za-z0-9_-]{43}$/;
+const UINT = /^(0|[1-9][0-9]{0,15})$/;
+
+export interface ScannedPairing {
+  readonly targetHost: string;
+  readonly introCode: string;
+  readonly pairingCode: string;
+  readonly expiresAtMs: number;
+}
+
+export type PairingLinkResult =
+  | { readonly ok: true; readonly pairing: ScannedPairing }
+  | { readonly ok: false; readonly reason: 'foreign' | 'expired' };
+
+export const PAIRING_SCAN_COPY = {
+  foreign: '这不是 mobe 配对二维码。请扫描电脑上「配对手机」显示的二维码。',
+  expired: '这个配对二维码已过期。请在电脑上重新生成后再扫。',
+} as const;
+
+function canonical(value: Readonly<Record<string, string | number>>): string {
+  return JSON.stringify(Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])));
+}
+
+export function parsePairingLink(text: string, nowMs: number): PairingLinkResult {
+  const foreign = { ok: false, reason: 'foreign' } as const;
+  if (!text.startsWith(PREFIX)) return foreign;
+  const pairs = text.slice(PREFIX.length).split('&').map((part) => part.split('='));
+  if (pairs.length !== KEYS.length || pairs.some((pair, index) => pair.length !== 2 || pair[0] !== KEYS[index])) return foreign;
+  const [v, h, a, k, p, s, e] = pairs.map((pair) => pair[1]);
+  if (v !== '1' || !TARGET_HOST.test(h) || !ADDRESS.test(a) || !NODEKEY.test(k) || !SECRET.test(s)) return foreign;
+  if (!UINT.test(p) || !UINT.test(e)) return foreign;
+  const port = Number(p);
+  const expiresAtMs = Number(e);
+  if (port < 1024 || port > 65535 || !Number.isSafeInteger(expiresAtMs)) return foreign;
+  if (expiresAtMs <= nowMs) return { ok: false, reason: 'expired' };
+  return {
+    ok: true,
+    pairing: {
+      targetHost: h,
+      expiresAtMs,
+      introCode: canonical({ v: 1, kind: 'mobe-mobile-intro', targetHost: h, address: a, serverPublic: k, port }),
+      pairingCode: canonical({ v: 1, kind: 'mobe-mobile-pairing', targetHost: h, secret: s, expiresAtMs }),
+    },
+  };
+}
+
+export function defaultInstallationName(userAgent: string): string {
+  if (/iPhone/.test(userAgent)) return 'iPhone';
+  if (/iPad/.test(userAgent)) return 'iPad';
+  if (/Android/.test(userAgent)) return 'Android 手机';
+  return 'My Phone';
+}
+
+export interface MobileScanPairingProps {
+  readonly camera: QrCamera;
+  readonly busy: boolean;
+  readonly installName: string;
+  readonly onInstallNameChange: (name: string) => void;
+  readonly onScanned: (pairing: ScannedPairing) => void;
+  readonly onRejected: (message: string) => void;
+  readonly now?: () => number;
+}
+
+export function MobileScanPairing({
+  camera,
+  busy,
+  installName,
+  onInstallNameChange,
+  onScanned,
+  onRejected,
+  now = Date.now,
+}: MobileScanPairingProps) {
+  const [scanning, setScanning] = useState(false);
+  const handleResult = (text: string) => {
+    setScanning(false);
+    const result = parsePairingLink(text.trim(), now());
+    if (result.ok) onScanned(result.pairing);
+    else onRejected(PAIRING_SCAN_COPY[result.reason]);
+  };
+  return (
+    <div className="mobile-shell__scan" data-mobile-scan={scanning ? 'scanning' : 'idle'}>
+      <label className="mobile-shell__field">
+        <span>本机设备名称</span>
+        <input
+          type="text"
+          value={installName}
+          onChange={(event) => onInstallNameChange(event.target.value)}
+          placeholder="My Phone"
+          maxLength={64}
+          required
+        />
+      </label>
+      {scanning ? (
+        <QrCameraScanner camera={camera} onResult={handleResult} onClose={() => setScanning(false)} />
+      ) : (
+        <Button variant="primary" disabled={busy || !installName.trim()} onClick={() => setScanning(true)}>
+          扫码配对
+        </Button>
+      )}
+    </div>
+  );
+}

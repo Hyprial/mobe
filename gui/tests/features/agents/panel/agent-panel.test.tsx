@@ -130,7 +130,7 @@ describe('Agent panel against the Contract Mock', () => {
     expect(screen.getByText('未绑定')).toBeTruthy();
     expect(screen.getByText('状态未知')).toBeTruthy();
     expect(screen.getByRole('switch', { name: '启用' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '编辑资料' })).toBeTruthy();
 
     const tabs = screen.getByRole('tablist', { name: 'Agent 面板' });
     expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['资料库', '设置']);
@@ -177,15 +177,15 @@ describe('Agent panel against the Contract Mock', () => {
   it('keeps the rename dialog and toasts the declared text on the name-taken example', async () => {
     const ports = await mockPanelPorts({ scenario: 'success', cases: { 'agent.rename': 'name-taken' } });
     const { shell } = mount(ports);
-    await waitFor(() => expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: '重命名' }));
-    const dialog = await screen.findByRole('dialog', { name: '重命名 worker' });
+    await waitFor(() => expect(screen.getByRole('button', { name: '编辑资料' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '编辑资料' }));
+    const dialog = await screen.findByRole('dialog', { name: '编辑资料 worker' });
     fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: 'builder' } });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })); });
 
     await waitFor(() => expect(shell.notify).toHaveBeenCalledWith({ tone: 'error', text: '名称已被占用：本机已有同名 Agent。' }));
     expect(shell.toast).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: '重命名 worker' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: '编辑资料 worker' })).toBeTruthy();
   });
 
   it('keeps 资料库 tab with refusal warning while leaving out 启用 and 删除 when the catalog refuses their methods', async () => {
@@ -214,13 +214,13 @@ describe('Agent panel against the Contract Mock', () => {
     expect(screen.queryByText('还没有资料')).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
-    expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '编辑资料' })).toBeTruthy();
   });
 
   it.each([
     ['agent.destroy.preview', '删除 Agent'],
     ['agent.destroy', '删除 Agent'],
-    ['agent.rename', '重命名'],
+    ['agent.rename', '编辑资料'],
   ])('hides the action and sends no request when %s is denied', async (method, label) => {
     const bootstrap = await connectContractMock({ scenario: 'success' });
     const invoke = vi.spyOn(HttpTransport.prototype, 'invoke');
@@ -299,18 +299,21 @@ describe('Agent panel on fake ports', () => {
     expect(onOpenCredential).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.queryByRole('button', { name: '重命名' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑资料' })).toBeNull();
     expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑资料' })).toBeNull();
     expect(screen.queryByRole('button', { name: /recap/ })).toBeNull();
   });
 
   it('does not send a name-only start when a multi-member Agent has no entry', async () => {
     const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
     const { shell } = mount({ list: async () => [row('offline')], runtime, cellGet: async () => cellResult() });
-    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
-    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('入口成员') })));
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await waitFor(() => expect(screen.getByText('有 2 个 harness，请先选默认 harness')).toBeTruthy());
+    expect(toggle).toBeDisabled();
+    fireEvent.click(toggle);
     expect(runtime).not.toHaveBeenCalled();
+    expect(shell.notify).not.toHaveBeenCalled();
   });
 
   it.each(['alias', 'unbound', 'stale'])('blocks a start with an unsafe %s member configuration', async (issue) => {
@@ -325,9 +328,10 @@ describe('Agent panel on fake ports', () => {
       agentId: agent.agentId!, member, cleanupPending: false, operation: null, binding: null,
       cell: { revision: issue === 'stale' ? 4 : 3, intentMatches: null },
     }));
-    const { shell } = mount({ list: async () => [agent], runtime, cellGet: async () => cell, readMember });
+    const { shell, container } = mount({ list: async () => [agent], runtime, cellGet: async () => cell, readMember });
     fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
-    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'warning' })));
+    await waitFor(() => expect(container.querySelector('.agent-panel__reason')?.textContent).toBeTruthy());
+    expect(shell.notify).not.toHaveBeenCalled();
     expect(runtime).not.toHaveBeenCalled();
   });
 
@@ -336,7 +340,8 @@ describe('Agent panel on fake ports', () => {
     const ports: AgentPanelPorts = { list: async () => [row('offline')], runtime, ...launchPorts(), [missing]: undefined };
     const { shell } = mount(ports);
     fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
-    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('刷新') })));
+    await waitFor(() => expect(screen.getByText(/刷新/)).toBeTruthy());
+    expect(shell.notify).not.toHaveBeenCalled();
     expect(runtime).not.toHaveBeenCalled();
   });
 
@@ -398,7 +403,8 @@ describe('Agent panel on fake ports', () => {
     cell.cell.revision += 1;
     await act(async () => result.current.directoryDialog?.onConfirm());
     expect(runtime).not.toHaveBeenCalled();
-    expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('刷新') }));
+    expect(result.current.model.enabled.reason).toContain('刷新');
+    expect(shell.notify).not.toHaveBeenCalled();
   });
 
   it('deduplicates runtime actions and ignores an answer after the panel closes', async () => {
@@ -515,9 +521,9 @@ describe('Agent panel on fake ports', () => {
   it('refuses an empty name without calling rename', async () => {
     const rename = vi.fn(async () => undefined);
     const { shell } = mount({ list: async () => [row('offline')], rename });
-    await waitFor(() => expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: '重命名' }));
-    const dialog = await screen.findByRole('dialog', { name: '重命名 Worker' });
+    await waitFor(() => expect(screen.getByRole('button', { name: '编辑资料' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '编辑资料' }));
+    const dialog = await screen.findByRole('dialog', { name: '编辑资料 Worker' });
     fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: '   ' } });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })); });
 
@@ -530,9 +536,9 @@ describe('Agent panel on fake ports', () => {
     let name = 'Worker';
     const rename = vi.fn(async (_id: string, displayName: string) => { name = displayName; });
     const { shell } = mount({ list: async () => [row('offline', { displayName: name })], rename }, { agentId: 'a.worker' });
-    await waitFor(() => expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: '重命名' }));
-    const dialog = await screen.findByRole('dialog', { name: '重命名 Worker' });
+    await waitFor(() => expect(screen.getByRole('button', { name: '编辑资料' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '编辑资料' }));
+    const dialog = await screen.findByRole('dialog', { name: '编辑资料 Worker' });
     fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: '研究助手' } });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })); });
 
@@ -619,12 +625,12 @@ describe('Agent panel on fake ports', () => {
     expect(shell.close).toHaveBeenCalledTimes(1);
   });
 
-  it('renders 编辑 and the recap link only with their actions', async () => {
+  it('renders 编辑资料 and the recap link only with their actions', async () => {
     const onEdit = vi.fn();
     const onOpenRecap = vi.fn();
     mount({ list: async () => [row('offline')] }, { onEdit, onOpenRecap });
-    await waitFor(() => expect(screen.getByRole('button', { name: '编辑' })).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '编辑资料' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '编辑资料' }));
     fireEvent.click(screen.getByRole('button', { name: '这个对话推送到动态的 recap →' }));
     expect(onEdit).toHaveBeenCalledTimes(1);
     expect(onOpenRecap).toHaveBeenCalledTimes(1);

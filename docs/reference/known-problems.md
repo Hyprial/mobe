@@ -306,6 +306,7 @@
 | KP-472 | OrgFS due tick 测试在 tick 前读到 synced 已为 true | 单次观察，待复核，2026-12-20 |
 | KP-473 | 旧候选 APK 换用持久签名密钥后不能覆盖升级 | 一次性，不修，2026-12-20 |
 | KP-474 | Windows 套件 harness 自测 `test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet` 偶发只记到 `worker-unconfigure`：pytest unraisableexception 清理的 5 次全量 GC 超过 2 秒泄漏计时 | 已修复（只改测试），2026-12-20 |
+| KP-476 | 自由线程 Python（3.14t）上 daemon 导入 eclipse-zenoh 后重新开启 GIL，actor handler 仍然串行 | 暂不排期，zenoh 发布 cp314t 后重启，2026-12-20 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5330,3 +5331,24 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。2026-12-20 独立对抗性复核在 `origin/dev`（`62737e6619`）与候选分支上对 `src/mobe/daemon/core/f0.py`（`from .import contracts`）运行 `import_module`（`mobe.daemon` → `mobe.kernel`），两端均抛出完全相同的 `libcst._nodes.base.CSTValidationError: Must have at least one space before import.`。
 - 负责人。core-boundary line（core-boundary 线）。
 
+## KP-476 自由线程 Python（3.14t）上 daemon 导入 eclipse-zenoh 后重新开启 GIL，actor handler 仍然串行
+
+- 现象。在 CPython 3.14t（free-threading build）上，`eclipse-zenoh` 1.9.0 至最新 1.10.2 只发布 `cp39-abi3` wheel，没有 cp314t；从源码构建的模块也没有声明 `gil_used = false`。daemon 导入链 `mobe.core.app.daemon_wiring` → … → `domain.cells.actor.registry` → … → `edge.adapters.transport.transport.zenoh.config` 会 `import zenoh`，解释器打印 `RuntimeWarning: The global interpreter lock (GIL) has been enabled to load module 'zenoh.zenoh'`，此后 `sys._is_gil_enabled()` 为 True。daemon 实际要打开 zenoh 会话，所以改成延迟导入也解决不了。
+- 影响。在 3.14t 上运行的 daemon 与 3.12 一样，actor 的 Python handler 仍排队等 GIL，得不到并行收益。另外 3.14t 没有产品构建路径：editable 构建（`MOBE_BUILD_NATIVE=1 uv sync`）与 wheel 只产出 `cp312-abi3`，并按设计拒绝自由线程解释器（`NativeEngineError`）；只有 `scripts/build/build_native_engine.sh --free-threaded` 能编出 `actors.cpython-314t-darwin.so`。依赖侧，`pycrdt` 0.14.9（最新 0.14.13 也一样）没有 cp314t wheel，其源码在仓库钉定的 Rust 1.93.1 上编译失败（`E0658`），在 1.95.0 上成功。
+- 规避。不要在 3.14t 上运行 daemon，继续使用 GIL 构建的 CPython ≥ 3.12。`PYTHON_GIL=0` 会强行关掉 zenoh 要求的 GIL，zenoh 的 Python 绑定未在自由线程下验证过，不得在生产使用。
+- 决定。暂不排期（t1rd，2026-12-20）。先做 daemon 并发线中的锁范围工作。
+- 重启条件。eclipse-zenoh 发布 cp314t wheel，且模块声明不需要 GIL。
+- 重启后的步骤。
+  1. 修复下文三个只在无 GIL 下出现的时序失败。即使不迁移到 3.14t，它们在有 GIL 时也只是靠调度通过。
+  2. 为 editable 构建与 wheel 增加 cp314t（按版本、非 abi3）产物路径；处理 pycrdt 的 wheel 或 Rust 版本问题。
+  3. 加一个在 3.14t、`PYTHON_GIL=0` 下运行 actor 测试与 conformance 全套的可选 CI 任务，然后在 Linux、Windows 和 adapter extras 上重复探查（本次仅 macOS arm64 的 `--extra test`，其余为 UNKNOWN）。
+- 依据。2026-12-20 在 `origin/dev` `c879ef4cd2` 上，于 macOS arm64（Apple M3 Ultra）用 CPython 3.14.4t 与 3.12.13 实测：
+  - 原生引擎：用 `build_native_engine.sh --free-threaded --conformance` 构建，导入 `mobe._core.actors` 后 GIL 保持关闭（`gil_used=false` 声明成立）。conformance 套件直接在 3.14t 上运行 `--actor-backend=native`，会话结束时 GIL 仍关闭，连续 3 次 `CONFORMANCE VERDICT: PASS`，各 423/423（含 FREE-01、FREE-02）。
+  - 并发基准：N 个原生引擎 actor，每条消息运行约 5 ms 纯 Python CPU 循环，每个 actor 200 条消息。N=16 时，3.12 为 19.53 s（0.76×，完全串行），3.14t 无 GIL 为 2.82 s（5.71×），3.14t 导入 zenoh 后为 22.61 s（0.70×）。普通 `threading.Thread` 对照在 3.14t 无 GIL 下为 6.32×，引擎没有额外串行。基准运行时机器负载均值 44–55，加速比可能偏低。
+  - `tests/` actor 焦点集（1036 例）：3.14t 默认模式下 conftest 加载 zenoh，GIL 为开，结果与 3.12 一致（另有只在 `-n 8` 高负载下出现、单独重跑 5/5 通过的偶发失败）。强制 `PYTHON_GIL=0` 时，以下三个用例只在无 GIL 下失败（各单独重跑 5 次；3.12、3.14t+`PYTHON_GIL=1`、3.14t 默认下均 5/5 通过）：
+    - `tests/daemon/harnesses/actors/authority/lifecycle/test_lifecycle.py::test_explicit_start_revives_failed`：0/5 通过。`ManagedHarnessRuntime.start()` 返回 True 后，`status()[0]["running"]` 立即读到 False；单独探针显示 `state` 已为 None，约 1.5 ms 后 `running` 才变为 True。推断：回复在两次 projection 发布之间送达调用方，具体发布位置未定位。
+    - `tests/daemon/harnesses/actors/authority/settlement/test_settlement.py::test_dispatch_completion_lost_with_generation_is_replayed_without_reenqueue`：2/5 通过，`enqueue_entered.wait(1.0)` 超时。
+    - `tests/daemon/harnesses/actors/authority/settlement/test_settlement.py::test_held_completion_beyond_old_deadline_keeps_single_claim_and_custody`：1/5 通过，`completion_admitted.wait(5.0)` 超时。
+  - 隔离 home（`MOBE_NETWORK_ISOLATED=1`）中的 daemon 冒烟：在 3.14t 上启动、`daemon status`、发送与投递确认（`fetched/ACK_RECEIVED`）均正常，前台 `daemon run` 的 stderr 出现上述 GIL 警告。
+  - 依赖导入探针：其余依赖（cffi、cryptography、httptools、pydantic-core、PyYAML、rpds-py、charset-normalizer 有 cp314t wheel；mcp、fastapi、uvicorn、httpx、lark-oapi 等为纯 Python）逐个单独导入后 GIL 保持关闭。
+- 负责人。daemon 并发线（daemon-concurrency）；重启条件满足前不投入。

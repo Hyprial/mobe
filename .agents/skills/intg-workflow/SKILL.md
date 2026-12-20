@@ -1,6 +1,6 @@
 ---
 name: intg-workflow
-description: Integration-branch development flow (intg/<line> → dev). Use when work must be split across several layers or several agents/workers, or when a line needs its own integration branch. Covers opening the line's integration branch from origin/dev, merging layers into intg/<line> after local gates without waiting for public CI, opening the node pull request to dev only at a milestone / dependency / release cut, and handing to 质检部 for the merge. Not for a change that needs no layers; that still goes to dev as one ordinary PR.
+description: Integration-branch development flow (intg/<line> → dev). Use when work must be split across several layers or several agents/workers, or when a line needs its own integration branch. Covers opening the line's integration branch from origin/dev, merging layers into intg/<line> after local gates without waiting for public CI, opening the node pull request to dev only at a milestone / dependency / release cut, and handing it over for the ready comment and the merge keeper. Not for a change that needs no layers; that still goes to dev as one ordinary PR.
 ---
 
 # Integration-branch workflow (`intg/<line>` → `dev`)
@@ -28,7 +28,7 @@ SHA the node PR's CI replays against (see the
    one is opened for the record, its base is `intg/<line>` and it still runs no public CI. (A
    change that needs no layers still goes to `dev` as one ordinary PR.)
 4. **A node pull request `intg/<line>` → dev opens only at a key point**, runs the full CI, then
-   goes to 质检部. The owner never merges their own work.
+   gets a ready comment, and the merge keeper merges it. The owner never merges their own work.
 5. **A container that dies is closed with a reason.** Never silently.
 
 Rule 3 says *merge after local gates*, not *wait for CI on each work branch*. Rule 4 says the
@@ -104,7 +104,8 @@ row to `scripts/ci/actor-turn-waits-baseline.json`, or the architecture-review r
 `no-new-blocking-waits` status says 「需 owner 确认」, stop and hand the merge to the owner; merge only after
 the owner confirms. Every gh operation runs as the same owner account, so no technical check (not even
 approve) tells the owner apart from another session: this is a convention, not isolation. Source of
-truth: AGENTS.md「提交与 PR」(KP-213 CI hard gate, 2026-12-07).
+truth: decision [d-waits](../../../docs/reference/decisions.md#d-waits); merge steps in
+[the merge procedure](../../../docs/guides/merge-procedure-pr-merge-guard.md#建议的合入动作顺序).
 
 The rest of this section is about the integration container.
 
@@ -114,11 +115,9 @@ A node PR `intg/<line>` → `dev` opens only when one of these holds:
 - another line depends on this work;
 - it is a release cut.
 
-For an implementation PR, put `Design-PR: #<n>` and `Issue: #<m>` on separate lines, where
-`m` is the `impl` sub-issue, not the parent or the design issue. Add exactly one matching line:
-`Part-of: #<m>` for an intermediate node or `Closes: #<m>` for the final delivery of that item.
-A design PR uses the same issue/action pair with its own `design` sub-issue.
-The node PR runs the full CI, then is reported to the coordinator, who merges it. Its body carries
+The body follows [CONTRIBUTING.md「设计先行」](../../../CONTRIBUTING.md#设计先行) (`Issue:`,
+`Part-of:`/`Closes:`, `Design-PR:`). The node PR runs the full CI; once `gate` is green on its
+latest head it gets a ready comment and the merge keeper merges it (CONTRIBUTING.md「提交与 Pull Request」). Its body carries
 the `## Architecture` section (five keys, see the PR template; `contributing-rules` checks it); over the
 architecture review budget the review runs against that section and no longer requires a split.
 Conditions — all of them:
@@ -136,7 +135,7 @@ Conditions — all of them:
 ```bash
 gh pr create --repo <owner>/<repo> --base dev --head intg/<line> \
   --title "<type>(<area>): <what>" --body-file <description-file>
-# then: report it to the coordinator, who hands to 质检部 (e2e-verifier) for the merge
+# then: report it to the coordinator; ready comment, then the merge keeper merges
 ```
 
 The owner does not merge. Executor and acceptor must be different parties; a self-verified merge is
@@ -144,7 +143,7 @@ a self-certified one. If the container's owner *is* a QA member, do not add an e
 **the verdict is an artifact, and a third party executes the merge**. Who may merge is a permission
 question and can be given away; who has looked is an epistemic question and cannot.
 
-PRs already open with green CI are reported as before: the coordinator merges them one after
+PRs already open with green CI are reported as before: they are merged one after
 another and the next dev gate validates the batch; if that dev gate is red, bisect inside that
 batch. A PR whose CI has not finished does not wait: report it once its local gates pass.
 
@@ -187,7 +186,7 @@ An abandoned container without a reason gets redone by the next agent, from scra
 | Trying to change a PR's base after the fact | a retargeted PR needs a push, or a close and reopen, before `gate` reports on the new base | decide the base before opening; the node PR's base is `dev` |
 | Reporting "green" from a branch | CI is a function of `(sha, event)`: the same head can be green on `pull_request` and red on `push`, and a baseline that was red an hour ago can be green now | report **branch + sha + event**, and verify with `git show <sha>:<path>` |
 | Reporting "done" from the working tree | a shared checkout is rewritten by whoever checks out next; the reader greps two different contents | report **branch + sha** |
-| Merging your own green branch | nobody independent checked it | hand to 质检部 |
+| Merging your own green branch | nobody independent checked it | ready comment, then the merge keeper |
 | Big-bang integration | the container accumulates unrelated work and its node PR can only be reviewed against its declaration | one work package per layer, merged as each finishes; a node per milestone, with an `## Architecture` section that covers the whole range |
 
 ## What the owner owes the reader

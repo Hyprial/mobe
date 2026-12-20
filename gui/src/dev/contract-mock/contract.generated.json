@@ -13651,6 +13651,325 @@
         }
       ]
     },
+    "mobile.pair.confirm": {
+      "path": "/daemon/request/mobile.pair.confirm",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "requestId": "aaaaaaaa"
+          },
+          {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "requestId": {
+            "pattern": "^[0-9a-f]{8}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "selectors": [
+        "clientPublic"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "Confirming always names one pending phone."
+      },
+      "examples": [
+        {
+          "description": "Allow the pending phone.",
+          "kind": "success",
+          "name": "allowed",
+          "params": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expiresAtMs": 1794412800000,
+            "generation": 3,
+            "installationName": "Pixel 8",
+            "status": "confirmed",
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on mobile.pair.confirm.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "mobile.pair.confirm params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Allow the pending phone by the short id that status lists.",
+          "kind": "success",
+          "name": "allowed-by-request-id",
+          "params": {
+            "requestId": "aaaaaaaa"
+          },
+          "result": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expiresAtMs": 1794412800000,
+            "generation": 3,
+            "installationName": "Pixel 8",
+            "status": "confirmed",
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "The pending request expired before the owner allowed it.",
+          "error": {
+            "code": "PREVIEW_EXPIRED",
+            "data": {
+              "reason": "pending pairing expired"
+            },
+            "message": "pending pairing expired"
+          },
+          "kind": "domain-error",
+          "name": "expired",
+          "params": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "mobile.pair.create": {
+      "path": "/daemon/request/mobile.pair.create",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {}
+        ],
+        "properties": {
+          "port": {
+            "maximum": 65535,
+            "minimum": 1024,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "Creating a pairing session always returns a new session."
+      },
+      "examples": [
+        {
+          "description": "Start a pairing session and return its QR link and short code.",
+          "kind": "success",
+          "name": "created",
+          "params": {},
+          "result": {
+            "expiresAtMs": 1794412800000,
+            "generation": 2,
+            "introCode": "{\"address\":\"tcEXAMPLEADDRESS\",\"kind\":\"mobe-mobile-intro\",\"port\":7449,\"serverPublic\":\"nodekey:0000000000000000000000000000000000000000000000000000000000000001\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+            "pairingCode": "{\"expiresAtMs\":1794412800000,\"kind\":\"mobe-mobile-pairing\",\"secret\":\"EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+            "pairingLink": "mobe://pair?v=1&h=h.g6emb5da7ocvmy7ms74nhhexwz&a=tcEXAMPLEADDRESS&k=nodekey:0000000000000000000000000000000000000000000000000000000000000001&p=7449&s=EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&e=1794412800000",
+            "shortCode": "48213057",
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on mobile.pair.create.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "mobile.pair.create params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Refuse while the forwarding sidecar is not ready.",
+          "error": {
+            "code": "FORWARDING_UNAVAILABLE",
+            "message": "forwarding sidecar is not ready"
+          },
+          "kind": "domain-error",
+          "name": "forwarding-unavailable",
+          "params": {}
+        }
+      ]
+    },
+    "mobile.pair.revoke": {
+      "path": "/daemon/request/mobile.pair.revoke",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "bindingId": "mb_example_1"
+          },
+          {
+            "bindingId": "mb_missing"
+          }
+        ],
+        "properties": {
+          "bindingId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "selectors": [
+        "bindingId",
+        "clientPublic"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "Revoking always names one binding."
+      },
+      "examples": [
+        {
+          "description": "Revoke one paired phone.",
+          "kind": "success",
+          "name": "revoked",
+          "params": {
+            "bindingId": "mb_example_1"
+          },
+          "result": {
+            "bindingId": "mb_example_1",
+            "clientPublic": "nodekey:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "generation": 4,
+            "revoked": true
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on mobile.pair.revoke.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "mobile.pair.revoke params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "No binding matches the given phone.",
+          "error": {
+            "code": "TARGET_NOT_FOUND",
+            "data": {
+              "reason": "binding not found"
+            },
+            "message": "mobile binding not found"
+          },
+          "kind": "domain-error",
+          "name": "unknown-phone",
+          "params": {
+            "bindingId": "mb_missing"
+          }
+        }
+      ]
+    },
+    "mobile.pair.status": {
+      "path": "/daemon/request/mobile.pair.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {},
+          {}
+        ],
+        "properties": {},
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "A phone waits for the owner to allow it; one phone is already paired.",
+          "kind": "success",
+          "name": "phone-waiting",
+          "params": {},
+          "result": {
+            "bindings": [
+              {
+                "bindingId": "mb_example_1",
+                "clientPublic": "nodekey:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "createdAtMs": 1794326400000,
+                "installationName": "iPhone 15",
+                "revokedAtMs": null,
+                "status": "ACTIVE"
+              }
+            ],
+            "generation": 2,
+            "pending": {
+              "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "expiresAtMs": 1794412800000,
+              "installationName": "Pixel 8",
+              "requestId": "aaaaaaaa",
+              "status": "PENDING_CONFIRM",
+              "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+            },
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "No pairing session and no paired phones.",
+          "kind": "empty",
+          "name": "no-phones",
+          "params": {},
+          "reason": "A home that never paired a phone has no session and no bindings.",
+          "result": {
+            "bindings": [],
+            "generation": 0,
+            "pending": null,
+            "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on mobile.pair.status.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "mobile.pair.status params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Refuse while the daemon restores.",
+          "error": {
+            "code": "DAEMON_RESTORING",
+            "message": "daemon restore is in progress"
+          },
+          "kind": "domain-error",
+          "name": "restoring",
+          "params": {}
+        }
+      ]
+    },
     "network.expose": {
       "path": "/daemon/request/network.expose",
       "paramsSchema": {
