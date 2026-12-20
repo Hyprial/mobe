@@ -37115,6 +37115,13 @@
                     "conversationId": "c.defaultconversationaaaaaaa"
                   }
                 },
+                "direct-device-delivery": {
+                  "description": "the other person's device acknowledged the operator's private message",
+                  "summary": "direct-device-delivery",
+                  "value": {
+                    "conversationId": "c.privateconversationaaaaaaa"
+                  }
+                },
                 "group-page": {
                   "description": "the release group: its creation, two members joining, alice's request, her post that answers it and mentions worker, and worker's reply to the post",
                   "summary": "group-page",
@@ -37165,6 +37172,9 @@
                   },
                   {
                     "conversationId": "c.conversationoneaaaaaaaaaaa"
+                  },
+                  {
+                    "conversationId": "c.privateconversationaaaaaaa"
                   },
                   {
                     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
@@ -37297,6 +37307,29 @@
                       "conversationId": "c.conversationoneaaaaaaaaaaa",
                       "entries": [],
                       "legacyConversationId": null,
+                      "nextCursor": null,
+                      "ok": true,
+                      "pageCompleteness": "complete",
+                      "recordAvailable": true
+                    },
+                    {
+                      "conversationId": "c.privateconversationaaaaaaa",
+                      "entries": [
+                        {
+                          "conversationId": "dc.private-conversation",
+                          "createdAtMs": 1790000000000,
+                          "deliveryReceipt": "delivered",
+                          "from": "user:u.ou_aaaaaaaaaaaaaaaa",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "演示消息，请确认收到。",
+                          "messageClass": "interaction",
+                          "messageId": "direct-message-1",
+                          "origin": {},
+                          "to": "user:u.ou_bbbbbbbbbbbbbbbb"
+                        }
+                      ],
+                      "legacyConversationId": "dc.private-conversation",
                       "nextCursor": null,
                       "ok": true,
                       "pageCompleteness": "complete",
@@ -37596,6 +37629,13 @@
                           },
                           "createdAtMs": {
                             "type": "integer"
+                          },
+                          "deliveryReceipt": {
+                            "description": "Local operator's sent human DM only. Device acknowledgement or TTL expiry. Omitted when unconfirmed.",
+                            "enum": [
+                              "delivered",
+                              "expired"
+                            ]
                           },
                           "editedAtMs": {
                             "description": "Last edit timestamp in epoch milliseconds, omitted when unedited.",
@@ -38252,6 +38292,37 @@
             "name": "malformed-conversation-id",
             "params": {
               "conversationId": "not-a-cell"
+            }
+          },
+          {
+            "description": "the other person's device acknowledged the operator's private message",
+            "kind": "success",
+            "name": "direct-device-delivery",
+            "params": {
+              "conversationId": "c.privateconversationaaaaaaa"
+            },
+            "result": {
+              "conversationId": "c.privateconversationaaaaaaa",
+              "entries": [
+                {
+                  "conversationId": "dc.private-conversation",
+                  "createdAtMs": 1790000000000,
+                  "deliveryReceipt": "delivered",
+                  "from": "user:u.ou_aaaaaaaaaaaaaaaa",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "演示消息，请确认收到。",
+                  "messageClass": "interaction",
+                  "messageId": "direct-message-1",
+                  "origin": {},
+                  "to": "user:u.ou_bbbbbbbbbbbbbbbb"
+                }
+              ],
+              "legacyConversationId": "dc.private-conversation",
+              "nextCursor": null,
+              "ok": true,
+              "pageCompleteness": "complete",
+              "recordAvailable": true
             }
           },
           {
@@ -145239,6 +145310,13 @@
                 "createdAtMs": {
                   "type": "integer"
                 },
+                "deliveryReceipt": {
+                  "description": "Local operator's sent human DM only. Device acknowledgement or TTL expiry. Omitted when unconfirmed.",
+                  "enum": [
+                    "delivered",
+                    "expired"
+                  ]
+                },
                 "editedAtMs": {
                   "description": "Last edit timestamp in epoch milliseconds, omitted when unedited.",
                   "minimum": 0,
@@ -145582,6 +145660,37 @@
           "name": "malformed-conversation-id",
           "params": {
             "conversationId": "not-a-cell"
+          }
+        },
+        {
+          "description": "the other person's device acknowledged the operator's private message",
+          "kind": "success",
+          "name": "direct-device-delivery",
+          "params": {
+            "conversationId": "c.privateconversationaaaaaaa"
+          },
+          "result": {
+            "conversationId": "c.privateconversationaaaaaaa",
+            "entries": [
+              {
+                "conversationId": "dc.private-conversation",
+                "createdAtMs": 1790000000000,
+                "deliveryReceipt": "delivered",
+                "from": "user:u.ou_aaaaaaaaaaaaaaaa",
+                "intent": "request",
+                "kind": "message",
+                "message": "演示消息，请确认收到。",
+                "messageClass": "interaction",
+                "messageId": "direct-message-1",
+                "origin": {},
+                "to": "user:u.ou_bbbbbbbbbbbbbbbb"
+              }
+            ],
+            "legacyConversationId": "dc.private-conversation",
+            "nextCursor": null,
+            "ok": true,
+            "pageCompleteness": "complete",
+            "recordAvailable": true
           }
         },
         {

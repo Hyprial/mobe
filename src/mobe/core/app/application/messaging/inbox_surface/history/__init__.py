@@ -236,6 +236,7 @@ class _MessageHistoryMixin:
 
         from mobe.core.domain.messaging.conversations import merged_read, thread_filtered
 
+        from .receipts import PageReceipts
         from .records import record_cell_for
 
         if is_group_id_segment(str(params.get("conversationId") or "")):
@@ -243,6 +244,7 @@ class _MessageHistoryMixin:
 
             return group_history(self, method, params, _trusted_message_origin)
         caller = self._history_caller(method, params, _trusted_message_origin)
+        receipts = PageReceipts(self, caller)
         participant = caller.subject
         cell_id = _required_string(params.get("conversationId"), "conversationId")
         head = next(
@@ -284,12 +286,11 @@ class _MessageHistoryMixin:
             participant=participant,
             conversation_id=cell_id,
             classed=True,
-            project=partial(
-                _classed_entry,
-                overlays=overlays,
-                author_of=partial(principal_for_address, self),
-            ),
+            project=receipts.project(partial(
+                _classed_entry, overlays=overlays, author_of=partial(principal_for_address, self),
+            )),
         )
+        receipts.apply()
         completeness = "complete"
         if not available:
             completeness = "unknown"

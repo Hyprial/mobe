@@ -470,7 +470,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         })
                         continue
             if direct_pin is not None:
-                message_id = str(uuid5(NAMESPACE_URL, f"mobe:dm:{source}:{agent_key}"))
+                message_id = InboxMessage.direct_request_id(source, agent_key)
             elif is_user_target(target):
                 request = user_delivery_request(
                     target, message_id=message_id, target_key=target_key,

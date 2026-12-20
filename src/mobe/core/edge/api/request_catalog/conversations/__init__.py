@@ -311,6 +311,10 @@ _ENTRY = {
                 "devices may write other reasons)."
             ),
         },
+        "deliveryReceipt": {
+            "enum": ["delivered", "expired"],
+            "description": "Local operator's sent human DM only. Device acknowledgement or TTL expiry. Omitted when unconfirmed.",
+        },
         **GROUP_ENTRY_PROPERTIES,
     },
     "required": [

@@ -53,8 +53,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from functools import wraps
 from typing import Any, TypeVar
-from uuid import NAMESPACE_URL, uuid5
 
+from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSession
 from mobe.kernel import is_user_id_segment, parse_agent_uri, parse_user_uri
 
@@ -114,7 +114,7 @@ class DeliveryStatus:
             return False
         key = self.idempotency_key
         return isinstance(key, str) and (
-            key.startswith("agent-dm:") or self.message_id == str(uuid5(NAMESPACE_URL, f"mobe:dm:{self.sender}:{key}"))
+            key.startswith("agent-dm:") or self.message_id == InboxMessage.direct_request_id(self.sender, key)
         )
 
     def to_json(self) -> dict[str, Any]:

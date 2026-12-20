@@ -984,12 +984,13 @@ class DeliveryCustodyFacade:
     def held_expiry_ms(self, message_id: str) -> int | None:
         return self._reads.held_expiry_ms(message_id)
 
+    def history_receipts(self, sender: str, messages) -> dict[str, str]:
+        return self._reads.history_receipts(sender, messages)
+
     def delivery_status_records(
         self, sender: str, *, message_id: str | None = None, limit: int = 500
     ) -> tuple[DeliveryStatus, ...]:
-        return self._reads.delivery_status_records(
-            sender, message_id=message_id, limit=limit
-        )
+        return self._reads.delivery_status_records(sender, message_id=message_id, limit=limit)
 
     def delivery_status_for_recipient(
         self, recipient: str, message_id: str

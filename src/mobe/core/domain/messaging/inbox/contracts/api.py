@@ -31,6 +31,7 @@ from enum import StrEnum
 from pathlib import Path
 import re
 from typing import Protocol, runtime_checkable
+from uuid import NAMESPACE_URL, uuid5
 
 from mobe.kernel import (
     MessageClass, is_cell_id_segment, is_thread_id_segment, is_user_id_segment, parse_agent_uri, parse_user_uri,
@@ -75,6 +76,10 @@ class InboxMessage:
     conversation_cell_id: str | None = None
     message_class: MessageClass | None = None
     reply_device: str | None = None
+
+    @staticmethod
+    def direct_request_id(sender: str, key: str) -> str:
+        return str(uuid5(NAMESPACE_URL, f"mobe:dm:{sender}:{key}"))
 
     @property
     def agent_direct(self) -> bool:
