@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use serde_json::to_string;
 
 use crate::{TransportConfig, TransportError, TransportResult};
@@ -82,16 +84,31 @@ impl TransportConfig {
         let listen = endpoints(&self.listen)?;
         let connect = endpoints(&self.connect)?;
         let multiplier = format_multiplier(self.connect_retry_multiplier);
-        Ok(format!(
-            "{{\"mode\":{mode},\"listen\":{{\"endpoints\":[{listen}]}},\"connect\":{{\"endpoints\":[{connect}],\"exit_on_failure\":false,\"retry\":{{\"period_init_ms\":{},\"period_max_ms\":{},\"period_increase_factor\":{multiplier}}}},\"scouting\":{{\"multicast\":{{\"enabled\":{}}},\"gossip\":{{\"enabled\":{}}}}},\"transport\":{{\"link\":{{\"tx\":{{\"lease\":{},\"keep_alive\":{}}}}},\"shared_memory\":{{\"enabled\":{}}}}}}",
-            self.connect_retry_initial_ms,
-            self.connect_retry_max_ms,
-            bool_text(self.multicast_enabled),
-            bool_text(self.gossip_enabled),
-            self.lease_ms,
-            self.keep_alive,
-            bool_text(self.shared_memory),
-        ))
+        let mut json = String::from("{");
+        json.push_str("\"mode\":");
+        json.push_str(&mode);
+        json.push_str(",\"listen\":{\"endpoints\":[");
+        json.push_str(&listen);
+        json.push_str("]},\"connect\":{\"endpoints\":[");
+        json.push_str(&connect);
+        json.push_str("],\"exit_on_failure\":false,\"retry\":{\"period_init_ms\":");
+        write!(&mut json, "{}", self.connect_retry_initial_ms).unwrap();
+        json.push_str(",\"period_max_ms\":");
+        write!(&mut json, "{}", self.connect_retry_max_ms).unwrap();
+        json.push_str(",\"period_increase_factor\":");
+        json.push_str(&multiplier);
+        json.push_str("}},\"scouting\":{\"multicast\":{\"enabled\":");
+        json.push_str(bool_text(self.multicast_enabled));
+        json.push_str("},\"gossip\":{\"enabled\":");
+        json.push_str(bool_text(self.gossip_enabled));
+        json.push_str("}},\"transport\":{\"link\":{\"tx\":{\"lease\":");
+        write!(&mut json, "{}", self.lease_ms).unwrap();
+        json.push_str(",\"keep_alive\":");
+        write!(&mut json, "{}", self.keep_alive).unwrap();
+        json.push_str("}},\"shared_memory\":{\"enabled\":");
+        json.push_str(bool_text(self.shared_memory));
+        json.push_str("}}}");
+        Ok(json)
     }
 }
 
