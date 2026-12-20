@@ -441,7 +441,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             message_id = recorded_message_id or legacy_message_id
             request = None
             direct_pin = direct_pins.get(target)
-            if direct_pin is not None:
+            if direct_pin is not None and agent_direct:
                 legacy_replay = self._replay_delivery(legacy_message_id, target=target)
                 if legacy_replay is not None:
                     deliveries.append(legacy_replay)
@@ -464,6 +464,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                             **({"nativeMessageId": previous.native_message_id} if previous.native_message_id else {}),
                         })
                         continue
+            if direct_pin is not None:
                 message_id = str(uuid5(NAMESPACE_URL, f"mobe:dm:{source}:{agent_key}"))
             elif is_user_target(target):
                 request = user_delivery_request(
