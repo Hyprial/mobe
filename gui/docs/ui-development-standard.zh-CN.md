@@ -111,7 +111,7 @@ owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI
 > dev/product 等价改造（目标见
 > [gui-dev-product-parity-2026-11-09](../../docs/design/gui-dev-product-parity-2026-11-09.md)）
 > 确立了 §1.3.1 的约束：单一产品组合、差异仅 mock/real 输入、独立默认收起的浮动开发工具、
-> 三层防回归门。三层门中只有产物门进 CI（见 §1.3.1）。下列条目按源码核对，单条注明日期的以该日期为准。
+> 三层防回归门。三层门中只有产物门进 CI（见 §1.3.1）。
 
 截至本文档更新时：
 
@@ -439,7 +439,7 @@ toast 的自动消失默认只适用于 info / success；错误与警告停留�
 | 响应式/布局 | 受影响宽度真实浏览器检查；确认无横向溢出、输入不被遮挡、安全区正确 |
 | 发布/打包 | 另按对应平台构建、安装、启动、更新和回滚流程验收，不能只跑 `npm run verify` |
 
-`npm run verify` 的范围见 `gui/package.json` 的 `verify` 脚本，是 GUI 包的本地基线，不是全部验收；CI 只跑其中的 `build` 与 `test:unit`（另有 `gate` 的 `gui-unit` 自列的检查）。自动测试通过不能代替真实浏览器、真实后端、原生 WebView、安装包或真机。文档任务不应为了“看起来完整”跑无关的全量构建。
+`npm run verify` 的范围见 `gui/package.json` 的 `verify` 脚本，是 GUI 包的本地基线，不是全部验收；CI 只跑其中的 `build` 与 `test`（即 `test:unit`），另有 `gate` 的 `gui-unit` 自列的检查。自动测试通过不能代替真实浏览器、真实后端、原生 WebView、安装包或真机。文档任务不应为了“看起来完整”跑无关的全量构建。
 
 ### 8.3 代码与测试纪律
 

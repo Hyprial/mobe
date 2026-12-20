@@ -143,7 +143,7 @@ Keep tests tied to user-observable contracts. Do not lock obsolete class names, 
 2. Run theme, module-boundary, type, and production/dev parity hard gates when their surfaces are affected.
 3. Run the Refactoring UI advisory against the frozen base. Classify every new warning by rule, file, reason, and disposition.
 4. Run browser checks at the affected widths. Include 1440 and 390 for a page-level visual change; add 760 and 375 when narrow desktop or legacy regression contracts are affected. Capture console errors, uncaught page errors, failed requests, and unexpected external requests. Classify expected fixture, controlled contract-mock, and development traffic, and preserve zero and nonzero counts. A screenshot alone is insufficient.
-5. Capture before/after evidence from the real `App → AppShell → Shell` composition (sidebar: `app/shell/Sidebar.tsx`) when the task changes product pages.
+5. Capture before/after evidence from the real `App → AppShell` composition (`AppShell` is `app/shell/Shell.tsx`; sidebar: `app/shell/Sidebar.tsx`) when the task changes product pages.
 6. State the data source on every visual package. Use “controlled contract-mock; not live-backend proof” when applicable.
 7. Run the full GUI verification only when the task or affected surface requires it. Preserve every failure and classify it.
 8. Run link checks, `git diff --check`, secret scanning, and document checks.

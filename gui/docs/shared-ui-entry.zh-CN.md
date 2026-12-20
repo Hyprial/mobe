@@ -1,6 +1,6 @@
 # 预览与正式入口共用 GUI
 
-首次设置与 Agent 编辑中的依赖检查共享 `features/model/impl/views/DeviceTools.tsx`，从 `app/routes/device.tsx`、`app/routes/agents.tsx` 注入同一 `createProviderAccountsApi`。仅用户打开时检测，安装回执与服务商授权分开。
+设备页的依赖检查使用 `features/model/impl/views/DeviceTools.tsx`，由 `app/routes/device.tsx` 注入 `createProviderAccountsApi`；`app/routes/agents.tsx` 与 `conversations.tsx` 经同一 `createProviderAccountsApi` 为 `EngineSetup` 提供服务商能力（首次设置向导已删除）。仅用户打开时检测，安装回执与服务商授权分开。
 
 本说明承接首次设置统一（#2168），覆盖其余页面。目标是让产品在预览中修改、验收的页面，就是正式入口使用的页面；不维护第二份预览页面。
 

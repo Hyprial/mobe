@@ -1,6 +1,8 @@
 # GUI 深模块结构迁移计划
 
-当前状态：已实现（迁入 GitHub 前在内部仓库完成，无公开 PR 号；13 个 feature 均为 `index.ts + impl/`，`gui/config/module-boundary-baseline.json` 各规则为空）。下文是 2026-11-08 的计划原文，保留为历史；原基线 `e8d38384372e06a14601090fece5833beeb92b58`。
+当前状态：已由迁入 GitHub 前的内部提交实现
+
+实现早于公开仓库，没有公开 PR 号。现状：13 个 feature 均为 `index.ts + impl/`，`gui/config/module-boundary-baseline.json` 各规则为空。下文是 2026-11-08 的计划原文，保留为历史；原基线 `e8d38384372e06a14601090fece5833beeb92b58`。
 
 ## 背景与目标
 

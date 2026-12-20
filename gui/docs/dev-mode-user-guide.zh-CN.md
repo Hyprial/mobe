@@ -180,7 +180,7 @@ git diff --check
 npm run verify
 ```
 
-`npm run verify` 的范围见 `gui/package.json` 的 `verify` 脚本（远多于类型检查、测试和构建，含多项浏览器合同）；CI 只跑其中的 `build` 与 `test:unit`。单次小样式调整无需反复运行完整验证；正式提交前按变更范围记录命令、结果和精确提交。自动测试通过不能代替浏览器效果检查。
+`npm run verify` 的范围见 `gui/package.json` 的 `verify` 脚本（远多于类型检查、测试和构建，含多项浏览器合同）；CI 只跑其中的 `build` 与 `test`（即 `test:unit`）。单次小样式调整无需反复运行完整验证；正式提交前按变更范围记录命令、结果和精确提交。自动测试通过不能代替浏览器效果检查。
 
 确认后可交给 agent：
 

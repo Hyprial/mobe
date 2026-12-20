@@ -167,7 +167,7 @@ Core 端口或原生壳来承载新组件。
   恢复和适配层语义。扩展已有 primitives、token、responsive 契约测试，避免逐行复制样式断言。
 - 在 Node 24+ 环境执行 `npm --prefix gui ci --ignore-scripts` 和
   `npm --prefix gui run verify`（范围见 `gui/package.json` 的 `verify` 脚本；CI 只跑其中的 `build`
-  与 `test:unit`），并满足改动适用的仓库门禁。
+  与 `test`，即 `test:unit`），并满足改动适用的仓库门禁。
 - 浏览器检查浅色与深色主题、长中文、空/加载/失败/未接入状态及 360/390/430px
   窄屏，不能把未测能力写成已支持。
 - 新增或升级组件均审阅源码、依赖、lockfile、样式和许可证变化。不无条件覆盖本地
