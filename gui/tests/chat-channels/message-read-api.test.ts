@@ -7,6 +7,16 @@ import {
 
 const accepted = { status: 'accepted', commandId: 'key-1', conversationId: 'conv-1', messageId: 'msg-1' };
 
+it.each(['read', 'refused', null, 1])('rejects an undeclared receipt value %s in history', async deliveryReceipt => {
+  const api = createMessageReadApi({ request: async () => ({
+    ok: true, conversationId: 'c.cell', nextCursor: null, entries: [{
+      kind: 'message', messageId: 'msg', conversationId: 'default', from: 'user:me', to: 'user:peer',
+      message: 'body', createdAtMs: 1, origin: {}, deliveryReceipt,
+    }],
+  }) });
+  await expect(api.history('c.cell')).rejects.toThrow('历史消息格式不正确');
+});
+
 it('shares one host supplied generated client across chat reads', async () => {
   const methods: string[] = [];
   const client = createGeneratedClient({ invoke: async <T>(method: string): Promise<T> => {

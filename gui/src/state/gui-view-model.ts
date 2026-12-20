@@ -70,6 +70,7 @@ export interface ConversationMessage {
   readonly createdAt?: string;
   /** Absent for seeded fixture history; local sends use `not-sent`. */
   readonly delivery?: MessageDeliveryState;
+  readonly deliveryReceipt?: 'delivered' | 'expired';
   /** The conversation holds this message without its body; `text` is empty. */
   readonly bodyNotRecorded?: boolean;
   readonly authorId?: string;

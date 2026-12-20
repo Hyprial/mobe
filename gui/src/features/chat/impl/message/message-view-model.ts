@@ -18,6 +18,7 @@
  *   those names is a mention token, longest name first, and only where `@` starts a word, so an address like
  *   a@b stays text. References are found inside the text runs left between tokens.
  */
+import { isCanonicalUserUri } from '../../../../lib/user-address';
 import type { ConversationMessage } from '../../../../state/gui-view-model';
 import type { RecapBlockModel, RecapBlockOverlay } from './recap-model';
 
@@ -46,6 +47,7 @@ export interface MessageItemModel {
   readonly mentions: readonly string[];
   readonly quote: QuoteModel | null;
   readonly delivery: DeliveryModel;
+  readonly receipt?: 'delivered' | 'expired' | 'unconfirmed';
   readonly bodyNotRecorded: boolean;
   readonly replyLabel: string;
   readonly recap?: RecapBlockModel;
@@ -250,6 +252,7 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
       continue;
     }
     const mine = message.author === 'user';
+    const delivery = mine ? deliveryOf(message) : null;
     const key = authorKey(message);
     const isRecap = message.blockKind === 'recap';
     const overlay = isRecap ? context.recapOverlays?.get(message.id) : undefined;
@@ -269,7 +272,10 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
       mentions: message.mentions ?? [],
       quote: message.replyTo ? { ...message.replyTo,
         ...(quotedRecap ? { authorName: `${context.peerName} · Recap` } : {}) } : null,
-      delivery: mine ? deliveryOf(message) : null,
+      delivery,
+      ...(mine && context.kind === 'direct' && isCanonicalUserUri(message.targetId)
+        && !message.bodyNotRecorded && !isRecap && !delivery
+        ? { receipt: message.deliveryReceipt ?? 'unconfirmed' } : {}),
       bodyNotRecorded: !recap && message.bodyNotRecorded === true,
       replyLabel: replyLabel(text),
       ...(recap ? { recap } : {}),

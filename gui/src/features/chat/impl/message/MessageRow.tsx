@@ -17,6 +17,7 @@ import { TaskHint, type TaskHintProps } from '../assistant/TaskHint';
 import { RecapCard } from './RecapCard';
 import type { RecapActions } from './recap-model';
 
+const RECEIPT_COPY = { delivered: '已送达对方设备', expired: '已过期，送达未确认', unconfirmed: '送达未确认' } as const;
 const DELIVERY_COPY = { pending: '发送中…', failed: '发送失败', unknown: '待核对' } as const;
 
 function renderText(segments: readonly TextSegment[], onOpenReference: (ref: string) => void) {
@@ -89,8 +90,9 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
           </div>
         )}
         {hint && <TaskHint key={hint.owner} {...hint} />}
-        {(item.delivery || onQuote) && (
+        {(item.delivery || item.receipt || onQuote) && (
           <div className="chat-message__meta">
+            {item.receipt && <span className="chat-message__receipt">{RECEIPT_COPY[item.receipt]}</span>}
             {item.delivery && (
               <span className={`chat-message__delivery chat-message__delivery--${item.delivery}`}
                 role={item.delivery === 'failed' ? 'alert' : 'status'}>

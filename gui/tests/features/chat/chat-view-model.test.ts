@@ -79,6 +79,23 @@ describe('message rows', () => {
     expect(items).toEqual([{ kind: 'event', id: 'a', text: 'Writer 加入了群聊' }]);
   });
 
+  it('keeps device receipts separate from send state, other authors, groups and assistant messages', () => {
+    const targetId = 'user:u.ou_aaaaaaaaaaaaaaaa';
+    const context = { kind: 'direct' as const, now: NOW, peerName: 'Peer' };
+    const mine = msg('one', 'user', undefined, { targetId, deliveryReceipt: 'delivered' });
+    const rows = chatItems([
+      mine, { ...mine, id: 'two', deliveryReceipt: undefined, delivery: 'sent' },
+      { ...mine, id: 'pending', delivery: 'pending' }, { ...mine, id: 'failed', delivery: 'failed' },
+      { ...mine, id: 'unknown', delivery: 'unknown' }, { ...mine, id: 'other', author: 'assistant' },
+      { ...mine, id: 'agent', targetId: 'agent:alice:node:worker' }, { ...mine, id: 'recap', blockKind: 'recap' },
+      { ...mine, id: 'body', bodyNotRecorded: true },
+    ], context);
+    expect(rows.filter(row => row.kind === 'message' && row.receipt)).toMatchObject([
+      { id: 'one', receipt: 'delivered', delivery: null }, { id: 'two', receipt: 'unconfirmed', delivery: null },
+    ]);
+    expect(chatItems([mine], { ...context, kind: 'group' })[0]).not.toHaveProperty('receipt');
+  });
+
   it('maps delivery to pending, failed, unknown or nothing', () => {
     const rows = chatItems([
       msg('a', 'user', undefined, { delivery: 'not-sent' }),
