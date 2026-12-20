@@ -67,6 +67,7 @@ import { usePageAvailable } from '../../../../app/page-availability';
 import { useRecapController } from './use-recap-controller';
 import { useGroupTabs } from './group-tabs';
 import { useReadMarker } from './use-read-marker';
+import { useVerifiedContact } from '../assistant/use-verified-contact';
 import { useMemberDirectory, useTargetConversation } from './use-target-conversation';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
@@ -136,9 +137,9 @@ function userKey(id: string): AvatarKey {
   return avatarKey({ kind: 'user', owner: id.startsWith('user:') ? id.slice('user:'.length) : id });
 }
 
-function directSeed(snapshot: ConnectedChatSnapshot, targetId: string): SubjectSeed {
+function directSeed(snapshot: ConnectedChatSnapshot, targetId: string, name?: string): SubjectSeed {
   const target = snapshot.targets.find(row => row.id === targetId);
-  const title = target?.displayName ?? targetId;
+  const title = target?.displayName ?? name ?? targetId;
   const entry = snapshot.entries[targetId];
   const document = entry?.documentId ?? entry?.conversationId ?? targetId;
   const agentId = target?.agentId ?? null;
@@ -219,7 +220,14 @@ function useChatProjection({
 
   const target = route.conversationId ? undefined : route.targetUri;
   const member = target?.startsWith('user:') ? target : undefined;
-  const memberDirectory = useMemberDirectory(controller, member, route.orgId);
+  const listed = route.conversationId && !capabilities.chatTargets
+    ? state.sessions.find(row => row.documentId === route.conversationId || row.conversationId === route.conversationId)?.peer
+    : undefined;
+  const fallback = !capabilities.chatTargets && capabilities.chatSend && state.status === 'ready'
+    ? member ?? (listed?.startsWith('user:') ? listed : undefined) : undefined;
+  const verified = useVerifiedContact(controller, fallback, route.orgId, capabilities.chatSession?.generation);
+  const servedMembers = useMemberDirectory(controller, capabilities.chatTargets ? member : undefined, route.orgId);
+  const memberDirectory = fallback ? verified : servedMembers;
   const agent = target && isCanonicalAgentUri(target) ? target : undefined;
   const draftId = agent && route.draftId && controller?.tabDrafts.ids(agent).includes(route.draftId) ? route.draftId : undefined;
   const listedDraft = agent && route.draftId
@@ -243,9 +251,9 @@ function useChatProjection({
     if (!state.targets.some(row => row.id === target)) void controller.refreshTargets();
   }, [controller, target, draftId, state.status, state.targetRefresh, state.targets]);
   const groupIds = useMemo(() => state.groups.map(group => group.conversationId), [state.groups]);
-  const targetIds = useMemo(() => state.targets
+  const targetIds = useMemo(() => verified.row ? [verified.row.uri] : state.targets
     .filter(row => !member || (row.kind === 'human' && (!route.orgId || row.orgs?.includes(route.orgId))))
-    .map(row => row.id), [state.targets, member, route.orgId]);
+    .map(row => row.id), [state.targets, member, route.orgId, verified.row]);
   const selection: ChatSelection = useMemo(() => (
     memberDirectory.pending || expiredDraft || resolution.kind === 'loading' || resolution.kind === 'error' || (startNew && !recipient)
       ? { kind: 'unresolved' }
@@ -340,7 +348,7 @@ function useChatProjection({
       key: avatarKey({ kind: 'group', conversationId: groupSelected }),
       avatarKind: 'group',
     }
-    : directSelected ? directSeed(state, directSelected) : null;
+    : directSelected ? directSeed(state, directSelected, verified.row?.displayName) : null;
   const resolvedAvatar = useAvatar(avatar, seed?.key ?? 'org:none');
   const subject: ChatSubjectModel | null = seed ? { ...seed.subject, avatar: avatarOf(seed, resolvedAvatar) } : null;
 
@@ -381,6 +389,7 @@ function useChatProjection({
 
   const confirmed = directEntry?.historyStatus !== 'new' && typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
   const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && (capabilities.chatTargets !== undefined
+    || Boolean(verified.row && verified.row.uri === directSelected)
     || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
   const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
@@ -494,8 +503,11 @@ function useChatProjection({
   const targetMissing = state.status === 'ready' && selection.kind === 'unresolved'
     && target && (resolution.kind === 'legacy' || startNew);
   const missingReason = !targetMissing || memberDirectory.pending || state.targetRefresh?.status === 'loading' ? null
+    : verified.error ? verified.error
     : state.targetRefresh?.status === 'error' ? state.targetRefresh.error
     : target.startsWith('user:') ? '当前无法给这位成员发私信。' : '没有找到可对话的对象。';
+  const duplicateFailure = directEntry?.operation?.status === 'definitive-failure'
+    && directEntry.notice === directEntry.operation.error;
   const model = chatViewModel({
     ...input,
     subject,
@@ -510,7 +522,8 @@ function useChatProjection({
     historyInterrupted,
     notice: !controller
       ? '当前连接不能读取对话。'
-      : ([state.recoveryPending ? null : (directEntry?.notice ?? state.notice), state.directoryNotice,
+      : ([state.recoveryPending ? null : (duplicateFailure ? state.notice : directEntry?.notice ?? state.notice),
+        opening ? undefined : verified.error, state.directoryNotice,
         capabilities.chatDrafts?.store.notice].filter(Boolean).join(' ') || null),
     recovery: state.recoveryPending
       ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
@@ -615,7 +628,7 @@ function useChatProjection({
         else if (state.status === 'error') void controller.retry();
         else if (resolution.kind === 'error') retryFind();
         else if (foundId && selection.kind === 'unresolved') void controller.refreshDirectory();
-        else if (targetMissing && member) memberDirectory.retry();
+        else if (verified.error || (targetMissing && member)) memberDirectory.retry();
         else if (targetMissing) void controller.refreshTargets();
         else void controller.refresh(true);
       }

@@ -4,6 +4,7 @@ export {
   type ConnectedChatPort,
   type ConnectedChatSnapshot,
 } from './impl/connected-chat';
+export type { VerifiedOrgContact } from './impl/directory/people';
 export { useConnectedChat } from './impl/use-connected-chat';
 export {
   type ConversationHead,
