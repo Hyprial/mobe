@@ -152,12 +152,12 @@ fn unix_liveliness_history_and_delete_events_keep_generation() {
         ..TransportConfig::default()
     });
     let mut token = client
-        .declare_liveliness("mobe/v1/presence/actor", 1)
+        .declare_liveliness("mobe/v1/liveliness/actor/actor", 1)
         .unwrap();
     let (sender, receiver) = sync_channel(2);
     let mut observer = listener
         .observe_liveliness(
-            "mobe/v1/presence/**",
+            "mobe/v1/liveliness/actor/**",
             std::sync::Arc::new(ChannelSink(sender)),
             true,
             42,
@@ -165,20 +165,20 @@ fn unix_liveliness_history_and_delete_events_keep_generation() {
         .unwrap();
 
     let appeared = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(appeared.key, "mobe/v1/presence/actor");
+    assert_eq!(appeared.key, "mobe/v1/liveliness/actor/actor");
     assert_eq!(appeared.kind, SampleKind::Put);
     assert_eq!(appeared.generation, 42);
 
     let current = listener
-        .get_liveliness("mobe/v1/presence/**", Duration::from_secs(5))
+        .get_liveliness("mobe/v1/liveliness/actor/**", Duration::from_secs(5))
         .unwrap();
     assert!(current
         .iter()
-        .any(|sample| sample.key == "mobe/v1/presence/actor"));
+        .any(|sample| sample.key == "mobe/v1/liveliness/actor/actor"));
 
     token.close();
     let disappeared = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(disappeared.key, "mobe/v1/presence/actor");
+    assert_eq!(disappeared.key, "mobe/v1/liveliness/actor/actor");
     assert_eq!(disappeared.kind, SampleKind::Delete);
     assert_eq!(disappeared.generation, 42);
 

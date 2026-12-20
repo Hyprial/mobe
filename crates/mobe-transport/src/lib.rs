@@ -6,6 +6,7 @@ use std::time::Duration;
 
 pub mod config;
 pub mod diagnostics;
+mod keys;
 pub mod recovery;
 
 pub type TransportResult<T> = Result<T, TransportError>;
@@ -719,6 +720,7 @@ impl Transport {
     }
 
     pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
+        keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
         let mut session = self
             .session
@@ -737,6 +739,7 @@ impl Transport {
         errors: Option<&mut Vec<String>>,
         all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
+        keys::validate_key(key_expr, keys::Operation::Get)?;
         self.ensure_open()?;
         let mut session = self
             .session
@@ -756,6 +759,7 @@ impl Transport {
         errors: Option<&mut Vec<String>>,
         all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
+        keys::validate_key(key_expr, keys::Operation::Query)?;
         self.ensure_open()?;
         let mut session = self
             .session
@@ -775,6 +779,7 @@ impl Transport {
         key_expr: &str,
         timeout: Duration,
     ) -> TransportResult<Vec<TransportSample>> {
+        keys::validate_key(key_expr, keys::Operation::GetLiveliness)?;
         self.ensure_open()?;
         let mut session = self
             .session
@@ -792,6 +797,7 @@ impl Transport {
         sink: Arc<dyn Sink>,
         generation: u64,
     ) -> TransportResult<Registration> {
+        keys::validate_key(key_expr, keys::Operation::Subscribe)?;
         self.ensure_open()?;
         let mut session = self
             .session
@@ -809,6 +815,7 @@ impl Transport {
         handler: QueryableHandler,
         generation: u64,
     ) -> TransportResult<Registration> {
+        keys::validate_key(key_expr, keys::Operation::Queryable)?;
         self.ensure_open()?;
         let mut session = self
             .session
@@ -826,6 +833,7 @@ impl Transport {
         handler: QueryHandler,
         generation: u64,
     ) -> TransportResult<Registration> {
+        keys::validate_key(key_expr, keys::Operation::QueryHandler)?;
         self.ensure_open()?;
         let mut session = self
             .session
@@ -838,6 +846,7 @@ impl Transport {
     }
 
     pub fn declare_liveliness(&self, key: &str, generation: u64) -> TransportResult<Registration> {
+        keys::validate_key(key, keys::Operation::DeclareLiveliness)?;
         self.ensure_open()?;
         let mut session = self
             .session
@@ -856,6 +865,7 @@ impl Transport {
         history: bool,
         generation: u64,
     ) -> TransportResult<Registration> {
+        keys::validate_key(key_expr, keys::Operation::ObserveLiveliness)?;
         self.ensure_open()?;
         let mut session = self
             .session
