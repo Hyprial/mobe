@@ -1,6 +1,6 @@
 # 三轨五端同发与 install.sh 安装桌面 app（2026-12-20）
 
-状态：已裁定（2026-12-20）。签名环境与三轨范围见第 2 节；其余各题负责人全部采用本文的推荐（第 10 节）。Windows 签名服务商留待以后选择。本文只是设计，不改 workflow、脚本或产品代码。
+状态：已裁定（2026-12-20）。签名环境与三轨范围见第 2 节；其余各题负责人全部采用本文的推荐（第 10 节）。Windows 暂不签名（没有签名服务商），P6 延后。本文只是设计，不改 workflow、脚本或产品代码。
 
 关联：#1473（internal 同步发布五端；设计子议题 #1481，实现子议题 #1482）、#1474（macOS 上 install.sh 同时安装 mobe.app；设计子议题 #1483，实现子议题 #1484）。决策索引：[d-five-platform-release](../reference/decisions.md#d-five-platform-release)。
 
@@ -97,7 +97,7 @@
 - **A. 一个合并环境**（例如 `auto-signing`），四端的凭据都放在里面。配置最少；但任何一个用到它的作业，都能读到其他三端的 secret（GitHub 按环境下发 secret，不按作业或步骤下发）。
 - **B. 每端一个环境（推荐）。** 保留 `android-candidate`，新增：
   - `macos-auto-signing`：Developer ID 证书、证书密码、公证用 API key；
-  - `windows-auto-signing`：Windows 签名身份，形态见 4.3；
+  - `windows-auto-signing`：Windows 签名身份，形态见 4.3。已裁定暂不建立（Windows 暂不签名，P6 延后）；
   - `ios-auto-upload`：Apple Distribution 证书、App Store 描述文件、上传用 API key。
 
   每个作业只声明自己那一个环境，一个作业被利用时只暴露一端的凭据。
@@ -114,7 +114,7 @@
 ### 4.3 各端的签名身份
 
 - **macOS。** 为自动轨道另申请一张 Developer ID Application 证书，并另建一个公证用 API key，都放在 `macos-auto-signing`。stable 继续用 `release-signing` 里原有的证书和 key。两张证书属于同一个 Team ID，Gatekeeper 和 install.sh 的 Team ID 校验对两者一视同仁。自动轨道的凭据泄漏时，只撤销这一张证书和这一个 key，不影响 stable 的签名链。Apple 对同一团队 Developer ID 证书的数量上限，以及撤销证书对已发布 app 的影响，在实施时按 Apple 当时的规则核对；本文不预设。
-- **Windows。** 仓库今天没有代码签名证书（五端设计的 S4b）。现行行业规则要求代码签名私钥保存在硬件或云端 HSM 中，因此 CI 签名应使用云端签名服务。推荐用 OIDC 联合身份，联合凭据的 subject 绑定 `repo:<org>/<repo>:environment:windows-auto-signing`：只有在这个环境里运行的作业才能换到签名令牌，环境里不存放长期 secret。已裁定采用云端签名 + OIDC；服务商与证书类型（OV / EV）留待以后选择；到位之前 Windows 签名为 **BLOCKED**，Windows 安装包继续标为未签名发布，不阻塞五端整体（清单逐端记录签名状态）。
+- **Windows。** 仓库今天没有代码签名证书（五端设计的 S4b）。现行行业规则要求代码签名私钥保存在硬件或云端 HSM 中，因此 CI 签名应使用云端签名服务。推荐用 OIDC 联合身份，联合凭据的 subject 绑定 `repo:<org>/<repo>:environment:windows-auto-signing`：只有在这个环境里运行的作业才能换到签名令牌，环境里不存放长期 secret。负责人 2026-12-20 裁定：Windows 暂不签名（没有签名服务商），P6 延后。Windows 安装包继续作为未签名包随五端发布，不阻塞五端整体，清单逐端记录签名状态。日后选定服务商时，按本段的云端签名 + OIDC 形态另行设计。
 - **Android。** 不变，继续用 `android-candidate` 与持久密钥（KP-473）。stable 的 Android 是否换用单独的发布密钥属于第 8 节。
 - **iOS。** 为 `ios-auto-upload` 另建一个 App Store Connect API key，取能上传构建的最低角色（具体角色在实施时按 Apple 当时的权限表核对）。Apple Distribution 证书与描述文件已裁定另申请一张，并另建描述文件 `mobe CI App Store Auto`，原因与 macOS 相同。该环境只用于 TestFlight 内部测试；提交 App Store 审核不在本设计范围内。
 
@@ -261,7 +261,7 @@
 | P3 | R2 `desktop/<track>/<version>/` 写入与保留期；Info.plist 三个新键；install.sh 在 macOS 上安装 app；回执 `app` 块与契约 | P2 | #1474：install.sh 在 macOS 安装 mobe.app |
 | P4 | doctor `app_cli_version` 检查 | P3 | #1474：doctor 报告 app 与 CLI 版本 |
 | P5 | Linux AppImage 与 `.desktop`；Windows 在签名到位后按 6.2 选项 A 安装 | P3；Windows 另依赖签名证书（BLOCKED） | #1474：Windows 与 Linux 桌面 app 安装 |
-| P6 | Windows 云端签名接入 `windows-auto-signing`（OIDC） | 负责人选定签名服务 | #1473：Windows 代码签名 |
+| P6 | Windows 云端签名接入 `windows-auto-signing`（OIDC）。已裁定延后：Windows 暂不签名 | 负责人日后选定签名服务 | 暂不建议题 |
 | P7 | stable 五端：`release-desktop.yml` 派发编排器、发布规则改写、真机验收项 | P2 | #1473：stable 五端同发 |
 
 每个实现 PR 都按 `Design-PR` 引用本设计，并按 AGENTS.md 跑焦点测试与静态门。真实签名、公证、TestFlight 上传和真机安装在实施时逐项报告 PASS / FAIL / BLOCKED，编排成功不代替真机结果。
@@ -273,7 +273,7 @@
 | 编排方式 | B 派发并等待的编排器 | A `workflow_call`；C 并入 `package-clients` |
 | 签名环境的划分 | 每端一个环境 | 一个合并环境 |
 | 自动轨道是否另用一套 Apple 凭据 | 另申请 Developer ID 证书、Apple Distribution 证书与描述文件、公证 key、上传 key | 与 stable 共用 |
-| Windows 签名服务 | 云端签名 + OIDC；服务商留待以后选择 | 暂不签名 |
+| Windows 签名 | 已裁定：Windows 暂不签名（没有服务商），P6 延后 | 云端签名 + OIDC |
 | 桌面包安装来源 | R2 `desktop/<track>/<version>/` | GitHub 预发布 Release |
 | wheel 已前进但没有 DMG | CLI 成功、跳过 app、退出码 0 | 整体失败 |
 | app 安装失败的退出码 | 非 0 | 0 |
@@ -289,4 +289,4 @@
 
 - 本文对 GitHub 环境、Apple 证书与 API key 角色、Tauri NSIS 默认行为的描述，均未在本 PR 中实测：UNKNOWN，各实施阶段实测后补记。
 - `package-clients.yml` 以 `track=internal`、`signing=formal` 的组合今天能通过 admit，但没有运行过：UNKNOWN。
-- Windows 签名：BLOCKED，没有证书。
+- Windows 签名：按裁定暂不签名，P6 延后；Windows app 安装（6.2 选项 A）等签名到位后再做。
