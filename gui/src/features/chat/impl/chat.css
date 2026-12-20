@@ -19,7 +19,7 @@
   min-height: var(--ui-control-height-lg);
 }
 
-.chat-view__head:has(.chat-view__new-group) {
+.chat-view__head:has(.chat-view__actions) {
   grid-template-columns: var(--ui-control-height-md) minmax(0, 1fr) auto;
   column-gap: var(--ui-space-2);
 }

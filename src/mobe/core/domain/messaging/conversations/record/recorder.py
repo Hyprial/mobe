@@ -126,6 +126,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     conversation_cell_id,
     entry_key,
 )
+from mobe.core.domain.messaging.conversations.record.owner import export_entry, restore_entry
 from mobe.core.domain.messaging.conversations.record.redaction import no_redaction
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ENTRY_MAX_BYTES,
@@ -319,6 +320,29 @@ class ConversationRecorder:
     @property
     def failures(self) -> int:
         return self._failures
+
+    def owner_history(self, user: str, *, after: int) -> tuple[tuple[int, dict | None], ...]:
+        """Only locally delivered rows are sources. Imported history never enters the feed."""
+        page = []
+        for item in self._store.committed_records(SOURCE_INBOX, after):
+            ref = RecordRef.parse(item.ref)
+            row = self._blocks.read(ref) if ref is not None else None
+            if row is None:
+                raise RecordUnavailable("owner-history-record-unavailable")
+            packet = None
+            if row.payload_sha256 == item.payload_sha256:
+                packet = export_entry(self._authority(), user, row)
+            page.append((item.position, packet))
+        return tuple(page)
+
+    def recover_owner_message(self, user: str, agent: str, packet: dict) -> None:
+        """Confirm an exact local record without changing an existing delivery or its grants."""
+        authority = self._authority()
+        row = restore_entry(authority, user, agent, packet)
+        written = self._blocks.append(authority, row.cell_id, [row], only_missing=True)
+        _, stored = written[row.key]
+        if export_entry(authority, user, stored) != packet:
+            raise RecordUnavailable("owner-history-conflict")
 
     def start(self) -> None:
         if self._thread is not None:

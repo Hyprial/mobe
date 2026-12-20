@@ -78,6 +78,7 @@ def test_owner_approves_exact_operation_reloads_and_refuses_stale_generation(own
     commit(app.mobe_home)
     assert local_state(restarted) == {
         "device": PHONE, "state": "revoked", "scope": "local",
+        "historyVerification": "approval-required",
         "loginGeneration": read_login_generation(app.mobe_home),
     }
     with pytest.raises(DaemonRequestError):
@@ -115,18 +116,62 @@ def test_status_reads_local_records_without_writing_or_selecting_a_receiver(owne
     app._owner_device_endpoint = SimpleNamespace(restore_selected=refreshed.set)
     before = local_state(app)
     assert not refreshed.is_set()
-    assert before == {"device": PHONE, "state": "absent", "scope": "local", "loginGeneration": 1}
+    assert before == {"device": PHONE, "state": "absent", "scope": "local", "loginGeneration": 1,
+                      "historyVerification": "approval-required"}
     assert app.fs.spaces() == ()
     assert not (app.state_dir / "owner-device-approvals").exists()
     approve(app, signed(app, "active"), loginGeneration=before["loginGeneration"])
     assert refreshed.is_set()
     restarted = Application(app.mobe_home, app.fs)
-    assert local_state(restarted) == {**before, "state": "active"}
+    assert local_state(restarted) == {**before, "state": "active", "historyVerification": "pairing-required"}
     assert getattr(restarted, "_owner_device_installation", None) is None
     detached = Application(app.mobe_home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     with pytest.raises(DaemonRequestError) as refused:
         local_state(detached)
     assert refused.value.code == ipc_errors.DAEMON_UNAVAILABLE
+
+
+def test_history_requires_both_local_approval_and_confirmed_pairing(owner_app, monkeypatch):
+    from mobe.core.app.composition.cell_delivery import approval
+
+    keys = crypto.generate()
+    event = signed(owner_app, "active", keys=keys)
+    assert "historyVerification" not in approve(owner_app, event)
+    monkeypatch.setattr(approval, "local_signing_identity", lambda app: (PHONE, keys))
+    proposed = approval.owner_pairing(owner_app, "propose", {
+        "device": PHONE, "keyId": event.key_id, "loginGeneration": 1,
+    })
+    assert local_state(owner_app)["historyVerification"] == "pairing-required"
+    approval.owner_pairing(owner_app, "confirm", {**proposed, "loginGeneration": 1})
+    restarted = Application(owner_app.mobe_home, owner_app.fs)
+    assert local_state(restarted)["historyVerification"] == "local-pairing-recorded"
+    approve(restarted, signed(restarted, "revoked", generation=2, keys=keys))
+    assert local_state(restarted)["historyVerification"] == "approval-required"
+
+
+@pytest.mark.parametrize(("verification", "hint"), [
+    ("pairing-required", "complete device verification and pairing"),
+    ("local-pairing-recorded", "Delivery is not confirmed here"),
+])
+def test_cli_history_status_is_local_and_does_not_trigger_pairing(monkeypatch, verification, hint):
+    from typer.testing import CliRunner
+    from mobe.cli.commands.common.services import get_services
+    from mobe.cli.commands.agent.provider.commands import OWNER_KEY_WORKER_ENV
+    from mobe.cli.runtime.entry import app as cli
+
+    for name in OWNER_KEY_WORKER_ENV:
+        monkeypatch.delenv(name, raising=False)
+    calls = []
+
+    def request(_self, method, params):
+        calls.append((method, params))
+        return {"device": PHONE, "state": "active", "scope": "local",
+                "loginGeneration": 1, "historyVerification": verification}
+
+    monkeypatch.setattr(type(get_services().runtime), "request", request)
+    result = CliRunner().invoke(cli, ["user", "device", "status", PHONE])
+    assert result.exit_code == 0 and hint in result.stdout
+    assert calls == [("user.device.status", {"device": PHONE})]
 
 
 def test_operator_cli_reads_status_and_submits_exact_event(owner_app, monkeypatch, tmp_path):
@@ -150,6 +195,10 @@ def test_operator_cli_reads_status_and_submits_exact_event(owner_app, monkeypatc
     result = invoke(cli, ["user", "device", "status", PHONE, "--json"])
     assert result.exit_code == 0, result.output
     generation = json.loads(result.stdout)["loginGeneration"]
+    assert json.loads(result.stdout)["historyVerification"] == "approval-required"
+    human = invoke(cli, ["user", "device", "status", PHONE])
+    assert human.exit_code == 0 and "verify the device" in human.stdout
+    assert "Agent history" in human.stdout
     wire = signed(owner_app, "revoked").wire()
     source = tmp_path / "signed-event.json"
     source.write_text(json.dumps(wire))
@@ -161,7 +210,7 @@ def test_operator_cli_reads_status_and_submits_exact_event(owner_app, monkeypatc
     monkeypatch.setenv("MOBE_WORKER_ACTOR", "synthetic-worker")
     refused = invoke(cli, command)
     assert json.loads(refused.stdout)["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-    assert len(requests) == 2
+    assert [method for method, _ in requests] == ["user.device.status", "user.device.status", "user.device.approve"]
 
 
 def test_interrupted_orgfs_append_retries_only_the_original_event(owner_app, monkeypatch):

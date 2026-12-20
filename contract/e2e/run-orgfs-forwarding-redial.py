@@ -44,6 +44,7 @@ from _daemon_runner import (  # noqa: E402
 )
 from _tailcat_isolation import local_topology_violations  # noqa: E402
 from _presence_trace import PresenceTrace
+from _peer_restart_roster import verify_device
 from _orgfs_redial_fixture import (
     LeasedUnixFixture, install_member_harness, membership_params, scenario_root, seed_directory, start_members,
 )
@@ -654,7 +655,8 @@ def _run() -> int:
                 raise AssertionError(f"orgfs create returned no space id: {created}")
             if not isinstance(org_space_id, str) or not org_space_id:
                 raise AssertionError("fixture directory has no space id")
-            _plant_directory_device(daemon_a, org_space_id, device_id=daemon_a.node_id, owner="redial-a", address=f"{_LOOPBACK_SCHEME}:{root}/a/zenoh.sock")
+            address_a = f"{_LOOPBACK_SCHEME}:{root}/a/zenoh.sock"
+            verify_device(daemon_a, org_space_id, _fixture_member("redial-a", daemon_a.node_id, address_a, local=True), address_a)
             daemon_a.command(
                 "org", "fs",
                 "member",

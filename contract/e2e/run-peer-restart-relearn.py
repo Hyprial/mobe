@@ -34,7 +34,7 @@ from _daemon_runner import (  # noqa: E402
 )
 from _tailcat_isolation import local_topology_violations  # noqa: E402
 from _peer_restart_stream import RespliceForwarder  # noqa: E402
-from _peer_restart_roster import local_member, plant_device  # noqa: E402
+from _peer_restart_roster import local_member, verify_device  # noqa: E402
 from _peer_restart_parallel import run_cases  # noqa: E402
 from _peer_restart_send import ScenarioRequestError, SubmissionFailure, submit_once  # noqa: E402
 from mobe.kernel import RequestPortError, daemon_request_once  # noqa: E402
@@ -371,7 +371,7 @@ def _run_case(
                           "tc-e2e-unix:" + forwarder.endpoint.removeprefix("unixsock-stream/"), local=True),
             _LOCAL_MEMBER(_owner(daemon_b), daemon_b.node_id, f"tc-e2e-unix:{root}/b/zenoh.sock"),
         ]
-        plant_device(daemon_a, directory_id, members[0])
+        verify_device(daemon_a, directory_id, members[0], f"tc-e2e-unix:{root}/a/zenoh.sock")
         _FORWARDING["_publish_roster"](roster_source, directory_id, members, 3)
         _wait(
             f"{name} initial B host view",

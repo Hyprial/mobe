@@ -90795,6 +90795,13 @@
       "minLength": 1,
       "type": "string"
      },
+     "historyVerification": {
+      "enum": [
+       "approval-required",
+       "pairing-required",
+       "local-pairing-recorded"
+      ]
+     },
      "loginGeneration": {
       "maximum": 9007199254740991,
       "minimum": 1,
@@ -90814,6 +90821,7 @@
     },
     "required": [
      "device",
+     "historyVerification",
      "loginGeneration",
      "scope",
      "state"
