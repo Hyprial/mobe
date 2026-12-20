@@ -18,6 +18,15 @@ a reader refuses anything that does not match this contract exactly.
 
 ## Read-only received status
 
+`service.grants` lists the caller's account-wide management records in
+`granted`. The bounded recipient scan for `received` also covers services
+exposed by another device of that account. A grant targeting this device or
+`@members` can therefore occur in both lists with the same `grantId`. A
+device does not receive its own exposure. If the account directory exceeds
+the scan limit, `limitedGrantors` names it and the complete management read
+does not supply any rows to `received`. Port, expiry and revocation filters
+apply as usual.
+
 `service.grants` adds four fields to each `received` row (not to `granted`,
 `service.grant`, or `service.revoke`):
 
