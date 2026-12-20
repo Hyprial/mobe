@@ -135,6 +135,16 @@ pub trait Sink: Send + Sync {
 
 pub trait Session: Send {
     fn close(&mut self, deadline: Option<Duration>) -> TransportResult<()>;
+
+    fn put(&mut self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
+    fn declare(&mut self, _key: &str, _generation: u64) -> TransportResult<()> {
+        Ok(())
+    }
 }
 
 pub trait SessionFactory: Send + Sync {
