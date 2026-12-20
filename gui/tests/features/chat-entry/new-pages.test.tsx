@@ -330,6 +330,15 @@ describe('group-new controller and view', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('uses one aligned member label for the searchable member field', async () => {
+    const createGroup = vi.fn(async (params) => makeGroupDetail(params.title, params.members));
+    render(<GroupNewHarness capabilities={groupCapabilities(createGroup)} navigate={vi.fn()} toast={vi.fn()} />);
+
+    await screen.findByRole('switch', { name: 'Worker · Agent' });
+    expect(screen.getByLabelText('成员')).toBeInTheDocument();
+    expect(screen.queryByText('搜索成员')).toBeNull();
+  });
+
   it('creates a group and navigates to the new conversation on success', async () => {
     const createGroup = vi.fn(async (params) => makeGroupDetail(params.title, params.members));
     const toast = vi.fn();

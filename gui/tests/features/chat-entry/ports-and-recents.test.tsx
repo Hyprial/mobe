@@ -173,6 +173,23 @@ describe('recentRows preview, unread and avatar projection', () => {
     ]);
   });
 
+  it('gives duplicate peer conversations a stable fallback subtitle when both lack preview text', () => {
+    const rows = recentRows({
+      ...source,
+      sessions: [
+        ...source.sessions,
+        { documentId: 'c.ffffffffffffffffffffffff', conversationId: 'dc.ffffffffffffffffffffffff', peer: WORKER, lastMessageAtMs: NOW - 90_000 },
+      ],
+    });
+    const duplicates = rows.filter(row => row.avatar.stableId === WORKER_ID);
+    expect(duplicates).toHaveLength(2);
+    expect(duplicates.map(row => row.fallbackSubtitle)).toEqual([
+      '对话 · bbbbbbbb',
+      '对话 · ffffffff',
+    ]);
+    expect(new Set(duplicates.map(row => row.fallbackSubtitle)).size).toBe(2);
+  });
+
   it('formats group previews as 名：文本, empty conversations as 还没有消息, and preserves unread counts', () => {
     const unread = new Map<string, ConversationUnreadItem>([
       [GROUP_ID, {

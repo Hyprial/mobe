@@ -66,7 +66,7 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
           <li key={row.conversationId} data-conversation-id={row.conversationId}>
             <ListRow
               title={row.title}
-              subtitle={row.preview ?? undefined}
+              subtitle={row.hasPreview ? row.preview ?? undefined : row.fallbackSubtitle ?? row.preview ?? undefined}
               meta={recentTime(row.lastMessageAtMs, model.now)}
               badge={row.unread}
               leading={<Avatar subject={recentAvatarSubject(row)} size={36} decorative />}
