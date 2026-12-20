@@ -38409,6 +38409,144 @@
    "errors": [
     {
      "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "No data payload."
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "No data payload."
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": "No data payload."
+    },
+    {
+     "code": "DAEMON_RESTORING",
+     "dataSchema": null,
+     "description": "No data payload."
+    },
+    {
+     "code": "DAEMON_NOT_READY",
+     "dataSchema": null,
+     "description": "No data payload."
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "mode": "unary",
+   "mutates": false,
+   "name": "config.get",
+   "owner": "daemon.autoupdate",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "invalid": {
+      "items": {
+       "enum": [
+        "autoUpgrade",
+        "updateTrack",
+        "forwarding.mode",
+        "org.fetchSource",
+        "dispatch.reminder",
+        "modelBinding.operationLimit"
+       ],
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "settings": {
+      "additionalProperties": false,
+      "properties": {
+       "autoUpgrade": {
+        "type": [
+         "boolean",
+         "null"
+        ]
+       },
+       "dispatch.reminder": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "forwarding.mode": {
+        "enum": [
+         "off",
+         "auto",
+         "on",
+         null
+        ],
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "modelBinding.operationLimit": {
+        "maximum": 2147483647,
+        "minimum": 10000,
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "org.fetchSource": {
+        "enum": [
+         "mesh",
+         "orgfs",
+         null
+        ],
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "updateTrack": {
+        "enum": [
+         "stable",
+         "nightly",
+         "internal",
+         null
+        ],
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "autoUpgrade",
+       "updateTrack",
+       "forwarding.mode",
+       "org.fetchSource",
+       "dispatch.reminder",
+       "modelBinding.operationLimit"
+      ],
+      "type": "object"
+     }
+    },
+    "required": [
+     "settings",
+     "invalid"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
      "dataSchema": {
       "additionalProperties": false,
       "properties": {

@@ -142918,6 +142918,225 @@
       "errors": [
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "No data payload."
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "No data payload."
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "No data payload."
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": "No data payload."
+        },
+        {
+          "code": "DAEMON_NOT_READY",
+          "dataSchema": null,
+          "description": "No data payload."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "operator-settings-read"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "config.get",
+      "owner": "daemon.autoupdate",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "invalid": {
+            "items": {
+              "enum": [
+                "autoUpgrade",
+                "updateTrack",
+                "forwarding.mode",
+                "org.fetchSource",
+                "dispatch.reminder",
+                "modelBinding.operationLimit"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "additionalProperties": false,
+            "properties": {
+              "autoUpgrade": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "dispatch.reminder": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "forwarding.mode": {
+                "enum": [
+                  "off",
+                  "auto",
+                  "on",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "modelBinding.operationLimit": {
+                "maximum": 2147483647,
+                "minimum": 10000,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "org.fetchSource": {
+                "enum": [
+                  "mesh",
+                  "orgfs",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "updateTrack": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "internal",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "autoUpgrade",
+              "updateTrack",
+              "forwarding.mode",
+              "org.fetchSource",
+              "dispatch.reminder",
+              "modelBinding.operationLimit"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "settings",
+          "invalid"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "empty": "Every settable key is always reported, with its default when unset."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "A script install with nothing set.",
+          "kind": "success",
+          "name": "defaults",
+          "params": {},
+          "result": {
+            "invalid": [],
+            "settings": {
+              "autoUpgrade": true,
+              "dispatch.reminder": "Pick each PAC node's tier by its role: execution nodes on the fast tier (kimi / glm / deepseek); planning and design nodes on the strong tier (gpt / claude).",
+              "forwarding.mode": "auto",
+              "modelBinding.operationLimit": 10000,
+              "org.fetchSource": "mesh",
+              "updateTrack": "nightly"
+            }
+          }
+        },
+        {
+          "description": "An unparseable settings.json marks only the keys stored in it.",
+          "kind": "success",
+          "name": "unreadable-settings",
+          "params": {},
+          "result": {
+            "invalid": [
+              "autoUpgrade",
+              "forwarding.mode",
+              "org.fetchSource",
+              "modelBinding.operationLimit"
+            ],
+            "settings": {
+              "autoUpgrade": null,
+              "dispatch.reminder": "Pick each PAC node's tier by its role: execution nodes on the fast tier (kimi / glm / deepseek); planning and design nodes on the strong tier (gpt / claude).",
+              "forwarding.mode": null,
+              "modelBinding.operationLimit": null,
+              "org.fetchSource": null,
+              "updateTrack": "nightly"
+            }
+          }
+        },
+        {
+          "description": "The read takes no parameters.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "params must be an empty object"
+          },
+          "kind": "invalid-params",
+          "name": "with-params",
+          "params": {
+            "key": "autoUpgrade"
+          }
+        },
+        {
+          "description": "No update scheduler is installed.",
+          "error": {
+            "code": "DAEMON_NOT_READY",
+            "message": "The update scheduler is not available."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        },
+        {
+          "description": "Only a local operator over IPC reads it.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "A local operator is required."
+          },
+          "kind": "domain-error",
+          "name": "not-operator",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
           "dataSchema": {
             "additionalProperties": false,
             "properties": {

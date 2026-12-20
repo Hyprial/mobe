@@ -385,6 +385,10 @@
    "covered": false,
    "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
   },
+  "config.get": {
+   "covered": false,
+   "reason": "Operator settings read-back (#1452); tests/daemon/ipc/contracts/maintenance/test_config_get.py and the config get CLI tests exercise admission, defaults and read-back."
+  },
   "conversations.admission": {
    "covered": false,
    "reason": "New operator-only admission method with no pre-change golden. Verified peer requests, manager approval, revocation and single-use execution are covered in tests/daemon/conversations/group_sharing/test_admission_authority.py."
