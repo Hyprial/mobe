@@ -1,0 +1,19 @@
+批次,原结论,用例,变体（部分）,复核
+c1,FAIL/ERROR,tests/daemon/ipc/cost/test_runtime_cpu_accounting.py::test_cpu_burning_effect_covers_ninety_percent_of_process_cpu,—,同文件及 TTY 无观察器复跑三次，CPU 均通过
+c1,SKIP,tests/daemon/ipc/platform/test_tty_handoff.py::test_received_tty_has_cloexec,atomic-receive,保留原状态
+c1,FAIL/ERROR,tests/daemon/ipc/platform/test_tty_handoff.py::test_cli_pty_handoff_waits_for_viewer_and_restores_terminal,—,无观察器复跑三次仍失败，KP-469
+c1,FAIL/ERROR,tests/daemon/ipc/platform/test_tty_handoff.py::test_reject_invalid_descriptors,master,无观察器复跑三次仍失败，KP-469
+c1,FAIL/ERROR,tests/daemon/ipc/platform/test_tty_handoff.py::test_reject_invalid_descriptors,two,无观察器复跑三次仍失败，KP-469
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_exact_version_skips_even_if_manifest_digest_changed,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_failure_preserves_running_tool_and_receipt,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_failure_preserves_running_tool_and_receipt,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_failure_preserves_running_tool_and_receipt,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_failure_preserves_running_tool_and_receipt,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_interrupted_install_cannot_remove_live_tool,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_interrupted_install_cannot_remove_live_tool,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_verified_install_keeps_uv_and_both_entry_points_working,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_explicit_force_can_replace_same_version_and_requests_restart,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_change_of_track_during_install_stops_publication,—,去除观察环境变量后单文件 11 通过
+c4,FAIL/ERROR,tests/shell/upgrades/test_atomic_install.py::test_active_entry_failure_rolls_back_before_writing_receipt,—,去除观察环境变量后单文件 11 通过
+d24,XFAIL,tests/daemon/org/test_org_join_identity.py::test_another_identity_declaring_itself_the_invitee_is_refused,—,保留原状态
+d39,XFAIL,tests/daemon/orgfs/contracts/multinode/test_remote_admission.py::test_writes_of_a_member_demoted_while_apart_do_not_change_the_owner,state,保留原状态

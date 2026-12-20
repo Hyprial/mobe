@@ -1,0 +1,57 @@
+编号,CLI 命令组,可见性,源码族,作用,有独立回调,直接子项,可执行后代数,help exit
+G01,adapter,公开,adapter,Manage external-platform adapters.,否,downgrade-state / add / remove / start / stop / status / reload / list / route / identities / media / scopes / user-auth,20,0
+G02,adapter route,公开,adapter,Manage one adapter's outbound routes (named chats of that adapter).,否,list / candidates / add / remove,4,0
+G03,adapter identities,公开,adapter,"Record and query platform-identity mappings (who is who): platform id ↔ display name, with provenance and confidence. Identity lookups run on recorded data, never on live-chat deduction.",否,sync / list / find,3,0
+G04,adapter media,公开,adapter,Retrieve platform media referenced by inbound stand-ins. Image and file messages reach agents as labels carrying a ref:<message_id>/<key> handle (shell-aware for forwards); 'media get' turns that handle into a local file on demand (directed pull — nothing is auto-inlined).,否,get,1,0
+G05,adapter scopes,公开,adapter,Inspect and authorize Lark App tenant scopes.,否,check / authorize,2,0
+G06,adapter user-auth,公开,adapter,"Watch the lark-cli USER credential: detect expiry, walk the device flow to 'one click away', and push the link to a human.",否,check / complete,2,0
+G07,daemon,公开,daemon,"Run, stop, start, and inspect the Harness daemon.",否,status / start / run / stop / restart / service / upgrade / proxy,18,0
+G08,daemon service,公开,daemon,"Install, remove, and inspect the per-user daemon supervisor service.",否,status / install / uninstall,3,0
+G09,daemon proxy,公开,daemon,Inspect and configure this home's daemon proxy.,否,show / reset / test / set,6,0
+G10,daemon proxy set,公开,daemon,Configure this home's daemon proxy mode and exclusions.,否,auto / off / custom,3,0
+G11,socialware,公开,socialware,Install and manage socialware applications (coming soon).,否,install,1,0
+G12,provider,公开,provider,Manage model service accounts and keys.,否,list / login / logout,3,0
+G13,message,公开,message,"Send, read, and observe the full message lifecycle.",否,send / probe-delivery-paths / ack / reply / read / history / batch / inbox / retry-member-delivery / status / targets / trajectory / outbox / delivery / conversation / group,21,0
+G14,message outbox,公开,message,Inspect and prune the durable outbox.,否,list / prune,2,0
+G15,message delivery,公开,message,Ask what actually happened to messages you sent.,否,status,1,0
+G16,message conversation,公开,message,"List your conversations, newest first.",否,list,1,0
+G17,message group,公开,message,Create group conversations and manage their members.,否,create / show / list / members,5,0
+G18,message group members,公开,message,Add and remove members of a group.,否,add / remove,2,0
+G19,config,公开,config,Read and write operator switches in settings.json.,否,get / set,2,0
+G20,agent,公开,agent,"Create, inspect and destroy the agents registered on this machine. An agent is an identity plus its configuration; the harness it runs on is a runtime binding, not part of the agent, so the same agent can be started on claude today and pi tomorrow.",否,create / attach / detach / list / readiness / teleport / unblock / rename / restore / grant / grants / destroy / top / start / stop / secret / home / config / tiers / provider / cell / model / tui / args,42,0
+G21,agent secret,公开,agent,Manage explicit per-agent secret grants without exposing values.,否,set / rotate / remove / history / grant / ls / list / revoke,8,0
+G22,agent home,公开,agent,Inspect and migrate the agent home directories on this machine.,否,census / migrate,4,0
+G23,agent home migrate,公开,agent,"Preflight, execute, and roll back one authorized agent-home migration.",否,preflight / execute / rollback,3,0
+G24,agent config,公开,agent,"Validate, atomically replace, or roll back an existing P2 config root.",否,rebind,1,0
+G25,agent provider,公开,agent,Seed an agent's native credential from this host's own CLI login.,否,login / default,2,0
+G26,agent cell,公开,agent,Inspect or update an agent's cell document.,否,show / apply,2,0
+G27,agent model,公开,agent,Configure a saved model connection; saving does not start the agent.,否,configure / status / cancel,3,0
+G28,agent tui,公开,agent,Access a member terminal on this machine.,否,attach,1,0
+G29,agent args,公开,agent,"Inspect, validate, replace, or clear persistent managed harness arguments.",否,show / validate / set / clear,4,0
+G30,org,公开,org,"Inspect and locally adopt organization context, and manage org membership over the Tailcat directory. Adoption is a local owner decision: the mesh can only stage candidates, and only `org context import <file>` fills the single accepted slot. `org context validate` checks the accepted bytes against their adoption record and orgfs publish marker before or after a hand edit.",否,repin / pin-authority / migration-status / create / resolve / authority / rename / repair / invite / join / address / request / leave / remove / delete / use / list / network / acl / context / request-policy / group / service / work / fs,63,0
+G31,org acl,公开,org,"Authorize agents to write an org's ACL space. The entry gate defaults to the owner's terminal; these commands manage the explicit exceptions, stored only on the owner node.",否,grant / revoke / ls,3,0
+G32,org context,公开,org,"Inspect, validate, and locally adopt the organization context document. `fetch` stages candidates; `import` is the single owner-adopted slot; `show`/`status` read what this node has accepted; `validate` checks the fenced YAML and the accepted slot's adoption state.",否,validate / show / status / fetch / import,5,0
+G33,org request-policy,公开,org,Manage whether an organization accepts one-step join requests.,否,set,1,0
+G34,org group,公开,org,Alias group for organization subcommands.,否,invite,1,0
+G35,org service,公开,service,Publish local services on the org network and connect to named services through the daemon.,否,connect / disconnect / list / guide / grant / revoke / grants / expose / unexpose / exposures / whois,11,0
+G36,org work,公开,work,"Read the organization's work/ folder. Use org fs for writes, history, restore, and conflicts.",否,ls / show,2,0
+G37,org fs,公开,fs,Share and synchronize organization folders.,否,ls / resolve / read / write / mkdir / mv / rm / watch / import / export / space / member / trash / purge,22,0
+G38,org fs space,公开,fs,"Organization folders: list, create, join, status, web, checkout.",否,list / create / join / web / status / checkout,6,0
+G39,org fs member,公开,fs,Read and change organization folder membership.,否,invite / remove / list,3,0
+G40,org fs trash,公开,fs,List and restore deleted nodes.,否,list / restore,2,0
+G41,org fs purge,公开,fs,Remove this node's local replica of a space.,否,run,1,0
+G42,profile,公开,profile,"Inspect, create and select network profiles. One profile is one MOBE_HOME; the only selection mechanism is MOBE_HOME itself.",否,list / show / use / create,4,0
+G43,host,公开,host,Discover hosts on the network and register machines as move targets.,否,list / status / create,3,0
+G44,workflow,公开,workflow,Plan and run PAC graphs with managed workers.,否,plan / run / list / inspect / cancel / events / reset / complete / fail / gc / history / overview / worker / notify / migration,18,0
+G45,workflow history,隐藏,workflow,Read archived legacy workflow history.,否,list / status,2,0
+G46,workflow overview,公开,workflow,"PAC overview page: this node's task lines, workflows and routines.",否,show / publish,2,0
+G47,workflow worker,公开,workflow,Control workers owned by a workflow.,否,stop / restart,2,0
+G48,workflow notify,公开,workflow,Workflow notification maintenance.,否,resend,1,0
+G49,workflow migration,隐藏,workflow,Read-only workflow migration reports.,否,status,1,0
+G50,routine,公开,routine,Self-drive routines: periodic task-board-driven duty cycles over PAC runs.,否,plan / add / list / status / remove / set / pause / resume / templates,10,0
+G51,user,公开,user,Keep the local registry of people: members (with a mobe owner) and guests. Guests never grant authorization.,否,list / add / show / device / key,15,0
+G52,user device,公开,user,Inspect and approve this home's device membership.,否,status / approve / register-local / pairing / receiver,8,0
+G53,user device pairing,公开,user,Pair devices with an operator-confirmed public record.,否,propose / confirm / join,3,0
+G54,user device receiver,公开,user,Approve and select the owner's first receiving device.,否,vote / select,2,0
+G55,user key,公开,user,Inspect local user signing keys; binding lifecycle is not yet available.,否,status / renew / rotate / revoke,4,0
+G56,mobile,公开,mobile,Pair mobile clients and manage mobile device bindings.,否,pair / status / confirm / revoke,4,0

@@ -1,0 +1,95 @@
+采样,批次,动作,结果,请求或相关方法,读回与限制
+35ad2673f,command,config.forwarding.mode,断言成立,config.get,临时 home，CLI 与 IPC 取配置并比对
+35ad2673f,command,config.org.fetchSource,断言成立,config.get,CLI 与 IPC 取配置并比对
+35ad2673f,command,config.dispatch.reminder,断言成立,config.get,CLI 与 IPC 取配置并比对
+35ad2673f,command,config.modelBinding.operationLimit,断言未成立,config.get,32 被拒，12001 另批读回
+35ad2673f,command,config.autoUpgrade,断言未成立,config.get / autoupdate.configure,false 被拒，本轮不能证明可改
+35ad2673f,command,config.updateTrack,断言未成立,config.get / autoupdate.configure,stable 被拒，本轮不能证明可改
+35ad2673f,command,proxy.44,断言成立,daemon.proxy.get / daemon.proxy.set,关闭，CLI 与 IPC 模式一致
+35ad2673f,command,proxy.45,断言未成立,daemon.proxy.get / daemon.proxy.set,首批传不支持的选项；补测从 stdin 输入回环地址并读回
+35ad2673f,command,proxy.43,断言成立,daemon.proxy.get / daemon.proxy.set,自动，CLI 与 IPC 模式一致
+35ad2673f,command,proxy.41,断言未成立,daemon.proxy.get / daemon.proxy.set,原值 auto 再重置可为无变化，首批要求修订严格增加，补测核对模式且修订不回退
+35ad2673f,command,agent.created,断言成立,agent.create / agent.list,临时 Agent，CLI 和 IPC 列表有该角色
+35ad2673f,command,agent.rename,断言未成立,agent.rename / agent.list,首批名称被拒；合法名称由 IPC 列表读回
+35ad2673f,command,agent.removed,断言成立,agent.destroy / agent.destroy.preview / agent.list,CLI 确认后 IPC 列表没有临时角色
+35ad2673f,followup,config.forwarding.mode,断言成立,config.get,临时 home，CLI 与 IPC 取配置并比对
+35ad2673f,followup,config.org.fetchSource,断言成立,config.get,CLI 与 IPC 取配置并比对
+35ad2673f,followup,config.dispatch.reminder,断言成立,config.get,CLI 与 IPC 取配置并比对
+35ad2673f,followup,config.modelBinding.operationLimit,断言成立,config.get,32 被拒，12001 另批读回
+35ad2673f,followup,config.autoUpgrade,断言未成立,config.get / autoupdate.configure,false 被拒，本轮不能证明可改
+35ad2673f,followup,config.updateTrack,断言未成立,config.get / autoupdate.configure,stable 被拒，本轮不能证明可改
+35ad2673f,followup,proxy.44,断言成立,daemon.proxy.get / daemon.proxy.set,关闭，CLI 与 IPC 模式一致
+35ad2673f,followup,proxy.45,断言成立,daemon.proxy.get / daemon.proxy.set,首批传不支持的选项；补测从 stdin 输入回环地址并读回
+35ad2673f,followup,proxy.43,断言成立,daemon.proxy.get / daemon.proxy.set,自动，CLI 与 IPC 模式一致
+35ad2673f,followup,proxy.41,断言成立,daemon.proxy.get / daemon.proxy.set,原值 auto 再重置可为无变化，首批要求修订严格增加，补测核对模式且修订不回退
+35ad2673f,followup,agent.created,断言成立,agent.create / agent.list,临时 Agent，CLI 和 IPC 列表有该角色
+35ad2673f,followup,agent.rename,断言成立,agent.rename / agent.list,首批名称被拒；合法名称由 IPC 列表读回
+35ad2673f,followup,agent.removed,断言成立,agent.destroy / agent.destroy.preview / agent.list,CLI 确认后 IPC 列表没有临时角色
+35ad2673f,followup,orgfs.write-read,断言成立,orgfs.read / orgfs.write,写入临时文本，CLI 与 IPC 读回标记
+35ad2673f,followup,orgfs.moved,断言成立,orgfs.move / orgfs.ls,移动后 IPC 列表中有新文件名
+35ad2673f,followup,orgfs.trashed,断言成立,orgfs.remove / orgfs.trash,删除后 CLI 回收站查到新文件名
+35ad2673f,followup,message.listed,断言成立,message.send / message.query,本机发往测试 Agent，CLI 查询见原消息编号，不验证收到方执行
+35ad2673f,parse2,orgfs.import-export,断言成立,orgfs.import / orgfs.export,导入、导出临时文件并比对内容
+35ad2673f,verify3,orgfs.import-export,断言成立,orgfs.import / orgfs.export,导入、导出临时文件并比对内容
+35ad2673f,verify3,orgfs.restore-export,断言成立,orgfs.trash / orgfs.restore / orgfs.export,从回收站恢复后再导出比对
+35ad2673f,verify3,routine.builtin,断言成立,—,从内置列表取名并查看，不发任务
+35ad2673f,verify3,grant.add-list,断言未成立,agent.grant / agent.grants,首批 scope 格式不符；改用 JSON 数组后 CLI 与 IPC 均见授予
+35ad2673f,verify3,grant.remove-list,查无此项，前序未添加,agent.revoke / agent.grants,撤销后 CLI 与 IPC 都查无该项
+35ad2673f,grants4,grant.add-list,断言成立,agent.grant / agent.grants,首批 scope 格式不符；改用 JSON 数组后 CLI 与 IPC 均见授予
+35ad2673f,grants4,grant.remove-list,断言成立,agent.revoke / agent.grants,撤销后 CLI 与 IPC 都查无该项
+35ad2673f,probe,查找自启,未定位,daemon.status / autoupdate.status,用户设置账号区、本机设备页、服务更新页按可见文字和按钮核对，另查声明目录
+35ad2673f,probe,关闭及重置代理,断言成立,daemon.proxy.get / daemon.proxy.set,auto 0 → off 1，重开为 off，再重置为 auto 2；CLI 和 IPC 读回
+35ad2673f,probe,跨端修订冲突,拒绝符合预期,daemon.proxy.set,PROXY_REVISION_CONFLICT。CLI 先写入修订 3，GUI 一次尝试，保留草稿、锁定再写、重载后读到 CLI 变更，最终仍为 3
+35ad2673f,probe,重启与版本记录,不可用且未请求,daemon.restart / autoupdate.history,各操作显示不可用，未向这两个方法发出请求
+35ad2673f,probe,预览后取消,断言成立,agent.destroy.preview / agent.list,1 次预览、0 次执行、临时对象仍有 1 个
+35ad2673f,probe,再次预览并确认,断言成立,agent.destroy.preview / agent.destroy / agent.list,累计 2 次预览，执行 1 次，票据与第二次相同，IPC 列表中临时对象数 0
+44000b64a,probe,查找自启,未定位,daemon.status / autoupdate.status,用户设置账号区、本机设备页、服务更新页按可见文字和按钮核对，另查声明目录
+44000b64a,probe,关闭及重置代理,断言成立,daemon.proxy.get / daemon.proxy.set,auto 0 → off 1，重开为 off，再重置为 auto 2；CLI 和 IPC 读回
+44000b64a,probe,跨端修订冲突,拒绝符合预期,daemon.proxy.set,PROXY_REVISION_CONFLICT。CLI 先写入修订 3，GUI 一次尝试，保留草稿、锁定再写、重载后读到 CLI 变更，最终仍为 3
+44000b64a,probe,重启与版本记录,不可用且未请求,daemon.restart / autoupdate.history,各操作显示不可用，未向这两个方法发出请求
+44000b64a,probe,预览后取消,断言成立,agent.destroy.preview / agent.list,1 次预览、0 次执行、临时对象仍有 1 个
+44000b64a,probe,再次预览并确认,断言成立,agent.destroy.preview / agent.destroy / agent.list,累计 2 次预览，执行 1 次，票据与第二次相同，IPC 列表中临时对象数 0
+711da4aa4,probe,查找自启,未定位,daemon.status / autoupdate.status,用户设置账号区、本机设备页、服务更新页按可见文字和按钮核对，另查声明目录
+711da4aa4,probe,关闭及重置代理,断言成立,daemon.proxy.get / daemon.proxy.set,auto 0 → off 1，重开为 off，再重置为 auto 2；CLI 和 IPC 读回
+711da4aa4,probe,跨端修订冲突,拒绝符合预期,daemon.proxy.set,PROXY_REVISION_CONFLICT。CLI 先写入修订 3，GUI 一次尝试，保留草稿、锁定再写、重载后读到 CLI 变更，最终仍为 3
+711da4aa4,probe,重启与版本记录,不可用且未请求,daemon.restart / autoupdate.history,各操作显示不可用，未向这两个方法发出请求
+711da4aa4,probe,预览后取消,断言成立,agent.destroy.preview / agent.list,1 次预览、0 次执行、临时对象仍有 1 个
+711da4aa4,probe,再次预览并确认,断言成立,agent.destroy.preview / agent.destroy / agent.list,累计 2 次预览，执行 1 次，票据与第二次相同，IPC 列表中临时对象数 0
+711da4aa4,command,config.forwarding.mode,断言成立,config.get,临时 home，CLI 与 IPC 取配置并比对
+711da4aa4,command,config.org.fetchSource,断言成立,config.get,CLI 与 IPC 取配置并比对
+711da4aa4,command,config.dispatch.reminder,断言成立,config.get,CLI 与 IPC 取配置并比对
+711da4aa4,command,config.modelBinding.operationLimit,断言未成立,config.get,32 被拒，12001 另批读回
+711da4aa4,command,config.autoUpgrade,断言未成立,config.get / autoupdate.configure,false 被拒，本轮不能证明可改
+711da4aa4,command,config.updateTrack,断言未成立,config.get / autoupdate.configure,stable 被拒，本轮不能证明可改
+711da4aa4,command,proxy.44,断言成立,daemon.proxy.get / daemon.proxy.set,关闭，CLI 与 IPC 模式一致
+711da4aa4,command,proxy.45,断言未成立,daemon.proxy.get / daemon.proxy.set,首批传不支持的选项；补测从 stdin 输入回环地址并读回
+711da4aa4,command,proxy.43,断言成立,daemon.proxy.get / daemon.proxy.set,自动，CLI 与 IPC 模式一致
+711da4aa4,command,proxy.41,断言未成立,daemon.proxy.get / daemon.proxy.set,原值 auto 再重置可为无变化，首批要求修订严格增加，补测核对模式且修订不回退
+711da4aa4,command,agent.created,断言成立,agent.create / agent.list,临时 Agent，CLI 和 IPC 列表有该角色
+711da4aa4,command,agent.rename,断言未成立,agent.rename / agent.list,首批名称被拒；合法名称由 IPC 列表读回
+711da4aa4,command,agent.removed,断言成立,agent.destroy / agent.destroy.preview / agent.list,CLI 确认后 IPC 列表没有临时角色
+711da4aa4,followup,config.forwarding.mode,断言成立,config.get,临时 home，CLI 与 IPC 取配置并比对
+711da4aa4,followup,config.org.fetchSource,断言成立,config.get,CLI 与 IPC 取配置并比对
+711da4aa4,followup,config.dispatch.reminder,断言成立,config.get,CLI 与 IPC 取配置并比对
+711da4aa4,followup,config.modelBinding.operationLimit,断言成立,config.get,32 被拒，12001 另批读回
+711da4aa4,followup,config.autoUpgrade,断言未成立,config.get / autoupdate.configure,false 被拒，本轮不能证明可改
+711da4aa4,followup,config.updateTrack,断言未成立,config.get / autoupdate.configure,stable 被拒，本轮不能证明可改
+711da4aa4,followup,proxy.44,断言成立,daemon.proxy.get / daemon.proxy.set,关闭，CLI 与 IPC 模式一致
+711da4aa4,followup,proxy.45,断言成立,daemon.proxy.get / daemon.proxy.set,首批传不支持的选项；补测从 stdin 输入回环地址并读回
+711da4aa4,followup,proxy.43,断言成立,daemon.proxy.get / daemon.proxy.set,自动，CLI 与 IPC 模式一致
+711da4aa4,followup,proxy.41,断言成立,daemon.proxy.get / daemon.proxy.set,原值 auto 再重置可为无变化，首批要求修订严格增加，补测核对模式且修订不回退
+711da4aa4,followup,agent.created,断言成立,agent.create / agent.list,临时 Agent，CLI 和 IPC 列表有该角色
+711da4aa4,followup,agent.rename,断言成立,agent.rename / agent.list,首批名称被拒；合法名称由 IPC 列表读回
+711da4aa4,followup,agent.removed,断言成立,agent.destroy / agent.destroy.preview / agent.list,CLI 确认后 IPC 列表没有临时角色
+711da4aa4,followup,orgfs.write-read,断言成立,orgfs.read / orgfs.write,写入临时文本，CLI 与 IPC 读回标记
+711da4aa4,followup,orgfs.moved,断言成立,orgfs.move / orgfs.ls,移动后 IPC 列表中有新文件名
+711da4aa4,followup,orgfs.trashed,断言成立,orgfs.remove / orgfs.trash,删除后 CLI 回收站查到新文件名
+711da4aa4,followup,message.listed,断言成立,message.send / message.query,本机发往测试 Agent，CLI 查询见原消息编号，不验证收到方执行
+711da4aa4,parse2,orgfs.import-export,断言成立,orgfs.import / orgfs.export,导入、导出临时文件并比对内容
+711da4aa4,verify3,orgfs.import-export,断言成立,orgfs.import / orgfs.export,导入、导出临时文件并比对内容
+711da4aa4,verify3,orgfs.restore-export,断言成立,orgfs.trash / orgfs.restore / orgfs.export,从回收站恢复后再导出比对
+711da4aa4,verify3,routine.builtin,断言成立,—,从内置列表取名并查看，不发任务
+711da4aa4,verify3,grant.add-list,断言未成立,agent.grant / agent.grants,首批 scope 格式不符；改用 JSON 数组后 CLI 与 IPC 均见授予
+711da4aa4,verify3,grant.remove-list,查无此项，前序未添加,agent.revoke / agent.grants,撤销后 CLI 与 IPC 都查无该项
+711da4aa4,grants4,grant.add-list,断言成立,agent.grant / agent.grants,首批 scope 格式不符；改用 JSON 数组后 CLI 与 IPC 均见授予
+711da4aa4,grants4,grant.remove-list,断言成立,agent.revoke / agent.grants,撤销后 CLI 与 IPC 都查无该项
