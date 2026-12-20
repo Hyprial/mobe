@@ -110,6 +110,11 @@ function removedLabels(error: ClientError): readonly string[] | undefined {
   return removed as readonly string[];
 }
 
+function loginToReconcile(status: OnboardingStatusResult) {
+  return status.operations.find(item => item.kind === 'login' && item.state === 'pending')
+    ?? status.operations.find(item => item.kind === 'login' && item.state === 'unknown');
+}
+
 function device(status: OnboardingStatusResult): DeviceActionResult {
   if (status.authenticated && status.deviceReady && status.initialized && status.phase === 'serving') return { status: 'ready' };
   if (status.operations.some(item => ['device', 'initialize'].includes(item.kind) && ['pending', 'accepted', 'promoting', 'unknown'].includes(item.state))) {
@@ -140,11 +145,7 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
   // A non-owner home may still hold an unresolved login receipt.  Neither a
   // pending nor an ``unknown`` receipt is a signed-out home: both keep the
   // operation id so the caller can reconcile instead of starting a second login.
-  const unresolved = status.operations.find(
-    (operation) =>
-      operation.kind === 'login'
-      && (operation.state === 'pending' || operation.state === 'unknown'),
-  );
+  const unresolved = loginToReconcile(status);
   if (unresolved) {
     return {
       pendingLogin: { operationId: unresolved.operationId },
@@ -293,12 +294,7 @@ export function createConnectedAccountPort(
       if (observation !== statusRead) return superseded();
       if (whileLoggingIn) return projectAccountStatus(receipt);
       reconciledLogin = null;
-      unreconciledLoginId =
-        receipt.operations.find(
-          (operation) =>
-            operation.kind === 'login'
-            && (operation.state === 'pending' || operation.state === 'unknown'),
-        )?.operationId ?? null;
+      unreconciledLoginId = loginToReconcile(receipt)?.operationId ?? null;
       loginStatusDue = false;
       const latest = [...receipt.operations].reverse().find((operation) => operation.kind === 'login');
       const projected = projectAccountStatus(receipt);
