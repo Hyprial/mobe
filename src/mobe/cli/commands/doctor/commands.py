@@ -35,6 +35,8 @@ from mobe.cli.commands.doctor.checks.start_failures import start_failures_doctor
 from mobe.cli.commands.doctor.checks.redemption import redemption_doctor_check
 from mobe.cli.commands.doctor.zenoh import _zenoh_doctor_check
 from mobe.cli.commands.doctor.upgrade_steps import _upgrade_steps_doctor_check
+from mobe.cli.commands.doctor.render import render_doctor
+from mobe.cli.output import CliResult
 
 
 def _tailcat_sidecar_doctor_check() -> JsonObject:
@@ -845,7 +847,11 @@ def doctor(
 
     payload = _doctor_result(fix=fix)
     try:
-        services.runtime.execute(lambda: payload, json_output=json_output, ensure_daemon=False)
+        services.runtime.execute(
+            lambda: CliResult(payload, render=render_doctor),
+            json_output=json_output,
+            ensure_daemon=False,
+        )
     except typer.Exit:
         # The shared emitter maps ``ok is False`` to exit 1.  Doctor needs a
         # third answer: nothing is broken, but at least one check could not be

@@ -386,7 +386,6 @@ pending = old_module("mobe.cli.commands.common.pending_restart")
 service = old_module("mobe.cli.commands.daemon.service")
 alert = old_module("mobe.core.app.autoupdate.alert")
 updates = old_module("mobe.core.app.updates")
-old_module("mobe.gui.apps")
 
 # Record every replacement of a loaded product function. M2 may replace only
 # true process/socket/service/transport boundaries, never a function in the M1
@@ -548,9 +547,8 @@ alert.subprocess.run = lambda *args, **kwargs: subprocess.CompletedProcess(
     stdout=json.dumps({"ok": True, "packageVersion": "0.4.0.dev2"}), stderr="",
 )
 
-# Keep a complete legacy wheel payload as a negative control: retirement must
-# ignore it, not unpack or reactivate it. Execute the real apps.upgrade and
-# _unavailable bodies under the fence for both payload-present and absent cases.
+# Keep a complete legacy wheel payload as a negative control: the upgrade must
+# ignore it, not unpack or reactivate it, and report no GUI block either way.
 if scenario == "gui-present":
     bundle_dir = Path(package_root) / "mobe" / "_gui"
     bundle_dir.mkdir(parents=True, exist_ok=True)
@@ -642,9 +640,7 @@ elif mode != "stale":
         "pid": 4202, "epoch": "new", "version": "0.4.0.dev2"
     }
 if scenario in {"gui-present", "gui-absent"}:
-    assert result["gui"]["ok"] is False
-    assert result["gui"]["code"] == "GUI_UNAVAILABLE"
-    assert "temporarily unavailable" in result["gui"]["error"]
+    assert "gui" not in result
     assert not (home / "apps").exists()
 if scenario == "gui-present":
     assert hashlib.sha256(artifact.read_bytes()).hexdigest() == digest

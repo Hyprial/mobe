@@ -10,6 +10,9 @@ stays 1 (owner-approved).  The contract-mock driver keeps its integer pid.
 plan's ``--with-dev-tools`` decision, the second what the host confirmed on its
 ready line.  ``live_source`` (PR 5) is optional too and equals ``hot_reload``;
 the Vite port is not part of the record (owner decision Q-6).
+Issue #1454 (F13): an installed GUI started without developer options prints
+three lines (the URL, keep the terminal open, how to reopen); the record and
+every developer launch keep the full technical banner.
 """
 
 from __future__ import annotations
@@ -110,8 +113,31 @@ def _dev_tools_line(payload: Mapping[str, Any]) -> str:
     return "enabled (API docs available)" if payload.get("api_docs") is True else "enabled (no API docs)"
 
 
+def _is_everyday_launch(payload: Mapping[str, Any]) -> bool:
+    """An installed GUI started without any developer option."""
+    return (
+        payload.get("installed") is True
+        and payload.get("dev_tools") is not True
+        and payload.get("live_source") is not True
+        and not payload.get("dev_prompt")
+    )
+
+
+def _render_everyday(payload: Mapping[str, Any]) -> str:
+    lines = [
+        f"mobe is running at {payload['url']}",
+        "Keep this terminal open while you use mobe; press Ctrl-C here to quit.",
+        "To reopen mobe after closing its browser tab, press Ctrl-C and run `mobe gui` again.",
+    ]
+    if payload.get("handoff_path"):
+        lines.append(f"Open the address in {payload['handoff_path']} (it works once).")
+    return "\n".join(lines)
+
+
 def render_startup(payload: Mapping[str, Any]) -> str:
     """Human output for a running session; the URL is stable and copyable."""
+    if _is_everyday_launch(payload):
+        return _render_everyday(payload)
     lines = [
         f"mobe GUI ({payload['mode']})",
         f"  GUI_HOME : {payload['gui_home']}",

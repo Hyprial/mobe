@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from mobe.cli.commands.common.services import get_services
 
+from collections.abc import Mapping
 from typing import Any
 from mobe.cli.output import CliResult
 from mobe.kernel import ipc_errors
@@ -35,30 +36,6 @@ upgrade_app = group(
     invoke_without_command=True,
     no_args_is_help=False,
 )
-
-
-def _unpack_paired_gui(result: JsonObject) -> None:
-    """Record the retired GUI component without failing a successful upgrade.
-
-    The old paired GUI payload was removed with ``src/gui`` and ``app``.  The
-    public ``mobe gui`` entry now runs the source-worktree UI and its
-    placeholder backend, so there is no managed GUI component to unpack.  This
-    legacy hook still records ``GUI_UNAVAILABLE`` for that retired payload; a
-    future desktop package update path is separate.  This follow-up must never
-    fail an upgrade that already succeeded.
-    """
-    services = get_services()
-
-    try:
-        from mobe.gui.apps import upgrade as unpack_gui
-
-        result["gui"] = unpack_gui(services._mobe_home())
-    except Exception as error:  # noqa: BLE001 - the install already succeeded
-        result["gui"] = {
-            "ok": False,
-            "code": getattr(error, "code", "GUI_UNPACK_FAILED"),
-            "error": str(error),
-        }
 
 
 def _perform_upgrade_and_report(*args: object, **kwargs: object) -> JsonObject:
@@ -142,6 +119,72 @@ def _perform_upgrade_and_report(*args: object, **kwargs: object) -> JsonObject:
     except Exception:  # noqa: BLE001 -- reporting must not undo a good upgrade
         pass
     return result
+
+
+def _restart_line(result: Mapping[str, Any]) -> str | None:
+    """One line on the background service, in ``_action_for``'s order of truth."""
+
+    restart = result.get("restart")
+    if not isinstance(restart, Mapping) or not result.get("upgraded"):
+        return None
+    after = restart.get("after")
+    version = after.get("version") if isinstance(after, Mapping) else None
+    on_version = f" on {version}" if version else ""
+    if restart.get("awaitingConfirmation") is True:
+        return f"Background service: {restart.get('reason')}."
+    if restart.get("restarted") is True and restart.get("confirmed") is False:
+        follow_up = restart.get("followUp")
+        pending = follow_up.get("pendingConnectors") if isinstance(follow_up, Mapping) else None
+        waiting = f" ({pending} connectors not back yet)" if pending else ""
+        return (
+            f"Background service restarted{on_version} and is still starting{waiting}; "
+            "check with: mobe daemon status"
+        )
+    if restart.get("restarted") is True:
+        return f"Background service restarted{on_version}."
+    if result.get("restartRequired") is True:
+        return (
+            "Background service still runs the previous version; "
+            "restart it with: mobe daemon restart"
+        )
+    if restart.get("reason"):
+        return f"Background service: {restart.get('reason')}."
+    return None
+
+
+def render_upgrade_summary(result: Mapping[str, Any]) -> str:
+    """The human view of ``mobe daemon upgrade``: the conclusion and the next step.
+
+    Defined in this module on purpose: it runs after the wheel swap, so it may
+    import nothing.  Everything else stays in ``--json``.
+    """
+
+    track = result.get("track")
+    on_track = f" (track {track})" if track else ""
+    if result.get("upgraded"):
+        lines = [
+            f"Upgraded mobe {result.get('installedVersion')} -> "
+            f"{result.get('resolvedVersion')}{on_track}."
+        ]
+    elif result.get("declinedDowngrade"):
+        lines = [f"Not upgraded: {result.get('reason')}."]
+    else:
+        lines = [f"mobe {result.get('installedVersion')} is already up to date{on_track}."]
+    restart_line = _restart_line(result)
+    if restart_line:
+        lines.append(restart_line)
+    check = result.get("selfCheck")
+    if isinstance(check, Mapping) and check.get("ok") is False:
+        lines.append(f"Self-check failed: {check.get('detail')}")
+    steps = result.get("upgradeSteps")
+    pending = steps.get("pending") if isinstance(steps, Mapping) else None
+    if pending:
+        lines.append(
+            f"Upgrade steps still pending: {', '.join(map(str, pending))}; "
+            "run: mobe doctor --fix"
+        )
+    lines.append("Details: mobe daemon upgrade --json")
+    return "\n".join(lines)
 
 
 def _resolve_channel_target(installation: Any, receipt: Any) -> tuple[str, Any, JsonObject]:
@@ -255,7 +298,6 @@ def _perform_upgrade(
         **resolved,
         "output": completed.stdout.strip(),
     }
-    _unpack_paired_gui(result)
     if not changed:
         result.update(
             {
@@ -522,6 +564,6 @@ def upgrade(
             return CliResult(result, render=lambda data: data["skipReason"])
         if not no_restart:
             result["upgradeSteps"] = _run_upgrade_steps(services)
-        return result
+        return CliResult(result, render=render_upgrade_summary)
 
     services.runtime.execute(operation, json_output=json_output, allow_missing_home=True, ensure_daemon=False)

@@ -716,7 +716,9 @@ def test_installed_session_starts_only_the_python_host_with_no_open_handoff(
         assert payload["backend_driver"] == "daemon" and payload["frontend_pid"] == os.getpid()
         assert GRANT not in json.dumps(payload)
         rendered = launcher.render_startup(payload)
-        assert "backend  : in the host process" in rendered and "owned by CLI" not in rendered
+        assert rendered.splitlines()[0] == f"mobe is running at {plan.url}"
+        assert str(session.handoff_path) in rendered and GRANT not in rendered
+        assert "owned by CLI" not in rendered
         assert session.backend is None
         assert not (tmp_path / "runtime" / "server.json").exists()
         assert not (tmp_path / "runtime" / "frontend-authority.json").exists()
