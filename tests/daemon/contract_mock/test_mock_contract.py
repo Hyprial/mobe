@@ -212,6 +212,8 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "agent.create",
         "agent.destroy.preview",
         "agent.destroy",
+        "agent.reset",
+        "agent.reset.preview",
         "agent.stop",
         "agent.start",
         "agent.provider.default",

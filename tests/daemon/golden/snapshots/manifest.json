@@ -14,8 +14,8 @@
   "request_methods/pac-gc-preview uses a real PacGc, GraphWorkflowService and AgentRegistry, with the PAC GC test Application and Runtime ports instead of production cell observation composition; production projection revision is covered separately."
  ],
  "snapshots": {
-  "control/agents.json": "67ba11954b7a34d4bdec99149902a1dae2b9ee685e4c71dc6d906379cb03cf5b",
-  "control/routines.json": "181925f7df13358cb9ea6562fde78c51174df68fe924b511744bd23b4b4c037e",
+  "control/agents.json": "0a43219a4d67d325afb8b026c0b2cc258ba36e1a7d89ccd2db54aecacca34cf2",
+  "control/routines.json": "53da561be059b236fa2895e78d195bb266b07b15546ee273cb4e789da00b9af7",
   "control/workflows-live.json": "ce38cfb7267a463b68358b1c88776764a4472af032749a32f0a694a79ab99315",
   "control/workflows.json": "56d0ec6a9f40b9130aeee6be5605d23908cd0353b36d762f3de977f93e8b9bcf",
   "convergence/top-inspect.json": "4482bbf6a4679c413e67c5080380aba09c25d2ba3159e586db3415e80e43c368",
@@ -272,6 +272,14 @@
   "agent.rename": {
    "covered": false,
    "reason": "Release UUID-addressing display rename (#2546); not part of the phase A cell-model surface the goldens gate. Covered by release's agent.rename suites."
+  },
+  "agent.reset": {
+   "covered": false,
+   "reason": "Agent lifecycle surface (main Agent reset, #1518); confirmation is covered by tests/daemon/application/actors/reset_confirmation."
+  },
+  "agent.reset.preview": {
+   "covered": false,
+   "reason": "Agent lifecycle surface (main Agent reset, #1518); confirmation is covered by tests/daemon/application/actors/reset_confirmation."
   },
   "agent.resolve": {
    "covered": true,

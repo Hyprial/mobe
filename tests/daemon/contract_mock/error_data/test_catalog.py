@@ -91,7 +91,7 @@ def test_invalid_examples_preserve_error_and_data_omission(method, case):
     handler_validation = binding.spec.ipc_param_validation == "handler"
     needs_handler = handler_validation and isinstance(case["params"], dict)
     app = _handler_app(method) if needs_handler else object()
-    if method in {"agent.destroy", "agent.destroy.preview"}:
+    if method in {"agent.destroy", "agent.destroy.preview", "agent.reset", "agent.reset.preview"}:
         app = _DestroyApp()
     if method in {"autoupdate.configure", "config.get", "daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"}:
         app = _OperatorSettingsApp()

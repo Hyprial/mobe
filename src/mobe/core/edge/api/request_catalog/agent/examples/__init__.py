@@ -58,6 +58,7 @@ from mobe.kernel import (
 
 from .relations import RELATIONS_EXAMPLES
 from ..destroy.examples import EXAMPLES as DESTROY_EXAMPLES
+from ..reset.examples import EXAMPLES as RESET_EXAMPLES
 
 __all__ = ["REQUEST_EXAMPLES"]
 
@@ -84,6 +85,7 @@ _AGENT_ROW = {
     "lastSessionId": None,
     "lastActiveAtMs": None,
     "createdAtMs": 1760000000000,
+    "main": False,
     "activityHints": {
         "createdAtMs": 1760000000000,
         "hasLastSessionId": False,
@@ -94,6 +96,31 @@ _AGENT_ROW = {
     "runtime": None,
     "sessionId": None,
     "heartbeatAgeSeconds": None,
+}
+
+_MAIN_AGENT_ROW = {
+    **_AGENT_ROW,
+    "uri": "agent:acme:node-1:mobe",
+    "actor": "mobe",
+    "cwd": "/work/mobe",
+    "provider": None,
+    "preferredHarness": None,
+    "lastHarness": None,
+    "main": True,
+    "status": "offline",
+    "harness": None,
+}
+
+_TWO_HARNESS_ROW = {
+    **_AGENT_ROW,
+    "uri": "agent:acme:node-1:pair",
+    "actor": "pair",
+    "cwd": "/work/pair",
+    "provider": None,
+    "preferredHarness": None,
+    "lastHarness": None,
+    "status": "offline",
+    "harness": None,
 }
 
 _CREATE_AGENT_ROW = {
@@ -138,6 +165,22 @@ _GRANT_ROW = {
 _AGENT_LIST = MethodExampleSet(
     method="agent.list",
     cases=(
+        MethodExample(
+            name="with-main-agent",
+            kind="success",
+            description=(
+                "the device's main Agent mobe (main: true, no harness yet: "
+                "preferredHarness, provider and harness are null), one ordinary "
+                "agent, and pair, whose cell has two harnesses and no entry "
+                "(agent.cell.get two-harnesses-no-entry)"
+            ),
+            params={},
+            result={
+                "ok": True,
+                "agents": [_MAIN_AGENT_ROW, _AGENT_ROW, _TWO_HARNESS_ROW],
+                "agentsWithoutRoutine": [],
+            },
+        ),
         MethodExample(
             name="one-agent",
             kind="success",
@@ -628,4 +671,5 @@ REQUEST_EXAMPLES: tuple[MethodExampleSet, ...] = (
     *RELATIONS_EXAMPLES,
     _PROVIDER_DEFAULT, _PROVIDER_LOGIN, _AGENT_RENAME,
     *DESTROY_EXAMPLES,
+    *RESET_EXAMPLES,
 )
