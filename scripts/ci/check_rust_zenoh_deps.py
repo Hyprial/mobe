@@ -9,7 +9,8 @@ belong to ``mobe-transport`` and require exactly ``=1.9.0``.
 
 The source scan ignores comments and string literals. It rejects ``zenoh::``
 in public item signatures while allowing private fields and implementations to
-own native types. The unstable listener/event APIs and event accessors are
+own native types; restricted visibility (``pub(crate)``, ``pub(super)``,
+``pub(in …)``) is not public API and is skipped. The unstable listener/event APIs and event accessors are
 accepted only below ``src/diagnostics/``. An absent transport crate skips the
 source rules but does not excuse Zenoh dependencies in other workspace crates.
 """
@@ -255,10 +256,8 @@ def _public_signatures(path: str, text: str) -> list[dict]:
     for match in PUB_ITEM.finditer(text):
         start = match.start()
         cursor = match.end()
-        restriction = re.match(r"\s*\(", text[cursor:])
-        if restriction:
-            opening = cursor + restriction.end() - 1
-            cursor = _matching(text, opening, "(", ")") + 1
+        if re.match(r"\s*\(", text[cursor:]):
+            continue
         end = _signature_end(text, cursor)
         header = text[start:end]
         leaked = "zenoh::" in header

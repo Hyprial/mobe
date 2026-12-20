@@ -154,3 +154,15 @@ def test_gate_wires_all_three_checks_into_the_static_job() -> None:
     assert static.index("gen_transport_families.py --check") < static.index("Install the locked environment")
     assert 'check_no_python_zenoh.py \\\n            --base-ref "${ZENOH_BASE_SHA}"' in static
     assert "github.event.pull_request.base.sha || github.event.before" in static
+
+
+def test_restricted_visibility_is_not_public_api() -> None:
+    restricted = (
+        "pub(crate) fn sample(sample: zenoh::sample::Sample) {}\n"
+        "pub(crate) struct Native {\n    pub(crate) session: zenoh::Session,\n}\n"
+        "pub(super) fn open() -> zenoh::Session { todo!() }\n"
+        "pub(in crate::session) fn close(session: zenoh::Session) {}\n"
+    )
+    assert gate.source_violations("src/lanes.rs", restricted) == []
+    exported_field = "pub struct Native {\n    pub session: zenoh::Session,\n}\n"
+    assert [row["kind"] for row in gate.source_violations("src/lib.rs", exported_field)] == ["public-zenoh-signature"]
