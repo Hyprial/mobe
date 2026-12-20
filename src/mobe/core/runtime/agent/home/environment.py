@@ -7,12 +7,23 @@ Decision (2026-11-26): ``BASE_CHILD_ENVIRONMENT_NAMES`` includes ``SYSTEMROOT``
 so Windows worker child processes (including Node 22/24 CSPRNG initialization
 under KP-134) receive it when present in the parent environment, without adding
 other Windows system variables or introducing platform branches.
+
+Decision (#1584, t1rd 2026-12-21): a member's ``mobe`` is the daemon's own
+build. The member used to inherit the daemon's PATH and run whichever ``mobe``
+came first there, which on a developer or mixed install is another build with
+other flags and wire version. ``compose_worker_child_launch``, the one
+composition every harness launch uses, therefore puts the directory of the
+daemon's ``mobe`` entry point (the console script, ``mobe`` or ``mobe.exe``,
+beside ``sys.executable``) first on PATH and drops its later duplicates. An interpreter without a
+``mobe`` beside it leaves PATH as the daemon has it.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import shutil
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -53,6 +64,7 @@ __all__ = [
     "apply_runtime_environment_profile",
     "build_complete_child_environment",
     "compose_worker_child_launch",
+    "daemon_mobe_first",
     "resolve_agent_secrets",
     "whitelist_replacement_environment",
     "derived_proxy_environment",
@@ -239,6 +251,26 @@ def build_complete_child_environment(
     return CompleteChildEnvironment(tuple(sorted(combined.items())))
 
 
+def daemon_mobe_directory() -> str | None:
+    """The directory of the daemon's own ``mobe`` entry point, if it has one."""
+
+    directory = Path(sys.executable).parent
+    for name in ("mobe", "mobe.exe"):
+        if os.access(directory / name, os.X_OK):
+            return str(directory)
+    return None
+
+
+def daemon_mobe_first(path: str) -> str:
+    """``path`` with the daemon's ``mobe`` directory first and only once."""
+
+    directory = daemon_mobe_directory()
+    if directory is None:
+        return path
+    rest = [entry for entry in path.split(os.pathsep) if entry != directory] if path else []
+    return os.pathsep.join((directory, *rest))
+
+
 def compose_worker_child_launch(
     *,
     registry: Any,
@@ -326,6 +358,7 @@ def compose_worker_child_launch(
     ):
         for name in GIT_ONE_SHOT_TRIPLE:
             base[name] = environ[name]
+    base["PATH"] = daemon_mobe_first(base.get("PATH", ""))
     for name, value in derived_proxy_environment(environ).items():
         base.setdefault(name, value)
     if model_execution is not None:
