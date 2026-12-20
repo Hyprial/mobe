@@ -52,6 +52,10 @@
 #   maintainer deletes it first; the workflow never deletes or edits one. The rule lives
 #   in this step, not in a script, because the job checks out the source SHA and older
 #   commits lack any new script.
+# - release downloads the bundle by the name manifest reports (manifest's own attempt),
+#   not by this attempt's number: a rerun of only the failed release job runs in a new
+#   attempt while the bundle keeps the attempt that built it (five-platform design P2,
+#   #1605: resume reruns the failed jobs of the same run).
 # - Security: all external actions pinned to full 40-char commit SHAs; top-level permissions are
 #   contents: read; only release requests contents: write; checkout uses persist-credentials: false;
 #   no caching or credential uploads in desktop-macos-signed.
@@ -1041,6 +1045,8 @@ jobs:
       !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      bundle: mobe-clients-${{ needs.admit.outputs.track }}-${{ needs.admit.outputs.short_sha }}-${{ github.run_attempt }}
     env:
       SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
       SHORT_SHA: ${{ needs.admit.outputs.short_sha }}
@@ -1109,7 +1115,7 @@ jobs:
           enable-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: mobe-clients-${{ needs.admit.outputs.track }}-${{ needs.admit.outputs.short_sha }}-${{ github.run_attempt }}
+          name: ${{ needs.manifest.outputs.bundle }}
           path: ${{ runner.temp }}/release-bundle
       - name: Verify release bundle checksums
         run: |

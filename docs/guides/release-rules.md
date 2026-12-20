@@ -49,6 +49,15 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 
 `internal` 由 `internal-track.yml` 经 `scripts/ci/internal_track.py` 在 dev push gate 全绿后自动快进，只前进不回拨；internal 的 wheel 由 `internal-publish.yml` 每日一次（UTC 15:50）派发 wheel-release 发布，取当时的 internal SHA，已发布则不派发。手动构建 internal、nightly 使用 `+g<sha7>`，发布时使用各自 stage 摘要中的 run、attempt 和清单摘要。
 
+### internal 与 nightly 的五端发布（track-release，P2，暂只手动派发）
+
+`track-release.yml` 把一个轨道当前指向的提交在五端同发，并用一份发布清单判定整体成败（设计见 [三轨五端发布](../design/internal-five-platform-release-2026-12-20.md)，契约见 [清单](../../contract/release/track-release.schema.json) 与 [指针](../../contract/release/track-pointer.schema.json)）。负责人放行定时与 nightly 改派之前，它只能手动派发；`internal-publish.yml` 的定时与 `release-nightly-promote.yml` 保持不变。
+
+1. 先演练：`gh workflow run track-release.yml --ref dev -f track=internal -f dry_run=true`。它只派发 wheel 的 stage，不派发 `package-clients` 或 `testflight`，因为这两个 run 会占用预发布 tag 和 TestFlight 构建号。
+2. 正式运行（`dry_run=false`）由负责人批准后派发。`build` 作业派发 wheel stage、`package-clients`（`platforms=macos,windows,linux,android`、`signing=formal`）与 `testflight`，等三者结束后写清单，并把清单作为 artifact 上传（失败也上传）。三者都成功时，`commit` 作业派发 wheel-release 的发布，同时绑定 stage 与清单（`release_manifest=<run>:<artifact>:<sha256>`）。由 wheel-release 的发布作业依次写 wheel、`release/<track>/<version>/release-manifest.json`（不可覆盖）、`release/<track>.json`，三者写入前都要求轨道仍指向该提交。
+3. 失败的处置：在同一个 track-release run 上重跑失败作业。`build` 重跑时读上一次 attempt 的清单，成功的部分保留，失败的子 run 在原 run 上重跑失败作业，不会单独为某一端重新派发；也可以新派发并传 `-f resume_run_id=<RUN_ID>`。`commit` 失败时只重跑 `commit`，不会再派发任何一端。
+4. 准入会拒绝：stable（P7 之前）；该版本的清单已公开（视为已发布，直接结束）；公开 wheel 已是同一提交、但来自本次无法绑定的 run（`internal-publish` 或 nightly 晋升发布的）。轨道在运行期间前进，会使 `commit` 因 stale 失败；是否放宽为“祖先且 dev gate 全绿”由负责人决定（GAP 3）。
+
 ### Nightly 每日准入与恢复
 
 2026-12-15 起，`nightly-auto.yml` 接管原 `nightly-full.yml` 的定时入口，取代 D7。每天 UTC 16:37（上海次日 00:37）在默认分支 dev 触发，实际启动时间受排队影响。全链串行排队，不取消进行中的运行。

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mobe track release pointer",
+  "description": "https://dl.hyprial.com/release/<track>.json for internal and nightly: the newest complete track release. manifest is its URL with + written as %2B, as install.sh requests it. Written last, after the wheels and the immutable manifest it names, and only while the track tag still names commit. release/stable.json is a different document (stable.schema.json). Writer: scripts/ci/track_manifest.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "track", "version", "commit", "manifest", "sha256"],
+  "properties": {
+    "schema": {"const": "mobe-track-pointer@1"},
+    "track": {"enum": ["internal", "nightly"]},
+    "version": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)+\\+g[0-9a-f]{7}$"},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "manifest": {"type": "string", "pattern": "^https://dl.hyprial.com/release/(internal|nightly)/[0-9]+(\\.[0-9]+)+%2Bg[0-9a-f]{7}/release-manifest\\.json$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the manifest bytes."}
+  }
+}

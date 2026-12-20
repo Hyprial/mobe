@@ -92,6 +92,8 @@ def admit(*, rehearsal_tag: str | None = None) -> None:
             raise ValueError("the candidate tag must match the committed stable VERSION")
     elif dry and any(binding):
         raise ValueError("wheel build dry runs take no staged artifact inputs")
+    if os.environ.get("RELEASE_MANIFEST") and (dry or rehearsal_tag is not None or track == "stable"):
+        raise ValueError("release_manifest binds only an internal or nightly publication")
     outputs = [f"version={version}", f"base_version={base}"]
     if rehearsal_tag is not None or not dry:
         outputs.append(f"artifact_id={staged_artifact(track, sha, *binding)}")

@@ -1,0 +1,134 @@
+# Decisions (five-platform release P2, #1605; coordinator rulings 2026-12-21):
+# - One run releases one commit of the internal or nightly track on all five
+#   platforms and records it in one release manifest: wheel stage, package-clients
+#   (macOS, Windows, Linux, Android, formal signing) and testflight (iOS). See the
+#   decision record in scripts/ci/track_release.py and the contract
+#   contract/release/track-release.schema.json.
+# - Dispatch-only. internal-publish.yml keeps its schedule and
+#   release-nightly-promote.yml keeps dispatching wheel-release until the owner
+#   says go; stable is refused until P7.
+# - Two jobs. build dispatches and waits; commit dispatches the wheel publication
+#   bound to the stage and to the manifest. Rerunning a failed commit therefore
+#   never dispatches a platform again. Rerunning a failed build resumes from the
+#   manifest its earlier attempt uploaded; resume_run_id resumes another run.
+# - Neither job holds a secret. They hold actions: write, which dispatching and
+#   rerunning need, and contents: read for the checkout. wheel-release's publish
+#   job is the only writer of R2 and is the only job that holds R2 secrets.
+# - The manifest artifact is uploaded even when build fails, so a failed or
+#   interrupted release keeps the run IDs it started.
+# - One release per track at a time, never cancelled: cancelling between the
+#   dispatches and the manifest would leave signed uploads nobody records.
+# - A dry run dispatches only the wheel stage. It never dispatches
+#   package-clients or testflight, whose runs would take the prerelease tag and a
+#   TestFlight build number.
+# - Not measured before merge, UNKNOWN until the first real run: the dispatches
+#   passing each child's admit with GITHUB_TOKEN, wheel-release reading the
+#   manifest artifact of this run while it is still in progress, real durations,
+#   and how often the track moves during a run.
+name: track-release
+run-name: track-release ${{ inputs.track }} dry_run=${{ inputs.dry_run }} resume=${{ inputs.resume_run_id || 'none' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        type: choice
+        description: Track to release on all five platforms (stable waits for P7)
+        options: [internal, nightly]
+        required: true
+        default: internal
+      dry_run:
+        type: boolean
+        description: Admit and stage the wheels only; dispatch no client or TestFlight run
+        required: true
+        default: true
+      resume_run_id:
+        type: string
+        description: Earlier track-release run whose incomplete manifest to resume
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: track-release-${{ inputs.track }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      sha: ${{ steps.build.outputs.sha }}
+      version: ${{ steps.build.outputs.version }}
+      status: ${{ steps.build.outputs.status }}
+      manifest_sha256: ${{ steps.build.outputs.manifest_sha256 }}
+      manifest_artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+      staged_run_id: ${{ steps.build.outputs.staged_run_id }}
+      staged_run_attempt: ${{ steps.build.outputs.staged_run_attempt }}
+      staged_artifact_id: ${{ steps.build.outputs.staged_artifact_id }}
+      staged_manifest_sha256: ${{ steps.build.outputs.staged_manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - id: build
+        name: Admit, dispatch the five platforms, wait and write the release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACK: ${{ inputs.track }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/track_release.py build --track "$TRACK" --out "$RUNNER_TEMP/release-manifest"
+      - id: bundle
+        if: always() && steps.build.outputs.manifest == 'written'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-manifest-${{ inputs.track }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-manifest/release-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  commit:
+    needs: build
+    if: github.ref == 'refs/heads/dev' && !inputs.dry_run && needs.build.outputs.status == 'complete'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Publish the wheels, then the release manifest and the pointer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACK: ${{ inputs.track }}
+          SOURCE_SHA: ${{ needs.build.outputs.sha }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}
+          MANIFEST_ARTIFACT_ID: ${{ needs.build.outputs.manifest_artifact_id }}
+          STAGED_RUN_ID: ${{ needs.build.outputs.staged_run_id }}
+          STAGED_RUN_ATTEMPT: ${{ needs.build.outputs.staged_run_attempt }}
+          STAGED_ARTIFACT_ID: ${{ needs.build.outputs.staged_artifact_id }}
+          STAGED_MANIFEST_SHA256: ${{ needs.build.outputs.staged_manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/track_release.py commit --track "$TRACK"

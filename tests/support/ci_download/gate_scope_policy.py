@@ -61,6 +61,15 @@ context is matched as a whole word wherever a string of the file carries it:
 writes R2 and the GitHub Release is still wheel-release's publish job and
 its gates.
 
+The dispatch-only five-platform orchestrator, track-release.yml (coordinator
+2026-12-21, #1605), holds actions: write in its build and commit jobs to
+dispatch, wait for and rerun wheel-release, package-clients and testflight. The
+exception is again the whole shape: this file, these two jobs with their exact
+guards, workflow_dispatch as the only trigger, contents: read at the top level
+and no secret anywhere. Adding a schedule takes this shape away until the owner
+approves the new one. R2, the Releases and the signing secrets stay with the
+dispatched workflows.
+
 contributing-rules.yml is held to the same whole-word match (KP-256 step 2
 review): it must reference no secret in any spelling, because the check
 runs with the run token only. An earlier check looked for the substring
@@ -453,6 +462,28 @@ def scheduled_publication_grant_allowed(document: dict[str, Any], name: str, job
     )
 
 
+DISPATCH_ORCHESTRATOR_JOBS = {
+    ("track-release.yml", "build"): "github.ref == 'refs/heads/dev'",
+    ("track-release.yml", "commit"): (
+        "github.ref == 'refs/heads/dev' && !inputs.dry_run && needs.build.outputs.status == 'complete'"
+    ),
+}
+
+
+def dispatch_orchestrator_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
+    """Return whether actions: write belongs to the registered dispatch-only orchestrator."""
+
+    guard = DISPATCH_ORCHESTRATOR_JOBS.get((name, job_name))
+    if guard is None or (scope, level) != ("actions", "write"):
+        return False
+    return (
+        trigger_names(document) == {"workflow_dispatch"}
+        and job.get("if") == guard
+        and document.get("permissions") == {"contents": "read"}
+        and not any(SECRET_CONTEXT.search(text) for text in strings_of(document))
+    )
+
+
 def signing_runner_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     """Restrict the signing environments to the registered dispatch-only hosted macOS jobs."""
 
@@ -551,6 +582,8 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
             if release_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if scheduled_publication_grant_allowed(document, name, job_name, job, scope, level):
+                continue
+            if dispatch_orchestrator_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if issue_rollup_grant_allowed(document, name, job_name, job, scope, level):
                 continue
