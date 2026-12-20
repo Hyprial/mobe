@@ -322,6 +322,31 @@ it('picks up a late, older inbound row without losing the forward cursor or dupl
   expect(send).not.toHaveBeenCalled();
 });
 
+it('recovers a late inbound row together with a newer one when returning to a receive-only chat', async () => {
+  const { controller, heads, history, send } = directory();
+  const [one, two, three, four] = ['one', 'two', 'three', 'four'].map((id, index) =>
+    message(id, PEER, LOCAL, (index + 1) * 10));
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 30 });
+  history.mockResolvedValueOnce({ entries: [one, three], nextCursor: null, headCursor: 'h30', nextOlderCursor: 'older' });
+  await controller.start();
+  controller.select(PEER);
+  await waitFor(() => expect(controller.getSnapshot().entries[PEER]?.historyStatus).toBe('ready'));
+  controller.setDraft(PEER, 'keep');
+  history.mockResolvedValueOnce({ entries: [four], nextCursor: null, headCursor: 'h40' })
+    .mockResolvedValueOnce({ entries: [one, two, three, four], nextCursor: null, headCursor: 'other', nextOlderCursor: 'displaced' });
+  await controller.refresh();
+  expect(controller.getSnapshot().entries[PEER]).toMatchObject({
+    messages: [{ text: 'one' }, { text: 'two' }, { text: 'three' }, { text: 'four' }],
+    headCursor: 'h40', nextCursor: 'older',
+  });
+  expect(history).toHaveBeenNthCalledWith(2, documentId, 'h30', 'after');
+  expect(history).toHaveBeenNthCalledWith(3, documentId, undefined, 'tail');
+  expect(history).toHaveBeenCalledTimes(3);
+  expect(controller.getSnapshot().drafts[PEER]).toBe('keep');
+  expect(send).not.toHaveBeenCalled();
+  controller.close();
+});
+
 it('recovers a transient network failure of the initial member read and stops when the login retires', async () => {
   let active = true;
   const { controller, heads, history, send } = directory(undefined, () => active);
