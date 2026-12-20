@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "baseline_commit": "bca7413dac0cc13fffc8858ce09915ab7f3071bb",
+  "baseline_commit": "2c0c52b317f39f1a05130c11d4c903f9b5d46c25",
   "rules": [
     {
       "rule_id": "port-maintenance.member-rename.autoupdate_status",

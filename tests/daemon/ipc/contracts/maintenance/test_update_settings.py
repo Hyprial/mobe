@@ -135,3 +135,10 @@ def test_missing_scheduler_refuses_configure_with_not_ready():
     with pytest.raises(DaemonRequestError) as error:
         configure(App(), {"enabled": False})
     assert error.value.code == "DAEMON_NOT_READY"
+
+
+def test_missing_scheduler_refuses_autoupdate_status_with_not_ready():
+    status = METHOD_REGISTRY.get("autoupdate.status").handler
+    with pytest.raises(DaemonRequestError) as error:
+        status(App(), {})
+    assert error.value.code == "DAEMON_NOT_READY"

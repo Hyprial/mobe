@@ -5,10 +5,10 @@ Decision record (B6a maintenance controls draft, 2026-12-12)
   ``http_binding=None``), preserving the HTTP inventory and leaving
   ``MAINTENANCE_BINDINGS`` strictly read-only.
 - Both callbacks delegate directly to the existing producers
-  (``app._ipc_autoupdate_trigger`` and ``app._ipc_down``) without changing
+  (``app.autoupdate_trigger`` and ``app._ipc_down``) without changing
   production behavior.  In particular, ``autoupdate.trigger`` does not insert
   a ``DAEMON_NOT_READY`` guard when ``_autoupdate`` is missing or ``None``:
-  pre-migration ``_ipc_autoupdate_trigger()`` raises ``AttributeError``, which
+  pre-migration ``autoupdate_trigger()`` raises ``AttributeError``, which
   ``_IpcServerMixin._response`` serializes as ``DAEMON_ERROR`` with no
   ``data`` payload; changing that wire error code to ``DAEMON_NOT_READY``
   requires an explicit owner decision.

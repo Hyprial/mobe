@@ -1,4 +1,4 @@
-"""Legacy behavior controls for ``_ipc_ps`` and its serving IPC route."""
+"""Legacy behavior controls for ``ps`` and its serving IPC route."""
 
 from __future__ import annotations
 

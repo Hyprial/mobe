@@ -6,14 +6,14 @@ Decision notes:
   boundaries continue to refuse ``ps`` outside this handler.
 - ``ipc_param_validation="handler"`` with an open ``params_schema`` preserves
   exact legacy selector precedence and non-strict value tolerance in
-  ``app._ipc_ps``: ``refresh is True`` wins over ``refreshTailnetStatus is
+  ``app.ps``: ``refresh is True`` wins over ``refreshTailnetStatus is
   True``, ``refreshOperationId`` is consulted only when it is a string, and
   unknown/extension parameters are tolerated without error.
 - ``result_schema`` is one open composite object documenting every stable CLI,
-  Lark, and blackbox/E2E field observed on the real ``_ipc_ps`` producer while
+  Lark, and blackbox/E2E field observed on the real ``ps`` producer while
   allowing additive projection keys at top-level and nested composite blocks.
 - The single named callback ``ps`` delegates ``dict(params)`` directly to
-  ``app._ipc_ps`` without re-authoring producer logic, preserving existing
+  ``app.ps`` without re-authoring producer logic, preserving existing
   error surfaces and ``daemon.ipcStats`` attribution.
 """
 
