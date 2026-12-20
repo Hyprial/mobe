@@ -1,0 +1,341 @@
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub mod diagnostics;
+pub mod recovery;
+
+pub type TransportResult<T> = Result<T, TransportError>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransportConfig {
+    pub listen: Vec<String>,
+    pub connect: Vec<String>,
+    pub mode: String,
+    pub lease_ms: u64,
+    pub keep_alive: u32,
+    pub connect_retry_initial_ms: u64,
+    pub connect_retry_max_ms: u64,
+    pub connect_retry_multiplier: f64,
+    pub multicast_enabled: bool,
+    pub gossip_enabled: bool,
+    pub shared_memory: bool,
+}
+
+impl Default for TransportConfig {
+    fn default() -> Self {
+        Self {
+            listen: Vec::new(),
+            connect: Vec::new(),
+            mode: "peer".to_owned(),
+            lease_ms: 30_000,
+            keep_alive: 4,
+            connect_retry_initial_ms: 500,
+            connect_retry_max_ms: 8_000,
+            connect_retry_multiplier: 2.0,
+            multicast_enabled: false,
+            gossip_enabled: false,
+            shared_memory: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SampleKind {
+    Put,
+    Delete,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransportSample {
+    pub key: String,
+    pub payload: Vec<u8>,
+    pub kind: SampleKind,
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransportEvent {
+    SessionOpened,
+    SessionClosed,
+    SessionRebuilt,
+    SessionReopened,
+    SessionReplayFailed,
+    LinkEvent,
+    MapPeerRemap,
+    DiagnosticUnavailable,
+    DiagnosticDropped,
+    SubscriberOverflow,
+    SubscriberCallbackFailed,
+    QueryableOverflow,
+    QueryableCallbackFailed,
+    QueryableDropFailed,
+    QueryableRetireFailed,
+    LockWaitExceeded,
+    PutSlow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransportError {
+    Closed,
+    Timeout,
+    Overloaded,
+    KeyRejected,
+    ConfigInvalid(String),
+    Native(String),
+}
+
+impl fmt::Display for TransportError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Closed => formatter.write_str("transport closed"),
+            Self::Timeout => formatter.write_str("transport timeout"),
+            Self::Overloaded => formatter.write_str("transport overloaded"),
+            Self::KeyRejected => formatter.write_str("transport key rejected"),
+            Self::ConfigInvalid(message) => {
+                write!(formatter, "invalid transport config: {message}")
+            }
+            Self::Native(message) => write!(formatter, "native transport error: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for TransportError {}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LinkCounters {
+    pub zenoh_link_delete: u64,
+    pub map_peer_remap: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HealthSnapshot {
+    pub state: SessionState,
+    pub rebuilding_since_ms: Option<u64>,
+    pub recovery_attempts: u32,
+    pub recovery_last_error: Option<String>,
+    pub generation: u64,
+    pub counters: LinkCounters,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SessionState {
+    #[default]
+    Closed,
+    Open,
+    Rebuilding,
+    Degraded,
+    Closing,
+}
+
+pub trait Sink: Send + Sync {
+    fn send(&self, sample: TransportSample);
+}
+
+pub trait Session: Send {
+    fn close(&mut self, deadline: Option<Duration>) -> TransportResult<()>;
+
+    fn put(&mut self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
+    fn declare(&mut self, _key: &str, _generation: u64) -> TransportResult<()> {
+        Ok(())
+    }
+}
+
+pub trait SessionFactory: Send + Sync {
+    fn open(&self, config: &TransportConfig) -> TransportResult<Box<dyn Session>>;
+    fn close(&self, session: Box<dyn Session>, deadline: Option<Duration>) -> TransportResult<()>;
+}
+
+pub struct Registration {
+    active: bool,
+}
+
+impl Registration {
+    fn new() -> Self {
+        Self { active: true }
+    }
+
+    pub fn close(&mut self) {
+        self.active = false;
+    }
+}
+
+struct UnimplementedSessionFactory;
+
+impl SessionFactory for UnimplementedSessionFactory {
+    fn open(&self, _config: &TransportConfig) -> TransportResult<Box<dyn Session>> {
+        Err(TransportError::Native(
+            "transport implementation pending".to_owned(),
+        ))
+    }
+
+    fn close(
+        &self,
+        _session: Box<dyn Session>,
+        _deadline: Option<Duration>,
+    ) -> TransportResult<()> {
+        Ok(())
+    }
+}
+
+pub struct Transport {
+    config: TransportConfig,
+    factory: Arc<dyn SessionFactory>,
+    closed: AtomicBool,
+}
+
+impl Transport {
+    pub fn new(config: TransportConfig) -> Self {
+        Self::with_factory(config, Arc::new(UnimplementedSessionFactory))
+            .expect("the default skeleton factory is always valid")
+    }
+
+    pub fn with_factory(
+        config: TransportConfig,
+        factory: Arc<dyn SessionFactory>,
+    ) -> TransportResult<Self> {
+        Ok(Self {
+            config,
+            factory,
+            closed: AtomicBool::new(false),
+        })
+    }
+
+    pub fn config(&self) -> &TransportConfig {
+        &self.config
+    }
+
+    pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
+        let _ = deadline;
+        self.closed.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn put(&self, _key_expr: &str, _payload: &[u8]) -> TransportResult<()> {
+        self.ensure_open()?;
+        Err(TransportError::Native(
+            "transport implementation pending".to_owned(),
+        ))
+    }
+
+    pub fn get(
+        &self,
+        _key_expr: &str,
+        _timeout: Duration,
+        _errors: Option<&mut Vec<String>>,
+        _all_replies: bool,
+    ) -> TransportResult<Vec<TransportSample>> {
+        self.ensure_open()?;
+        Err(TransportError::Native(
+            "transport implementation pending".to_owned(),
+        ))
+    }
+
+    pub fn query(
+        &self,
+        _key_expr: &str,
+        _payload: &[u8],
+        _timeout: Duration,
+        _errors: Option<&mut Vec<String>>,
+        _all_replies: bool,
+    ) -> TransportResult<Vec<TransportSample>> {
+        self.ensure_open()?;
+        Err(TransportError::Native(
+            "transport implementation pending".to_owned(),
+        ))
+    }
+
+    pub fn get_liveliness(
+        &self,
+        _key_expr: &str,
+        _timeout: Duration,
+    ) -> TransportResult<Vec<TransportSample>> {
+        self.ensure_open()?;
+        Err(TransportError::Native(
+            "transport implementation pending".to_owned(),
+        ))
+    }
+
+    pub fn subscribe(
+        &self,
+        _key_expr: &str,
+        _sink: Arc<dyn Sink>,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        self.ensure_open()?;
+        Ok(Registration::new())
+    }
+
+    pub fn declare_queryable(
+        &self,
+        _key_expr: &str,
+        _handler: QueryableHandler,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        self.ensure_open()?;
+        Ok(Registration::new())
+    }
+
+    pub fn declare_query_handler(
+        &self,
+        _key_expr: &str,
+        _handler: QueryHandler,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        self.ensure_open()?;
+        Ok(Registration::new())
+    }
+
+    pub fn declare_liveliness(
+        &self,
+        _key: &str,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        self.ensure_open()?;
+        Ok(Registration::new())
+    }
+
+    pub fn observe_liveliness(
+        &self,
+        _key_expr: &str,
+        _sink: Arc<dyn Sink>,
+        _history: bool,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        self.ensure_open()?;
+        Ok(Registration::new())
+    }
+
+    pub fn health(&self) -> HealthSnapshot {
+        HealthSnapshot {
+            state: if self.closed.load(Ordering::Acquire) {
+                SessionState::Closed
+            } else {
+                SessionState::Open
+            },
+            ..HealthSnapshot::default()
+        }
+    }
+
+    fn ensure_open(&self) -> TransportResult<()> {
+        if self.closed.load(Ordering::Acquire) {
+            Err(TransportError::Closed)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn session_factory(&self) -> &Arc<dyn SessionFactory> {
+        &self.factory
+    }
+}
+
+pub type QueryableHandler = Box<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
+pub type QueryHandler =
+    Box<dyn Fn(&str, Option<&[u8]>) -> TransportResult<Vec<(String, Vec<u8>)>> + Send + Sync>;
