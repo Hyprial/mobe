@@ -21,7 +21,25 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * Streams link the caller's signal to the connection lifetime by hand, not with
  * AbortSignal.any: Android System WebViews before Chrome 116 lack it, and the
  * throw ended every mobile subscription as refused before it opened (#1373).
+ * Once the session watcher supervises the stream, every end (refused included)
+ * waits for its status check: a current session reopens with the subscription
+ * backoff, any other answer stops the stream (#1542). A refusal or terminal
+ * catalog frame that arrives before supervision is checked when it starts.
+ * Supervision is looked up by the connection's own watchHistory, so the
+ * connection object keeps its fail-closed shape (mobile GUI boundary guard).
  */
+type StreamCheck = () => Promise<boolean>;
+const streamSupervisors = new WeakMap<object, (check: StreamCheck) => () => void>();
+
+/** Install the session check on a live stream; undefined means no stream to supervise. */
+export function superviseStream(
+  connection: Pick<ManagedBackendConnection, 'watchHistory'>,
+  check: StreamCheck,
+): (() => void) | undefined {
+  const watch = connection.watchHistory;
+  return watch ? streamSupervisors.get(watch)?.(check) : undefined;
+}
+
 export function createBackendConnection(
   transport: Pick<HttpTransport, 'invoke'> & Partial<Pick<HttpTransport, 'stream'>> & {
     observeCatalog?: (epoch: string, phase: string) => boolean;
@@ -203,8 +221,19 @@ function createHistoryWatcher(
   let selection: { documentId?: string; directPeer?: string; notify: Parameters<Watch>[1] } | undefined;
   let close: (() => void) | undefined;
   let revision = 0;
+  let check: StreamCheck | undefined;
+  let orphaned = false;
   const visible = () => typeof document !== 'undefined' && document.visibilityState !== 'hidden';
+  function recheck() {
+    const supervise = check;
+    if (!supervise) {
+      orphaned = true;
+      return;
+    }
+    void supervise().then(live => { if (live && !retired) update(); });
+  }
   function update() {
+    orphaned = false;
     close?.();
     close = undefined;
     const current = ++revision;
@@ -218,10 +247,19 @@ function createHistoryWatcher(
       }
       const stop = watchSubscription({
         conversationId: scope?.documentId,
-        open: (signal, receive) => subscribe(
-          scope?.directPeer ? { directPeer: scope.directPeer } : scope?.documentId ? { conversationId: scope.documentId } : {},
-          signal, receive,
-        ),
+        async open(signal, receive) {
+          const end = await subscribe(
+            scope?.directPeer ? { directPeer: scope.directPeer } : scope?.documentId ? { conversationId: scope.documentId } : {},
+            signal, receive,
+          );
+          const supervise = check;
+          if (signal.aborted) return end;
+          if (!supervise) {
+            if (end === 'refused') orphaned = true;
+            return end;
+          }
+          return await supervise() ? 'disconnected' : 'refused';
+        },
         notice(event) {
           if (current !== revision || retired) return;
           const changed = observeCatalog(event.epoch, event.phase);
@@ -231,6 +269,7 @@ function createHistoryWatcher(
               revision++;
               close?.();
             }
+            recheck();
             return;
           }
           scope?.notify(event.type);
@@ -255,8 +294,22 @@ function createHistoryWatcher(
       update();
     };
   };
-  if (typeof document !== 'undefined' && enabled) {
-    document.addEventListener('visibilitychange', update);
+  const returned = () => {
+    update();
+    if (visible()) void check?.();
+  };
+  const supervise = (next: StreamCheck) => {
+    check = next;
+    if (orphaned) {
+      orphaned = false;
+      recheck();
+    }
+    return () => { if (check === next) check = undefined; };
+  };
+  const supervised = typeof document !== 'undefined' && enabled;
+  if (supervised) {
+    streamSupervisors.set(watchHistory, supervise);
+    document.addEventListener('visibilitychange', returned);
     update();
   }
   return {
@@ -265,7 +318,8 @@ function createHistoryWatcher(
       retired = true;
       revision++;
       selection = undefined;
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', update);
+      check = undefined;
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', returned);
       close?.();
     },
   };
