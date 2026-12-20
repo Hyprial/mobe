@@ -143,6 +143,18 @@ pub trait Session: Send {
         ))
     }
 
+    fn get(
+        &mut self,
+        _key_expr: &str,
+        _timeout: Duration,
+        _all_replies: bool,
+        _errors: Option<&mut Vec<String>>,
+    ) -> TransportResult<Vec<TransportSample>> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
     fn declare(&mut self, _key: &str, _generation: u64) -> TransportResult<()> {
         Ok(())
     }
@@ -213,6 +225,62 @@ impl Session for ZenohSession {
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))
     }
+
+    fn get(
+        &mut self,
+        key_expr: &str,
+        timeout: Duration,
+        all_replies: bool,
+        errors: Option<&mut Vec<String>>,
+    ) -> TransportResult<Vec<TransportSample>> {
+        use zenoh::query::{ConsolidationMode, QueryTarget};
+        use zenoh::Wait;
+
+        let consolidation = if all_replies {
+            ConsolidationMode::None
+        } else {
+            ConsolidationMode::Auto
+        };
+        let replies = self
+            .session
+            .get(key_expr)
+            .target(QueryTarget::All)
+            .consolidation(consolidation)
+            .timeout(timeout)
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        collect_replies(replies, errors)
+    }
+}
+
+fn collect_replies(
+    replies: zenoh::handlers::FifoChannelHandler<zenoh::query::Reply>,
+    mut errors: Option<&mut Vec<String>>,
+) -> TransportResult<Vec<TransportSample>> {
+    let mut samples = Vec::new();
+    for reply in replies {
+        match reply.into_result() {
+            Ok(sample) => {
+                let kind = match sample.kind() {
+                    zenoh::sample::SampleKind::Put => SampleKind::Put,
+                    zenoh::sample::SampleKind::Delete => SampleKind::Delete,
+                };
+                samples.push(TransportSample {
+                    key: sample.key_expr().as_str().to_owned(),
+                    payload: sample.payload().to_bytes().to_vec(),
+                    kind,
+                    generation: 0,
+                });
+            }
+            Err(error) => {
+                let payload = error.payload().to_bytes();
+                if let Some(errors) = &mut errors {
+                    errors.push(String::from_utf8_lossy(&payload).into_owned());
+                }
+            }
+        }
+    }
+    Ok(samples)
 }
 
 pub struct Transport {
@@ -279,15 +347,20 @@ impl Transport {
 
     pub fn get(
         &self,
-        _key_expr: &str,
-        _timeout: Duration,
-        _errors: Option<&mut Vec<String>>,
-        _all_replies: bool,
+        key_expr: &str,
+        timeout: Duration,
+        errors: Option<&mut Vec<String>>,
+        all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
         self.ensure_open()?;
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .get(key_expr, timeout, all_replies, errors)
     }
 
     pub fn query(

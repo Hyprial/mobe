@@ -27,6 +27,21 @@ impl Session for RecordingSession {
             .push((key.to_owned(), payload.to_vec()));
         Ok(())
     }
+
+    fn get(
+        &mut self,
+        _key_expr: &str,
+        _timeout: Duration,
+        _all_replies: bool,
+        _errors: Option<&mut Vec<String>>,
+    ) -> Result<Vec<mobe_transport::TransportSample>, TransportError> {
+        Ok(vec![mobe_transport::TransportSample {
+            key: "mobe/v1/inbox/actor/message".to_owned(),
+            payload: vec![4, 5, 6],
+            kind: mobe_transport::SampleKind::Put,
+            generation: 0,
+        }])
+    }
 }
 
 struct RecordingFactory {
@@ -78,6 +93,24 @@ fn put_forwards_key_and_bytes_to_the_open_session() {
         *calls.puts.lock().unwrap(),
         vec![("mobe/v1/inbox/actor/message".to_owned(), vec![1, 2, 3])]
     );
+}
+
+#[test]
+fn get_returns_samples_from_the_open_session() {
+    let calls = Calls::default();
+    let transport = transport(calls);
+
+    let samples = transport
+        .get(
+            "mobe/v1/inbox/actor/message",
+            Duration::from_secs(1),
+            None,
+            false,
+        )
+        .unwrap();
+
+    assert_eq!(samples[0].payload, vec![4, 5, 6]);
+    assert_eq!(samples[0].kind, mobe_transport::SampleKind::Put);
 }
 
 #[test]
