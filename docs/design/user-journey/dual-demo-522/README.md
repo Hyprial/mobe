@@ -1,10 +1,10 @@
 # mobe 双人演示交接
 
-本目录保留 #522 的小周和 Alice 两个视角。针对 #912，原型把安装引导放在接入 AI 的操作中。**安装 mobe 时不捆绑 Magpie。登录、入群和群聊都不要求安装额外工具。**
+本目录保留小周和 Alice 两个视角。当前验收标准见 [Issue #1265](https://github.com/Hyprial/mobe/issues/1265)。针对 [Issue #912](https://github.com/Hyprial/mobe/issues/912)，原型把安装引导放在接入 AI 的操作中。**安装 mobe 时不捆绑 Magpie。登录、入群和群聊都不要求安装额外工具。**
 
 ## 打开两个窗口
 
-在 PR 分支中分别下载 [522-original.html（小周）](./522-original.html) 和 [522-alice.html（Alice）](./522-alice.html)。在 GitHub 文件页点 **Download raw file**。保留文件名，放在同一目录。用同一个 Chrome 用户资料打开两个文件，左右并排。
+从本目录分别下载 [522-original.html（小周）](./522-original.html) 和 [522-alice.html（Alice）](./522-alice.html)。在 GitHub 文件页点 **Download raw file**。保留文件名，放在同一目录。用同一个 Chrome 用户资料打开两个文件，左右并排。
 
 **刷新任一主页面会同时重置两个窗口。** 组织、群聊、消息、工具安装记录和 AI 配置都会清空。演示中途请直接切换窗口。
 

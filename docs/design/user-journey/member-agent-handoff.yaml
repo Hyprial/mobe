@@ -2,7 +2,6 @@ schema_version: 1
 journey: 小周用上 Alice 的 Research，再带自己的 Code 接力
 status: J01–J04 已有双角色本机演示原型。真实账号与设备间的联测待完成。
 baseline:
-  pull_request: 272
   commit: c0609ca22e863b2904820e8acef7d8cd62d3ad76
   preview_source:
     path: docs/design/user-journey/prototype/current.html
