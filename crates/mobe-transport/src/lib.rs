@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+pub mod config;
 pub mod diagnostics;
 pub mod recovery;
 
@@ -200,6 +201,7 @@ impl Transport {
         config: TransportConfig,
         factory: Arc<dyn SessionFactory>,
     ) -> TransportResult<Self> {
+        config.validate()?;
         Ok(Self {
             config,
             factory,
