@@ -11,20 +11,26 @@ import pytest
 from typer.testing import CliRunner
 
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
+from mobe.core.domain.cells.kinds.org.network.device_key import ensure_encryption_key
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.core.domain.cells.service_grants.consumer import GrantConsumer
 from mobe.core.domain.cells.service_grants.consumer.keys import LEDGER_RELPATH, entry_id_for_grant, entry_path
 from mobe.core.domain.cells.service_grants.ipc import build_service
-from mobe.identity import DeviceRecord, write_device_record
+from mobe.identity import DeviceRecord, read_user_provider_value, write_device_record
 from mobe.cli.commands.service import commands, grants as cli_grants
 from tests.daemon.service_connect.support import FakeController, FakeStatePort
 from tests.daemon.service_grants.consumer.support import (
+    KEY_FIELD,
     ORG,
     PORT,
+    SECRET,
     Clock,
+    account_home,
     build_directory,
+    device_row,
     grantor,
     hand_placed,
+    provider_ids,
     service_manager,
 )
 from tests.daemon.service_grants.test_ipc_and_cli import _FakeCliServices
@@ -104,6 +110,62 @@ def test_received_status_reads_stored_key_without_starting_a_manager(world: dict
     assert stored["entryId"] == entry_id_for_grant(ORG, "alice", world["grant"]["grantId"])
     assert stored["connected"] is False
     assert stored["serviceName"] is None
+
+
+def test_sibling_grant_status_reads_only_the_addressed_devices_key(tmp_path: Path) -> None:
+    directory = build_directory(tmp_path)
+    clock = Clock()
+    sender = grantor(directory, clock)
+    try:
+        devices = {}
+        for device_id in ("device-a2", "device-a3"):
+            home = account_home(tmp_path / device_id, owner="alice", device_id=device_id)
+            state = tmp_path / f"{device_id}-state"
+            keys = ensure_encryption_key(home, state)
+            assert keys is not None
+            directory["store"].put_device(ORG, device_row(device_id, "alice", keys=keys))
+            reader = ServiceGrantService(
+                store=directory["store"], home=home, owner="alice", local_device_id=device_id,
+                lookup_exposure=lambda port: None, now_ms=clock,
+            )
+            consumer = GrantConsumer(
+                orgfs=directory["runtime"].facade, home=home, state_dir=state,
+                owner="alice", device_id=device_id, now_ms=clock,
+            )
+            devices[device_id] = home, reader, consumer
+
+        grant = sender.grant(
+            org=ORG, port=PORT, device="alice/device-a2", name="targeted",
+            credential={"entryId": "gateway", "fieldName": "API_KEY"},
+        )["grant"]
+        grant_id = grant["grantId"]
+        entry = entry_id_for_grant(ORG, "alice", grant_id)
+        home, target, receiver = devices["device-a2"]
+        other_home, other, unrelated = devices["device-a3"]
+
+        [before] = target.grants(org=ORG)["received"]
+        assert before["grantId"] == grant_id and before["hasCredential"] is True
+        assert before["keyStored"] is False and before["entryId"] is None
+        assert provider_ids(home) == []
+        unrelated.refresh()
+        receiver.refresh()
+        assert other.grants(org=ORG, include_revoked=True)["received"] == []
+        assert provider_ids(other_home) == []
+        assert provider_ids(home) == [entry]
+        assert read_user_provider_value(home, entry, KEY_FIELD) == SECRET
+        [stored] = target.grants(org=ORG)["received"]
+        assert stored["keyStored"] is True and stored["entryId"] == entry
+        assert SECRET not in json.dumps([before, stored, other.grants(org=ORG)])
+
+        assert sender.revoke(org=ORG, grant_id=grant_id)["revoked"]
+        receiver.refresh()
+        assert target.grants(org=ORG)["received"] == []
+        [withdrawn] = target.grants(org=ORG, include_revoked=True)["received"]
+        assert withdrawn["keyStored"] is False and withdrawn["entryId"] is None
+        assert provider_ids(home) == []
+        assert provider_ids(directory["alice_home"]) == ["gateway"]
+    finally:
+        directory["runtime"].close()
 
 
 def test_received_status_stops_claiming_a_missing_key_file(world: dict[str, Any]) -> None:
