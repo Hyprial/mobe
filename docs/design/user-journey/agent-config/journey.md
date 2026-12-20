@@ -1,6 +1,6 @@
 # Agent 配置用户旅程 v1 与本机模型账号旅程
 
-> **状态**　设计稿，供 #1456 评审。负责人 2026-12-20 已定：侧栏按对象合并、「Agent 本体」改称默认 harness、#1456 的四个待讨论点按建议定（见[已定事项](#已定事项)）。「mobe 是不是一个 Agent」尚待一起讨论，见[讨论](#mobe-是不是一个-agent)；与它相关的步骤标「待讨论」。本文不改变任何已上线行为，实现另开 `impl` 议题。
+> **状态**　设计稿，供 #1456 评审。负责人 2026-12-20 已定：侧栏按对象合并、「Agent 本体」改称默认 harness、#1456 的四个待讨论点按建议定（见[已定事项](#已定事项)）。「mobe 是不是一个 Agent」负责人已给出大部分回答，只有「能否删除主 Agent」仍待决定，见[该节](#mobe-是不是一个-agent)。本文不改变任何已上线行为，实现另开 `impl` 议题。
 
 本文写两条旅程：**Agent 旅程**（A1–E4，创建、选 harness 和模型、首次对话、拉进群、修改和停用），以及**本机模型账号旅程**（M1–M6）。每一步同时写 GUI 操作和对应的 `mobe` 命令。CLI 缺命令或命名与 GUI 不一致的地方列为缺口。格式参照 #1265。
 
@@ -13,6 +13,7 @@
 3. 「Agent 本体」改称**默认 harness**。GUI 改动由另一位 worker 实施，须与本旅程对齐。
 4. v1 旅程限定为「创建 → 选 harness 与模型 → 首次对话 → 拉进群 → 改配置 / 停用」。done/ask 交接和外部平台推送留到 v2。
 5. 「为 mobe 配置 AI 引擎」实际配置的是本机模型账号，现有 GUI 的说法是错的，需要单独的旅程（本文第二部分）。
+6. mobe 是侧栏左上角置顶的主 Agent：普通 Agent 加「主 Agent」标记，每台设备一个，登录后创建且没有 harness，可改名（详见[该节](#mobe-是不是一个-agent)）。
 
 ## 用词
 
@@ -46,7 +47,7 @@ GUI 和 CLI 用同一套名词。帮助文本、按钮、错误提示都按下�
 
 | 步骤 | 初态 | GUI 操作 | CLI 命令 | 期望 | 失败处理 | 需要 |
 | --- | --- | --- | --- | --- | --- | --- |
-| A1 打开 mobe（待讨论） | S0 或 S1，首次使用 | 点侧栏的 mobe 头像 | `mobe message send --to <mobe 的地址> "…"`（mobe 有地址之后） | 按讨论结果二选一：mobe 是普通 Agent 时，直接打开和 mobe 的对话；mobe 还没有 harness 时，对话上方提示「给 mobe 选一个 harness」，输入的草稿保留。如果保持现状，则改名为「提问」，不再暗示 mobe 会回答 | 读取失败可以重试，不能显示成「未配置」。草稿保留 | 见[讨论](#mobe-是不是一个-agent) |
+| A1 打开 mobe | S0 或 S1，首次使用；登录后 mobe 已存在，没有 harness | 点侧栏左上角的 mobe | `mobe message send --to <mobe 的名字或地址> "…"`；**CLI 缺口 G11**：没有按「主 Agent」标记找到 mobe 的写法（如 `mobe agent list --main`） | 直接打开和 mobe 的对话。mobe 还没有 harness 时，对话上方提示「给 mobe 选一个 harness」，进入 B1；输入的草稿保留 | 读取失败可以重试，不能显示成「未配置」。草稿保留 | daemon：登录后按标记幂等创建主 Agent。契约：`agent.list` 返回主 Agent 标记。GUI：`MobeCard` 直接打开对话，不再经「选择接收人」 |
 | A2 创建 Agent | 任一 | 新建 → 创建 Agent，填名字，可选职责、头像、工作目录 | `mobe agent create --name <名字> [--cwd <目录>]` | 创建后停在这个 Agent 的设置页「运行」一节，提示「选一个 harness 才能对话」。通讯录出现它；侧栏只有在它有了对话之后才出现 | 名字被占用时说明原因，保留表单。结果未知时先刷新列表核对，不自动重提（沿用[创建后入口](../../agent-created-entry.md)） | 现有 `agent.create`。GUI：创建后直达运行一节 |
 | B1 选默认 harness | A2 之后 | 「运行」→ 选择 harness → Claude Code / Codex / Pi | `mobe agent create … --preferred-harness <harness>`，或之后由 B4 的 `mobe agent start <harness> --name <名字>` 决定 | 所选 harness 成为默认 harness，也是入口。本机缺这个程序时，就地显示安装（第三方依赖） | 安装失败只重试安装，不改已有设置 | 现有 `user.provider.tools.*`。**CLI 缺口 G1**：没有安装或检查第三方依赖的命令 |
 | B2 确认本机模型账号 | 所选 harness 还没有可用账号 | 在同一页点「添加本机模型账号」，进入 M2 或 M3，完成后回到原页 | `mobe provider login <服务商> [--subscription \| --stdin]` | 授权后回到原页，模型列表自动刷新。账号属于这台设备，不属于这个 Agent | 授权、保存分别报告结果。超时或结果未知时给「重新检查」，不重复登录 | 现有 `user.provider.login*`。GUI：嵌入 M2/M3，不跳到别的页面 |
@@ -60,7 +61,7 @@ GUI 和 CLI 用同一套名词。帮助文本、按钮、错误提示都按下�
 | E2 添加附加 harness | 已有默认 harness | 「运行」→「＋ 添加 harness」，填名字，选 harness 和模型 | **CLI 缺口 G6**：只能写一个 JSON 片段后 `mobe agent cell apply <名字> --expected-revision <n> --file <文件>`，再 `mobe agent model configure … --member <名字>` | 新的附加 harness 列在默认 harness 下面。**入口保持不变**。用户可以单选更换入口 | 不会因为添加而出现「请先选择入口成员」导致无法启用 | GUI：添加时保留原入口（写入 `cell.entry`）。daemon 可选：入口为空时写入原入口。CLI：新增 `mobe agent harness add\|remove\|list` |
 | E3 更换入口 | S3 | 「运行」→ 在某个 harness 上选「设为入口」 | **CLI 缺口 G7**：只能用 `agent cell apply` 改 `cell.entry` | 之后发给 Agent 的消息由新入口接收，仍以 Agent 身份回复 | 新入口没有模型或不在线时不允许切换，并说明原因 | CLI：新增 `mobe agent entry set <名字> <harness 名>` |
 | E4 停用 | Agent 运行中 | Agent 设置 → 停用 | `mobe agent stop <名字>` | 状态变为未运行。对话仍可阅读，发送时提示「Agent 已停用，启用后回复」 | 停止结果未知时先读状态，不重复停止 | 现有 `agent.stop`。GUI：对话页显示停用状态 |
-| E5 删除 | 自建 Agent | Agent 设置 → 删除，确认 | `mobe agent destroy <名字> --yes` | Agent 从列表、通讯录和侧栏消失，群里显示已离开 | 删除前用 `agent.destroy.preview` 列出影响。mobe 是否可以删除见讨论 | 现有 `agent.destroy`、`agent.destroy.preview`。**CLI 缺口 G8**：CLI 没有删除前预览 |
+| E5 删除 | 自建 Agent（主 Agent 见右） | Agent 设置 → 删除，确认 | `mobe agent destroy <名字> --yes` | Agent 从列表、通讯录和侧栏消失，群里显示已离开。主 Agent 能否删除**待负责人决定**（[方案 A/B](#仍待负责人决定能否删除主-agent)） | 删除前用 `agent.destroy.preview` 列出影响 | 现有 `agent.destroy`、`agent.destroy.preview`。**CLI 缺口 G8**：CLI 没有删除前预览 |
 
 ### CLI 缺口与命名差异
 
@@ -74,6 +75,7 @@ GUI 和 CLI 用同一套名词。帮助文本、按钮、错误提示都按下�
 | G6 | 增删 harness 只能写 cell JSON | `mobe agent harness add <Agent> <名字> --harness <harness>`、`remove`、`list` |
 | G7 | 换入口只能写 cell JSON | `mobe agent entry set <Agent> <harness 名>` |
 | G8 | 删除前没有预览 | `mobe agent destroy --dry-run` |
+| G11 | 没有按主 Agent 标记找到 mobe 的写法 | `mobe agent list --main`，或接受 `main` 作为 Agent 选择符 |
 | N1 | CLI 用 `--member`，GUI 将用「附加 harness」 | 帮助文本写「附加 harness 的名字」，参数名保留 `--member` 作兼容，新命令用 `harness` |
 | N2 | `agent start` 的参数叫 `harness_kind`，`agent create` 叫 `--preferred-harness` | 帮助文本统一说「harness」，`--preferred-harness` 说明为「默认 harness」 |
 | N3 | `agent create --provider/--model` 是创建时的偏好，与本机模型账号和 B3 选模型不是一回事 | 帮助文本说明它只是偏好，模型以 `agent model configure` 为准 |
@@ -105,11 +107,11 @@ GUI 和 CLI 用同一套名词。帮助文本、按钮、错误提示都按下�
 | M6 删除 | 有账号 | 账号行 → 删除，确认 | `mobe provider logout <服务商> --key-id <编号> \| --account-id <编号> --yes` | 列表少一行。正在用这个账号的 Agent 在设置里提示需要换模型 | 删除前列出受影响的 Agent | 现有 `user.provider.logout`。GUI/daemon：删除前列出受影响的 Agent |
 | M7 被 Agent 使用 | 有账号 | 在任一 Agent 的「运行」里选模型（B3） | 同 B3 | 所有 Agent 的模型列表都来自本机模型账号；同一个账号可被多个 Agent 使用 | 同 B3 | 同 B3 |
 
-首次使用：登录后的首页不再叫「为 mobe 配置 AI 引擎」。按 [mobe 是不是一个 Agent](#mobe-是不是一个-agent) 的结论二选一：mobe 是 Agent，首页就是 A1（给 mobe 选 harness，缺账号时就地进入 M2/M3）；mobe 不是 Agent，首页提供「添加本机模型账号」和「创建 Agent」两个入口。
+首次使用：登录后的首页不再叫「为 mobe 配置 AI 引擎」。登录后 mobe 已经存在（见[下一节](#mobe-是不是一个-agent)），首页就是 A1：给 mobe 选 harness，缺账号时就地进入 M2/M3。
 
 ## mobe 是不是一个 Agent
 
-本节只列事实和待定问题，不做决定。起点是负责人的看法：**mobe 就是一个普通的 Agent，只是被加入了个人组织之中。**
+负责人 2026-12-20 的看法：**mobe 就是一个普通的 Agent，只是被加入了个人组织之中。** 下面先列今天的实现和组织模型中的对应物，再列负责人已经给出的回答，最后是仍待决定的一项。
 
 ### 今天的实现
 
@@ -126,33 +128,29 @@ GUI 和 CLI 用同一套名词。帮助文本、按钮、错误提示都按下�
 | 个人组织 | 登录后自动获得的默认组织，**就是一个普通根组织**，只有本人是人类成员，名字是「<用户名>的个人组织」。每个账号一个（BetterAuth 登记表对 `type = personal` 按创建者唯一） | [决策 d-ordinary-org](../../../reference/decisions.md#d-ordinary-org)；[Tailnet 统一设计](../../tailnet-module-unification-2026-12-12.md) 2026-12-14 裁定；`src/mobe/core/app/daemon_wiring/onboarding/org_registry.py`（默认名称） |
 | 个人空间 | 已无独立的个人空间：个人组织的收件存储已删除，本机凭据和 owner 记录只在本机 `state/` 下 | `contract/daemon-request/README.md`「Org membership receiver and binding semantics」 |
 | Agent 的组织归属 | Agent 可以零归属，`agent.create` 不接受组织参数。组织的 Agent 列表由人类成员发布的 Agent 汇总得出，不需要 Agent 逐个加入。显式归属写入保留为后续设计 | [Agent 与组织归属](../../agent-org-membership-2026-11-18.md)；[决策 d-org-membership](../../../reference/decisions.md#d-org-membership)（已退役） |
-| user agent `mobe-user` | 每台已登录设备各有一个，彼此 id 不同；代表本人，没有 harness 成员，不在列表中显示，名字保留不许他人占用。旧的兜底收件职责已被绑定 UID 取代 | `src/mobe/core/domain/cells/user_agent/naming.py` 文件头；[决策 d-user-agent](../../../reference/decisions.md#d-user-agent)（已被取代） |
 | 默认 harness | 每个普通 Agent 的 cell 自动含一个以 Agent 地址为名的 harness | `src/mobe/core/domain/cells/runtime/agents.py` `agent_cell_spec` |
 
 按这张表，「mobe 是一个普通 Agent，被加入个人组织」在今天的数据上意味着：mobe 是本人的一个普通 Agent cell；因为个人组织的人类成员只有本人，它自然出现在个人组织的 Agent 列表中，不需要新的归属机制。
 
-### 如果 mobe 是普通 Agent，会改变什么
+### 负责人已给出的回答（2026-12-20）
 
-| 方面 | 需要回答或改变的地方 |
-| --- | --- |
-| 创建与幂等 | 什么时候创建：登录后自动、首次使用时、还是用户点「给 mobe 选 harness」时。重复触发不能建出两个 mobe，需要一个可识别的标记（例如创建模板加 `agent.role`，与 user agent 用同一套机制），而不是靠名字 |
-| 每台设备一个还是每个账号一个 | Agent 今天属于创建它的设备（地址含设备号）。每设备一个最简单，但换设备后是另一个 mobe、历史不跟随。每账号一个需要跨设备迁移或只在一台设备运行（`agent teleport` 已有雏形）。个人组织是每账号一个 |
-| 改名和删除 | 能否改名（`agent rename` 现有），能否删除；删除后是否自动重建，还是只允许停用 |
-| 最近对话和通讯录 | mobe 头像打开的就是 mobe 的对话；侧栏按对象合并后，mobe 只占一行（或固定在顶部，不在「最近」里重复）。通讯录里是否显示 mobe |
-| 首次使用 | 「为 mobe 配置 AI 引擎」改为「给 mobe 选一个 harness」（A1 + B1–B4），缺账号时就地完成本机模型账号（M2/M3） |
-| 与 user agent 的关系 | `mobe-user` 代表本人、没有 harness。mobe 代表本人的助手、有 harness。两者是否合并，还是保持两个 |
-| 与其他自建 Agent 的关系 | mobe 与自建 Agent 的唯一区别是由系统预先创建并固定在侧栏顶部；配置页、命令和能力完全相同 |
-| 已有决定 | 推翻反馈 11 的「没有新增内置助手」。合入前需在决策索引登记新决定，并把反馈 11 的处理标为被取代 |
+| 方面 | 回答 | 对旅程和实现的含义 |
+| --- | --- | --- |
+| mobe 是什么 | mobe 是侧栏左上角置顶的那个 Agent：一个**普通 Agent，带「主 Agent」标记**。系统按标记识别它，不按名字。默认名字是 mobe，可以随意改名 | 配置页、命令和能力与其他 Agent 完全相同。daemon 在 Agent 记录上保存标记，`agent.list` 返回它，GUI 和 CLI 按标记找主 Agent。改名（`mobe agent rename`）不影响识别 |
+| 每台设备一个 | 每台设备一个，登录后创建，创建时**没有 harness** | 登录完成后由 daemon 幂等创建（按标记判断是否已存在，重复登录不会建出第二个）。没有 harness 时 mobe 已有地址和对话，但不能回复，A1 引导用户选 harness。换设备后是另一个 mobe，历史不跟随 |
+| `mobe-user` | `mobe-user`（代表本人的内部 Agent，没有 harness）只在内部使用，从不显示，不进入界面和本旅程 | 本文其余部分不再提及它。主 Agent 与 `mobe-user` 是两个不同的 Agent |
+| 组织归属 | 不显式写入组织归属 | 沿用「人类成员发布的 Agent 自动出现在组织中」，主 Agent 因此出现在个人组织里 |
+| 侧栏和通讯录 | 侧栏顶部置顶，不在「最近」列表里重复；通讯录里与其他 Agent 一样正常列出 | 侧栏按对象合并时排除主 Agent；通讯录不做特殊处理 |
+| 已有决定 | 以上推翻反馈 11 的「没有新增内置助手」 | 决策索引 [d-agent-journey](../../../reference/decisions.md#d-agent-journey) 已登记。`QuestionPicker`「选择接收人」不再是 mobe 头像的入口 |
 
-### 需要一起决定的问题
+### 仍待负责人决定：能否删除主 Agent
 
-1. mobe 是否就是普通 Agent（负责人的倾向），还是保持「转给个人 Agent」并改名？
-2. 每台设备一个 mobe，还是每个账号一个？若每账号一个，它运行在哪台设备，换设备时历史如何跟随？
-3. 什么时候创建 mobe：登录后自动，还是用户第一次选 harness 时？
-4. mobe 能否改名、删除？删除后是否重建？
-5. mobe 与 `mobe-user`（代表本人的 user agent）是什么关系？
-6. 「被加入个人组织」是否需要显式写入归属，还是沿用「人类成员发布的 Agent 自动出现在组织中」？
-7. 通讯录和侧栏里 mobe 如何呈现：固定在顶部，还是和其他对象一样按最近排序？
+| 方案 | 内容 | 影响 |
+| --- | --- | --- |
+| A（协调者推荐） | 主 Agent 不能删除，只能停用和重置。重置清除它的 harness、模型和工作目录设置，保留身份 | E5 对主 Agent 不显示「删除」，改为「重置」；`mobe agent destroy` 对主 Agent 拒绝并说明原因；侧栏顶部永远有 mobe |
+| B | 可以删除，删除后在「新建」中出现「重新创建 mobe」 | 删除后侧栏顶部为空，「新建」多一项；重新创建得到一个新的身份和空的历史；daemon 登录后不再自动补建 |
+
+**状态：等待负责人选择 A 或 B。** 选定后更新 E5 一行和决策索引。
 
 ## 验收记录方式
 
