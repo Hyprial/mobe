@@ -167,7 +167,7 @@ def test_the_daemon_runs_a_gateway_pass_after_each_scheduled_reconcile(
         def __init__(self, state_dir: Path) -> None:
             calls.append(("built", state_dir))
 
-        def reconcile(self, wanted: dict, held: Any) -> dict:
+        def reconcile(self, wanted: dict, held: Any, *, diagnostics: dict) -> dict:
             calls.append(("reconcile", wanted, held.__self__))
             return {}
 
@@ -190,7 +190,7 @@ def test_no_pass_before_the_consumer_has_a_view() -> None:
             return None
 
     class Refuse:
-        def reconcile(self, wanted: dict, held: Any) -> dict:
+        def reconcile(self, wanted: dict, held: Any, *, diagnostics: dict) -> dict:
             raise AssertionError("reconciled without a view")
 
     GatewayPass(Unsettled(), Refuse(), lambda *args, **fields: None)(lambda origin: "pending")
@@ -206,7 +206,7 @@ def test_a_state_that_needs_attention_is_a_warning() -> None:
             return view
 
     class Gateways:
-        def reconcile(self, wanted: dict, held: Any) -> dict:
+        def reconcile(self, wanted: dict, held: Any, *, diagnostics: dict) -> dict:
             return next(states)
 
     run = GatewayPass(Source(), Gateways(), lambda *args, **fields: events.append((*args, fields)))

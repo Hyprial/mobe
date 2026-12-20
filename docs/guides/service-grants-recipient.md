@@ -175,7 +175,7 @@ mobe agent secret grant <agent> \
 
 哪些 provider 是 daemon 建的，记在私有台账 `state/service-grants/gateway-ledger.json`（0600）里，每行是一份授权的 `[org, 授权人, grantId]`，没有 Key。daemon 在保存 provider 之前先写台账，确认 provider 已删掉之后才删这一行，所以停机或崩溃之后重启也能找回要撤的 provider。
 
-每次 provider 的状态变化，daemon 记一条 `service.grant.gateway.state`（组件 `service`，字段 org、授权人、grantId、state；状态不变时不重复记）：
+在组件 `service` 的 `service.grant.gateway.state` 事件中，用 `org`、`grantor` 和 `grantId` 找到同一份授权。每当 `state` 或脱敏后的故障阶段、原因发生变化，daemon 记录一次。
 
 | 状态 | 级别 | 含义 | provider |
 | --- | --- | --- | --- |
@@ -184,8 +184,17 @@ mobe agent secret grant <agent> \
 | `removed` | info | 这份授权不再给本机提供可连接的服务：撤销、到期、本机离开 org、授权人取消暴露，或授权人的设备行缺失、冲突（第 5 节的拒绝） | 已撤下 |
 | `held` | info | 授权只是暂时读不到：所在 org 读不出、授权人目录超出读取上限，或授权依赖的设备内容还没同步到 | 原样保留，不撤 |
 | `unavailable` | warn | 本机台账读不出或写不进，或 Magpie 暂时不可用、保存结果未知 | 台账读写失败时不碰 Magpie；保存失败时可能已存在，台账照记；下一周期重试 |
-| `withdrawing` | warn | 撤下失败或撤下之后读回仍在 | 台账保留，下一周期重试；不算撤回成功 |
+| `withdrawing` | warn | 撤下失败、读回仍在或台账清理未写入 | 下一周期核对台账及 provider，等待确认清理完成 |
 | `conflict` | warn | 这个 id 下的对象已被改过（名字、preset、Key 或 `chat` 不再是 daemon 写的样子），或者不是 daemon 建的 | daemon 放手：不改、不删，之后也不再管理 |
+
+映射能返回模型回答，只能说明这条连接可用。要确认本机 provider 已配置，请查同一授权的 `ready` 事件，再用本机 provider 调用一次。
+
+遇到警告时，可根据 `step` 和 `reason` 定位问题。
+
+- `ledger-read` 或 `ledger-write` 表示台账读取、预登记或清理受阻。先检查本机的存储和访问权限，保留台账。
+- `management` 表示访问本机 Magpie、读取目录或检查已有 provider 时遇到问题。`gateway_timeout` 表示等待网关响应超时，`gateway_offline` 表示网关离线，`authorization_rejected` 提示检查管理授权。
+- `save` 或 `delete` 表示管理请求没有成功返回。`save-readback` 或 `delete-readback` 表示返回的目录无法确认操作结果。遇到 `outcome_unknown` 时保留现场，等下一轮自动复查，避免重复操作。
+- `unknown` 表示没有可安全记录的分类。恢复后正常状态不带上一次的故障信息。日志不会附上本机路径、密钥或接口报文。
 
 每个状态与级别、连接后建立、撤销与到期后撤下、org 读不出时保留，都有测试实测，Magpie 一侧用的是测试替身：`tests/core/edge/adapters/provider/magpie/test_grant_provider.py`、`tests/daemon/service_grants/gateway_kind/test_gateway_lifecycle.py`。离开 org、取消暴露与设备行缺失、冲突走同一条路径：授权从接收方的快照里消失，与第 4 节收回 Key 的判定相同（**读代码推断**，没有逐项的模型网关用例）。
 
@@ -194,7 +203,8 @@ mobe agent secret grant <agent> \
 - 持有有效授权的设备可以用授权人网关暴露的**全部模型**；授权人的 Magpie 把这些用量记在授权人自己名下，不区分是哪台设备调用的（KP-223 关闭时记录的已知后果）。
 - daemon 停机时不撤 provider。停机期间映射也不在了，用这个 provider 的请求连不上。下次启动后第一次同步按授权快照和台账收回或更新它（**实测**：同上 `test_grant_provider.py` 的重启用例）。
 - 不要手工改这个 provider：改了以后 daemon 判为 `conflict` 并放手，授权失效时也不会替你删。手工删掉的，授权仍有效时下一周期会重建（**读代码推断**）。
-- 这个 provider 的模型在本机 Magpie 模型目录里叫什么、agent 怎样选用它，以及整条链路在两端真实 Magpie 上是否如上运行，都还没有实测：UNKNOWN，由 E2E-033 模型分支验收。
+- [同账号双机实测](../notes/received-grants-1266-2026-12-21/README.md)使用两端真实 Magpie 和受控模型上游，覆盖网页连接、映射与接收端 provider 调用以及撤销。[接收端故障实测](../notes/grant-gateway-diagnostics-1267-2026-12-21/README.md)还覆盖管理接口超时、恢复与撤下等待。
+- 真实模型在目录中的命名和 agent 选用过程仍为 UNKNOWN。完整 E2E-033 三方验收仍为 BLOCKED，缺少三个独立的预发布账号会话和获批验收配置。
 
 #### 3b. 模型网关按普通服务授权时怎样使用
 
