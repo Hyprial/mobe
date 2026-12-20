@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mobe_transport::{SampleKind, Sink, Transport, TransportConfig, TransportSample};
@@ -136,6 +138,90 @@ fn unix_sessions_query_multiple_intersecting_replies() {
     assert_eq!(samples.len(), 2);
     assert!(samples.iter().any(|sample| sample.payload == b"one"));
     assert!(samples.iter().any(|sample| sample.payload == b"two"));
+
+    registration.close();
+    client.close(Some(Duration::from_secs(5))).unwrap();
+    listener.close(Some(Duration::from_secs(5))).unwrap();
+    let _ = std::fs::remove_file(socket);
+}
+
+#[test]
+fn unix_query_handler_error_replies_once_without_rerunning_handler() {
+    let (listener, endpoint, socket) = unix_listener();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let handler_calls = Arc::clone(&calls);
+    let mut registration = listener
+        .declare_queryable(
+            "mobe/v1/org/request/node",
+            Box::new(move |_| {
+                handler_calls.fetch_add(1, Ordering::SeqCst);
+                Err(mobe_transport::TransportError::Native(
+                    "handler failed".to_owned(),
+                ))
+            }),
+            43,
+        )
+        .unwrap();
+    let client = Transport::new(TransportConfig {
+        connect: vec![endpoint],
+        ..TransportConfig::default()
+    });
+    let mut errors = Vec::new();
+
+    let samples = client
+        .get(
+            "mobe/v1/org/request/node",
+            Duration::from_secs(5),
+            Some(&mut errors),
+            false,
+        )
+        .unwrap();
+
+    assert!(samples.is_empty());
+    assert_eq!(errors, vec!["QUERY_HANDLER_FAILED"]);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    registration.close();
+    client.close(Some(Duration::from_secs(5))).unwrap();
+    listener.close(Some(Duration::from_secs(5))).unwrap();
+    let _ = std::fs::remove_file(socket);
+}
+
+#[test]
+fn unix_query_handler_reports_disjoint_reply_after_valid_reply() {
+    let (listener, endpoint, socket) = unix_listener();
+    let mut registration = listener
+        .declare_query_handler(
+            "mobe/v1/org/fs/blob/*",
+            Box::new(|_, _| {
+                Ok(vec![
+                    ("mobe/v1/org/fs/blob/one".to_owned(), b"one".to_vec()),
+                    ("mobe/v1/org/request/node".to_owned(), b"wrong".to_vec()),
+                ])
+            }),
+            47,
+        )
+        .unwrap();
+    let client = Transport::new(TransportConfig {
+        connect: vec![endpoint],
+        ..TransportConfig::default()
+    });
+    let mut errors = Vec::new();
+
+    let samples = client
+        .query(
+            "mobe/v1/org/fs/blob/*",
+            b"request",
+            Duration::from_secs(5),
+            Some(&mut errors),
+            true,
+        )
+        .unwrap();
+
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].key, "mobe/v1/org/fs/blob/one");
+    assert_eq!(samples[0].payload, b"one");
+    assert_eq!(errors, vec!["QUERY_HANDLER_FAILED"]);
 
     registration.close();
     client.close(Some(Duration::from_secs(5))).unwrap();
