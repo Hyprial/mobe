@@ -64,13 +64,15 @@ fn session_factory_is_injectable_without_exposing_zenoh() {
 fn registration_and_sink_have_callback_safe_shapes() {
     let sink: Arc<dyn Sink> = Arc::new(TestSink);
     let transport = Transport::new(TransportConfig::default());
-    let mut registration = transport.subscribe("mobe/v1/inbox/**", sink, 1).unwrap();
+    let mut registration = transport.subscribe("mobe/v1/inbox/*/**", sink, 1).unwrap();
     registration.close();
+    assert_eq!(transport.callback_overflow_count(), 0);
 }
 
 #[test]
 fn operation_signatures_are_byte_oriented() {
-    let transport = Transport::new(TransportConfig::default());
+    let transport =
+        Transport::with_factory(TransportConfig::default(), Arc::new(TestFactory)).unwrap();
     transport
         .put("mobe/v1/inbox/actor/message", b"payload")
         .unwrap_err();
@@ -79,7 +81,7 @@ fn operation_signatures_are_byte_oriented() {
         .unwrap_err();
     transport
         .query(
-            "mobe/v1/org/request/node",
+            "mobe/v1/agent-teleport/node/chunk/id",
             b"payload",
             Duration::from_secs(1),
             None,

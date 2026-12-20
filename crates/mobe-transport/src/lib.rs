@@ -1,10 +1,18 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub mod config;
 pub mod diagnostics;
+mod events;
+mod keys;
+mod lanes;
+mod query;
 pub mod recovery;
+pub mod session;
+
+pub use session::{Registration, Session, SessionFactory};
 
 pub type TransportResult<T> = Result<T, TransportError>;
 
@@ -55,7 +63,7 @@ pub struct TransportSample {
     pub generation: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum TransportEvent {
     SessionOpened,
     SessionClosed,
@@ -133,76 +141,29 @@ pub trait Sink: Send + Sync {
     fn send(&self, sample: TransportSample);
 }
 
-pub trait Session: Send {
-    fn close(&mut self, deadline: Option<Duration>) -> TransportResult<()>;
-
-    fn put(&mut self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
-        Err(TransportError::Native(
-            "session operation unavailable".to_owned(),
-        ))
-    }
-
-    fn declare(&mut self, _key: &str, _generation: u64) -> TransportResult<()> {
-        Ok(())
-    }
-}
-
-pub trait SessionFactory: Send + Sync {
-    fn open(&self, config: &TransportConfig) -> TransportResult<Box<dyn Session>>;
-    fn close(&self, session: Box<dyn Session>, deadline: Option<Duration>) -> TransportResult<()>;
-}
-
-pub struct Registration {
-    active: bool,
-}
-
-impl Registration {
-    fn new() -> Self {
-        Self { active: true }
-    }
-
-    pub fn close(&mut self) {
-        self.active = false;
-    }
-}
-
-struct UnimplementedSessionFactory;
-
-impl SessionFactory for UnimplementedSessionFactory {
-    fn open(&self, _config: &TransportConfig) -> TransportResult<Box<dyn Session>> {
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
-    }
-
-    fn close(
-        &self,
-        _session: Box<dyn Session>,
-        _deadline: Option<Duration>,
-    ) -> TransportResult<()> {
-        Ok(())
-    }
-}
-
 pub struct Transport {
     config: TransportConfig,
     factory: Arc<dyn SessionFactory>,
+    session: Mutex<Option<Box<dyn Session>>>,
     closed: AtomicBool,
 }
 
 impl Transport {
     pub fn new(config: TransportConfig) -> Self {
-        Self::with_factory(config, Arc::new(UnimplementedSessionFactory))
-            .expect("the default skeleton factory is always valid")
+        Self::with_factory(config, Arc::new(session::ZenohSessionFactory))
+            .expect("the default transport configuration should open")
     }
 
     pub fn with_factory(
         config: TransportConfig,
         factory: Arc<dyn SessionFactory>,
     ) -> TransportResult<Self> {
+        config.validate()?;
+        let session = factory.open(&config)?;
         Ok(Self {
             config,
             factory,
+            session: Mutex::new(Some(session)),
             closed: AtomicBool::new(false),
         })
     }
@@ -212,104 +173,200 @@ impl Transport {
     }
 
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
-        let _ = deadline;
-        self.closed.store(true, Ordering::Release);
-        Ok(())
+        if self.closed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        let Some(session) = session.take() else {
+            self.closed.store(true, Ordering::Release);
+            return Ok(());
+        };
+        let result = self.factory.close(session, deadline);
+        if result.is_ok() {
+            self.closed.store(true, Ordering::Release);
+        }
+        result
     }
 
-    pub fn put(&self, _key_expr: &str, _payload: &[u8]) -> TransportResult<()> {
+    pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
+        keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .put(key_expr, payload)
     }
 
     pub fn get(
         &self,
-        _key_expr: &str,
-        _timeout: Duration,
-        _errors: Option<&mut Vec<String>>,
-        _all_replies: bool,
+        key_expr: &str,
+        timeout: Duration,
+        errors: Option<&mut Vec<String>>,
+        all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
+        keys::validate_key(key_expr, keys::Operation::Get)?;
         self.ensure_open()?;
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .get(key_expr, timeout, all_replies, errors)
     }
 
     pub fn query(
         &self,
-        _key_expr: &str,
-        _payload: &[u8],
-        _timeout: Duration,
-        _errors: Option<&mut Vec<String>>,
-        _all_replies: bool,
+        key_expr: &str,
+        payload: &[u8],
+        timeout: Duration,
+        errors: Option<&mut Vec<String>>,
+        all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
+        keys::validate_key(key_expr, keys::Operation::Query)?;
         self.ensure_open()?;
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session.as_mut().ok_or(TransportError::Closed)?.query(
+            key_expr,
+            payload,
+            timeout,
+            all_replies,
+            errors,
+        )
     }
 
     pub fn get_liveliness(
         &self,
-        _key_expr: &str,
-        _timeout: Duration,
+        key_expr: &str,
+        timeout: Duration,
     ) -> TransportResult<Vec<TransportSample>> {
+        keys::validate_key(key_expr, keys::Operation::GetLiveliness)?;
         self.ensure_open()?;
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .get_liveliness(key_expr, timeout)
     }
 
     pub fn subscribe(
         &self,
-        _key_expr: &str,
-        _sink: Arc<dyn Sink>,
-        _generation: u64,
+        key_expr: &str,
+        sink: Arc<dyn Sink>,
+        generation: u64,
     ) -> TransportResult<Registration> {
+        keys::validate_key(key_expr, keys::Operation::Subscribe)?;
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .subscribe(key_expr, sink, generation)
     }
 
     pub fn declare_queryable(
         &self,
-        _key_expr: &str,
-        _handler: QueryableHandler,
-        _generation: u64,
+        key_expr: &str,
+        handler: QueryableHandler,
+        generation: u64,
     ) -> TransportResult<Registration> {
+        keys::validate_key(key_expr, keys::Operation::Queryable)?;
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .declare_queryable(key_expr, handler, generation)
     }
 
     pub fn declare_query_handler(
         &self,
-        _key_expr: &str,
-        _handler: QueryHandler,
-        _generation: u64,
+        key_expr: &str,
+        handler: QueryHandler,
+        generation: u64,
     ) -> TransportResult<Registration> {
+        keys::validate_key(key_expr, keys::Operation::QueryHandler)?;
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .declare_query_handler(key_expr, handler, generation)
     }
 
-    pub fn declare_liveliness(
-        &self,
-        _key: &str,
-        _generation: u64,
-    ) -> TransportResult<Registration> {
+    pub fn declare_liveliness(&self, key: &str, generation: u64) -> TransportResult<Registration> {
+        keys::validate_key(key, keys::Operation::DeclareLiveliness)?;
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .declare_liveliness(key, generation)
     }
 
     pub fn observe_liveliness(
         &self,
-        _key_expr: &str,
-        _sink: Arc<dyn Sink>,
-        _history: bool,
-        _generation: u64,
+        key_expr: &str,
+        sink: Arc<dyn Sink>,
+        history: bool,
+        generation: u64,
     ) -> TransportResult<Registration> {
+        keys::validate_key(key_expr, keys::Operation::ObserveLiveliness)?;
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .observe_liveliness(key_expr, sink, history, generation)
+    }
+
+    pub fn callback_overflow_count(&self) -> u64 {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|session| {
+                session
+                    .as_ref()
+                    .map(|session| session.callback_overflow_count())
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn event_count(&self, event: TransportEvent) -> usize {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|session| session.as_ref().map(|session| session.event_count(event)))
+            .unwrap_or(0)
     }
 
     pub fn health(&self) -> HealthSnapshot {
