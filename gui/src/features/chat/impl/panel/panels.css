@@ -6,6 +6,7 @@
   display: flex;
   align-items: center;
   gap: var(--ui-space-3);
+  min-height: 48px;
 }
 
 .chat-panel__identity > div {
@@ -67,6 +68,14 @@
 .chat-panel__member-row > .ui-list-row {
   flex: 1;
   min-width: 0;
+  min-height: 51px;
+  padding-inline: var(--ui-space-3);
+}
+
+.chat-panel__member-row > .ui-switch {
+  flex: none;
+  min-width: 40px;
+  justify-content: flex-end;
 }
 
 .chat-panel__form {
@@ -113,10 +122,21 @@
   overflow-wrap: anywhere;
 }
 
-.chat-panel__actions,
-.chat-panel__role-actions {
+.chat-panel__actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ui-space-2);
   min-width: 0;
+}
+
+.chat-panel__role-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.chat-panel__role-actions > .ui-button {
+  width: 100%;
+  justify-content: center;
 }
