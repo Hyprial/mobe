@@ -3,10 +3,10 @@
 > **2026-11-10 owner 决定：PR CI 彻底不再做 E2E 影响检测。** `gate-pr-hygiene` 的
 > `Require a disposition for every affected E2E scenario` 步骤已删除，PR 模板也不再要求
 > 正文声明——**任何 PR 都不需要写 `E2E-Impact` / `E2E-Unknown`**。
-> 检测已落在 **E2E 定期执行（周期任务）**：`e2e-macos-isolated.yml` 与
-> `e2e-macos-credentialed.yml` 各自在场景循环前跑 `--validate-only` 结构校验（`schedule`
-> 触发时），PR 阶段不再有任何检查器调用。检查器、声明格式与覆盖表保留在树内，其中声明
-> 格式仅供历史参考，**没有任何 CI 路径会读取它**。
+> **现状（核实 2026-12-21）：没有任何 CI 调用检查器，包括 `--validate-only`。**
+> 原计划由 E2E 定期执行接入；现有的 `e2e-macos-isolated.yml` 与 `e2e-lark-credentialed.yml`
+> 只接受 dev 上的派发，没有 `schedule`，也不调用 `check_e2e_impact.py`。检查器、声明格式与
+> 覆盖表保留在树内，可本地运行；声明格式仅供历史参考，**没有任何 CI 路径会读取它**。
 
 检查器用于列出实现变更的影响范围与遗漏；实际场景是否通过，仍由固定源码 SHA 的独立执行
 证据回答。检测（声明完整）不等于运行成功，也不解除发布 hold。
@@ -37,8 +37,7 @@ uv run --no-project --python 3.12 python scripts/ci/check_e2e_impact.py \
 ## 声明格式（已退役：PR 正文不再使用）
 
 本节**已退役**：PR 正文的 `E2E-Impact` / `E2E-Unknown` 声明不再被任何 CI 读取，写与不写都不影响任何 PR。
-周期任务已接入（两个 macOS E2E workflow 的 `schedule` 路径），当前运行的是**结构校验**
-（runner/document 存在、`covers` 仍命中、依赖可解析），不是让作者逐场景写正文行；
+结构校验（runner/document 存在、`covers` 仍命中、依赖可解析）目前没有 CI 接入，见下文「CI 落点」；
 下面的声明格式只作为历史记录保留，解析器仍留在树内但没有任何 CI 调用点。
 
 ```text
@@ -81,12 +80,16 @@ URI 语义、会话租约和 CLI 等不一定改变 OpenAPI 结构的漂移，�
 
 ## CI 落点与可信边界
 
-`gate-pr-hygiene` 中的 E2E 检测步骤已删除，PR 阶段不再有任何检查器调用；同一 job 的
-base-owned hygiene 脚本、merge-tree、身份与 registry-union 门保持原样。
+**当前没有 CI 调用检查器（核实 2026-12-21）。** 内部 CI 的 `gate-pr-hygiene` 已随迁移退役，
+PR 阶段不调用它；`.github/workflows/` 中没有任何 workflow 运行
+`scripts/ci/check_e2e_impact.py`。两条 E2E workflow（`e2e-macos-isolated.yml`、
+`e2e-lark-credentialed.yml`）只接受 dev 上的派发，没有 `schedule`。需要时在本地运行：
 
-检测的唯一落点是 **两个 E2E 定期执行 workflow**（`e2e-macos-isolated.yml` 与
-`e2e-macos-credentialed.yml`）：`schedule` 触发时，在场景循环之前运行
-`scripts/ci/check_e2e_impact.py --repo . --validate-only`，只做结构校验。
+```bash
+uv run --no-project --python 3.12 python scripts/ci/check_e2e_impact.py --repo . --validate-only
+```
+
+以下是原计划接入定期执行时的设计，接入前不是现行行为。
 
 周期任务没有 PR 候选，因此**不区分 base/head**：检查器、`contract/e2e/scenarios.json`
 与 workflow 都来自同一次 fetch 的默认分支树，步骤只读该树——不执行分支或 PR 代码，也不

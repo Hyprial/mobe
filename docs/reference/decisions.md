@@ -53,6 +53,7 @@
 | <a id="d-user-agent"></a>本机用户 Agent 收件和兜底推送 | 2026-12-08 合入 | [现行契约](../../contract/daemon-request/README.md) | 被 [本机收件使用已绑定的 `user:u.<sub>`](#d-uid) 取代 | 用户目录、消息收件和 IM 教程 | 旧记录可查，不据此选择收件路由 |
 | <a id="d-display"></a>按显示名构造收件人 | 2026-12-08 合入 | [现行契约](../../contract/identity/user-cell.md) | 被 [本机收件使用已绑定的 `user:u.<sub>`](#d-uid) 取代 | message.send、routine、PAC | 查操作指南和技能，保留历史发送身份 |
 | <a id="d-uid"></a>本机收件使用已绑定的 `user:u.<sub>` | 2026-12-08 合入 | [现行契约](../../contract/identity/user-cell.md) | 生效中 | User Cell、本机 inbox | 队列受理、外部推送和已读取分别核实 |
+| <a id="d-recap-blocks"></a>小结是对话中的 `recap` 块：作者（含以触发回合身份更新的 Agent）是唯一能改正文和标签的人，每个 Agent 在每个对话复用一块；发布白名单由对话 owner 维护，Agent 只能发布自己的小结；动态是已发布小结块的实时视图，只对源对话的读者可见，编辑原块同步更新，可下架 | 2026-12-13 | [对话中的小结块与动态视图](../design/conversation-recap-blocks-2026-12-13.md) · #746 | 生效中，`feed.blocks.*` 已实现 | 对话、动态、GUI、[群聊与动态旅程](../design/user-journey/group-feed/blueprint.md) | 群聊与动态旧清单（2026-12-07/08）中成员点「总结新消息」、改他人小结、旧卡置灰续写和全组织可见与本设计冲突，待负责人与瑞华核对，见旅程缺口 GF-G1–G6 |
 | <a id="d-feed-device-recovery"></a>同一账号在获准设备上自动找回当前有权读取的已发布单聊与群聊小结 | 2026-12-18 | [动态跨设备读取](../design/feed-device-recovery-2026-12-18.md) · #1141 | 已定方向，待实现 | 补充动态视图和[本人设备历史](#d-agent-user-delivery) | 不自动授予组织准入，不复制整段对话。区分正在同步、部分可用和已确认的空列表。 |
 | <a id="d-agent-user-delivery"></a>同组织 Agent 主动私信走站内收件，本人原件回信和获准设备的历史同步分别核验 | 2026-12-18 | [设计与验收](../design/agent-user-delivery-2026-12-18.md) · #1254 | 已定方向，待实现 | 补充[本机收件](#d-uid)和 User Cell 设计第 5 节 | 保留原作者、组织席位和设备权限。外部推送回执不能结清站内消息，组织准入不授予私人空间读权。 |
 | <a id="d-pin-dm"></a>由固定机器人决定用户私信路径 | 2026-10-27 | [设计记录](../design/design-agent-bot-dm-2026-10-08.md) | 已退役 | 外部副本投递 | 核对实际回执，不推断固定路径 |
@@ -73,7 +74,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
-| <a id="d-device-tools"></a>当前设备的第三方依赖按需检测和安装 | 2026-12-17 | Issue #912、[双人演示交接](../design/user-journey/dual-demo-522/README.md)（#1177）、[四个本机操作员方法与安装契约](../../contract/identity/device-tools.md) | 提交评审，合入后约束实现 | 登录与协作不依赖个人 AI。仅本机操作员可发起检测、批准安装、查询和取消。每个 daemon 同时一个任务，安装与服务、授权和模型绑定分开核对 | 逐项确认 Magpie 固定资产、适用条款和平台。回执失效后复检，禁止自动重发。未确认的资产仅提供手动指引 |
+| <a id="d-device-tools"></a>当前设备的第三方依赖按需检测和安装 | 2026-12-17 | Issue #912、[双人演示交接](../design/user-journey/dual-demo-522/README.md)（#1177）、[四个本机操作员方法与安装契约](../../contract/identity/device-tools.md) | 生效中 | 登录与协作不依赖个人 AI。仅本机操作员可发起检测、批准安装、查询和取消。每个 daemon 同时一个任务，安装与服务、授权和模型绑定分开核对 | 逐项确认 Magpie 固定资产、适用条款和平台。回执失效后复检，禁止自动重发。未确认的资产仅提供手动指引 |
 | <a id="d-org-authority-recovery"></a>多授权方的凭据刷新与复归设备成员补齐 | 2026-12-18 | [恢复设计](../design/org-authority-refresh-and-rejoin.md)（#1224） | 提交评审，合入后约束实现 | 由凭据层完成已开始的刷新。复归授权方从已信任的授权方补齐传输记录，再应用组织文档中的授权列表 | #1221、#1222。核对刷新中断、三端传输就绪与托管冷启动 |
 | <a id="d-daemon"></a>daemon 作为唯一常驻后端，GUI 先确保 daemon | 2026-11-15 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | bootstrap、GUI launcher | 关闭界面不停止 daemon |
 | <a id="d-login"></a>init 不登录，登录统一由 daemon 托管 | 2026-11-18 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | init、login、auth.relogin | 检查历史 CLI 和 HTTP 登录说明 |
@@ -150,7 +151,7 @@
 |---|---|---|---|---|---|
 | <a id="d-core-boundary-order"></a>core 边界账本按 Rust 迁移路径清偿：先 M7 收回组合根，再消息与目录路径、adapters、cells、runtime，最后公共面绕行与遗留转发器 | 2026-12-19 | #1324、[清偿设计](../design/core-boundary-burndown-2026-12-19.md)（负责人同意开工） | 方向已定，随实现推进 | `scripts/ci/module-boundary-baseline.json`、`src/mobe/core/`、四个遗留 `interface.py` | 账本只删不增；不放宽 A1–A8 与目标布局 |
 | <a id="d-forwarder-cli-residue"></a>第 7 片先把四个遗留转发器收缩到 CLI 残留，删除等第 8 步（M1）计划：CLI 对 core 的使用先改为 daemon 请求，只下移真正的线路词汇 | 2026-12-20 | #1338、[清偿设计第 3 节修订](../design/core-boundary-burndown-2026-12-19.md#3-切片与退出条件)（协调者认可） | 生效中，取代 [d-core-boundary-order](#d-core-boundary-order) 中第 7 片的做法与退出条件 | 四个遗留 `interface.py`、`scripts/ci/module-boundary-baseline.json` | 删除 shell、biz 须改门禁规则数据中的公共面登记，签核后才做 |
-| <a id="d-application-port"></a>edge.api 只按带类型的 application port 使用 app；端口归 `core/edge/api/ports`（使用方拥有），`core/app` 实现；门禁拒绝下划线与字符串名访问 | 2026-12-20 | #1357、[application port 设计](../design/application-port-2026-12-20.md) | 设计待评审 | `src/mobe/core/edge/api/`、`DaemonApplication`、测试替身 | 账本只减；在 Rust 移植 S1 之前完成 |
+| <a id="d-application-port"></a>edge.api 只按带类型的 application port 使用 app；端口归 `core/edge/api/ports`（使用方拥有），`core/app` 实现；门禁拒绝下划线与字符串名访问 | 2026-12-20 | #1357、[application port 设计](../design/application-port-2026-12-20.md) | 生效中，随实现推进（门禁 `check_application_port.py` 已在 gate 运行） | `src/mobe/core/edge/api/`、`DaemonApplication`、测试替身 | 账本只减；在 Rust 移植 S1 之前完成 |
 | <a id="d-tsnet"></a>独立 tsnet 边车及 E2E-022 | UNKNOWN | [变更记录 L894](../../CHANGELOG.md#L894) | 已退役 | 打包和组网 | 改用随 wheel 分发的 Tailcat |
 | <a id="d-orgfs-history"></a>OrgFS 历史列表、按历史版本读与查状态 | 2026-11-25 | [变更记录 L173](../../CHANGELOG.md#L173) | 已退役 | orgfs.history、read_at、stat_at | 当前视图正常读取 |
 | <a id="d-orgfs-purge"></a>历史内容全网清除和封禁 | 2026-11-25 | [变更记录 L171](../../CHANGELOG.md#L171) | 已退役 | OrgFS 删除语义 | 保留当前状态删除 |

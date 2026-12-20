@@ -34,13 +34,15 @@ echo '{"tool_input":{"command":"uv run pytest"}}' | .agents/hooks/enforce-uv.py
 
 ## 分支命名提醒
 
-本仓分支名用 `<type>/<slug>`（type 与提交类型同一套）。`branch-name-hint.py` 在
+本仓分支名用 `<type>/<slug>`，规则见 [CONTRIBUTING](../../CONTRIBUTING.md)。`branch-name-hint.py` 在
 **创建/切换分支**的命令上检查名字，不合规就往 stderr 打一条提醒，然后原样放行。
 
 - 覆盖的形状：`git checkout -b/-B/--branch NAME`、`git switch -c/-C/--create/--force-create NAME`、
   `git worktree add -b/-B NAME`、`git branch NAME`。
 - **只提醒、不阻断**：解析异常、命令形状拿不准、`git branch` 列分支、`git checkout` 切已有分支，一律静默放行。
-- 前缀全表在脚本的 `ALLOWED_PREFIXES`（2026-10-13 按 origin 远端 ref 实测统计）。
+- hook 认的前缀全表在脚本的 `ALLOWED_PREFIXES`（2026-10-13 按 origin 远端 ref 实测统计），
+  与提交类型不是同一套：它含 `work`、`bb`、`wk`、`scratch`、`spike`、`legs`、`promote` 等非提交类型，
+  不含 `chore`、`design-implementation`。用这两个前缀建分支会收到提醒，可忽略。
 
 注册方式与 `enforce-uv.py` 相同：Claude Code 见 `.claude/settings.json`（项目级，
 已就地生效）；codex 见 `codex-hook.toml` 的两段片段（需把绝对路径填对后并入

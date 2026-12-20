@@ -5,8 +5,12 @@
 
 ## 在 dev 启用 contributing-rules
 
-2026-12-17 核对时，`dev` 已要求 `gate`、`actor-turn-waits`（GitHub Actions，应用 ID 15368），
-`main` 只要求 `gate`。两者均未要求旧名 `pr-hygiene`。切换顺序如下。
+已完成。2026-12-21 用 `gh api repos/{owner}/{repo}/rules/branches/dev` 回读：`dev` 要求
+`gate`、`no-new-blocking-waits`、`contributing-rules` 三项，`main` 只要求 `gate`，与下方「规则」表一致。
+以下是当时的切换顺序，保留作记录，也是回滚时的参考。
+
+2026-12-17 核对时，`dev` 要求 `gate`、`actor-turn-waits`（GitHub Actions，应用 ID 15368；
+后改名为 `no-new-blocking-waits`，见下节），`main` 只要求 `gate`。两者均未要求旧名 `pr-hygiene`。
 
 1. 先合入 `contributing-rules.yml`。检查每个开放 PR 的当前 head 是否出现
    `contributing-rules`，列出缺少引用或检查失败的非草稿 PR，通知作者。

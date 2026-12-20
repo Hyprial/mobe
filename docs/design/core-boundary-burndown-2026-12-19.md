@@ -1,5 +1,7 @@
 # core 边界清偿：切片顺序、Rust 端口理由与退出条件
 
+当前状态：部分实现（#1370、#1397、#1405 等切片 PR；未实现：第 3 节各片的账本退出计数尚未全部达到，以实时扫描为准）
+
 #1324 · 设计子议题 #1331 · 2026-12-19 · [决策](../reference/decisions.md#d-core-boundary-order)
 
 [目标模块结构](module-structure-target-2026-12-03.md#4-依赖规则) 定下了 M1–M7。#163 只做了机械搬迁，留下的违规记在 `scripts/ci/module-boundary-baseline.json`。门禁只拦增长，不推动减少。本设计排定清偿顺序，并给每个切片写明账本退出计数。M1（交互端）另由 #431 跟踪，不在本设计内。
@@ -103,9 +105,9 @@
 
 ## 5. 每个实现 PR 的规则
 
-- 类型用 `refactor:`，只做保持行为的改动。正文写 `Design-PR: #<本设计 PR>`、`Issue: #<切片子议题>`，并写 `Part-of:` 或 `Closes:`。
-- 账本只删不增。用 `check_module_boundaries.py --write-pruned-baseline --base-ref <PR base 的完整 40 位 SHA>` 生成，不手改。
-- 改名、搬迁和 import 重写走 LibCST manifest，并在 PR 正文写 `/architecture-review replay <manifest>`。
+- 类型用 `refactor:`，只做保持行为的改动。PR 正文的声明按 [CONTRIBUTING.md](../../CONTRIBUTING.md#设计先行)。
+- 账本只删不增，生成方式见 [AGENTS.md「提交与 PR」](../../AGENTS.md#提交与-pr)，不手改。
+- 改名、搬迁和 import 重写按 [LibCST 工具链](ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明) 提交 manifest 与重放声明。
 - **搬动模块会换掉 selector。** 遗留转发器按模块路径懒加载导出（例：`identity/interface.py` 指向 `mobe.core.app.pac.pac_errors`）。把模块换到新路径后，原 selector 消失，新路径算新身份，门禁报 `ledger-growth`。转发器条目要改指新所属模块的 `interface` 公共面，并在该面登记符号；不能在旧路径留实现副本。第 1 片第一个 PR 先用一次性试验确认这样改后 growth 为 `{}`，结果写进 PR 正文。
 - 不新增 `allowlist`、账本行或 lint 例外，也不新增行内注释。
 
@@ -123,11 +125,4 @@
 
 ## 7. 验证
 
-每次推送前在本地跑：
-
-- `uv run --no-project --python 3.12 python scripts/ci/check_structural_limits.py`
-- `uv run --no-project --python 3.12 python scripts/ci/check_module_boundaries.py --base-ref <完整 SHA>`，growth 为 `{}`
-- `uv run ruff check .`，以及 `scripts/ci/check_inline_comments.py --strict`
-- 被改动模块的焦点测试，加上第 6 节所列门禁测试
-
-全量 pytest 以 CI 的 4 个分片为准。真实环境场景未跑时报告 UNKNOWN。
+本地门与全量 pytest 的分工见 [AGENTS.md「测试纪律」](../../AGENTS.md#测试纪律)（[d-local-tests](../reference/decisions.md#d-local-tests)）。本线额外要求：模块边界检查的 growth 为 `{}`，焦点测试加上第 6 节所列门禁测试。真实环境场景未跑时报告 UNKNOWN。
