@@ -1,7 +1,7 @@
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use crate::session::{Registration, Session, ZenohSession};
 use crate::{QueryHandler, QueryableHandler, TransportError, TransportResult, TransportSample};
@@ -27,25 +27,80 @@ enum QueryTask {
 }
 
 pub(crate) struct QueryPool {
-    sender: SyncSender<QueryTask>,
+    sender: Mutex<Option<SyncSender<QueryTask>>>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl QueryPool {
     pub(crate) fn new() -> TransportResult<Self> {
         let (sender, receiver) = sync_channel::<QueryTask>(QUERY_QUEUE_CAPACITY);
         let receiver = Arc::new(Mutex::new(receiver));
+        let mut workers = Vec::with_capacity(QUERY_WORKER_COUNT);
         for worker in 0..QUERY_WORKER_COUNT {
             let receiver = Arc::clone(&receiver);
-            thread::Builder::new()
+            let handle = thread::Builder::new()
                 .name(format!("mobe-transport-query-{worker}"))
                 .spawn(move || query_worker(receiver))
                 .map_err(|error| TransportError::Native(error.to_string()))?;
+            workers.push(handle);
         }
-        Ok(Self { sender })
+        Ok(Self {
+            sender: Mutex::new(Some(sender)),
+            workers: Mutex::new(workers),
+        })
     }
 
-    fn sender(&self) -> SyncSender<QueryTask> {
-        self.sender.clone()
+    fn sender(&self) -> TransportResult<SyncSender<QueryTask>> {
+        self.sender
+            .lock()
+            .map_err(|_| TransportError::Native("query pool lock poisoned".to_owned()))?
+            .as_ref()
+            .cloned()
+            .ok_or(TransportError::Closed)
+    }
+
+    pub(crate) fn shutdown(&self, deadline: Duration) -> bool {
+        if let Ok(mut sender) = self.sender.lock() {
+            sender.take();
+        } else {
+            return false;
+        }
+        let end = Instant::now() + deadline;
+        loop {
+            let mut workers = match self.workers.lock() {
+                Ok(workers) => workers,
+                Err(_) => return false,
+            };
+            let mut remaining = Vec::with_capacity(workers.len());
+            for worker in workers.drain(..) {
+                if worker.is_finished() {
+                    let _ = worker.join();
+                } else {
+                    remaining.push(worker);
+                }
+            }
+            *workers = remaining;
+            if workers.is_empty() {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            drop(workers);
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_pool_shutdown_joins_workers() {
+        let pool = QueryPool::new().unwrap();
+        assert!(pool.shutdown(Duration::from_secs(1)));
+        assert!(pool.shutdown(Duration::from_secs(1)));
     }
 }
 
@@ -204,13 +259,24 @@ fn process_multi(
 }
 
 impl Session for ZenohSession {
-    fn close(&mut self, _deadline: Option<Duration>) -> TransportResult<()> {
+    fn close(&mut self, deadline: Option<Duration>) -> TransportResult<()> {
         use zenoh::Wait;
 
+        let budget = deadline.unwrap_or(Duration::from_secs(5));
+        let started = Instant::now();
         self.session
             .close()
             .wait()
-            .map_err(|error| TransportError::Native(error.to_string()))
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        let remaining = budget.saturating_sub(started.elapsed());
+        if !self.query_pool.shutdown(remaining) {
+            return Err(TransportError::Timeout);
+        }
+        let remaining = budget.saturating_sub(started.elapsed());
+        if !self.callback_lanes.shutdown(remaining) {
+            return Err(TransportError::Timeout);
+        }
+        Ok(())
     }
 
     fn callback_overflow_count(&self) -> u64 {
@@ -305,7 +371,7 @@ impl Session for ZenohSession {
         use zenoh::Wait;
 
         let handler: SingleHandler = handler.into();
-        let sender = self.query_pool.sender();
+        let sender = self.query_pool.sender()?;
         let overflow_count = Arc::clone(&self.overflow_count);
         let events = self.events.clone();
         let overflow_key = key_expr.to_owned();
@@ -343,7 +409,7 @@ impl Session for ZenohSession {
         use zenoh::Wait;
 
         let handler: MultiHandler = handler.into();
-        let sender = self.query_pool.sender();
+        let sender = self.query_pool.sender()?;
         let overflow_count = Arc::clone(&self.overflow_count);
         let events = self.events.clone();
         let overflow_key = key_expr.to_owned();

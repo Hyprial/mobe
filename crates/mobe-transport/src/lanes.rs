@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use crate::session::{Registration, ZenohSession};
 use crate::{SampleKind, Sink, TransportError, TransportResult, TransportSample};
@@ -17,17 +17,19 @@ struct CallbackMessage {
 }
 
 pub(crate) struct CallbackLanes {
-    senders: Vec<SyncSender<CallbackMessage>>,
+    senders: Mutex<Vec<SyncSender<CallbackMessage>>>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
     next_lane: AtomicUsize,
 }
 
 impl CallbackLanes {
     pub(crate) fn new() -> TransportResult<Self> {
         let mut senders = Vec::with_capacity(CALLBACK_LANE_COUNT);
+        let mut workers = Vec::with_capacity(CALLBACK_LANE_COUNT);
         for lane in 0..CALLBACK_LANE_COUNT {
             let (sender, receiver) = sync_channel::<CallbackMessage>(CALLBACK_QUEUE_CAPACITY);
             let thread_name = format!("mobe-transport-callback-{lane}");
-            thread::Builder::new()
+            let worker = thread::Builder::new()
                 .name(thread_name)
                 .spawn(move || {
                     while let Ok(message) = receiver.recv() {
@@ -38,16 +40,69 @@ impl CallbackLanes {
                 })
                 .map_err(|error| TransportError::Native(error.to_string()))?;
             senders.push(sender);
+            workers.push(worker);
         }
         Ok(Self {
-            senders,
+            senders: Mutex::new(senders),
+            workers: Mutex::new(workers),
             next_lane: AtomicUsize::new(0),
         })
     }
 
-    fn sender(&self) -> SyncSender<CallbackMessage> {
-        let lane = self.next_lane.fetch_add(1, Ordering::Relaxed) % self.senders.len();
-        self.senders[lane].clone()
+    fn sender(&self) -> TransportResult<SyncSender<CallbackMessage>> {
+        let senders = self
+            .senders
+            .lock()
+            .map_err(|_| TransportError::Native("callback lane lock poisoned".to_owned()))?;
+        if senders.is_empty() {
+            return Err(TransportError::Closed);
+        }
+        let lane = self.next_lane.fetch_add(1, Ordering::Relaxed) % senders.len();
+        Ok(senders[lane].clone())
+    }
+
+    pub(crate) fn shutdown(&self, deadline: Duration) -> bool {
+        if let Ok(mut senders) = self.senders.lock() {
+            senders.clear();
+        } else {
+            return false;
+        }
+        let end = Instant::now() + deadline;
+        loop {
+            let mut workers = match self.workers.lock() {
+                Ok(workers) => workers,
+                Err(_) => return false,
+            };
+            let mut remaining = Vec::with_capacity(workers.len());
+            for worker in workers.drain(..) {
+                if worker.is_finished() {
+                    let _ = worker.join();
+                } else {
+                    remaining.push(worker);
+                }
+            }
+            *workers = remaining;
+            if workers.is_empty() {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            drop(workers);
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn callback_lane_shutdown_joins_workers() {
+        let lanes = CallbackLanes::new().unwrap();
+        assert!(lanes.shutdown(Duration::from_secs(1)));
+        assert!(lanes.shutdown(Duration::from_secs(1)));
     }
 }
 
@@ -59,7 +114,7 @@ pub(crate) fn subscribe(
 ) -> TransportResult<Registration> {
     use zenoh::Wait;
 
-    let sender = session.callback_lanes.sender();
+    let sender = session.callback_lanes.sender()?;
     let overflow_count = Arc::clone(&session.overflow_count);
     let events = session.events.clone();
     let overflow_key = key_expr.to_owned();
@@ -146,7 +201,7 @@ pub(crate) fn observe_liveliness(
 ) -> TransportResult<Registration> {
     use zenoh::Wait;
 
-    let sender = session.callback_lanes.sender();
+    let sender = session.callback_lanes.sender()?;
     let overflow_count = Arc::clone(&session.overflow_count);
     let events = session.events.clone();
     let overflow_key = key_expr.to_owned();
