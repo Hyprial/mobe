@@ -3,11 +3,12 @@
 from collections.abc import Callable
 
 from mobe.identity import MailboxError, OrgRegistryError
+from mobe.kernel import ipc_errors
 
 _STEPS = {"token", "discovery", "mailbox", "org-registry"}
 _CODES = {
     "NOT_LOGGED_IN", "PRINCIPAL_MISMATCH", "MAILBOX_UNAVAILABLE", "MAILBOX_UNAUTHORIZED",
-    "MAILBOX_NOT_FOUND", "ORG_REQUESTS_CLOSED", "RATE_LIMITED", "MAILBOX_CAPABILITY_MISSING",
+    "MAILBOX_NOT_FOUND", ipc_errors.ORG_REQUESTS_CLOSED, ipc_errors.RATE_LIMITED, "MAILBOX_CAPABILITY_MISSING",
     "MAILBOX_CONFLICT", "ORG_REGISTRY_UNAVAILABLE", "ORG_REGISTRY_UNAUTHORIZED",
     "ORG_REGISTRY_CONFLICT", "ORG_REGISTRY_INVALID_REQUEST",
 }
