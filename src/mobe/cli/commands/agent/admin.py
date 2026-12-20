@@ -212,11 +212,12 @@ def agent_reset(
     afterwards pick a harness again.  This is how the 主 Agent, which cannot
     be destroyed, returns to the unconfigured state.  The daemon shows what
     is cleared and kept before you confirm; non-interactive callers must
-    pass --yes.
+    pass --yes.  Like destroy, it runs only from the owner's own shell.
     """
     services = get_services()
 
     def operation() -> Any:
+        require_operator_shell(services, "agent reset")
         if not yes and (json_output or not services._stdin_isatty()):
             raise services.CliError(
                 "CONFIRMATION_REQUIRED",

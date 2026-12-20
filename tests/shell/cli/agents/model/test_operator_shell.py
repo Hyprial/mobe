@@ -13,6 +13,7 @@ COMMANDS = (
     ["agent", "model", "configure", "worker", "--model", "m", "--harness", "jev",
      "--binding-revision", "0", "--cell-revision", "1", "--operation-id", "op-1", "--json"],
     ["agent", "destroy", "worker", "--yes", "--json"],
+    ["agent", "reset", "worker", "--yes", "--json"],
 )
 
 
