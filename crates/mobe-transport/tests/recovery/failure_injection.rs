@@ -297,7 +297,7 @@ fn recovery_that_loses_the_close_race_is_not_installed() {
     entered.wait();
     owner.close(Some(Duration::from_secs(1))).unwrap();
     release.wait();
-    recovery.join().unwrap();
+    let _ = recovery.join().unwrap();
 
     assert_eq!(owner.health().state, SessionState::Closed);
     assert!(!owner.has_session());
