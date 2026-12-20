@@ -537,10 +537,10 @@ def test_import_drift_guard_rejects_every_module_loading_route(
 
     import mobe.daemon as daemon_facade
 
-    target = "mobe.core.app.application.netendpoints.endpoints"
+    target = "mobe.core.app.bootstrap.adapter_registration"
     primed = _REAL_PRIME_POST_INSTALL_IMPORTS() - {target}
     monkeypatch.delitem(sys.modules, target, raising=False)
-    monkeypatch.delitem(daemon_facade.__dict__, "application_lock_wait_timeout", raising=False)
+    monkeypatch.delitem(daemon_facade.__dict__, "AdapterNotFoundError", raising=False)
 
     class RejectUnprimedMobeModules:
         def find_spec(
@@ -559,11 +559,11 @@ def test_import_drift_guard_rejects_every_module_loading_route(
 
     with pytest.raises(ImportError, match="old process refused"):
         if route == "dunder-import":
-            builtins.__import__(target, fromlist=("application_lock_wait_timeout",))
+            builtins.__import__(target, fromlist=("AdapterNotFoundError",))
         elif route == "importlib":
             importlib.import_module(target)
         else:
-            getattr(daemon_facade, "application_lock_wait_timeout")
+            getattr(daemon_facade, "AdapterNotFoundError")
 
 
 def test_old_process_primes_the_complete_post_install_module_map() -> None:

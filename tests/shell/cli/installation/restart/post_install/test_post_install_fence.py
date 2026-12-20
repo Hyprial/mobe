@@ -2,8 +2,8 @@
 
 Decision (core boundary slice 7, 2026-12-20, #1338): update the lazy-facade
 mutation fixture from the removed unused ``live_daemon_pid`` export to the
-kept CLI export ``application_lock_wait_timeout``
-(``mobe.core.app.application.netendpoints.endpoints``).
+kept CLI export ``AdapterNotFoundError``
+(``mobe.core.app.bootstrap.adapter_registration``).
 """
 
 from __future__ import annotations
@@ -107,12 +107,12 @@ def test_branch_forcing_profile_stays_inside_committed_surface(
 @pytest.mark.parametrize(
     "statement",
     (
-        "import mobe.core.app.application.netendpoints.endpoints",
-        "from mobe.core.app.application.netendpoints import endpoints",
+        "import mobe.core.app.bootstrap.adapter_registration",
+        "from mobe.core.app.bootstrap import adapter_registration",
         f'importlib.import_module("{LAZY_TARGET}")',
         f'__import__("{LAZY_TARGET}")',
-        "from mobe.daemon import application_lock_wait_timeout",
-        "import mobe.daemon as daemon_facade\ndaemon_facade.application_lock_wait_timeout",
+        "from mobe.daemon import AdapterNotFoundError",
+        "import mobe.daemon as daemon_facade\ndaemon_facade.AdapterNotFoundError",
     ),
     ids=("import", "from-import", "importlib", "dunder-import", "lazy-from", "lazy-attribute"),
 )
@@ -139,7 +139,7 @@ def test_static_scan_rejects_a_nonliteral_dynamic_import(tmp_path: Path) -> None
     mutate_function_statement(
         package_root,
         function_id,
-        "import importlib\ntarget = 'mobe.core.app.application.netendpoints.endpoints'\n"
+        "import importlib\ntarget = 'mobe.core.app.bootstrap.adapter_registration'\n"
         "importlib.import_module(target)",
     )
     _functions, modules = _surface()
@@ -243,7 +243,7 @@ def test_every_profiled_function_rejects_a_new_lazy_import_under_m2(
         # The exact facade import recursively re-enters the facade before it
         # can resolve its provider. It is RED under M2 and M1, but no provider
         # module reaches meta_path for the side channel to record.
-        assert "cannot import name 'application_lock_wait_timeout'" in completed.stderr
+        assert "cannot import name 'AdapterNotFoundError'" in completed.stderr
         assert "partially initialized module 'mobe.daemon'" in completed.stderr
     else:
         assert "post-install import fence blocked attempts" in completed.stderr

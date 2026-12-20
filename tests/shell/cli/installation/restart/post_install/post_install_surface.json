@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 741,
+  "primedModuleCount": 744,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -723,6 +723,7 @@
     "mobe.core.runtime.agent.model_binding.coordinator",
     "mobe.core.runtime.agent.model_binding.logical",
     "mobe.core.runtime.harness",
+    "mobe.core.runtime.harness.capabilities",
     "mobe.core.runtime.harness.runtime",
     "mobe.core.runtime.harness.runtime.observation",
     "mobe.core.runtime.harness.runtime.ports",
@@ -789,6 +790,8 @@
     "mobe.core.runtime.ports.transport.keys",
     "mobe.core.runtime.ports.transport.presence",
     "mobe.core.runtime.ports.user_delivery",
+    "mobe.daemon",
+    "mobe.daemon.interface",
     "mobe.error",
     "mobe.error.codes",
     "mobe.error.pac",

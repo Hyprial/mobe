@@ -4,6 +4,14 @@ The CLI must not import backend helpers just to keep their modules resident
 before ``uv tool install`` replaces the running distribution.  This shell
 capability owns that initialization boundary and returns the loaded module set;
 the CLI only calls the public shell symbol.
+
+Decision (core boundary slice 7, 2026-12-20, #1338): all non-CLI symbols are
+imported from their owning faces/modules, while ``mobe.daemon`` itself stays
+imported here solely as a module handle so the CLI-residue forwarder remains
+resident in ``sys.modules`` before wheel replacement (``src/mobe/cli`` still
+resolves its residue exports through ``mobe.daemon`` during the post-install
+restart tail).  ``PLUGIN_KINDS`` keeps ``mobe.core.runtime.harness.capabilities``
+primed now that ``DECLARED_HARNESSES`` lives in ``mobe.kernel``.
 """
 
 from __future__ import annotations
@@ -41,9 +49,10 @@ def prime_post_install_imports() -> frozenset[str]:
 
     from mobe.core.app.autoupdate import AUTOUPDATE_TRIGGER_ENV
 
-    from mobe.core.runtime.harness import harness_desired_generation
+    from mobe.core.runtime.harness import PLUGIN_KINDS, harness_desired_generation
 
     from mobe.kernel import DECLARED_HARNESSES
+    import mobe.daemon as _cli_daemon_facade
     from mobe.identity import (
         EXPECTED_IDENTITY_GENERATION_ENV,
         AgentRegistry,
@@ -64,6 +73,7 @@ def prime_post_install_imports() -> frozenset[str]:
         DECLARED_HARNESSES,
         DesiredStateStore,
         ForwardingConfigurationError,
+        PLUGIN_KINDS,
         RestartProcessObservation,
         RestartProcessState,
         ServiceConfig,
@@ -97,6 +107,7 @@ def prime_post_install_imports() -> frozenset[str]:
         gui_launcher,
         gui_termination,
         login_generation,
+        _cli_daemon_facade,
     )
     return frozenset(
         name for name in sys.modules if name == "mobe" or name.startswith("mobe.")
