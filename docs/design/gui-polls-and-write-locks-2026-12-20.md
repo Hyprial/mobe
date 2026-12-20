@@ -10,7 +10,7 @@
 - **两把锁不能都去掉。**CRDT 合并让写入**不需要排序**，但每个内存中的 pycrdt Doc 和每个 space 的提交日志仍然只能**一次一个写者**。
   - 全局 `_FILE_LOCK` 可以去掉，改为按会话的锁。
   - space 的单写者不能靠 CRDT 去掉。每条消息写入都同时改该 space 共享的 tree Doc，并经同一个 `batch.pending` 提交。另外，消息写本来就不在调用线程上取 `authority_lock`。
-- **因此「不同会话并发写的延迟随 N 平坦」不能靠换锁得到。**调用方采样显示，space 的唯一写者被调用线程上的读取饿住，其中大部分读取来自每条消息重复做的归属解析。先减少这些读取（G0、G5、G2），再换成按会话的锁，最后做批量提交（G1）。只换锁不会变平，实测还可能变慢（§B.6）。
+- **不同会话的并发写延迟不能靠换锁改善。**调用方采样显示，space 的唯一写者被调用线程上的读取饿住，其中大部分读取来自每条消息重复做的归属解析。先减少这些读取（G0、G5、G2），再换成按会话的锁，最后做批量提交（G1）。目标是数值：同一 space 内 N=20 的 p50 不超过 N=1 的 3 倍（§B.5）。只换锁达不到，实测还可能变慢（§B.6）。
 
 ## 现状证据
 
@@ -46,7 +46,11 @@
 
 改法：
 
-- `createHistoryWatcher` 增加 `ended(reason)` 回调。任何流结束（`refused`、`disconnected`、终止性 `catalog`）以及页面回到前台时，读一次 `session/status`。
+- `createHistoryWatcher` 增加 `ended(reason)` 回调。任何流结束（`refused`、`disconnected`、终止性 `catalog`）以及页面回到前台时，读一次 `session/status`。同一节拍内的多次触发合并为一次读取。
+- **按状态结果决定下一步：**
+  - `current:true`：流仍应存在，按现有退避（250 ms 起，上限 15 s）重开，`refused` 也一样。`refused` 可能来自容量已满或 host 暂时拒绝，不能让流就此停止。连续 `refused` 时每次重开前都先读一次状态，不超过退避节奏。
+  - `current:false`：进入会话恢复，不再重开旧流。
+  - 状态读取本身失败：按 `disconnected` 处理，继续退避。
 - `catalogChangePending` 的握手改为在触发请求的回执之后立即排队（0 ms 定时器），不再等下一个 1 s 节拍。这保留「先交付回执再握手」的顺序。
 - 恢复期间（`recovery` 已设）保留 1 s 重试，截止时间仍为 30 s。会话过期用 `expiresAt` 定时器。
 - 没有流能力（`watchHistory` 缺失）时保留 1 s 轮询。[变更订阅设计](gui-sse-2026-12-18.md)只禁止为历史恢复两秒轮询，不涉及会话监视。
@@ -65,24 +69,43 @@
 - **合并：**每个订阅一个 `agents` 脏标记，像 `history` 一样在下一次唤醒时最多发一帧。
 - **只发给可调用 `agent.list` 的订阅：**桌面 IPC 路径和 host 自身的订阅打开 `agents=True`。手机 `mobile/stream` 保持默认 `False`，bootstrap（无 owner）的 hub 不接 Agent 变更源。
 - **为什么手机要在 daemon 侧关掉：**旧手机 App 内置的 GUI 解码器严格校验帧类型，遇到未知类型会断开重连，并在每次 Agent 活动时反复提示「更新中断」。手机没有 `agent.list`（不在 `MOBILE_WHITELIST`）。在编码器里丢帧会造成 `seq` 缺口，同样被判为无效。以后手机需要时，在 hello 中协商新能力再开启。
-- **变更源。**目录行是读取时由注册表、期望状态、worker 快照、心跳和时钟合成的（`agents_registry.py:671-718`），没有单一写入点。daemon 以注入的回调端口通知 `SubscriptionHub.agents_changed()`，`core/domain` 不导入 `core/app`。回调挂在以下位置：
-  - Agent 注册表写入：`registry/_records.py`、`registry/_lifecycle.py`，覆盖创建、改名、配置、删除、会话引用和阻断。
-  - 期望状态提交：`runtime/agent/desired_state/store.py` 的 `save` 以及 `mark_harness_*`、`shelve_*`，覆盖启动、停止、重置和 harness 失败。
-  - 心跳：`liveness.py` 的 `bind`、`release`，以及 `touch` 由陈旧转为新鲜的那一次。
-  - 心跳过期：交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有 Agent 中最早的 `last_seen + ttl`。每次 `touch` 时按需重排，不按 Agent 开线程。到期命令投递给持有心跳表的 actor，在其回合内比较并通知，不做阻塞等待，符合 KP-213 与 actor-turn-audit。实现时在 PR 中写明接收命令的是哪个 actor。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，提前重排时不发。
-- **安全重读：**`runState` 与恢复投影来自时间和 actor 状态，没有写入钩子。GUI 在页面可见时保留 60 s 一次的安全重读，直到验收证明钩子完整、没有漏掉的迁移，再另行删除。
-  - 模型绑定写入（`desired_state/bindings/store.py` 的 `ModelBindingStore._write`）与 Agent cell 成员更新（`cell_admin.update_agent_cell`），这两处不经上面的写入点。
+- **唯一的目录修订号：**`agent.list` 的响应由注册表、期望状态、worker 快照、心跳、cell 运行状态、启动失败、恢复投影、共享凭据和 user-agent 字段在读取时合成（`agents_registry.py:671-718`，`status/snapshots.py:80-115`）。daemon 在这个投影的拥有方（`agents_registry` 的目录投影）持有**一个**进程内单调修订号，任何会改变响应的输入都把它加一，修订号变化时调用 `SubscriptionHub.agents_changed()`。修订号只在 daemon 内部使用，不进帧，也不进 `agent.list` 响应。各输入经注入的回调端口上报，`core/domain` 与 `core/runtime` 不导入 `core/app`。输入与上报点：
+
+| 输入 | 上报点 |
+|---|---|
+| 注册表记录（创建、改名、配置、删除、会话引用、阻断、恢复处置、授权） | `registry/_records.py`、`registry/_lifecycle.py` 的写方法 |
+| 期望状态（启动、停止、harness 失败、搁置） | `runtime/agent/desired_state/store.py` 的 `save`、`mark_harness_*`、`shelve_*`、`remove_harness` |
+| 模型绑定 | `desired_state/bindings/store.py` 的 `ModelBindingStore._write` |
+| Agent cell 成员（kind、model） | `cell_admin.update_agent_cell` |
+| 心跳上线与下线 | `liveness.py` 的 `bind`、`release`、`touch` 由陈旧转为新鲜 |
+| 心跳过期 | 见下面的定时器 |
+| cell 运行状态 `runState` | cell actor 状态迁移的发布点（`status/snapshots.py:80-93` 读取的同一来源） |
+| 启动失败 | `status/snapshots.py:95-115` 读取的同一来源写入处 |
+| 恢复投影 | 恢复处置写入处；投影中随时间跨越的阈值与心跳过期共用定时器 |
+| 共享凭据、user-agent 字段 | 各自写入处 |
+| `agent.reset` | reset 处理完成处再显式上报一次（跨六个写入口） |
+
+  - 连续值不算变化：`heartbeatAgeSeconds` 每次读取都不同，不作为事件；它跨过 TTL 时的在线状态变化由定时器上报。
+  - 每种输入一条测试：执行该种变更后修订号加一，且恰好发出一帧 `agents`。实现时若发现表中遗漏的输入，补进表和测试，不靠安全重读兜底。
+- **心跳过期定时器：**交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有 Agent 中最早的 `last_seen + ttl`（以及恢复投影的下一个时间阈值）。每次 `touch` 时按需重排，不按 Agent 开线程。到期命令投递给持有心跳表的 actor，在其回合内比较并上报，不做阻塞等待，符合 KP-213 与 actor-turn-audit。实现时在 PR 中写明接收命令的是哪个 actor。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，提前重排时不发。
+- **安全重读是临时的：**GUI 在页面可见时保留 60 s 一次的安全重读，作为验收前的保险。删除条件：每种输入的测试都通过，并且真实 daemon 上按表逐项触发全部变更、持续 30 分钟的验收中，安全重读得到的目录与最近一次由事件触发的读取**从未不同**（GUI 在测试构建中记录这种差异）。满足后另开 PR 删除。删除前目录最长陈旧 60 s，删除后以事件延迟为准。
 - **与主 Agent 线（#1534）的顺序：**生成的契约文件必然冲突。本切片在 #1534 合入后从 dev 重新生成。`agent.reset` 跨六个写入口（停止运行、移除 harness、清模型绑定、cell 更新、注册表保存、工作区），因此在 reset 处理完成处再显式通知一次，位置在 #1534 合入后与该线核对。主 Agent 标记随注册表保存发出。
 
 ### A.4 GUI Agent 目录（#1544）
 
 - 解码器接受四字段的 `agents` 帧，拒绝多余字段。
 - 全页共享**一个**目录存储，取代每个使用方各开一个 2 s 定时器。收到 `agents` 帧或任何 `reset` 后合并重读一次 `agent.list`，这就是「重连后读一次」。
-- 可见时 60 s 安全重读。没有流能力时保留 2 s 轮询。
+- 可见时 60 s 安全重读，删除条件见 A.3。没有流能力时保留 2 s 轮询。
 
 ### A.5 host 以自身订阅代替探测（#1545）
 
-- host 为每个绑定持有**一条内部订阅**（owner 绑定用 `{"from": owner}`，bootstrap 用 `{}`）。它走独立连接，不进 `GuiRuntimeHost._lock`，占 daemon 32 条订阅名额中的 1 条，换绑和关闭时停止。
+- host 为每个绑定持有**一条内部订阅**（owner 绑定用 `{"from": owner}`，bootstrap 用 `{}`）。它走独立连接，不进 `GuiRuntimeHost._lock`，换绑和关闭时停止。
+- **名额：**`SubscriptionHub` 为内部订阅单列一类准入，另设 4 个名额，不占公开的 32 个。内部订阅仍打不开时，host 回到今天的每请求探测，并按退避（1 s 起，上限 30 s）重试开流。因此探测只是退化路径，不是常态。
+- **状态交接只用一把锁：**request_http 现有的 `_refresh_lock` 保护流状态、视图和绑定代次。
+  - 读流线程从不修改绑定。它只把「帧 `(epoch, phase)`」「EOF」两类事件连同开流时的绑定代次提交到 `_refresh_lock` 下。
+  - 代次与当前不符的事件直接丢弃。换绑时在同一把锁下先加代次、再停流。
+  - 请求准入在同一把锁下判断「流健康且代次一致」，满足才跳过探测。
+  - 因此 EOF、视图过期、换绑与准入之间没有交错窗口。`GuiRuntimeHost._lock` 仍只包业务 IPC 调用，不被流线程获取。
 - **跳过探测的条件：**流健康，即 45 s 内收到过帧或心跳，最后一帧的 `(epoch, phase)` 与当前视图一致，而且没有结束。否则下一个请求照旧探测并在需要时重取目录。
 - **就绪由推送送达：**同一 epoch、同一阶段内的就绪变化（如 Lark 客户端接入、onboarding host 注册）由就绪的拥有方经注入的回调端口调用 `SubscriptionHub.readiness_changed()`，与 `agents_changed()` 同一种端口。hub 只在收到推送后重读一次 `catalogReadiness`，与当前值比较，变化时发终止性 `catalog` 帧。帧字段不变。不在 hub 每次唤醒（约 0.1 s）时重读就绪，以免再加一个短超时空闲循环。
 - `observe_catalog` 发现不一致时直接把视图标为过期，而不是只返回布尔值。
@@ -91,6 +114,10 @@
   - 探测里的 `onboarding.status` 用来发现 owner 变化。owner 只在登录、登出、重新登录时变化，这些都会先 `seal()` 全部订阅（`onboarding/__init__.py:189`），host 的内部流随即结束，下一个请求回到探测。
   - principal watcher 在流结束时立即醒来核对 owner。流健康时不再每 0.5 s ping。daemon 不可达时仍按 0.5 s 探测，直到流重新建立。
   - 窗口上界是「`seal()` 到 host 读到流 EOF」，同机 IPC 内为毫秒级。业务请求的逐次授权仍由 daemon 按 host 注入的身份核验，不依赖这条流。
+- **流能证明什么，不能证明什么（验收条件）：**
+  - 能：同一绑定下 daemon 的 epoch、阶段与就绪自流打开以来没有变化，所以静态目录仍然有效。
+  - 不能：调用授权、主体身份、契约 pin。这些仍由逐次授权、响应头与 pin 核对承担。
+  - 失效上界：流健康判定最长 45 s 无帧即失效；daemon 侧变化到 host 视图过期之间，只差一次帧送达。
 - **验收：**空闲 100 个请求不产生 `ping` 或 `onboarding.status` 调用，今天是 200 次 IPC。流 EOF 后的下一个请求会探测。同一 epoch 内就绪变化会引发目录重取。重启后 `not-dispatched` 重试一次成功，`unknown` 写入不重试。
 
 ### A.6 决策变更
@@ -106,7 +133,7 @@
 - 这些 PR 正文、评审、设计文档、决策表和已知问题中，都没有说明为什么要全局而不是按文件。[会话块设计](conversation-recap-blocks-2026-12-13.md)对并发只有一句：「并发依照文档原生 CRDT 规则收敛」。
 - **它实际保护了四件事：**
   1. **本机写者之间不互相 `stale-write`：**块写入必须带 `expect_version`，每次本地写入都会推进版本，同一文件的两个本地写者会互相使旧版本失效。按会话的锁同样能保护。
-  2. **回调里读别的文件：**`GroupLog.associate` 写子对话时读根群（`groups/log.py:183-189`）。这是全局锁顺带提供的跨文件一致性。远端更新从不取这把锁，所以它也只对本机写者成立。
+  2. **成员准入与写入之间不插入成员变更：**子对话的追加和 `associate` 在回调里读根群（`groups/log.py:183-189,255-293,343-353`）检查成员与提及，然后写子对话。本机对根群的成员变更也走 `update_blocks`，全局锁让两者互斥。去掉全局锁后，被移除的成员可能在检查与写入之间继续追加。B.4 用提交时的根版本核对代替。远端对根群的变更从不取这把锁，按 CRDT 收敛，本设计不改变这一点。
   3. **顺带的准入控制：**一个进程同时最多一个 `update_blocks`，所以 space 命令队列（64）与 effect 预留（32）从未被消息写入触及。
   4. **回读：**按文档进行，不需要全局顺序（B.3）。
 - 读缓存 `READ_CACHE_FILES` 不取这把锁，靠 OrgFS 版本号保持一致，不受影响。
@@ -142,8 +169,14 @@
 
 1. **会话锁**（新），取代 `_FILE_LOCK`。
    - 范围不变：快照读、变更、带版本写、回读。
-   - 采用固定条带：64 个 `RLock`，按会话 ID 哈希选取。不用无界字典，保留可重入。
-   - **规则：一次只持有一把会话锁。**两个会话可能落在同一条带上，`RLock` 会静默允许同线程再次进入，所以这条规则禁止的是「持有一个会话时再取另一个会话」，不论是否同条带。测试环境下记录每个线程当前持有的会话 ID，取第二个不同会话时断言失败。合并前评审逐个核对。`associate` 不再依赖锁读根群，改为把根群版本带进回调重新核对。这同时覆盖远端更新，旧的全局锁对远端更新从未生效。
+   - **按会话的锁表，引用计数回收：**每个会话 ID 一把 `RLock`。进入时在表锁下取得或新建并加引用，退出时减引用，归零即删除。不同会话从不共用一把锁，也就没有误共享；表的大小等于正在写入的会话数。
+   - **规则：一次只持有一把会话锁。**测试环境下记录每个线程持有的会话 ID，取第二个不同会话时断言失败。合并前逐个核对 `update_blocks` 调用方的 `change` 回调。
+   - **成员准入改为提交时核对：**
+     - 写子对话的回调读取根群时，记下根群在写入 space 中的版本。
+     - 写命令带上「根群路径与版本」作为守卫，在 space actor 上提交前与当前版本比较，与内容写入在同一次持锁中完成。
+     - 不一致时以 `stale-write` 失败，`update_blocks` 重读根群并重新检查成员后重试。
+     - 本机的成员变更与子对话写入都落在 `write_space()`，所以守卫覆盖本机竞争。
+     - 子对话追加与 `associate` 两条路径各一条测试：在检查与提交之间插入根群成员移除，结果为拒绝或按新成员表重做，绝不写入。
 2. **`_space_lock[space]`**，不变。它是 space 的 Doc 与提交日志的唯一写者互斥，写入只在 lane worker 上取。
 3. 门面登记用的 `self._lock` 与 `BlockStore` 缓存锁，仍是叶子锁。
 
@@ -153,23 +186,34 @@
 - `on_commit` 钩子在 `update_blocks` 返回后执行（`log.py:190,299`，`blocks/__init__.py:320`）。
 - 因此不成环。
 
-**合并前检查：**逐个核对 `update_blocks` 调用方的 `change` 回调，确认没有其他回调读取别的会话 ID。全局锁曾顺带保护这类读取。
+**合并前检查：**逐个核对 `update_blocks` 调用方的 `change` 回调。回调里读取别的会话 ID 的，一律改为同样的版本守卫。
 
 **锁可能跨越 effect 等待：**`_wait_for_effect` 最长 60 s。今天这段等待持有全局锁，一个慢 effect 会卡住所有会话。改后只卡住一个会话。
 
-**准入随锁一起改（同一切片，不作为后续）：**全局锁去掉后，N 个并行写者可能超过 space 命令队列 64 或 effect 预留 32，此时得到 `resource-exhausted`，不再排队。`update_blocks` 对它做有界退避重试，另加一个按进程的并发上限，具体值由测试定。测试必须用超过 64 个写者，N=20 测不出来。
+**准入随锁一起改（同一切片，不作为后续）：**全局锁去掉后，N 个并行写者可能超过 space 命令队列 64 或 effect 预留 32，此时得到 `resource-exhausted`。
+
+- **进程并发上限：**同时进行的 `update_blocks` 最多 16 个（`BoundedSemaphore`）。获取等待计入下面的截止时间。
+- **重试预算：**收到 `resource-exhausted` 时最多重试 4 次，退避 20、40、80、160 ms 加抖动。从调用开始算，总截止时间 2 s。
+- **提前结束：**daemon 关闭（门面 `_effect_closed`）或调用方取消时立即停止重试。
+- **超出预算：**仍以 `resource-exhausted` 失败，错误码不变，不新增错误码。
+- **测试：**超过 64 个写者全部在预算内成功；把容量调小后，超出预算的写者得到 `resource-exhausted`；重试中关闭 daemon，所有写线程在截止时间内退出。
 
 ### B.5 让不同会话真正并行（#1547、#1546、#1550）
 
 以下都保持「每个 space 一个写者」，不改存储格式。顺序按 B.6 的调用方采样排定：
 
-1. **G0 缓存归属解析（#1547）：**每条群消息的 `read_status`、`write_space`、`read_spaces` 都经 `home_spaces` → `_matches_home`（`app/composition/cells/spaces.py:135-160`），对每个 owner home space 读一次 `space_meta` 和 `members`，每条消息要读好几次。这些读取占全部处理中样本的 25–30%。改为按 meta 文档已提交版本失效的快照：本地与远端的成员变更都会推进该版本，避免把写入路由到 owner 已不独占的 space。
+1. **G0 缓存归属解析（#1547）：**新增一个 space actor 读操作，在**一次**持锁中返回 kind、owner、成员集合和一个修订号，不再分别调用 `space_meta` 与 `members`。缓存按修订号失效，本机与远端的 meta 提交都推进修订号。测试覆盖两次读取之间插入成员提交的交错。原因：每条群消息的 `read_status`、`write_space`、`read_spaces` 都经 `home_spaces` → `_matches_home`（`app/composition/cells/spaces.py:135-160`），对每个 owner home space 读一次 `space_meta` 和 `members`，每条消息要读好几次。这些读取占全部处理中样本的 25–30%。缓存不能把写入路由到 owner 已不独占的 space。
 2. **G5 每条命令只取一次 space 锁（#1547）：**lane worker 提交后为调用 `registry.end_command()` 再取一次 `_space_lock`（`coordinator/host.py:210-214`），这一次等待占 worker 样本的 22–25%。把它并入同一次持锁，或改为无锁解除钉住。
 3. **G2 快照读不排队（#1547）：**每次提交后发布不可变的 `(version, text)` 文档快照，与现有向量表的做法相同。`read_text_snapshot`、`stat`、已提交文档的 `read_text` 与回读改从快照回答，不再取 `_space_lock`。这去掉剩余的读取队列和写者饥饿。
 4. **会话锁（#1546，B.4）：**前三步去掉读压力之后才有收益。可以并行开发，但只在 #1547 合入后、交错复测不劣于基线时合入。
 5. **G1 批量提交（#1550）：**space actor 一次取空邮箱中的全部写命令，各自做 Doc 操作，然后只提交**一次** `StateStore` 批次：一个 `batch.pending`。k 条消息的 fsync 级步骤从约 5k 次降到约 k+4 次。fsync 类工作约占 worker 忙时的 50–55%，所以 G1 最多省下约一半服务时间。批次失败时其中每条写入都失败，由各自调用方按现有规则处理；失败恢复按批次进行，`StateStoreBroken` 仍丢弃该 space 的 Doc。
-6. **G3 少一次往返（#1550）：**写命令返回它提交的值，回读改用这份结果。这仍是「读回已存的内容」，只是由存储它的 actor 回答。
+6. **G3 少一次往返，保留持久回读（#1550）：**
+   - space actor 在持久提交之后，从 `StateStore` 重新载入（或等价的物化读取）该文档，逐键核对本次写入的值，核对通过才答复命令。答复带回核对过的已存内容。
+   - 调用方因此省去一次门面读取往返，但回读校验不省。「只有读回的确切内容才能放行投递正文」的规则不变。
+   - 进程在持久提交后、答复前退出时，调用方得到 `unknown`。重试用同一批条目 ID 幂等重写：已存在的键不覆盖，只核对。
 7. **不采用 G4：**按文档拆 `batch.pending`，或让内容写入不取 space 锁。只有这样不同文件的提交才能在同一 space 内真正并行，但它改变 OrgFS 设计 §2.4，需要负责人另行决定。先测 G0–G3 的效果。
+
+**数值目标（负责协调者裁定）：**同一 space 内 N 个不同会话并发写，#1550 之后在安静主机（1 分钟 load 不超过核数的 10%）上，reference-abi 与 native 各自满足 **N=20 的 p50 ≤ 3 × N=1 的 p50**。达不到时把 G4 提交负责人决定，本线不自行开始 G4。
 
 **KP-213：**以上都不新增 actor 回合内的阻塞等待。`with lock:` 不在扫描范围内。G1 在已有的 space actor 内完成。按会话建 actor 会新增 `tell` 加等待，因此不采用。
 
@@ -230,8 +274,10 @@
 | 要证明 | 已有 | 新增（先失败） |
 |---|---|---|
 | 不同会话不互相阻塞 | 无 | 会话 B 的 `change` 回调停在 Event 上时，会话 A 的写入照常完成；非 CI 基准：(F) 测量器 N=1/5/20 |
-| 同会话并发写不丢消息 | `groups/test_group_log.py:283` 等 | M>2 线程跨两个会话，逐条核对不丢；`associate` 与根群成员变更并发 |
-| 超过队列上限时不报错 | 无 | 超过 64 个并发写者，结果为有界等待而不是 `resource-exhausted` |
+| 同会话并发写不丢消息 | `groups/test_group_log.py:283`（两个线程写同一群） | 至少三个写者写同一会话，用屏障强制交错，消息 ID 各不相同；期间并发移除一名根群成员；在持久提交之后注入一次失败并重试。断言：每个预期的键都在，没有重复 ID，被移除成员的写入被拒，回读规则成立 |
+| 不同会话从不共用锁 | 无 | 构造哈希相同或相近的会话 ID，持有一个时另一个照常写入；写完后锁表为空 |
+| 成员准入原子 | 无 | 子对话追加与 `associate` 各一条：检查与提交之间插入根群成员移除，结果不写入 |
+| 目录修订号 | 无 | A.3 表中每种输入一条：变更后恰好一帧 `agents` |
 | 跨副本收敛 | `orgfs/contracts/multinode/test_convergence.py` 等 | G1：一次批量提交包含多个文件和一条远端更新，重开后收敛 |
 | G0 归属缓存不过期 | 无 | 本地与远端成员变更后，下一次写入按新成员表选择 space；缓存命中时不调用 `space_meta`、`members` |
 | G5 单次持锁 | 无 | 一条写命令在 lane worker 上只取一次 `_space_lock` |
@@ -260,13 +306,36 @@
   - host 侧 `ping` 与 `onboarding.status` 0 次；
   - 发帖与入站延迟不劣于复测基线。
 - **真实 daemon 场景：**重启、登录、登出、Agent 启停与离线都能在 DOM 中看到变化，逐项报告 PASS/FAIL。
-- **(F) 复测：**每一步合入前后在同机交错运行（A-B-A-B），带调用方帧采样，记录 load，比较等待占比、worker 等锁占比与 makespan/N。
-  - #1547 之后：`model.py:287` 的归属解析与 `end_command` 二次取锁消失，makespan/N 下降。
-  - #1546 之后：不劣于 #1547 的结果。
-  - #1550 之后：目标是不同会话的延迟随 N 基本平坦。若仍随 N 线性增长，据此决定是否提出 G4。
+- **(F) 复测：**每一步合入前后在同机交错运行（A-B-A-B），带调用方帧采样，记录 load，比较等待占比、worker 等锁占比与 makespan/N。各步通过线：
+  - #1547：N=20 时 `_matches_home` 的等待占比低于 2%，worker 二次取锁消失（每条命令取锁一次），两组配对中 makespan/N 都不高于基线的 0.8 倍。
+  - #1546：两组配对中 makespan/N 都不高于 #1547 结果的 1.1 倍，且同会话无丢失测试通过。
+  - #1550：安静主机上 reference-abi 与 native 各自 N=20 的 p50 ≤ 3 × N=1 的 p50。达不到时 G4 交负责人决定。
+- **手机兼容：**任何已发布的手机 App 版本都不会收到 `agents` 帧（daemon 对手机订阅不发）。以后要对手机发，先在 hello 中协商新能力，未协商的版本行为不变。
+- **目录陈旧上限：**安全重读存在期间最长 60 s；删除后以事件延迟为准，验收时测量并报告 p95。
 - native 后端、原生壳、手机分别报告，未测记 UNKNOWN。
 
-## 不做 / UNKNOWN
+## 契约与边界产物（#1543）
+
+- **手写输入：**
+  - `src/mobe/core/edge/api/request_catalog/daemon/subscription.py`：类型枚举加 `agents`，新增帧定义与可回放的 `agents` 示例；
+  - `contract/daemon-request/README.md`、`contract/mobile-bridge/README.md`：手机不收 `agents`，以后按能力协商；
+  - `contract/gui-session/README.md`：host 内部订阅与名额。
+- **生成物（清单见 `scripts/ci/architecture-review-generated.json`）：**
+  - `contract/daemon-request/openapi.json`，由 `scripts/verify/dump_daemon_openapi.py` 生成；
+  - `src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json`，由 `scripts/verify/dump_daemon_request_declarations.py` 生成；
+  - `gui/src/client/generated/{index,types}.ts`、`gui/src/dev/contract-mock/contract.generated.json`，由 `gui/scripts/generate-client.mjs` 与 `generate-reference-client.mjs` 生成；
+  - `tests/daemon/golden/snapshots/*` 的声明快照与摘要。
+- **边界：**
+  - 新的回调端口放在被调方所在层的 `ports`，由 `core/app` 组合根注入；
+  - `scripts/ci/module-boundary-baseline.json` 与 `scripts/ci/application-port-baseline.json` 只能剪除，不能新增行。
+- **测试：**
+  - GUI 解码器接受恰好四字段的 `agents`，拒绝五字段；
+  - request_http 逐帧 schema 校验接受 `agents`；
+  - 手机流不出现 `agents` 且 `seq` 连续；
+  - Contract Mock 能回放 `agents` 示例。
+- **声明：**错误码不变。PR 同步 `contract/`，正文写明 `Contract-Impact`。
+
+## 不做 / UNKNOWN## 不做 / UNKNOWN
 
 - daemon 空闲 CPU 与线程数不在本设计范围，复测之后另议。订阅 hub 的约 0.1 s 唤醒与 0.5 s 重新授权也属于这类短超时循环，本设计不新增依赖它的逻辑，是否改为纯事件驱动随空闲 CPU 议题一起决定。
 - 不新增 IPC epoch 栅栏和错误码。
