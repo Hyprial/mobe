@@ -374,3 +374,89 @@ def test_permanent_first_conflict_does_not_starve_later_hole_with_a_live_tail(de
         a.exchange.sync()
     assert set(doc(b.home)) == {"sample-1", "sample-17"}
     assert len(b.home.commits) == 2
+
+
+def shared_paths(app):
+    route, = app.routes
+    other = dict(route.view, spaceId="alternate-space", tailnetId="alternate-network")
+    app.routes = (route, replace(route, org="other", view=other))
+    directory = app._published_chat_directory()
+    directory["targets"][0]["orgs"].append("other")
+    app._published_chat_directory = lambda: directory
+
+
+def test_same_approved_peer_and_publication_advance_once_across_two_organizations(devices):
+    a, b, bus = devices
+    shared_paths(a)
+    shared_paths(b)
+    for i in range(1, 5):
+        record(a.home, entry(i))
+    a.exchange.sync()
+    assert len(b.home.commits) == 4
+    assert len(bus.frames) == 8
+    a.exchange.close()
+    a.exchange = owner.OwnerExchange(a.dm)
+    a.routes = a.routes[1:]
+    b.routes = b.routes[1:]
+    record(a.home, entry(5))
+    a.exchange.sync()
+    assert len(bus.frames) == 10
+    assert len(b.home.commits) == 5
+
+
+def test_unconfirmed_route_cannot_suppress_a_second_published_path(devices):
+    a, b, bus = devices
+    shared_paths(a)
+    shared_paths(b)
+    b._published_chat_directory()["targets"][0]["orgs"] = ["other"]
+    record(a.home, entry(1))
+    a.exchange.sync()
+    assert len(bus.frames) == 3
+    assert b.home.commits == [DOC]
+    a.exchange.sync()
+    assert len(bus.frames) == 3
+
+
+def test_repeat_packet_rereads_only_matched_space_and_rejects_disappearing_membership(devices, monkeypatch):
+    a, b, _ = devices
+    shared_paths(a)
+    shared_paths(b)
+    b.routes = tuple(reversed(b.routes))
+    looked_up = []
+
+    def routes(app, *, owner_devices, space_id=None):
+        if app is b:
+            looked_up.append(space_id)
+        return (r for r in app.routes if space_id is None or r.view["spaceId"] == space_id)
+
+    monkeypatch.setattr(owner, "routes_for", routes)
+    a.routes = a.routes[:1]
+    record(a.home, entry(1))
+    a.exchange.sync()
+    assert b.home.commits == [DOC]
+    assert looked_up.count(None) == 1
+    looked_up.clear()
+    b.routes = b.routes[:1]
+    record(a.home, entry(2))
+    a.exchange.sync()
+    assert looked_up == ["space"]
+    assert b.home.commits == [DOC]
+
+
+def test_incomplete_first_directory_does_not_mask_the_requested_route(devices, monkeypatch):
+    a, b, bus = devices
+    shared_paths(b)
+    b.routes = tuple(reversed(b.routes))
+
+    def available_devices(app, org):
+        return () if org == "other" else tuple(app.directory)
+
+    monkeypatch.setattr(owner, "owner_devices", available_devices)
+    record(a.home, entry(1))
+    a.exchange.sync()
+    assert len(bus.frames) == 2
+    assert b.home.commits == [DOC]
+    b.routes = b.routes[:1]
+    record(a.home, entry(2))
+    a.exchange.sync()
+    assert b.home.commits == [DOC]

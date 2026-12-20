@@ -136,7 +136,15 @@ Logging in or publishing an Agent does not approve a device.
    Retries use fresh signed offers and never replay delivery or a prior grant.
 
 The background exchange reads bounded pages of committed local records.
-It fills missing conversation entries only, without a new inbox delivery,
+An exact receipt advances history progress for the approved device pair,
+direction, local login generation and set of eligible Agent addresses.
+Another shared organization with the same eligible addresses can skip
+the entries that device already confirmed. An unsuccessful attempt on one
+route does not suppress another route. The receiver can use the previously
+matched space to narrow its search for a route pin. It must still verify
+the current roster, device keys, signed approval and Agent publication.
+
+History repair fills missing entries only, without a new inbox delivery,
 outbound push, Agent wakeup or read receipt. A local acknowledgement does
 not attest to another device's history or a person's attention. A disconnected
 device can catch up from the last confirmed position under current approvals.

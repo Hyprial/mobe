@@ -132,6 +132,8 @@ class OwnerExchange:
         self.stop = threading.Event()
         self.challenges = Challenges()
         self.scans = {}
+        self._spaces = {}
+        self._spaces_lock = threading.Lock()
         self._progress = None
         self.worker = threading.Thread(target=self._run, name="mobe-owner-return", daemon=True)
         self.endpoint = direct.session.declare_query_handler(self._key(self.app.node_id), self._answer)
@@ -154,8 +156,12 @@ class OwnerExchange:
         require(not self.stop.is_set())
         for route in routes_for(self.app, owner_devices=True, space_id=space_id):
             if route.peer["deviceId"] == device:
-                link = _link(self.direct, route)
+                try:
+                    link = _link(self.direct, route)
+                except FAILURES:
+                    continue
                 if link.pin == pin:
+                    require(not self.stop.is_set())
                     return link
         raise ValueError("owner delivery unavailable")
 
@@ -166,8 +172,15 @@ class OwnerExchange:
     def _answer(self, selector, payload):
         try:
             frame = packet(payload)
-            link = self._current(frame["source"], frame["pin"])
+            key = (frame["source"], frame["pin"])
+            with self._spaces_lock:
+                space_id = self._spaces.get(key)
+            link = self._current(*key, space_id=space_id)
             request = link.open(frame)
+            with self._spaces_lock:
+                if key not in self._spaces and len(self._spaces) >= 128:
+                    self._spaces.pop(next(iter(self._spaces)))
+                self._spaces[key] = link.route.view["spaceId"]
             answer = self._handle(link, request)
             self._recheck(link)
             yield self._key(link.local), link.seal(answer)
