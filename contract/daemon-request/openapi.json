@@ -104823,7 +104823,8 @@
         "x-mobe-ipc-param-validation": "handler",
         "x-mobe-mode": "unary",
         "x-mobe-mutates": false,
-        "x-mobe-retry": "safe"
+        "x-mobe-retry": "safe",
+        "x-mobe-timeout-seconds": 45
       }
     },
     "/daemon/request/top.snapshot": {
@@ -202439,6 +202440,7 @@
         "type": "object"
       },
       "retry": "safe",
+      "timeoutSeconds": 45,
       "x-mobe-example-gaps": {
         "domainErrors": "a valid directory query has no domain error"
       },

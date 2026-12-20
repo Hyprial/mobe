@@ -239,6 +239,15 @@ response remains `dispatch=unknown` and is recovered by `message.send.key_lookup
 never by an automatic resend. Generated clients and Contract Mock consume the
 same projected schema.
 
+A standalone `targets` read has a 45-second deadline. The daemon verifies
+membership across the available organizations, which can take several
+network round trips. The GUI keeps other requests responsive during
+discovery and rechecks the session owner and daemon epoch before using
+the result. The generated client allows 55 seconds including its transport
+margin. Direct IPC uses the declared deadline unless given an explicit
+timeout or `MOBE_IPC_ROUNDTRIP_SECONDS`. The pre-send check below uses
+the remaining send budget.
+
 The HTTP `message.send` deadline is 90 seconds. A remote member's directory
 check and the send share that deadline. This allows for roster reads during
 admission and route selection, plus time for local processing. The server
