@@ -61,9 +61,9 @@ def test_case_specific_a_directory_record_keeps_the_roster_identity(field):
         row[field] = "different"
 
     class Daemon:
-        def command(self, *args):
+        def command(self, *args, **_kwargs):
             calls.append(args)
-            return {"text": json.dumps(row)}
+            return {"ok": True, "text": json.dumps(row)}
 
     verify = scenario["verify_device"]
     if field is None:
@@ -71,4 +71,54 @@ def test_case_specific_a_directory_record_keeps_the_roster_identity(field):
     else:
         with pytest.raises(AssertionError, match=field):
             verify(Daemon(), "space", member, "tc-e2e-unix:/tmp/private.sock")
-    assert calls == [("org", "fs", "read", "space", "directory/devices/case-owner/orgfs-redial-a-case.json", "--json")]
+    assert calls == [("org", "fs", "read", "space", "directory/devices/case-owner/orgfs-redial-a-case.json", "--wait", "0", "--json")]
+
+
+@pytest.mark.parametrize("case", ["late", "absent", "denied", "true", "float"])
+def test_live_device_publication_waits_only_for_missing_documents(monkeypatch, case):
+    import json
+    from types import SimpleNamespace
+
+    scenario = runpy.run_path(str(RUNNER))
+    verify = scenario["verify_device"]
+    member = scenario["_LOCAL_MEMBER"]("case-owner", "orgfs-redial-a-case", "tc-e2e-unix:/tmp/private.sock")
+    observed = []
+    generation = {"true": True, "float": 1.0}.get(case, 1)
+    row = {
+        "deviceId": member["deviceId"], "owner": member["owner"],
+        "serverPublic": member["serverPublic"], "clientPublic": member["masterPublic"],
+        "address": member["address"], "keyGeneration": generation,
+    }
+    now = [0.0]
+
+    def delay(seconds):
+        now[0] += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=delay)
+    monkeypatch.setitem(verify.__globals__, "time", clock)
+
+    class Daemon:
+        def command(self, *args, **kwargs):
+            observed.append((args, kwargs))
+            if case == "absent" or (case == "late" and len(observed) == 1):
+                return {"ok": False, "code": "unknown-doc"}
+            if case == "denied":
+                return {"ok": False, "code": "FORBIDDEN"}
+            return {"ok": True, "text": json.dumps(row)}
+
+    if case == "late":
+        verify(Daemon(), "space", member, row["address"])
+        assert len(observed) == 2
+    elif case == "absent":
+        with pytest.raises(AssertionError, match="not published"):
+            verify(Daemon(), "space", member, row["address"])
+        assert 1 < len(observed) <= 60
+        assert 0 < now[0] <= 10
+    else:
+        with pytest.raises(AssertionError, match="FORBIDDEN" if case == "denied" else "keyGeneration"):
+            verify(Daemon(), "space", member, row["address"])
+        assert len(observed) == 1
+    for args, kwargs in observed:
+        assert args[2] == "read"
+        assert kwargs["exits"] == (0, 1)
+        assert 0 < kwargs["timeout"] <= 10

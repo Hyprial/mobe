@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 import json
+import time
 
 from mobe.identity import directory_device_path
 
@@ -19,7 +20,19 @@ def local_member(factory: Callable[..., dict], owner: str, device_id: str,
 def verify_device(daemon, space_id: str, member: dict, address: str) -> None:
     """Verify the daemon's atomic publication, independent of the proxy's roster endpoint."""
     path = directory_device_path(member["owner"], member["deviceId"])
-    document = daemon.command("org", "fs", "read", space_id, path, "--json")
+    deadline = time.monotonic() + 10
+    while (remaining := deadline - time.monotonic()) > 0:
+        document = daemon.command(
+            "org", "fs", "read", space_id, path, "--wait", "0", "--json",
+            exits=(0, 1), timeout=remaining,
+        )
+        if document.get("ok") is True:
+            break
+        if document.get("ok") is not False or document.get("code") != "unknown-doc":
+            raise AssertionError(f"device read failed: {document.get('code')}")
+        time.sleep(max(0.0, min(0.25, deadline - time.monotonic())))
+    else:
+        raise AssertionError("device not published within 10 seconds")
     record = json.loads(document["text"])
     expected = {
         "deviceId": member["deviceId"], "owner": member["owner"],
@@ -27,5 +40,5 @@ def verify_device(daemon, space_id: str, member: dict, address: str) -> None:
         "address": address, "keyGeneration": 1,
     }
     for field, value in expected.items():
-        if record.get(field) != value:
+        if record.get(field) != value or (field == "keyGeneration" and type(record[field]) is not int):
             raise AssertionError(f"published directory field mismatch: {field}")
