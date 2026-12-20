@@ -50,7 +50,7 @@
 - **按状态结果决定下一步：**
   - `current:true`：流仍应存在，按现有退避（250 ms 起，上限 15 s）重开，`refused` 也一样。`refused` 可能来自容量已满或 host 暂时拒绝，不能让流就此停止。连续 `refused` 时每次重开前都先读一次状态，不超过退避节奏。
   - `current:false`：进入会话恢复，不再重开旧流。
-  - 状态读取本身失败：按 `disconnected` 处理，继续退避。
+  - 状态读取本身失败（网络错误、5xx、超时）：不判定会话失效，也不进入恢复；按 `disconnected` 处理，沿用同一退避重开流，并在下次重开前再读一次状态。连续失败一直按退避上限 15 s 重试，页面显示更新中断提示。
 - `catalogChangePending` 的握手改为在触发请求的回执之后立即排队（0 ms 定时器），不再等下一个 1 s 节拍。这保留「先交付回执再握手」的顺序。
 - 恢复期间（`recovery` 已设）保留 1 s 重试，截止时间仍为 30 s。会话过期用 `expiresAt` 定时器。
 - 没有流能力（`watchHistory` 缺失）时保留 1 s 轮询。[变更订阅设计](gui-sse-2026-12-18.md)只禁止为历史恢复两秒轮询，不涉及会话监视。
@@ -69,26 +69,32 @@
 - **合并：**每个订阅一个 `agents` 脏标记，像 `history` 一样在下一次唤醒时最多发一帧。
 - **只发给可调用 `agent.list` 的订阅：**桌面 IPC 路径和 host 自身的订阅打开 `agents=True`。手机 `mobile/stream` 保持默认 `False`，bootstrap（无 owner）的 hub 不接 Agent 变更源。
 - **为什么手机要在 daemon 侧关掉：**旧手机 App 内置的 GUI 解码器严格校验帧类型，遇到未知类型会断开重连，并在每次 Agent 活动时反复提示「更新中断」。手机没有 `agent.list`（不在 `MOBILE_WHITELIST`）。在编码器里丢帧会造成 `seq` 缺口，同样被判为无效。以后手机需要时，在 hello 中协商新能力再开启。
-- **唯一的目录修订号：**`agent.list` 的响应由注册表、期望状态、worker 快照、心跳、cell 运行状态、启动失败、恢复投影、共享凭据和 user-agent 字段在读取时合成（`agents_registry.py:671-718`，`status/snapshots.py:80-115`）。daemon 在这个投影的拥有方（`agents_registry` 的目录投影）持有**一个**进程内单调修订号，任何会改变响应的输入都把它加一，修订号变化时调用 `SubscriptionHub.agents_changed()`。修订号只在 daemon 内部使用，不进帧，也不进 `agent.list` 响应。各输入经注入的回调端口上报，`core/domain` 与 `core/runtime` 不导入 `core/app`。输入与上报点：
+- **唯一的目录修订号：**`agent.list` 的响应在读取时合成（`agents_registry.py:671-718`，`status/snapshots.py:80-115`）。
+  - **拥有方：**`core/app/composition/views.py` 中与 `AgentDirectoryFacade` 并列的 `AgentDirectoryRevision`。它持有进程内单调修订号，并为每个 Agent 记一份**规范化行摘要**。
+  - **端口：**`core/runtime/ports` 中的 `AgentDirectoryNotice`，一个带可选 actor 参数的回调。各层只依赖这个端口，由 `core/app` 组合根注入；`core/domain` 与 `core/runtime` 不导入 `core/app`。
+  - **收到通知后：**拥有方只重算受影响 Agent 的规范化行（不带 actor 时重算全部），摘要变化才把修订号加一，并调用 `SubscriptionHub.agents_changed()`。
+  - **心跳刷新不会刷屏：**心跳刷新、`changed=False` 的变更、只改连续字段的读取，都不产生帧。
+  - **规范化行：**去掉随读取时间变化的字段，即 runState 的 `revision`、`observedAtMs`、`turnAgeMs`，以及 `heartbeatAgeSeconds`、`blockedAgeMs`、`idleAgeMs`，还有 `status` 文本中的年龄（`agents_registry.py:730-776`）。`status` 只保留类别，其余字段原样参与。
 
-| 输入 | 上报点 |
+| 输入 | 写入点（上报位置） |
 |---|---|
-| 注册表记录（创建、改名、配置、删除、会话引用、阻断、恢复处置、授权） | `registry/_records.py`、`registry/_lifecycle.py` 的写方法 |
-| 期望状态（启动、停止、harness 失败、搁置） | `runtime/agent/desired_state/store.py` 的 `save`、`mark_harness_*`、`shelve_*`、`remove_harness` |
-| 模型绑定 | `desired_state/bindings/store.py` 的 `ModelBindingStore._write` |
-| Agent cell 成员（kind、model） | `cell_admin.update_agent_cell` |
-| 心跳上线与下线 | `liveness.py` 的 `bind`、`release`、`touch` 由陈旧转为新鲜 |
-| 心跳过期 | 见下面的定时器 |
-| cell 运行状态 `runState` | cell actor 状态迁移的发布点（`status/snapshots.py:80-93` 读取的同一来源） |
-| 启动失败 | `status/snapshots.py:95-115` 读取的同一来源写入处 |
-| 恢复投影 | 恢复处置写入处；投影中随时间跨越的阈值与心跳过期共用定时器 |
-| 共享凭据、user-agent 字段 | 各自写入处 |
-| `agent.reset` | reset 处理完成处再显式上报一次（跨六个写入口） |
+| Agent actor 的全部变更：创建、改名、配置、cell 能力、owner、阻断与解除、恢复处置、活动时间、心跳 bind/touch/release、共享凭据配置 | 已有钩子 `AgentSessionDomains.on_agent_mutation`（`core/app/composition/domains.py:119`）经 `AgentDirectoryFacade.on_mutation`（`views.py:188`）。注册表写入都经 `_generation_dispatch.py:120` 的 `_dispatch` 与 `_generation_ops.py:596` 的 `_completed` |
+| 删除完成 `AgentDestroySettled` | 同一 `agent_event`（`domains.py:96-99`），今天不通知，补上 |
+| cell 运行状态：cell actor 快照 | `CellActorSnapshotStore.publish`（`core/domain/cells/actor/snapshot.py:251`）。Agent cell 成员更新（`cell_admin/service.py:396`）与模型绑定改 cell（`model_binding/configure/cell.py:47`、`teleport.py:36`）也经这里生效 |
+| cell 运行状态：headless 运行事实 | `ProcessOwner._settle`（`core/app/processes/process_owner.py:350`）；turn 运行时 `_start`、`_complete`、`_io_failed`、`_on_actor_event`（`core/runtime/harness/turn_delivery/turn/turn_runtime.py:425,447,585,935`） |
+| cell 运行状态：交互终端台账 | `RunLedger.record`、`confirm_completed`、`refresh`（`core/domain/cells/observability/projection.py:56,69,79`） |
+| worker 是否在运行、进程表 | `HarnessProjection.publish`（`core/runtime/harness/actor/contracts.py:362`） |
+| 启动失败与已完成的停止 | `LifecycleCoordinator` 每次 `_deliver` 之后（`core/app/lifecycle/lifecycle_coordinator.py:816`） |
+| 恢复活动未知集合 | `_classify_activity_restore_specs` 修改集合之后（`core/app/application/restore.py:305,333,407`） |
+| 恢复阈值策略 | `RestorePolicyAuthority._receive`（`core/domain/cells/kinds/agent/state/worker_state.py:217`） |
+| 期望状态（启动、停止、harness 失败、搁置、移除 harness） | `desired_state/store.py` 的 `save`、`mark_harness_*`、`shelve_*`、`remove_harness`；模型绑定 `bindings/store.py:20` 的 `_write` |
 
-  - 连续值不算变化：`heartbeatAgeSeconds` 每次读取都不同，不作为事件；它跨过 TTL 时的在线状态变化由定时器上报。
-  - 每种输入一条测试：执行该种变更后修订号加一，且恰好发出一帧 `agents`。实现时若发现表中遗漏的输入，补进表和测试，不靠安全重读兜底。
-- **心跳过期定时器：**交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有 Agent 中最早的 `last_seen + ttl`（以及恢复投影的下一个时间阈值）。每次 `touch` 时按需重排，不按 Agent 开线程。到期命令投递给持有心跳表的 actor，在其回合内比较并上报，不做阻塞等待，符合 KP-213 与 actor-turn-audit。实现时在 PR 中写明接收命令的是哪个 actor。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，提前重排时不发。
-- **安全重读是临时的：**GUI 在页面可见时保留 60 s 一次的安全重读，作为验收前的保险。删除条件：每种输入的测试都通过，并且真实 daemon 上按表逐项触发全部变更、持续 30 分钟的验收中，安全重读得到的目录与最近一次由事件触发的读取**从未不同**（GUI 在测试构建中记录这种差异）。满足后另开 PR 删除。删除前目录最长陈旧 60 s，删除后以事件延迟为准。
+  - **跨阈值的时间变化**由下面的单一定时器上报。没有写入、只随时间跨过阈值的变化有：心跳 12 s TTL、turn 超预算、权限等待过长、5 s 无进程联系（`process_owner.py:456`）。
+  - **daemon 外的变化**不由事件保证：共享凭据的链接与目标文件、Agent home 的修改时间（`activityHints.agentHomeMtimeMs`）。它们由操作者在文件系统中改动。GUI 在任何事件触发的读取、回到前台和显式刷新时得到新值，安全重读删除条件中的规范化比较也不包括这两项。
+  - **一次 `agent.reset` 只发一帧：**reset 处理开始时在拥有方打开一个批次，期间的通知只记录受影响的 Agent，处理结束（含失败）时合并重算，最多加一次修订号、发一帧。reset 的处理文件属于主 Agent 线，这两行在 #1534 合入后与该线核对后加入。
+  - **测试：**上表每一行一条测试，执行该写入后恰好一帧 `agents`；`changed=False` 与心跳刷新不发帧；一次 reset 只发一帧。实现时发现表外的输入，补进表和测试，不靠安全重读兜底。
+- **心跳过期定时器：**交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有阈值中最早的一个：各 Agent 的 `last_seen + ttl`、turn 超预算、权限等待过长、5 s 无进程联系，以及恢复投影的下一个时间阈值。每次 `touch` 时按需重排，不按 Agent 开线程。到期命令投递给持有心跳表的 actor，在其回合内比较并上报，不做阻塞等待，符合 KP-213 与 actor-turn-audit。实现时在 PR 中写明接收命令的是哪个 actor。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，提前重排时不发。
+- **安全重读是临时的：**GUI 在页面可见时保留 60 s 一次的安全重读，作为验收前的保险。删除条件：每种输入的测试都通过，并且真实 daemon 上按表逐项触发全部变更、持续 30 分钟的验收中，安全重读得到的目录与最近一次由事件触发的读取**规范化后从未不同**。规范化去掉随读取时间连续变化的字段：`heartbeatAgeSeconds`、`idleAgeMs`、`blockedAgeMs`，以及 `status` 文本中由这些年龄拼出的部分（改为比较不含年龄的状态类别），其余字段逐一比较。GUI 在测试构建中记录规范化后的差异，作为删除依据写入验收证据。满足后另开 PR 删除。删除前目录最长陈旧 60 s，删除后以事件延迟为准。
 - **与主 Agent 线（#1534）的顺序：**生成的契约文件必然冲突。本切片在 #1534 合入后从 dev 重新生成。`agent.reset` 跨六个写入口（停止运行、移除 harness、清模型绑定、cell 更新、注册表保存、工作区），因此在 reset 处理完成处再显式通知一次，位置在 #1534 合入后与该线核对。主 Agent 标记随注册表保存发出。
 
 ### A.4 GUI Agent 目录（#1544）
@@ -169,7 +175,7 @@
 
 1. **会话锁**（新），取代 `_FILE_LOCK`。
    - 范围不变：快照读、变更、带版本写、回读。
-   - **按会话的锁表，引用计数回收：**每个会话 ID 一把 `RLock`。进入时在表锁下取得或新建并加引用，退出时减引用，归零即删除。不同会话从不共用一把锁，也就没有误共享；表的大小等于正在写入的会话数。
+   - **按会话的锁表，引用计数回收：**每个会话 ID 一把 `RLock`。进入时先在表锁下取得或新建条目并加引用，**然后**才在该条目的锁上阻塞，所以等待者在阻塞前就已计入。退出、取消或异常时都在 `finally` 中减引用，归零才删除。持有者或等待者存在时条目不会被删除。不同会话从不共用一把锁，表的大小等于正在写入或等待的会话数。测试：一个线程持有、另一个线程在同一会话上等待时，持有者释放不会删除条目；等待者被取消后引用归零、条目删除。
    - **规则：一次只持有一把会话锁。**测试环境下记录每个线程持有的会话 ID，取第二个不同会话时断言失败。合并前逐个核对 `update_blocks` 调用方的 `change` 回调。
    - **成员准入改为提交时核对：**
      - 写子对话的回调读取根群时，记下根群在写入 space 中的版本。
@@ -288,7 +294,7 @@
 | 议题 | 内容 | 依赖 | 主要文件 |
 |---|---|---|---|
 | #1542 | 会话监视流驱动 | 无 | `gui/src/app/backend/{session-watch,connection,types}.ts` |
-| #1543 | `agents` 帧与变更源 | #1534 合入 | `subscription/{hub,__init__}.py`、`request_catalog/daemon/subscription.py`、`registry/{_records,_lifecycle}.py`、`desired_state/store.py`、`liveness.py`、生成的契约文件 |
+| #1543 | `agents` 帧与目录修订号 | #1534 合入 | `subscription/{hub,__init__}.py`、`request_catalog/daemon/subscription.py`、`core/app/composition/{views,domains}.py`（修订号拥有方）、`core/runtime/ports`（`AgentDirectoryNotice`），以及 A.3 表中每个写入点所在文件：`cells/actor/snapshot.py`、`processes/process_owner.py`、`turn_delivery/turn/turn_runtime.py`、`cells/observability/projection.py`、`harness/actor/contracts.py`、`lifecycle/lifecycle_coordinator.py`、`application/restore.py`、`agent/state/worker_state.py`、`desired_state/store.py`、`desired_state/bindings/store.py`；生成的契约文件 |
 | #1544 | GUI 目录由帧驱动 | #1543 | `gui/src/client/subscription.ts`、`connection.ts`（#1542 之后）、`capabilities.tsx`、`use-agent-directory.ts` |
 | #1545 | host 订阅代替探测和 watcher ping | #1543（共用 `subscription/__init__.py`） | `request_http/server.py`、`request_http/streams/`、`kernel/impl/ipc/gui_host.py` |
 | #1547 | 读取不排提交队列：G0、G5、G2；space actor 写入接受根版本守卫（供 #1546 使用） | 无 | `app/composition/cells/spaces.py`、`replicated_spaces/document/`（`coordinator/host.py`、`coordinator/registry.py`、`model.py`） |
@@ -335,7 +341,7 @@
   - Contract Mock 能回放 `agents` 示例。
 - **声明：**错误码不变。PR 同步 `contract/`，正文写明 `Contract-Impact`。
 
-## 不做 / UNKNOWN## 不做 / UNKNOWN
+## 不做 / UNKNOWN
 
 - daemon 空闲 CPU 与线程数不在本设计范围，复测之后另议。订阅 hub 的约 0.1 s 唤醒与 0.5 s 重新授权也属于这类短超时循环，本设计不新增依赖它的逻辑，是否改为纯事件驱动随空闲 CPU 议题一起决定。
 - 不新增 IPC epoch 栅栏和错误码。
