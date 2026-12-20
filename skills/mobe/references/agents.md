@@ -2,29 +2,56 @@
 
 Use a signed-in, serving mobe home. Confirm the host, agent name, harness, model provider, and exact model ID with the user. The harness runs the agent; the provider serves the model. The harness running this public skill does not have to be the harness selected for the new agent.
 
+Two kinds of model access exist. A **device model account** is a provider account or key signed in on this device; every agent on the device can use it. A **per-agent native login** copies one harness's own login into a single agent. Prefer the device model account.
+
+## Sign in a device model account
+
+```text
+mobe provider list --json
+mobe provider login PROVIDER --subscription
+mobe provider login PROVIDER --stdin --json
+mobe provider logout PROVIDER --key-id KEY_REF --yes --json
+```
+
+`list` shows the configured providers and the references used by `logout`. With `--subscription`, mobe shows a link and a code; the user completes the sign-in in the browser. With `--stdin`, the user pipes one key line from a non-interactive source; never put a key in argv, chat or terminal history. For a subscription account, use `--account-id ACCOUNT_REF` with `logout` instead of `--key-id`. The provider names come from the device, not from this skill; use the names `list` and `login --help` show. `mobe provider` is not `mobe agent provider` (below).
+
 ## Create or find the agent
 
 ```text
 mobe agent list --json
-mobe agent create --name NAME --provider PROVIDER --model MODEL_ID --preferred-harness HARNESS --json
+mobe agent create --name NAME --preferred-harness HARNESS --json
 ```
 
-Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
+Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. `--preferred-harness` sets the agent's default harness, which `mobe agent start` uses when no other is named. `create` also accepts `--provider` and `--model`, but those only record a preference; the model the agent actually uses is the one saved with `mobe agent model configure`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
 
-## Give that agent model access
+The product design makes one agent per device the **main agent**, shown as mobe at the top of the sidebar: created after sign-in without a harness, renamable, and never deleted (only stopped or reset). Until `mobe agent list --json` reports which agent is the main one, do not pick it by name alone; ask the user.
 
-- **Native authentication:** if the selected harness already has compatible native login material, the user can explicitly import it for one agent. For example, run `mobe agent provider login codex --actor NAME` for a Codex agent. The argument to `provider login` is the harness, not the model vendor. Use `mobe agent provider login --help` for the supported inputs and scope. Don't set a global default, replace stored credentials, or copy files between homes to work around a refusal.
-- **Existing key entry:** confirm the harness supports the model and the key’s environment variable. Grant the saved field to the intended agent.
+## Choose the model
+
+Read the current revisions, then save the exact model:
+
+```text
+mobe agent model status NAME --json
+mobe agent model configure NAME --harness HARNESS --model MODEL_ID --binding-revision B --cell-revision C --operation-id ID --json
+```
+
+Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
+
+## Per-agent native login or key grant
+
+Use these only when the user asks for them or the device model account does not cover the harness:
+
+- **Native login:** `mobe agent provider login HARNESS --actor NAME` copies the selected harness's existing local login into one agent. The argument is the harness, not the model vendor. Use `mobe agent provider login --help` for the supported inputs and scope. Don't set a global default, replace stored credentials, or copy files between homes to work around a refusal.
+- **Existing key entry:** confirm the harness supports the model and the key's environment variable, then grant the saved field to the intended agent.
 
   ```text
   mobe agent secret grant NAME --source user-provider --entry-id ENTRY --field-name apiKey --environment-name KEY_ENV --grant-id GRANT --revision 1 --json
   mobe agent secret ls NAME --json
   ```
 
-  This is a new grant example; do not reuse `1` to replace an existing grant. Never put the key in argv, terminal history, chat, or committed files. Verify the grant metadata without reading the secret back.
-- **Saved model connection:** check `mobe agent model --help` on the installed version. If supported, use the exact connection reference and the current revisions shown by the product, not a guessed connection, model or revision. Check `mobe agent model status NAME --json` to read back the configuration. A saved binding is not a running agent or a successful model request.
+  This is a new grant example; do not reuse `1` to replace an existing grant. Verify the grant metadata without reading the secret back.
 
-## Start, verify, or stop
+## Start, verify, stop, or restart
 
 ```text
 mobe agent start HARNESS --name NAME --headless
@@ -32,15 +59,24 @@ mobe agent list --json
 mobe agent stop NAME --json
 ```
 
-Run `stop` only when asked; it is not part of verifying a start. For a new start with a different provider or model, check `mobe agent start --help` and confirm the configuration change first. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
+Run `stop` only when asked; it is not part of verifying a start. There is no restart command: after changing the harness or model, stop the agent and start it again, with the user's approval. Check `mobe agent start --help` before starting with a different configuration. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
+
+## Rename or delete
+
+```text
+mobe agent rename NAME NEW_DISPLAY_NAME --json
+mobe agent destroy NAME --yes --json
+```
+
+`rename` changes only the display name; the agent's ID, address and history stay. `destroy` permanently deletes the agent and cannot be undone: describe what will be lost and get the user's explicit confirmation for that agent first. Do not delete the main agent; stop it instead. A reset command for the main agent is designed but not available yet.
 
 ## Reattach to an interactive session
 
-Run `mobe agent cell show AGENT --json` to check which member needs attention. In `snapshot.members`, find the member by name. When its `terminal.status` is `blocked`, `statusKind` can identify a permission prompt, question, or authentication prompt. `statusSinceMs` gives the start of the reported state in Unix milliseconds. A missing or null status means the terminal state is unknown.
+Run `mobe agent cell show AGENT --json` to check which harness in the agent needs attention. In `snapshot.members`, find it by name (the default harness or an additional harness). When its `terminal.status` is `blocked`, `statusKind` can identify a permission prompt, question, or authentication prompt. `statusSinceMs` gives the start of the reported state in Unix milliseconds. A missing or null status means the terminal state is unknown.
 
-Run `mobe agent tui attach AGENT` on the same machine as the running member. For a named member, add `--member MEMBER`. The viewer needs a local TTY for both input and output. With redirected input or output, or with `--json`, the command returns `terminalState` and `attachCommand`. Run the returned `attachCommand` in a terminal on that machine to open the viewer.
+Run `mobe agent tui attach AGENT` on the same machine as the running member. For an additional harness, add `--member NAME` with that harness's name. The viewer needs a local TTY for both input and output. With redirected input or output, or with `--json`, the command returns `terminalState` and `attachCommand`. Run the returned `attachCommand` in a terminal on that machine to open the viewer.
 
-Press `Ctrl+\` to detach the viewer. The Claude, Pi, or Codex member keeps running and you can attach again later. If the program exits, the session stays stopped until you explicitly resume it. Run the command for the original harness with its saved `sessionRef`, adding the same `--member MEMBER` if applicable. For Pi, confirm the working directory and its approval before resuming.
+Press `Ctrl+\` to detach the viewer. The Claude, Pi, or Codex member keeps running and you can attach again later. If the program exits, the session stays stopped until you explicitly resume it. Run the command for the original harness with its saved `sessionRef`, adding the same `--member NAME` if applicable. For Pi, confirm the working directory and its approval before resuming.
 
 ```text
 mobe agent start claude --name AGENT --resume SESSION_REF

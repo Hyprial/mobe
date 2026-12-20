@@ -9,7 +9,18 @@ mobe message send --from USER_URI --to AGENT_URI --summary 'Status check' --json
 mobe message reply MESSAGE_ID --from USER_URI --summary 'Status response' --json 'Thanks; please proceed with the approved next step.'
 ```
 
-Choose the command that matches the task, not both. Replace `MESSAGE_ID` with the user's pending inbound message ID for a reply. Use a short, non-sensitive summary (at most 512 UTF-8 bytes). If the shell requires it, quote substituted values too. Do not put an agent's URI in `--from` to simulate that agent. A reply is linked to the original inbound message; a new send is not a substitute.
+Always pass `--from USER_URI` from an operator shell: without it, `send` uses the verified interactive agent of that shell, which may not be the user. Choose the command that matches the task, not both. Replace `MESSAGE_ID` with the user's pending inbound message ID for a reply. Use a short, non-sensitive summary (at most 512 UTF-8 bytes). If the shell requires it, quote substituted values too. Do not put an agent's URI in `--from` to simulate that agent. A reply is linked to the original inbound message; a new send is not a substitute.
+
+## Groups and mentions
+
+```text
+mobe message group create --title 'TITLE' --member AGENT --json
+mobe message group members add GROUP_ID AGENT --json
+mobe message group show GROUP_ID --json
+mobe message send --from USER_URI --conversation GROUP_ID --mention AGENT --summary 'Question' --json 'Please answer the question above.'
+```
+
+`GROUP_ID` is the `g.` ID that `create` or `mobe message group list` returns. Name each member to add with `--member` (repeatable) when creating, or add one later with `members add`. When sending to a group, use `--conversation` and omit `--to`. `--mention` (repeatable) wakes only the mentioned agents; other agent members do not reply. Confirm the group, the members and the text with the user before creating, adding or sending.
 
 ## Initiate a private message from a managed Agent
 

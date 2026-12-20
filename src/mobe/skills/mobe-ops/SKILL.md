@@ -110,11 +110,17 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   平滑重启 daemon（操作员显式动作，不受 autoUpgrade 开关约束）。包索引、git、本地/可编辑安装是开发者
   安装，返回 `skipped:true` 与 `skipReason` 提示自行升级（退出码 0）。清单 wheel 比已装版本旧时返回
   `declinedDowngrade` 并跳过；确需回退用 `--allow-downgrade`。`--no-restart` 只安装。
-  换轨用 `mobe config set updateTrack stable|nightly|internal`，同一安装的所有 home 下次升级生效。
+  换轨用 `mobe config set updateTrack stable|nightly|internal`，同一安装的所有 home 下次升级生效；
+  用 `mobe config get updateTrack` 读回（`mobe config get` 列出全部设置）。
   重启成功只由新 daemon 的 ping 事实裁定：结果中的 `restart.before/after` 都带
   `{pid, epoch, version}`，PID 与 epoch 必须同时变化，after.version 必须等于已安装版本。
   直接启动或 supervisor 托管的替代进程都使用同一 120s 硬上限，不把 30s 无阶段进展
   误报为失败；只有替代进程退出、硬上限耗尽或旧 pid/epoch/version 仍在回答才发失败告警。
+- `mobe mobile pair|status|confirm|revoke` — 手机配对（旅程见 `docs/design/user-journey/mobile-pairing/journey.md`）。
+  `pair` 给出短码（5 分钟、最多 5 次）和手机要导入的引介码、配对码；手机发起后 `status` 的 pending 显示
+  `installationName` 与 `clientPublic`。`confirm <clientPublic>` 只在用户核对手机名称后执行，agent 不得代为确认；
+  `revoke --binding-id` 撤销单台手机。手机离不开电脑（决策 d-phone-needs-computer）。
+- `mobe logout --yes` — 删除本 home 的登录；home 仍绑定同一账号，换账号需要另一个 home。只在用户要求时执行。
 - `mobe version --json` — 除版本外报告 `installKind`（`script` / `developer-index` /
   `developer-vcs` / `developer-local`）、`track`、`persistentUpdateSource`（脚本安装为轨道 URL）与
   `installOrigin`（PEP 610 当前安装来源）。
@@ -143,6 +149,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   把邀请链接私发给对方，由对方用 `mobe org join <链接|->` 加入。
   用 `org list`、`org network [<org>]` 查看状态。退出后要重新加入时使用显式邀请链接，
   `org join` 成功后清除本机退出记录。
+  `mobe org use <org>` 设置本 home 的默认组织，`--clear` 清除；`org list` 标出当前组织。
   `org leave <org> --yes` / `org remove <org> <u> --yes` 显式确认退出或移除；
   不带 `--yes` 时交互确认，非交互调用拒绝。预览列出设备、tailnet、authority 和断连影响。
   确认绑定预览的 operationId 和原始 deviceIds，CLI 自动携带这两个字段；直接 IPC 不能只传 confirmed=true。
@@ -447,6 +454,10 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   已有 grant 指向的直接旧文件会在首次解析时迁入 SQLite，核对后删除；不保留文件回退或明文备份。
   冲突时拒绝解析并保留源文件，不覆盖 SQLite。新建 agent 不生成空 `secrets/`；
   `secrets/native/` 的第三方 harness 登录态原样保留，只有空目录才删除。
+- **本机模型账号**是用户可见的模型接入路径（旅程见 `docs/design/user-journey/agent-config/journey.md` M1–M7）：
+  在 Magpie 中登录服务商账号或保存 Key，本机所有 agent 共用，模型再用 `mobe agent model configure` 选。
+  命令见公开 skill `skills/mobe/references/agents.md` 的「Sign in a device model account」。
+  下面按 agent 复制原生登录的命令与它同名不同义（GLOSSARY「本机模型账号」），按 GLOSSARY 的退役计划处理。
 - **新建 Claude agent 的默认凭据**：操作者先在可信终端运行 `claude setup-token`。
   在 host 操作员终端把 token 从非 TTY stdin 传入
   `agent provider login claude --setup-token --actor <owner> --default`。

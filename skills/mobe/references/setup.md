@@ -33,18 +33,45 @@ Invoke-WebRequest -Uri $InstallerUrl -OutFile 'mobe-install.ps1' -ErrorAction St
 
 Inspect it, then run `& .\mobe-install.ps1` with the user's approval. Do not change execution policy to bypass a refusal. On either platform, do not proceed after a download error.
 
-The mobe installer verifies the wheel digest and uses uv to install it. Check the installer exit code and confirm with `mobe version` in a new terminal. Installation does not initialize the home or sign the user in.
+The mobe installer verifies the wheel digest and uses uv to install it. Check the installer exit code and confirm with `mobe version` in a new terminal. Installation does not initialize the home or sign the user in. On macOS the desktop app (mobe.app) is a separate download from the release page; when installed, the user can open mobe from Applications instead of running `mobe gui`, which stays in the foreground and stops when its terminal closes.
 
 ## Initialize and sign in
 
-On a fresh home, run `mobe init`, then `mobe login`. `init` prepares the home and daemon; it does not sign in or create agents. Do not reinitialize a working home. If login is needed on an existing home, confirm the user wants to reauthenticate as that home's account. A different account needs a different home. Use `mobe login --no-open` if the user needs to open the verification page themselves. The user completes the browser authorization. Do not approve additional enrollment prompts on their behalf.
+On a fresh home, `mobe login` is enough: it prepares the home and starts the daemon when needed. `mobe init` is optional; use `mobe init --service` when the user wants the daemon to start at login. Neither command creates agents. Do not reinitialize a working home. If login is needed on an existing home, confirm the user wants to reauthenticate as that home's account. A different account needs a different home. Use `mobe login --no-open` if the user needs to open the verification page themselves. The user completes the browser authorization. Do not approve additional enrollment prompts on their behalf.
 
 ```text
 mobe daemon status --json
 mobe doctor --json
 ```
 
-Verify the login result, including device readiness when reported, and check `daemon.running`. `ok: true` in daemon status can mean only that the status read succeeded. A running bootstrap daemon is not a signed-in serving daemon. A successful login can still report `device.ready: false`; report that separately and diagnose before assuming network operations will work. After a successful sign-in, join an organization only if asked, using the explicit invite link supplied by its administrator. `mobe org join -` can read the link from stdin without putting the token in a command argument. Verify the result with `mobe org list`; don't retry an ambiguous redemption blindly.
+Verify the login result, including device readiness when reported, and check `daemon.running`. `ok: true` in daemon status can mean only that the status read succeeded. A running bootstrap daemon is not a signed-in serving daemon. A successful login can still report `device.ready: false`; report that separately and diagnose before assuming network operations will work. After a successful sign-in, join an organization only if asked, using the explicit invite link supplied by its administrator. `mobe org join -` can read the link from stdin without putting the token in a command argument. Verify the result with `mobe org list`; don't retry an ambiguous redemption blindly. `org list` marks the current organization; if the user wants the new one to be the default, run `mobe org use ORG --json` with their approval. To create an organization or invite someone, see `mobe org create --help` and `mobe org invite --help`; an invite link carries connection credentials, so the user sends it privately to the invitee, never to a group or this chat.
+
+## Sign out
+
+`mobe logout --yes --json` removes this home's sign-in. Run it only when the user asks. The home stays bound to the same account; signing in with a different account needs a different home. Agents on this device stop receiving messages until the user signs in again.
+
+## Updates and tracks
+
+```text
+mobe version --json
+mobe config get updateTrack
+mobe daemon upgrade status --json
+```
+
+Script installs follow a track (stable, nightly or internal) and upgrade automatically by default. `mobe daemon upgrade` installs the newest version on the track and restarts the daemon; `mobe config set updateTrack TRACK` and `mobe config set autoUpgrade false` change the settings. Each of these changes state: run it only with the user's approval, and read the result back with the commands above. Moving to a lower track does not downgrade the installed version.
+
+## Pair a phone
+
+Pairing lets the user's phone read and send through this computer; the phone cannot work without a paired, running computer. The user installs the phone app first (TestFlight on iPhone, the release APK on Android).
+
+```text
+mobe mobile pair
+mobe mobile status --json
+mobe mobile confirm CLIENT_PUBLIC --json
+mobe mobile revoke --binding-id BINDING_ID --json
+```
+
+`pair` prints a short code, its expiry (5 minutes) and the codes the phone imports. The user enters them on the phone. When the phone asks to pair, `status` shows a pending request with the phone's `installationName` and `clientPublic`. Show the name to the user and let them decide: confirm only after the user has checked that it is their phone, using the `clientPublic` from that pending request. Never confirm on the user's behalf or for a name the user did not recognize. `status` also lists paired phones; `revoke` removes one with its `bindingId`. If the code expires or is used up, run `pair` again.
 
 ## Diagnose without changing state
 
