@@ -1,7 +1,9 @@
 # 目标模块结构与迁移
 
+当前状态：部分实现（#163 起逐步搬迁；未实现：第 8 步的 M1 清零（交互端仍经旧转发器进入 `core`）与第 9 步解散 `identity`、`daemon`、`biz`、`shell` 空壳）
+
 - 日期：2026-12-03
-- 状态：负责人已同意方向，逐条待批；具体实现以源码、契约和测试证据为准
+- 状态：负责人已同意方向；§9 Q1、Q2 已定；具体实现以源码、契约和测试证据为准
 - 前置：[架构边界与依赖规则](architecture-boundaries-2026-12-03.md)（PR #135）
 - 范围：`src/mobe/` 的目标包结构、概念到代码的映射、迁移顺序，以及与在途开发线的先后
 
@@ -59,7 +61,7 @@ src/mobe/
   gui/                 GUI 会话 host：依赖规则同 cli（命名见 §9 Q1）
 ```
 
-每一圈和圈内每个子模块都沿用 AGENTS.md 的深模块约定：`interface.py` 定义公共面，实现在 `impl/`，跨模块只消费公共面。
+每一圈和圈内每个子模块只经公共面被跨模块使用；公共面怎样判定、实现可以放在哪里，以 §4 与检查器为准。
 
 ## 4. 依赖规则
 
@@ -205,7 +207,7 @@ GLOSSARY 中对应条目在各自迁移 PR 中同步更新。
 
 ### 8.1 方式
 
-逐个领域搬迁（strangler）：每次搬一个子模块，行为不变，同一个 PR 里在边界检查器加对应规则行，按只减不增推进。不做一次性大搬家。每个 PR 遵守结构门（每个目录最多 7 个直接文件、每个代码文件最多 1000 行）。
+逐个领域搬迁（strangler）：每次搬一个子模块，行为不变，同一个 PR 里在边界检查器加对应规则行，按只减不增推进。不做一次性大搬家。每个 PR 遵守结构门（见 AGENTS.md「仓库布局纪律」，限额以 `scripts/ci/check_structural_limits.py` 为准）。
 
 ### 8.2 顺序与在途开发线
 
@@ -228,7 +230,7 @@ GLOSSARY 中对应条目在各自迁移 PR 中同步更新。
 
 | # | 问题 | 选项 | 定于 |
 |---|---|---|---|
-| Q1 | 交互端目录命名：仓库根已有 `gui/`（TypeScript 网页 UI），`src/mobe/gui/` 会同名 | `cli/` + `gui/`；`cli/` + `gui_host/`；`shell/{cli,gui}` | 第 8 步前（第 0 步的骨架暂不建交互端） |
+| Q1 | 交互端目录命名：仓库根已有 `gui/`（TypeScript 网页 UI），`src/mobe/gui/` 会同名 | **已定：`cli/` + `gui/`**，已落地为 `src/mobe/cli/` 与 `src/mobe/gui/`。原选项 `cli/` + `gui_host/`、`shell/{cli,gui}` 不再采用 | 已定 |
 | Q2 | GUI 会话 host 目前在自己的进程内提供 `request_http`（#2822 单一 Python host）。按 M1，HTTP 入口属于 `core/edge/api`，GUI host 若继续在进程内承载它，就要 import `core` | **已定（负责人 2026-12-03）：`request_http` 迁入 `gui/`，不设 M1 例外**（裁定原文转述于 #431 正文）。`http_contract` 随它一起迁：产品侧只有 `request_http` 导入它。2026-12-11 落地为 `src/mobe/gui/request/{request_http,http_contract}`，账本 `mobe.gui` 的 7 条清零，见 [迁移计划](request-http-into-gui-plan-2026-12-11.md)。原选项（HTTP 入口回到 daemon 进程；或接受 GUI host 依赖 `core/edge/api` 公共面）不再采用 | 已定 |
 | Q3 | `biz/service`、各处 `hooks`、`packaging` 的归属 | 迁移到对应步骤时逐项确认 | 各自的迁移步骤 |
 

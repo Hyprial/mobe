@@ -1,5 +1,7 @@
 # CLI 输出统一
 
+当前状态：部分实现（PR 号 UNKNOWN：实现早于公开仓库历史；未实现：§6 第 4 条注册检查）
+
 - 日期：2026-10-04
 - 基线：`refactor/reconstruct-modules@d59a58a2`
 - 范围：`mobe` 所有命令的结果、错误、过程信息与退出码。命令名和命令树不在本文范围，见
@@ -7,6 +9,8 @@
 - 归属：本次深模块重构的一部分，随 `refactor/reconstruct-modules` 合入 dev。
 - 前置：#1125 把 CLI 外壳收成 `shell/impl/cli/{commands,runtime,inventory.py}`，输出层落在同一子包的
   `cli/output/`。
+- 现位于：输出层现位于 `src/mobe/cli/output/`，命令在 `src/mobe/cli/commands/`；下文的
+  `shell/impl/cli/...` 是当时的路径。
 
 ## 1. 裁决（Allen，2026-10-04）
 
@@ -242,6 +246,10 @@ def confirm(question: str, *, preview: str | None = None) -> bool: ...
 PR 正文写明 `Contract-Impact`，并同步 `contract/cli-blackbox/README.md` 的退出码说明。
 
 ## 6. 门禁
+
+> 现状：门禁实际位于 `tests/shell/cli/output/test_output_discipline.py`，检查下面第 1、2 条
+> （命令模块不自己写输出、下层不导入展示库），例外名单是测试常量 `ALLOWED`（第 3 条），另有扫描自检；
+> 第 4 条的注册检查没有实现。实现位置与范围以 AGENTS.md「仓库布局纪律」所列测试为准，下文保留原设计。
 
 新增 `tests/shell/cli/presentation/test_cli_output_discipline.py`，用 AST 检查：
 
