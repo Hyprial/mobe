@@ -135,6 +135,19 @@ def test_confirm_accepts_the_short_request_id_from_status_and_nothing_ambiguous(
     assert conf['status'] == 'confirmed' and conf['clientPublic'] == CP_A and conf['installationName'] == 'Work Phone'
 
 
+def test_ambiguous_request_id_reaches_the_wire_as_ambiguous_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mobe.core.edge.api.request_catalog.mobile import state as mobile_state
+
+    bind_home_identity(tmp_path)
+    app = App(mobe_home=tmp_path, forwarding_supervisor=Sup(server_public=PUB, address=ADDR))
+    store = app.mobile_access_store()
+    twin = 'nodekey:' + CP_A[8:16] + 'c' * 56
+    monkeypatch.setattr(store, 'confirm', lambda **kw: mobile_state.match_request_id([CP_A, twin], kw['request_id']))
+    with pytest.raises(DaemonRequestError) as e:
+        _inv(app, 'mobile.pair.confirm', {'requestId': CP_A[8:16]})
+    assert e.value.code == E.AMBIGUOUS_TARGET and e.value.data == {'reason': 'request-id-ambiguous'}
+
+
 def test_real_daemon_application_wires_mobile_store_and_trusted_owner_uid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home, state = tmp_path / 'home', tmp_path / 'home' / 'state'
     for k, v in (('MOBE_HOME', str(home)), ('HARNESS_STATE_DIR', str(tmp_path / 'harness-state')), ('MOBE_PEER_DISCOVERY', '0')):

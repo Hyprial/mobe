@@ -83,7 +83,7 @@ MOBILE_PAIR_CONFIRM_SPEC = _spec(
     'mobile.pair.confirm',
     _obj({'clientPublic': _NODEKEY, 'requestId': _REQUEST_ID}),
     _obj({'status': {'const': 'confirmed'}, 'targetHost': _TARGET_HOST, 'clientPublic': _NODEKEY, 'installationName': _NAME, 'expiresAtMs': _UINT, 'generation': _UINT}, ('status', 'targetHost', 'clientPublic', 'installationName', 'expiresAtMs', 'generation')),
-    (MethodError(E.PREVIEW_EXPIRED, _REASON), MethodError(E.TARGET_NOT_FOUND, _REASON)),
+    (MethodError(E.PREVIEW_EXPIRED, _REASON), MethodError(E.TARGET_NOT_FOUND, _REASON), MethodError(E.AMBIGUOUS_TARGET, _REASON)),
 )
 MOBILE_PAIR_REVOKE_SPEC = _spec(
     'mobile.pair.revoke',

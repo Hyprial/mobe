@@ -55401,6 +55401,23 @@
       "type": "object"
      },
      "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": ""
     }
    ],
    "httpBinding": {

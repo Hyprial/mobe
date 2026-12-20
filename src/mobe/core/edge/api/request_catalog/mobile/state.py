@@ -46,6 +46,16 @@ def _eq(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode('utf-8'), b.encode('utf-8'))
 
 
+def match_request_id(waiting: list[str], request_id: str) -> str:
+    '''Return the one waiting client key whose short id is ``request_id``; refuse a miss or an ambiguous id.'''
+    matches = [cp for cp in waiting if _eq(pairing_request_id(cp), request_id)]
+    if len(matches) > 1:
+        raise _err(E.AMBIGUOUS_TARGET, 'requestId matches more than one waiting phone; allow it by its full clientPublic', 'request-id-ambiguous')
+    if not matches:
+        raise _err(_NF, 'requestId does not match a waiting phone')
+    return matches[0]
+
+
 def _req_owner(v: object, label: str = 'ownerUid') -> str:
     if not isinstance(v, str) or not v:
         raise _err(_INV, f'{label} is required')
@@ -447,8 +457,8 @@ class MobileAccessStore:
                 raise _err(_NF, 'no installation has requested pairing')
             if client_public is not None and not _eq(p.client_public, client_public):
                 raise _err(_NF, 'clientPublic does not match pending request')
-            if request_id is not None and not _eq(pairing_request_id(p.client_public), request_id):
-                raise _err(_NF, 'requestId does not match pending request')
+            if request_id is not None:
+                match_request_id([p.client_public], request_id)
             if p.status != 'CONFIRMED':
                 p.status, p.confirmed_at_ms = 'CONFIRMED', now
                 self._persist(snap)
