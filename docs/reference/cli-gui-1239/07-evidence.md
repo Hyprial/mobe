@@ -4,6 +4,8 @@
 
 这里的状态行指拟议中的统一检查。以下记录实际运行。原始请求没有上传。本次采用可重复的合成对象、既有测试入口和临时观察程序，产物只记命令路径、方法名、场景分类、状态、受控断言与计数。所有通过结论限于指定版本和条件。
 
+**续查到 `bca7413da`。** [第 26 篇](26-recheck.md)列出新的逐项采样、实际浏览器和同目录构建对照。原测试与仓库外对照分别报告。
+
 最新补样见[版本、命令与运行条件](23-observations.md)和[实际页面与构建](25-screens.md)。包括 #1596 测试文件双后端，浏览器、错误和构建对照。
 
 新增留档按时间阅读 [08](08-delta.md)、[10](10-proof.md)、[11](11-followup.md)、[12](12-updates.md)、[13](13-devices.md)、[14](14-close.md)、[15](15-actions.md)、[16](16-recheck.md)、[17](17-changes.md)、[18](18-journeys.md)、[19](19-controls.md)、[20](20-stream.md)、[21](21-devices.md)、[22](22-invites.md)、[23](23-observations.md)、[24](24-rules.md)。新增的五份逐条观察资料见 [10](10-proof.md)，新一轮全量入口见[命令](latest-cli.csv)和[方法](latest-methods.csv)。同一用例重复运行分别记账。
