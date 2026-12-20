@@ -20,10 +20,10 @@ export function canOpenServices(canCall: (method: string) => boolean): boolean {
 
 function GatewaySummary({ api }: { api: ProviderAccountsApi }) {
   const { model, actions } = useProviderKeysController(api);
-  if (model.gateway === 'loading') return <p role="status">正在读取模型服务商…</p>;
-  if (model.gateway !== 'running') return <p role="status">模型服务商状态未确认。
+  if (model.gateway === 'loading') return <p role="status">正在读取本机模型账号…</p>;
+  if (model.gateway !== 'running') return <p role="status">本机模型账号状态未确认。
     <Button size="compact" variant="text" onClick={actions.onRefresh}>重新读取</Button></p>;
-  return <p>本机 Magpie · 已配置 {model.providers.length} 个模型服务商</p>;
+  return <p>本机 Magpie · 已配置 {model.providers.length} 个服务商的本机模型账号</p>;
 }
 
 const DURATIONS = [['3', '3 天'], ['7', '7 天'], ['30', '30 天'], ['permanent', '永久']] as const;
@@ -108,7 +108,7 @@ export function ServicesView({ currentOrgId, providers, onBack, model, actions =
   const submit = port !== undefined ? (sharePort && model?.exposures?.some(row => row.port === port && !row.kind)
     ? (selection: ShareSelection) => sharePort(port, selection) : undefined)
     : gateway?.ready ? actions.onShareGateway : undefined;
-  return <ShellPage title="服务" className="services-page" onBack={onBack} backLabel={onBack ? '返回模型服务商' : undefined}
+  return <ShellPage title="服务" className="services-page" onBack={onBack} backLabel={onBack ? '返回本机模型账号' : undefined}
     actions={actions.onRefresh && <Button size="sm" onClick={actions.onRefresh} disabled={busy}>刷新</Button>}>
     <div className="services-body" aria-busy={busy}>
       <Tabs label="服务方向" value={tab} onChange={setTab}
