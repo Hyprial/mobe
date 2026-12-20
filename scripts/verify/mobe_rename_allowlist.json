@@ -126,18 +126,11 @@
       }
     },
     "ROADMAP.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 2
-      },
       "hyprial": {
         "categories": [
-          "forgejo_hosts",
           "historical_label"
         ],
-        "count": 5
+        "count": 1
       }
     },
     "clients/native/launcher/src/home.rs": {

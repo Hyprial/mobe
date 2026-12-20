@@ -13,7 +13,7 @@
 
 ## G1 · 发版后必须跑一次含 lark-live 的 E2E
 
-**状态:未完成。触发条件已部分满足(`v0.4.2.dev7` 已发)。**
+**状态:持续义务,每次 stable 发版后执行(核实 2026-12-21)。** 最近一轮(`0.5.5.5`)部分完成;`0.5.5.6`、`0.5.5.7` 无实测记录。见文末「状态与证据」。
 
 ### 为什么(Allen 2026-08-23 亲点)
 > "本次两轮升级都没有进行 lark-live 的测试…注意这个任务应该设置为 goal,
@@ -25,10 +25,9 @@
 - 而**验证这条通道的任务本身,不能依赖这条通道来传达** —— 所以它写在这里,不在消息里。
 
 ### 什么时候跑
-- ✅ `v0.4.2.dev7` 发布后 —— **第 1 轮三条已全部实测通过**(见文末「状态与证据」);
-- ⬜ `v0.4.2.dev8` 发布后。
-**两次都要跑,不能只跑一次。**
-⚠️ **跑 `e2e-macos-credentialed.yml` 闸门 ≠ 跑完 G1** —— 闸门矩阵不含 E2E-011 / E2E-007。
+- **每次 stable 发版后**(版本 tag 推送后)都跑一轮,对发版的完整 SHA 跑三条,不能只跑其中一部分;
+- 已有轮次:`v0.4.2.dev7` ✅、`0.5.5.5` 🟡;`0.5.5.6`、`0.5.5.7` 无记录(见文末「状态与证据」)。
+⚠️ **两条 CI 闸门全绿 ≠ 跑完 G1** —— `e2e-macos-isolated.yml` 里的 E2E-011 停在真人扫码之前(KP-431),扫码部分仍须真实环境实测。
 
 ### 怎么跑(照抄即可)
 ```bash
@@ -42,8 +41,14 @@ uv run --locked --python 3.12 python contract/e2e/run-lark-app-onboarding.py
 # E2E-007:四个 Lark adapter 恢复 online(不需要真实凭据,但同族,一并跑)
 uv run --locked --python 3.12 python contract/e2e/run-four-lark-adapters.py
 ```
-整条 credentialed 闸门原为 Forgejo 的 `e2e-macos-credentialed.yml`,尚未迁到 GitHub(`.github/workflows/` 无对应 workflow);
-需要时先补迁移,不要再按旧 `fj` 命令执行。
+CI 闸门是两条只接受 dev 派发的 workflow,输入 `sha` 须是 `origin/dev` 祖先的完整 40 位 SHA:
+`e2e-lark-credentialed.yml` 跑 E2E-004,见 [E2E-004 runner 手册](docs/guides/e2e-lark-runner.md);
+`e2e-macos-isolated.yml` 跑 E2E-007 与 E2E-011,见 [macOS 隔离 E2E 手册](docs/guides/e2e-macos-runner.md)。
+`nightly-auto.yml` 只为 nightly 新候选派发它们;stable 发版后由执行人对发版 SHA 手动派发:
+```bash
+gh workflow run e2e-lark-credentialed.yml --ref dev -f sha=<发版完整 SHA>
+gh workflow run e2e-macos-isolated.yml --ref dev -f sha=<发版完整 SHA>
+```
 
 ### 通过判据
 - **E2E-004**:用户请求到达预期 actor(OnIt 之前);adapter 回复是**带路由头的原生 reply**;
@@ -125,12 +130,16 @@ MOBE_NETWORK_ISOLATED=1 uv run --python 3.12 pytest -q \
 
 ## G4 · dev CI 稳定性闭环与残余问题归属
 
-**状态：执行中，尚未验收（2026-11-14）。** 用户已批准本任务方案并要求持续推进；
-[#2727](https://code.hyprial.com/HyprialOS/hyprial/pulls/2727) 已进入 dev，当前整合基线为
+**状态：搁置（2026-12-21，核实 2026-12-21），尚未验收。** 本仓库没有五次完整 CI 窗口或残余 KP
+逐项闭环的记录，不能标 ✅。本条依据的内部 CI（下文第 4 步提到的原生一致性门等）已随迁移退役，
+现行 CI 见 [CI 工作流与必需检查](docs/reference/ci-workflows.md)。恢复执行前由负责人按现行 CI 重定范围与判据。
+
+原记录（2026-11-14 执行中）：用户已批准本任务方案并要求持续推进；
+归档仓库 #2727 已进入 dev，当时整合基线为
 `2a494edccdee0135b0a4dbb6fd7f7cf755b803f0`。旧基线的红绿证据保留其原 SHA，
-不能改写为新基线实测。设计见 [WIP #2764](https://code.hyprial.com/HyprialOS/hyprial/pulls/2764)
+不能改写为新基线实测。设计见归档仓库 WIP #2764
 与 [CI 稳定化设计](docs/design/dev-ci-stability-2026-11-14.md)；
-原始现场与后续追加记录见 [本轮证据](docs/notes/dev-ci-stability-2026-11-14/README.md)。
+原始现场与追加记录原在 `docs/notes/dev-ci-stability-2026-11-14/`，本仓库无此目录（旧 `docs/notes/` 未随迁移公开，见[迁移记录](docs/guides/github-migration-cutover.md)）。
 
 ### 触发与范围
 
@@ -145,39 +154,21 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
    每类故障独立短分支和小 PR，目标 dev；保留 base/head、runner/OS/arch/Python、命令、
    同 SHA 样本数、失败数、job URL与原始日志。测试名不是 crash 根因，缺 signal/OOM/栈时写 UNKNOWN。
 2. 在隔离 HOME/socket/port/cache 中先复现，再修原因。产品行为变化先红后绿；测试修复
-   保留原业务不变量，靠明确完成事件、持久化边界和资源所有权消除竞态。修改产品/测试结构先运行：
-
-   ```bash
-   uv run --no-project --python 3.12 python scripts/ci/check_structural_limits.py
-   uv run --no-project --python 3.12 python scripts/ci/check_module_boundaries.py
-   ```
-
-   任何代码变更先跑精确焦点；`src/mobe/` 变化按 AGENTS 追加：
-
-   ```bash
-   uv run --with libcst==1.9.0 pytest tests/
-   uv run ruff check .
-   ```
-
-   C1/跨实现契约修复必须跑完所有段，不能以前序失败遮住后续结果：
-
-   ```bash
-   ./contract/run-all.sh --isolated-only
-   ```
-
+   保留原业务不变量，靠明确完成事件、持久化边界和资源所有权消除竞态。结构门、焦点测试、全量与契约命令
+   按 AGENTS [环境与命令](AGENTS.md#环境与命令) 与 [测试纪律](AGENTS.md#测试纪律) 执行；
+   C1/跨实现契约修复必须跑完所有段，不能以前序失败遮住后续结果。
 3. Sol 独立检查最终 diff/精确 head、关键红绿、负例和禁区；Astra协调跨模块权威边界与
    共享 fixture 的唯一 owner；Terra完成小 PR施工。相关失败必须修复或明确 BLOCKED，
    不把本地通过冒充真实平台 CI。macOS arm64引擎门继续修；Linux arm64只调查、不修、不删，
    待Allen平台决定。既有Linux arm64三连PASS与其他SHA取消/等待分别保留。
 4. 合入后固定最终 dev 版本及测试/workflow/依赖/runner配置，在 GitHub Actions 对该冻结ref
    显式触发全量 `nightly-full.yml`(`gh workflow run nightly-full.yml --ref <ref>`)，核对plan为full、全部checks/unit及四个pytest
-   shards有终态；同时执行适用的GUI/契约/原生引擎门并保存清单。按当前
-   `native-conformance.yml`核对reference-abi，以及各原生平台三次CONFORMANCE PASS；
+   shards有终态；同时执行适用的GUI/契约/原生引擎门并保存清单。原计划在内部 CI 的原生一致性
+   workflow 上核对reference-abi及各原生平台三次CONFORMANCE PASS；该 workflow 已退役（KP-078），现无对应 workflow；
    3.15t按既有非阻断探针单列结果。重复完整周期五次，任何代码/测试/workflow/依赖/runner配置变化
    后重新建立可比窗口，不用retry覆盖失败，不以branch protection的最小contexts代替全矩阵。
-5. 如五次全绿不能取得，在known-problems逐项写现象、影响、已验证规避（没有则写无）、
-   决定、证据、负责人，明确FAIL/BLOCKED/UNKNOWN与缺失次数；证据只追加，不删除历史失败。
-   新编号先核对最新dev，避免重号。完成后更新本条状态，保留证据和PR链。
+5. 如五次全绿不能取得，按 [known-problems](docs/reference/known-problems.md) 文件头的格式逐项登记，
+   明确FAIL/BLOCKED/UNKNOWN与缺失次数；证据只追加，不删除历史失败。完成后更新本条状态，保留证据和PR链。
 
 ### 验收判据
 
@@ -249,16 +240,17 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 ✅ **G1 第 1 轮（`v0.4.2.dev7`，2026-08-23）完成**：E2E-004 PASS 16/16（`e2e-macos-credentialed.yml` #505）、
 E2E-011 PASS 16/16、E2E-007 PASS 6/6×3（后两者 `e2e-macos-isolated.yml` #497 + 本机隔离复核）。
-完整实测记录（含 BLOCKED 误判史、flake 特征、现场路径）：[docs/notes/roadmap/g1-execution-log-2026-08-23.md](docs/notes/roadmap/g1-execution-log-2026-08-23.md)。
+完整实测记录（含 BLOCKED 误判史、flake 特征、现场路径）：`docs/notes/roadmap/g1-execution-log-2026-08-23.md`（本仓库无此文件，旧 `docs/notes/` 未随迁移公开，见[迁移记录](docs/guides/github-migration-cutover.md)；`e2e-macos-credentialed.yml` 是当时的内部闸门）。
 
 🟡 **G1 第 2 轮（已发布 `0.5.5.5` 的发版后 E2E，`5a4a15dd`，2026-12-07）部分完成，未完成** —— E2E-007 PASS（5/5）、E2E-011 PASS（16/16）、
 E2E-004 BLOCKED（无 `lark-cli` 与专用 E2E App 凭据，未借用他人凭据，0/16 执行）。BLOCKED 不是 PASS；
 两条闸门未派发，仅 Linux x86_64 本机隔离实测。记录：[docs/notes/roadmap/g1-execution-log-2026-12-07.md](docs/notes/roadmap/g1-execution-log-2026-12-07.md)。
 
-> ⚠️ 给下一个执行的人 —— **两条闸门,别混为一谈**:
-> - **`e2e-macos-isolated.yml`**(免凭据,tag 触发的发版准入)跑 **E2E-007 / E2E-011**,还有 001/002/003/005/010;
-> - **`e2e-macos-credentialed.yml`**(要真凭据)跑 **E2E-004** / 006 / 008 / 012 / 013 / 014。
+> ⚠️ 给下一个执行的人 —— **两条闸门,别混为一谈**(核实 2026-12-21):
+> - **`e2e-macos-isolated.yml`**(免凭据,dev 派发)只跑 **E2E-007 / E2E-011**;
+> - **`e2e-lark-credentialed.yml`**(要真凭据,dev 派发)只跑 **E2E-004**。
+> - 旧内部闸门里的 001/002/003/005/010 与 006/008/012/013/014 未迁移,目前没有 CI 跑它们。
 >
-> ⇒ **G1 三条分布在两条闸门上。** 想确认 G1,两条闸门在**同一个 tag 上**都要绿;
+> ⇒ **G1 三条分布在两条闸门上。** 想确认 G1,两条闸门在**同一个发版完整 SHA 上**都要绿;
 > 手动补跑时**先确认隔离**(`MOBE_HOME` / `HARNESS_STATE_DIR` / 端口 / accounts stub),
 > 否则 E2E-007 会把四个 Lark adapter 起到生产 daemon 上。
