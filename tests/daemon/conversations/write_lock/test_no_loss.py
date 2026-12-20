@@ -1,7 +1,8 @@
 """Concurrent writers on one conversation lose nothing (#1546, design §B.7).
 
 Three members post to one child conversation at once (a barrier releases
-them together) while the owner removes one of them from the root:
+them together) while one of them is removed from the root by a remote-style
+update (no local lock; local root writers wait on the root lock):
 
 - alpha's write is parked right before ``write_text`` until the removal has
   committed on another thread, so alpha's root check is stale at commit;
@@ -24,7 +25,7 @@ from mobe.core.runtime.ports import StorageError
 from tests.daemon.conversations.group_messages.group_message_support import (
     group_daemon, handle, messages, send_params,
 )
-from tests.daemon.conversations.write_lock.lock_support import start
+from tests.daemon.conversations.write_lock.lock_support import remote_remove, start
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 WAIT = 5
@@ -70,8 +71,7 @@ def test_three_writers_and_a_root_removal_keep_every_admitted_entry(golden_daemo
     def remove():
         barrier.wait(WAIT)
         assert at_commit.wait(WAIT)
-        handle(daemon, "conversations.members.remove", conversationId=gid,
-               memberId=daemon.agent_id("alpha"), idempotencyKey="remove")
+        remote_remove(daemon, gid, "alpha")
         removed.set()
 
     writers = {who: start(post(who), who) for who in keys}

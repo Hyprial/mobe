@@ -14,6 +14,7 @@ from typing import Any
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from tests.daemon.conversations.conversation_support import OWNER_PRINCIPAL
 
 OWNER = "user:alice"
 CONVERSATION_A = "c.writelockaaaaaaaaaaaaaaaaaaa"
@@ -179,3 +180,32 @@ class MemoryFs:
             version = str(int(current[1]) + 1 if current else 1)
             self._docs[(space, path)] = (content, version)
             return SimpleNamespace(version=version)
+
+
+def remote_remove(daemon: Any, group_id: str, name: str) -> None:
+    """Remove *name* from a root the way an applied remote update does.
+
+    The removal entry goes straight into the root document of the write
+    space through the inner store, taking no conversation lock, so it can
+    land between a child's membership check and its commit.
+    """
+    import json
+
+    from mobe.core.app.application.messaging.inbox_surface.groups import requests
+    from mobe.core.domain.messaging.conversations.groups import EVENT_MEMBER_REMOVED, GroupEntry, SystemEvent
+
+    placement = daemon.app._conversation_placement
+    space = placement.write_space(placement.authority())
+    path = f"conversations/{group_id}.blocks"
+    inner = daemon.fs.inner
+    content, version = inner.read_text(space, path)
+    values = json.loads(content)
+    entries = tuple(row for row in map(GroupEntry.from_line, values.values()) if row is not None)
+    target = daemon.agent_id(name)
+    entry = requests._system(
+        requests._writer(daemon.app), group_id, f"remote-remove-{target}", OWNER_PRINCIPAL,
+        requests._stamp(entries), SystemEvent(EVENT_MEMBER_REMOVED, target),
+    )
+    values[entry.entry_id] = entry.to_line().rstrip()
+    inner.write_text(space, path, json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+                     blocks=True, expect_version=version)

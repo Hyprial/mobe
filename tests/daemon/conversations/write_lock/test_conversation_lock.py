@@ -5,7 +5,10 @@
   any exception or cancellation, and never deletes an entry while anyone
   holds or waits on it; it is empty once every writer has left.
 - Under pytest a thread that holds one conversation lock may not take a
-  second, different one.
+  second, different one; a change may read only its own registered root.
+- A child's registered root is locked with it in id order. Reaching an
+  unheld root aborts the attempt before the read, nothing is written, and the
+  pure callback re-runs once holding both; later writes take both up front.
 """
 
 from __future__ import annotations
@@ -175,7 +178,83 @@ def test_a_thread_holding_one_conversation_lock_may_not_take_another() -> None:
         update_blocks(fs, space, CONVERSATION_B, lambda v: v.update(b="1"))
         values["a"] = "1"
 
-    with pytest.raises(AssertionError, match="conversation lock"):
+    with pytest.raises(AssertionError, match="one conversation write at a time"):
         update_blocks(fs, space, CONVERSATION_A, nested)
     assert blocks_module._LOCKS == {}
     assert read_blocks(fs, space, CONVERSATION_B) == {}
+
+
+ROOT_ID = "c.writelockaaaaaaaaaaaaaaaaaar"
+
+
+class _CountingFs:
+    def __init__(self, inner) -> None:
+        self.inner = inner
+        self.writes: list[str] = []
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def write_text(self, space, path, content, **options):
+        self.writes.append(path)
+        return self.inner.write_text(space, path, content, **options)
+
+
+def test_a_change_may_not_read_a_conversation_that_is_not_its_root(monkeypatch) -> None:
+    monkeypatch.setattr(blocks_module, "_ROOTS", {})
+    fs = local_fs()
+    space = private_space(fs)
+
+    def peek(values: dict[str, str]) -> None:
+        read_blocks(fs, space, CONVERSATION_B)
+        values["a"] = "1"
+
+    with pytest.raises(AssertionError, match="not its root"):
+        update_blocks(fs, space, CONVERSATION_A, peek)
+    assert read_blocks(fs, space, CONVERSATION_A) == {}
+    assert blocks_module._LOCKS == {}
+
+
+def test_reaching_an_unheld_root_reruns_the_pure_change_once_holding_both(monkeypatch) -> None:
+    monkeypatch.setattr(blocks_module, "_ROOTS", {})
+    fs = _CountingFs(local_fs())
+    space = private_space(fs)
+    update_blocks(fs, space, ROOT_ID, lambda v: v.update(member="alpha"))
+    fs.writes.clear()
+    runs: list[tuple[str, ...]] = []
+
+    def child_change(values: dict[str, str]) -> None:
+        runs.append(tuple(sorted(blocks_module._LOCKS)))
+        if not values.get("seen"):
+            blocks_module.bind_root(CONVERSATION_A, ROOT_ID)
+        root = read_blocks(fs, space, ROOT_ID)
+        values["seen"] = root["member"]
+
+    assert update_blocks(fs, space, CONVERSATION_A, child_change) == {"seen": "alpha"}
+    assert runs == [(CONVERSATION_A,), (CONVERSATION_A, ROOT_ID)]
+    assert fs.writes == [f"conversations/{CONVERSATION_A}.blocks"]
+    assert blocks_module._LOCKS == {}
+
+    runs.clear()
+    update_blocks(fs, space, CONVERSATION_A, lambda v: (runs.append(tuple(sorted(blocks_module._LOCKS))),
+                                                        read_blocks(fs, space, ROOT_ID), v.update(again="1")))
+    assert runs == [(CONVERSATION_A, ROOT_ID)], "a known root is not taken up front"
+    assert blocks_module._LOCKS == {}
+
+
+def test_a_child_write_holds_its_root_so_a_local_root_write_waits(monkeypatch) -> None:
+    monkeypatch.setattr(blocks_module, "_ROOTS", {CONVERSATION_A: ROOT_ID})
+    fs = local_fs()
+    space = private_space(fs)
+    parked, release = threading.Event(), threading.Event()
+    child = start(lambda: update_blocks(fs, space, CONVERSATION_A, _park(parked, release, "child")))
+    try:
+        assert parked.wait(5)
+        assert set(blocks_module._LOCKS) == {CONVERSATION_A, ROOT_ID}
+        root = start(lambda: update_blocks(fs, space, ROOT_ID, lambda v: v.update(root="1")))
+        assert not root.join(0.3), "a local root write landed inside a child write"
+    finally:
+        release.set()
+    assert child.join(5) and root.join(5)
+    assert (child.error, root.error) == (None, None)
+    assert blocks_module._LOCKS == {}

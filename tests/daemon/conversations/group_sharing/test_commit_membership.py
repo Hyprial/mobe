@@ -1,10 +1,9 @@
 """Root membership at child commits and at delivery recovery.
 
-The injected root removal runs on its own thread: one thread holds one
-conversation write lock at a time (#1546).
+The injected root removal is remote-style (no conversation lock): a child
+write holds its root's lock, so a local removal cannot land inside it (#1546).
 """
 
-import threading
 from dataclasses import replace
 
 import pytest
@@ -18,6 +17,7 @@ from tests.daemon.conversations.group_delivery.delivery_support import row_ids, 
 from tests.daemon.conversations.group_messages.group_message_support import (
     OWNER, group_daemon, handle, history, messages, refused, send_params,
 )
+from tests.daemon.conversations.write_lock.lock_support import remote_remove
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 
@@ -61,10 +61,7 @@ def test_membership_before_commit(golden_daemon, monkeypatch, operation, retry, 
             if pending:
                 _block_root(monkeypatch, daemon, gid, ORGFS_CONTENT_PENDING)
             else:
-                remover = threading.Thread(target=_remove, args=(daemon, gid), daemon=True)
-                remover.start()
-                remover.join(10)
-                assert not remover.is_alive()
+                remote_remove(daemon, gid, "alpha")
             if retry:
                 raise StorageError("stale-write")
         return original(space, path, *args, **kwargs)

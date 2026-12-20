@@ -5,21 +5,33 @@
 #   cancellation included) and deletes the entry only at zero, so two
 #   conversations never share a lock and an entry is never deleted while
 #   anyone holds or waits on it.
-# - A thread holds one conversation lock at a time. Under pytest, taking a
-#   second, different conversation lock raises AssertionError. A nested
-#   update_blocks on the same conversation re-enters without a second
-#   admission slot.
-# - Root membership is checked at commit time. While a change callback runs,
-#   every read_blocks of another conversation in the write space records
-#   that document's version from the same read (None when it is absent); the
-#   write carries them as write_text guards, checked on the space actor in
-#   the commit's lock hold. A mismatch is stale-write and the retry re-reads.
-#   Reads in other spaces are not guarded: remote copies converge by CRDT.
-#   The guarded root document also takes the root's own messages, so a guard
-#   failure (reason "guard") means another writer committed: it is retried at
-#   once, re-checking, for as long as the ADMISSION_DEADLINE_SECONDS budget
+# - A write holds at most two conversation locks: the conversation and, for
+#   a child conversation, its own root, taken together in id order. The
+#   child -> root association is immutable; the group log registers it
+#   (bind_root) when it resolves or creates the link, and the per-process
+#   table keeps it. A write of a child with a known root takes both locks up
+#   front. If a change callback reads the registered root without holding
+#   it, the attempt aborts with the module-private _RelockForRoot (a
+#   BaseException, so callers' "except Exception" cannot swallow it; it never
+#   escapes update_blocks) before the read and nothing is written, and
+#   update_blocks re-runs the pure callback holding both locks; this happens
+#   at most once per child per process. Reading any other conversation inside
+#   a change callback is a bug and raises AssertionError. Taking a further
+#   lock while holding one (a nested update_blocks of another conversation)
+#   raises AssertionError under pytest. A nested update_blocks on a held
+#   conversation re-enters without a second admission slot.
+# - Local root writers are excluded by the root lock. Root changes that take
+#   no local lock (remote updates applied by the space) are caught at commit
+#   time: while a change callback runs, every read_blocks of the root in the
+#   write space records that document's version from the same read (None when
+#   absent); the write carries them as write_text guards, checked on the
+#   space actor in the commit's lock hold. A guard mismatch (reason "guard")
+#   is re-checked at once for as long as the ADMISSION_DEADLINE_SECONDS budget
 #   lasts, apart from the single retry kept for a stale write of the
-#   conversation's own document.
+#   conversation's own document. Reads in other spaces are not guarded:
+#   remote copies converge by CRDT. A narrower guard on the folded
+#   membership would need the group fold on the space actor (domain logic in
+#   the storage layer), so the guard stays the document version.
 # - Admission: at most ADMISSION_LIMIT update_blocks run at once. Waiting for
 #   the conversation lock or for an admission slot has no deadline, as the
 #   old global lock had none (a slow burst queues, it does not fail); the slot
@@ -45,7 +57,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -80,12 +92,17 @@ class _ConversationLock:
 
 
 class _GuardScope:
-    __slots__ = ("path", "space", "versions")
+    __slots__ = ("conversation_id", "path", "space", "versions")
 
-    def __init__(self, space: str, path: str) -> None:
+    def __init__(self, space: str, conversation_id: str, path: str) -> None:
         self.space = space
+        self.conversation_id = conversation_id
         self.path = path
         self.versions: dict[str, Any] = {}
+
+
+class _RelockForRoot(BaseException):
+    """A change callback reached its child's root without holding it."""
 
 
 _new_lock: Callable[[], Any] = threading.RLock
@@ -93,6 +110,22 @@ _LOCKS_GUARD = threading.Lock()
 _LOCKS: dict[str, _ConversationLock] = {}
 _ADMISSION = threading.BoundedSemaphore(ADMISSION_LIMIT)
 _LOCAL = threading.local()
+_ROOTS_GUARD = threading.Lock()
+_ROOTS: dict[str, str] = {}
+
+
+def bind_root(child_id: str, root_id: str) -> None:
+    """Register a child's immutable root; a different root is a conflict."""
+    if child_id == root_id:
+        raise ValueError("a conversation is not its own root")
+    with _ROOTS_GUARD:
+        if _ROOTS.setdefault(child_id, root_id) != root_id:
+            raise RecordUnavailable("conflicting-group-association")
+
+
+def _root_of(conversation_id: str) -> str | None:
+    with _ROOTS_GUARD:
+        return _ROOTS.get(conversation_id)
 
 
 def _held() -> list[str]:
@@ -110,12 +143,21 @@ def _scopes() -> list[_GuardScope]:
 
 
 @contextmanager
-def _conversation_lock(conversation_id: str) -> Iterator[None]:
+def _conversation_locks(conversation_ids: Sequence[str]) -> Iterator[None]:
     held = _held()
     if held and "PYTEST_CURRENT_TEST" in os.environ:
         raise AssertionError(
-            f"one conversation lock at a time: holding {held[-1]}, asked for {conversation_id}"
+            f"one conversation write at a time: holding {held[-1]}, asked for {conversation_ids[0]}"
         )
+    with ExitStack() as stack:
+        for conversation_id in sorted(conversation_ids):
+            stack.enter_context(_conversation_lock(conversation_id))
+        yield
+
+
+@contextmanager
+def _conversation_lock(conversation_id: str) -> Iterator[None]:
+    held = _held()
     with _LOCKS_GUARD:
         entry = _LOCKS.get(conversation_id)
         if entry is None:
@@ -136,6 +178,16 @@ def _conversation_lock(conversation_id: str) -> Iterator[None]:
             entry.refs -= 1
             if entry.refs == 0:
                 del _LOCKS[conversation_id]
+
+
+def _check_read(conversation_id: str) -> None:
+    scopes = _scopes()
+    if not scopes or scopes[-1].conversation_id == conversation_id or conversation_id in _held():
+        return
+    writing = scopes[-1].conversation_id
+    if _root_of(writing) == conversation_id:
+        raise _RelockForRoot
+    raise AssertionError(f"a change of {writing} read {conversation_id}, which is not its root")
 
 
 def _record_guard(space: str, path: str, version: Any) -> None:
@@ -183,6 +235,7 @@ def decode_blocks(content: str) -> BlockMap:
 
 def read_blocks(fs: Any, space: str, conversation_id: str) -> BlockMap:
     path = block_path(conversation_id)
+    _check_read(conversation_id)
     try:
         content, version = fs.read_text(space, path)
     except StorageError as error:
@@ -208,13 +261,22 @@ def update_blocks(
     if conversation_id in _held():
         deadline = time.monotonic() + ADMISSION_DEADLINE_SECONDS
         return _commit_admitted(fs, space, conversation_id, path, change, retry, expected_version, deadline)
-    with _conversation_lock(conversation_id):
-        _admit(fs)
-        deadline = time.monotonic() + ADMISSION_DEADLINE_SECONDS
+    root = _root_of(conversation_id)
+    while True:
         try:
-            return _commit_admitted(fs, space, conversation_id, path, change, retry, expected_version, deadline)
-        finally:
-            _ADMISSION.release()
+            with _conversation_locks((conversation_id,) if root is None else (conversation_id, root)):
+                _admit(fs)
+                deadline = time.monotonic() + ADMISSION_DEADLINE_SECONDS
+                try:
+                    return _commit_admitted(
+                        fs, space, conversation_id, path, change, retry, expected_version, deadline,
+                    )
+                finally:
+                    _ADMISSION.release()
+        except _RelockForRoot:
+            if root is not None:
+                raise AssertionError(f"{conversation_id} reached its root while holding it") from None
+            root = _root_of(conversation_id)
 
 
 def _commit_admitted(
@@ -259,7 +321,7 @@ def _commit_blocks(
     if expected_version is not None and version != expected_version:
         raise StorageError("stale-write")
     values = before.copy()
-    scope = _GuardScope(space, path)
+    scope = _GuardScope(space, conversation_id, path)
     scopes = _scopes()
     scopes.append(scope)
     try:

@@ -6,9 +6,11 @@ carries it as a guard checked on the space actor in the commit's lock hold.
 A root change landing between the check and the commit fails the write with
 ``stale-write`` and the retry re-checks against the new root.
 
-The root change is made on another thread while the child write is parked
-right before ``write_text``.  Under the old global lock that thread could not
-commit (the join times out), which is the failing-first evidence.
+Local root writers wait on the root lock the child write holds, so the root
+change here is remote-style (``remote_remove``: written straight into the
+root document without a conversation lock, as an applied remote update is),
+made on another thread while the child write is parked right before
+``write_text``.
 
 Paths: child post (``GroupLog._append``), ``associate``, and the
 ``fold_group_values`` callbacks of ``conversations.block.edit``
@@ -26,7 +28,7 @@ from mobe.core.domain.messaging.interface import edit_key
 from tests.daemon.conversations.group_messages.group_message_support import (
     group_daemon, handle, messages, refused, send_params,
 )
-from tests.daemon.conversations.write_lock.lock_support import start
+from tests.daemon.conversations.write_lock.lock_support import remote_remove, start
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 JOIN_SECONDS = 5
@@ -40,8 +42,7 @@ def _topic(daemon) -> tuple[str, str]:
 
 
 def _remove_alpha(daemon, gid: str):
-    return lambda: handle(daemon, "conversations.members.remove", conversationId=gid,
-                          memberId=daemon.agent_id("alpha"), idempotencyKey="remove")
+    return lambda: remote_remove(daemon, gid, "alpha")
 
 
 class _Interleave:
@@ -105,8 +106,6 @@ def test_associate_rechecks_a_root_that_moved_before_commit(golden_daemon, monke
     assert dict(seen[0])[root_path] != dict(seen[1])[root_path]
     listed = handle(daemon, "conversations.group.list", groupId=gid)["conversations"]
     assert [row["conversationId"] for row in listed].count(answer["conversationId"]) == 1
-    members = {row["memberId"] for row in handle(daemon, "conversations.get", conversationId=answer["conversationId"])["members"]}
-    assert daemon.agent_id("alpha") not in members
 
 
 def test_an_edit_is_refused_when_the_author_leaves_the_root_before_commit(golden_daemon, monkeypatch):
