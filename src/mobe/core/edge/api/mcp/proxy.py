@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from mobe.core.edge.api.mcp.api  import DaemonConnectionFactory, DaemonDisconnected
+from mobe.kernel import DirectSendKey
 
 
 class StatelessDaemonProxy:
@@ -33,12 +34,12 @@ class StatelessDaemonProxy:
         params: dict[str, Any],
         mutation: bool,
     ) -> dict[str, Any]:
-        request_id = str(uuid4()) if mutation else None
         request = {
             **params,
             "actor": actor,
             "sessionRef": session_ref,
         }
+        request_id = DirectSendKey.request_id(method, request, str(uuid4())) if mutation else None
         for attempt in range(self._reconnect_attempts + 1):
             try:
                 async with self._factory.connect() as connection:

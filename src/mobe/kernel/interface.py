@@ -82,6 +82,7 @@ from mobe.kernel.impl.contracts.channels.lark import (
     lark_recovery_coverage,
 )
 from mobe.kernel.impl.contracts.channels.worker_channel import (
+    DirectSendKey,
     WORKER_CHANNEL_METHODS,
     bound_request,
     MAX_FRAME_BYTES,
@@ -799,6 +800,7 @@ __all__ = [
     "wait_for_state_ownership",
     "windows_process_identity",
     "WORKER_CHANNEL_METHODS",
+    "DirectSendKey",
     "WorkerBinding",
     "WorkerChannelError",
     "worker_cleanup_complete_event_payload",

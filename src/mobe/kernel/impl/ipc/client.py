@@ -33,6 +33,7 @@ import time
 from typing import Any, TYPE_CHECKING
 from uuid import uuid4 as _stdlib_uuid4
 
+from mobe.kernel.impl.contracts.channels.worker_channel import DirectSendKey
 from mobe.kernel.impl.contracts.daemon import ipc_errors
 from mobe.kernel.impl.contracts.ports import RequestPortError
 
@@ -268,7 +269,7 @@ def daemon_request_once(
     clock = time if clock is None else clock
     if timeout is None:
         timeout = _default_request_timeout(method)
-    request_id = str((uuid4 or _stdlib_uuid4)())
+    request_id = DirectSendKey.request_id(method, params, str((uuid4 or _stdlib_uuid4)()))
     frame: JsonObject = {"version": 1, "id": request_id, "method": method}
     if tty_fd is not None:
         if method != "agent.tui.attach":

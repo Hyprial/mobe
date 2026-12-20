@@ -41,7 +41,7 @@ from mobe.core.edge.api.ipc.ipc_request_owner  import IpcRequestOwner
 from mobe.core.edge.api.ipc.subscription import METHOD as SUBSCRIPTION_METHOD
 from mobe.core.edge.api.ipc.subscription import ipc_request_metadata, local_operator, peer_pid as subscription_peer_pid, serve_subscription
 from mobe.kernel import ipc_errors
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, DirectSendKey
 if TYPE_CHECKING:
     pass
 
@@ -745,7 +745,7 @@ class _IpcServerMixin:
                 and request_id
                 and "idempotencyKey" not in params
             ):
-                params = {**params, "idempotencyKey": request_id}
+                params = {**params, "idempotencyKey": DirectSendKey.implicit(request_id, request_id)}
             result = self._timed_handle(
                 method, params, _trusted_message_origin="ipc"
             )

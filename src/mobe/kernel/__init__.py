@@ -320,6 +320,7 @@ from mobe.kernel.interface import (
     validate_method_example_sets as validate_method_example_sets,
     windows_process_identity as windows_process_identity,
     WORKER_CHANNEL_METHODS as WORKER_CHANNEL_METHODS,
+    DirectSendKey as DirectSendKey,
     WorkerBinding as WorkerBinding,
     WorkerChannelError as WorkerChannelError,
     __all__ as __all__,

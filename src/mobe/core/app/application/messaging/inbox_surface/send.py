@@ -59,7 +59,7 @@ import time
 from functools import partial
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment
+from mobe.kernel import DaemonRequestError, DirectSendKey, canonical_user_uri, ipc_errors, is_group_id_segment
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxAuthorityTimeout,
@@ -316,12 +316,15 @@ class _MessageSendMixin(_SendReceiptsMixin):
         agent_direct = caller.via != "adapter" and parse_agent_uri(source) is not None and any(
             target != local_target for target in user_targets
         )
+        operation_key = params.get("idempotencyKey")
         if agent_direct:
             from ..direct_users.peer import agent_author
 
             if reply_to is not None:
                 raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "reply from the original request")
             source = agent_author(self, caller)
+            if "idempotencyKey" in params and (not isinstance(operation_key, str) or not operation_key.strip()):
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "idempotencyKey must be a nonblank string")
         text = _required_string(params.get("message"), "message")
         self._queue_agent_activity(caller.subject)
         reply_to = self._link_reply_to_param(params.get("replyTo"))
@@ -356,7 +359,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
         explicit_conversation = (
             str(params["conversationId"]) if params.get("conversationId") else None
         )
-        operation_id = str(params.get("idempotencyKey") or uuid4())
+        operation_id = str(operation_key or uuid4())
         gate_conversation = explicit_conversation or f"operation:{operation_id}"
         # Gate condition (a) (spec-dispatch-gate-classifier-2026-09-04):
         # only a send that OPENS its conversation can dispatch; later
@@ -441,7 +444,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             message_id = recorded_message_id or legacy_message_id
             request = None
             direct_pin = direct_pins.get(target)
-            if direct_pin is not None and agent_direct:
+            if direct_pin is not None and agent_direct and (operation_key or recorded_message_id is not None):
                 legacy_replay = self._replay_delivery(legacy_message_id, target=target)
                 if legacy_replay is not None:
                     deliveries.append(legacy_replay)
@@ -451,7 +454,9 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     source=source, text=text, conversation=conversation,
                 )
                 legacy_receipt = getattr(self._user_delivery, "legacy_receipt", None)
-                if callable(legacy_receipt):
+                if callable(legacy_receipt) and (
+                    recorded_message_id is not None or not isinstance(operation_key, DirectSendKey)
+                ):
                     previous = legacy_receipt(legacy_request)
                     if previous is not None and previous.code != LEGACY_USER_DELIVERY_ABSENT:
                         deliveries.append({
