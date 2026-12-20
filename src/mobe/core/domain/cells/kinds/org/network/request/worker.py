@@ -732,7 +732,11 @@ class OrgRequestMailboxWorker:
                     retry_delay.pop(space_id, None)
                     delay = self._interval
                 next_poll[space_id] = time.monotonic() + delay
-            self._wake_event.wait(timeout=self._interval)
+            timeout = self._interval
+            if next_poll:
+                remaining = min(next_poll.values()) - time.monotonic()
+                timeout = min(timeout, max(0.0, remaining))
+            self._wake_event.wait(timeout=timeout)
 
 
 def _app_account_generation(app: Any) -> tuple[object, object, object, object]:
