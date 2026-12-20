@@ -1,4 +1,5 @@
 import { Notice } from '../../../../components/primitives';
+import { ORG_COPY } from '../domain/copy';
 
 interface MemberChatRecoveryProps {
   readonly state: 'idle' | 'pending' | 'done';
@@ -9,7 +10,7 @@ interface MemberChatRecoveryProps {
 export function MemberChatRecovery({ state, issue, onRetry }: MemberChatRecoveryProps) {
   const loading = state === 'pending';
   const message = state === 'done'
-    ? '已更新名册，仍有成员身份未核验。重新读取不能核验账号。若入组时只登记了设备，请联系组织所有者，使用账号核验邀请加入双方约定的新组织。'
+    ? `已更新名册，仍有成员身份未核验。${ORG_COPY.memberVerification}`
     : '请确认双方选中了同一组织，再重新读取名册。若入组时只登记了设备，请联系组织所有者核对账号。';
   return (
     <Notice

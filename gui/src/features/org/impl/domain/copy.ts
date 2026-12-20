@@ -63,6 +63,7 @@ export const ORG_COPY = {
   updatedAt: (time: string) => `更新于 ${time}`,
   noOrgsTitle: '还没有可用的组织。',
   joinByLink: '用邀请链接加入',
+  memberVerification: '重新读取不能核验账号。请联系组织所有者核对入组记录。若只登记了设备，请在双方约定的新组织使用账号核验邀请。若新组织已开放申请，也可以用组织地址申请加入。',
   creatingWarning: '创建未完成',
   repair: '修复',
   inviteMember: '邀请成员',

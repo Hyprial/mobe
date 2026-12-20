@@ -359,14 +359,19 @@ describe('contacts', () => {
     expect(shellRecord.routes).toEqual([]);
   });
 
-  it('distinguishes reading the roster from verifying accounts after a device-only join', async () => {
-    const port = backend();
+  it.each([undefined, 'MEMBER_UNKNOWN'] as const)('explains unverified device seats after rereading (%s)', async identityError => {
+    const port = backend({ 'orgfs.members': (_, params) => ({
+      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2' }],
+      ...(identityError ? { identityError } : {}),
+    }) });
     const page = await openContacts(port);
     const members = within(group(page, 'members'));
     fireEvent.click(await members.findByRole('button', { name: '重新读取成员身份' }));
     const help = await members.findByText(/重新读取不能核验账号/);
+    if (identityError) expect(help.textContent).toContain('未找到匹配的成员身份');
     expect(help.textContent).toContain('账号核验邀请');
     expect(help.textContent).toContain('新组织');
+    expect(help.textContent).toContain('组织地址');
     expect(members.queryByRole('button', { name: '给 Bob Chen 发消息' })).toBeNull();
     expect(shellRecord.routes).toEqual([]);
     expect(port.calls.some(call => ['message.send', 'org.join', 'org.request'].includes(call.method))).toBe(false);

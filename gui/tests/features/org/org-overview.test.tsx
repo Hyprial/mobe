@@ -325,6 +325,20 @@ describe('organisation overview page', () => {
     expect(screen.queryByText(/未能从组织管理设备获取身份名册/)).toBeNull();
   });
 
+  it('preserves a missing seat diagnosis and offers the verified join path without granting chat', async () => {
+    const port = backend({ 'orgfs.members': (_, params) => ({
+      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2' }],
+      identityError: 'MEMBER_UNKNOWN',
+    }) });
+    await openOrg(port, { page: 'org', tab: 'members' });
+    fireEvent.click(await screen.findByRole('button', { name: '重新读取成员身份' }));
+    const help = await screen.findByText(/未找到匹配的成员身份/);
+    expect(help.textContent).toContain('账号核验邀请');
+    expect(help.textContent).toContain('组织地址');
+    expect(screen.queryByRole('button', { name: '给 bob 发消息' })).toBeNull();
+    expect(port.calls.some(call => ['message.send', 'org.join', 'org.request'].includes(call.method))).toBe(false);
+  });
+
   it('reports a member request timeout without enabling an unverified chat', async () => {
     let timeout = false;
     const port = backend({ 'orgfs.members': (method, params) => {
@@ -336,6 +350,7 @@ describe('organisation overview page', () => {
     timeout = true;
     fireEvent.click(reload);
     expect(await screen.findByText(/读取成员身份超时/)).toBeTruthy();
+    expect(screen.queryByText(/账号核验邀请/)).toBeNull();
     expect(screen.getByRole('button', { name: '重新读取成员身份' }).hasAttribute('disabled')).toBe(false);
     expect(screen.queryByRole('button', { name: '给 bob 发消息' })).toBeNull();
   });

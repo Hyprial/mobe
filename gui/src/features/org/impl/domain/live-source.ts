@@ -163,7 +163,7 @@ const IDENTITY_FAILURES: Record<NonNullable<OrgfsMembersResult['identityError']>
   AUTHORITY_PIN_MISMATCH: '管理设备与已绑定的设备不一致。请联系组织所有者核对。',
   MEMBER_REVOKED: '管理设备未接受当前成员资格。请联系组织所有者核对成员状态。',
   MEMBER_CONFLICT: '成员身份记录不一致。请联系组织所有者核对。',
-  MEMBER_UNKNOWN: '管理设备未找到匹配的成员身份。请联系组织所有者确认入组记录。',
+  MEMBER_UNKNOWN: `管理设备未找到匹配的成员身份。${ORG_COPY.memberVerification}`,
   PEER_UPGRADE_REQUIRED: '双方设备的协议版本不兼容。请更新客户端后重试。',
   ROSTER_ROLLBACK: '身份名册版本不一致。请等待同步后重试。',
   ROSTER_CHANGED: '核验期间成员列表已变化。请重新读取。',
