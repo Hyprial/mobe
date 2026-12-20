@@ -277,6 +277,7 @@ class BlockStore:
 
     def append(
         self, authority: str, cell_id: str, entries: Sequence[RecordEntry],
+        *, only_missing: bool = False,
     ) -> dict[str, tuple[RecordRef, RecordEntry]]:
         try:
             fs, space = self._fs(), self._space_for(authority)
@@ -291,6 +292,8 @@ class BlockStore:
                 for entry in entries:
                     if entry.cell_id != cell_id:
                         raise ValueError("wrong conversation")
+                    if only_missing and entry.message_id in values:
+                        continue
                     _record(values, entry)
 
             stored = update_blocks(fs, space, cell_id, record)

@@ -137,6 +137,19 @@ class RecordStore:
                 (now_ms, source, position, payload_sha256, STATUS_RECORDED),
             )
 
+    def committed_records(self, source: str, after: int) -> tuple[PendingGrant, ...]:
+        """Read one bounded page behind the recorder's contiguous commit cursor."""
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT r.source, r.position, r.payload_sha256, r.ref
+                   FROM records r JOIN feed_cursor c ON c.source = r.source
+                   WHERE r.source = ? AND r.position > ? AND r.position <= c.position
+                     AND r.status IN (?, ?, ?) AND r.ref IS NOT NULL
+                   ORDER BY r.position LIMIT 16""",
+                (source, after, STATUS_RECORDED, STATUS_GRANTED, STATUS_REFUSED),
+            ).fetchall()
+        return tuple(PendingGrant(*row) for row in rows)
+
     def pending_grants(self, limit: int) -> tuple[PendingGrant, ...]:
         with self._lock:
             rows = self._db.execute(
