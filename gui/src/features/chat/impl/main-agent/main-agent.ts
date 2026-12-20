@@ -1,17 +1,20 @@
 /**
- * Decision record (main-agent line S3a, 2026-12-20; journey A1, decision d-agent-journey):
+ * Decision record (main-agent line S3a, 2026-12-20; journey A1, decision d-agent-journey, contract README
+ * 「Main Agent and Agent reset」):
  * - The main Agent (default name mobe) is an ordinary Agent whose `agent.list` row carries `main: true`. It is
  *   recognised by that marker and its agent id or address, never by its display name.
  * - Exactly one `main: true` row with an agent id is a main Agent. No such row, or more than one, is "not there
  *   yet": the sidebar slot shows a retryable read error and nothing opens a guessed conversation.
- * - The wire field names this module reads are kept here only (`main`, and the harness facts behind
- *   `needsHarness`), so the contract's definition replaces them in one place.
+ * - "Needs a harness" follows the contract: the row's `preferredHarness` is null and `agent.cell.get` gives no
+ *   `kind` for the entry member (without `cell.entry`, for any harness member). Setting a member kind changes no
+ *   row field, so the row alone cannot say a harness was chosen. Without a cell read the prompt is not claimed.
+ *   The field names live here only.
  * - Recents hide the main Agent's direct rows by address or agent id; its unread count moves to the pinned slot.
  */
-import type { AgentDirectoryRow } from '../../../agents';
+import type { AgentDirectoryRow, AgentsApi } from '../../../agents';
 import type { RecentRow } from '../recents/recents-view-model';
 
-type WireRow = AgentDirectoryRow & { readonly main?: unknown };
+export type MainAgentCell = Awaited<ReturnType<NonNullable<AgentsApi['cellGet']>>>['cell'];
 
 export interface MainAgent {
   readonly agentId: string;
@@ -21,25 +24,38 @@ export interface MainAgent {
   readonly needsHarness: boolean;
 }
 
-export function isMainRow(row: AgentDirectoryRow): boolean {
-  return (row as WireRow).main === true;
-}
-
-export function needsHarness(row: AgentDirectoryRow): boolean {
-  return !row.harness && !row.preferredHarness;
-}
-
-export function mainAgentOf(rows: readonly AgentDirectoryRow[]): MainAgent | null {
-  const marked = rows.filter(isMainRow);
+export function mainRowOf(rows: readonly AgentDirectoryRow[]): AgentDirectoryRow | null {
+  const marked = rows.filter(row => row.main === true);
   if (marked.length !== 1) return null;
   const [row] = marked;
-  if (!row.agentId || !row.uri) return null;
+  return row.agentId && row.uri ? row : null;
+}
+
+function record(value: unknown): Readonly<Record<string, unknown>> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+export function needsHarness(row: AgentDirectoryRow, cell: MainAgentCell | null): boolean {
+  if (row.preferredHarness || !cell) return false;
+  const data = record(cell.params['cell.members']) ?? {};
+  const kindOf = (ref: string) => {
+    const kind = record(data[ref])?.kind;
+    return typeof kind === 'string' && kind.length > 0;
+  };
+  const entry = cell.params['cell.entry'];
+  if (typeof entry === 'string' && entry) return !kindOf(entry);
+  return !cell.members.some(member => member.role === 'harness' && kindOf(member.ref));
+}
+
+export function mainAgentOf(rows: readonly AgentDirectoryRow[], cell: MainAgentCell | null = null): MainAgent | null {
+  const row = mainRowOf(rows);
+  if (!row?.agentId) return null;
   return {
     agentId: row.agentId,
     uri: row.uri,
     actor: row.actor,
     name: row.displayName || row.actor,
-    needsHarness: needsHarness(row),
+    needsHarness: needsHarness(row, cell),
   };
 }
 

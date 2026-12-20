@@ -41,7 +41,10 @@ beforeEach(() => { sessionStorage.clear(); });
 const mainRow = (extra: Partial<Row> = {}) => row(MAIN, MAIN_ID, 'mobe', { main: true, ...extra });
 const workerRow = row(WORKER, WORKER_ID, 'Worker', { harness: 'codex' });
 
-function setup(list: () => Promise<readonly Row[]>, fresh: { readonly deliverable: boolean } | null = null) {
+type Cell = { readonly members: { ref: string; role: string }[]; readonly params: Record<string, unknown> };
+const NO_KIND: Cell = { members: [{ ref: MAIN, role: 'harness' }], params: {} };
+
+function setup(list: () => Promise<readonly Row[]>, fresh: { readonly deliverable: boolean } | null = null, cell: () => Promise<Cell> = async () => NO_KIND) {
   const read: MessageReadApi = {
     query: async () => [],
     conversations: async () => ({
@@ -71,7 +74,8 @@ function setup(list: () => Promise<readonly Row[]>, fresh: { readonly deliverabl
     ] : [],
     chatSession: { actor: OWNER, generation: 'one' },
     chatSend: createChatSendApi({ send: send as never, keyLookup: async () => ({ status: 'unknown', reason: 'not-found' }) }),
-    agents: { list: agentsList },
+    agents: { list: agentsList, cellGet: vi.fn(async () => ({ ok: true as const, snapshot: null,
+      cell: { cellId: 'c.example000000000000000003', revision: 1, ...(await cell()) } })) as never },
   };
   return { capabilities, send, agentsList };
 }
@@ -98,7 +102,7 @@ function renderChat(capabilities: GuiCapabilities, route: ChatRoute, hidden: Hid
 
 describe('main Agent identity slot', () => {
   it('shows the marked Agent under its current name and opens its conversation directly', async () => {
-    const { capabilities } = setup(async () => [workerRow, mainRow({ displayName: '小助手', harness: 'codex' })]);
+    const { capabilities } = setup(async () => [workerRow, mainRow({ displayName: '小助手', preferredHarness: 'codex' })]);
     const navigate = vi.fn();
     renderWithNotifications(<GuiCapabilitiesProvider value={capabilities}><MobeCard navigate={navigate} /></GuiCapabilitiesProvider>);
     const card = await screen.findByRole('button', { name: '和 小助手 对话' });
@@ -194,14 +198,14 @@ describe('main Agent conversation', () => {
   });
 
   it('shows no harness prompt when the main Agent has one', async () => {
-    const { capabilities } = setup(async () => [mainRow({ harness: 'codex' })]);
+    const { capabilities } = setup(async () => [mainRow({ preferredHarness: 'codex' })]);
     renderChat(capabilities, { conversationId: DOC_MAIN });
     expect(await screen.findByRole('button', { name: '新建群聊' })).toBeVisible();
     expect(screen.queryByText(/选一个 harness/)).toBeNull();
   });
 
   it('turns contact text into the local picker and never sends it to the main Agent', async () => {
-    const { capabilities, send } = setup(async () => [mainRow({ harness: 'codex' })]);
+    const { capabilities, send } = setup(async () => [mainRow({ preferredHarness: 'codex' })]);
     renderChat(capabilities, { conversationId: DOC_MAIN });
     const input = await screen.findByRole('textbox', { name: '发消息' });
     await screen.findByRole('button', { name: '新建群聊' });
@@ -216,7 +220,7 @@ describe('main Agent conversation', () => {
   });
 
   it('sends other text to the main Agent', async () => {
-    const { capabilities, send } = setup(async () => [mainRow({ harness: 'codex' })]);
+    const { capabilities, send } = setup(async () => [mainRow({ preferredHarness: 'codex' })]);
     renderChat(capabilities, { conversationId: DOC_MAIN });
     const input = await screen.findByRole('textbox', { name: '发消息' });
     await screen.findByRole('button', { name: '新建群聊' });
@@ -242,7 +246,7 @@ describe('main Agent conversation', () => {
   });
 
   it('offers group creation as a quick action', async () => {
-    const { capabilities } = setup(async () => [mainRow({ harness: 'codex' })]);
+    const { capabilities } = setup(async () => [mainRow({ preferredHarness: 'codex' })]);
     const navigate = renderChat(capabilities, { conversationId: DOC_MAIN });
     fireEvent.click(await screen.findByRole('button', { name: '新建群聊' }));
     expect(navigate).toHaveBeenCalledWith({ page: 'group-new' });
@@ -278,5 +282,32 @@ describe('main Agent conversation on first use (journey A1)', () => {
     expect(await screen.findByRole('button', { name: '给 mobe 选一个 harness' })).toBeVisible();
     expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('main Agent harness rule (contract README, Main Agent and Agent reset)', () => {
+  it.each([
+    ['an entry member with a kind', { members: [{ ref: MAIN, role: 'harness' }], params: { 'cell.entry': MAIN, 'cell.members': { [MAIN]: { kind: 'claude' } } } }],
+    ['a harness member with a kind and no entry', { members: [{ ref: MAIN, role: 'harness' }], params: { 'cell.members': { [MAIN]: { kind: 'codex' } } } }],
+  ])('shows no prompt when the cell has %s', async (_, cell) => {
+    const { capabilities } = setup(async () => [mainRow()], null, async () => cell);
+    renderChat(capabilities, { conversationId: DOC_MAIN });
+    expect(await screen.findByRole('button', { name: '新建群聊' })).toBeVisible();
+    expect(screen.queryByText(/选一个 harness/)).toBeNull();
+  });
+
+  it('asks for a harness when the chosen entry member has no kind', async () => {
+    const cell = { members: [{ ref: MAIN, role: 'harness' }, { ref: 'helper', role: 'harness' }],
+      params: { 'cell.entry': MAIN, 'cell.members': { helper: { kind: 'codex' } } } };
+    const { capabilities } = setup(async () => [mainRow()], null, async () => cell);
+    renderChat(capabilities, { conversationId: DOC_MAIN });
+    expect(await screen.findByRole('button', { name: '给 mobe 选一个 harness' })).toBeVisible();
+  });
+
+  it('does not claim a missing harness when the cell cannot be read', async () => {
+    const { capabilities } = setup(async () => [mainRow()], null, async () => { throw new Error('unavailable'); });
+    renderChat(capabilities, { conversationId: DOC_MAIN });
+    expect(await screen.findByRole('button', { name: '新建群聊' })).toBeVisible();
+    expect(screen.queryByText(/选一个 harness/)).toBeNull();
   });
 });

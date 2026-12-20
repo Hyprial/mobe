@@ -6,13 +6,15 @@
  *   the connection keeps its `AgentsApi`.
  * - A new subscriber (for example the main Agent's conversation opening after its 运行 settings changed) reads
  *   again; while anything is subscribed the list is re-read every ten seconds when the page is visible.
+ * - For a main Agent without a preferred harness the same refresh reads its cell (`agent.cell.get` by agent id) to
+ *   decide the harness prompt; a failed cell read only withholds the prompt.
  * - A failed first read is an error the slot can retry. A failed later read keeps the last good answer.
  * - Without the `agent.list` port, or without a trusted session, the state is `unavailable`.
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import type { AgentsApi } from '../../../agents';
-import { mainAgentOf, type MainAgent } from './main-agent';
+import { mainAgentOf, mainRowOf, type MainAgent } from './main-agent';
 
 export type MainAgentState =
   | { readonly status: 'unavailable' }
@@ -33,7 +35,18 @@ class MainAgentStore {
   private reading: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly list: NonNullable<AgentsApi['list']>) {}
+  constructor(private readonly api: AgentsApi) {}
+
+  private async read(): Promise<MainAgentState> {
+    const rows = await this.api.list!();
+    const row = mainRowOf(rows);
+    if (!row) return { status: 'missing' };
+    const cell = !row.preferredHarness && row.agentId && this.api.cellGet
+      ? await this.api.cellGet(row.agentId).then(result => result.cell, () => null)
+      : null;
+    const agent = mainAgentOf(rows, cell);
+    return agent ? { status: 'ready', agent } : { status: 'missing' };
+  }
 
   getSnapshot = () => this.state;
 
@@ -48,10 +61,7 @@ class MainAgentStore {
   refresh = (): Promise<void> => {
     if (this.reading) return this.reading;
     clearTimeout(this.timer);
-    this.reading = this.list().then(rows => {
-      const agent = mainAgentOf(rows);
-      this.set(agent ? { status: 'ready', agent } : { status: 'missing' });
-    }, () => {
+    this.reading = this.read().then(next => this.set(next), () => {
       if (this.state.status !== 'ready') this.set({ status: 'error' });
     }).finally(() => {
       this.reading = null;
@@ -86,14 +96,13 @@ class MainAgentStore {
 const STORES = new WeakMap<AgentsApi, Map<string, MainAgentStore>>();
 
 function storeOf(api: AgentsApi | undefined, session: string): MainAgentStore | undefined {
-  const list = api?.list?.bind(api);
-  if (!api || !list) return undefined;
+  if (!api?.list) return undefined;
   let sessions = STORES.get(api);
   if (!sessions) STORES.set(api, (sessions = new Map()));
   let store = sessions.get(session);
   if (!store) {
     sessions.clear();
-    sessions.set(session, (store = new MainAgentStore(list)));
+    sessions.set(session, (store = new MainAgentStore(api)));
   }
   return store;
 }
