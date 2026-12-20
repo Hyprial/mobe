@@ -135,7 +135,7 @@ class ServiceManager:
         self._mapping_generation = 0
         self._version = 0
         self._persist_waiters: dict[tuple[str, int], _PersistenceWaiter] = {}
-        self._reload_desired = False
+        self._pending_reload: tuple[str, int] | None = None
         self._diagnostic_states: dict[str, tuple[object, ...]] = {}
         self._persistence = desired_state_io_factory(
             state,
@@ -830,19 +830,17 @@ class ServiceManager:
         token = (event.operation_id, event.generation)
         with self._persistence_lock:
             waiter = self._persist_waiters.get(token)
-            if waiter is None or event.result is None:
+            if waiter is None or waiter.completion is not None or event.result is None:
                 return AdmissionResult.ACCEPTED
             waiter.completion = event.result
-            waiter.ready.set()
-            detached = waiter.detached
-        if detached:
-            with self._lock:
-                self._reload_desired = True
-                if waiter.completion.error_code is None:
-                    self._version += 1
-            self._persistence.acknowledge(waiter.request)
-            with self._persistence_lock:
-                self._persist_waiters.pop(token, None)
+            if event.result.error_code is None:
+                self._version += 1
+            if not waiter.detached:
+                waiter.ready.set()
+                return AdmissionResult.ACCEPTED
+            self._pending_reload = token
+            del self._persist_waiters[token]
+        self._persistence.acknowledge(waiter.request)
         return AdmissionResult.ACCEPTED
 
     def _persist(
@@ -863,17 +861,17 @@ class ServiceManager:
         context: tuple[object, ...],
     ) -> DesiredState:
         operation_id = f"service-{uuid4().hex}"
-        request = DesiredStateIoRequest(
-            operation_id,
-            self._generation,
-            self._version,
-            operation,
-            args=args,
-            context=context,
-        )
-        token = (operation_id, self._generation)
-        waiter = _PersistenceWaiter(threading.Event(), request)
         with self._persistence_lock:
+            request = DesiredStateIoRequest(
+                operation_id,
+                self._generation,
+                self._version,
+                operation,
+                args=args,
+                context=context,
+            )
+            token = (operation_id, self._generation)
+            waiter = _PersistenceWaiter(threading.Event(), request)
             self._persist_waiters[token] = waiter
         admission = self._persistence.submit(request)
         if admission is not AdmissionResult.ACCEPTED:
@@ -904,11 +902,12 @@ class ServiceManager:
                 ipc_errors.SERVICE_UNAVAILABLE,
                 "service state persistence failed",
             )
-        self._version += 1
         return completion.snapshot
 
     def _refresh_desired_if_dirty(self) -> None:
-        if not self._reload_desired:
+        with self._persistence_lock:
+            pending = self._pending_reload
+        if pending is None:
             return
         snapshot = self._state.load()
         if not isinstance(snapshot, DesiredState):
@@ -921,7 +920,9 @@ class ServiceManager:
         self._restore_pending.update(current - previous)
         self._desired = desired
         self._cached_registry = snapshot.service_registry
-        self._reload_desired = False
+        with self._persistence_lock:
+            if self._pending_reload == pending:
+                self._pending_reload = None
 
     def _emit_transition(
         self, slot: str, level: int, event: str, **fields: object

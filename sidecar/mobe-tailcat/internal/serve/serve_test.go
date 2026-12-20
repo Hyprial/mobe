@@ -112,8 +112,21 @@ func TestLifecycle(t *testing.T) {
 	}
 	s := startSession(t)
 	hello := s.expect(t, "hello")
-	if hello.Sidecar == "" || hello.Tailcat == "" || len(hello.Capabilities) != 15 {
-		t.Fatal("bad hello")
+	if hello.Sidecar == "" || hello.Tailcat == "" {
+		t.Fatal("missing build information in hello")
+	}
+	want := []string{
+		"map-peer", "unmap-peer", "expose", "unexpose", "peer-key",
+		"tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1",
+		"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
+		"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
+		"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
+	}
+	got := slices.Clone(hello.Capabilities)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("unexpected hello capabilities: got %v, want %v", got, want)
 	}
 	derp := relay.Config()
 	up := upFields(dir, keyFile)
