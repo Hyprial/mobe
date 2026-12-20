@@ -221,3 +221,30 @@ def test_closing_a_real_store_ends_a_slot_wait(monkeypatch) -> None:
         release.set()
     assert holder.join(5)
     assert blocks_module._LOCKS == {}
+
+
+def test_closing_a_real_store_ends_a_conversation_lock_wait() -> None:
+    fs = local_fs()
+    space = private_space(fs)
+    parked, release = threading.Event(), threading.Event()
+
+    def park(values):
+        parked.set()
+        assert release.wait(10)
+        values["held"] = "1"
+
+    holder = start(lambda: update_blocks(fs, space, _cid(1), park))
+    try:
+        assert parked.wait(5)
+        waiter = start(lambda: update_blocks(fs, space, _cid(1), lambda v: v.update(key="2")))
+        assert wait_until(lambda: blocks_module._LOCKS[_cid(1)].refs == 2)
+        closed_at = time.monotonic()
+        assert fs.close_effects(timeout=5)
+        assert waiter.join(5)
+        assert isinstance(waiter.error, StorageError) and waiter.error.code == "unavailable"
+        assert waiter.finished_at - closed_at < 0.5
+        assert blocks_module._LOCKS[_cid(1)].refs == 1
+    finally:
+        release.set()
+    assert holder.join(5)
+    assert blocks_module._LOCKS == {}

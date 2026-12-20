@@ -37,10 +37,10 @@
 #   membership would need the group fold on the space actor (domain logic in
 #   the storage layer), so the guard stays the document version.
 # - Admission: at most ADMISSION_LIMIT update_blocks run at once. Waiting for
-#   the conversation lock or for an admission slot has no deadline, as the
-#   old global lock had none (a slow burst queues, it does not fail); the slot
-#   wait polls in _SLOT_POLL_SECONDS slices and ends with unavailable once the
-#   facade reports _effect_closed. Only resource-exhausted retries are
+#   a conversation lock or for an admission slot has no deadline, as the old
+#   global lock had none (a slow burst queues, it does not fail); both waits
+#   poll in _SLOT_POLL_SECONDS slices and end with unavailable once the facade
+#   reports _effect_closed. Only resource-exhausted retries are
 #   budgeted: at most len(RETRY_DELAYS_SECONDS) retries (plus up to half again
 #   of jitter) within ADMISSION_DEADLINE_SECONDS of holding the slot, stopped
 #   at once on _effect_closed; after the budget the last resource-exhausted is
@@ -147,7 +147,7 @@ def _scopes() -> list[_GuardScope]:
 
 
 @contextmanager
-def _conversation_locks(conversation_ids: Sequence[str]) -> Iterator[None]:
+def _conversation_locks(fs: Any, conversation_ids: Sequence[str]) -> Iterator[None]:
     held = _held()
     if held and "PYTEST_CURRENT_TEST" in os.environ:
         raise AssertionError(
@@ -155,12 +155,12 @@ def _conversation_locks(conversation_ids: Sequence[str]) -> Iterator[None]:
         )
     with ExitStack() as stack:
         for conversation_id in sorted(conversation_ids):
-            stack.enter_context(_conversation_lock(conversation_id))
+            stack.enter_context(_conversation_lock(fs, conversation_id))
         yield
 
 
 @contextmanager
-def _conversation_lock(conversation_id: str) -> Iterator[None]:
+def _conversation_lock(fs: Any, conversation_id: str) -> Iterator[None]:
     held = _held()
     with _LOCKS_GUARD:
         entry = _LOCKS.get(conversation_id)
@@ -168,7 +168,9 @@ def _conversation_lock(conversation_id: str) -> Iterator[None]:
             entry = _LOCKS[conversation_id] = _ConversationLock()
         entry.refs += 1
     try:
-        entry.lock.acquire()
+        while not entry.lock.acquire(timeout=_SLOT_POLL_SECONDS):
+            if _closed(fs):
+                raise StorageError("unavailable", {"message": "orgfs is closing"})
         try:
             held.append(conversation_id)
             try:
@@ -268,7 +270,7 @@ def update_blocks(
     root = _root_of(conversation_id)
     while True:
         try:
-            with _conversation_locks((conversation_id,) if root is None else (conversation_id, root)):
+            with _conversation_locks(fs, (conversation_id,) if root is None else (conversation_id, root)):
                 _admit(fs)
                 deadline = time.monotonic() + ADMISSION_DEADLINE_SECONDS
                 try:
