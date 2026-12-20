@@ -180,6 +180,28 @@ pub trait Session: Send {
         ))
     }
 
+    fn declare_queryable(
+        &mut self,
+        _key_expr: &str,
+        _handler: QueryableHandler,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
+    fn declare_query_handler(
+        &mut self,
+        _key_expr: &str,
+        _handler: QueryHandler,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
     fn declare(&mut self, _key: &str, _generation: u64) -> TransportResult<()> {
         Ok(())
     }
@@ -367,6 +389,140 @@ impl Session for ZenohSession {
             let _ = callback_thread.join();
         }))
     }
+
+    fn declare_queryable(
+        &mut self,
+        key_expr: &str,
+        handler: QueryableHandler,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        use std::sync::mpsc::sync_channel;
+        use zenoh::Wait;
+
+        let (sender, receiver) = sync_channel(256);
+        let queryable = self
+            .session
+            .declare_queryable(key_expr)
+            .complete(true)
+            .callback(move |query| {
+                let _ = sender.try_send(query);
+            })
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        let stopped = Arc::new(AtomicBool::new(false));
+        let thread_stopped = Arc::clone(&stopped);
+        let callback_thread = thread::Builder::new()
+            .name("mobe-transport-queryable".to_owned())
+            .spawn(move || {
+                while !thread_stopped.load(Ordering::Acquire) {
+                    let query = match receiver.recv_timeout(Duration::from_millis(50)) {
+                        Ok(query) => query,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
+                    let reply_key = query.key_expr().as_str().to_owned();
+                    match handler(&reply_key) {
+                        Ok(Some(payload)) => {
+                            let _ = query
+                                .reply(reply_key, payload)
+                                .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+                                .wait();
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            let _ = query.reply_err(b"QUERY_HANDLER_FAILED").wait();
+                        }
+                    }
+                    let _ = generation;
+                }
+            })
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        Ok(Registration::with_close_action(move || {
+            use zenoh::Wait;
+
+            stopped.store(true, Ordering::Release);
+            let _ = queryable.undeclare().wait();
+            let _ = callback_thread.join();
+        }))
+    }
+
+    fn declare_query_handler(
+        &mut self,
+        key_expr: &str,
+        handler: QueryHandler,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        use std::sync::mpsc::sync_channel;
+        use zenoh::Wait;
+
+        let (sender, receiver) = sync_channel(256);
+        let queryable = self
+            .session
+            .declare_queryable(key_expr)
+            .complete(true)
+            .callback(move |query| {
+                let _ = sender.try_send(query);
+            })
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        let stopped = Arc::new(AtomicBool::new(false));
+        let thread_stopped = Arc::clone(&stopped);
+        let callback_thread = thread::Builder::new()
+            .name("mobe-transport-query-handler".to_owned())
+            .spawn(move || {
+                while !thread_stopped.load(Ordering::Acquire) {
+                    let query = match receiver.recv_timeout(Duration::from_millis(50)) {
+                        Ok(query) => query,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
+                    let query_key = query.key_expr().as_str().to_owned();
+                    let payload = query.payload().map(|value| value.to_bytes().to_vec());
+                    let replies = match handler(&query_key, payload.as_deref()) {
+                        Ok(replies) => replies,
+                        Err(_) => {
+                            let _ = query.reply_err(b"QUERY_HANDLER_FAILED").wait();
+                            continue;
+                        }
+                    };
+                    let mut failed = false;
+                    for (reply_key, reply_payload) in replies {
+                        let reply_expr = match zenoh::key_expr::KeyExpr::new(reply_key.as_str()) {
+                            Ok(reply_expr) => reply_expr,
+                            Err(_) => {
+                                failed = true;
+                                break;
+                            }
+                        };
+                        if !query.key_expr().intersects(&reply_expr) {
+                            failed = true;
+                            break;
+                        }
+                        if query
+                            .reply(reply_key, reply_payload)
+                            .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+                            .wait()
+                            .is_err()
+                        {
+                            failed = true;
+                            break;
+                        }
+                    }
+                    if failed {
+                        let _ = query.reply_err(b"QUERY_HANDLER_FAILED").wait();
+                    }
+                    let _ = generation;
+                }
+            })
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        Ok(Registration::with_close_action(move || {
+            use zenoh::Wait;
+
+            stopped.store(true, Ordering::Release);
+            let _ = queryable.undeclare().wait();
+            let _ = callback_thread.join();
+        }))
+    }
 }
 
 fn sample_to_transport(sample: zenoh::sample::Sample, generation: u64) -> TransportSample {
@@ -544,22 +700,36 @@ impl Transport {
 
     pub fn declare_queryable(
         &self,
-        _key_expr: &str,
-        _handler: QueryableHandler,
-        _generation: u64,
+        key_expr: &str,
+        handler: QueryableHandler,
+        generation: u64,
     ) -> TransportResult<Registration> {
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .declare_queryable(key_expr, handler, generation)
     }
 
     pub fn declare_query_handler(
         &self,
-        _key_expr: &str,
-        _handler: QueryHandler,
-        _generation: u64,
+        key_expr: &str,
+        handler: QueryHandler,
+        generation: u64,
     ) -> TransportResult<Registration> {
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .declare_query_handler(key_expr, handler, generation)
     }
 
     pub fn declare_liveliness(
