@@ -1,7 +1,9 @@
 # Decision record (d-main-agent-impl, 2026-12-20, #1518):
 # - ``agent.reset`` returns an Agent to the state a harness-less
 #   ``agent.create`` produces.  It stops the runtime first, then removes the
-#   Agent's launch specs and stored model bindings, resets its cell to the
+#   Agent's launch specs (through the same lifecycle deactivation destroy
+#   uses; the application never writes desired harness rows itself) and
+#   stored model bindings, resets its cell to the
 #   fresh shape (one harness member named by the Agent address, no
 #   ``cell.entry``, no member kind or model; other cell params such as the
 #   responsibility stay), and clears the record's harness fields with
@@ -101,8 +103,6 @@ class _AgentResetMixin:
 
     def _reset_agent(self, agent: Any) -> dict[str, Any]:
         stopped = self._stop_agent_runtime(agent.actor, keep=None)
-        for launch in self._agent_launch_specs(agent):
-            self.desired_state.remove_harness(launch.harness, launch.name, launch.member)
         self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
         self._reset_agent_cell(agent)
         domain = self._agent_session_domains.agent
