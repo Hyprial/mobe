@@ -10,6 +10,11 @@ Decision record (owner 2026-12-09; docs/design/five-platform-packaging-workflow-
   platforms stay candidate until their S4 credentials arrive). Every packaged
   file is re-hashed and checked against sourceCommit before release, and no
   keychain or certificate file may enter an artifact directory.
+- Android (persistent signing key, owner ruling 2026-12-20): emit-android copies
+  signing.method and signing.certSha256 from the script's raw manifest instead of
+  assuming a generated key, refuses a record without them, and with
+  ANDROID_SIGNING_REQUIRED=persistent-keystore refuses any other method. The APK
+  stays a candidate (distributable false).
 - With one artifact, download-artifact extracts directly into the download root.
   Verify platform and architecture there because no enclosing artifact name remains.
 - Desktop release names retain the full numeric version. Tauri uses the three
@@ -37,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 KNOWN_PLATFORMS = ("macos", "windows", "linux", "android", "ios")
+ANDROID_SIGNING_METHODS = ("persistent-keystore", "explicit-keystore", "local-ephemeral-keystore")
 ENABLED_PLATFORMS = frozenset(KNOWN_PLATFORMS)
 TRACKS = frozenset({"internal", "nightly", "stable"})
 SIGNING_MODES = frozenset({"candidate", "formal"})
@@ -474,6 +480,15 @@ def cmd_emit_android(args: argparse.Namespace) -> int:
     apk_sha = _sha256_file(apk_path)
     if raw.get("apk", {}).get("sha256") != apk_sha:
         sys.exit("Android APK sha256 mismatch against raw manifest")
+    signing = raw.pop("signing", None)
+    if (
+        not isinstance(signing, dict)
+        or signing.get("method") not in ANDROID_SIGNING_METHODS
+        or not re.fullmatch(r"[0-9a-f]{64}", str(signing.get("certSha256", "")))
+    ):
+        sys.exit(f"Android raw manifest has no valid signing record: {signing!r}")
+    if os.environ.get("ANDROID_SIGNING_REQUIRED") == "persistent-keystore" and signing["method"] != "persistent-keystore":
+        sys.exit(f"Android APK was signed with {signing['method']}, not the persistent key")
     raw["apk"] = {
         "filename": apk_path.name,
         "bytes": apk_path.stat().st_size,
@@ -489,7 +504,8 @@ def cmd_emit_android(args: argparse.Namespace) -> int:
             "runnerScope": "github-hosted-ubuntu-24.04",
             "signing": {
                 "mode": "candidate",
-                "method": "local-ephemeral-keystore",
+                "method": signing["method"],
+                "certSha256": signing["certSha256"],
                 "distributable": False,
             },
             "artifacts": [
