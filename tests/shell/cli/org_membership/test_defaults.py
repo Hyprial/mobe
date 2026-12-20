@@ -68,3 +68,29 @@ def test_stale_current_notice_and_error_survive_lazy_org_resolution(monkeypatch,
     assert json.loads(result.stdout)["code"] == "ORG_REQUIRED"
     assert message in result.stderr
     assert calls == [("org.resolve", {})]
+
+
+def test_list_emits_migration_notices_once_and_keeps_json(monkeypatch, tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps({"version": 1, "owner": "alice"}))
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path))
+    listing = {
+        "orgs": [{"org": "group-old", "state": "active"}],
+        "leftOrgs": [],
+        "notices": ["Legacy organizations require migration."],
+    }
+
+    def request(method, **kwargs):
+        assert method == "org.list"
+        return listing
+
+    monkeypatch.setattr(support, "_daemon_request", request)
+    message = listing["notices"][0]
+    for options in ([], ["--json"]):
+        result = CliRunner().invoke(app, ["org", "list", *options])
+        assert result.exit_code == 0, result.output
+        assert result.stderr.count(message) == 1
+        if options:
+            assert json.loads(result.stdout) == {"ok": True, **listing}
+        else:
+            assert "group-old" in result.stdout
+            assert message not in result.stdout

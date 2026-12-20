@@ -180,3 +180,72 @@ def test_use_requires_exactly_one_action(context_app, params):
     with pytest.raises(DaemonRequestError) as error:
         call(context_app[0], "org.use", **params)
     assert error.value.code == "INVALID_ARGUMENT"
+
+
+def _name_based_rows(rows):
+    for index, row in enumerate(rows):
+        row.update(org=f"group-old-{index}", name=None)
+    return [row["spaceId"] for row in rows]
+
+
+def test_upgrade_lists_both_old_directories_without_changing_membership(context_app):
+    app, rows, _ = context_app
+    ids = _name_based_rows(rows)
+    result = call(app, "org.list")
+    assert [(r["spaceId"], r["state"], r["current"]) for r in result["orgs"]] == [
+        (space_id, "active", False) for space_id in ids
+    ]
+    assert len(result["notices"]) == 2
+    for space_id, notice in zip(ids, result["notices"], strict=True):
+        assert space_id in notice and "cannot be selected" in notice
+        assert "migration" in notice and "authorityDevice" in notice
+        assert "docs/guides/migration-org-identity.md" in notice
+    assert call(app, "org.list") == result
+
+
+def test_upgrade_refusal_identifies_only_the_requested_directory(context_app):
+    app, rows, _ = context_app
+    ids = _name_based_rows(rows)
+    for space_id in ids:
+        with pytest.raises(DaemonRequestError) as error:
+            call(app, "org.resolve", org=space_id)
+        assert error.value.code == "INVALID_ARGUMENT"
+        assert "migration" in str(error.value)
+        assert error.value.data["candidates"] == []
+        notice, = error.value.data["notices"]
+        assert space_id in notice and "docs/guides/migration-org-identity.md" in notice
+        assert all(other not in notice for other in ids if other != space_id)
+
+
+def test_old_directory_cannot_replace_current_or_pollute_other_results(context_app):
+    app, rows, _ = context_app
+    old_id, = _name_based_rows(rows[:1])
+    current = B.removeprefix("group-")
+    call(app, "org.use", org=current)
+    for selector in (old_id, A, f"id:{old_id[:10]}", "group-old-0"):
+        with pytest.raises(DaemonRequestError) as error:
+            call(app, "org.use", org=selector)
+        assert error.value.data["candidates"] == [B]
+        assert old_id in error.value.data["notices"][0]
+    assert call(app, "org.resolve")["org"] == B
+    assert call(app, "org.resolve", org=current)["notices"] == []
+    with pytest.raises(DaemonRequestError) as error:
+        call(app, "org.resolve", org="unknown")
+    assert error.value.data == {"candidates": [B], "notices": []}
+    assert call(app, "org.resolve", spaceId=old_id)["org"] is None
+
+
+@pytest.mark.parametrize("condition", ["partial", "left", "invalid", "absent"])
+def test_skip_migration_advice_for_unrelated_rows(context_app, monkeypatch, condition):
+    app, rows, _ = context_app
+    _name_based_rows(rows[:1])
+    listing = {"orgs": rows, "leftOrgs": [], "notices": ["existing"]}
+    if condition == "partial":
+        rows[0]["state"] = "partial"
+    elif condition == "left":
+        listing["leftOrgs"].append(rows[0]["org"])
+    else:
+        rows[0]["spaceId"] = "invalid" if condition == "invalid" else None
+    service = SimpleNamespace(list=lambda: listing)
+    monkeypatch.setattr(ipc, "_request_service", lambda app: service)
+    assert call(app, "org.list")["notices"] == ["existing"]

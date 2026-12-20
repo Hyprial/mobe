@@ -68,12 +68,41 @@ class OrgContext:
             reason=reason,
         )
 
-    def _refuse(self, message: str, *, code: str = ipc_errors.INVALID_ARGUMENT) -> None:
+    def _migration_notices(self, selector: str | None = None) -> list[str]:
+        notices = []
+        for row in self.rows:
+            org, space_id = row.get("org"), row.get("spaceId")
+            if (
+                row.get("state") != "active"
+                or not isinstance(org, str)
+                or not org.startswith("group-")
+                or org in self.left
+                or org == f"group-{space_id}"
+                or not is_canonical_uuid4(space_id)
+            ):
+                continue
+            if selector is not None and selector not in (org, space_id, f"group-{space_id}"):
+                if not selector.startswith("id:") or not space_id.startswith(selector.removeprefix("id:")):
+                    continue
+            notices.append(
+                f"Organization {space_id} cannot be selected. Legacy keys require migration. "
+                "Keep the original home intact and check authorityDevice first. "
+                "See docs/guides/migration-org-identity.md"
+            )
+        return notices
+
+    def _refuse(
+        self,
+        message: str,
+        *,
+        code: str = ipc_errors.INVALID_ARGUMENT,
+        extra_notices: list[str] | None = None,
+    ) -> None:
         candidates = sorted(self.active)
         raise DaemonRequestError(
             code,
             message + "; candidates: " + (", ".join(candidates) or "none"),
-            {"candidates": candidates, "notices": self.notices},
+            {"candidates": candidates, "notices": self.notices + (extra_notices or [])},
         )
 
     def _select(self, selector: str) -> str:
@@ -103,13 +132,16 @@ class OrgContext:
             matches = [
                 org for org, row in self.active.items() if row.get("name") == selector
             ]
-        if len(matches) != 1:
-            reason = (
-                "organization selector is ambiguous"
-                if matches
-                else "organization is not active on this home"
-            )
-            self._refuse(reason)
+        if not matches:
+            notices = self._migration_notices(selector)
+            if notices:
+                self._refuse(
+                    "organization key does not match its UUID. See migration guidance",
+                    extra_notices=notices,
+                )
+            self._refuse("organization is not active on this home")
+        if len(matches) > 1:
+            self._refuse("organization selector is ambiguous")
         return matches[0]
 
     def use(self, *, org: str | None = None, clear: bool = False) -> dict[str, Any]:
@@ -174,7 +206,7 @@ class OrgContext:
                 for row in self.rows
             ],
             "leftOrgs": self.left,
-            "notices": self.notices,
+            "notices": self.notices + self._migration_notices(),
         }
 
 

@@ -416,7 +416,12 @@ def org_list(
             isinstance(row, dict) and row.get("state") == "waiting-for-sync" for row in rows
         )):
             explain_org_discovery(waiting=bool(rows), json_output=json_output)
-        return CliResult({"ok": True, **result}, render=render_generic)
+        return CliResult(
+            {"ok": True, **result},
+            render=lambda data: render_generic(
+                {key: value for key, value in data.items() if key != "notices"}
+            ),
+        )
 
     services.runtime.execute(operation, json_output=json_output)
 
