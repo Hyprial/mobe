@@ -303,6 +303,7 @@
 | KP-469 | macOS 上 TTY 交接测试超时、主端查询报错与描述符清理失败 | 待测，2026-12-18 |
 | KP-470 | Zenoh detach 测试第三个监听器绑定时报端口占用 | 单次观察，待复核，2026-12-19 |
 | KP-473 | 旧候选 APK 换用持久签名密钥后不能覆盖升级 | 一次性，不修，2026-12-20 |
+| KP-474 | Windows 套件 harness 自测 `test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet` 偶发只记到 `worker-unconfigure`：pytest unraisableexception 清理的 5 次全量 GC 超过 2 秒泄漏计时 | 已修复（只改测试），2026-12-20 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5282,3 +5283,11 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 影响与原因。装过旧候选包的测试设备第一次安装持久密钥签名的 APK 时失败。之后的候选包证书相同，versionCode 递增，可以直接覆盖升级。
 - 决定与规避。不修：旧包本来就互不兼容，无法补救。先卸载旧候选包（`adb uninstall app.mobe.mobile` 或在系统设置中卸载）再安装一次；卸载会清掉该应用的本地数据，需要重新配对。密钥按 owner 裁定不做备份，丢失后同样需要所有设备卸载一次。
 - 负责人。移动端打包维护者。
+
+## KP-474 Windows 套件 harness 自测偶发缺少 `worker-cleanup`
+
+- 现象。`tests/tooling/isolation/windows/test_windows_suite_harness.py::test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet` 在 gate pytest (1) 偶发失败：worker 关停记录只有 `worker-sessionfinish`、`worker-unconfigure`，缺 `worker-cleanup`（#1431 的 run 50595111368 第 1 次尝试，重跑通过；#1445 head b93d006206 再次出现）。两个 PR 都没改该 harness。
+- 原因（实测）。探针把泄漏计时设为 2 秒，从 worker 的 sessionfinish 开始计。`worker-unconfigure` 与 `worker-cleanup` 之间，pytest 8.4 的 unraisableexception 清理对 worker 整个堆（根 conftest 的导入）做 5 次 `gc.collect()`。本机实测这段间隔约 0.34 秒，对 worker 做 cProfile 只见这 5 次 GC；CI 负载下超过 2 秒，计时先到，worker 以 97 退出，`worker-cleanup` 没写出。harness 本身的行为正确，只是测试的时间预算没有覆盖 pytest 自己的清理。
+- 修复。探针以 `-p no:unraisableexception` 运行，窗口里不再有全量 GC。探针还让 worker 在 unconfigure 之后开始的每次全量 GC 多花 0.5 秒，使竞态每次都朝同一方向判定：插件开着时 5 次 GC 至少 2.5 秒，测试每次失败（与 CI 相同的断言），关掉后每次通过。
+- 负责人。测试基础设施维护者。
+

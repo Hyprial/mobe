@@ -44,6 +44,19 @@ Both waits are bounded (30 s on the controller, 60 s in the held test) and
 fail explicitly.  The case keeps the default L2 interval, so a slow but normal
 worker exit is not turned into 97; the single-worker leak case keeps its
 short interval as the positive control for 97.
+
+Decision (2026-12-20, KP-474): the shutdown-diagnostics case runs its probe
+with ``-p no:unraisableexception``.  Its 2 s leak timer starts at the worker's
+sessionfinish, and the test needs ``worker-cleanup`` written before it fires.
+Between ``worker-unconfigure`` and that cleanup, pytest's unraisableexception
+cleanup runs ``gc.collect()`` five times over the worker's whole heap (the root
+conftest's imports); that took about 0.34 s locally and more than 2 s on loaded
+CI runners, so the timer won the race and the test failed intermittently.  The
+probe also slows every full collection the worker starts after unconfigure by
+0.5 s, so the race is decided the same way on every host: with the plugin
+enabled the five collections take at least 2.5 s and the test fails every time;
+with it disabled no full collection falls in the window.  A single stray full
+collection still fits in the 2 s budget.
 """
 
 from __future__ import annotations
@@ -98,6 +111,28 @@ def pytest_unconfigure(config):
         with open(os.environ["PROBE_WORKER_EXIT_FILE"], "w", encoding="utf-8") as stream:
             json.dump(codes, stream)
 """
+SLOW_FULL_COLLECTIONS_CONFTEST = """
+import gc
+import time
+
+import pytest
+
+
+def _slow_full_collection(phase, info):
+    if phase == "start" and info["generation"] == 2:
+        time.sleep(0.5)
+
+
+class _SlowFullCollections:
+    @pytest.hookimpl(trylast=True)
+    def pytest_unconfigure(self, config):
+        gc.callbacks.append(_slow_full_collection)
+
+
+def pytest_configure(config):
+    if hasattr(config, "workerinput"):
+        config.pluginmanager.register(_SlowFullCollections(), "probe-slow-full-collections")
+"""
 PROBE_IGNORE_CONFTEST = """
 import os as _mobe_probe_os
 
@@ -129,7 +164,12 @@ def _write_probe_dir(files: dict[str, str]) -> Path:
 
 
 def _probe(
-    tmp_path: Path, files: dict[str, str], *, workers: int, env: dict[str, str] | None = None
+    tmp_path: Path,
+    files: dict[str, str],
+    *,
+    workers: int,
+    env: dict[str, str] | None = None,
+    plugins_off: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
     directory = _write_probe_dir(files)
     environment = {key: value for key, value in os.environ.items() if key not in HARNESS_ENV}
@@ -138,6 +178,7 @@ def _probe(
     environment[PROBE_ENV] = "1"
     args = [
         sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+        *(arg for plugin in plugins_off for arg in ("-p", f"no:{plugin}")),
         "-o", "faulthandler_timeout=0", "-n", str(workers), "--max-worker-restart=0",
         "--continue-on-collection-errors", f"--basetemp={tmp_path / 'basetemp'}",
         f"--junitxml={tmp_path / 'junit.xml'}", str(directory),
@@ -428,8 +469,7 @@ def test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet(tmp_pa
     result = _probe(
         tmp_path,
         {
-            "conftest.py": WORKER_EXIT_CONFTEST + """
-import pytest
+            "conftest.py": WORKER_EXIT_CONFTEST + SLOW_FULL_COLLECTIONS_CONFTEST + """
 
 
 @pytest.hookimpl(wrapper=True)
@@ -454,6 +494,7 @@ def pytest_runtestloop(session):
         },
         workers=1,
         env=_ledger_env(ledger, **{watchdog.LEAK_ENV: "2"}),
+        plugins_off=("unraisableexception",),
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
