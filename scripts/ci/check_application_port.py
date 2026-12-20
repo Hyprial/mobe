@@ -29,6 +29,15 @@ committed ledger must not exceed the base ledger, so a violation cannot be
 added together with its ledger row.  When the base has no ledger (first
 enablement) the committed ledger must equal the scan exactly.
 
+Receivers also include (2026-12-20, review of #1417):
+
+- a name bound by a plain ``name = <receiver>`` assignment, in that scope;
+  rebinding it to anything else ends it;
+- inside a class, ``self.<attr>`` when the class declares ``attr`` with a port
+  annotation (class body or ``self.attr: Port = ...``) or assigns a receiver
+  to it.  The class is scanned until that set stops growing, so the method
+  order does not matter.
+
 Decision (2026-12-20, first version): the receiver name table equals the
 inventory scan in docs/notes/core-boundary-2026-12-20, so the first ledger
 reproduces that inventory.  The name table only grows through review; port
@@ -94,14 +103,68 @@ class _Scanner(ast.NodeVisitor):
     def __init__(self, ports: frozenset[str]) -> None:
         self.ports = ports
         self.typed: list[set[str]] = [set()]
+        self.classes: list[set[str]] = []
         self.found: Counter[tuple[str, str]] = Counter()
 
     def _is_receiver(self, node: ast.expr) -> bool:
         if isinstance(node, ast.Name):
             return node.id in RECEIVER_NAMES or any(node.id in scope for scope in self.typed)
         if isinstance(node, ast.Attribute):
-            return node.attr in RECEIVER_NAMES
+            if node.attr in RECEIVER_NAMES:
+                return True
+            return bool(
+                self.classes
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "self"
+                and node.attr in self.classes[-1]
+            )
         return False
+
+    @staticmethod
+    def _self_attribute(node: ast.expr) -> str | None:
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
+            return node.attr
+        return None
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for base in (*node.bases, *node.keywords):
+            self.visit(base)
+        attributes = {
+            statement.target.id
+            for statement in node.body
+            if isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+            and self._typed(statement.annotation)
+        }
+        self.classes.append(attributes)
+        counted, size = self.found, -1
+        while size != len(attributes):
+            size = len(attributes)
+            self.found = Counter()
+            self.typed.append(set())
+            for statement in node.body:
+                self.visit(statement)
+            self.typed.pop()
+        self.found = counted
+        self.typed.append(set())
+        for statement in node.body:
+            self.visit(statement)
+        self.typed.pop()
+        self.classes.pop()
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self.generic_visit(node)
+        receiver = self._is_receiver(node.value)
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                if receiver:
+                    self.typed[-1].add(target.id)
+                else:
+                    self.typed[-1].discard(target.id)
+            elif receiver and self.classes and (name := self._self_attribute(target)):
+                self.classes[-1].add(name)
 
     def _typed(self, annotation: ast.expr | None) -> bool:
         return bool(self.ports and _annotation_names(annotation) & self.ports)
@@ -124,8 +187,11 @@ class _Scanner(ast.NodeVisitor):
     visit_AsyncFunctionDef = _visit_function
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        if isinstance(node.target, ast.Name) and self._typed(node.annotation):
+        typed = self._typed(node.annotation) or (node.value is not None and self._is_receiver(node.value))
+        if isinstance(node.target, ast.Name) and typed:
             self.typed[-1].add(node.target.id)
+        elif typed and self.classes and (name := self._self_attribute(node.target)):
+            self.classes[-1].add(name)
         self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
