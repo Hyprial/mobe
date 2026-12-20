@@ -315,6 +315,47 @@ describe('ChatView workspace behaviors', () => {
     expect(scroller.scrollTop).toBe(1200);
   });
 
+  it('keeps the newest row visible across a smaller viewport and wrapping without pulling a reader down', () => {
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      readonly notify: () => void;
+      constructor(notify: () => void) { this.notify = notify; }
+      observe(element: Element) { observers.set(element, this.notify); }
+      disconnect() {
+        for (const [element, handler] of observers) {
+          if (handler === this.notify) observers.delete(element);
+        }
+      }
+    });
+    try {
+      const model = chatViewModel({
+        subject: SUBJECT_A, now: NOW,
+        history: { status: 'ready', messages: [msg('a1'), msg('a2')] },
+      });
+      const { container, unmount } = render(<ChatView model={model} actions={NOOP} />);
+      const stream = streamNode(container);
+      const list = within(stream).getByRole('list', { name: '消息' });
+      scrollMetrics(stream, 600, 1000, 400);
+      Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 200 });
+      observers.get(stream)?.();
+      expect(stream.scrollTop).toBe(1000);
+
+      scrollMetrics(stream, 800);
+      Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 1200 });
+      observers.get(list)?.();
+      expect(stream.scrollTop).toBe(1200);
+
+      scrollMetrics(stream, 120, 1200, 200);
+      observers.get(stream)?.();
+      observers.get(list)?.();
+      expect(stream.scrollTop).toBe(120);
+      unmount();
+      expect(observers.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('opens the object panel from the subject pill and closes it from ObjectPanelFrame', async () => {
     const user = userEvent.setup();
     function PanelShell() {

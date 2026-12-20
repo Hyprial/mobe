@@ -48,6 +48,7 @@ export function MessageList({
 }: MessageListProps) {
   const hint = assistantOwner && onCreateAssistant ? firstTaskReply(items) : null;
   const scroller = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
   const pinned = useRef(true);
   const askedAt = useRef<number | null>(null);
   const [locating, setLocating] = useState<string | null>(null);
@@ -60,6 +61,18 @@ export function MessageList({
     const node = scroller.current;
     if (node && pinned.current) node.scrollTop = node.scrollHeight;
   }, [lastId]);
+
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    const rows = list.current;
+    if (!node || !rows || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) node.scrollTop = node.scrollHeight;
+    });
+    observer.observe(node);
+    observer.observe(rows);
+    return () => observer.disconnect();
+  }, []);
 
   function locate(messageId: string): void {
     askedAt.current = null;
@@ -128,7 +141,7 @@ export function MessageList({
         </div>
       )}
       {historyNotice && <p className="chat-stream__notice" role="status">{historyNotice}</p>}
-      <ol className="chat-stream__list" aria-label="消息">
+      <ol ref={list} className="chat-stream__list" aria-label="消息">
         {items.map(item => {
           if (item.kind === 'time') {
             return <li key={item.id} className="chat-stream__time" role="separator" aria-label={item.label}>{item.label}</li>;
