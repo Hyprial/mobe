@@ -41,6 +41,7 @@ SPEC = MethodSpec(
     },
     errors=(
         MethodError(ipc_errors.CALLER_NOT_AUTHORIZED),
+        MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED),
         MethodError(ipc_errors.INVALID_ARGUMENT),
         MethodError(ipc_errors.AGENT_NOT_FOUND),
         MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE),

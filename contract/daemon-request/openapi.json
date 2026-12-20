@@ -139166,6 +139166,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": ""
@@ -161172,6 +161177,11 @@
       "errors": [
         {
           "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -206664,6 +206674,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -207085,6 +207100,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -207424,6 +207444,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -207793,6 +207818,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -207990,6 +208020,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -208144,6 +208179,11 @@
           "description": "A local owner operator with a current bound login is required."
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
+        },
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "The signed device event or its subject is invalid."
@@ -208290,6 +208330,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -208460,6 +208505,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The calling process is not the local operator topology."
         },
         {
           "code": "INVALID_ARGUMENT",

@@ -187,6 +187,13 @@ class _IpcDispatchMixin:
         del peer_pid
         return False
 
+    def _require_local_operator(self, params, origin, message):
+        """Raise the KP-308 refusal: identity or origin first, then process topology."""
+        if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
+            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, message)
+        if not self._is_local_operator(params, origin):
+            raise DaemonRequestError(ipc_errors.LOCAL_OPERATOR_REQUIRED, message)
+
     def _is_local_operator(self, params, origin, *, desktop_shell_pid=None):
         """Admit local operator IPC, not a relay, session or descendant of a managed process.
 
