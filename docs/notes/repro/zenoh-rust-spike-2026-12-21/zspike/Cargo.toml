@@ -1,0 +1,21 @@
+[package]
+name = "zspike"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "zspike"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"] }
+zenoh = { version = "=1.9.0", default-features = false, features = [
+    "transport_tcp",
+    "transport_unixsock-stream",
+    "unstable",
+] }
+flume = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[profile.release]
+debug = false

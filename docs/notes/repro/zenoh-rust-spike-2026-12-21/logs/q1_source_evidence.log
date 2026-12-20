@@ -1,0 +1,244 @@
+##### [A] zenoh-1.9.0/Cargo.toml [features] (verbatim)
+[features]
+auth_pubkey = ["zenoh-transport/auth_pubkey"]
+auth_usrpwd = ["zenoh-transport/auth_usrpwd"]
+default = [
+    "auth_pubkey",
+    "auth_usrpwd",
+    "transport_compression",
+    "transport_multilink",
+    "transport_quic",
+    "transport_quic_datagram",
+    "transport_tcp",
+    "transport_tls",
+    "transport_udp",
+    "transport_unixsock-stream",
+    "transport_ws",
+]
+internal = [
+    "zenoh-config/internal",
+    "zenoh-keyexpr/internal",
+    "zenoh-protocol/internal",
+]
+internal_config = []
+plugins = []
+runtime_plugins = ["plugins"]
+shared-memory = [
+    "zenoh-buffers/shared-memory",
+    "zenoh-protocol/shared-memory",
+    "zenoh-shm",
+    "zenoh-transport/shared-memory",
+]
+stats = [
+    "zenoh-stats",
+    "zenoh-transport/stats",
+]
+test = ["zenoh-transport/test"]
+tracing-instrument = [
+    "zenoh-runtime/tracing-instrument",
+    "zenoh-task/tracing-instrument",
+]
+transport_compression = ["zenoh-transport/transport_compression"]
+transport_multilink = ["zenoh-transport/transport_multilink"]
+transport_quic = ["zenoh-transport/transport_quic"]
+transport_quic_datagram = ["zenoh-transport/transport_quic_datagram"]
+transport_serial = ["zenoh-transport/transport_serial"]
+transport_tcp = [
+    "zenoh-config/transport_tcp",
+    "zenoh-transport/transport_tcp",
+]
+transport_tls = ["zenoh-transport/transport_tls"]
+transport_udp = ["zenoh-transport/transport_udp"]
+transport_unixpipe = ["zenoh-transport/transport_unixpipe"]
+transport_unixsock-stream = ["zenoh-transport/transport_unixsock-stream"]
+transport_vsock = ["zenoh-transport/transport_vsock"]
+transport_ws = ["zenoh-transport/transport_ws"]
+unstable = [
+    "zenoh-config/unstable",
+    "zenoh-keyexpr/unstable",
+    "zenoh-protocol/unstable",
+    "zenoh-transport/unstable",
+]
+
+##### [B] zenoh-link-1.9.0: every cfg line that mentions unixsock
+<registry>//zenoh-link-1.9.0/src/lib.rs:66:#[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+<registry>//zenoh-link-1.9.0/src/lib.rs:68:#[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+<registry>//zenoh-link-1.9.0/src/lib.rs:119:                #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+<registry>//zenoh-link-1.9.0/src/lib.rs:173:            #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+<registry>//zenoh-link-1.9.0/src/lib.rs:212:    #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+<registry>//zenoh-link-1.9.0/src/lib.rs:236:    #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+<registry>//zenoh-link-1.9.0/src/lib.rs:260:            #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+<registry>//zenoh-link-1.9.0/src/lib.rs:289:            #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+<registry>//zenoh-link-1.9.0/src/lib.rs:393:            #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+
+##### [C] zenoh-link-1.9.0/src/lib.rs lines 98-130 and 134-188 (supported links; Locator -> LinkKind)
+impl LinkKind {
+    pub fn new_supported_links<'p>(protocols: impl Iterator<Item = &'p str>) -> Vec<LinkKind> {
+        #[allow(unused_mut)]
+        let mut supported_links = Vec::new();
+        for p in protocols {
+            match p {
+                #[cfg(feature = "transport_tcp")]
+                TCP_LOCATOR_PREFIX => supported_links.push(LinkKind::Tcp),
+                #[cfg(feature = "transport_udp")]
+                UDP_LOCATOR_PREFIX => supported_links.push(LinkKind::Udp),
+                #[cfg(feature = "transport_tls")]
+                TLS_LOCATOR_PREFIX => supported_links.push(LinkKind::Tls),
+                #[cfg(all(feature = "transport_quic_datagram", not(feature = "transport_quic")))]
+                QUIC_DATAGRAM_LOCATOR_PREFIX => supported_links.push(LinkKind::QuicDatagram),
+                #[cfg(all(feature = "transport_quic", not(feature = "transport_quic_datagram")))]
+                QUIC_LOCATOR_PREFIX => supported_links.push(LinkKind::Quic),
+                #[cfg(all(feature = "transport_quic", feature = "transport_quic_datagram"))]
+                QUIC_LOCATOR_PREFIX => {
+                    supported_links.push(LinkKind::Quic);
+                    supported_links.push(LinkKind::QuicDatagram);
+                }
+                #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+                UNIXSOCKSTREAM_LOCATOR_PREFIX => supported_links.push(LinkKind::UnixsockStream),
+                #[cfg(feature = "transport_ws")]
+                WS_LOCATOR_PREFIX => supported_links.push(LinkKind::Ws),
+                #[cfg(feature = "transport_serial")]
+                SERIAL_LOCATOR_PREFIX => supported_links.push(LinkKind::Serial),
+                #[cfg(feature = "transport_unixpipe")]
+                UNIXPIPE_LOCATOR_PREFIX => supported_links.push(LinkKind::Unixpipe),
+                #[cfg(all(feature = "transport_vsock", target_os = "linux"))]
+                VSOCK_LOCATOR_PREFIX => supported_links.push(LinkKind::Vscock),
+                _ => {}
+            }
+...
+}
+
+impl TryFrom<&Locator> for LinkKind {
+    type Error = zenoh_result::Error;
+
+    fn try_from(locator: &Locator) -> Result<Self, Self::Error> {
+        #[allow(unused_imports)]
+        use zenoh_link_commons::LocatorInspector;
+        match locator.protocol().as_str() {
+            #[cfg(feature = "transport_tcp")]
+            TCP_LOCATOR_PREFIX => Ok(LinkKind::Tcp),
+            #[cfg(feature = "transport_udp")]
+            UDP_LOCATOR_PREFIX => Ok(LinkKind::Udp),
+            #[cfg(feature = "transport_tls")]
+            TLS_LOCATOR_PREFIX => Ok(LinkKind::Tls),
+            #[cfg(all(feature = "transport_quic_datagram", not(feature = "transport_quic")))]
+            QUIC_DATAGRAM_LOCATOR_PREFIX => {
+                if !QuicDatagramLocatorInspector.is_reliable(locator)? {
+                    Ok(LinkKind::QuicDatagram)
+                } else {
+                    Err(zenoh_result::zerror!("Attempted to use a reliable QUIC link without enabling the transport_quic feature").into())
+                }
+            }
+            #[cfg(all(feature = "transport_quic", not(feature = "transport_quic_datagram")))]
+            QUIC_LOCATOR_PREFIX => {
+                if QuicLocatorInspector.is_reliable(locator)? {
+                    Ok(LinkKind::Quic)
+                } else {
+                    Err(zenoh_result::zerror!("Cannot use unreliable QUIC without enabling the transport_quic_datagram feature").into())
+                }
+            }
+            #[cfg(all(feature = "transport_quic", feature = "transport_quic_datagram"))]
+            QUIC_LOCATOR_PREFIX => {
+                if QuicLocatorInspector.is_reliable(locator)? {
+                    Ok(LinkKind::Quic)
+                } else {
+                    Ok(LinkKind::QuicDatagram)
+                }
+            }
+            #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+            UNIXSOCKSTREAM_LOCATOR_PREFIX => Ok(LinkKind::UnixsockStream),
+            #[cfg(feature = "transport_ws")]
+            WS_LOCATOR_PREFIX => Ok(LinkKind::Ws),
+            #[cfg(feature = "transport_serial")]
+            SERIAL_LOCATOR_PREFIX => Ok(LinkKind::Serial),
+            #[cfg(feature = "transport_unixpipe")]
+            UNIXPIPE_LOCATOR_PREFIX => Ok(LinkKind::Unixpipe),
+            #[cfg(all(feature = "transport_vsock", target_os = "linux"))]
+            VSOCK_LOCATOR_PREFIX => Ok(LinkKind::Vscock),
+            _ => bail!(
+                "Unicast not supported for {} protocol",
+                locator.protocol().as_str()
+            ),
+        }
+    }
+
+##### [D] zenoh-link-1.9.0/src/lib.rs: the other uses of the unixsock match arm (context of each)
+--- line 173
+                    Ok(LinkKind::QuicDatagram)
+                }
+            }
+            #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+            UNIXSOCKSTREAM_LOCATOR_PREFIX => Ok(LinkKind::UnixsockStream),
+            #[cfg(feature = "transport_ws")]
+            WS_LOCATOR_PREFIX => Ok(LinkKind::Ws),
+            #[cfg(feature = "transport_serial")]
+            SERIAL_LOCATOR_PREFIX => Ok(LinkKind::Serial),
+            #[cfg(feature = "transport_unixpipe")]
+--- line 212
+    LinkKind::Udp,
+    #[cfg(feature = "transport_ws")]
+    LinkKind::Ws,
+    #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+    LinkKind::UnixsockStream,
+    #[cfg(feature = "transport_serial")]
+    LinkKind::Serial,
+    #[cfg(feature = "transport_unixpipe")]
+    LinkKind::Unixpipe,
+    #[cfg(all(feature = "transport_vsock", target_os = "linux"))]
+--- line 236
+    udp_inspector: UdpLocatorInspector,
+    #[cfg(feature = "transport_ws")]
+    ws_inspector: WsLocatorInspector,
+    #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+    unixsock_stream_inspector: UnixSockStreamLocatorInspector,
+    #[cfg(feature = "transport_serial")]
+    serial_inspector: SerialLocatorInspector,
+    #[cfg(feature = "transport_unixpipe")]
+    unixpipe_inspector: UnixPipeLocatorInspector,
+    #[cfg(all(feature = "transport_vsock", target_os = "linux"))]
+--- line 260
+            LinkKind::Quic => self.quic_inspector.is_reliable(locator),
+            #[cfg(feature = "transport_quic_datagram")]
+            LinkKind::QuicDatagram => self.quic_datagram_inspector.is_reliable(locator),
+            #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+            LinkKind::UnixsockStream => self.unixsock_stream_inspector.is_reliable(locator),
+            #[cfg(feature = "transport_ws")]
+            LinkKind::Ws => self.ws_inspector.is_reliable(locator),
+            #[cfg(feature = "transport_serial")]
+            LinkKind::Serial => self.serial_inspector.is_reliable(locator),
+            #[cfg(feature = "transport_unixpipe")]
+--- line 289
+            LinkKind::Quic => self.quic_inspector.is_multicast(locator).await,
+            #[cfg(feature = "transport_quic_datagram")]
+            LinkKind::QuicDatagram => self.quic_datagram_inspector.is_multicast(locator).await,
+            #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+            LinkKind::UnixsockStream => self.unixsock_stream_inspector.is_multicast(locator).await,
+            #[cfg(feature = "transport_ws")]
+            LinkKind::Ws => self.ws_inspector.is_multicast(locator).await,
+            #[cfg(feature = "transport_serial")]
+            LinkKind::Serial => self.serial_inspector.is_multicast(locator).await,
+            #[cfg(feature = "transport_unixpipe")]
+--- line 393
+            ))),
+            #[cfg(feature = "transport_quic")]
+            LinkKind::Quic => Ok(std::sync::Arc::new(LinkManagerUnicastQuic::new(_manager))),
+            #[cfg(all(feature = "transport_unixsock-stream", target_family = "unix"))]
+            LinkKind::UnixsockStream => Ok(std::sync::Arc::new(
+                LinkManagerUnicastUnixSocketStream::new(_manager),
+            )),
+            #[cfg(feature = "transport_ws")]
+            LinkKind::Ws => Ok(std::sync::Arc::new(LinkManagerUnicastWs::new(_manager))),
+            #[cfg(feature = "transport_serial")]
+
+##### [E] zenoh-1.9.0/Cargo.toml: zenoh's own dependency on zenoh-link-unixsock_stream / zenoh-link
+[dependencies.zenoh-config]
+version = "=1.9.0"
+
+[dependencies.zenoh-link]
+version = "=1.9.0"
+
+[dependencies.zenoh-transport]
+version = "=1.9.0"
+default-features = false
+
+SCRIPT_EXIT=0

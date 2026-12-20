@@ -2,11 +2,11 @@
 
 当前状态：未实现
 
-#1556（父议题 #1555）· 2026-12-20 · 设计待评审 · [决策](../reference/decisions.md#d-zenoh-rust)
+#1556（父议题 #1555）· 2026-12-20（2026-12-21 按评审修订）· 设计待评审 · [决策](../reference/decisions.md#d-zenoh-rust)
 
 负责人 2026-12-20：「现在就直接搬到 Rust（连带断线恢复和会话管理），这样对移动端的支持也有帮助，同时预防未来开发过程中滥用 zenoh 功能。请设计并规划并行实现。」
 
-本文以 dev `44000b64af` 为基线。「实测」指读源码、跑命令或查 CI 记录得到的结果，「推断」指据此得出的设计判断。
+本文以 dev `a512278fd7e` 为基线。「实测」指读源码、跑命令或查 CI 记录得到的结果，「推断」指据此得出的设计判断。第一轮评审（10 项）的处理见第 11 节。
 
 ## 1. 现状
 
@@ -14,227 +14,341 @@
 
 daemon 依赖 `eclipse-zenoh==1.9.0`（`pyproject.toml:30`）。直接 `import zenoh` 的共 8 处：
 
-| 文件 | 作用 | 本设计的处置 |
+| 文件 | 作用 | 处置 |
 |---|---|---|
 | `core/edge/adapters/transport/transport/zenoh/config.py` | 由带类型配置生成 JSON5，`Config.from_json5` | S1 移入 Rust，S7 删除 |
-| `core/edge/adapters/transport/transport/zenoh/transport.py` | 打开会话、put/get/query、订阅、queryable、liveliness、诊断监听、关闭 | S1/S2 移入 Rust，S7 删除 |
-| `core/edge/adapters/transport/transport/session_recovery.py` | 降级后重新打开会话 | S2 移入 Rust，S7 删除 |
-| `scripts/verify/zenoh-capability/{_common,liveliness,queryable,storage}.py` | 早期 P1 能力探针（README 自称 spike） | S6 删除，结论已在 `RESULTS.md` 与本文第 5 节 |
-| `tests/daemon/transport/query/test_transport_query_payload.py` | 真实会话测试查询生命周期与全部应答 | S6 改为 Rust 测试加绑定层测试 |
+| `core/edge/adapters/transport/transport/zenoh/transport.py` | 原生适配器：打开会话、数据操作、声明、诊断监听、重建、关闭 | S1/S2 移入 Rust，S7 删除 |
+| `core/edge/adapters/transport/transport/session_recovery.py` | 闭会话重开、degraded 恢复、健康快照 | S2 移入 Rust，S7 删除 |
+| `scripts/verify/zenoh-capability/{_common,liveliness,queryable,storage}.py` | 早期 P1 能力探针 | S6 删除 |
+| `tests/daemon/transport/query/test_transport_query_payload.py` | 真实会话测试查询生命周期与全部应答 | S6 改为对两种实现参数化 |
 
-另有不直接导入、但使用 Python 原生适配器的地方：`tests/conftest.py` 的会话预热、`sidecar/e2e-zenoh-slots/run_slots_e2e.py`、`contract/e2e` 的若干运行器、`core/domain/cells/kinds/org/mesh.py` 的 `isinstance(session, (ZenohTransport, TransportSessionAuthority))`。
+另有使用 Python 原生适配器而不直接导入的：`tests/conftest.py` 的会话预热、`sidecar/e2e-zenoh-slots/run_slots_e2e.py`、`contract/e2e` 若干运行器、`core/domain/cells/kinds/org/mesh.py` 的 `isinstance(session, (ZenohTransport, TransportSessionAuthority))`、`netendpoints/endpoints.py` 的 `_open_transport`。
 
-### 1.2 已有的窄端口与隐藏的控制面
+### 1.2 两层结构：authority 与原生适配器
 
-`core/runtime/ports/transport/api.py` 的 `TransportSession` 已经是窄端口：`put`、`get`、`query`、`get_liveliness`、`subscribe`、`declare_queryable`、`declare_query_handler`、`declare_liveliness`、`observe_liveliness`、`close`，参数只有键字符串、字节和回调，返回 `TransportSample`（`key`、`payload`、`kind`、`generation`）。
+```text
+业务（inbox、OrgFS、teleport、presence、org mesh、direct users ……）
+   │ TransportSession（数据面）+ 若干按 getattr 取用的控制方法
+   ▼
+TransportSessionAuthority（session_actor.py）   代数隔离、回调准入与 token FIFO、重建 hook、
+   │                                            history 恢复、effect 通道、close 托管
+   ▼
+ZenohTransport（zenoh/transport.py 等）        zenoh 会话、原生回调通道、查询托管、重开与
+                                                degraded 恢复、链路诊断、锁诊断
+```
 
-端口之外，还有几个方法被 `getattr` 按名字取用，没有类型约束：
+本线只替换下层。负责人裁定（t1rd，2026-12-21）：authority 继续负责代数隔离、回调准入和重建 hook，本线不承诺缩减 `session_actor.py`。
 
-| 方法 | 调用方 |
-|---|---|
-| `session_health` | `core/app/application/messaging/status/refresh.py:311`（`ps.zenoh.session`） |
-| `link_diagnostic_counters` | `core/app/application/netendpoints/forwarding.py:348` |
-| `set_endpoint_peers` | `netendpoints/forwarding.py:546,624`、`wiring/transport.py` |
-| `reconfigure_connect` | `netendpoints/forwarding.py`（槽池扩容） |
-| `lock_holder` | `core/app/application/messaging/maintenance.py:93` |
+authority 对原生适配器要求的完整协议（`session_actor.py`、`session_recovery.py` 实测）：
 
-`session_actor.py`（`TransportSessionAuthority`）在原生适配器上层负责代数隔离、重建与关闭的顺序以及 effect 通道。`zenoh/dispatchers.py` 把原生回调交给固定通道（每个订阅固定在一条通道上以保序），溢出时丢弃并发 `zenoh.subscriber.overflow` / `zenoh.queryable.overflow`。
+| 方法 | 返回 | 用途 |
+|---|---|---|
+| `put`、`get`、`query`、`get_liveliness`、`subscribe`、`declare_queryable`、`declare_query_handler`、`declare_liveliness`、`observe_liveliness` | 同 `TransportSession` | 数据面，经 authority 的 data effect 通道调用 |
+| `close()` | `None` | 见 2.5 节 |
+| `config`（属性） | 当前配置（`listen`、`connect` 等） | authority 投影；启动时读 `listen`（`wiring/transport.py:438-444`） |
+| `callback_overflow_count()` | `int` | authority 投影：计数增加即标记 history 不完整并调度恢复（`session_actor.py:488-509`） |
+| `reconfigure_connect(endpoints)` | `None`，失败抛出 | forwarding 重拨（`forwarding.py:623,718-756`） |
+| `on_rebuild(hook)` | 撤销函数 | 重建前清空 presence（`zenoh/presence.py:88`） |
+| `session_health()` | 1.4 节字段的 dict | `ps.zenoh.session`（`status/refresh.py:306-319`） |
+| `set_endpoint_peers(peers)` | `None` | 链路归属映射，不触发重建（`forwarding.py:545-549,622-626`、`wiring/transport.py:435-437`） |
+| `link_diagnostic_counters()` | `{"map_peer_remap", "zenoh_link_delete"}` | forwarding 状态（`forwarding.py:346-357`） |
+| `lock_holder()` | 线程、角色、持有秒数、栈，或 `None` | 维护看门狗（`maintenance.py:92-94`） |
+| `query_status()` | 查询托管投影 | 仅测试与诊断，不作为业务接口 |
 
-### 1.3 会话管理与恢复的行为（必须保持）
+authority 本身对外的控制面，今天按 `getattr` 取用：`session_health`、`link_diagnostic_counters`、`set_endpoint_peers`、`reconfigure_connect`、`lock_holder`、`on_rebuild`、`on_rebuild_complete`（`zenoh/presence.py:89-92`、OrgFS `composition/directory.py:593-596`、`sync/space.py:180-183`）和 `config`。
 
-- 原生回调只做有界的非阻塞入队，不等 Python、actor 锁或重建。
-- 已接收的查询句柄在应答或丢弃之前一直持有。
-- 异常文本含 `session closed` 时做一次比较交换式重开并重试该操作。
-- `reconfigure_connect`：先停掉排空已接收的查询，关旧会话，开新会话，重放 hook 和全部声明；新配置打不开时退回旧配置，两者都失败则进入 degraded 并在后台按 1、2、4、8、16、30（封顶）秒重试。
-- 恢复成功：代数加一，重放声明，清除 degraded，发 `zenoh.session.reopened`；重放失败时会话仍可用，发 `zenoh.session.replay_failed`。
-- presence 重放前清空已物化的在线状态，用有界的 liveliness 读确认（5 次，每次 1 秒，间隔 0.4 秒）。
-- 关闭：先停止接纳，再拆原生句柄，不留下看似可用的已关闭会话。
+### 1.3 会话管理、恢复与关闭（必须保持）
+
+逐条迁移的状态转移见 2.5 节。要点：原生回调只做有界非阻塞交接；已接收的查询句柄在应答或丢弃前一直持有；`session closed` 异常触发一次比较交换式重开；重拨先停收并排空查询，旧会话 close 抛错也继续开新会话，新配置失败退回旧配置，两者都失败进入 degraded 并按 1、2、4、8、16、30 秒退避；重放失败发 `zenoh.session.replay_failed` 且会话可用；close 失败可以重试，不留下已关闭的会话。
 
 ### 1.4 已发布的面（契约，不变）
 
-- 状态：`ps.zenoh` 的 `listen`、`connect`、`session`、`isolated`、`isolation.*`；`session` 的 `state`（`open`、`closed`、`degraded`、`rebuilding`）、`rebuildingSinceMs`、`recoveryAttempts`、`recoveryLastError`、`generation`、`counters.zenoh_link_delete`，以及刷新字段（`contract/daemon-lifecycle/storage-restart.md`）。
-- 事件：`zenoh.session.{opened,closed,rebuilt,reopened,replay_failed}`、`zenoh.link.event`（`contract/daemon-lifecycle/network-link-observability.md`）、`zenoh.subscriber.overflow`、`zenoh.queryable.overflow`、`zenoh.lock.wait_exceeded`；forwarding 的 `zenoh.forwarding.*` 由 Python 发出，不在本线范围内。
-- 行为契约：`contract/e2e` 的 21（槽池扩容重拨）、24（对端重启重新学习，不重建会话）、28（远端断开不重建）与半开重连运行器。
-- doctor 的 `zenoh` 行按上述字段判定（`cli/commands/doctor/zenoh.py`）。
+- 状态：`ps.zenoh` 的 `listen`、`connect`、`session`、`isolated`、`isolation.*`；`session` 的 `state`（`open`、`closed`、`degraded`、`rebuilding`）、`rebuildingSinceMs`、`recoveryAttempts`、`recoveryLastError`、`generation`、`counters.zenoh_link_delete` 与刷新字段（`contract/daemon-lifecycle/storage-restart.md`）。本线只新增 `ps.zenoh.transport`（2.6 节）。
+- 事件：`zenoh.session.{opened,closed,rebuilt,reopened,replay_failed}`、`zenoh.link.event`、`zenoh.forwarding.map_peer_remap`、`zenoh.diagnostic.unavailable`、`zenoh.diagnostic.dropped`、`zenoh.subscriber.overflow`、`zenoh.subscriber.callback_failed`、`zenoh.queryable.{overflow,callback_failed,drop_failed,retire_failed}`、`zenoh.lock.wait_exceeded`、`zenoh.put.slow`。
+- 行为契约：`contract/e2e` 的 21、24、28 与半开重连运行器；`contract/daemon-lifecycle/network-link-observability.md`。
+- doctor 的 `zenoh` 行（`cli/commands/doctor/zenoh.py`）。
 
-### 1.5 线程与体积基线（实测）
+### 1.5 键族（实测，27 族）
 
-- 线程（原生引擎、`MOBE_NETWORK_ISOLATED=1`、空闲 20 秒，来自并行的延迟复测）：zenoh 原生线程 3 条（`app-0`、`net-0`、`acc-0`）；Python 侧相关线程 12–13 条（`mobe-zenoh-callback-N` 3–4 条、`transport-data-N` 4 条、`transport-callback-N` 4 条、`mobe-zenoh-events` 1 条）；合计占全部线程的 6–7%，空闲 CPU 0.00%。同一隔离条件下 20 个 Agent 的 12 秒突发：原生线程 CPU 仍为 0.00%；调用 zenoh 的 Python 线程平均 0.50–0.65 条在等 GIL，占全进程 GIL 等待的 7–9%；put 走网络 effect 通道，请求不等它。有真实对端时的数字：UNKNOWN。
-- 结论：在本机隔离条件下，zenoh 不是有意义的性能成本。本线的主要收益是负责人列出的其他目标：Python 无法触及任意 zenoh 功能，去掉自由线程的导入阻碍，传输核心可被移动端复用。性能只按「不变差」验收（第 2.4、9 节）。
-- wheel（Actions run `50535444629`，nightly）：macOS arm64 28,728,907 B，macOS x86_64 29,715,184 B，Linux aarch64 28,662,441 B，Linux x86_64 30,032,737 B，Windows amd64 29,520,306 B。构建时长 158–352 秒（macOS x86_64 最慢）。
-- PyPI 上 `eclipse-zenoh==1.9.0` 的 wheel：Linux x86_64 10,537,556 B，Linux aarch64 10,721,249 B，macOS x86_64 10,225,694 B，macOS universal2 19,942,168 B，Windows amd64 9,124,510 B。我们的 wheel 不内含它，安装时另行下载。
+全部在 `mobe/v1/` 下。21 族由 `core/runtime/ports/transport/keys.py` 的 `KeySpace` 构造，6 族是业务模块自建的：
 
-### 1.6 移动端（实测）
+| 族（`mobe/v1/` 之后） | 操作 |
+|---|---|
+| `inbox/<actor>/<msg>`、`inbox/<actor>/**` | put、subscribe |
+| `receipt/<sender>/<msg>`、`receipt/**` | get、queryable |
+| `fetch-receipt/<sender>/<msg>`、`fetch-receipt/**` | put、queryable、subscribe |
+| `custody/<mailbox>/<msg>`、`custody/<mailbox>/**` | put、subscribe |
+| `custody-receipt/<sender>/<msg>`、`custody-receipt/**` | get、queryable |
+| `system-notice/<node>/<msg>`、`…/<node>/**` | put、subscribe |
+| `progress/<node>/<msg>`、`…/<node>/**` | put、subscribe |
+| `liveliness/actor/<actor>`、`liveliness/actor/*` | liveliness 声明、观察、读 |
+| `liveliness/mailbox/<node>`、`liveliness/mailbox/*` | liveliness 声明、观察、读 |
+| `liveliness/daemon/<node>/<gen>`、`…/<node>/*` | liveliness 声明、观察 |
+| `user/<owner>/<msg>`、`user/**` | put、subscribe |
+| `user-receipt/<sender>/<msg>`、`user-receipt/**` | get、queryable |
+| `user-status/<owner>/<sender>/<key>`、`user-status/**` | get、queryable |
+| `org/context/<node>`、`org/context/*` | put、subscribe |
+| `org/request/<node>`、`org/request/*` | queryable、get |
+| `agent-teleport/<node>/<phase>/<op>`、`agent-teleport/<node>/**` | query、query handler |
+| `org/fs/blob/<digest>`、`org/fs/blob/*` | query、query handler |
+| `org/fs/announce/<node>`、`org/fs/announce/*` | put、subscribe |
+| `org/fs3/sync/<space>/<node>` | query、query handler |
+| `org/fs3/update/<space>` | put、subscribe |
+| `msg/status/<sender>`、`msg/status/<sender>/<msg>`、`msg/status/**` | get、queryable |
+| `feed-read/<device>`（`composition/feed_recovery/channel.py:117`） | query、query handler |
+| `user-device/<owner>/<device>`（`composition/cell_delivery/peer.py:28`） | query、query handler |
+| `owner-direct/v1/<device>`（`messaging/direct_users/owner.py:151`） | query、query handler |
+| `dm/<device>`（`messaging/direct_users/peer.py:221`） | query、query handler |
+| `group/v1/<device>`（`inbox_surface/groups/remote/channel.py:34`） | query、query handler |
+| `pac-workflow/<issuer>/<node>/{request,reply/<token>,reply/*}`（`dispatch/remote/wire.py:16`） | put、subscribe |
 
-手机不使用 zenoh。路径是「手机 → 用户态 Tailcat → PC 上的 Go 边车 → daemon 移动入口 → daemon request」，传的是 `u32` 大端长度前缀的 JSON 帧（`crates/mobe-client-core/src/wire/frame.rs`）。共享核 `mobe-client-core` 是纯 Rust，`mobile-guard` 禁止移动可达的 crate 依赖 `pyo3` 与 `mobe-py`。决策 [X1](../reference/decisions.md#d-phone-needs-computer) 规定手机离不开电脑，所有读写经已配对电脑上的 daemon。
+另有 `registry/<actor>` 与 `receipt/<sender>/**` 两个已定义但无调用的构造器，不进允许列表。
+
+### 1.6 端点（实测）
+
+产品生成和文档中的端点只有 `tcp/` 与 `unixsock-stream/`。Windows 的 forwarding 槽用回环 TCP（zenoh 在 Windows 没有 unixsock-stream，`forwarding/slots/store.py:51-56`）。但今天有四条路可以把别的协议送进 zenoh 配置：
+
+- 环境变量 `MOBE_ZENOH_LISTEN` / `MOBE_ZENOH_CONNECT`，以及 `mobe init --listen/--connect` 的单次覆盖；
+- `MOBE_PEER_DISCOVERY_COMMAND` 输出的任意行（`app/bootstrap/discovery.py:282-317`）；
+- 首次打开不调用 `_validate_endpoints`（`zenoh/transport.py:140-160`），只有重拨时校验，而该校验接受任意「协议/host:port」；
+- desired-state 的 `zenoh` 字段接受任意字符串（文档字符串还提到 QUIC、UDP），但当前启动不读它（`wiring/transport.py:320-325`）。
+
+### 1.7 线程、体积与移动端基线（实测）
+
+- 线程（原生引擎、隔离模式、无对端，延迟复测）：zenoh 原生 3 条，Python 侧相关池 12–13 条，合计占全部线程 6–7%；空闲 CPU 0.00%；20 个 Agent 的 12 秒突发中原生线程仍 0.00%，调用 zenoh 的 Python 线程占全进程 GIL 等待 7–9%。有真实对端：UNKNOWN。性能只按「不变差」验收。
+- wheel（Actions run `50535444629`）：28.7–30.0 MB，五个平台构建 158–352 秒。`eclipse-zenoh==1.9.0` 另行安装，wheel 9.1–19.9 MB。
+- 手机不使用 zenoh：「手机 → Tailcat → PC 边车 → daemon 移动入口」，帧为长度前缀 JSON（`crates/mobe-client-core/src/wire/frame.rs`）；决策 [X1](../reference/decisions.md#d-phone-needs-computer)。
 
 ## 2. 目标结构
 
 ```text
-Python 业务（inbox、OrgFS、teleport、presence、org mesh ……）
-   │  TransportSession（数据面，不变） + TransportControl（新，带类型的控制面）
-   ▼
-src/mobe/core/edge/adapters/transport/transport/native/   ← Python 薄适配器，无 zenoh
-   │  mobe._core.transport（PyO3）
-   ▼
-crates/mobe-py/src/transport/                              ← 绑定：类型转换、回调通道、异常映射
-   │
-   ▼
-crates/mobe-transport/                                     ← 唯一依赖 zenoh 的 crate，无 PyO3
-   config · session · ops · declarations · recovery · diagnostics · keys
+业务  ──TransportSession + TransportControl（带类型）──▶  TransportSessionAuthority（Python，保留）
+                                                           │ NativeTransport（带类型 Protocol）
+                                                           ▼
+                         src/mobe/core/edge/adapters/transport/transport/native/   Python 薄适配器
+                                                           │ mobe._core.actors.transport
+                                                           ▼
+                         crates/mobe-py/src/transport/     绑定：回调与查询线程、GIL、异常映射
+                                                           ▼
+                         crates/mobe-transport/            唯一依赖 zenoh 的 crate，无 PyO3
 ```
 
 ### 2.1 `crates/mobe-transport`
 
-独立 crate，不依赖 PyO3、Ractor 和 Python。公开类型里不出现 `zenoh::` 类型。
+不依赖 PyO3、Ractor 和 Python；公开签名不出现 `zenoh::` 类型。
 
-- `TransportConfig`：`mode=peer`、`listen`、`connect`、多播与 gossip 开关、lease（默认 30 秒）、keep-alive（默认 4）、连接重试（500 ms 起、8 秒封顶、倍数 2.0）、共享内存关闭。由它生成的 JSON5 与 Python `ZenohConfig.build()` 的结果逐字节相同（S3 黄金样例）。端点只接受 `tcp/<host>:<port>` 与 `unixsock-stream/<绝对路径>`（后者仅 unix），见第 7 节 PD-1。
-- `Transport`：`open`、`put`、`get`、`query`、`get_liveliness`、`subscribe`、`declare_queryable`、`declare_query_handler`、`declare_liveliness`、`observe_liveliness`、`reconfigure_connect`、`set_endpoint_peers`、`health`、`link_counters`、`close`。同步调用阻塞在 crate 内部的 future 上；绑定层在等待期间释放 GIL（GIL-02）。
-- 声明登记表：每个声明记下类型、键表达式和交付目标；重建时按登记表重放。
-- 恢复状态机：照搬 1.3 节的行为，包括比较交换式重开、退回旧配置、degraded 退避、代数、重放失败事件。
-- 事件流：带类型的 `TransportEvent`，名称与 1.4 节的事件名一一对应，经有界通道交给绑定层；溢出只计数，不阻塞 zenoh 线程。
-- 键族校验：所有键与键表达式必须以 `mobe/v1/` 开头，第一段属于封闭列表（`inbox`、`receipt`、`fetch-receipt`、`custody`、`custody-receipt`、`system-notice`、`progress`、`registry`、`liveliness`、`user`、`user-receipt`、`user-status`、`org`、`agent-teleport`、`msg`）。列表外的键返回 `KeyRejected`。这只是本机检查，不改线路。键的构造仍由 Python `KeySpace` 负责。
-- zenoh 版本钉死 `zenoh = "=1.9.0"`、`zenoh-runtime = "=1.9.0"`，`default-features = false`，只开 `transport_tcp`、`transport_unixsock-stream`（cfg unix）和 `unstable`。不开 `internal`、`shared-memory`、QUIC、TLS、UDP、WebSocket。spike 实测，产品用到的 API 里只有传输与链路事件监听（`SessionInfo::transport_events_listener`、`link_events_listener` 及其事件访问器）在 `unstable` 后面，它们支撑已发布的 `zenoh.link.event` 与 `zenoh_link_delete`。规则：`unstable` API 只允许出现在 `src/diagnostics/`，S3 的 Rust 门禁检查这一点；版本钉死，升级时重跑互通。
-- 文件结构：`crates/` 不在结构门禁的扫描根内，本 crate 仍按每目录最多 7 个文件、每文件最多 1000 行组织。
+- 依赖：`zenoh = "=1.9.0"`、`zenoh-runtime = "=1.9.0"`，`default-features = false`，features `transport_tcp`、`unstable`；`[target.'cfg(unix)'.dependencies]` 再为同一依赖加 `transport_unixsock-stream`。不开 `internal`、`shared-memory`、QUIC、TLS、UDP、WebSocket。`unstable` 只因传输与链路事件监听（spike 实测），这些 API 只允许出现在 `src/diagnostics/`。
+- 模块：`config`（配置、JSON5、端点校验）、`session`（打开、操作、声明登记、代数）、`query`（查询托管）、`lanes`（原生回调通道）、`keys`（键族校验）、`recovery`（重开、重拨、degraded、重放）、`close`、`diagnostics`（链路、会话事件监听、计数器）、`events`。每目录最多 7 个文件，每文件最多 1000 行（`crates/` 不在结构门禁扫描根内，仍照此执行）。
+- 配置：`mode=peer`、listen/connect、多播与 gossip 开关、lease 30 秒、keep-alive 4、重试 500 ms 起 8 秒封顶倍数 2.0、共享内存关闭；生成的 JSON5 与 Python `ZenohConfig.build()` 逐字节相同（黄金样例）。
+- 端点校验（PD-1）：打开和重拨前都校验，失败返回 `ConfigInvalid`，不接触网络。只接受 `tcp/<host>:<port>` 与 `unixsock-stream/<绝对路径>`；后者在非 unix 目标上拒绝；带 `?`/`#` 选项的端点拒绝（产品不生成）。daemon 启动时由 Python 端点解析先做同样校验，给出可读错误（2.6 节）。
+- 键族校验：允许列表由 1.5 节盘点生成，存为 `contract/transport-wire/families.json`，每族列出允许的操作。Rust 按（键族, 操作）检查，列表外一律 `KeyRejected`，不做规范化或解码。键的构造仍由 Python 完成。
+- 运行时：zenoh 公开 API 不能接收外部 Tokio 运行时（`zenoh::init(DynamicRuntime)` 在 `internal` 后面），所以不共享引擎运行时。进程入口在启动任何线程之前设置 `ZENOH_RUNTIME='(app:(worker_threads:2),acc:(handover:app),tx:(handover:app),rx:(handover:app),net:(handover:app))'`；外部已设置时保持不变。位置与 umask 相同：`cli/runtime/entry.py:main`（覆盖 `daemon run`）。crate 自己的任务跑在 `ZRuntime::Application` 上。spike：连上对端时 zenoh 线程从 7 条降到 3 条，互通 32/32。
 
-### 2.2 绑定层 `crates/mobe-py/src/transport/`
+### 2.2 绑定：`mobe._core.actors` 的 `transport` 子模块
 
-`mobe-py/src` 已有 16 个文件，新代码放子目录。`lib.rs` 只加一行子模块注册。
+负责人裁定：只有一个 cdylib。`crates/mobe-py/src/lib.rs` 的 `actors` 模块初始化时加子模块 `transport`，Python 用 `from mobe._core import actors; actors.transport`（属性访问，不依赖 `import mobe._core.actors.transport`）。随之修改：
 
-- 订阅与 liveliness 回调：zenoh 回调线程只做 `try_send` 到固定数量的 Rust 通道线程（每个注册固定在一条通道上，保持顺序）。通道线程 attach 一次后调用 Python 回调，调用时不持有任何 Rust 锁（GIL-01）。这样就去掉了现在「zenoh 线程 → Python 队列 → Python 工作线程」的一次 GIL 往返和 Python 侧的 `mobe-zenoh-callback-N` 线程池。
-- 查询处理：Rust 持有 zenoh 的 `Query`，直到 Python 处理函数返回、应答发出，然后立即 drop。spike 实测：查询的最终响应在 `Query` 被 drop 时才发出，持有不放会让对端一直等到超时（300 ms 的处理变成 1.5 秒加一个 `Timeout` 错误应答）。应答键用查询的具体键（去掉参数），与现在相同；zenoh 拒绝与查询键不相交的应答键，拒绝只在应答方报错。
-- 事件：一个 Rust 事件线程把 `TransportEvent` 交给 Python 注入的事件接收函数，写入 daemon 事件日志。
-- 异常：Rust 的 `TransportError { Closed, Timeout, Overloaded, KeyRejected, ConfigInvalid, Native }` 映射为端口模块声明的 Python 异常 `TransportClosed`（`RuntimeError` 子类）、`TransportTimeout`（`TimeoutError` 子类）、`TransportOverloaded`、`TransportKeyRejected`（`ValueError` 子类）、`TransportConfigInvalid`、`TransportNativeError`。基类沿用现有类型，现有的 `except` 不变。这些都不跨线路，不新增 daemon 错误码。
-- FREE-01/FREE-03：绑定只用 Rust 同步原语；模块继续声明 `gil_used = false`。去掉 Python zenoh 后，daemon 导入链中这个重新打开 GIL 的阻碍消失（自由线程发行包仍是另一件事）。
+- 子模块导出 `TRANSPORT_ABI_VERSION = 1`；`ENGINE_ABI_VERSION` 不变。
+- 唯一加载点 `transport/native/loader.py`，失败即关闭（缺扩展、缺子模块、ABI 不符都抛 `TransportUnavailableError`，不退回 Python 实现）；`scripts/ci/check_module_boundaries.py` 的 `NATIVE_MODULE_IMPORTERS` 为该路径加一条许可。
+- wheel 的原生导入检查（`build_native_engine.sh` 的导入步骤、`assemble_native_prebuilt.py` 的回执、`verify_tailcat_wheels.py`）增加 `TRANSPORT_ABI_VERSION == 1`。wheel 内文件不变（仍是 `mobe/_core/actors.abi3.so` / `actors.pyd`）。
+- 即使 `MOBE_ACTOR_BACKEND=reference`，Rust 传输也需要该扩展；缺失时按 2.6 节失败。
 
-### 2.3 Python 侧
+### 2.3 绑定合同（线程、队列、托管、GIL）
 
-- `core/runtime/ports/transport/api.py`：保留 `TransportSession`；新增 `TransportControl` Protocol（`session_health`、`link_diagnostic_counters`、`set_endpoint_peers`、`reconfigure_connect`、`lock_holder`）和上面的异常类。
-- `transport/native/`：实现两个端口的薄适配器，只调 `mobe._core.transport`。
-- 调用方：`status/refresh.py`、`netendpoints/forwarding.py`、`messaging/maintenance.py`、`wiring/transport.py` 改为按 `TransportControl` 取用，不再用 `getattr`。`org/mesh.py` 的 `isinstance` 改为按端口判断。
-- presence（`zenoh/presence.py`、`presence_actor.py`）只用端口方法，留在 Python，S5 把它移出 `zenoh/` 目录。
-- `session_actor.py` 的代数隔离与重建顺序由 Rust 承担。S5 把它缩成只保留 actor 宿主登记与 effect 通道的部分，或在不再需要时删除（以 actor turn 等待账本为准，不新增阻塞等待）。
+本节替代今天 `zenoh/dispatchers.py`、`query_actor.py`（`QueryIoOwner`）的职责；authority 层的回调池、token FIFO、代数检查与 history 恢复不变。
 
-### 2.4 线程池与 Tokio 运行时（目标 4）
+| 项 | 合同 |
+|---|---|
+| 订阅与 liveliness 观察 | 4 条通道，每条有界 4096（与今天的 `CALLBACK_LANES`、`DEFAULT_CALLBACK_QUEUE_CAPACITY` 相同）。声明时按轮转固定到一条通道，通道内 FIFO。zenoh 回调线程只复制样本并 `try_send`。 |
+| 溢出 | 通道满即丢弃，按键表达式计数；第 1 次及每 100 次发 `zenoh.subscriber.overflow`；总数由 `callback_overflow_count()` 给 authority，authority 照旧标记不完整并调度 history 恢复。 |
+| 通道线程 | Rust std 线程（不是 Tokio worker）。取出样本后 attach，调用声明时传入的 Python 可调用对象（即 authority 的准入包装，它只做非阻塞准入）；调用期间不持有任何 Rust 锁（GIL-01）。 |
+| 回调异常 | 捕获，发 `zenoh.subscriber.callback_failed`，通道继续。authority 的包装自己处理业务回调失败（标记 rejected 并调度恢复）。 |
+| 代数 | 样本携带原生会话代数（`TransportSample.generation`），authority 用它和自己的代数丢弃过期回调，与今天相同。 |
+| 查询准入 | 查询池 4 个 worker，排队上限 256，在途上限 256+4（与 `QUERY_WORKERS`、`DEFAULT_QUERY_QUEUE_CAPACITY` 相同）。超限、暂停或已停止时立即 drop 查询并发 `zenoh.queryable.overflow`。 |
+| 查询托管 | `Query` 放进 Rust RAII 守卫。worker attach 调 Python 处理函数，返回后 detach，逐个应答（应答键为具体键；`declare_queryable` 的单结果接口去掉参数），再 drop。处理函数抛异常时尽力 `reply_err(b"QUERY_HANDLER_FAILED")`，然后 drop。drop 失败保留清理记录并重试，不重跑处理函数。spike 实测：查询的最终响应在 drop 时发出，因此 drop 不得延后。 |
+| 重拨前排空 | `reconfigure_connect` 先暂停查询准入并等在途清零（上限 5 秒）；超时恢复准入并抛 `TimeoutError`，会话不变。 |
+| 同步操作 | put/get/query/liveliness 读由 Python 线程（authority 的 effect 通道）调用。绑定先 `py.detach`（GIL-02），再阻塞等待跑在 `ZRuntime::Application` 上的 future；等待期间不持有 Rust 锁。超时与锁等待上限同今天（`MOBE_ZENOH_LOCK_WAIT_SECONDS`）。 |
+| 重入 | 回调或查询处理函数可以经 authority 调传输操作。不会死锁的原因：zenoh 回调线程从不等待 Python；通道和查询 worker 不是 zenoh 的运行时线程；同步操作不持锁等待；查询处理函数向本会话自己的 queryable 发查询时，由另一个查询 worker 处理，4 个都忙时新查询被 drop，发起方在自己的超时内返回空结果。S4 为这几种情形各写一个测试。 |
+| 引擎 | 不经过引擎邮箱，不调 actor turn；authority 的 effect 通道照旧。S4、S5 运行 actor turn 审计，不新增阻塞等待账本行。 |
+| 自由线程 | 只用 Rust 同步原语（FREE-01）；不同通道的回调可并行（FREE-02）；模块仍声明 `gil_used = false`（FREE-03）。S4 对上述路径跑 GIL-01、GIL-02、FREE-01–03 一致性测试。 |
 
-实测（zenoh-runtime 1.9.0 源码）：zenoh 有 `app`、`acc`、`tx`、`rx`、`net` 五个静态池，参数只能由进程环境变量 `ZENOH_RUNTIME`（RON）在第一次使用前给出，`handover` 只能交给 zenoh 自己的另一个池。公开 API 不能接收外部 Tokio `Runtime` 或 `Handle`；`zenoh::init(DynamicRuntime)` 在 `internal` feature 后面，不是稳定接口。
+错误映射：Rust `TransportError { Closed, Timeout, Overloaded, KeyRejected, ConfigInvalid, Native }` → 端口模块的 `TransportClosed(RuntimeError)`、`TransportTimeout(TimeoutError)`、`TransportOverloaded(RuntimeError)`、`TransportKeyRejected(ValueError)`、`TransportConfigInvalid(ValueError)`、`TransportNativeError(RuntimeError)`。基类与今天抛出的类型一致，现有 `except` 不变；闭会话异常的文本仍含 `session closed`，authority 的判断不变。都不跨线路，不新增 daemon 错误码。
 
-决定：
+### 2.4 Python 侧
 
-- 不共享引擎的 Tokio 运行时，不开 `internal`。
-- 把五个池合成一个：`ZENOH_RUNTIME='(app:(worker_threads:2),acc:(handover:app),tx:(handover:app),rx:(handover:app),net:(handover:app))'`。由 daemon 入口在启动任何线程之前写入进程环境（S5）；外部已设置时保持不变。实际取值写入 `ps.zenoh.runtime`（只增字段，见 Contract-Impact）。
-- `mobe-transport` 自己的异步任务（恢复、重放、事件）跑在 `ZRuntime::Application` 上，不占用引擎池，也让 crate 在移动端可单独使用。
-- spike 实测（单会话，Linux）：默认池在连上对端后有 7 条 zenoh 线程（`app-0`、`net-0`、`net-1`、`tx-0`、`rx-0..2`），合池后 3 条（`app-0..2`）；合池下 32 项互通全部通过。
-- 验收：S5 在有对端的两 daemon 测试中记录合并前后的线程数，以及 put 与 query 的 p50/p99。合并池后 p99 明显变差时，回到默认池参数，并在 PR 中记录。
+- `core/runtime/ports/transport/api.py`：保留 `TransportSession`；新增 `NativeTransport` Protocol（1.2 节第一张表的全部方法）、`TransportControl` Protocol（authority 对外的控制面：`config`、`session_health`、`link_diagnostic_counters`、`set_endpoint_peers`、`reconfigure_connect`、`lock_holder`、`on_rebuild`、`on_rebuild_complete`）和 2.3 节的异常类。
+- `transport/native/`：`loader.py`（2.2 节）、`selection.py`（2.6 节）、`adapter.py`（实现 `NativeTransport`，只做类型转换）。
+- `TransportSessionAuthority` 只把原生对象的类型从 `ZenohTransport` 改为 `NativeTransport`，并声明实现 `TransportControl`。
+- 调用方（S5）：`status/refresh.py`、`netendpoints/forwarding.py`、`messaging/maintenance.py`、`wiring/transport.py`、OrgFS `composition/directory.py` 与 `sync/space.py`、`org/mesh.py` 改为按 `TransportControl` 取用，不再用 `getattr` 或 `isinstance`。
+- presence（`zenoh/presence.py`）只用端口方法，S5 把它移到 `transport/transport/presence_directory.py`。
 
-不经过 Python 对象、直接投递到 actor 邮箱，需要邮箱条目支持 Rust 类型载荷（现为 `Py<PyAny>`），这会改变引擎 ABI。本线不做，列为 PD-4。
+迁移表：
+
+| 面 | 今天 | 之后 | 迁移测试 |
+|---|---|---|---|
+| 数据面九个方法 | `ZenohTransport` | Rust `Transport` 经 `adapter.py` | `tests/daemon/transport/**` 对两种实现参数化 |
+| 代数隔离、回调准入、token FIFO、history 恢复 | authority | authority（不变） | 过期回调、溢出后恢复：`test_transport_session_actor.py:339-482`、`test_transport_callback_pool.py` 对两种实现参数化 |
+| 重建 hook | authority 登记，原生 `on_rebuild` 执行 | 同左，原生端为 Rust | presence 与 OrgFS 的 hook 在 Rust 重拨后按序触发 |
+| `config` 投影 | 原生 `config` 属性 | Rust 返回只读配置对象（`listen`、`connect` 等） | `wiring/transport.py` 读 `listen` |
+| 健康、计数器、端点映射、锁诊断 | 原生 Python | Rust | `test_zenoh_session_status.py`、`test_zenoh_transport_lock.py:421-570` |
+| 闭会话重开、重拨、degraded、重放 | 原生 Python | Rust | `test_zenoh_reconfigure.py`、`test_zenoh_rebuild_failure.py` 改写为 Rust 测试加参数化测试 |
+| 查询托管 | `QueryIoOwner` + `_QueryDispatcher` | Rust | `test_transport_query_payload.py` 参数化 |
+
+### 2.5 关闭与恢复状态机
+
+Rust 会话所有者持有状态 `Open(gen)`、`Rebuilding(since)`、`Degraded(attempts, last_error)`、`Closing`、`Closed`。不变量：任何时刻最多一个已安装的会话；`Degraded` 时没有会话句柄；`Closed` 后没有恢复任务；代数只在成功安装新会话时加一。
+
+| 起点 | 事件 | 动作 | 终点 |
+|---|---|---|---|
+| Open | 操作返回 `session closed` | 持重开锁比较失败的会话是否仍是当前会话；是则按当前 connect 集重拨一次，否则直接用新会话重试 | Open(gen+1) 或 Degraded |
+| Open | `reconfigure_connect(new)` | 端点校验；暂停查询并排空（5 秒）；标记 Rebuilding；关旧会话（抛错只记原因，继续）；开新配置 | 见下两行 |
+| Rebuilding | 新配置打开成功 | 装诊断监听，安装会话，gen+1，重放声明与 hook，发 opened、rebuilt | Open |
+| Rebuilding | 新配置失败 | 开旧配置；成功则安装、gen+1、重放，调用方得到新配置的错误 | Open（旧端点）或 Degraded |
+| Rebuilding | 重放失败 | 会话保留，发 `zenoh.session.replay_failed`，清除 Rebuilding | Open |
+| Degraded | 后台恢复（1、2、4、8、16、30 秒封顶） | 开旧配置，成功则安装、gen+1、重放，发 reopened | Open；失败记 `recoveryLastError`（≤300 字）留在 Degraded |
+| 任意 | `close(deadline)` | 停止准入（新操作返回 `Closed`）；取消恢复任务；暂停查询并排空；关所有声明；关会话并发 closed；停通道与诊断线程 | Closed，或 Closing 并返回超时 |
+| Closing | 原生 close 抛错 | 保留 Closing，已接收的托管不释放，调用方可重试 close | Closing |
+| Closing / Closed | 再次 `close` | 前者重试未完成的步骤，后者立即返回，不重复发 closed | Closed |
+| Rebuilding / Degraded | close 与恢复竞争 | 恢复在安装前再查状态；已 Closing 则立即关掉刚开的会话，原因记 `recovery-race-close` | Closed |
+
+deadline：`close` 接受可选 deadline（默认 5 秒，与 authority 今天的 `timeout=5.0` 一致），覆盖排空、关闭和线程退出；authority 先排空自己的回调池再调原生 close，顺序不变。
+
+故障注入：`session` 模块在内部经 `SessionFactory` trait 打开和关闭会话，测试替身可以让 open、close、声明按脚本失败。S2 必须先写失败的测试，覆盖：已接收查询时 close；原生 close 抛错后再 close；新配置失败、旧配置成功；两者都失败进入 Degraded 且不留会话；重放失败；重复 close；8 个并发 put 同时遇到闭会话只重开一次；恢复与 close 竞争。
+
+### 2.6 实现开关 `MOBE_TRANSPORT_IMPL`
+
+| 项 | 规定 |
+|---|---|
+| 取值 | `python`、`rust`，大小写敏感 |
+| 未设置 | N1 阶段为 `python`，N2 起为 `rust`（`native/selection.py` 中一个常量，S5 的最后一个提交修改它） |
+| 非法值 | daemon 拒绝启动，发 `zenoh.transport.impl_invalid`（含收到的值），退出码与其他启动配置错误相同 |
+| 选 `rust` 但扩展或子模块不可用、ABI 不符 | 拒绝启动，发 `zenoh.transport.impl_unavailable`（含原因），不退回 Python |
+| N3 之后选 `python` | 拒绝启动，发 `zenoh.transport.impl_unavailable`，原因说明 Python 实现已移除 |
+| 读取位置 | `netendpoints/endpoints.py` 的 `_open_transport`，在打开会话之前 |
+| 状态 | `ps.zenoh.transport = {"impl": "python"\|"rust", "source": "default"\|"env", "zenohVersion": "1.9.0", "runtime": <ZENOH_RUNTIME 或 null>}`；同步 `process_status` 声明与 `contract/daemon-lifecycle/storage-restart.md` |
+| CLI | `cli/commands/common/daemon_start.py` 的启动失败事件表加入上述两个事件；doctor 的 `zenoh` 行附带 `impl`（只显示，不判定） |
+| 端点校验错误 | 启动前的 Python 校验失败时同样拒绝启动，事件 `zenoh.endpoints.invalid`（含来源：env、discovery、flag） |
+
+回退测试（S5）：N2 构建的 wheel 设 `MOBE_TRANSPORT_IMPL=python` 重启 daemon，与另一个旧版 daemon 互通，`ps.zenoh` 与 doctor JSON 显示 `impl=python`、`source=env`；非法值与缺扩展各有一个拒绝启动的测试。
 
 ## 3. 线路兼容（混合机群）
 
-旧的 Python zenoh daemon 与新的 Rust daemon 必须互通：
+- 协议：两边都是 zenoh 1.9.0。以后升级 zenoh，必须先通过第 3 节的互通测试。
+- 键：逐字节相同，Rust 只校验。
+- 载荷：字节原样透传；put 与查询应答的 encoding 为 `application/octet-stream`；带载荷的 get 不设 encoding（对端看到 zenoh 默认值，spike 实测），与今天的 Python 一致；不使用 attachment、QoS、拥塞控制、优先级、可靠性参数。
+- 查询：`QueryTarget::All`；consolidation 为 `Auto`，`all_replies=True` 时为 `None`；无样本的错误应答只在调用方传入 `errors` 时记录；queryable 声明为 complete；应答键为具体键（zenoh 拒绝与查询键不相交的应答键）。
+- liveliness：token 键相同，观察带 history。
+- 配置 JSON5 逐字节相同。
 
-- 协议：两边都是 zenoh 1.9.0（Python 包内嵌的就是 zenoh Rust 1.9.0）。以后升级 zenoh 版本，必须先通过与上一发布版的互通测试。
-- 键：逐字节相同。键仍由 Python `KeySpace` 构造，Rust 只做校验，不做规范化或解码。
-- 载荷：字节原样透传；put 与查询应答的 encoding 固定为 `application/octet-stream`；带载荷的 get 与现在的 Python 一样不设 encoding（对端看到 zenoh 默认值 `zenoh/bytes`，spike 实测），S3 黄金样例逐个操作记录 encoding；不使用 attachment，不设 QoS、拥塞控制、优先级或可靠性参数（与现状相同）。
-- 查询：`QueryTarget::All`，consolidation 为 `Auto`（默认）或 `None`（`all_replies=True`），超时语义相同；queryable 声明为 complete，应答键是具体键。
-- liveliness：token 键相同；订阅带 history。
-- 配置：生成的 JSON5 与 Python 版逐字节相同（S3 黄金样例覆盖默认值和各开关组合）。
+证据与测试：
 
-验证：
+- spike（已入库，`docs/notes/repro/zenoh-rust-spike-2026-12-21/`）：抛弃式 cdylib 与 Python zenoh 1.9.0 两进程互通 32/32，含运行脚本与原始结果。
+- S4 产品级互通测试 `tests/daemon/transport/interop/`：同一进程里一个 daemon 侧用 Python 实现、另一个用 Rust 实现，经 tcp 与 unixsock-stream 两种端点，走真实业务协议而不是合成键：inbox 投递与回执、user delivery 与 user-status、OrgFS 同步查询与 blob、teleport 分块（用该协议允许的最大块）、feed-read、user-device、owner-direct、dm、group、pac-workflow、presence liveliness、`msg/status`；包括处理函数抛异常（`QUERY_HANDLER_FAILED`）、`all_replies`、无应答超时、各协议的最大载荷，以及一端重拨或重启后的恢复。CI 的 pytest 在 N3 之前一直运行它。
+- S7 黑盒混合机群 `contract/e2e/run-transport-mixed-fleet.py`：上一发布版 wheel（Python zenoh）的 daemon 与当前构建的 daemon 收发、回执、presence、重启恢复。保留两个发布周期。
 
-- S4 起：pytest 中的互通测试，同一进程里一端用旧 Python 适配器、另一端用 Rust 适配器，跑 put/订阅、带载荷查询、liveliness 出现与消失，经 tcp 与 unixsock-stream 两种端点。
-- S7 删除 Python 实现后：`contract/e2e` 新增混合机群场景，用上一发布版 wheel（仍含 Python zenoh）起一个 daemon、当前构建起另一个，黑盒验证收发与回执。此场景保留两个发布周期后退役。
+链路事件稳定性规则（`unstable` API）：
+
+- Rust 诊断逐条复现今天的语义：链路身份为 `(zid, src, dst)`；history 回放的 PUT 与实时 PUT 相同；DELETE 有对应 PUT 时用 PUT 时保存的归属并计算 `ageMs`；DELETE 无对应 PUT 时 `ageMs=null`、归属按当时映射推导，计数仍加一；重复 DELETE 每次都计数；重建后旧会话迟到的事件照常处理，原因取旧会话关闭时记下的 `closeReason`（`session_close:<reason>`），都没有时为 `native-cause-unavailable`；不按代数隔离；诊断队列有界 1024，满时丢弃并计数。
+- 今天没有测试覆盖的六种组合（history 回放后 DELETE、无 PUT 的 DELETE、重复 DELETE、新旧会话事件交错、PUT 后映射变化再 DELETE、旧会话迟到事件的关闭原因）由 S2 先写成测试，先对 Python 实现跑通固定行为，再让 Rust 通过。
+- 监听器声明失败时只发一次 `zenoh.diagnostic.unavailable`，会话照常可用，计数停在当前值。zenoh 版本升级若改动这组 API，诊断按此降级，升级须先过诊断测试与互通测试。
 
 ## 4. 门禁
 
-- Python（S3 加入，S7 收零）：`scripts/ci/check_no_python_zenoh.py` 用 AST 扫描全部 `.py`（排除 `docs/notes`、`scripts/archived`），拒绝 `import zenoh`、`from zenoh ...`、`importlib.import_module("zenoh...")`、`__import__("zenoh...")`，也拒绝从 `transport.transport.zenoh` 导入原生适配器。账本起点为 1.1 节的现存位置，只减不增，与基线分支比较；S7 时账本为空，同时检查 `pyproject.toml` 与 `uv.lock` 中不再出现 `eclipse-zenoh`。规则形式与 W020（AF_UNIX）一致。
-- Rust（S3）：`cargo metadata` 检查，只有 `mobe-transport` 直接依赖 `zenoh*`，版本为 `=1.9.0`；`mobe-transport` 的公开项签名中不出现 `zenoh::`；`unstable` 才有的 API（传输与链路事件）只出现在 `src/diagnostics/`。
-- 现有门禁：`check_network_reachability.py` 的允许列表与 `network-reachability-baseline.json` 随 S5、S7 用其生成器更新；模块边界账本只用 `--write-pruned-baseline` 剪除。
+- Python（S3 加入，S7 收零）：`scripts/ci/check_no_python_zenoh.py` 用 AST 扫描全部 `.py`（排除 `docs/notes`、`scripts/archived`），拒绝 `import zenoh`、`from zenoh …`、`importlib.import_module("zenoh…")`、`__import__("zenoh…")`，以及导入 `…transport.transport.zenoh`、`ZenohTransport`、`ZenohConfig`。账本起点为 1.1 节的现存位置，以 PR base 完整 SHA 为基线只减不增。`--final` 另查 `pyproject.toml` 与 `uv.lock` 中没有 `eclipse-zenoh`，S7 起在 CI 启用。
+- Rust（S3）：`scripts/ci/check_rust_zenoh_deps.py` 读 `cargo metadata`：只有 `mobe-transport` 直接依赖 `zenoh*` 且为 `=1.9.0`；公开项签名不出现 `zenoh::`；`unstable` API 只在 `src/diagnostics/`。crate 不存在时检查通过（S1 合入前），规则本身用 `tests/tooling/ci/zenoh_guard/fixtures/` 下的样例 crate 测试，不依赖 S1。
+- 现有门禁：`check_network_reachability.py` 的允许列表与基线随 S4、S7 用其生成器更新；模块边界账本只用 `--write-pruned-baseline` 剪除；`NATIVE_MODULE_IMPORTERS` 只加 2.2 节一条。
 
-## 5. 打包
+## 5. 打包与平台
 
-- 根构建后端仍是 Hatchling，`gui_build_hook.py` 构建 `mobe-py`。`mobe-transport` 作为其依赖被静态链接进 `mobe/_core/actors.abi3.so`（Windows `.pyd`），不新增 wheel 内文件。
-- 五个平台：macOS arm64/x86_64、Linux x86_64/aarch64（manylinux2014）、Windows amd64。所选 feature 不引入 C 加密库；唯一带本地代码的依赖是 `psm`（汇编，经 `json5` 进入 `zenoh-config`），Windows MSVC 由 S4 的 wheel 构建验证。Linux 必须在 manylinux 容器内构建：spike 在新系统上直接构建的扩展要求 GLIBC 2.34。
-- 删除 `eclipse-zenoh` 后，安装时不再下载约 9–20 MB 的 zenoh wheel；我们的 wheel 会因静态链接 zenoh 而变大。S7 在五个平台上记录前后的 wheel 字节数、冷构建与缓存构建时长。
+- 构建后端仍是 Hatchling，`gui_build_hook.py` 构建 `mobe-py`，`mobe-transport` 静态链接进 `actors` 扩展。
+- 目标条件：unixsock 只在 `cfg(unix)` 编译；Windows 上 unixsock 端点在打开前被拒绝（有测试）；Windows 的 forwarding 槽仍是回环 TCP。
+- 跨平台检查（S1）：新增 path 过滤为 `crates/**` 的工作流，在 macOS arm64、macOS x86_64、Linux x86_64、Linux arm64、Windows x64 托管 runner 上跑 `cargo test -p mobe-transport --locked` 与 `cargo check -p mobe-py --locked`。
+- wheel（S4、S7）：在临时分支上用推送触发的 wheel 矩阵构建五个平台，跑原生导入检查（含 `TRANSPORT_ABI_VERSION`）、安装 smoke 与 `verify_third_party_notices.py`；Linux 在 manylinux2014 容器内构建（spike 在新系统上直接构建的扩展要求 GLIBC 2.34）。Windows 结果只记为 GitHub 托管 runner。
+- 许可：zenoh 为 EPL-2.0 OR Apache-2.0，按 `packaging/legal/about.toml` 的优先级取 Apache-2.0。改动 `crates/Cargo.lock` 的切片（S1）用 `scripts/ci/third_party_notices.py` 重新生成 `packaging/legal/manifest.json` 与 `packaging/legal/wheel/**`；`gate` 的 `check_third_party_notices` 与 wheel 发布的逐包校验照常执行。
+- spike 实测（Linux x86_64，32 核）：无 `ring`、`aws-lc-*`、`rustls`、OpenSSL、QUIC；唯一带本地代码的依赖是 `psm`（汇编，经 `json5`）；冷构建 42 秒（CPU 321 秒），增量 2.7 秒；strip 后扩展增量 10,665,248 B，而 eclipse-zenoh 自己的模块 strip 后 23,323,056 B。推断：wheel 变大、安装总量下降；托管 runner 冷构建每平台约增加 1.5–3 分钟。S4、S7 用实测替换。
 
-spike 实测（Linux x86_64，单机，抛弃式 cdylib）：见 [spike 结果](#spike-结果)。
+## 6. 切片、文件归属与验证
 
-## 6. 切片、文件归属与合入顺序
-
-全部经集成分支 `intg/zenoh-rust`（从当时的 `origin/dev` 切出），各层本地门通过后由线主合入；节点 PR 进 dev。
+全部经 `intg/zenoh-rust`（从当时的 `origin/dev` 切出），各层本地门通过后由线主合入；节点 PR 进 dev。
 
 | 切片 | 议题 | 文件（独占） | 依赖 |
 |---|---|---|---|
-| S1 核心 | #1557 | `crates/mobe-transport/**`（除 `src/recovery/`、`src/diagnostics/`）、`crates/Cargo.toml` 的 members、`crates/Cargo.lock` | 无；先合一个只含公开类型的骨架提交 |
-| S2 恢复与诊断 | #1558 | `crates/mobe-transport/src/recovery/**`、`src/diagnostics/**` | S1 骨架 |
-| S3 黄金样例与门禁 | #1560 | `contract/transport-wire/**`、`scripts/ci/check_no_python_zenoh.py` 及其账本、`scripts/ci/check_rust_zenoh_deps.py`、`tests/tooling/ci/zenoh_guard/**`、`.github/workflows/gate.yml` 中新增的一步 | 无 |
-| S4 绑定与适配器 | #1562 | `crates/mobe-py/src/transport/**`、`crates/mobe-py/src/lib.rs`（一行）、`crates/mobe-py/Cargo.toml`、`src/mobe/core/runtime/ports/transport/api.py`、`src/mobe/core/edge/adapters/transport/transport/native/**`、`tests/daemon/transport/native/**` | S1、S2 |
-| S5 daemon 切换 | #1563 | `core/app/application/wiring/transport.py`、`netendpoints/{endpoints,forwarding}.py`、`messaging/maintenance.py`、`messaging/status/refresh.py`、`core/domain/cells/kinds/org/mesh.py`、`transport/transport/{__init__,session_actor,presence_actor}.py`、`transport/transport/zenoh/presence.py`（移出）、daemon 入口一处（`ZENOH_RUNTIME`） | S4；t329 的 #1338 先合（只改 `wiring/transport.py` 的 import，约 8 行）。#1545 合入后 `wiring/transport.py` 正好 1000 行，S5 若有净增行须先拆分该文件 |
-| S6 测试与脚本 | #1565 | `tests/conftest.py` 预热段、`tests/daemon/transport/**`（除 `native/`）、`sidecar/e2e-zenoh-slots/**`、`contract/e2e/run-*.py` 中导入 Python 适配器的部分、`scripts/verify/zenoh-capability/**`（删除） | S4；与 S5 并行 |
-| S7 删除与收尾 | #1566 | `transport/transport/zenoh/**`、`session_recovery.py`、`pyproject.toml` 第 30 行、`uv.lock`、门禁账本收零、`docs/guides/{zenoh-two-machine,wheel-distribution}.md`、`docs/reference/known-problems.md`、`CHANGELOG.md`、`contract/e2e` 混合机群场景 | S5、S6，以及 N2 已随一个发布版运行 |
+| S1 crate 核心 | #1557 | `crates/mobe-transport/**`（除 `src/recovery/`、`src/close.rs`、`src/diagnostics/`）、`crates/Cargo.toml` members、`crates/Cargo.lock`、`packaging/legal/manifest.json`、`packaging/legal/wheel/**`、新工作流 `.github/workflows/transport-crate.yml` | 无；先合只含公开类型的骨架 |
+| S2 恢复、关闭、诊断 | #1558 | `crates/mobe-transport/src/{recovery/**,close.rs,diagnostics/**}` 及对应 tests；`tests/daemon/transport/transport/test_link_diagnostics_matrix.py`（新，六种组合对 Python 实现） | S1 骨架 |
+| S3 黄金样例与门禁 | #1560 | `contract/transport-wire/**`、`scripts/ci/check_no_python_zenoh.py` 与账本、`scripts/ci/check_rust_zenoh_deps.py`、`tests/tooling/ci/zenoh_guard/**`、`gate.yml` static job 中新增一步 | 无（Rust 检查用样例 crate 测试） |
+| S4 绑定、适配器、开关 | #1562 | `crates/mobe-py/src/transport/**`、`crates/mobe-py/src/lib.rs`（注册子模块）、`crates/mobe-py/Cargo.toml`、`runtime/ports/transport/api.py`、`transport/transport/native/**`、`transport/transport/session_actor.py`（只改原生类型与声明 `TransportControl`）、`netendpoints/endpoints.py`、`process_status/__init__.py` 的 zenoh 段、`contract/daemon-lifecycle/storage-restart.md`、`cli/commands/common/daemon_start.py` 事件表、`cli/commands/doctor/zenoh.py`（显示 impl）、`scripts/ci/check_module_boundaries.py`（`NATIVE_MODULE_IMPORTERS`）、`scripts/build/build_native_engine.sh` 导入检查、`scripts/ci/{assemble_native_prebuilt,verify_tailcat_wheels}.py`、`tests/daemon/transport/{native,interop}/**`、`tests/daemon/transport/conftest.py`（两种实现的参数化夹具） | S1、S2 |
+| S5 调用方切换 | #1563 | `wiring/transport.py`（先拆分再改）、`netendpoints/forwarding.py`、`messaging/maintenance.py`、`messaging/status/refresh.py`、`cells/kinds/org/mesh.py`、`replicated_spaces/composition/directory.py`、`replicated_spaces/sync/space.py`、`transport/transport/zenoh/presence.py` → `transport/transport/presence_directory.py`（移动；同时改 `zenoh/__init__.py` 中重新导出 presence 的那一行）、`transport/transport/__init__.py`、`cli/runtime/entry.py`（`ZENOH_RUNTIME`）、`native/selection.py` 的默认值常量（最后一个提交） | S4；t329 #1338 与 t35p #1545 先合 |
+| S6 测试与脚本 | #1565 | `tests/conftest.py` 预热段、`tests/daemon/transport/**` 中除 S2、S4 新文件外的测试（参数化）、`sidecar/e2e-zenoh-slots/**`、`contract/e2e/run-*.py` 中导入 Python 适配器的部分、`scripts/verify/zenoh-capability/**`（删除） | S4；与 S5 并行 |
+| S7 删除与收尾 | #1566 | `transport/transport/zenoh/{__init__,config,dispatchers,link_diagnostics,locks,transport}.py`、`transport/transport/session_recovery.py`、`transport/transport/query_actor.py`（无其他使用者时）、`native/selection.py` 中的 Python 分支、`pyproject.toml` 第 30 行、`uv.lock`、门禁账本收零与 `--final` 启用、`docs/guides/{zenoh-two-machine,wheel-distribution,network-isolation}.md`、`docs/reference/known-problems.md`、`CHANGELOG.md`、`contract/e2e/run-transport-mixed-fleet.py` | S5、S6，且 N2 已随一个发布版运行 |
 
-并行波次（本机同时最多 3 个 worker，Rust 构建与重测试放 Linux 构建节点）：
+每个切片先写会失败的测试，再实现：
 
-1. S1、S3 同时开始；S1 骨架合入后 S2 开始。
-2. S4。
-3. S5、S6 同时。
-4. S7。
+| 切片 | 先失败的测试 | 命令 | 证据 |
+|---|---|---|---|
+| S1 | 配置 JSON5 黄金样例；端点拒绝（quic、udp、ws、tls、带选项、Windows 上的 unixsock）；每个（键族, 操作）的接受与拒绝；两会话 put/sub、query（含 all_replies 与错误应答）、liveliness、通道溢出、查询 drop 时机 | `cargo test -p mobe-transport --locked`（Linux 构建节点）；新工作流五平台 | PR 正文记录测试数与五平台结果；notice 重生成的 diff |
+| S2 | 2.5 节故障注入清单；3 节六种链路组合（先对 Python 实现跑通） | `cargo test -p mobe-transport --locked`；`uv run pytest tests/daemon/transport/transport/test_link_diagnostics_matrix.py` | 同上 |
+| S3 | 门禁自测：每种导入写法、账本加行、样例 crate 的违规；键黄金样例生成后与 `KeySpace` 比对 | `uv run pytest tests/tooling/ci/zenoh_guard`；`uv run --no-project --python 3.12 python scripts/ci/check_no_python_zenoh.py --base-ref <完整 SHA>` | 门禁输出 |
+| S4 | 加载失败即关闭；开关非法值与缺扩展拒绝启动；`ps.zenoh.transport`；2.3 节重入与自查询；参数化后的 `tests/daemon/transport/**` 对 Rust 实现先红；互通测试 | `bash scripts/build/build_native_engine.sh` 后 `uv run pytest tests/daemon/transport tests/daemon/application/transport`；actor 一致性套件；actor turn 审计；静态门（结构、模块边界 `--base-ref`、ruff、inline `--strict`、contract-impact）；五平台 wheel 临时分支 | 测试输出、五平台 wheel 字节数与构建时长、notice 校验 |
+| S5 | 调用方按 `TransportControl` 取用（替身缺方法即类型错误）；Rust 默认下 presence、OrgFS、forwarding、doctor 测试；回退测试（2.6 节） | 焦点测试按 `git grep` 调用方选取；`contract/e2e` 21、24、28 与半开重连在 Rust 默认下 | 两 daemon 线程数与 put/query p50/p99 前后对比 |
+| S6 | 参数化后的旧测试对 Rust 实现通过；`sidecar/e2e-zenoh-slots` 改用适配器 | 焦点测试；`./contract/run-all.sh --isolated-only` 中受影响场景 | 测试输出 |
+| S7 | `--final` 门禁先红后绿；混合机群场景 | 全部静态门；五平台 wheel；混合机群 e2e | wheel 前后对比表；混合机群结果 |
 
-节点 PR：
+并行波次（本机同时最多 3 个 worker，Rust 构建放 Linux 构建节点）：① S1、S3，S1 骨架合入后 S2；② S4；③ S5、S6；④ S7。
 
-- N1 = S1–S4：Rust 路径在 wheel 中，默认仍用 Python 实现，行为不变。
-- N2 = S5–S6：默认切到 Rust；内部开关 `MOBE_TRANSPORT_IMPL=python` 可退回。
-- N3 = S7：在含 N2 的发布版运行至少一个发布周期后才合入。
+节点 PR：N1 = S1–S4（Rust 路径在 wheel 中，默认 Python，行为不变）；N2 = S5–S6（默认 Rust）；N3 = S7（含 N2 的发布版运行至少一个发布周期后）。
 
-与其他线的共享文件：
-
-- `pyproject.toml`：主 Agent 线的 S6 在第 86 行后加 `force-include` 两行，本线 S7 删第 30 行依赖，互不冲突，谁后合谁 rebase。
-- `wiring/transport.py`：t329 的 #1338（import 改写，约 8 行）与 daemon-concurrency 线的 #1545（inbox 接入处加一行就绪通知）预计都先合，S5 在其上 rebase。
-- daemon-concurrency 线（#1540）的其余文件与本线不重叠。
+与其他线的共享文件：`pyproject.toml`（主 Agent 线在第 86 行后加两行，本线 S7 删第 30 行）；`wiring/transport.py`（#1338、#1545 先合，之后正好 1000 行，S5 先拆分）。daemon-concurrency 线的其余文件与本线不重叠。
 
 ## 7. 待负责人裁定的产品决定
 
-- **PD-1 端点协议收窄**：配置只接受 `tcp/` 与 `unixsock-stream/`（后者仅 unix），其他协议在配置校验时拒绝，与今天格式不对的端点一样报 `ValueError("not a zenoh endpoint: ...")`，在接触网络之前失败。现在的校验（`zenoh/config.py` 的 `_validate_endpoints`）接受任意「协议/host:port」，但产品代码与指南只用这两种。建议：同意。
-- **PD-2 一个发布周期内两套实现并存**：N2 的发布版同时带 Python zenoh（仍从 PyPI 安装）和 Rust zenoh（静态链接），以便用 `MOBE_TRANSPORT_IMPL=python` 回退；N3 才移除。这段时间安装体积会增加 Rust zenoh 的部分。建议：同意。
-- **PD-3 移动端**：重申 X1，手机不成为 zenoh peer。本线只保证 `mobe-transport` 不依赖 PyO3、可被将来的移动绑定（UniFFI 或现有 C ABI 方式）复用，不做移动构建，不加移动 CI。手机直入 mesh 需要另行设计（ACL 主体、撤销、OrgFS holder）。建议：同意。
-- **PD-4 actor 邮箱的 Rust 类型载荷**：推迟，单独设计；本线只去掉 Python 侧的回调转手。建议：同意推迟。
+已转负责人；裁定后更新决策行，S1 在裁定前不开工。
 
-不需要裁定、已按现有规则处理的：状态、事件、doctor 字段与键都不变；`ps.zenoh.runtime` 是只增字段。
+- **PD-1 端点协议收窄**：只接受 `tcp/` 与 `unixsock-stream/`（后者仅 unix），在打开和重拨前校验，四条输入路径（1.6 节）都覆盖，各有拒绝测试，Windows 上拒绝 unixsock。今天这些路径能把其他协议送进 zenoh，但产品与文档只用这两种。建议：同意。
+- **PD-2 一个发布周期内两套实现并存**：依赖 2.6 节的开关、状态与拒绝启动规则；N3 才移除 Python 实现。这段时间安装体积会增加 Rust zenoh 的部分。建议：同意。
+- **PD-3 移动端**：重申 X1，手机不成为 zenoh peer；`mobe-transport` 不依赖 PyO3，可被将来的移动绑定复用，本线不做移动构建。建议：同意。
+- **PD-4 actor 邮箱的 Rust 类型载荷**：推迟。后续设计的边界：今天原生通道线程把样本交给 authority 的准入包装（Python 对象），要直接进引擎邮箱需让邮箱条目接受 Rust 载荷，属于引擎 ABI 变更。建议：同意推迟，作为单独议题登记。
 
 ## 8. 灰度与回退
 
 | 阶段 | 生效 | 回退 |
 |---|---|---|
 | N1 合入 | 无行为变化 | 回滚 N1 |
-| N2 发布 | 默认 Rust | daemon 环境设 `MOBE_TRANSPORT_IMPL=python` 并重启 daemon；不需要重新安装 |
+| N2 发布 | 默认 Rust | `MOBE_TRANSPORT_IMPL=python` 并重启 daemon，不需重装 |
 | N3 发布 | 只有 Rust | 回到上一发布版 |
 
-混合机群在各阶段都按第 3 节互通。daemon 之间没有需要迁移的持久状态（声明在每次打开会话时重建），回退不涉及数据。
+daemon 之间没有需迁移的持久状态（声明在每次打开会话时重建），回退不涉及数据。
 
 ## 9. 验收
 
-- S1/S2：Rust 单测与同进程两会话集成测试（tcp、unixsock-stream），覆盖恢复状态机、退回旧配置、degraded 退避、重放、代数、关闭顺序、回调溢出。
-- S3：黄金样例在 Python 与 Rust 两侧都通过；门禁自测。
-- S4：互通测试；actor 一致性套件（GIL-01/02、FREE-01/02/03）。
-- S5/S6：现有 transport、presence、forwarding、doctor 测试，加上 `contract/e2e` 21、24、28 与半开重连场景，都在默认 Rust 下通过；线程数与延迟记录。
-- S7：门禁收零；五个平台 wheel 构建与 smoke（GitHub 托管 runner，Windows 结果只记为托管 runner）；体积与构建时长前后对比；混合机群场景。
-- 未实测的项写 UNKNOWN 或 BLOCKED。
+见第 6 节每个切片的测试与证据。未实测的写 UNKNOWN 或 BLOCKED；托管 runner 结果不等于真机结果。
 
-## spike 结果
+## 10. spike 结果
 
-2026-12-21，Linux x86_64（32 核）、Rust 1.93.1、Python 3.12，抛弃式 pyo3 0.30 abi3 cdylib，feature 同 2.1 节。实测：
+2026-12-21，Linux x86_64（32 核）、Rust 1.93.1、Python 3.12，抛弃式 pyo3 0.30 abi3 cdylib。运行脚本、报告与原始结果见 [`docs/notes/repro/zenoh-rust-spike-2026-12-21/`](../notes/repro/zenoh-rust-spike-2026-12-21/README.md)。
 
 | 项 | 结果 |
 |---|---|
-| 互通（Rust ↔ Python eclipse-zenoh 1.9.0，两个进程） | tcp 与 unixsock-stream，双方各作监听方，8 类用例（订阅、发布、queryable、查询、liveliness 声明/观察/history、传输与链路事件）：32/32 通过；默认池再重复 6 轮均 32/32；合池 32/32 |
-| 只用稳定 API（去掉 `unstable`，事件监听改为桩） | 其余 28/28 通过 |
+| 互通（Rust ↔ Python eclipse-zenoh 1.9.0，两个进程） | tcp 与 unixsock-stream，双方各作监听方，8 类合成用例：32/32；默认运行时再重复 6 轮均 32/32；合池 32/32 |
+| 只用稳定 API | 其余 28/28；只有传输与链路事件需要 `unstable` |
 | 依赖 | 235 个包；无 `ring`、`aws-lc-*`、`rustls`、OpenSSL、native-tls、QUIC、`zenoh-shm` |
-| 冷构建 | 42.1 秒墙钟（用户态 CPU 321 秒，峰值内存约 1.29 GB）；只有 pyo3 的基线 6.2 秒；改一个源文件后增量 2.7 秒 |
-| 扩展体积（strip 后） | 11,066,928 B；只有 pyo3 的基线 401,680 B，zenoh 增量 10,665,248 B（约 10.2 MiB）。对照：eclipse-zenoh 的 `zenoh.abi3.so` strip 后 23,323,056 B |
+| 冷构建 | 42.1 秒（CPU 321 秒，峰值内存约 1.29 GB）；只有 pyo3 的基线 6.2 秒；增量 2.7 秒 |
+| 体积（strip 后） | 扩展 11,066,928 B；zenoh 增量 10,665,248 B；eclipse-zenoh 自身模块 23,323,056 B |
 | 线程（单会话，连上对端） | 默认 7 条 zenoh 线程，合池 3 条 |
+| 行为发现 | 查询最终响应在 `Query` drop 时发出；带载荷的 get 默认 encoding 为 zenoh 默认值；应答键必须与查询键相交 |
 
-推断：
+spike 用的是合成键，不是产品级证据；产品级互通由 S4 的测试承担。
 
-- 我们的 wheel 变大，压缩后增量预计远小于 10 MiB；安装总量下降，因为不再下载约 9–20 MB 的 eclipse-zenoh wheel。S7 在五个平台实测后替换此推断。
-- 托管 runner 核数少，冷构建按 321 秒 CPU 时间估计，每个平台约增加 1.5–3 分钟，有 Cargo 缓存时接近零。S4 首次 wheel 构建记录实测值。
-- 未测：Windows MSVC 与 macOS 构建、manylinux 容器构建、lease 与重连的长时间故障场景、连接重试。这些由 S2、S4、S5 的验收覆盖。
+## 11. 第一轮评审的处理
+
+| # | 问题 | 处理 |
+|---|---|---|
+| 1 | 绑定导入路径与单一 `actors` 扩展冲突 | 2.2 节：`actors` 的 `transport` 子模块，加载点、ABI、导入检查、模块边界许可 |
+| 2 | 控制面少于 authority 需要的协议 | 1.2 节全表；authority 保留；2.4 节 `NativeTransport`、`TransportControl` 与迁移表 |
+| 3 | 键允许列表遗漏现有键族 | 1.5 节 27 族盘点；按（键族, 操作）检查，每族每操作有测试 |
+| 4 | 回调与查询的所有权不清 | 2.3 节绑定合同 |
+| 5 | 互通证据不足、链路事件规则缺失 | spike 入库；S4 产品级互通测试；S7 混合机群；3 节链路事件规则与六种组合测试 |
+| 6 | 开关只有文字 | 2.6 节 |
+| 7 | 目标条件、跨平台检查、许可 | 2.1、5 节；S1 文件含 notice 与跨平台工作流 |
+| 8 | 关闭与恢复的失败语义 | 2.5 节状态表、deadline 与故障注入清单 |
+| 9 | S5/S7 归属冲突、S3 依赖、缺先失败测试 | 6 节：presence 归 S5、其余 `zenoh/` 文件归 S7；S3 用样例 crate；每切片测试与命令 |
+| 10 | PD 待负责人裁定 | 7 节；裁定后更新决策行，S1 不先开工 |

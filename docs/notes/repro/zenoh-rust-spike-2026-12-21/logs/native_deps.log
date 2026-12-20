@@ -1,0 +1,94 @@
+normal+build crates in graph: 235
+
+CRATE                    VERSION        BUILD  C/ASM   NATIVE LIBS NAMED IN build.rs
+ahash                    0.8.17         yes    0       none
+anyhow                   1.0.105        yes    0       none
+crc32fast                1.5.6          yes    0       none
+crossbeam-deque          0.8.8          yes    0       none
+crossbeam-epoch          0.9.21         yes    0       none
+crossbeam-utils          0.8.23         yes    0       none
+generic-array            0.14.7         yes    0       none
+getrandom                0.4.4          yes    0       none
+libc                     0.2.192        yes    0       none
+nix                      0.29.0         yes    1       none
+object                   0.39.1         yes    0       none
+paste                    1.0.15         yes    0       none
+pest_stack_guard         1.0.1          yes    0       none
+portable-atomic          1.15.0         yes    0       none
+proc-macro2              1.0.107        yes    0       none
+psm                      0.1.32         yes    20      none
+pyo3-ffi                 0.30.1         yes    0       none
+pyo3-macros-backend      0.30.1         yes    0       none
+pyo3                     0.30.1         yes    0       none
+quote                    1.0.47         yes    0       none
+ref-cast                 1.0.27         yes    0       none
+serde_core               1.0.230        yes    0       none
+serde_json               1.0.157        yes    0       none
+serde                    1.0.230        yes    0       none
+stabby-abi               72.1.16        yes    0       none
+stabby-macros            72.1.16        yes    0       none
+stabby                   72.1.16        yes    0       none
+stacker                  0.1.25         yes    1       none
+target-lexicon           0.13.6         yes    0       none
+typeid                   1.0.3          yes    0       none
+zenoh-macros             1.9.0          yes    0       none
+zenoh                    1.9.0          yes    0       none
+zerocopy                 0.8.66         yes    0       none
+zmij                     1.0.23         yes    0       none
+  (source not found: zspike-0.1.0)
+
+=== C/C++/asm files in ANY crate of the graph (compiled or merely vendored) ===
+cc                       1.15.0         2 files
+nix                      0.29.0         1 files
+psm                      0.1.32         20 files
+stacker                  0.1.25         1 files
+
+=== which crates produced native objects in target/release/build (cc / bindgen etc.) ===
+ahash-ab52cd2e469d42df  native_objects=0  out_entries=0
+ahash-dbc8e4e2178255a9  native_objects=0  out_entries=0
+anyhow-2c28a0654c5eb522  native_objects=0  out_entries=0
+anyhow-7bb81bdc4f62e65c  native_objects=0  out_entries=0
+crc32fast-fa4e7c5db92280e2  native_objects=0  out_entries=0
+crossbeam-deque-107e51a84d52b1ab  native_objects=0  out_entries=0
+crossbeam-epoch-b0a63a1d2c9bb32e  native_objects=0  out_entries=0
+crossbeam-utils-3bf7b092d291fe40  native_objects=0  out_entries=0
+generic-array-c2251bfe78471adc  native_objects=0  out_entries=0
+getrandom-0881647d90cee9ad  native_objects=0  out_entries=0
+libc-08a81bb2f07a00d8  native_objects=0  out_entries=0
+libc-90190a048c112d7e  native_objects=0  out_entries=0
+nix-d3702c4c3023a7e0  native_objects=0  out_entries=0
+object-2c1b82fbd4b38b9a  native_objects=0  out_entries=0
+paste-53f773cd86efd0c7  native_objects=0  out_entries=0
+pest_stack_guard-10a71d1828b8c7bb  native_objects=0  out_entries=0
+pest_stack_guard-6539c2aafc316da0  native_objects=0  out_entries=0
+portable-atomic-18d11c173b96d49a  native_objects=0  out_entries=0
+portable-atomic-1af2f3803426983c  native_objects=0  out_entries=0
+proc-macro2-4863461a0c3b9c1e  native_objects=0  out_entries=0
+psm-6afd705bc0ccfc12  native_objects=2  out_entries=2
+psm-e4b61be8b1aae653  native_objects=2  out_entries=2
+pyo3-9545b093dc40ef1f  native_objects=0  out_entries=0
+pyo3-ffi-03515bb75766a513  native_objects=0  out_entries=0
+pyo3-macros-backend-2ee9ba203578b856  native_objects=0  out_entries=0
+quote-1e9baf8b9cdfee2f  native_objects=0  out_entries=0
+ref-cast-974e3517925514bb  native_objects=0  out_entries=1
+ref-cast-979ec96b635c9d8c  native_objects=0  out_entries=1
+rustversion-24b9925aa1a465e6  native_objects=0  out_entries=1
+serde-44d99193550611f7  native_objects=0  out_entries=1
+serde-759adddc8bbb93b9  native_objects=0  out_entries=1
+serde_core-cfaefe723df8802d  native_objects=0  out_entries=1
+serde_core-e0e450f691483cf4  native_objects=0  out_entries=1
+serde_json-8757a7210221dc50  native_objects=0  out_entries=2
+serde_json-fe3ba9805916be69  native_objects=0  out_entries=2
+stabby-3b4681230c321c25  native_objects=0  out_entries=0
+stabby-abi-f7ec024d505c00c2  native_objects=0  out_entries=2
+stabby-macros-12b698be04d4a395  native_objects=0  out_entries=1
+stacker-481e9681caf09a69  native_objects=0  out_entries=0
+stacker-f5f029dbb24bd388  native_objects=0  out_entries=0
+target-lexicon-49155993c02ea096  native_objects=0  out_entries=1
+typeid-50c4a04e4151af89  native_objects=0  out_entries=0
+zenoh-802dedfdef5261da  native_objects=0  out_entries=0
+zenoh-macros-ebd56ad98ff60d6f  native_objects=0  out_entries=1
+zerocopy-7b58b5424f1f5601  native_objects=0  out_entries=0
+zerocopy-e40f2d24ef4f7530  native_objects=0  out_entries=0
+zmij-9f317cd7fcacff9d  native_objects=0  out_entries=0
+zmij-cf14d32bf965caad  native_objects=0  out_entries=0

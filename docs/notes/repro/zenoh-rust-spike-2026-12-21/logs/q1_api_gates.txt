@@ -1,0 +1,63 @@
+# Q1 — feature gates of every zenoh-1.9.0 API the product uses (or the spike uses to expose it).
+# How this table was produced: read from the zenoh-1.9.0 sources that were compiled (file:line cited),
+# "gate" = the `#[zenoh_macros::unstable]` / `#[zenoh_macros::internal]` attribute on the item, or an
+# enclosing `#[cfg(feature = "unstable")]` impl block.  An item marked stable below is usable with
+# zenoh = { default-features = false, features = [...] } WITHOUT "unstable" and WITHOUT "internal".
+# Cross-check (MEASURED): a build with features = ["transport_tcp","transport_unixsock-stream"] and the
+# two event listeners stubbed out compiles and passes 28/28 interop cases (q1_stable_only_build.log).
+#
+# GATED (need the `unstable` cargo feature) — everything about transport/link events:
+src/api/info.rs:182   unstable   SessionInfo::transport_events_listener        #[zenoh_macros::unstable]
+src/api/info.rs:212   unstable   SessionInfo::link_events_listener             #[zenoh_macros::unstable]
+src/api/info.rs:278   unstable   impl Transport { zid, whatami, is_qos, is_multicast }     #[cfg(feature = "unstable")]
+src/api/info.rs:404   unstable   impl Link { zid, src, dst, group, mtu, is_streamed, ... } #[cfg(feature = "unstable")]
+src/api/info.rs:489   unstable   impl TransportEvent { kind, transport, transport_mut }      #[cfg(feature = "unstable")]
+src/api/info.rs:532   unstable   impl LinkEvent { kind, link, link_mut }                      #[cfg(feature = "unstable")]
+src/api/info.rs:117   unstable   SessionInfo::locators
+src/api/info.rs:135   unstable   SessionInfo::transports
+src/api/info.rs:153   unstable   SessionInfo::links
+src/api/builders/info_links.rs, info_transport.rs: every item is #[zenoh_macros::unstable]
+  (TransportEventsListenerBuilder / LinksBuilder and their `.history()` options: 37 resp. 35 gated items)
+src/api/query.rs:188  unstable   Reply::replier_id
+src/api/session.rs:901 unstable   Session::id      | :1006 Session::config | :1082 Session::get_shm_provider
+src/api/builders/querier.rs  unstable   get builder: .source_info, .cancellation_token (the latter also #[cfg(feature = "unstable")])
+#
+# STABLE (usable without `unstable` and without `internal`):
+src/api/session.rs:3530        zenoh::open
+src/api/session.rs:895         Session::zid
+src/api/session.rs:1049        Session::info
+src/api/info.rs:68             SessionInfo::zid        | :85 routers_zid | :100 peers_zid
+src/api/session.rs:1108        Session::declare_subscriber
+src/api/session.rs:1150        Session::declare_queryable
+src/api/session.rs:1320        Session::put
+src/api/session.rs:1400        Session::get
+src/api/session.rs:1260        Session::liveliness
+src/api/builders/querier.rs:122   get builder: .target
+src/api/builders/querier.rs:135   get builder: .consolidation
+src/api/builders/querier.rs:154   get builder: .timeout
+src/api/builders/querier.rs:447   get builder: .payload
+src/api/builders/querier.rs:459   get builder: .parameters
+src/api/builders/query.rs        get builder: .encoding, .attachment, .congestion_control, .priority, .express
+                                 (provided by EncodingBuilderTrait / SampleBuilderTrait / QoSBuilderTrait, which are
+                                  `#[zenoh_macros::internal_trait]`; the methods themselves are callable without
+                                  the `internal` feature — MEASURED: the spike calls .encoding() on get and compiles
+                                  with neither "internal" nor "unstable")
+src/api/builders/queryable.rs:199   queryable builder: .complete
+src/api/queryable.rs:193        Query::selector        | :212 key_expr | :382 reply | :399 reply_err | :415 reply_del
+src/api/query.rs:116            Query payload accessor ReplyError::payload  | :128 ReplyError::encoding
+src/api/query.rs:172            Reply::result          | :177 result_mut | :182 into_result
+src/api/liveliness.rs:114       Liveliness::declare_token    | :150 declare_subscriber | :186 get
+src/api/liveliness.rs:296       LivelinessToken::undeclare
+src/api/builders/liveliness.rs:234   liveliness subscriber builder: .history
+src/api/config.rs:63            Config::from_json5
+src/api/sample.rs:243           Sample::key_expr | payload | encoding | kind
+src/api/handlers/fifo.rs:77     FifoChannelHandler::recv | :87 recv_timeout | :107 try_recv
+src/api/subscriber.rs:185       Subscriber::undeclare      | :221 key_expr
+src/api/queryable.rs:803        Queryable::key_expr        | :848 key_expr
+#
+# INTERNAL only (need the `internal` cargo feature; none of them is used by the product):
+src/api/builders/session.rs    session::init / InitBuilder, Session::downgrade / hlc / WeakSession
+src/lib.rs:1027                 pub mod internal, zenoh::internal::builders, zenoh::internal::runtime
+zenoh Cargo.toml                internal = ["zenoh-config/internal", "zenoh-keyexpr/internal", "zenoh-protocol/internal"]
+#
+# Whole-crate count of gate attributes in zenoh-1.9.0/src: unstable = 137, internal = 51
