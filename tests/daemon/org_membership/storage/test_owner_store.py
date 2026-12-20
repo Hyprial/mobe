@@ -1,4 +1,10 @@
-"""Local owner store (J22), personal-org removal (J10), and binding.json guard (J21)."""
+"""Local owner store (J22), personal-org removal (J10), and binding.json guard (J21).
+
+Decision (core boundary slice 7, 2026-12-20, #1338): ``LocalOwnerStore``,
+``OWNER_SCOPE_LOCAL``, ``OwnerScope``, ``OwnerStorePort`` and
+``OwnerStoreUnavailable`` are removed from the legacy ``mobe.daemon`` CLI-only
+forwarder and checked directly on ``mobe.core.domain.cells.kinds.org.membership``.
+"""
 from __future__ import annotations
 
 import importlib
@@ -70,7 +76,7 @@ def test_personal_org_symbols_and_module_are_removed() -> None:
 
 
 def test_local_owner_store_uses_mobe_home_state_and_exports_public_face(tmp_path: Path) -> None:
-    import mobe.daemon as daemon
+    import mobe.core.domain.cells.kinds.org.membership as membership
     from mobe.core.domain.cells.kinds.org.membership import (
         OWNER_SCOPE_LOCAL,
         LocalOwnerStore,
@@ -81,15 +87,15 @@ def test_local_owner_store_uses_mobe_home_state_and_exports_public_face(tmp_path
 
     store = LocalOwnerStore(tmp_path)
     assert isinstance(store, OwnerStorePort)
-    assert daemon.LocalOwnerStore is LocalOwnerStore
-    assert daemon.OWNER_SCOPE_LOCAL == OWNER_SCOPE_LOCAL
+    assert membership.LocalOwnerStore is LocalOwnerStore
+    assert membership.OWNER_SCOPE_LOCAL == OWNER_SCOPE_LOCAL
     assert {
         "OwnerStorePort",
         "OwnerScope",
         "OwnerStoreUnavailable",
         "LocalOwnerStore",
         "OWNER_SCOPE_LOCAL",
-    } <= set(daemon.__all__)
+    } <= set(membership.__all__)
 
     with pytest.raises(OwnerStoreUnavailable):
         store.open("")

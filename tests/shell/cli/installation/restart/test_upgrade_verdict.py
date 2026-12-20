@@ -90,7 +90,7 @@ def test_slow_supervised_restart_uses_the_upgrade_hard_cap(
 ) -> None:
     """A1-supervised: the real manager waits past 10s and 30s, then succeeds."""
 
-    from mobe.daemon import ServiceConfig, ServiceManager
+    from mobe.core.app.operations.service import ServiceConfig, ServiceManager
     import mobe.cli.commands.daemon.service as service_module
 
     events = _fake_upgrade(monkeypatch, tmp_path)
@@ -537,10 +537,10 @@ def test_import_drift_guard_rejects_every_module_loading_route(
 
     import mobe.daemon as daemon_facade
 
-    target = "mobe.core.app.configuration.home_guard"
+    target = "mobe.core.app.application.netendpoints.endpoints"
     primed = _REAL_PRIME_POST_INSTALL_IMPORTS() - {target}
     monkeypatch.delitem(sys.modules, target, raising=False)
-    monkeypatch.delitem(daemon_facade.__dict__, "live_daemon_pid", raising=False)
+    monkeypatch.delitem(daemon_facade.__dict__, "application_lock_wait_timeout", raising=False)
 
     class RejectUnprimedMobeModules:
         def find_spec(
@@ -559,11 +559,11 @@ def test_import_drift_guard_rejects_every_module_loading_route(
 
     with pytest.raises(ImportError, match="old process refused"):
         if route == "dunder-import":
-            builtins.__import__(target, fromlist=("live_daemon_pid",))
+            builtins.__import__(target, fromlist=("application_lock_wait_timeout",))
         elif route == "importlib":
             importlib.import_module(target)
         else:
-            getattr(daemon_facade, "live_daemon_pid")
+            getattr(daemon_facade, "application_lock_wait_timeout")
 
 
 def test_old_process_primes_the_complete_post_install_module_map() -> None:

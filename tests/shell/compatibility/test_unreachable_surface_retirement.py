@@ -1,4 +1,9 @@
-"""Permanent inventory gate for the big-bang unreachable-code retirement."""
+"""Permanent inventory gate for the big-bang unreachable-code retirement.
+
+Decision (core boundary slice 7, 2026-12-20, #1338): check ``DaemonApplication``
+from its owning ``mobe.core.app.application`` module while keeping the retired
+symbol absence check on ``mobe.daemon``.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ import mobe.core.edge.api.mcp as mcp
 import mobe.core.edge.adapters.transport.transport as transport
 from mobe import daemon
 from mobe.core.app import runtime
+from mobe.core.app.application import DaemonApplication
 from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
@@ -185,7 +191,7 @@ def test_retirement_gate_catches_from_import_alias_provenance(
 
 
 def test_public_imports_and_cli_expose_only_live_replacements() -> None:
-    assert daemon.DaemonApplication
+    assert DaemonApplication
     assert transport.ZenohTransport
     assert mcp.UnixDaemonConnection
     assert mcp.create_mcp_server
