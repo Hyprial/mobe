@@ -326,7 +326,7 @@ fn close_deadline_is_enforced_at_native_close_and_can_retry() {
     owner.close(Some(Duration::from_secs(1))).unwrap();
 }
 
-fn assert_health_fields(health: HealthSnapshot) {
+fn assert_health_fields(health: &HealthSnapshot) {
     assert!(health.generation >= 1);
 }
 
@@ -337,6 +337,6 @@ fn recovery_generation_is_monotonic() {
     let before = owner.health();
     owner.recover().unwrap();
     let after = owner.health();
-    assert_health_fields(before);
+    assert_health_fields(&before);
     assert!(after.generation > before.generation);
 }
