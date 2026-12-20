@@ -242,7 +242,7 @@ pub trait Session: Send {
 
 pub trait SessionFactory: Send + Sync {
     fn open(&self, config: &TransportConfig) -> TransportResult<Box<dyn Session>>;
-    fn close(&self, session: Box<dyn Session>, deadline: Option<Duration>) -> TransportResult<()>;
+    fn close(&self, session: &mut dyn Session, deadline: Option<Duration>) -> TransportResult<()>;
 }
 
 pub struct Registration {
@@ -288,11 +288,7 @@ impl SessionFactory for ZenohSessionFactory {
         Ok(Box::new(ZenohSession { session }))
     }
 
-    fn close(
-        &self,
-        mut session: Box<dyn Session>,
-        deadline: Option<Duration>,
-    ) -> TransportResult<()> {
+    fn close(&self, session: &mut dyn Session, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
     }
 }
@@ -708,12 +704,15 @@ impl Transport {
             .session
             .lock()
             .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
-        let Some(session) = session.take() else {
-            self.closed.store(true, Ordering::Release);
-            return Ok(());
+        let result = match session.as_mut() {
+            Some(session) => self.factory.close(session.as_mut(), deadline),
+            None => {
+                self.closed.store(true, Ordering::Release);
+                return Ok(());
+            }
         };
-        let result = self.factory.close(session, deadline);
         if result.is_ok() {
+            session.take();
             self.closed.store(true, Ordering::Release);
         }
         result

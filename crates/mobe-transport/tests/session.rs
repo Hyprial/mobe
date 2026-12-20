@@ -65,6 +65,32 @@ struct RecordingFactory {
     calls: Calls,
 }
 
+#[derive(Clone, Default)]
+struct FlakyCloseFactory {
+    attempts: Arc<Mutex<u32>>,
+}
+
+impl SessionFactory for FlakyCloseFactory {
+    fn open(&self, _config: &TransportConfig) -> Result<Box<dyn Session>, TransportError> {
+        Ok(Box::new(RecordingSession {
+            calls: Calls::default(),
+        }))
+    }
+
+    fn close(
+        &self,
+        session: &mut dyn Session,
+        deadline: Option<Duration>,
+    ) -> Result<(), TransportError> {
+        let mut attempts = self.attempts.lock().unwrap();
+        *attempts += 1;
+        if *attempts == 1 {
+            return Err(TransportError::Native("close failed".to_owned()));
+        }
+        session.close(deadline)
+    }
+}
+
 impl SessionFactory for RecordingFactory {
     fn open(&self, _config: &TransportConfig) -> Result<Box<dyn Session>, TransportError> {
         Ok(Box::new(RecordingSession {
@@ -74,7 +100,7 @@ impl SessionFactory for RecordingFactory {
 
     fn close(
         &self,
-        mut session: Box<dyn Session>,
+        session: &mut dyn Session,
         deadline: Option<Duration>,
     ) -> Result<(), TransportError> {
         session.close(deadline)
@@ -158,6 +184,27 @@ fn close_forwards_the_deadline_to_the_session_factory() {
     transport.close(deadline).unwrap();
 
     assert_eq!(*calls.closes.lock().unwrap(), vec![deadline]);
+    assert_eq!(
+        transport.health().state,
+        mobe_transport::SessionState::Closed
+    );
+}
+
+#[test]
+fn close_failure_keeps_the_session_for_retry() {
+    let factory = FlakyCloseFactory::default();
+    let attempts = Arc::clone(&factory.attempts);
+    let transport = Transport::with_factory(TransportConfig::default(), Arc::new(factory)).unwrap();
+
+    assert_eq!(
+        transport.close(Some(Duration::from_millis(250))),
+        Err(TransportError::Native("close failed".to_owned()))
+    );
+    assert_eq!(transport.health().state, mobe_transport::SessionState::Open);
+
+    transport.close(Some(Duration::from_millis(250))).unwrap();
+
+    assert_eq!(*attempts.lock().unwrap(), 2);
     assert_eq!(
         transport.health().state,
         mobe_transport::SessionState::Closed
