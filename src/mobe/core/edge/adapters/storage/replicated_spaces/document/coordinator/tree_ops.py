@@ -105,7 +105,7 @@ from typing import Any, Callable, Mapping, TypeVar
 
 from pycrdt import Map
 
-from mobe.kernel import ORGFS_URI_PREFIX
+from mobe.kernel import ORGFS_CONTENT_PENDING, ORGFS_URI_PREFIX
 from mobe.core.edge.adapters.storage.replicated_spaces.api import (
     ChangeEvent,
     NodeInfo,
@@ -784,7 +784,7 @@ class StateTreeOps:
         try:
             return call()
         except OrgFsError as error:
-            if error.code == "content-pending" and "suggestedHolders" in error.details:
+            if error.code == ORGFS_CONTENT_PENDING and "suggestedHolders" in error.details:
                 error.details["suggestedHolders"] = self._holder_hints(space_id)
             raise
         finally:
