@@ -40,6 +40,18 @@
 #   publishes clients-<track>-<sha7>-candidate (2026-12-21), so a candidate run never
 #   shares a tag with the formal release of the same SHA. release-desktop.yml reads the
 #   tag of the signing mode it was dispatched with.
+# - That prerelease is never rewritten (five-platform design P2, #1605): an asset already
+#   present with identical bytes is skipped, any asset with different bytes fails the job
+#   before the first upload, missing assets are added, and a readback checks every name
+#   and size. The title and notes are those of the first publication. Android versionCode
+#   and the iOS build number change on every run, so a second package-clients run for the
+#   same track, signing mode and SHA fails here by design, and so does a single-platform
+#   run after a published one (SHA256SUMS and clients-manifest.json differ). A run with a
+#   failed platform publishes nothing, because manifest is skipped, so a failure is resumed
+#   on that run with a rerun of the failed jobs. To replace a prerelease on purpose, a
+#   maintainer deletes it first; the workflow never deletes or edits one. The rule lives
+#   in this step, not in a script, because the job checks out the source SHA and older
+#   commits lack any new script.
 # - Security: all external actions pinned to full 40-char commit SHAs; top-level permissions are
 #   contents: read; only release requests contents: write; checkout uses persist-credentials: false;
 #   no caching or credential uploads in desktop-macos-signed.
@@ -1125,8 +1137,30 @@ jobs:
               echo "refusing to overwrite non-prerelease tag: $tag" >&2
               exit 1
             fi
-            gh release edit "$tag" --prerelease --title "$title" --notes-file "$notes"
-            gh release upload "$tag" --clobber "${assets[@]}"
+            existing="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+            held="$RUNNER_TEMP/release-held"
+            mkdir -p "$held"
+            missing=()
+            differ=0
+            for path in "${assets[@]}"; do
+              name="${path##*/}"
+              if grep -Fxq -- "$name" <<<"$existing"; then
+                gh release download "$tag" --pattern "$name" --dir "$held"
+                if ! cmp -s -- "$path" "$held/$name"; then
+                  echo "Release $tag already holds different bytes for $name" >&2
+                  differ=1
+                fi
+              else
+                missing+=("$path")
+              fi
+            done
+            if [[ "$differ" != 0 ]]; then
+              echo "refusing to replace assets of $tag; nothing was uploaded" >&2
+              exit 1
+            fi
+            if [[ "${#missing[@]}" -gt 0 ]]; then
+              gh release upload "$tag" "${missing[@]}"
+            fi
           else
             gh release create "$tag" \
               --target "$SOURCE_SHA" \
@@ -1135,3 +1169,8 @@ jobs:
               --notes-file "$notes" \
               "${assets[@]}"
           fi
+          readback="$(gh release view "$tag" --json assets --jq '.assets[] | "\(.name)\t\(.size)"')"
+          for path in "${assets[@]}"; do
+            grep -Fxq -- "${path##*/}"$'\t'"$(wc -c < "$path" | tr -d " ")" <<<"$readback" \
+              || { echo "Release $tag readback lacks ${path##*/} at its size" >&2; exit 1; }
+          done
