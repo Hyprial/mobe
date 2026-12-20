@@ -31,6 +31,8 @@ def _observe(entries, method):
         if name != method:
             return handshake(name, params, **kwargs)
         observed.append(kwargs["timeout"])
+        if method == "targets":
+            return {"targets": []}
         return _LOGGED_OUT if method == "auth.logout" else _JOINED
 
     return request, observed
@@ -104,6 +106,12 @@ def test_an_undeclared_method_keeps_the_carrier_default_and_its_digest_fields():
     assert declaration_document(declared)["methods"][0]["timeoutSeconds"] == 60
 
 
+def test_directory_check_shares_the_declared_timeout(tmp_path, monkeypatch):
+    result, observed, server = _invoke(tmp_path, monkeypatch, _entries(), "targets", {"kind": "user"})
+    assert result.status == 200 and observed == [43.0]
+    assert server._view.routes["targets"].public_json()["timeoutSeconds"] == 45
+
+
 def test_declared_method_deadlines_match_the_contract():
     declared = {
         method["name"]: method["timeoutSeconds"]
@@ -118,6 +126,7 @@ def test_declared_method_deadlines_match_the_contract():
         "org.join.preview": 60,
         "org.leave": 60,
         "org.request": 60,
+        "targets": 45,
     }
 
 

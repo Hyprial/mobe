@@ -49,6 +49,7 @@ _TARGET = {
 TARGETS_SPEC = MethodSpec(
     name="targets",
     owner="daemon.messaging.directory",
+    call_timeout_seconds=45,
     params_schema={
         "type": "object",
         "properties": {

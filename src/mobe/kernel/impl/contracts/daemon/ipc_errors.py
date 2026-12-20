@@ -348,6 +348,10 @@ class IpcTimeoutError(TransientDaemonError):
 
     CODE = IPC_TIMEOUT
 
+    def __init__(self, message: str, data: Any | None = None, *, before_send: bool = False) -> None:
+        super().__init__(message, data)
+        self.before_send = before_send
+
 
 #: The frozen code -> class view of the transient registry.
 TRANSIENT_CODE_CLASSES: Mapping[str, type[TransientDaemonError]] = MappingProxyType(
