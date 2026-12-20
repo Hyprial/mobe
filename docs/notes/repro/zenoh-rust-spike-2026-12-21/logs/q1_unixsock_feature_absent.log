@@ -1,0 +1,13 @@
+# same source/profile, features = [transport_tcp, unstable] (no transport_unixsock-stream); captures the Windows-equivalent code path on Linux
+##### cargo build --release WITHOUT transport_unixsock-stream (features = transport_tcp + unstable; same profile, same lib.rs)
+   Compiling zenoh-plugin-trait v1.9.0
+   Compiling zspike v0.1.0 (/tmp/zenoh-spike-20261221/nounix)
+    Finished `release` profile [optimized] target(s) in 48.80s
+ELAPSED=48.86 s USER=314.13 s SYS=33.67 s MAXRSS=1274300 KB
+SO_BYTES=14640184
+STRIPPED_BYTES=10866776
+##### behaviour with a unixsock-stream endpoint when the feature is absent (same code path as a Windows build)
+CASE listen unixsock    -> ERROR after 0.8 ms: RuntimeError: Unicast not supported for unixsock-stream protocol at <registry>/src/mirrors.ustc.edu.cn-38d0e5eb5da2abae/zenoh-link-1.9.0/src/lib.rs:183.
+CASE connect unixsock   -> ERROR after 0.1 ms: RuntimeError: Unicast not supported for unixsock-stream protocol at <registry>/src/mirrors.ustc.edu.cn-38d0e5eb5da2abae/zenoh-link-1.9.0/src/lib.rs:183.
+CASE listen tcp         -> OPENED {'open_ms': 0.1, 'zid': 'c04f0258d8bf2001d79dd7a264eef9b1'}
+SCRIPT_EXIT=0

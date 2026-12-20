@@ -158,7 +158,7 @@ def poll_waiting(app, pending, cancel):
     return True
 
 
-def offer_to_new_device(app, root: str, fs) -> None:
+def offer_to_new_device(app, root: str, fs, *, polls=None) -> None:
     """Offer an existing replica when a new owner device publishes its address."""
     from ..binding import resolve_org_acl_space
     from ..request.address import decode_address_v2
@@ -172,11 +172,18 @@ def offer_to_new_device(app, root: str, fs) -> None:
     now = time.monotonic()
     due = getattr(admission, "_replica_due", {})
     if now < due.get(root, 0):
+        if polls is not None:
+            polls.not_due()
         return
     admission._replica_due = due
     due[root] = now + 60
     prior = getattr(admission, "_previous_routes", {})
-    locator = prior.get(root) or admission.org_registry_claim().get_join_address(root, timeout=5)
+    locator = prior.get(root)
+    if not locator:
+        def lookup():
+            return admission.org_registry_claim().get_join_address(root, timeout=5)
+
+        locator = lookup() if polls is None else polls.query("registry", lookup)
     if not locator:
         return
     address = decode_address_v2(locator)

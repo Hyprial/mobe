@@ -1,0 +1,94 @@
+##### noop rebuild (nothing changed)
+    Finished `release` profile [optimized] target(s) in 0.09s
+WALL=0.11 s  USER=0.07 s  SYS=0.04 s  MAXRSS=73916 KB
+EXIT=0
+##### incremental rebuild (only src/lib.rs touched)
+cores=32 load_before=2.96 1.95 1.33
+    Finished `release` profile [optimized] target(s) in 2.70s
+WALL=2.73 s  USER=13.65 s  SYS=0.65 s  MAXRSS=527792 KB
+EXIT=0
+##### incremental rebuild #2 (second touch, warm)
+cores=32 load_before=2.89 1.95 1.33
+    Finished `release` profile [optimized] target(s) in 2.72s
+WALL=2.75 s  USER=13.84 s  SYS=0.64 s  MAXRSS=529300 KB
+EXIT=0
+##### baseline (pyo3 hello, no zenoh) clean build
+     Removed 0 files
+cores=32 load_before=2.89 1.95 1.33
+    Finished `release` profile [optimized] target(s) in 6.17s
+WALL=6.19 s  USER=10.59 s  SYS=1.73 s  MAXRSS=402072 KB
+EXIT=0
+-rwxrwxr-x 2 <user> <user> 532480 Dec 20 16:20 target/release/libzbase.so
+
+##### sizes
+FILE                              BYTES          KiB          MiB
+zspike.so                      14971544      14620.6        14.28
+zspike.stripped.so             11081528      10821.8        10.57
+zbase.so                         532480        520.0         0.51
+zbase.stripped.so                401680        392.3         0.38
+eclipse.so                     30835864      30113.1        29.41
+eclipse.stripped.so            23323056      22776.4        22.24
+
+##### text / data section breakdown (unstripped)
+== zspike.so
+  .rela.dyn                    528360
+  .rela.plt                        96
+  .rodata                      488128
+  .gcc_except_table            803424
+  .eh_frame_hdr                140796
+  .eh_frame                    953484
+  .text                       7766992
+  .data.rel.ro                 340152
+  .data                         28976
+  .bss                            432
+  .comment                        177
+== zbase.so
+  .rela.dyn                     20040
+  .rela.plt                        72
+  .gcc_except_table             26304
+  .rodata                       23216
+  .eh_frame_hdr                  5380
+  .eh_frame                     27896
+  .text                        275744
+  .data.rel.ro                   8296
+  .data                          2872
+  .bss                            168
+  .comment                        177
+== eclipse.so
+  .rela.dyn                    990744
+  .rela.plt                       216
+  .gcc_except_table           1206348
+  .rodata                     1334024
+  .eh_frame_hdr                288836
+  .eh_frame                   1998236
+  .text                      16734319
+  .data.rel.ro                 668904
+  .data                         46880
+  .bss                          11060
+  .comment                        231
+
+##### linked shared libraries (DT_NEEDED)
+== zspike.so
+  (NEEDED) Shared library: [libgcc_s.so.1]
+  (NEEDED) Shared library: [libm.so.6]
+  (NEEDED) Shared library: [libc.so.6]
+  (NEEDED) Shared library: [ld-linux-x86-64.so.2]
+== eclipse.so
+  (NEEDED) Shared library: [libdl.so.2]
+  (NEEDED) Shared library: [libgcc_s.so.1]
+  (NEEDED) Shared library: [librt.so.1]
+  (NEEDED) Shared library: [libpthread.so.0]
+  (NEEDED) Shared library: [libm.so.6]
+  (NEEDED) Shared library: [libc.so.6]
+  (NEEDED) Shared library: [ld-linux-x86-64.so.2]
+== zbase.so
+  (NEEDED) Shared library: [libgcc_s.so.1]
+  (NEEDED) Shared library: [libc.so.6]
+  (NEEDED) Shared library: [ld-linux-x86-64.so.2]
+
+##### GLIBC / GLIBCXX versioned symbols required (max)
+== zspike.so
+  GLIBC max = 2.34
+== eclipse.so
+  GLIBC max = 2.16
+SCRIPT_EXIT=0

@@ -1,0 +1,258 @@
+[
+ {
+  "case": "sub",
+  "transport": "tcp",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "sub",
+  "transport": "tcp",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "pub",
+  "transport": "tcp",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "pub",
+  "transport": "tcp",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "qable",
+  "transport": "tcp",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 14,
+  "failed": []
+ },
+ {
+  "case": "qable",
+  "transport": "tcp",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 14,
+  "failed": []
+ },
+ {
+  "case": "querier",
+  "transport": "tcp",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 16,
+  "failed": []
+ },
+ {
+  "case": "querier",
+  "transport": "tcp",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 16,
+  "failed": []
+ },
+ {
+  "case": "live_declare",
+  "transport": "tcp",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_declare",
+  "transport": "tcp",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_watch",
+  "transport": "tcp",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_watch",
+  "transport": "tcp",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_history",
+  "transport": "tcp",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_history",
+  "transport": "tcp",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "events",
+  "transport": "tcp",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "events",
+  "transport": "tcp",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "sub",
+  "transport": "unixsock-stream",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "sub",
+  "transport": "unixsock-stream",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "pub",
+  "transport": "unixsock-stream",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "pub",
+  "transport": "unixsock-stream",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "qable",
+  "transport": "unixsock-stream",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 14,
+  "failed": []
+ },
+ {
+  "case": "qable",
+  "transport": "unixsock-stream",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 14,
+  "failed": []
+ },
+ {
+  "case": "querier",
+  "transport": "unixsock-stream",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 16,
+  "failed": []
+ },
+ {
+  "case": "querier",
+  "transport": "unixsock-stream",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 16,
+  "failed": []
+ },
+ {
+  "case": "live_declare",
+  "transport": "unixsock-stream",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_declare",
+  "transport": "unixsock-stream",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_watch",
+  "transport": "unixsock-stream",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_watch",
+  "transport": "unixsock-stream",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_history",
+  "transport": "unixsock-stream",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "live_history",
+  "transport": "unixsock-stream",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 5,
+  "failed": []
+ },
+ {
+  "case": "events",
+  "transport": "unixsock-stream",
+  "listener": "rust",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ },
+ {
+  "case": "events",
+  "transport": "unixsock-stream",
+  "listener": "py",
+  "pass": true,
+  "n_checks": 9,
+  "failed": []
+ }
+]

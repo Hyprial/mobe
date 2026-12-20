@@ -1,0 +1,76 @@
+# cargo tree -i <crate> against the final lockfile (zenoh 1.9.0, default-features=false, features=[transport_tcp, transport_unixsock-stream, unstable]; pyo3 0.30 abi3-py312)
+# captured 2026-12-21 on the spike build host against the final Cargo.lock. `error: package ID specification X did not match any packages` = X is not in the dependency graph at all.
+--- cargo tree -i ring
+error: package ID specification `ring` did not match any packages
+
+help: a package with a similar name exists: `rand`
+--- cargo tree -i aws-lc-sys
+error: package ID specification `aws-lc-sys` did not match any packages
+--- cargo tree -i rustls
+error: package ID specification `rustls` did not match any packages
+
+help: a package with a similar name exists: `subtle`
+--- cargo tree -i psm
+psm v0.1.32
+├── pest_stack_guard v1.0.1
+│   └── pest v2.9.7
+│       ├── json5 v0.4.1
+│       │   ├── validated_struct v2.2.0
+│       │   │   └── zenoh-config v1.9.0
+│       │   │       ├── zenoh v1.9.0
+│       │   │       │   └── zspike v0.1.0 (/tmp/zenoh-spike-20261221)
+│       │   │       ├── zenoh-link v1.9.0
+│       │   │       │   ├── zenoh v1.9.0 (*)
+│       │   │       │   └── zenoh-transport v1.9.0
+│       │   │       │       └── zenoh v1.9.0 (*)
+│       │   │       ├── zenoh-link-tcp v1.9.0
+│       │   │       │   └── zenoh-link v1.9.0 (*)
+│       │   │       ├── zenoh-plugin-trait v1.9.0
+│       │   │       │   └── zenoh v1.9.0 (*)
+│       │   │       └── zenoh-transport v1.9.0 (*)
+│       │   ├── zenoh v1.9.0 (*)
+│       │   └── zenoh-config v1.9.0 (*)
+│       ├── pest_derive v2.9.7 (proc-macro)
+│       │   └── json5 v0.4.1 (*)
+│       ├── pest_generator v2.9.7
+│       │   └── pest_derive v2.9.7 (proc-macro) (*)
+│       └── pest_meta v2.9.7
+│           └── pest_generator v2.9.7 (*)
+└── stacker v0.1.25
+    └── pest_stack_guard v1.0.1 (*)
+--- cargo tree -i stacker
+stacker v0.1.25
+└── pest_stack_guard v1.0.1
+    └── pest v2.9.7
+        ├── json5 v0.4.1
+        │   ├── validated_struct v2.2.0
+        │   │   └── zenoh-config v1.9.0
+        │   │       ├── zenoh v1.9.0
+        │   │       │   └── zspike v0.1.0 (/tmp/zenoh-spike-20261221)
+        │   │       ├── zenoh-link v1.9.0
+        │   │       │   ├── zenoh v1.9.0 (*)
+        │   │       │   └── zenoh-transport v1.9.0
+        │   │       │       └── zenoh v1.9.0 (*)
+        │   │       ├── zenoh-link-tcp v1.9.0
+        │   │       │   └── zenoh-link v1.9.0 (*)
+        │   │       ├── zenoh-plugin-trait v1.9.0
+        │   │       │   └── zenoh v1.9.0 (*)
+        │   │       └── zenoh-transport v1.9.0 (*)
+        │   ├── zenoh v1.9.0 (*)
+        │   └── zenoh-config v1.9.0 (*)
+        ├── pest_derive v2.9.7 (proc-macro)
+        │   └── json5 v0.4.1 (*)
+        ├── pest_generator v2.9.7
+        │   └── pest_derive v2.9.7 (proc-macro) (*)
+        └── pest_meta v2.9.7
+            └── pest_generator v2.9.7 (*)
+--- cargo tree -i nix
+nix v0.29.0
+└── zenoh-link-unixsock_stream v1.9.0
+    └── zenoh-link v1.9.0
+        ├── zenoh v1.9.0
+        │   └── zspike v0.1.0 (/tmp/zenoh-spike-20261221)
+        └── zenoh-transport v1.9.0
+            └── zenoh v1.9.0 (*)
+--- cargo tree -e normal,build (line count)
+298

@@ -1,0 +1,28 @@
+# Reply-key rule (MEASURED). Python queryables on the keys below answered a Rust querier; each queryable tried to
+# reply under the given key and recorded whether zenoh accepted it. (qrule_py.log + qonce_py.log + qonce_rust.log)
+## queryable side: declared key, query key, reply key -> accepted / refused
+  declared_on=spike/q/py       query_key=spike/q/py           parameters=''             replied_on=spike/q/py             -> ACCEPTED
+  declared_on=spike/q/py       query_key=spike/q/py           parameters='flag=1&x=2'   replied_on=spike/q/py             -> ACCEPTED
+  declared_on=spike/q/py       query_key=spike/q/**           parameters=''             replied_on=spike/q/**             -> ACCEPTED
+  declared_on=spike/q/sib/**   query_key=spike/q/**           parameters=''             replied_on=spike/q/other          -> ACCEPTED
+  declared_on=spike/q/sub      query_key=spike/q/**           parameters=''             replied_on=spike/q/sub/answer     -> ACCEPTED
+  declared_on=spike/q/star/**  query_key=spike/q/**           parameters=''             replied_on=spike/q/star/a/b/c     -> ACCEPTED
+  declared_on=spike/q/star/**  query_key=spike/**             parameters=''             replied_on=spike/q/star/a/b/c     -> ACCEPTED
+  declared_on=spike/q/sib/**   query_key=spike/**             parameters=''             replied_on=spike/q/other          -> ACCEPTED
+  declared_on=spike/q/sub      query_key=spike/**             parameters=''             replied_on=spike/q/sub/answer     -> ACCEPTED
+  declared_on=spike/q/py       query_key=spike/**             parameters=''             replied_on=spike/**               -> ACCEPTED
+  declared_on=spike/q/star/**  query_key=spike/q/star/a/b/c   parameters=''             replied_on=spike/q/star/a/b/c     -> ACCEPTED
+  declared_on=spike/q/star/**  query_key=spike/q/star         parameters=''             replied_on=spike/q/star/a/b/c     -> REFUSED
+  declared_on=spike/q/sub      query_key=spike/q/sub          parameters=''             replied_on=spike/q/sub/answer     -> REFUSED
+## the same Query handle used several times (python queryable -> rust querier): replier log
+QLOG {"step": "first", "reply_on": "t/twice", "result": "ACCEPTED"}
+QLOG {"step": "second", "reply_on": "t/twice", "result": "ACCEPTED"}
+QLOG {"step": "bad", "reply_on": "t/bad-then-good/sub", "result": "REFUSED", "err": "Attempted to reply on `t/bad-then-good/sub`, which does not intersect "}
+QLOG {"step": "good", "reply_on": "t/bad-then-good", "result": "ACCEPTED"}
+QLOG {"step": "good", "reply_on": "t/good-then-bad", "result": "ACCEPTED"}
+QLOG {"step": "bad", "reply_on": "t/good-then-bad/sub", "result": "REFUSED", "err": "Attempted to reply on `t/good-then-bad/sub`, which does not intersect "}
+QLOG {"step": "good", "reply_on": "t/good-then-del", "result": "ACCEPTED"}
+QLOG {"step": "reply_del", "result": "ACCEPTED"}
+QLOG {"step": "reply_del", "result": "ACCEPTED"}
+## ... and what the rust querier received per query key
+QUERIER_RECEIVED {"twice": ["first", "second"], "bad-then-good": ["good"], "good-then-bad": ["good"], "good-then-del": ["good", ""], "only-del": [""]}

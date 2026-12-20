@@ -1,0 +1,44 @@
+##### A) handover runtime: ZENOH_RUNTIME=(app:(worker_threads:2),acc:(handover:app),tx:(handover:app),rx:(handover:app),net:(handover:app))
+[PASS] tcp               sub           listener=rust checks=9
+[PASS] tcp               sub           listener=py   checks=9
+[PASS] tcp               pub           listener=rust checks=9
+[PASS] tcp               pub           listener=py   checks=9
+[PASS] tcp               qable         listener=rust checks=14
+[PASS] tcp               qable         listener=py   checks=14
+[PASS] tcp               querier       listener=rust checks=16
+[PASS] tcp               querier       listener=py   checks=16
+[PASS] tcp               live_declare  listener=rust checks=5
+[PASS] tcp               live_declare  listener=py   checks=5
+[PASS] tcp               live_watch    listener=rust checks=5
+[PASS] tcp               live_watch    listener=py   checks=5
+[PASS] tcp               live_history  listener=rust checks=5
+[PASS] tcp               live_history  listener=py   checks=5
+[PASS] tcp               events        listener=rust checks=9
+[PASS] tcp               events        listener=py   checks=9
+[PASS] unixsock-stream   sub           listener=rust checks=9
+[PASS] unixsock-stream   sub           listener=py   checks=9
+[PASS] unixsock-stream   pub           listener=rust checks=9
+[PASS] unixsock-stream   pub           listener=py   checks=9
+[PASS] unixsock-stream   qable         listener=rust checks=14
+[PASS] unixsock-stream   qable         listener=py   checks=14
+[PASS] unixsock-stream   querier       listener=rust checks=16
+[PASS] unixsock-stream   querier       listener=py   checks=16
+[PASS] unixsock-stream   live_declare  listener=rust checks=5
+[PASS] unixsock-stream   live_declare  listener=py   checks=5
+[PASS] unixsock-stream   live_watch    listener=rust checks=5
+[PASS] unixsock-stream   live_watch    listener=py   checks=5
+[PASS] unixsock-stream   live_history  listener=rust checks=5
+[PASS] unixsock-stream   live_history  listener=py   checks=5
+[PASS] unixsock-stream   events        listener=rust checks=9
+[PASS] unixsock-stream   events        listener=py   checks=9
+
+SUMMARY: 32/32 cases PASS (0 FAIL)
+HANDOVER_EXIT=0
+##### B) default runtime, 6 repeats (pass counts per run)
+rep1 exit=0 SUMMARY: 32/32 cases PASS (0 FAIL) 
+rep2 exit=0 SUMMARY: 32/32 cases PASS (0 FAIL) 
+rep3 exit=0 SUMMARY: 32/32 cases PASS (0 FAIL) 
+rep4 exit=0 SUMMARY: 32/32 cases PASS (0 FAIL) 
+rep5 exit=0 SUMMARY: 32/32 cases PASS (0 FAIL) 
+rep6 exit=0 SUMMARY: 32/32 cases PASS (0 FAIL) 
+SCRIPT_EXIT=0

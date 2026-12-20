@@ -1,0 +1,4 @@
+   Compiling zspike v0.1.0 (/tmp/zenoh-spike-20261221)
+    Finished `release` profile [optimized] target(s) in 2.72s
+WALL=2.75 s  USER=13.84 s  SYS=0.64 s  MAXRSS=529300 KB
+EXIT=0

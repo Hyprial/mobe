@@ -1,0 +1,22 @@
+timeout = 1500 ms everywhere; 3 runs per cell; cells show [latency_ms, replies]
+=== querier=py   queryable=py  
+   c/fast  auto      2 ms n=1      2 ms n=1      2 ms n=1
+   c/fast  none      2 ms n=1      2 ms n=1      2 ms n=1
+   c/slow  auto    302 ms n=1    302 ms n=1    302 ms n=1
+   c/slow  none    302 ms n=1    301 ms n=1    302 ms n=1
+=== querier=rust queryable=py  
+   c/fast  auto      0 ms n=1      0 ms n=1      0 ms n=1
+   c/fast  none      0 ms n=1      0 ms n=1      0 ms n=1
+   c/slow  auto    301 ms n=1    301 ms n=1    301 ms n=1
+   c/slow  none    300 ms n=1    301 ms n=1    300 ms n=1
+=== querier=py   queryable=rust
+   c/fast  auto      6 ms n=1      4 ms n=1      4 ms n=1
+   c/fast  none      4 ms n=1      4 ms n=1      4 ms n=1
+   c/slow  auto   1501 ms n=2   1502 ms n=2   1501 ms n=2
+   c/slow  none   1502 ms n=2   1501 ms n=2   1501 ms n=2
+=== querier=rust queryable=rust
+   c/fast  auto      3 ms n=1      3 ms n=1      3 ms n=1
+   c/fast  none      3 ms n=1      3 ms n=1      3 ms n=1
+   c/slow  auto   1501 ms n=2   1501 ms n=2   1500 ms n=2
+   c/slow  none   1501 ms n=2   1502 ms n=2   1501 ms n=2
+DONE_0

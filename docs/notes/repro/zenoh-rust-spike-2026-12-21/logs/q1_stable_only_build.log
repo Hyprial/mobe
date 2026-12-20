@@ -1,0 +1,44 @@
+stable-only variant written: stable
+##### build (clean): zenoh features = [transport_tcp, transport_unixsock-stream], NO unstable
+    Finished `release` profile [optimized] target(s) in 48.11s
+ELAPSED=48.17 s USER=298.23 s SYS=33.34 s MAXRSS=1257704 KB
+SO_BYTES=14665792
+STRIPPED_BYTES=10876008
+##### stubs raise NotImplementedError, and the stable API still opens a session
+session open ok, zid: cc7a3dc9f903c078f859730a74e2a067 | peers_zid: []
+transport_events_listener: NotImplementedError: transport_events_listener needs zenoh feature `unstable` (stable-only build)
+link_events_listener: NotImplementedError: link_events_listener needs zenoh feature `unstable` (stable-only build)
+scripts_stable.sh: 1: events: not found
+##### interop matrix with the stable-only build, all cases except  (needs unstable)
+[PASS] tcp               sub           listener=rust checks=9
+[PASS] tcp               sub           listener=py   checks=9
+[PASS] tcp               pub           listener=rust checks=9
+[PASS] tcp               pub           listener=py   checks=9
+[PASS] tcp               qable         listener=rust checks=14
+[PASS] tcp               qable         listener=py   checks=14
+[PASS] tcp               querier       listener=rust checks=16
+[PASS] tcp               querier       listener=py   checks=16
+[PASS] tcp               live_declare  listener=rust checks=5
+[PASS] tcp               live_declare  listener=py   checks=5
+[PASS] tcp               live_watch    listener=rust checks=5
+[PASS] tcp               live_watch    listener=py   checks=5
+[PASS] tcp               live_history  listener=rust checks=5
+[PASS] tcp               live_history  listener=py   checks=5
+[PASS] unixsock-stream   sub           listener=rust checks=9
+[PASS] unixsock-stream   sub           listener=py   checks=9
+[PASS] unixsock-stream   pub           listener=rust checks=9
+[PASS] unixsock-stream   pub           listener=py   checks=9
+[PASS] unixsock-stream   qable         listener=rust checks=14
+[PASS] unixsock-stream   qable         listener=py   checks=14
+[PASS] unixsock-stream   querier       listener=rust checks=16
+[PASS] unixsock-stream   querier       listener=py   checks=16
+[PASS] unixsock-stream   live_declare  listener=rust checks=5
+[PASS] unixsock-stream   live_declare  listener=py   checks=5
+[PASS] unixsock-stream   live_watch    listener=rust checks=5
+[PASS] unixsock-stream   live_watch    listener=py   checks=5
+[PASS] unixsock-stream   live_history  listener=rust checks=5
+[PASS] unixsock-stream   live_history  listener=py   checks=5
+
+SUMMARY: 28/28 cases PASS (0 FAIL)
+STABLE_MATRIX_EXIT=0
+SCRIPT_EXIT=0
