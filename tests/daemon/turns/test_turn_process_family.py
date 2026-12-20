@@ -5,11 +5,13 @@ from __future__ import annotations
 import pytest
 
 from mobe.core.runtime.harness import (
-    BaseTurnProcess,
-    ConcurrentTurnProcess,
     PythonHarnessProcess,
     SequentialTurnProcess,
     StreamingTurnProcess,
+)
+from mobe.core.runtime.ports import (
+    BaseTurnProcess,
+    ConcurrentTurnProcess,
 )
 
 

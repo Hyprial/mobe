@@ -14,6 +14,7 @@ Decision record (S4 unified start, 2026-11-27 design; merged 2026-12-03)
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import pytest
@@ -199,7 +200,7 @@ def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host,
         return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
                                     mobe_home=app.mobe_home, state_dir=app.state_dir)
 
-    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel, actor_host_fallback=standalone_actor_host_registry)
+    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
     lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
     try:
         started = app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'mode': 'interactive', 'cwd': str(tmp_path)})

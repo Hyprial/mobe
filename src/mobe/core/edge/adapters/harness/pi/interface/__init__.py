@@ -13,7 +13,7 @@ from ..loader import PiSdkLaunch, pi_sdk_launch_from_spec
 from ..session import pi_session_id
 
 if TYPE_CHECKING:
-    from mobe.identity import AgentRuntimeContext
+    from mobe.core.runtime.ports.interface import AgentRuntimeContext
     from mobe.kernel import HarnessLaunchSpec
 
 __all__ = ['MODEL_START_FAILURES', 'pi_session_id', 'prepare_pi_terminal']

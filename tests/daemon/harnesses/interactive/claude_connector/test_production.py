@@ -1,4 +1,5 @@
 """Production Claude connector lifecycle through the HarnessLauncher dispatch table."""
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
@@ -88,7 +89,7 @@ def rig(tmp_path_factory, authority):
         def channel(spec):
             return build_worker_channel(actor='agent:owner:node:worker', session_ref=spec.session_ref or str(uuid4()),
                                         mobe_home=tmp_path, state_dir=app.state_dir, runtime_context=context)
-        return connector, HarnessLauncher(interactive_connectors={harness: connector}, worker_channel_factory=channel, actor_host_fallback=standalone_actor_host_registry)
+        return connector, HarnessLauncher(interactive_connectors={harness: connector}, worker_channel_factory=channel, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
 
     yield SimpleNamespace(boot=boot, spec=spec, desired=desired, host=supervisor)
     for connector in connectors:

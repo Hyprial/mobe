@@ -40,15 +40,13 @@ from mobe.kernel import (
     private_metadata_violation,
 )
 
-from mobe.identity import (
+from mobe.core.runtime.ports.interface import (
     AgentConfigError,
+    AgentRuntimeContext,
     NativeCredentialError,
     prepare_legacy_claude_native_root,
-    verify_native_projection,
-)
-from mobe.identity import (
-    AgentRuntimeContext,
     validate_shared_credential_binding,
+    verify_native_projection,
 )
 
 CLAUDE_RUNTIME_ENVIRONMENT = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
@@ -181,7 +179,11 @@ def claude_runtime_session_file(
 
     if context.harness != "claude":
         raise ClaudeRuntimeError("Claude session locator requires harness 'claude'")
-    from mobe.core.engine.transfer.archive.session_files import claude_project_dir_name
+    from mobe.core.runtime.ports.interface import (
+        SessionFileAmbiguous,
+        SessionFileNotFound,
+        claude_project_dir_name,
+    )
 
     projects = context.roots.session_root
     direct = projects / claude_project_dir_name(cwd) / f"{session_id}.jsonl"
@@ -189,14 +191,10 @@ def claude_runtime_session_file(
         return direct
     matches = sorted(projects.glob(f"*/{session_id}.jsonl"))
     if not matches:
-        from mobe.core.engine.transfer.archive.session_files import SessionFileNotFound
-
         raise SessionFileNotFound(
             f"no claude session file for {session_id} under {projects}"
         )
     if len(matches) > 1:
-        from mobe.core.engine.transfer.archive.session_files import SessionFileAmbiguous
-
         raise SessionFileAmbiguous(
             f"claude session {session_id} found in multiple project dirs: "
             + ", ".join(str(match) for match in matches)

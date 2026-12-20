@@ -16,7 +16,7 @@ from ..launch.inputs import _config_argv, parse_session_flags
 from .member import CodexMemberClient, connect_codex_member, generation_socket
 
 if TYPE_CHECKING:
-    from mobe.identity import AgentRuntimeContext
+    from mobe.core.runtime.ports.interface import AgentRuntimeContext
 
 __all__ = ['THREAD_START_TIMEOUT_SECONDS_DEFAULT', 'CodexInteractiveResumePending', 'CodexTerminalPair', 'connect_codex_member',
            'create_member_carrier', 'interactive_codex_runtime_args', 'preflight_member_credential',

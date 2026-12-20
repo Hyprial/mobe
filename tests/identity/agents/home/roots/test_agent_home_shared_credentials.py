@@ -1,3 +1,8 @@
+# Decision record (core boundary slice 3, 2026-12-20, #1334):
+# - validate_shared_credential_binding moved to
+#   mobe.core.runtime.ports.agent_runtime.context; patch
+#   private_metadata_violation on that module so the wrong-owner test still
+#   intercepts the live validator.
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,7 +11,7 @@ import pytest
 
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
 from mobe.core.runtime.agent.home.environment import compose_worker_child_launch
-from mobe.core.domain.cells.kinds.agent.runtime import context as context_module
+from mobe.core.runtime.ports.agent_runtime import context as context_module
 from mobe.core.domain.cells.kinds.agent.runtime.context import (
     AgentRuntimeError,
     resolve_agent_runtime_context,

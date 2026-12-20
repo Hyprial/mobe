@@ -19,6 +19,8 @@
 # actool writes the iOS icon name inside CFBundleIcons(~ipad).CFBundlePrimaryIcon,
 # not at the top level, so the check reads it there; each check is named and all
 # run before the step fails (#1424).
+# The archived Info.plist must carry the export-compliance keys declared in
+# ios-package/app-store.sh (owner approved 2026-12-20).
 name: mobile-guard
 
 on:
@@ -287,6 +289,7 @@ jobs:
           done
           check "build number" test "$(plutil -extract CFBundleVersion raw -o - "$app/Info.plist")" = 1
           check "export team" test "$(plutil -extract teamID raw -o - "$MOBE_IOS_OUT/ExportOptions.plist")" = "$MOBE_IOS_TEAM_ID"
+          check "export compliance keys" python3 scripts/build/ios-package/export_compliance.py --check "$app/Info.plist"
           entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)"
           check "keychain entitlement" grep -qF "$MOBE_IOS_TEAM_ID.app.mobe.mobile" <<<"$entitlements"
           test "$failed" = 0

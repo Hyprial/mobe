@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mobe.core.edge.adapters.harness.agy.protocol import AgyStartPreconditionError
-from mobe.core.runtime.harness.worker_channel import WorkerChannel
+from mobe.core.runtime.ports.interface import WorkerChannel
 from mobe.kernel import HarnessLaunchSpec
 
 ACP_MCP_SERVER_NAME = "mobe"

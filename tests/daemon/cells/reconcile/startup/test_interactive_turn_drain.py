@@ -1,4 +1,5 @@
 """Drive a real private member relay during a configuration-driven restart."""
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
@@ -112,7 +113,7 @@ def member_launch(tmp_path_factory, authority, request):
             mobe_home=app.mobe_home,
             state_dir=app.state_dir,
         ),
-    actor_host_fallback=standalone_actor_host_registry)
+    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
     app.desired_state.upsert_harness(world.spec)
     world.launcher.start = launcher.start
     try:

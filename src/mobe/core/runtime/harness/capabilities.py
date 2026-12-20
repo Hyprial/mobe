@@ -15,8 +15,11 @@ from __future__ import annotations
 from mobe.kernel import Capability, SupportLevel  # MP-3 import-back (symbols extracted to kernel)
 
 from dataclasses import dataclass
-from typing import Literal
 from collections.abc import Iterable
+from mobe.core.runtime.ports.interface import (
+    HarnessConcurrency as HarnessConcurrency,
+    concurrency as concurrency,
+)
 from mobe.kernel import DECLARED_HARNESSES as DECLARED_HARNESSES, HarnessLaunchSpec
 
 
@@ -45,22 +48,6 @@ class CapabilitySupport:
             raise ValueError("degraded support must note what is lost")
         if not self.plugin_kinds <= PLUGIN_KINDS:
             raise ValueError(f"unknown plugin kinds {self.plugin_kinds - PLUGIN_KINDS}")
-
-
-@dataclass(frozen=True, slots=True)
-class HarnessConcurrency:
-    """The bounded admission contract for a managed harness kind."""
-
-    mode: Literal["sequential", "pool"]
-    concurrency: int
-
-    def __post_init__(self) -> None:
-        if self.mode not in {"sequential", "pool"}:
-            raise ValueError(f"unknown concurrency mode {self.mode!r}")
-        if self.concurrency < 1:
-            raise ValueError("harness concurrency must be positive")
-        if self.mode == "sequential" and self.concurrency != 1:
-            raise ValueError("sequential harnesses must have concurrency=1")
 
 
 _KNOWN_MECHANISMS = frozenset(
@@ -289,11 +276,6 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
     },
 }
 
-_CONCURRENCY: dict[tuple[str, bool], HarnessConcurrency] = {
-    ("jev", True): HarnessConcurrency("pool", 10),
-    ("jev", False): HarnessConcurrency("pool", 10),
-}
-
 def worker_spec(
     specs: Iterable[HarnessLaunchSpec], name: str, *, excluding: str | None = None
 ) -> HarnessLaunchSpec | None:
@@ -345,15 +327,3 @@ def launch_model_selection_error(
     except ModelProviderError as error:
         return str(error)
     return None
-
-
-def concurrency(harness: str, *, headless: bool) -> HarnessConcurrency:
-    """Return the fixed admission declaration for one harness kind."""
-
-    try:
-        return _CONCURRENCY[(harness, headless)]
-    except KeyError:
-        # Existing runtimes have the serial ``StreamingTurnProcess`` contract;
-        # keeping them out of this table avoids inventing a second concurrency
-        # declaration for legacy workers.
-        raise KeyError((harness, headless)) from None

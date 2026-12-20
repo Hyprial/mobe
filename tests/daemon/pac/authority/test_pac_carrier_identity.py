@@ -11,6 +11,7 @@ cross-branch dependency otherwise.
 """
 
 from __future__ import annotations
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import importlib.util
 from pathlib import Path
@@ -78,7 +79,7 @@ def test_claude_carrier_injects_the_identity() -> None:
 
 def test_codex_carrier_injects_the_identity() -> None:
     spec = HarnessLaunchSpec(harness="codex", name="codex-worker", headless=True)
-    client = CodexAppServerClient(spec, worker_channel=_channel())
+    client = CodexAppServerClient(spec, worker_channel=_channel(), recorded_codex_versions=recorded_codex_versions)
     assert _identity(client._env) == {
         "MOBE_WORKER_ACTOR": CANONICAL,
         "MOBE_WORKER_SESSION_REF": "sess-1",
@@ -109,7 +110,7 @@ def test_all_three_carriers_emit_identical_identity_env() -> None:
     codex = CodexAppServerClient(
         HarnessLaunchSpec(harness="codex", name="codex-worker", headless=True),
         worker_channel=_channel(),
-    )
+    recorded_codex_versions=recorded_codex_versions)
     expected = {
         "MOBE_WORKER_ACTOR": CANONICAL,
         "MOBE_WORKER_SESSION_REF": "sess-1",

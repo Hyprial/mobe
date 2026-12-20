@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from mobe.identity import (
+from mobe.core.runtime.ports.interface import (
     SharedCredentialBinding,
     validate_shared_credential_binding,
 )

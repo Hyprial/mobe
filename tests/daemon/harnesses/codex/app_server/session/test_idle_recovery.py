@@ -1,4 +1,5 @@
 """Managed Codex must distinguish a live, unused thread from a resume target."""
+from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
@@ -55,7 +56,7 @@ def test_idle_restart_then_first_turn_and_resume(tmp_path):
     for phase in ("idle", "first-turn", "restore"):
         store = DesiredStateStore(path)
         saved, = store.load().harnesses
-        process = CodexAppServerProcess(saved, actor_host_fallback=standalone_actor_host_registry, **_gateway(home, saved, "complete"))
+        process = CodexAppServerProcess(saved, actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions, **_gateway(home, saved, "complete"))
         try:
             assert process.wait_ready(timeout=10), process.last_error
             if phase == "first-turn":
@@ -81,8 +82,8 @@ def test_saved_ref_never_replaced_or_searched_in_a_different_home(tmp_path, hist
     bound = replace(_bound(tmp_path), session_ref="previous")
     home = tmp_path / "agent"
     foreign = tmp_path / "other"
-    client = CodexAppServerClient(bound, session_ref="previous", **_gateway(home, bound, "resume-miss"))
-    other = CodexAppServerClient(bound, session_ref="previous", **_gateway(foreign, bound, "complete"))
+    client = CodexAppServerClient(bound, session_ref="previous", recorded_codex_versions=recorded_codex_versions, **_gateway(home, bound, "resume-miss"))
+    other = CodexAppServerClient(bound, session_ref="previous", recorded_codex_versions=recorded_codex_versions, **_gateway(foreign, bound, "complete"))
     root = Path(client._spawn_environment()["CODEX_HOME"])
     other_root = Path(other._spawn_environment()["CODEX_HOME"])
     assert root.is_relative_to(home) and other_root.is_relative_to(foreign)
@@ -107,7 +108,7 @@ def test_saved_ref_never_replaced_or_searched_in_a_different_home(tmp_path, hist
 def test_lost_first_turn_response_still_pins_the_thread(tmp_path, monkeypatch):
     bound = _bound(tmp_path)
     launch = _gateway(tmp_path / "agent", bound, "complete")
-    first = CodexAppServerClient(bound, **launch)
+    first = CodexAppServerClient(bound, recorded_codex_versions=recorded_codex_versions, **launch)
 
     async def lose_response(method, params, **kwargs):
         assert method == "turn/start"
@@ -120,7 +121,7 @@ def test_lost_first_turn_response_still_pins_the_thread(tmp_path, monkeypatch):
             monkeypatch.setattr(first, "request", lose_response)
             with pytest.raises(ConnectionError, match="response lost"):
                 await first.query("work")
-        async with CodexAppServerClient(bound, session=first._session, **launch) as resumed:
+        async with CodexAppServerClient(bound, session=first._session, recorded_codex_versions=recorded_codex_versions, **launch) as resumed:
             assert resumed.session_ref == "codex-thread-1"
 
     asyncio.run(drive())

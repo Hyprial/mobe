@@ -21,6 +21,7 @@ that is not explicitly approved; entry points live in `PENDING-DECISIONS.md`,
 | `transforms/imports.py` | Binding-aware import rewrites (`import_module`, `import_symbol`) via LibCST scopes |
 | `transforms/symbols.py` | `symbol_extract`, `class_member_extract` with explicit dependency manifests |
 | `transforms/facades.py` | `facade_export`: tool-managed lazy facades, eager append, conflict refusal |
+| `transforms/members.py` | `member_rename`: narrow AST-level class member rename (class-body defs, attributes, exact simple strings) |
 | `transforms/references.py` | `reference_rule`: module strings, JSON/TOML fields, text spans, `parents[N]` shifts, authority entry migration |
 | `transforms/layout.py` | `layout_move`: file/dir moves, consumer sync, WORM hash pinning |
 | `transforms/parsing.py`, `transforms/common.py` | LibCST parse cache, module index, virtual workspace, hashing/diffs |
@@ -67,6 +68,10 @@ Rules carry `rule_id`, `kind`, `stage` (S1..S6), `status` (`draft` |
   module-object chain usage sites (a chain site is counted once).
 - `reference_rule`: sum of the per-operation counts.
 - `symbol_extract` / `class_member_extract`: number of extracted symbols.
+- `member_rename`: total rewritten AST nodes (`def`/`async def` directly in a
+  class body, `Attribute` nodes outside imports, and exact simple string
+  literals excluding docstrings, f-strings, bytes and concatenated strings)
+  across `paths` and `class_path`.
 - `layout_move`: number of moved files (directories expand).
 
 A rule applies only when matches equal `expected_matches`; zero matches with
@@ -111,6 +116,9 @@ rule logs and input/output hashes are recorded under `.refactor-state/`.
   `super()` in extracted methods; unclassified `self.X`; missing/invalid
   wiring (symbols).
 - export conflicts, non-tool-managed facade files (facades).
+- missing owner class or `old_name` member in `class_path`, `new_name`
+  collisions (in `class_name` or as a class-body def, attribute or exact simple
+  string in any listed file), count drift, missing/non-Python paths (members).
 - match-count drift on every reference operation (references).
 - target conflicts, Windows case collisions, symlink sources/target parents,
   path escapes, WORM content-hash pins (layout).

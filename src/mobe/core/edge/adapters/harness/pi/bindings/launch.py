@@ -9,7 +9,7 @@ import stat
 from pathlib import Path
 
 from mobe.error import codes
-from mobe.identity import AgentRuntimeContext
+from mobe.core.runtime.ports.interface import AgentRuntimeContext
 from mobe.kernel import manysys
 from . import KEY_ENV, PiModelBinding
 from .errors import PiModelBindingError as PiModelBindingError, start_failure as start_failure

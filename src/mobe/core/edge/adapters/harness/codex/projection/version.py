@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
-from mobe.identity import load_packaged_support_matrix
 from mobe.kernel import Logger
 
 
@@ -15,7 +14,10 @@ _CODEX_USER_AGENT_VERSION = re.compile(
 
 
 def warn_if_unrecorded_codex_version(
-    initialize: object, logger: Logger | None
+    initialize: object,
+    logger: Logger | None,
+    *,
+    recorded_versions: Collection[str],
 ) -> str | None:
     """Warn once for this initialize receipt when its Codex version is new."""
 
@@ -28,11 +30,6 @@ def warn_if_unrecorded_codex_version(
     if matched is None:
         return None
     version = matched.group("version")
-    recorded = {
-        row.key.version
-        for row in load_packaged_support_matrix().rows
-        if row.key.harness == "codex"
-    }
-    if version not in recorded:
+    if version not in recorded_versions:
         logger.warn("codex.version.unrecorded", version=version)
     return version

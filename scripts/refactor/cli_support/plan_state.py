@@ -162,9 +162,11 @@ def _dirty_tracked_paths(root: Path) -> set[str]:
 def _touched_paths(manifest: dict) -> set[str]:
     touched: set[str] = set()
     for rule in manifest["rules"]:
-        for key in ("source_path", "target_path", "facade_path"):
+        for key in ("source_path", "target_path", "facade_path", "class_path"):
             if rule.get(key):
                 touched.add(str(rule[key]))
+        for rel in rule.get("paths") or []:
+            touched.add(str(rel))
         for move in rule.get("moves") or []:
             touched.add(str(move["from"]))
             touched.add(str(move["to"]))
