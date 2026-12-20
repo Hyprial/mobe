@@ -15,6 +15,12 @@ Decision record (owner 2026-12-09; docs/design/five-platform-packaging-workflow-
   assuming a generated key, refuses a record without them, and with
   ANDROID_SIGNING_REQUIRED=persistent-keystore refuses any other method. The APK
   stays a candidate (distributable false).
+- Automatic-track signing (owner 2026-12-20; docs/design/internal-five-platform-release-2026-12-20.md
+  section 4.2): formal signing takes its environment from SIGNING_ENVIRONMENTS
+  (stable to the approval-gated release-signing, internal and nightly to the
+  non-gated, dev-only macos-auto-signing) and emits it as signing_environment.
+  internal and nightly may sign only the commit their track tag names, so no
+  other dev commit is signed without approval.
 - With one artifact, download-artifact extracts directly into the download root.
   Verify platform and architecture there because no enclosing artifact name remains.
 - Desktop release names retain the full numeric version. Tauri uses the three
@@ -46,6 +52,7 @@ ANDROID_SIGNING_METHODS = ("persistent-keystore", "explicit-keystore", "local-ep
 ENABLED_PLATFORMS = frozenset(KNOWN_PLATFORMS)
 TRACKS = frozenset({"internal", "nightly", "stable"})
 SIGNING_MODES = frozenset({"candidate", "formal"})
+SIGNING_ENVIRONMENTS = {"stable": "release-signing", "internal": "macos-auto-signing", "nightly": "macos-auto-signing"}
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)+$")
 FORBIDDEN_KEY_MATERIAL_SUFFIXES = frozenset(
@@ -133,6 +140,14 @@ def cmd_admit(_args: argparse.Namespace) -> int:
     selected_set = set(selected)
     run_macos_signed = signing == "formal" and "macos" in selected_set
     run_macos_candidate = signing == "candidate" and "macos" in selected_set
+    signing_environment = SIGNING_ENVIRONMENTS[track] if run_macos_signed else ""
+    if run_macos_signed and track != "stable":
+        try:
+            pointer = _git("rev-parse", "--verify", "--quiet", f"refs/tags/{track}^{{commit}}")
+        except subprocess.CalledProcessError:
+            pointer = ""
+        if pointer != source_sha:
+            sys.exit(f"formal {track} signing requires the {track} track's current commit {pointer or '(missing tag)'}, got {source_sha}")
     outputs = {
         "source_sha": source_sha,
         "short_sha": short_sha,
@@ -140,6 +155,7 @@ def cmd_admit(_args: argparse.Namespace) -> int:
         "base_version": base_version,
         "track": track,
         "signing": signing,
+        "signing_environment": signing_environment,
         "platforms": ",".join(selected),
         "run_wheels": "true" if (run_macos_candidate or "windows" in selected_set or "linux" in selected_set) else "false",
         "run_wheel_macos": "true" if run_macos_candidate else "false",

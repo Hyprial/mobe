@@ -39,6 +39,8 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: "0.11.7"
+      - name: Signing certificate expiry (warns only)
+        run: uv run --no-project --python 3.12 python scripts/ci/check_signing_cert_expiry.py expiry
       - name: Collect exact dev evidence and wait for nightly admission or publication
         env:
           GH_TOKEN: ${{ github.token }}

@@ -142,6 +142,8 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: Structural limits
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_structural_limits.py
+      - name: Signing certificate expiry (warns only)
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_signing_cert_expiry.py expiry
       - name: Native resident source verification
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/rename/shared_root_sources.py check
       - name: Module boundary gate

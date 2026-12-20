@@ -1,7 +1,11 @@
 # Configure macOS signing secrets
 
-Formal macOS packaging uses the approval-gated `release-signing` environment on
-GitHub-hosted macOS arm64. The owner supplies a Developer ID Application
+Formal stable macOS packaging uses the approval-gated `release-signing`
+environment on GitHub-hosted macOS arm64. Formal internal and nightly packaging
+uses the non-gated, dev-only `macos-auto-signing` environment with the same
+secret names and a separate Developer ID identity (see
+[signing-credentials.md](signing-credentials.md)); admit picks the environment
+from the track and signs only the commit the track tag names. The owner supplies a Developer ID Application
 identity and an App Store Connect Team API key. No credential belongs in the
 checkout, a repository-level secret, a terminal transcript, or a PR.
 

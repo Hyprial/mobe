@@ -12,12 +12,14 @@ mobe 的 iOS 应用不上架 App Store，只经 TestFlight 内部测试分发到
 - App ID `app.mobe.mobile` 与 App Store Connect 里的 iOS app 记录。
 - 一把 App Store Connect API key（Team key，角色 App Manager）。它只用于上传认证，不做云端签名。
 - 一张 Apple Distribution 证书，导出为带私钥的 `.p12`，导出密码为单行。
-- 一份 App Store Connect 类型的描述文件，名称必须是 `mobe CI App Store`，bundle ID `app.mobe.mobile`，
-  绑定上面那张证书。名称写死在 `scripts/build/ios-package/app-store.sh` 的 ExportOptions 中。
+- 一份 App Store Connect 类型的描述文件，bundle ID `app.mobe.mobile`，绑定上面那张证书。名称由环境变量
+  `IOS_APPSTORE_PROFILE_NAME` 给出（stable 为 `mobe CI App Store`，internal / nightly 为 `mobe CI App Store Auto`），
+  经 `MOBE_IOS_PROFILE_NAME` 传给 `scripts/build/ios-package/app-store.sh` 的 ExportOptions；本地构建不设时默认 `mobe CI App Store`。
   应用用钥匙串保存设备密钥，归档按 `<Team ID>.app.mobe.mobile` 声明 `keychain-access-groups`；
   App Store 描述文件默认包含 `<Team ID>.*` 钥匙串组，无需在 App ID 上另开能力。
 
-仓库 `release-signing` 环境中存放（名称不能改，缺任何一项，工作流第一步就失败并列出缺项）：
+stable 用仓库 `release-signing` 环境，internal / nightly 用 `ios-auto-upload` 环境（另一张证书、另一把 key，
+名称相同，见[签名凭据指南](signing-credentials.md)）。每个环境中存放（名称不能改，缺任何一项，工作流第一步就失败并列出缺项）：
 
 | 类型 | 名称 | 内容 |
 | --- | --- | --- |
@@ -28,6 +30,8 @@ mobe 的 iOS 应用不上架 App Store，只经 TestFlight 内部测试分发到
 | secret | `IOS_DIST_CERT_PASSWORD` | `.p12` 导出密码 |
 | secret | `IOS_APPSTORE_PROFILE_BASE64` | `mobe CI App Store` 描述文件（`.mobileprovision`）的 base64 |
 | variable | `APPLE_TEAM_ID` | 10 位 Team ID |
+| variable | `IOS_APPSTORE_PROFILE_NAME` | 该环境描述文件的名称 |
+| variable（可选） | `IOS_TESTFLIGHT_GROUP` | 接收构建的内部测试组名；不设时 app 必须恰有一个内部组 |
 
 直接从文件写入，不要把内容打印到终端或贴进聊天，例如
 `base64 -i <文件> | gh secret set <名称> --env release-signing`。写完删除本地副本。
@@ -38,13 +42,17 @@ mobe 的 iOS 应用不上架 App Store，只经 TestFlight 内部测试分发到
 2. 在 dev 上派发：
 
    ```sh
-   gh workflow run testflight.yml --ref dev -f ref=<完整 SHA>
+   gh workflow run testflight.yml --ref dev -f ref=<完整 SHA> -f track=stable
    ```
 
-3. `release-signing` 环境需要审批，由 owner 在 Actions 页面批准。
-4. `admit` 校验 SHA 是派发提交的祖先，并计算版本：版本号取该提交 `VERSION` 的前三段（如 `0.5.6.3` → `0.5.6`），
+   internal / nightly 传 `-f track=internal` 或 `-f track=nightly`，`ref` 必须正是该 track tag 指向的提交。
+3. stable 的 `release-signing` 环境需要审批，由 owner 在 Actions 页面批准；`ios-auto-upload` 不设审批。
+4. `admit` 校验 SHA 是派发提交的祖先（internal / nightly 还要等于 track tag），登记表里该环境的证书已过期即失败，并计算版本：版本号取该提交 `VERSION` 的前三段（如 `0.5.6.3` → `0.5.6`），
    构建号为 `run_number.run_attempt`，每次运行和重跑都严格递增。
-5. `upload` 构建、签名、上传，结束时无论成败都删除临时钥匙串、描述文件、`.p8` 与导出目录。
+5. `upload` 构建，导入证书后把它的公钥 SHA-256 与 `packaging/clients/signing-certificates.json` 比对，签名、上传；
+   随后等 App Store Connect 处理完，要求构建的 `usesNonExemptEncryption` 为 false（不会停在 Missing Compliance，
+   见决定 `d-ios-export-compliance`），再交给内部测试组：组设了“可访问所有构建”就不再写入，否则把构建加入该组。
+   结束时无论成败都删除临时钥匙串、描述文件、`.p8` 与导出目录。
    工作流不上传任何 artifact，IPA 只发给 Apple。
 
 上传成功后，App Store Connect 处理通常需要几分钟到半小时，之后构建出现在 TestFlight 页。

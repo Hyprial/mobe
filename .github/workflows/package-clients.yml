@@ -92,6 +92,7 @@ jobs:
       base_version: ${{ steps.plan.outputs.base_version }}
       track: ${{ steps.plan.outputs.track }}
       signing: ${{ steps.plan.outputs.signing }}
+      signing_environment: ${{ steps.plan.outputs.signing_environment }}
       platforms: ${{ steps.plan.outputs.platforms }}
       run_wheels: ${{ steps.plan.outputs.run_wheels }}
       run_wheel_macos: ${{ steps.plan.outputs.run_wheel_macos }}
@@ -129,6 +130,11 @@ jobs:
           INPUT_PLATFORMS: ${{ inputs.platforms }}
           INPUT_SIGNING: ${{ inputs.signing }}
         run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py admit
+      - name: Refuse a release whose signing certificate has expired
+        if: steps.plan.outputs.signing_environment != ''
+        env:
+          SIGNING_ENVIRONMENT: ${{ steps.plan.outputs.signing_environment }}
+        run: uv run --no-project --python 3.12 python scripts/ci/check_signing_cert_expiry.py expiry --environment "$SIGNING_ENVIRONMENT" --fail-on-expired
 
   wheel-macos:
     needs: admit
@@ -409,10 +415,11 @@ jobs:
     needs: admit
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && needs.admit.outputs.run_macos_signed == 'true' && needs.admit.outputs.signing == 'formal'
     runs-on: macos-15
-    environment: release-signing
+    environment: ${{ needs.admit.outputs.signing_environment }}
     timeout-minutes: 180
     env:
       SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      SIGNING_ENVIRONMENT: ${{ needs.admit.outputs.signing_environment }}
       MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
       SIGNING_MODE: formal
       EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
@@ -472,7 +479,7 @@ jobs:
           for name in MACOS_DEVELOPER_ID_P12_BASE64 MACOS_DEVELOPER_ID_P12_PASSWORD \
               APPLE_NOTARY_API_KEY_P8_BASE64 APPLE_NOTARY_API_KEY_ID APPLE_NOTARY_API_ISSUER_ID; do
             if [[ -z "${!name}" ]]; then
-              printf 'Missing release-signing secret: %s\n' "$name" >&2
+              printf 'Missing in the %s environment: %s\n' "$SIGNING_ENVIRONMENT" "$name" >&2
               exit 1
             fi
             export -n "${name?}"
@@ -544,6 +551,16 @@ jobs:
             exit 1
           fi
           rm -f "$p8"
+      - id: verify_signing_certificate
+        name: Check the imported Developer ID certificate against the certificate registry
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/mobe-signing/signing.keychain-db"
+          hashes=$(security find-certificate -a -Z -c 'Developer ID Application:' "$keychain" | sed -n 's/^SHA-256 hash: //p')
+          test "$(printf '%s\n' "$hashes" | grep -c .)" = 1
+          printf 'Imported Developer ID Application certificate SHA-256: %s\n' "$hashes"
+          uv run --no-project --python 3.12 python scripts/ci/check_signing_cert_expiry.py fingerprint \
+            --environment "$SIGNING_ENVIRONMENT" --kind developer-id-application --sha256 "$hashes"
       - name: Developer ID sign, notarize, and staple staged macOS app bundle
         env:
           MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git

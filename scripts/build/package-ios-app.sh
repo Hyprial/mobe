@@ -85,6 +85,7 @@ optional environment variables:
   MOBE_IOS_MARKETING_VERSION  app-store only: CFBundleShortVersionString (three integers)
   MOBE_IOS_BUILD_NUMBER       app-store only: CFBundleVersion (one to three integers, increasing)
   MOBE_IOS_TEAM_ID            app-store only: 10-character Apple team ID for the entitlements and export
+  MOBE_IOS_PROFILE_NAME       app-store only: App Store profile name for the export (default: mobe CI App Store)
 EOF
 }
 
@@ -153,6 +154,7 @@ esac
 MARKETING_VERSION=""
 BUILD_NUMBER="1"
 TEAM_ID=""
+PROFILE_NAME=""
 if [[ "$TARGET_MODE" == "app-store" ]]; then
     MARKETING_VERSION="${MOBE_IOS_MARKETING_VERSION:-}"
     BUILD_NUMBER="${MOBE_IOS_BUILD_NUMBER:-}"
@@ -163,6 +165,9 @@ if [[ "$TARGET_MODE" == "app-store" ]]; then
     TEAM_ID="${MOBE_IOS_TEAM_ID:-}"
     [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || \
         fail "app-store mode needs MOBE_IOS_TEAM_ID as the 10-character Apple team ID, got: '$TEAM_ID'"
+    PROFILE_NAME="${MOBE_IOS_PROFILE_NAME:-mobe CI App Store}"
+    [[ "$PROFILE_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]{0,63}$ ]] || \
+        fail "app-store mode needs MOBE_IOS_PROFILE_NAME as a plain profile name, got: '$PROFILE_NAME'"
 fi
 
 OUT="${MOBE_IOS_OUT:-}"

@@ -13,8 +13,10 @@
 #   (Products/Applications/Mobe.app and an Info.plist with
 #   ApplicationProperties). ExportOptions.plist selects app-store-connect,
 #   destination upload, manual signing with an Apple Distribution certificate
-#   and the App Store profile named "mobe CI App Store" for app.mobe.mobile
-#   (owner option B, 2026-12-20), no Xcode-managed version or build number, no
+#   and the App Store profile for app.mobe.mobile named by PROFILE_NAME
+#   (MOBE_IOS_PROFILE_NAME, default "mobe CI App Store" for stable; the
+#   automatic tracks use "mobe CI App Store Auto", owner 2026-12-20), no
+#   Xcode-managed version or build number, no
 #   symbols, internal TestFlight only and teamID from MOBE_IOS_TEAM_ID.
 # - Entitlements (2026-12-20, keychain OSStatus -34018 without them): the
 #   archived copy of the bundle is re-signed ad hoc with application-identifier
@@ -113,12 +115,12 @@ write_app_store_archive() {
     rm -rf "$ARCHIVE_PATH"
     mkdir -p "$ARCHIVE_PATH/Products/Applications" "$ARCHIVE_PATH/dSYMs"
     ditto "$APP_BUNDLE" "$ARCHIVE_PATH/Products/Applications/Mobe.app"
-    run_python - "$ARCHIVE_PATH/Info.plist" "$OUT/ExportOptions.plist" "$OUT/app-store.entitlements" "$MARKETING_VERSION" "$BUILD_NUMBER" "$TEAM_ID" <<'PY'
+    run_python - "$ARCHIVE_PATH/Info.plist" "$OUT/ExportOptions.plist" "$OUT/app-store.entitlements" "$MARKETING_VERSION" "$BUILD_NUMBER" "$TEAM_ID" "$PROFILE_NAME" <<'PY'
 import datetime
 import plistlib
 import sys
 
-archive_info, export_options, entitlements, marketing_version, build_number, team_id = sys.argv[1:]
+archive_info, export_options, entitlements, marketing_version, build_number, team_id, profile_name = sys.argv[1:]
 app_id = f"{team_id}.app.mobe.mobile"
 with open(entitlements, "wb") as fh:
     plistlib.dump(
@@ -153,7 +155,7 @@ with open(export_options, "wb") as fh:
             "destination": "upload",
             "manageAppVersionAndBuildNumber": False,
             "method": "app-store-connect",
-            "provisioningProfiles": {"app.mobe.mobile": "mobe CI App Store"},
+            "provisioningProfiles": {"app.mobe.mobile": profile_name},
             "signingCertificate": "Apple Distribution",
             "signingStyle": "manual",
             "teamID": team_id,

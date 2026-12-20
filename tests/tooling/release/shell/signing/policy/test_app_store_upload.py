@@ -56,7 +56,7 @@ def test_the_workflow_is_a_dev_dispatch_with_a_verified_ancestor_ref() -> None:
     workflow = _workflow()
     assert set(_triggers(workflow)) == {"workflow_dispatch"}
     inputs = _triggers(workflow)["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"ref"} and inputs["ref"]["required"] is True and inputs["ref"]["type"] == "string"
+    assert set(inputs) == {"ref", "track"} and inputs["ref"]["required"] is True and inputs["ref"]["type"] == "string"
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["concurrency"] == {"group": "testflight", "cancel-in-progress": False}
     assert set(workflow["jobs"]) == {"admit", JOB}
@@ -74,10 +74,10 @@ def test_the_upload_job_is_the_registered_hosted_release_signing_job() -> None:
     workflow = _workflow()
     job = workflow["jobs"][JOB]
     assert (WORKFLOW, JOB) in gate_scope_policy.SIGNING_RUNNER_GUARDS
-    assert job["needs"] == "admit" and job["environment"] == "release-signing" and job["runs-on"] == "macos-15"
+    assert job["needs"] == "admit" and job["environment"] == gate_scope_policy.SIGNING_ENVIRONMENT_EXPRESSION and job["runs-on"] == "macos-15"
     assert job["if"] == gate_scope_policy.APP_STORE_UPLOAD_GUARD
     assert job["env"]["DEVELOPER_DIR"].startswith("/Applications/Xcode_26.")
-    assert job["env"]["PROFILE_NAME"] == "mobe CI App Store"
+    assert job["env"]["PROFILE_NAME"] == "${{ vars.IOS_APPSTORE_PROFILE_NAME }}"
     assert "permissions" not in job and "continue-on-error" not in str(job)
     assert gate_scope_policy.signing_runner_offenders(workflow, WORKFLOW) == []
     assert switch.signing_workflow_offenders(workflow, WORKFLOW) == []
@@ -98,7 +98,7 @@ def test_secrets_reach_only_their_steps_and_the_key_is_removed() -> None:
         assert _step(job, step_id)["env"] == env, step_id
     assert job["steps"][0]["id"] == switch.APP_STORE_CHECK_STEP
     check = _step(job, switch.APP_STORE_CHECK_STEP)["run"]
-    assert "Missing in the release-signing environment: %s" in check and "exit 1" in check
+    assert "Missing in the %s environment: %s" in check and '"$SIGNING_ENVIRONMENT"' in check and "exit 1" in check
     prepare = _step(job, switch.APP_STORE_PREPARE_STEP)["run"]
     assert "umask 077" in prepare and 'trap \'rm -f "$p12" "$dir/profile.plist"\' EXIT' in prepare
     assert '"$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"' in prepare and '[[ "$name" == "$PROFILE_NAME" ]]' in prepare
@@ -144,6 +144,10 @@ def test_mutations_are_rejected() -> None:
         "pull request trigger": lambda doc: _triggers(doc).update(pull_request={}),
         "weaker guard": lambda doc: job(doc).update({"if": "github.ref == 'refs/heads/dev'"}),
         "admit in release-signing": lambda doc: doc["jobs"]["admit"].update(environment="release-signing"),
+        "admit in ios-auto-upload": lambda doc: doc["jobs"]["admit"].update(environment="ios-auto-upload"),
+        "upload pinned to one environment": lambda doc: job(doc).update(environment="ios-auto-upload"),
+        "testers step without the group helper": lambda doc: _step(job(doc), "add_build_to_testers")["env"].update({"P": "${{ secrets.IOS_DIST_CERT_PASSWORD }}"}),
+        "no certificate check": lambda doc: job(doc).update(steps=[s for s in job(doc)["steps"] if s.get("id") != "verify_signing_certificate"]),
     }
     for name, mutate in cases.items():
         assert offenders(mutate), name
@@ -176,7 +180,8 @@ def test_the_app_store_package_mode_stays_ad_hoc_and_holds_no_credential() -> No
     script = APP_STORE_SCRIPT.read_text(encoding="utf-8")
     options = script[script.index("with open(export_options"):]
     assert '"signingStyle": "manual"' in options and '"signingCertificate": "Apple Distribution"' in options
-    assert '"provisioningProfiles": {"app.mobe.mobile": "mobe CI App Store"}' in options
+    assert '"provisioningProfiles": {"app.mobe.mobile": profile_name}' in options
+    assert 'PROFILE_NAME="${MOBE_IOS_PROFILE_NAME:-mobe CI App Store}"' in (APP_STORE_SCRIPT.parent.parent / "package-ios-app.sh").read_text(encoding="utf-8")
     assert '"destination": "upload"' in options and '"method": "app-store-connect"' in options
     assert '"manageAppVersionAndBuildNumber": False' in options and '"testFlightInternalTestingOnly": True' in options
     assert '"teamID": team_id' in options

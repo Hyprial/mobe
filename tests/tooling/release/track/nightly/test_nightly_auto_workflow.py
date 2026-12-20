@@ -33,7 +33,8 @@ def test_one_timer_manual_dry_run_and_no_promotion_secrets_in_coordinator():
     assert job["permissions"] == {"contents": "read", "actions": "write"}
     assert job["timeout-minutes"] == 360
     assert not policy.job_permission_offenders(flow, AUTO)
-    checkout, setup, run = job["steps"]
+    checkout, setup, expiry, run = job["steps"]
+    assert expiry["run"] == "uv run --no-project --python 3.12 python scripts/ci/check_signing_cert_expiry.py expiry" and "env" not in expiry
     assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
     assert setup["uses"].startswith("astral-sh/setup-uv@")
     assert run["env"] == {"GH_TOKEN": "${{ github.token }}", "DRY_RUN": "${{ inputs.dry_run }}"}

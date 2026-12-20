@@ -218,6 +218,25 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 ---
 
+## G6 · 签名证书到期前续期
+
+**持续执行，自 2026-12-20 起。** Developer ID Application 证书约 13 个月到期，Apple Distribution 证书 1 年到期。证书一过期，对应轨道的签名或 TestFlight 上传就停。到期时间只记在 [`packaging/clients/signing-certificates.json`](packaging/clients/signing-certificates.json)（公开数据：环境、种类、公钥 SHA-256、notAfter），当前四张：
+
+| 环境 | 种类 | 到期（UTC） |
+|---|---|---|
+| `release-signing`（stable） | Developer ID Application | 2027-12-19 |
+| `release-signing`（stable） | Apple Distribution | 2027-12-19 |
+| `ios-auto-upload`（internal / nightly） | Apple Distribution | 2027-12-20 10:54 |
+| `macos-auto-signing`（internal / nightly） | Developer ID Application | 2028-01-19 10:51 |
+
+- 触发：`gate` 的静态检查和 `nightly-auto.yml` 运行 `scripts/ci/check_signing_cert_expiry.py expiry`，到期前 60 天起打 `Signing certificate expiry` 警告。看到警告即开始续期，不等过期。过期后正式签名和 TestFlight 的 admit 直接失败（`--fail-on-expired`），PR 只警告不变红。
+- 本地查看：`uv run --no-project --python 3.12 python scripts/ci/check_signing_cert_expiry.py expiry`。
+- 续期按 [签名凭据指南](docs/guides/signing-credentials.md) 第 6 节：先在登记表加新证书一行（新 SHA-256 与 notAfter）并合入，再覆盖对应环境的 secret，核对只看名字，最后删旧行。例行续期不吊销 Developer ID 证书。证书与 secret 由 owner 或人机协同角色在 MacBook 上处理，任何人不得打印或粘贴 secret 值。
+- `release-signing` 两行的 SHA-256 暂为空（owner 2026-12-20 裁定）：下一次 stable 签名或 TestFlight 运行在日志里打印导入证书的公钥 SHA-256，照抄补进登记表后才强制比对。
+- 红线：不得为让检查通过而改 notAfter；不得把证书、私钥、口令、Team ID 或 API 密钥写进仓库。
+
+---
+
 ## 维护规则
 
 - **每次发版必须过一遍本文件**(发版是天然的触发点,不设"定期维护" —— 定期维护的东西一定会烂);

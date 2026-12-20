@@ -48,6 +48,7 @@ Android 持久密钥见 [Android 持久密钥决策](../reference/decisions.md#d
 | 同上 | secret | `ASC_API_ISSUER_ID` | Team Keys 页的 Issuer ID |
 | `ios-auto-upload`、`release-signing` | variable | `APPLE_TEAM_ID` | Team ID（不是 secret） |
 | 同上 | variable | `IOS_APPSTORE_PROFILE_NAME` | 描述文件名：自动轨道为 `mobe CI App Store Auto`，stable 为 `mobe CI App Store` |
+| 同上（可选） | variable | `IOS_TESTFLIGHT_GROUP` | 上传后接收构建的内部测试组名；不设时 app 必须恰有一个内部组 |
 
 两个自动环境都只允许 `dev` 分支部署，不设审批人，形状与 `android-candidate` 相同。`release-signing` 保留负责人审批。
 
@@ -237,11 +238,12 @@ APFS/SSD 上没有可靠的安全擦除，`rm` 之后清空废纸篓就是能做
 
 P1（#1482）新增以下内容（设计第 4.6 节）：
 
-- **证书登记文件。** 不含 secret，每张证书一行：类型、环境、公开 SHA-256 指纹、`notAfter`。路径以 P1 合入时为准，本页届时补上链接。
-- **指纹核对。** 签名作业导入证书后，核对实际证书的指纹与登记一致，不一致就停止。
-- **到期检查。** `scripts/ci/check_signing_cert_expiry.py` 只读登记文件，在 gate 静态作业和 `nightly-auto.yml` 摘要中运行：
-  - 距到期不足 60 天时输出警告；
-  - 过期后输出错误，自动发布在准入阶段即停止。
+- **证书登记文件。** [`packaging/clients/signing-certificates.json`](../../packaging/clients/signing-certificates.json)，不含 secret，每张证书一行：类型、环境、公开 SHA-256 指纹、`notAfter`。`release-signing` 两行暂无指纹（带 `todo`），下一次 stable 签名或 TestFlight 运行在日志里打印导入证书的指纹后补上。
+- **指纹核对。** 签名作业导入证书后，用 `check_signing_cert_expiry.py fingerprint` 核对实际证书的指纹：登记了就必须一致，不一致就停止；该环境暂无登记值时只警告并打印指纹。
+- **到期检查。** `scripts/ci/check_signing_cert_expiry.py expiry` 只读登记文件，同一环境同一类证书按最晚的 `notAfter` 判断（续期期间新旧两行并存不会误报）：
+  - gate 静态作业和 `nightly-auto.yml` 运行它，距到期不足 60 天或已过期时都只输出警告，PR 不因此变红；
+  - `package-clients.yml` 与 `testflight.yml` 的 admit 带 `--fail-on-expired` 只查本次要用的环境，过期即失败，发布在准入阶段停止。
+- **上传后交给测试组。** `testflight.yml` 上传后等 App Store Connect 处理完，要求构建的 `usesNonExemptEncryption` 为 false，再交给内部测试组（`IOS_TESTFLIGHT_GROUP` 或唯一的内部组）。TestFlight 仍只做内部测试。
 - **ROADMAP 条目。** 在 [ROADMAP.md](../../ROADMAP.md) 中新增一条「签名证书续期」，写明四张证书的到期日、触发条件（60 天警告）和本页第 6 节的步骤。
 
 ## 6. 续期与轮换
