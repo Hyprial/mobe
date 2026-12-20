@@ -2,17 +2,24 @@
 
 ## 总旅程
 
-[电脑与手机总旅程](overview.md)维护通用操作、稳定编号、验收标准和[版本记录](overview.md#版本记录)。相关讨论见 [Issue #1340](https://github.com/Hyprial/mobe/issues/1340)。
+[电脑与手机总旅程](overview.md)维护通用操作、稳定编号、验收标准和[版本记录](overview.md#版本记录)。另见[功能模块图](../product-modules.md)和[手机首版范围](../mobile-v1-scope.md)。相关讨论见 [Issue #1340](https://github.com/Hyprial/mobe/issues/1340)。
 
 ## 场景旅程
 
 | 场景 | 文档与材料 |
 | --- | --- |
 | Build 课堂 | [课堂六步与课后观察](scenarios/build-classroom/README.md) · [角色泳道图](scenarios/build-classroom/build-swimlane.svg) |
-| 首次使用与个人问答 | [首次对话](first-conversation/journey.yaml) · [操作卡片](first-conversation/guide-cards.md) |
-| [外部用户加入服务群并获得回复 · Issue #1279](https://github.com/Hyprial/mobe/issues/1279) | [双人演示](dual-demo-522/README.md) · [Issue #1265](https://github.com/Hyprial/mobe/issues/1265) |
-| 群聊与动态 | [下方验收清单](#群聊与动态) · [场景数据](group-feed.yaml) · [分享](recording/share-via-feishu/README.md) · [删除](recording/withdraw-post/SCRIPT.md) · [回复恢复](recording/reply-recovery/journey.yaml) |
-| 跨成员接力 | [任务交接](member-agent-handoff.yaml) · [录制脚本](recording/member-agent-handoff/SCRIPT.md) |
+
+### 通用环节的案例与验证材料
+
+以下四项沿用原路径，供演示和录制脚本复用。通用规则以总旅程为准。
+
+| 案例 | 验证材料 |
+| --- | --- |
+| 首次使用与个人问答（P0–P2） | [首次对话](first-conversation/journey.yaml) · [操作卡片](first-conversation/guide-cards.md) |
+| [外部用户加入服务群并获得回复 · Issue #1279](https://github.com/Hyprial/mobe/issues/1279)（P3–P5） | [双人演示](dual-demo-522/README.md) · [Issue #1265](https://github.com/Hyprial/mobe/issues/1265) |
+| 群聊与动态（P5） | [下方验收清单](#群聊与动态) · [场景数据](group-feed.yaml) · [分享](recording/share-via-feishu/README.md) · [删除](recording/withdraw-post/SCRIPT.md) · [回复恢复](recording/reply-recovery/journey.yaml) |
+| 跨成员接力（P5、P6） | [任务交接](member-agent-handoff.yaml) · [录制脚本](recording/member-agent-handoff/SCRIPT.md) |
 
 新场景放在 `scenarios/<场景名>/`，说明和配图放在同一目录。场景引用总旅程编号，只补充角色、交接条件和例外。已有场景保留原路径，供脚本和旧链接继续使用。维护方法见[制作流程](流程.md)。
 
