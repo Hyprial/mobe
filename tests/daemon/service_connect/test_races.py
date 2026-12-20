@@ -3,14 +3,16 @@ from __future__ import annotations
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 
-from mobe.core.edge.services.service_connect.models import CatalogEntry
+from mobe.core.edge.services.service_connect.models import CatalogEntry, invalid_registry
 from mobe.core.edge.services.service_connect.io import ControllerCall, ServiceIo
-from mobe.core.edge.services.service_connect import ServiceManager
-
-
+from mobe.core.edge.services.service_connect import CatalogRegistry, ServiceConnectError, ServiceManager
+from mobe.core.edge.services.service_connect import manager as manager_module
 
 
 from .support import FakeController, FakeStatePort, ManualScheduler, write_access
@@ -306,3 +308,213 @@ def test_close_fences_admission_before_blocked_reconcile_drains(actor_host, tmp_
     assert str(admission_errors[0]) == "service manager is closed"
     assert reconcile_errors == []
     assert manager.close(1.0) is True
+
+
+@pytest.fixture
+def registry_access(actor_host, tmp_path, monkeypatch):
+    state = FakeStatePort()
+    manager = _manager(tmp_path, FakeController(), state, actor_host=actor_host)
+    write_access(manager.access_path, space_id="space-services")
+    source = [replace(CATALOG_ENTRY_PAYLOAD, name="pinned")]
+
+    def read(registry):
+        if not source:
+            raise invalid_registry()
+        return tuple(source)
+
+    def guide():
+        return manager.handle("service.guide", {"name": "pinned"})
+
+    monkeypatch.setattr(CatalogRegistry, "_read_orgfs", read)
+    try:
+        yield manager, state, source, guide
+    finally:
+        assert manager.close(2.0)
+
+
+def _pause_registry(state, monkeypatch, *, fail=False):
+    entered = threading.Event()
+    release = threading.Event()
+    store = state.set_service_registry
+
+    def paused(cache):
+        entered.set()
+        assert release.wait(5.0)
+        if fail:
+            raise OSError("catalog storage unavailable")
+        return store(cache)
+
+    monkeypatch.setattr(state, "set_service_registry", paused)
+    return entered, release
+
+
+def _observe_ack(manager, monkeypatch):
+    settled = threading.Event()
+    acknowledge = manager._persistence.acknowledge
+
+    def observed(request):
+        result = acknowledge(request)
+        if result:
+            settled.set()
+        return result
+
+    monkeypatch.setattr(manager._persistence, "acknowledge", observed)
+    return settled
+
+
+@pytest.mark.parametrize("finish_during_load", [False, True])
+def test_registry_refresh_cannot_lose_a_successful_write(
+    registry_access, monkeypatch, finish_during_load
+):
+    manager, state, source, guide = registry_access
+    entered, release = _pause_registry(state, monkeypatch)
+    settled = _observe_ack(manager, monkeypatch)
+    load = state.load
+
+    def old_snapshot():
+        result = load()
+        if finish_during_load and threading.current_thread() is threading.main_thread():
+            release.set()
+            assert settled.wait(2.0)
+        return result
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        write = pool.submit(guide)
+        try:
+            assert entered.wait(2.0)
+            monkeypatch.setattr(state, "load", old_snapshot)
+            with manager._persistence_lock:
+                manager._pending_reload = ("earlier-timeout", 1)
+            with manager._lock:
+                manager._refresh_desired_if_dirty()
+        finally:
+            release.set()
+        assert write.result(timeout=2.0)["source"] == "orgfs"
+    stored = load().service_registry
+    assert stored is not None and len(stored.entries) == 1
+    source.clear()
+    assert manager.handle("service.list", {})["registry"]["source"] == "cache"
+    assert guide()["entry"]["name"] == "pinned"
+    assert manager._cached_registry == stored
+    assert len(state.calls) == 1
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_registry_failed_write_never_becomes_a_fallback(registry_access, monkeypatch, late):
+    manager, state, source, guide = registry_access
+    first = guide()["entry"]
+    source[0] = replace(source[0], local_port=19090)
+    entered, release = _pause_registry(state, monkeypatch, fail=True)
+    settled = _observe_ack(manager, monkeypatch)
+    if late:
+        monkeypatch.setattr(manager_module, "SERVICE_CONTROL_TIMEOUT_SECONDS", 0.8)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        write = pool.submit(manager.handle, "service.connect", {"name": "pinned"})
+        try:
+            assert entered.wait(2.0)
+            source.clear()
+            during = guide()
+            if not late:
+                release.set()
+            error = "remains unsettled" if late else "persistence failed"
+            with pytest.raises(ServiceConnectError, match=error):
+                write.result(timeout=2.0)
+        finally:
+            release.set()
+    assert settled.wait(2.0)
+    if late:
+        with manager._persistence_lock:
+            assert manager._pending_reload is not None
+        reload = Mock(wraps=state.load)
+        monkeypatch.setattr(state, "load", reload)
+        manager.reconcile()
+        reload.assert_called_once_with()
+        with manager._persistence_lock:
+            assert manager._pending_reload is None
+    assert during["source"] == "cache" and during["entry"] == first
+    assert guide()["entry"] == first
+    assert manager._cached_registry == state.load().service_registry
+    assert len(state.calls) == 1
+
+
+def test_registry_late_success_is_available_before_reconcile(registry_access, monkeypatch):
+    manager, state, source, guide = registry_access
+    entered, release = _pause_registry(state, monkeypatch)
+    settled = _observe_ack(manager, monkeypatch)
+    monkeypatch.setattr(manager_module, "SERVICE_CONTROL_TIMEOUT_SECONDS", 0.3)
+    try:
+        with pytest.raises(ServiceConnectError, match="remains unsettled"):
+            manager.handle("service.connect", {"name": "pinned"})
+        assert entered.wait(1.0)
+    finally:
+        release.set()
+    assert settled.wait(2.0)
+    source.clear()
+    assert manager.handle("service.list", {})["registry"]["source"] == "cache"
+    assert guide()["entry"]["name"] == "pinned"
+    assert manager._cached_registry == state.load().service_registry
+    assert len(state.calls) == 1
+
+
+def test_registry_earlier_read_cannot_overwrite_a_newer_commit(registry_access, monkeypatch):
+    manager, state, source, guide = registry_access
+    entered = threading.Event()
+    release = threading.Event()
+    serial = manager._persist_call_lock
+
+    class PauseFirst:
+        def __enter__(self):
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(5.0)
+            return serial.__enter__()
+
+        def __exit__(self, *args):
+            return serial.__exit__(*args)
+
+    monkeypatch.setattr(manager, "_persist_call_lock", PauseFirst())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        earlier = pool.submit(guide)
+        try:
+            assert entered.wait(2.0)
+            source[0] = replace(source[0], local_port=19090)
+            assert guide()["entry"]["localPort"] == 19090
+        finally:
+            release.set()
+        assert earlier.result(timeout=2.0)["entry"]["localPort"] == 18080
+    source.clear()
+    assert guide()["entry"]["localPort"] == 19090
+    assert state.load().service_registry == manager._cached_registry
+    assert len(state.calls) == 1
+
+
+def test_registry_return_to_previous_contents_while_write_is_late(registry_access, monkeypatch):
+    manager, state, source, guide = registry_access
+    original = source[0]
+    first = guide()["entry"]
+    source[0] = replace(original, local_port=19090)
+    entered, release = _pause_registry(state, monkeypatch)
+    monkeypatch.setattr(manager_module, "SERVICE_CONTROL_TIMEOUT_SECONDS", 0.3)
+    submit = manager._persistence.submit
+
+    def next_write(request):
+        result = submit(request)
+        release.set()
+        return result
+
+    try:
+        with pytest.raises(ServiceConnectError, match="remains unsettled"):
+            manager.handle("service.connect", {"name": "pinned"})
+        assert entered.wait(1.0)
+        monkeypatch.setattr(manager_module, "SERVICE_CONTROL_TIMEOUT_SECONDS", 2.0)
+        monkeypatch.setattr(manager._persistence, "submit", next_write)
+        source[0] = original
+        assert guide()["entry"] == first
+        assert release.is_set()
+    finally:
+        release.set()
+    source.clear()
+    manager.reconcile()
+    assert guide()["entry"] == first
+    assert manager._cached_registry == state.load().service_registry
+    assert len(state.calls) == 3
