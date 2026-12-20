@@ -241,7 +241,16 @@ impl SessionOwner {
         if let Some(session) = old_session {
             let _ = factory.close(session, Some(Duration::from_secs(5)));
         }
-        let session = factory.open(&config)?;
+        let session = match factory.open(&config) {
+            Ok(session) => session,
+            Err(error) => {
+                let mut inner = self.shared.inner.lock().unwrap();
+                inner.session = None;
+                inner.state = SessionState::Degraded;
+                inner.recovery_last_error = Some(short_error(&error));
+                return Err(error);
+            }
+        };
         let hook = self
             .shared
             .inner
@@ -402,7 +411,14 @@ fn reopen_locked(inner: &mut Inner) -> TransportResult<()> {
     let _ = inner
         .factory
         .close(old_session, Some(Duration::from_secs(5)));
-    let session = inner.factory.open(&inner.config)?;
+    let session = match inner.factory.open(&inner.config) {
+        Ok(session) => session,
+        Err(error) => {
+            inner.state = SessionState::Degraded;
+            inner.recovery_last_error = Some(short_error(&error));
+            return Err(error);
+        }
+    };
     for declaration in &inner.declarations {
         if let Err(error) = session.declare(&declaration.key, declaration.generation) {
             inner.session = Some(session);
