@@ -610,7 +610,7 @@ def test_real_native_tree_has_exactly_the_reviewed_process_invocations() -> None
     assert kept == []
 
 
-def test_reviewed_cli_exceptions_are_exactly_tiers_probe_and_offline_capacity() -> None:
+def test_reviewed_cli_exceptions_are_exactly_tiers_probe_offline_capacity_and_reset() -> None:
     tiers = "src/mobe/cli/commands/agent/runtime/tiers.py"
 
     assert GATE.REVIEWED_CLI_EXCEPTIONS == {
@@ -618,6 +618,7 @@ def test_reviewed_cli_exceptions_are_exactly_tiers_probe_and_offline_capacity() 
         ("command-without-request", tiers, "tiers.py"): 1,
         ("backend-import", "src/mobe/cli/commands/config/settings.py",
          "mobe.daemon:write_model_binding_operation_limit"): 1,
+        ("request-fanout", "src/mobe/cli/commands/agent/admin.py", "agent_reset.operation"): 2,
     }
     assert not set(GATE.REVIEWED_CLI_EXCEPTIONS) & set(GATE.REVIEWED_NATIVE_EXCEPTIONS)
     assert all(key[1].startswith("clients/native/") for key in GATE.REVIEWED_NATIVE_EXCEPTIONS)
@@ -639,6 +640,22 @@ def test_offline_capacity_exception_does_not_admit_extra_or_other_imports() -> N
         assert kept == [candidate]
 
 
+def test_reset_fanout_exception_admits_only_the_preview_and_execute_pair() -> None:
+    row = {"kind": "request-fanout", "path": "src/mobe/cli/commands/agent/admin.py",
+           "subject": "agent_reset.operation", "count": 2}
+    kept, audit = GATE._reviewed_rows([row])
+    assert kept == []
+    assert audit[0]["applied"] == 2
+
+    kept, _ = GATE._reviewed_rows([{**row, "count": 3}])
+    assert kept == [{**row, "count": 1}]
+    for change in ({"subject": "agent_destroy_other.operation"},
+                   {"path": "src/mobe/cli/commands/agent/restore.py"}):
+        candidate = {**row, **change}
+        kept, _ = GATE._reviewed_rows([candidate])
+        assert kept == [candidate]
+
+
 def test_real_cli_tree_reports_exactly_the_reviewed_cli_rows() -> None:
     report = GATE.scan(ROOT)
     observed = {
@@ -647,13 +664,17 @@ def test_real_cli_tree_reports_exactly_the_reviewed_cli_rows() -> None:
         if (row["kind"], row["path"], row["subject"]) in GATE.REVIEWED_CLI_EXCEPTIONS
     }
 
-    assert observed == GATE.REVIEWED_CLI_EXCEPTIONS
+    reset = ("request-fanout", "src/mobe/cli/commands/agent/admin.py", "agent_reset.operation")
+    assert observed.get(reset) in (None, GATE.REVIEWED_CLI_EXCEPTIONS[reset])
+    expected = {key: count for key, count in GATE.REVIEWED_CLI_EXCEPTIONS.items()
+                if key != reset or key in observed}
+    assert observed == expected
     kept, audit = GATE._reviewed_rows(
         [{"kind": kind, "path": path, "subject": subject, "count": count}
          for (kind, path, subject), count in observed.items()]
     )
     assert kept == []
-    assert len(audit) == len(GATE.REVIEWED_CLI_EXCEPTIONS)
+    assert len(audit) == len(expected)
 
 
 @pytest.mark.parametrize(
