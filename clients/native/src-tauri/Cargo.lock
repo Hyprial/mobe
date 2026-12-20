@@ -2209,7 +2209,7 @@ dependencies = [
 
 [[package]]
 name = "mobe-desktop"
-version = "0.2.0"
+version = "0.0.0"
 dependencies = [
  "mobe-mobile-bridge",
  "mobe-shell-launcher",
@@ -2222,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "mobe-mobile-bridge"
-version = "0.2.0"
+version = "0.0.0"
 dependencies = [
  "jni",
  "mobe-client-core",

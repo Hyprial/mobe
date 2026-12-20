@@ -10809,8 +10809,8 @@
     }
   ],
   "inputs": {
-    "clients/native/Cargo.lock": "717e249c97689c40d5f21b2017aee9166d8c7891de2982f45a422cb64aa43a73",
-    "clients/native/src-tauri/Cargo.lock": "bc9be5d07965503c042fdae8c3d1c81f50b7df94d2c51446e2697e167547a349",
+    "clients/native/Cargo.lock": "ee9df2289841b15fdfb4c0ee4d46680f37dc99d1b24b25adda4d63c53bd01f50",
+    "clients/native/src-tauri/Cargo.lock": "e093097c324b88e0f9025ddbb1742d658e47b2903f66b5a300e45b15819a4afb",
     "crates/Cargo.lock": "0fed23651046bfb42e37f70291d5e179d967f59f926d29ffa8db648965ea7fd4",
     "gui/package-lock.json": "6901582aa378fa7d1e48911aae355745f58d48d90ae00da917104567fc6ff800",
     "packaging/legal/about.toml": "826c8dd61be2ea7a844f1696d475266cac569092c40e475e76d91b25eedc0316",

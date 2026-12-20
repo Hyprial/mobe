@@ -27,6 +27,10 @@
 #   installs as an upgrade over an earlier one. Both are checked before any
 #   toolchain check, written into build.gradle.kts and the raw manifest, and read
 #   back from the signed APK with aapt2 dump badging. Signing keys are unchanged.
+# - The Tauri app version (owner ruling 2026-12-20) also comes from VERSION:
+#   no tauri*.conf.json states one, and the cargo build gets TAURI_CONFIG from
+#   client_packaging_manifest.py desktop-version-config android (X.Y.Z), which
+#   tauri-codegen merges into the compiled configuration.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -244,7 +248,8 @@ KOTLIN_OUT_DIR="$ANDROID_APP_DIR/app/src/main/java/app/mobe/mobile"
 rm -rf "$ANDROID_APP_DIR"
 mkdir -p "$KOTLIN_OUT_DIR" "$ANDROID_APP_DIR/app/src/main/assets" "$ANDROID_APP_DIR/app/src/main/jniLibs/$ANDROID_ABI"
 
-env "${CC_ENV_NAME}=$NDK_CLANG" "${AR_ENV_NAME}=$NDK_AR" \
+TAURI_VERSION_CONFIG="$(run_python "$ROOT/scripts/build/client_packaging_manifest.py" desktop-version-config android "$ROOT/VERSION")"
+env TAURI_CONFIG="$TAURI_VERSION_CONFIG" "${CC_ENV_NAME}=$NDK_CLANG" "${AR_ENV_NAME}=$NDK_AR" \
     "${LINKER_ENV_NAME}=$NDK_CLANG" CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
     RUSTC="$RUSTC_BIN" WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$KOTLIN_OUT_DIR" \
     WRY_ANDROID_PACKAGE="app.mobe.mobile" WRY_ANDROID_LIBRARY="mobe_native_shell" \

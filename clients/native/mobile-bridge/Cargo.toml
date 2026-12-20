@@ -1,6 +1,7 @@
+# Decision (owner ruling 2026-12-20): no version here; the app version comes
+# from VERSION alone (see clients/native/src-tauri/Cargo.toml).
 [package]
 name = "mobe-mobile-bridge"
-version = "0.2.0"
 edition = "2021"
 rust-version = "1.93"
 publish = false
