@@ -1,7 +1,7 @@
 /**
  * Decision record (GUI rework P2, 2026-12-09; P2-plan §1.6, prototype `diffDoc` / `extraDiff`):
- * - The review page lists what publishing would change, grouped by tab in the order 基础信息 / 成员 / 消息流向 /
- *   运行; a group without lines is left out. The line wording follows the prototype: 「＋ 成员 x」「－ 成员 x」
+ * - The review page lists what publishing would change, grouped by tab in the order 身份 / 运行 / 平台接入;
+ *   a group without lines is left out. The line wording follows the prototype: 「＋ 成员 x」「－ 成员 x」
  *   「成员 x」 with 「A → B」, 「入口成员」, 「＋ 连接」「－ 连接」, 「名字」「职责」「头像 mobé」「头像图片」.
  * - Show an explicit cell.entry selection even when another member is removed before publishing.
  * - Values the cell does not hold (name, avatar, working directory) come in as `extra`; the working directory is
@@ -47,12 +47,12 @@ export interface DiffNames {
 }
 
 const SECTION_TITLE: Readonly<Record<AgentEditTab, string>> = {
-  basics: '基础信息',
-  members: '成员',
-  flow: '消息流向',
-  run: '运行（本机，不写进 cell）',
+  basics: '身份',
+  members: '运行',
+  flow: '平台接入',
+  run: '运行',
 };
-const SECTIONS: readonly AgentEditTab[] = ['basics', 'members', 'flow', 'run'];
+const SECTIONS: readonly AgentEditTab[] = ['basics', 'members', 'flow'];
 
 export const CONNECTION_LABEL: Readonly<Record<string, string>> = {
   user: '推送给你',
@@ -145,11 +145,15 @@ export function diffGroups(
   const before = base ? draftFromCell(base) : { members: [], entry: null, connections: null, responsibility: null };
   const bySection: Readonly<Record<AgentEditTab, DiffLine[]>> = {
     basics: basicsLines(before, draft, extra),
-    members: [...memberLines(before, draft, names), ...(extra.models ?? [])],
+    members: [
+      ...memberLines(before, draft, names),
+      ...(extra.models ?? []),
+      ...(extra.cwd && extra.cwd[0] !== extra.cwd[1]
+        ? [{ label: '工作目录', value: `${text(extra.cwd[0])} → ${text(extra.cwd[1])}` }]
+        : []),
+    ],
     flow: flowLines(before, draft),
-    run: extra.cwd && extra.cwd[0] !== extra.cwd[1]
-      ? [{ label: '工作目录', value: `${text(extra.cwd[0])} → ${text(extra.cwd[1])}` }]
-      : [],
+    run: [],
   };
   return SECTIONS
     .filter((section) => bySection[section].length > 0)

@@ -104,8 +104,8 @@ describe('agent edit view model', () => {
     expect(model.title).toBe('编辑 Research');
     expect(model.revision).toBe(4);
     expect(model.members.harness).toEqual([
-      { ref: 'lead', kind: 'claude', kindLabel: 'Claude Code', model: 'opus', isEntry: true, runtime: 'ready', lastError: null },
-      { ref: 'helper', kind: 'codex', kindLabel: 'Codex', model: 'gpt', isEntry: false, runtime: 'failed', lastError: 'exit 1' },
+      { ref: 'lead', displayName: 'lead', kind: 'claude', kindLabel: 'Claude Code', model: 'opus', isDefault: false, isEntry: true, runtime: 'ready', lastError: null },
+      { ref: 'helper', displayName: 'helper', kind: 'codex', kindLabel: 'Codex', model: 'gpt', isDefault: false, isEntry: false, runtime: 'failed', lastError: 'exit 1' },
     ]);
     expect(model.members.adapters).toEqual([
       { ref: 'lark', adapterId: 'lark-research', adapterName: 'Research 机器人', route: 'chat-a', online: true },
@@ -117,6 +117,23 @@ describe('agent edit view model', () => {
     ]);
     expect(model.basics.responsibility).toBe('整理周报');
     expect(model.run).toEqual({ cwd: '~/work/research', cwdEditable: false, startAfterCreate: null, runState: '运行中 · 本机' });
+  });
+
+  it('marks the registered harness as the default display name', () => {
+    const uri = 'agent:team:node:a.research';
+    const base = { ...cell(), members: [{ ref: uri, role: 'harness' }, ...cell().members] };
+    const model = buildAgentEditViewModel(source({
+      base,
+      draft: draftFromCell(base),
+      agentDirectory: [{
+        actor: 'research', uri, agentId: 'a.research', displayName: 'Research', owner: 'team', host: 'node',
+        provider: null, model: null, harness: null, preferredHarness: null, capabilities: [],
+        runState: { runtime: 'offline' }, cwd: null, homeMtimeMs: null, createdAtMs: null,
+        hasLastSessionId: null, lastActiveAtMs: null,
+      }],
+    }));
+    expect(model.members.harness[0]).toMatchObject({ ref: uri, displayName: '默认 harness', isDefault: true });
+    expect(model.editor).toBeNull();
   });
 
   it('drops the entry picker with one harness member and names the reply path in the empty flow hint', () => {
@@ -139,7 +156,7 @@ describe('agent edit view model', () => {
       modelEditor: { active, selection: { harness: 'pi', mode: 'interactive', model: 'group/work' }, saveBlocked: null },
     }));
     expect(model.editor).toMatchObject({
-      kind: 'harness', ref: 'lead', harness: 'pi', mode: 'interactive', model: 'group/work', allow: 2, deny: 1, activeModel: active,
+      kind: 'harness', ref: 'lead', displayName: 'lead · harness', harness: 'pi', mode: 'interactive', model: 'group/work', allow: 2, deny: 1, activeModel: active,
     });
     expect(buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'helper' } })).editor).toMatchObject({ allow: 0, deny: 0, activeModel: null });
   });
@@ -194,6 +211,18 @@ describe('agent edit view model', () => {
     expect(changed.review?.kind === 'diff' ? changed.review.groups[0]?.lines : []).toEqual([{ label: '职责', value: '整理周报 → 写日报' }]);
     expect(changed.dirty).toBe(true);
     expect(buildAgentEditViewModel(source({ displayName: 'Research 2' })).dirty).toBe(true);
+  });
+
+  it('names the first create harness as the default harness', () => {
+    const model = buildAgentEditViewModel(source({
+      mode: { kind: 'create' },
+      base: null,
+      agentId: null,
+      displayName: '',
+      draft: { members: [{ ref: 'harness', role: 'harness', data: null }], entry: null, connections: null, responsibility: null },
+    }));
+    expect(model.members.harness[0]).toMatchObject({ displayName: '默认 harness', isDefault: true });
+    expect(model.editor).toBeNull();
   });
 
   it('builds the create page with editable working directory and start switch only with a harness member', () => {

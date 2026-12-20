@@ -21,7 +21,6 @@ import { ConnectionEditor } from './sections/ConnectionEditor';
 import { FlowSection } from './sections/FlowSection';
 import { HarnessMemberEditor } from './sections/HarnessMemberEditor';
 import { MembersSection } from './sections/MembersSection';
-import { RunSection } from './sections/RunSection';
 import './agent-edit.css';
 
 export interface AgentEditViewProps {
@@ -44,11 +43,10 @@ export interface AgentEditViewProps {
 function TabBody({ model, actions }: AgentEditViewProps) {
   switch (model.tab) {
     case 'members':
-      return <MembersSection creating={model.mode === 'create'} members={model.members} readOnlyStructure={model.readOnlyStructure} actions={actions} />;
-    case 'flow':
-      return <FlowSection flow={model.flow} actions={model.readOnlyStructure ? {} : actions} />;
     case 'run':
-      return <RunSection run={model.run} actions={actions} />;
+      return <MembersSection creating={model.mode === 'create'} members={model.members} run={model.run} readOnlyStructure={model.readOnlyStructure} actions={actions} />;
+    case 'flow':
+      return <FlowSection flow={model.flow} members={model.members} actions={model.readOnlyStructure ? {} : actions} />;
     default:
       return <BasicsSection basics={model.basics} actions={actions} />;
   }
@@ -126,13 +124,14 @@ function Body({ model, actions, unconfirmed }: AgentEditViewProps) {
     );
   }
   if (model.review !== null) return <ReviewSheet review={model.review} publish={model.publish} modelSaveBlocked={model.modelSaveBlocked} actions={actions} />;
+  const visibleTab = model.tab === 'run' ? 'members' : model.tab;
   return (
     <>
       {model.mode === 'create' && model.error && (
         <Notice tone="danger" title="创建失败"><span>{model.error}</span> 请修改后重试。</Notice>
       )}
-      <Tabs label="Agent 设置" value={model.tab} items={EDIT_TABS} onChange={actions.onTab} className="agent-edit__tabs" />
-      <div className="agent-edit__panel" role="tabpanel" aria-label={EDIT_TABS.find((tab) => tab.id === model.tab)?.label}>
+      <Tabs label="Agent 设置" value={visibleTab} items={EDIT_TABS} onChange={actions.onTab} className="agent-edit__tabs" />
+      <div className="agent-edit__panel" role="tabpanel" aria-label={EDIT_TABS.find((tab) => tab.id === visibleTab)?.label}>
         <TabBody model={model} actions={actions} />
       </div>
       <Footer model={model} actions={actions} />
