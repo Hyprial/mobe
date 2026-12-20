@@ -121,7 +121,7 @@ from mobe.kernel.impl.contracts.daemon.ipc_errors import (
     OnboardingGatewayError,
 )
 from mobe.kernel.impl.contracts.ports import RequestPortError
-from mobe.kernel.impl.ipc.client import daemon_request_once
+from mobe.kernel.impl.ipc.client import _default_request_timeout, daemon_request_once
 
 #: The four methods a GUI runtime host serves in both phases (A4 freeze).
 METHODS = frozenset(
@@ -346,31 +346,40 @@ class GuiRuntimeHost:
 
     def _read_targets(self, params, socket_path: Path, timeout: float | None):
         """Keep slow organization reads out of the host lock and discard superseded results."""
-        deadline = None if timeout is None else time.monotonic() + timeout
+        budget = _default_request_timeout("targets") if timeout is None else timeout
+        deadline = time.monotonic() + budget
+        before_send = True
 
-        def remaining(limit: float | None = None) -> float | None:
-            if deadline is None:
-                return limit
+        def remaining(limit: float | None = None) -> float:
             left = deadline - time.monotonic()
             if left <= 0:
-                raise TimeoutError("target discovery timed out")
+                raise ipc_errors.IpcTimeoutError("target discovery timed out", before_send=before_send)
             return left if limit is None else min(left, limit)
 
         def current_epoch():
             self._check_admission(socket_path)
-            ping = self._serving_ping(catalog=True, timeout=remaining(PROBE_TIMEOUT_SECONDS))
-            if not ping.get("epoch") or self._current_owner(remaining(PROBE_TIMEOUT_SECONDS)) != self.owner:
+            try:
+                ping = self._serving_ping(catalog=True, timeout=remaining(PROBE_TIMEOUT_SECONDS))
+            except ipc_errors.DaemonUnavailableError:
+                remaining()
+                raise
+            if ping.get("phase") not in {"serving", "reconciled"} or not ping.get("epoch"):
+                raise ipc_errors.DaemonUnavailableError("the daemon is not serving the GUI")
+            owner = self._current_owner(remaining(PROBE_TIMEOUT_SECONDS))
+            remaining()
+            if owner != self.owner:
                 raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
             return ping["epoch"]
 
         with self._lock:
             revision = self._identity_revision
             epoch = current_epoch()
-        result = daemon_request_once("targets", params or {}, socket_path=self.socket_path, timeout=remaining())
+        duration = remaining()
+        before_send = False
+        result = daemon_request_once("targets", params or {}, socket_path=self.socket_path, timeout=duration)
         with self._lock:
             if self._identity_revision != revision or current_epoch() != epoch:
                 raise ipc_errors.DaemonUnavailableError("the GUI binding changed during target discovery")
-            remaining()
             return result
 
     def __call__(self, method: str, params=None, *, socket_path: Path, timeout=None):

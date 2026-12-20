@@ -17,17 +17,18 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.gui.request.request_http.errors import retryable
 from mobe.gui.request.request_http.server import RequestHttpServer
 from mobe.kernel import ipc_errors
 from mobe.kernel.impl.ipc import gui_host
 
 from .support import (
     OTHER, OWNER, Gate, PhaseDaemon, get, gui_config, install_daemon, list_result,
-    new_host, with_owner, write_home,
+    new_host, post, with_owner, write_home,
 )
 
 
-@pytest.mark.parametrize("change", ["none", "close", "owner", "phase", "restart", "logout"])
+@pytest.mark.parametrize("change", ["none", "close", "owner", "phase", "restoring", "restart", "logout"])
 def test_slow_targets_leave_other_gui_requests_responsive(tmp_path, monkeypatch, change):
     daemon = install_daemon(monkeypatch, tmp_path, phase="serving", owner=OWNER)
     host = new_host(tmp_path)
@@ -54,6 +55,8 @@ def test_slow_targets_leave_other_gui_requests_responsive(tmp_path, monkeypatch,
                 daemon.become_serving(OTHER)
             elif change == "phase":
                 daemon.become_bootstrap()
+            elif change == "restoring":
+                daemon.phase = "restoring"
             elif change == "restart":
                 daemon.become_serving(OWNER)
             elif change == "logout":
@@ -85,9 +88,43 @@ def test_host_counts_probes_and_discards_late_target_results(tmp_path, monkeypat
     with pytest.raises(ipc_errors.DaemonUnavailableError):
         host("targets", {}, socket_path=tmp_path / "another.sock")
     assert not budgets
-    with pytest.raises(TimeoutError):
+    with pytest.raises(ipc_errors.IpcTimeoutError):
         host("targets", {}, socket_path=daemon.socket_path, timeout=5)
     assert budgets == [("ping", 2), ("onboarding.status", 2), ("targets", 3)]
+
+
+@pytest.mark.parametrize("stage", ["before", "directory", "after"])
+def test_targets_timeout_through_http_is_retryable(tmp_path, monkeypatch, stage):
+    daemon = install_daemon(monkeypatch, tmp_path, phase="serving", owner=OWNER)
+    host = new_host(tmp_path)
+    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host)
+    server.start()
+    now = 20.0
+    reads = 0
+
+    def request(method, params=None, *, socket_path, timeout):
+        nonlocal now, reads
+        if method == "targets":
+            reads += 1
+            if stage == "directory":
+                now += 46
+            return {"targets": []}
+        if method == "onboarding.status" and stage == ("after" if reads else "before"):
+            now += 46
+        return daemon(method, params, socket_path=socket_path, timeout=timeout)
+
+    try:
+        monkeypatch.setattr(gui_host, "time", SimpleNamespace(monotonic=lambda: now))
+        monkeypatch.setattr(gui_host, "daemon_request_once", request)
+        status, payload = post(server, "targets", {"kind": "user"})
+        assert status == 504
+        assert payload["code"] == "IPC_TIMEOUT" and retryable(payload["code"])
+        assert payload["dispatch"] == ("not-dispatched" if stage == "before" else "unknown")
+        assert "result" not in payload
+        assert reads == (0 if stage == "before" else 1)
+    finally:
+        server.shutdown()
+        host.close()
 
 
 def test_targets_advertise_a_bounded_multi_org_read():
