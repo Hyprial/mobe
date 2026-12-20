@@ -168,7 +168,7 @@ def test_list_default_and_all_scope_render_human_table(
 
 
 def test_plan_delegates_validation_to_daemon(monkeypatch, routine_file: Path) -> None:
-    from mobe.biz import load_routine
+    from mobe.core.domain.pac.interface import load_routine
 
     calls = []
     plan = {

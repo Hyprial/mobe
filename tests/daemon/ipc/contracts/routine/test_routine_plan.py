@@ -12,7 +12,9 @@ from uuid import uuid4
 import pytest
 from typer.testing import CliRunner
 
-from mobe.biz import RoutineSchemaError, load_routine
+from mobe.core.domain.pac.interface import RoutineSchemaError
+
+from mobe.core.domain.pac.interface import load_routine
 from mobe.kernel import RequestPortError, daemon_request, ipc_errors
 from mobe.cli.commands.common import support as cli_support
 from mobe.cli.commands.common.root import app as cli_app

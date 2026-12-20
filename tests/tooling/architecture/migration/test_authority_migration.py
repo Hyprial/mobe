@@ -1,3 +1,7 @@
+# Decision record (file header; no inline comments by repository rule):
+# - 2026-12-20 (#1338 slice 7 pilot): updated test_noninbox_close_requires_real_lexical_type_evidence
+#   positive fixture from mobe.biz to mobe.core.domain.pac.interface to match the
+#   updated single-provider RoutineService pin in tests/support/gates/inbox_authority_gate.py.
 """Finite migration identities cannot become permissive authority exemptions."""
 from __future__ import annotations
 
@@ -240,7 +244,7 @@ def test_actual_public_inbox_alias_close_is_detected(tmp_path: Path, provider: s
 @pytest.mark.parametrize('mutation', ('none', 'wrong_import', 'rebound', 'field_rebound', 'shadowed',
     'unrelated_operation', 'local_import_shadow', 'unrelated_function_import'))
 def test_noninbox_close_requires_real_lexical_type_evidence(tmp_path: Path, mutation: str) -> None:
-    source = ('from mobe.biz import RoutineService\n'
+    source = ('from mobe.core.domain.pac.interface import RoutineService\n'
         'from mobe.daemon import InboxService\n'
         'class RoutineServiceAdapter:\n'
         '    def __init__(self, service: RoutineService):\n'
@@ -248,7 +252,7 @@ def test_noninbox_close_requires_real_lexical_type_evidence(tmp_path: Path, muta
         '    def close(self):\n        return self.service.close()\n'
         'def factory():\n    service = RoutineService()\n    service.close()\n')
     if mutation == 'wrong_import':
-        source = source.replace('from mobe.biz import RoutineService', 'from fake import RoutineService')
+        source = source.replace('from mobe.core.domain.pac.interface import RoutineService', 'from fake import RoutineService')
     elif mutation == 'rebound':
         source = source.replace('service = RoutineService()\n', 'service = RoutineService()\n    service = InboxService()\n')
     elif mutation == 'field_rebound':
@@ -260,8 +264,8 @@ def test_noninbox_close_requires_real_lexical_type_evidence(tmp_path: Path, muta
     elif mutation == 'local_import_shadow':
         source = source.replace('def factory():', 'def factory():\n    from fake import RoutineService')
     elif mutation == 'unrelated_function_import':
-        source = source.replace('from mobe.biz import RoutineService\n', '')
-        source += 'def unrelated():\n    from mobe.biz import RoutineService\n'
+        source = source.replace('from mobe.core.domain.pac.interface import RoutineService\n', '')
+        source += 'def unrelated():\n    from mobe.core.domain.pac.interface import RoutineService\n'
     write(tmp_path, 'src/mobe/consumer.py', source)
     findings = scan_bypasses(tmp_path / 'src/mobe')
     assert bool(findings) is (mutation != 'none'), findings

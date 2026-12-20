@@ -25,7 +25,7 @@ import pytest
 
 from mobe.core.app.hooks import TurnObserver
 from mobe.core.runtime.ports import HarnessDelivery, HarnessResult, HarnessResultStatus
-from mobe.biz import ReplyReminderConsumer
+from mobe.core.app.biz_hooks.reminder import ReplyReminderConsumer
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 
 from tests.support.members import bring_member_online

@@ -27,11 +27,11 @@ import yaml
 
 from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
-from mobe.daemon import AlarmResult
 from mobe.kernel import PortAdmission, PortCommandRejected
 from mobe.kernel import Logger
 
 if TYPE_CHECKING:
+    from mobe.core.domain.messaging.interface import AlarmResult
     from mobe.kernel import ActorHost
 
 from mobe.core.domain.pac.routine.contracts.ports  import (

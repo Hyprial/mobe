@@ -58,7 +58,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
-from mobe.biz import RoutineService
+from mobe.core.domain.pac.interface import RoutineService
 from mobe.core.app.application import DaemonApplication
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_FAMILIES

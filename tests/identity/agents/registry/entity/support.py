@@ -337,7 +337,7 @@ def legacy_home_template(agent: Any) -> tuple[str, str]:
     """The stored name and template used by the last automatic producer."""
     import hashlib
 
-    from mobe.biz import render_template
+    from mobe.core.domain.pac.interface import render_template
 
     digest = hashlib.sha256(agent.uri.encode()).hexdigest()[:16]
     name = f"agent-home-setup-{digest}"

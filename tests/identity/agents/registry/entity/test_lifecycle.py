@@ -55,8 +55,8 @@ from tests.support.pac import TIER_LAUNCHES, load_authored_routine
 
 
 def test_default_routine_renderer_preserves_name_substitution():
-    from mobe.biz import load_routine_text
-    from mobe.biz import render_template
+    from mobe.core.domain.pac.interface import load_routine_text
+    from mobe.core.domain.pac.interface import render_template
 
     text = render_template(
         "agent-home-setup", owner=URI, escalate_to="user:op",
@@ -110,7 +110,7 @@ def test_foreign_owner_legacy_hosted_agent_cannot_start(
 
 
 def test_default_routine_renderer_rejects_unknown_template_with_name_substitution():
-    from mobe.biz import render_template
+    from mobe.core.domain.pac.interface import render_template
 
     with pytest.raises(ValueError, match="unknown routine template: protocol-negative"):
         render_template(

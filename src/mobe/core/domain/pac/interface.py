@@ -9,6 +9,26 @@ from __future__ import annotations
 from .contracts.expansion.document import MAX_EXPANSION_TEXT, expansion_digest
 from .graphs.authority.expansion import expansion_preview, prepare_expansion
 from .graphs.reactor import PacReactor
+from .routine.contracts.schema import (
+    RoutineSchemaError,
+    load_routine,
+    load_routine_text,
+)
+from .routine.execution.coordinator import (
+    RoutineCoordinator,
+    add_command,
+    remove_command,
+)
+from .routine.execution.coordinator.generation import (
+    AgentCreationCompensation,
+    RoutineCoordinatorError,
+    RoutineCoordinatorTimeout,
+)
+from .routine.execution.pac_dispatch import PacRoutineDispatch
+from .routine.execution.service import RoutineService, RoutineServiceError
+from .routine.storage.agent_uris import migrate_routine_agent_uris
+from .routine.storage.store import RoutineStore
+from .routine.templates import render_template
 from .storage.store import PacGraphStore, default_database_path
 from .views.context import node_context
 from .workflows.expansion.transactions import expansion_deadline_ms
@@ -17,16 +37,31 @@ from .workflows.outputs import validate_workflow_output_text
 from .workflows.runtime.types import WorkflowServiceError
 
 __all__ = [
+    "AgentCreationCompensation",
     "MAX_EXPANSION_TEXT",
     "PacGraphStore",
     "PacReactor",
+    "PacRoutineDispatch",
+    "RoutineCoordinator",
+    "RoutineCoordinatorError",
+    "RoutineCoordinatorTimeout",
+    "RoutineSchemaError",
+    "RoutineService",
+    "RoutineServiceError",
+    "RoutineStore",
     "WorkflowServiceError",
+    "add_command",
     "default_database_path",
     "expansion_deadline_ms",
     "expansion_digest",
     "expansion_preview",
     "input_token",
+    "load_routine",
+    "load_routine_text",
+    "migrate_routine_agent_uris",
     "node_context",
     "prepare_expansion",
+    "remove_command",
+    "render_template",
     "validate_workflow_output_text",
 ]

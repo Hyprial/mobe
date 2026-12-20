@@ -1,6 +1,8 @@
 """Compose the optional business usage collector above the daemon."""
 
-from mobe.biz import UsageAuthority, usage_collection_disabled
+from mobe.core.app.usage.collection import usage_collection_disabled
+
+from mobe.core.app.usage.actor import UsageAuthority
 from mobe.daemon import network_isolated_from_environment
 
 

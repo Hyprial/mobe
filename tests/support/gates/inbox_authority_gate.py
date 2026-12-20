@@ -1,3 +1,9 @@
+# Decision record (file header; no inline comments by repository rule):
+# - 2026-12-20 (#1338 slice 7 pilot): RoutineService moved off the legacy
+#   mobe.biz forwarder onto mobe.core.domain.pac.interface. The pinned
+#   non-inbox close() provider check now matches exact provider
+#   ('mobe.core.domain.pac.interface', 'RoutineService') instead of
+#   ('mobe.biz', 'RoutineService'), keeping single-provider strictness.
 """AST inventory for raw inbox mutation/construction bypasses."""
 
 from __future__ import annotations
@@ -251,7 +257,7 @@ def scan_bypasses(src_root: Path) -> tuple[Bypass, ...]:
                     for alias in node.names:
                         bound_by_scope[scope].add(alias.asname or alias.name.split('.')[0])
         for alias, providers in imports.items():
-            if providers == [('mobe.biz', 'RoutineService')]:
+            if providers == [('mobe.core.domain.pac.interface', 'RoutineService')]:
                 routine_aliases.add(alias)
         for node in ast.walk(tree):
             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):

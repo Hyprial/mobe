@@ -12,7 +12,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from mobe.biz import migrate_routine_agent_uris
+from mobe.core.domain.pac.interface import migrate_routine_agent_uris
 from mobe.core.domain.pac.routine.storage.store import (
     InFlightRow,
     RoutineEffectRow,

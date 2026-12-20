@@ -1,6 +1,6 @@
 """Named business hook consumers registered by the shell composition root."""
 
-from mobe.biz import ReplyReminderConsumer
+from mobe.core.app.biz_hooks.reminder import ReplyReminderConsumer
 from mobe.daemon import HookConsumersDeps
 
 
