@@ -25,6 +25,7 @@ from mobe.core.runtime.agent.home.environment import (
     ChildEnvironmentLaunch,
     build_complete_child_environment,
     compose_worker_child_launch,
+    daemon_mobe_first,
     whitelist_replacement_environment,
 )
 from mobe.core.domain.cells.kinds.agent.runtime.secrets import SecretResolutionError
@@ -526,7 +527,7 @@ def test_compose_worker_child_launch_passes_systemroot_and_filters_unlisted(tmp_
         environ=parent,
         agent_name="alpha",
     ).environment.for_exec()
-    assert environment["PATH"] == "/bin"
+    assert environment["PATH"] == daemon_mobe_first("/bin")
     assert environment["SYSTEMROOT"] == r"C:\Windows"
     assert "UNRELATED_SECRET" not in environment
 
