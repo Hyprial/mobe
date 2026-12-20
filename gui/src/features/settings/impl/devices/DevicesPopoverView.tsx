@@ -3,27 +3,36 @@
  * - Pure view inside the shell's PopoverFrame. Rows are not buttons; the trailing gear 「<名字> 的设置」 opens the
  *   device page, so there is one control per row and no nested buttons.
  * - There is no 「添加设备」 control (owner ruling 31: the prototype's toast is an explanation, not an action).
+ * Decision update (#1487, 2026-12-20):
+ * - On a composition with a host link the popover opens with the 「电脑」 block (`HostLinkSection`), whose
+ *   「添加电脑」 pairs another computer; that is a real action of the phone, not the prototype's 添加设备.
+ * - `model` is null when the composition serves no device read: the popover then holds the 「电脑」 block alone, so
+ *   a phone whose computer serves no callable read can still switch or disconnect.
  */
 import { Button, ErrorState, IconButton, ListRow, LoadingState } from '../../../../components/primitives';
 import { PopoverFrame } from '../../../../components/shell';
 import type { DevicesActions, DevicesViewModel } from './devices-view-model';
+import type { HostLinkActions, HostLinkSnapshot } from './host-link';
+import { HostLinkSection } from './HostLinkSection';
 
 export interface DevicesPopoverViewProps {
   readonly onReadOthers?: () => void;
-  readonly model: DevicesViewModel;
+  readonly model: DevicesViewModel | null;
   readonly actions: DevicesActions;
+  readonly hostLink?: { readonly snapshot: HostLinkSnapshot; readonly actions: HostLinkActions } | null;
 }
 
-export function DevicesPopoverView({ model, actions, onReadOthers }: DevicesPopoverViewProps) {
+export function DevicesPopoverView({ model, actions, onReadOthers, hostLink }: DevicesPopoverViewProps) {
   return (
-    <PopoverFrame label={model.heading}>
+    <PopoverFrame label={model?.heading ?? '电脑'}>
       <div className="device-popover">
-        <h2 className="device-popover__heading">{model.heading}</h2>
-        {model.status === 'loading' ? <LoadingState title="正在读取设备" /> : null}
-        {model.status === 'error' ? (
+        {hostLink ? <HostLinkSection snapshot={hostLink.snapshot} actions={hostLink.actions} /> : null}
+        {model ? <h2 className="device-popover__heading">{model.heading}</h2> : null}
+        {model?.status === 'loading' ? <LoadingState title="正在读取设备" /> : null}
+        {model?.status === 'error' ? (
           <ErrorState title="设备列表读取失败" message="这次没有拿到设备列表，请重试。" retryable retryLabel="重试" onRetry={actions.onRetry} />
         ) : null}
-        {model.status === 'ready' ? (
+        {model?.status === 'ready' ? (
           <ul className="device-popover__list" aria-label="设备列表">
             {model.rows.map((row) => (
               <li key={row.deviceId ?? 'current'}>
@@ -39,7 +48,7 @@ export function DevicesPopoverView({ model, actions, onReadOthers }: DevicesPopo
             ))}
           </ul>
         ) : null}
-        {onReadOthers && <Button size="sm" variant="ghost" onClick={onReadOthers}>查看其他设备</Button>}
+        {model && onReadOthers && <Button size="sm" variant="ghost" onClick={onReadOthers}>查看其他设备</Button>}
       </div>
     </PopoverFrame>
   );

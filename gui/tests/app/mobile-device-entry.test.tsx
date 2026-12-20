@@ -1,0 +1,136 @@
+/**
+ * #1487: the connected phone has no top connection bar. The computer it is connected to, switching, adding and
+ * disconnecting live in the device entry (the rightmost footer button), which stays reachable even when the PC
+ * serves no callable device read. With `targets` in the mobile catalog the phone names agents as the desktop does:
+ * the recent row and the chat header carry the target's display name, not its address.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { App } from '../../src/App';
+import {
+  MobileShellRoot,
+  type MobilePublicDescriptor,
+  type MobileShellBridge,
+  type MobileShellState,
+} from '../../src/app/backend';
+
+const HOST_A = 'h.aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const HOST_B = 'h.bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const WORKER = 'agent:alice:node:worker';
+
+type Method = { name: string; callable: boolean; state: string; mutates: boolean };
+
+const READS: readonly Method[] = [
+  { name: 'conversations.history', callable: true, state: 'available', mutates: false },
+  { name: 'conversations.list', callable: true, state: 'available', mutates: false },
+  { name: 'daemon.status', callable: true, state: 'available', mutates: false },
+  { name: 'targets', callable: true, state: 'available', mutates: false },
+];
+
+function descriptor(methods: readonly Method[]): MobilePublicDescriptor {
+  return {
+    interfaceVersion: 1, driver: 'daemon', phase: 'ready', generation: '1:1',
+    catalogDigest: `sha256:${'a'.repeat(64)}`, ownerScope: 'user:alice', daemonVersion: '0.5.5.4',
+    methods, verifiedWrites: [],
+  };
+}
+
+const HOSTS = [
+  { targetHost: HOST_A, label: 'MacBook', port: 7448, active: true, paired: true },
+  { targetHost: HOST_B, label: 'Office PC', port: 7448, active: false, paired: true },
+];
+
+function answer(method: string): unknown {
+  if (method === 'daemon.status') return { running: true, phase: 'serving', version: '0.5.5.4' };
+  if (method === 'targets') {
+    return { targets: [{ targetKind: 'agent', targetUri: WORKER, actor: WORKER, status: 'online', deliverable: true,
+      agentId: `a.${'w'.repeat(26)}`, displayName: 'worker-name' }] };
+  }
+  if (method === 'conversations.list') {
+    return { ok: true, participant: 'user:alice', nextCursor: null, recordAvailable: true, conversations: [{
+      conversationId: `c.${'d'.repeat(26)}`, legacyConversationId: 'dc.one', kind: 'agent', peer: WORKER,
+      lastMessageAtMs: 1790000060000, lastMessageId: 'm-1', messageClass: 'interaction', messages: 1,
+    }] };
+  }
+  if (method === 'conversations.history') {
+    return { ok: true, conversationId: `c.${'d'.repeat(26)}`, entries: [], nextCursor: null, recordAvailable: true };
+  }
+  throw { code: 'METHOD_NOT_FOUND', message: method, dispatch: 'not-dispatched' };
+}
+
+function mount(methods: readonly Method[]) {
+  let current: MobileShellState = { status: 'connected', targetHost: HOST_A, hosts: HOSTS, descriptor: descriptor(methods) };
+  const spies = {
+    switchHost: vi.fn(async (host: string) => (current = { ...current, targetHost: host } as MobileShellState)),
+    disconnectHost: vi.fn(async () => (current = { status: 'unpaired', hosts: HOSTS })),
+  };
+  const bridge: MobileShellBridge = {
+    shellState: async () => current,
+    importIntro: async () => current,
+    startPairing: async () => current,
+    pollPairing: async () => current,
+    connectHost: async () => current,
+    switchHost: spies.switchHost,
+    disconnectHost: spies.disconnectHost,
+    invoke: (async (_h: string, _g: string, method: string) => answer(method)) as MobileShellBridge['invoke'],
+  };
+  render(
+    <MobileShellRoot
+      bridge={bridge}
+      pollIntervalMs={60000}
+      renderConnected={({ hostKey, connection, capabilities, initialPage, onPageChange }) => (
+        <App key={hostKey} backend={{ status: 'connected', connection }} capabilities={capabilities}
+          initialPage={initialPage} onPageChange={onPageChange} />
+      )}
+    />,
+  );
+  return spies;
+}
+
+async function openDeviceEntry() {
+  fireEvent.click(await screen.findByRole('button', { name: /^设备/ }));
+  return screen.findByRole('region', { name: '电脑' });
+}
+
+describe('mobile device entry (#1487)', () => {
+  afterEach(() => cleanup());
+
+  it('drops the top connection bar and names the recent agent by its display name', async () => {
+    mount(READS);
+    const row = await screen.findByText('worker-name');
+    expect(screen.queryByRole('region', { name: '目标电脑切换栏' })).toBeNull();
+    expect(screen.queryByText(HOST_A)).toBeNull();
+    expect(screen.queryByText(WORKER)).toBeNull();
+    fireEvent.click(row);
+    await waitFor(() => expect(screen.getAllByText('worker-name').length).toBeGreaterThan(1));
+    expect(screen.queryByText(WORKER)).toBeNull();
+  });
+
+  it('moves connection status, switching, adding and disconnecting into the device entry', async () => {
+    const spies = mount(READS);
+    const section = await openDeviceEntry();
+    expect(within(section).getByText('MacBook')).toBeInTheDocument();
+    expect(within(section).getByText('已连接')).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole('button', { name: '切换到 Office PC' }));
+    await waitFor(() => expect(spies.switchHost).toHaveBeenCalledWith(HOST_B));
+
+    const again = await openDeviceEntry();
+    fireEvent.click(within(again).getByRole('button', { name: '添加电脑' }));
+    expect(await screen.findByText('配对并连接目标电脑')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回当前会话' }));
+
+    const last = await openDeviceEntry();
+    fireEvent.click(within(last).getByRole('button', { name: '断开连接' }));
+    await waitFor(() => expect(spies.disconnectHost).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps the device entry when the PC serves no callable device read', async () => {
+    const spies = mount(READS.map(method => ({ ...method, callable: false, state: 'not-ready' })));
+    const section = await openDeviceEntry();
+    expect(within(section).getByText('MacBook')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: '设备列表' })).toBeNull();
+    fireEvent.click(within(section).getByRole('button', { name: '断开连接' }));
+    await waitFor(() => expect(spies.disconnectHost).toHaveBeenCalledTimes(1));
+  });
+});

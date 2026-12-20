@@ -1,6 +1,8 @@
 /**
  * Mobile footer acceptance. The account sheet is measured after its own entry animation ends
  * (GUI refresh batch 2, 2026-12-20): it rises 8px and fades in, so its box and opacity settle then.
+ * The connected phone has no connection bar (#1487, 2026-12-20): the toolbar sits under the top inset, and the
+ * device entry holds 「电脑」 with 添加电脑 and 断开连接 inside the safe area.
  */
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
@@ -64,8 +66,8 @@ test('connected mobile shell keeps footer and Back reachable without scrolling',
       await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
       await page.addInitScript(connectedBridge);
       await page.goto(server.resolvedUrls.local[0]);
-      const bar = page.getByRole('region', { name: '目标电脑切换栏' });
-      await bar.waitFor();
+      await page.getByRole('navigation', { name: '侧栏' }).waitFor();
+      assert.equal(await page.getByRole('region', { name: '目标电脑切换栏' }).count(), 0);
       await page.evaluate(() => document.fonts.ready);
       for (const available of [height, height - 260]) {
         await page.setViewportSize({ width, height: available });
@@ -78,19 +80,32 @@ test('connected mobile shell keeps footer and Back reachable without scrolling',
         assert.equal(await menu.evaluate(el => {
           const style = getComputedStyle(el);
           return style.opacity === '1' && style.backgroundColor !== 'rgba(0, 0, 0, 0)'
-            && style.backgroundColor === getComputedStyle(document.querySelector('.mobile-shell__bar')).backgroundColor;
+            && style.backgroundColor === (() => {
+              const probe = document.body.appendChild(document.createElement('div'));
+              probe.style.background = 'var(--ui-surface)';
+              const surface = getComputedStyle(probe).backgroundColor;
+              probe.remove();
+              return surface;
+            })();
         }), true, 'account menu must cover the footer with the shell surface');
         await tap(page, '用户设置');
         await page.locator('[data-shell-page="settings"]').waitFor();
         await tap(page, width <= 820 ? '返回' : '返回对话');
         await page.locator('[data-shell-page="chat"]').waitFor();
         await tap(page, /^设备/);
-        await page.locator('.device-popover').waitFor();
+        const hosts = page.getByRole('region', { name: '电脑' });
+        await hosts.waitFor();
+        for (const name of ['添加电脑', '断开连接']) {
+          const control = await hosts.getByRole('button', { name, exact: true }).boundingBox();
+          assert.ok(control && control.y >= insets.top && control.y + control.height <= available - insets.bottom,
+            `${name} outside safe area: ${JSON.stringify(control)}`);
+        }
         await page.keyboard.press('Escape');
         await page.locator('.device-popover').waitFor({ state: 'hidden' });
-        const header = await bar.boundingBox();
+        await tap(page, width % 2 ? '切换到浅色' : '切换到深色');
+        await tap(page, width % 2 ? '切换到深色' : '切换到浅色');
         const frame = await page.locator('.app-frame').boundingBox();
-        assert.ok(header.y >= insets.top && frame.y >= header.y + header.height);
+        assert.ok(frame.y >= insets.top);
         assert.equal(frame.y + frame.height, available - insets.bottom);
       }
     });

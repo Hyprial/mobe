@@ -19,6 +19,11 @@
  *   unnegotiated methods omit `mode`. `createMobileTransport` enforces at most
  *   one active stream per generation and cancels active streams on retire or
  *   page visibility hide.
+ * Decision update (#1487, 2026-12-20; owner phone feedback):
+ * - The connected view has no connection bar. The connected computer, switching, adding and disconnecting are a
+ *   host link (`features/settings`) that this root creates once, publishes its state into, and hands to the App in
+ *   the capabilities; the shared device entry draws it. The disconnected card stays the one actionable notice for a
+ *   lost or failed connection; a switch or reconnect in flight shows as the host link's busy state.
  */
 
 import {
@@ -38,6 +43,7 @@ import {
 } from '../../client';
 import { Button, LoadingState } from '../../components/primitives';
 import type { AccountActions } from '../../features/account';
+import { createHostLinkStore, type HostLinkActions, type HostLinkPort } from '../../features/settings';
 import type { GuiPage } from '../../state/gui-view-model';
 import { createBackendConnection } from './connection';
 import type { BackendMethod, ManagedBackendConnection } from './types';
@@ -179,6 +185,7 @@ export interface MobileStreamTransport {
 
 export interface MobileCapabilitiesProjection {
   readonly account: AccountActions;
+  readonly hostLink?: HostLinkPort;
 }
 
 export interface MobileConnectedRenderProps {
@@ -211,7 +218,7 @@ export function getMobileShellBridge(): MobileShellBridge | undefined {
 }
 
 /** Build a read-only account state projection from the daemon-verified `HelloOk.ownerScope`. */
-export function createMobileCapabilities(ownerScope: string): MobileCapabilitiesProjection {
+export function createMobileCapabilities(ownerScope: string, hostLink?: HostLinkPort): MobileCapabilitiesProjection {
   const snapshot = Object.freeze({
     account: Object.freeze({ status: 'authenticated' as const, owner: ownerScope }),
     device: Object.freeze({ status: 'ready' as const }),
@@ -220,6 +227,7 @@ export function createMobileCapabilities(ownerScope: string): MobileCapabilities
     account: Object.freeze({
       getAccountState: async () => snapshot,
     }),
+    ...(hostLink ? { hostLink } : {}),
   });
 }
 
@@ -470,6 +478,10 @@ export function MobileShellRoot({
   const lastPageRef = useRef<GuiPage>('chat');
   const activeConnectionRef = useRef<ManagedBackendConnection | null>(null);
   const activeStreamsRef = useRef<Set<() => void>>(new Set());
+  const hostActionsRef = useRef<HostLinkActions | null>(null);
+  const hostLink = useMemo(() => createHostLinkStore(() => hostActionsRef.current ?? {
+    switchTo: () => {}, addComputer: () => {}, disconnect: () => {},
+  }), []);
 
   const closeActiveStreams = useCallback(() => {
     for (const close of [...activeStreamsRef.current]) {
@@ -602,13 +614,13 @@ export function MobileShellRoot({
         verifiedWrites: descriptor.verifiedWrites,
       },
     );
-    const capabilities = createMobileCapabilities(descriptor.ownerScope);
+    const capabilities = createMobileCapabilities(descriptor.ownerScope, hostLink);
     return {
       hostKey: `${targetHost}:${descriptor.generation}`,
       connection,
       capabilities,
     };
-  }, [bridge, closeActiveStreams, refreshState, state]);
+  }, [bridge, closeActiveStreams, hostLink, refreshState, state]);
 
   useEffect(() => {
     const previous = activeConnectionRef.current;
@@ -707,6 +719,30 @@ export function MobileShellRoot({
     }
   };
 
+  useEffect(() => {
+    hostActionsRef.current = {
+      switchTo: (targetHost) => { void handleConnectOrSwitch(targetHost, true); },
+      addComputer: () => setShowPairingForm(true),
+      disconnect: () => { void handleDisconnect(); },
+    };
+  });
+
+  useEffect(() => {
+    if (state?.status !== 'connected') {
+      hostLink.publish(null);
+      return;
+    }
+    const label = (host: MobileHostSummary) => host.label || host.targetHost;
+    const current = state.hosts.find((host) => host.targetHost === state.targetHost);
+    hostLink.publish({
+      current: { targetHost: state.targetHost, label: current ? label(current) : state.targetHost },
+      others: state.hosts
+        .filter((host) => host.paired && host.targetHost !== state.targetHost)
+        .map((host) => ({ targetHost: host.targetHost, label: label(host) })),
+      busy,
+    });
+  }, [busy, hostLink, state]);
+
   if (state === null) {
     return (
       <main className="app app-first-run bootstrap-page bootstrap-transition">
@@ -719,57 +755,8 @@ export function MobileShellRoot({
   }
 
   if (state.status === 'connected' && connectedBinding && !showPairingForm) {
-    const pairedHosts = state.hosts.filter((host) => host.paired);
-    const activeSummary = state.hosts.find((host) => host.targetHost === state.targetHost);
     return (
       <div className="mobile-shell" data-mobile-shell="connected">
-        <header className="mobile-shell__bar" role="region" aria-label="目标电脑切换栏">
-          <div className="mobile-shell__host">
-            <span className="mobile-shell__badge">已连接</span>
-            <strong className="mobile-shell__host-name">
-              {activeSummary?.label ?? state.targetHost}
-            </strong>
-            <code className="mobile-shell__host-id">{state.targetHost}</code>
-          </div>
-          <div className="mobile-shell__actions">
-            {pairedHosts.length > 1 && (
-              <label className="mobile-shell__switcher">
-                <span className="mobile-shell__sr-label">切换目标电脑</span>
-                <select
-                  aria-label="切换目标电脑"
-                  value={state.targetHost}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const nextHost = event.target.value;
-                    if (nextHost && nextHost !== state.targetHost) {
-                      void handleConnectOrSwitch(nextHost, true);
-                    }
-                  }}
-                >
-                  {pairedHosts.map((host) => (
-                    <option key={host.targetHost} value={host.targetHost}>
-                      {host.label} ({host.targetHost})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <Button
-              variant="secondary"
-              disabled={busy}
-              onClick={() => setShowPairingForm(true)}
-            >
-              添加电脑
-            </Button>
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void handleDisconnect()}
-            >
-              断开连接
-            </Button>
-          </div>
-        </header>
         {state.skewNotice && (
           <div className="mobile-shell__skew" role="status" data-mobile-skew="true">
             {state.skewNotice.message}

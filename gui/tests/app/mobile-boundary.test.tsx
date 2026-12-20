@@ -10,8 +10,9 @@
  *   and proves:
  *   1. Every bridge.invoke call emitted in mobile mode is a subset of
  *      MOBILE_WHITELIST.
- *   2. PC-only destinations (Agents/Contacts, Connections/Credentials, Org,
- *      First-Run Harness Wizard) are hidden and unreachable.
+ *   2. PC-only destinations (Agent management, Connections/Credentials, Org,
+ *      First-Run Harness Wizard) are hidden and unreachable. Contacts and new chat
+ *      read the admitted `targets` directory (#1487, 2026-12-20).
  *   3. Negative control: attempting to invoke PC-only daemon methods
  *      (agent.start, agent.create, agent.tui.attach, onboarding.initialize,
  *      auth.login.begin, auth.logout) through the mobile connection fails
@@ -172,7 +173,7 @@ describe('mobile GUI runtime boundary guard', () => {
     }
 
     const forbiddenPcMethods = [
-      'targets', 'message.query', 'conversations.create', 'conversations.members.add',
+      'message.query', 'conversations.create', 'conversations.members.add',
       'conversations.members.remove', 'conversations.title.set',
       'agent.start',
       'agent.create',
