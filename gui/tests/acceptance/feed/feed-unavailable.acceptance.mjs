@@ -89,7 +89,7 @@ async function toSidebar(page) {
 async function checkBellAndEmptyFeed(page, width, height) {
   await page.setViewportSize({ width, height });
   await toSidebar(page);
-  await sidebar(page).getByRole('button', { name: '新建', exact: true }).waitFor();
+  await sidebar(page).getByRole('toolbar', { name: '工具' }).getByRole('button', { name: '新建', exact: true }).waitFor();
   await sidebar(page).getByRole('button', { name: '通知', exact: true }).click();
   await page.locator('.notifications-popover').getByText('暂无通知', { exact: true }).waitFor();
   await page.locator('.notifications-popover').getByRole('button', { name: '全部', exact: true }).click();

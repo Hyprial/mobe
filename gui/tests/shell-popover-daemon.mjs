@@ -23,7 +23,7 @@ test('isolated daemon with local membership fixture covers both sides of the she
     await inspectSidebar(page, 'daemon', [821, 820, 375], { emptyNotifications: true });
 
     await page.setViewportSize({ width: 375, height: 120 });
-    await sidebar.getByRole('button', { name: '新建', exact: true }).press('Enter');
+    await sidebar.getByRole('toolbar', { name: '工具' }).getByRole('button', { name: '新建', exact: true }).press('Enter');
     const layer = sidebar.locator('.app-anchored__layer');
     const items = layer.getByRole('menuitem');
     await items.first().waitFor();

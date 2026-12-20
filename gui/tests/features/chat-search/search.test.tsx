@@ -24,7 +24,9 @@ const NOW = new Date(2026, 11, 9, 20, 0).getTime();
 function row(index: number, overrides: Partial<RecentRow> = {}): RecentRow {
   const id = `c.row${String(index).padStart(2, '0')}`;
   return {
+    objectId: id,
     conversationId: id,
+    conversationIds: [id],
     kind: 'direct',
     title: `对话 ${index}`,
     avatar: { kind: 'agent', stableId: id, key: `agent:${id}` },

@@ -193,7 +193,7 @@ describe('mobile GUI runtime boundary guard', () => {
     expect(invokeSpy.mock.calls.length).toBe(countBeforeNegative);
   });
 
-  const direct = 'c.conversationoneaaaaaaaaaaa';
+  const direct = 'c.defaultconversationaaaaaaa';
   const group = 'g.5nwm5tv7i6fkxiryphjufinzvu';
 
   async function openRecent(id: string) {
@@ -204,13 +204,13 @@ describe('mobile GUI runtime boundary guard', () => {
     });
     fireEvent.click(row);
     const history = await screen.findByRole('list', { name: '消息' });
-    await within(history).findByText(id === group ? 'tag is pushed' : '演示消息，请确认收到。');
+    await within(history).findByText(id === group ? 'tag is pushed' : 'hello');
     const own = id === group ? '9d8a1d0a-a425-54aa-aa4e-cf4181c07c44' : 'message-1';
     expect(history.querySelector(`[data-message-id="${own}"]`)).toHaveAttribute('data-author', 'me');
   }
 
   it.each([
-    [direct, 'message.send', { conversationId: 'conversation-1', to: ['agent:alice:node:worker'] }],
+    [direct, 'message.send', { conversationId: 'dc.example-default-conversation', to: ['agent:alice:node:worker'] }],
     [group, 'conversations.post', { conversationId: group }],
   ] as const)('sends once via %s using the advertised catalog', async (id, method, destination) => {
     const { host, descriptor, whitelist, invokeSpy } = mountPhone();

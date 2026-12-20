@@ -19,6 +19,7 @@ const primitivesCss = read('src/styles/primitives.css');
 const buttonSource = read('src/components/ui/button.tsx');
 const chatCss = read('src/features/chat/impl/chat.css');
 const recentsCss = read('src/features/chat/impl/recents/recents.css');
+const recentsViewSource = read('src/features/chat/impl/recents/RecentsView.tsx');
 const shellCss = read('src/app/shell/shell.css');
 const notificationCss = read('src/components/notification.css');
 const agentsCss = read('src/features/agents/impl/agents.css');
@@ -94,6 +95,9 @@ describe('GUI refresh batch 3 shared chat surfaces', () => {
     const heading = block(recentsCss, '.recents__heading');
     expect(heading).toContain('min-height: var(--ui-control-height-sm);');
     expect(block(recentsCss, '.recents__heading h2')).toContain('font-size: var(--ui-text-sm);');
+    expect(block(recentsCss, '.recents__new')).toContain('justify-content: flex-end;');
+    expect(recentsViewSource).toContain('aria-label="新建"');
+    expect(recentsViewSource).toContain('row.conversationIds.includes(model.selectedId)');
   });
 
   it('keeps sidebar badges in dedicated geometry and removes the account trigger surface', () => {

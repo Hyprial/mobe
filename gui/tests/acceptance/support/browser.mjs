@@ -52,7 +52,7 @@ const SHELL_PAGE = (page, name) => page.locator(`.app-frame[data-shell-page="${n
 
 export async function openFromPlus(page, entry, landing) {
   await page.locator('.app-frame').waitFor();
-  await page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true }).click();
+  await page.getByRole('toolbar', { name: '工具' }).getByRole('button', { name: '新建', exact: true }).click();
   const menu = page.getByRole('menu', { name: '新建' });
   await menu.waitFor();
   await menu.getByRole('menuitem', { name: entry }).click();
