@@ -84,7 +84,7 @@ def test_login_next_steps_when_no_organization(monkeypatch, tmp_path: Path) -> N
     """Empty list is the ONLY state that earns a hint, and the first item is fixed."""
     steps = _login_next_steps(monkeypatch, tmp_path, {"orgs": []})
     assert steps == [
-        "mobe org create <name>",
+        "mobe org list",
         "ask an organization owner to run: mobe org invite <org>",
     ]
     assert "--user" not in steps[1]

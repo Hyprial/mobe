@@ -128,21 +128,12 @@ _ORG_LIST_HINT_SECONDS = 2.0
 
 
 def _organization_next_steps(services) -> list[str] | None:
-    """Next steps to show when this home provably belongs to no organization.
+    """Suggest a read-only check when discovery has not listed a local organization.
 
-    ``None`` means UNKNOWN, and unknown must stay silent: if the directory
-    cannot be read (no daemon yet, IPC timeout), the caller must not be told
-    to create an organization -- that would be a claim about a state we did
-    not observe, and an existing member would be told to make a second one.
-
-    Only a successful read whose result is empty is evidence of "no
-    organization".  ``empty != unknown`` is the whole point of this function.
+    A successful empty read can precede discovery of the account's organizations.
+    Stay silent when even the local listing is unavailable.
     """
     try:
-        # A hint must never be why login feels slow: one bounded attempt, no
-        # restore budget (that budget can be minutes), and no retry loop.  The
-        # caller has already logged in successfully; the only thing at stake
-        # here is whether one extra line is printed.
         result = services.runtime.request(
             "org.list", {}, timeout=_ORG_LIST_HINT_SECONDS, restore_wait=0.0
         )
@@ -160,7 +151,7 @@ def _organization_next_steps(services) -> list[str] | None:
     if orgs != []:
         return None
     return [
-        "mobe org create <name>",
+        "mobe org list",
         (
             "ask an organization owner to run: "
             "mobe org invite <org>"

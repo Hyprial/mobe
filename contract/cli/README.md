@@ -70,7 +70,10 @@ stays exactly one JSON object.
   on stderr (the browser opens unless `--no-open`), one `auth.operation.get`
   with `waitSeconds`, and on Ctrl-C one `auth.operation.cancel`. The result keeps
   the keys `ok, identity, device, daemon, migration, pending, verificationUri,
-  userCode` (plus `nextSteps`); a device that cannot be registered is exit 0 with
+  userCode` (plus `nextSteps`). When a successful local `org.list` is empty,
+  `nextSteps` starts with `mobe org list` so the user can check again after
+  discovery. An empty list does not establish that this account has no memberships.
+  A device that cannot be registered is exit 0 with
   `device.ready: false` and `device.retry: "serving-start"`; Ctrl-C after the
   identity is committed exits 130. A login that ends before the identity is
   committed with a failure the daemon recorded on the auth operation returns that

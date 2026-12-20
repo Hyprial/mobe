@@ -88,7 +88,7 @@ def test_organization_next_steps_are_added_only_for_a_provably_empty_directory(m
     payload = world.payload(world.login("--no-open"))
 
     assert payload["nextSteps"] == [
-        "mobe org create <name>",
+        "mobe org list",
         "ask an organization owner to run: mobe org invite <org>",
     ]
 
