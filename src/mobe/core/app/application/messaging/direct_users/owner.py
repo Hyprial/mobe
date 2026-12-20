@@ -11,18 +11,20 @@ import time
 
 from mobe.core.domain.cells.kinds.org.interface import owner_devices
 from mobe.core.domain.messaging.interface import (
-    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, decode_delivery_frame, encode_delivery_frame,
+    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, RecordUnavailable,
+    decode_delivery_frame, encode_delivery_frame,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.identity import EncryptionKey, UserKey, machine_fingerprint
 from mobe.kernel import DaemonRequestError, canonical_user_uri, is_group_id_segment, reply_message_id
 
+from . import owner_history
 from .owner_channel import Challenges, Link, canonical, digest, packet, require
 from .peer import _published, routes_for
 
 FAILURES = (
     OrgFsError, InboxAuthorityUnavailable, DaemonRequestError, UserKey.Error, OSError,
-    ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error,
+    ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error, RecordUnavailable, OverflowError,
 )
 
 
@@ -127,6 +129,7 @@ class OwnerExchange:
         self.app = direct.app
         self.stop = threading.Event()
         self.challenges = Challenges()
+        self.scans = {}
         self._progress = None
         self.worker = threading.Thread(target=self._run, name="mobe-owner-return", daemon=True)
         self.endpoint = direct.session.declare_query_handler(self._key(self.app.node_id), self._answer)
@@ -170,6 +173,9 @@ class OwnerExchange:
 
     def _handle(self, link, request):
         offer = request["offer"]
+        require(isinstance(offer, dict))
+        if offer.get("purpose") == owner_history.OFFER:
+            return owner_history.handle(self, link, request)
         require(set(offer) == {"purpose", "nonce", "generation", "item", "digest"})
         require(offer["purpose"] == "return" and type(offer["generation"]) is int)
         require(all(isinstance(offer[f], str) and len(offer[f]) == 64 for f in ("digest", "nonce")))
@@ -283,6 +289,12 @@ class OwnerExchange:
                 return
             try:
                 self._returns(route)
+            except FAILURES:
+                pass
+            if getattr(self.app, "_conversation_recorder", None) is None or self.stop.is_set():
+                continue
+            try:
+                owner_history.sync(self, _link(self.direct, route))
             except FAILURES:
                 continue
 

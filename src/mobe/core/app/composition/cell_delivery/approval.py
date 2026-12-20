@@ -6,7 +6,10 @@ import sqlite3
 
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.app.onboarding.lifecycle.user_cell import login_cell_status
-from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, DevicePairing, DevicePairingPins, OwnerDeviceApprovals
+from mobe.core.domain.cells.kinds.user.interface import (
+    DeviceEvent, DevicePairing, DevicePairingPins, OwnerDeviceApprovals,
+    delivery_digest, sign_device_proof, verify_device_proof,
+)
 from mobe.core.domain.cells.model import CellError
 from mobe.core.domain.cells.ports import CellIdentity
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import (
@@ -101,6 +104,37 @@ def owner_pairing(app, action, params):
         raise ipc_errors.DaemonUnavailableError("Could not verify this home's device pairing.") from error
 
 
+class _HistoryAuthority:
+    """A signing operation must finish inside the serving login's transaction."""
+
+    def __init__(self, link, pairing, registry, device, keys):
+        identity = registry.identity
+        if (
+            not identity.home_bound or not pairing.confirmation or device != link.local_uid
+            or identity.authority != "user:" + link.route.local["uid"]
+            or registry.signing_key(device, keys[0]) != keys[1]
+        ):
+            raise HandoffError("unconfirmed owner device")
+        members = []
+        for name in sorted((link.local_uid, link.remote_uid)):
+            event = registry.active_event(name)
+            if event is None:
+                raise HandoffError("missing owner device approval")
+            members.append([name, event.generation, event.key_id])
+        self.binding = delivery_digest([identity.issuer, identity.authority, pairing.fingerprint, members, link.grant])
+        self._registry = registry
+        self._local, self._peer = device, link.remote_uid
+        self._keys = keys
+
+    def sign(self, header):
+        return sign_device_proof(self._registry, self._local, self._keys, header)
+
+    def verify(self, header, proof):
+        if not isinstance(proof, dict) or set(proof) != {"device", "keyId", "signature"}:
+            raise HandoffError("invalid history proof")
+        verify_device_proof(self._registry, self._peer, proof, header)
+
+
 class OwnerTransferAccess:
     """Local login fence and metadata store for the private device transport."""
 
@@ -112,6 +146,16 @@ class OwnerTransferAccess:
 
     def login(self):
         return owner_login(self.app)
+
+    @contextmanager
+    def history(self, link):
+        try:
+            with confirmed_roster(self.app, link.generation) as (pair, registry):
+                if registry.identity.issuer != self.app.user_issuer:
+                    raise HandoffError("owner issuer changed")
+                yield _HistoryAuthority(link, pair, registry, *local_signing_identity(self.app))
+        except (CellError, IdentityTransactionBusy, IdentityRecordError, PrivateAccessUnsupported) as error:
+            raise HandoffError("owner history unavailable") from error
 
 
 @contextmanager
