@@ -1,11 +1,55 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::sync_channel;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use crate::session::{Registration, ZenohSession};
 use crate::{SampleKind, Sink, TransportError, TransportResult, TransportSample};
+
+const CALLBACK_LANE_COUNT: usize = 4;
+const CALLBACK_QUEUE_CAPACITY: usize = 4096;
+
+struct CallbackMessage {
+    sink: Arc<dyn Sink>,
+    sample: zenoh::sample::Sample,
+    generation: u64,
+}
+
+pub(crate) struct CallbackLanes {
+    senders: Vec<SyncSender<CallbackMessage>>,
+    next_lane: AtomicUsize,
+}
+
+impl CallbackLanes {
+    pub(crate) fn new() -> TransportResult<Self> {
+        let mut senders = Vec::with_capacity(CALLBACK_LANE_COUNT);
+        for lane in 0..CALLBACK_LANE_COUNT {
+            let (sender, receiver) = sync_channel(CALLBACK_QUEUE_CAPACITY);
+            let thread_name = format!("mobe-transport-callback-{lane}");
+            thread::Builder::new()
+                .name(thread_name)
+                .spawn(move || {
+                    while let Ok(message) = receiver.recv() {
+                        message
+                            .sink
+                            .send(sample_to_transport(message.sample, message.generation));
+                    }
+                })
+                .map_err(|error| TransportError::Native(error.to_string()))?;
+            senders.push(sender);
+        }
+        Ok(Self {
+            senders,
+            next_lane: AtomicUsize::new(0),
+        })
+    }
+
+    fn sender(&self) -> SyncSender<CallbackMessage> {
+        let lane = self.next_lane.fetch_add(1, Ordering::Relaxed) % self.senders.len();
+        self.senders[lane].clone()
+    }
+}
 
 pub(crate) fn subscribe(
     session: &mut ZenohSession,
@@ -15,38 +59,27 @@ pub(crate) fn subscribe(
 ) -> TransportResult<Registration> {
     use zenoh::Wait;
 
-    let (sender, receiver) = sync_channel(4096);
+    let sender = session.callback_lanes.sender();
     let overflow_count = Arc::clone(&session.overflow_count);
     let subscriber = session
         .session
         .declare_subscriber(key_expr)
         .callback(move |sample| {
-            if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(sample) {
+            let message = CallbackMessage {
+                sink: Arc::clone(&sink),
+                sample,
+                generation,
+            };
+            if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(message) {
                 overflow_count.fetch_add(1, Ordering::Relaxed);
             }
         })
         .wait()
         .map_err(|error| TransportError::Native(error.to_string()))?;
-    let stopped = Arc::new(AtomicBool::new(false));
-    let thread_stopped = Arc::clone(&stopped);
-    let callback_thread = thread::Builder::new()
-        .name("mobe-transport-subscriber".to_owned())
-        .spawn(move || {
-            while !thread_stopped.load(Ordering::Acquire) {
-                match receiver.recv_timeout(Duration::from_millis(50)) {
-                    Ok(sample) => sink.send(sample_to_transport(sample, generation)),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            }
-        })
-        .map_err(|error| TransportError::Native(error.to_string()))?;
     Ok(Registration::with_close_action(move || {
         use zenoh::Wait;
 
-        stopped.store(true, Ordering::Release);
         let _ = subscriber.undeclare().wait();
-        let _ = callback_thread.join();
     }))
 }
 
@@ -110,7 +143,7 @@ pub(crate) fn observe_liveliness(
 ) -> TransportResult<Registration> {
     use zenoh::Wait;
 
-    let (sender, receiver) = sync_channel(4096);
+    let sender = session.callback_lanes.sender();
     let overflow_count = Arc::clone(&session.overflow_count);
     let subscriber = session
         .session
@@ -118,32 +151,21 @@ pub(crate) fn observe_liveliness(
         .declare_subscriber(key_expr)
         .history(history)
         .callback(move |sample| {
-            if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(sample) {
+            let message = CallbackMessage {
+                sink: Arc::clone(&sink),
+                sample,
+                generation,
+            };
+            if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(message) {
                 overflow_count.fetch_add(1, Ordering::Relaxed);
             }
         })
         .wait()
         .map_err(|error| TransportError::Native(error.to_string()))?;
-    let stopped = Arc::new(AtomicBool::new(false));
-    let thread_stopped = Arc::clone(&stopped);
-    let callback_thread = thread::Builder::new()
-        .name("mobe-transport-liveliness".to_owned())
-        .spawn(move || {
-            while !thread_stopped.load(Ordering::Acquire) {
-                match receiver.recv_timeout(Duration::from_millis(50)) {
-                    Ok(sample) => sink.send(sample_to_transport(sample, generation)),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            }
-        })
-        .map_err(|error| TransportError::Native(error.to_string()))?;
     Ok(Registration::with_close_action(move || {
         use zenoh::Wait;
 
-        stopped.store(true, Ordering::Release);
         let _ = subscriber.undeclare().wait();
-        let _ = callback_thread.join();
     }))
 }
 
