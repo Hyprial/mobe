@@ -365,6 +365,7 @@ MESSAGE_SEND_SPEC = MethodSpec(
         },
     ),
     confirmation="none",
+    call_timeout_seconds=90,
     ipc_param_validation="handler",
     idempotency=IdempotencySpec(mode="never", scope="target-and-index"),
     mock_echo={"idempotencyKey": "operationId"},

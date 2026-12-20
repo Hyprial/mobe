@@ -153,6 +153,29 @@ def test_request_frame_and_result_round_trip(socket_root: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize("case", ["member", "explicit", "operator", "agent"])
+def test_session_to_member_has_a_separate_request_id_space(socket_root: Path, case: str) -> None:
+    daemon = _DaemonDouble(socket_root / "daemon.sock", lambda frame, _n: _ok(frame, {}))
+    nonce = "7500c307-15f5-48ae-8993-4e3ee9df03cc"
+    params = {"to": ["user:u.example"], "sessionRef": "bound"}
+    if case == "explicit":
+        params["idempotencyKey"] = "external-key"
+    if case == "operator":
+        del params["sessionRef"]
+    if case == "agent":
+        params["to"] = ["agent:alice:device:agent"]
+    try:
+        client_module.daemon_request_once(
+            "message.send", params, socket_path=socket_root / "daemon.sock",
+            timeout=2.0, uuid4=lambda: nonce,
+        )
+    finally:
+        daemon.close()
+    frame, = daemon.frames
+    assert frame["id"] == ("dm1." + nonce if case == "member" else nonce)
+    assert frame["params"] == params
+
+
 def test_frame_omits_params_when_not_supplied(socket_root: Path) -> None:
     daemon = _DaemonDouble(
         socket_root / "daemon.sock", lambda frame, _n: _ok(frame, {"pong": True})

@@ -1,5 +1,7 @@
 """A published Agent can initiate a sealed private conversation with an organization member."""
 
+import asyncio
+import json
 from dataclasses import replace
 from uuid import NAMESPACE_URL, uuid5
 
@@ -8,7 +10,13 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network import member_agents
 from mobe.core.domain.messaging.inbox import SubmissionResult
 from mobe.core.runtime.ports.interface import LEGACY_USER_DELIVERY_ABSENT, UserDeliveryResult
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.core.edge.api.mcp import StatelessDaemonProxy
+from mobe.core.edge.api.mcp.api import DaemonDisconnected
+from mobe.kernel import DaemonRequestError, WorkerBinding, bound_request, ipc_errors
+from tests.daemon.channels.mcp.contracts.test_mcp_daemon_alignment import (
+    DaemonWireBridgeConnection,
+    DaemonWireBridgeFactory,
+)
 from tests.daemon.conversations.user_target.user_target_support import conversation_entries
 from tests.daemon.transport.inbox.test_direct_peer import people as people
 from tests.daemon.transport.inbox.test_user_direct import ALICE, BOB
@@ -75,10 +83,11 @@ def test_agent_opens_and_continues_without_push(people, directory, direction):
     assert not first._user_delivery.requests and not second._user_delivery.requests
 
 
-def test_agent_direct_reuses_a_legacy_submission_receipt(people, directory, monkeypatch):
+@pytest.mark.parametrize("implicit", [False, True])
+def test_agent_direct_reuses_a_legacy_submission_receipt(people, directory, monkeypatch, implicit):
     first, _second = people
     recipient = BOB
-    operation = "legacy-operation"
+    operation = "dm1.7500c307-15f5-48ae-8993-4e3ee9df03cc" if implicit else "legacy-operation"
     agent = first.agents.require(first.agent_name).uri
     legacy_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{operation}:{recipient}:0"))
     monkeypatch.setattr(
@@ -87,7 +96,15 @@ def test_agent_direct_reuses_a_legacy_submission_receipt(people, directory, monk
         lambda message_id: SubmissionResult(message_id, accepted=True, queued=False)
         if message_id == legacy_id else None,
     )
-    result = send(first, recipient=recipient, key=operation)
+    if implicit:
+        result = first._response(json.dumps({
+            "version": 1, "id": operation, "method": "message.send", "params": {
+                "from": agent, "sessionRef": SESSIONS[first.agent_name], "to": [recipient],
+                "summary": "question", "message": "agent question",
+            },
+        }).encode())["result"]
+    else:
+        result = send(first, recipient=recipient, key=operation)
     assert result["deliveries"] == [{
         "target": recipient, "messageId": legacy_id, "accepted": True, "queued": False,
         "conversationId": result["conversationId"],
@@ -136,6 +153,109 @@ def test_agent_direct_continues_without_legacy_operation_after_explicit_absence(
     assert result["deliveries"][0]["messageId"] != str(
         uuid5(NAMESPACE_URL, f"mobe:send:legacy-absent:{BOB}:0")
     )
+
+
+def test_fresh_agent_send_does_not_depend_on_legacy_lookup(people, directory, monkeypatch):
+    first, second = people
+    source = first.agents.require(first.agent_name).uri
+    looked_up = []
+
+    def unknown(request):
+        looked_up.append(request.message_id)
+        return UserDeliveryResult(request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
+
+    monkeypatch.setattr(first._user_delivery, "legacy_receipt", unknown, raising=False)
+    result = first.handle("message.send", {
+        "from": source, "sessionRef": SESSIONS[first.agent_name], "to": [BOB],
+        "summary": "question", "message": "new question",
+    }, _trusted_message_origin="ipc")
+    assert result["ok"] and result["deliveries"][0]["queued"]
+    assert not looked_up and not first._user_delivery.requests
+    expected = str(uuid5(NAMESPACE_URL, f"mobe:dm:{source}:{result['operationId']}:{BOB}:0"))
+    assert result["messageId"] == expected
+    retry(first)
+    assert not first._inbox.outbox_items()
+    entry, = conversation_entries(second, BOB, result["conversationId"], origin=None)
+    assert (entry["messageId"], entry["from"], entry["to"], entry["message"]) == (
+        expected, source, BOB, "new question",
+    )
+
+
+@pytest.mark.parametrize("path", ["ipc", "mcp", "worker", "explicit", "prior", "malformed"])
+def test_agent_send_wire_replay_with_unavailable_legacy_owner(people, directory, monkeypatch, path):
+    first, second = people
+    source = first.agents.require(first.agent_name).uri
+    session = SESSIONS[first.agent_name]
+    nonce = "7500c307-15f5-48ae-8993-4e3ee9df03cc"
+    request_id = {"prior": nonce, "malformed": "dm1.old"}.get(path, "dm1." + nonce)
+    params = {"to": [BOB], "summary": "question", "message": "one copy"}
+    looked_up = []
+
+    def unknown(request):
+        looked_up.append(request.message_id)
+        return UserDeliveryResult(request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
+
+    monkeypatch.setattr(first._user_delivery, "legacy_receipt", unknown, raising=False)
+    if path == "mcp":
+        calls = []
+        dispatch = DaemonWireBridgeConnection.request
+
+        async def drop_first_response(connection, method, params, *, request_id):
+            reply = await dispatch(connection, method, params, request_id=request_id)
+            calls.append((request_id, reply["messageId"]))
+            if len(calls) == 1:
+                raise DaemonDisconnected("response lost after local submission")
+            return reply
+
+        monkeypatch.setattr(DaemonWireBridgeConnection, "request", drop_first_response)
+        result = asyncio.run(StatelessDaemonProxy(DaemonWireBridgeFactory(first)).call(
+            actor=source, session_ref=session, method="message.send", params=params, mutation=True,
+        ))
+        request_id = result["operationId"]
+        assert request_id.startswith("dm1.")
+        assert calls == [(request_id, result["messageId"])] * 2
+    if path == "explicit":
+        params["idempotencyKey"] = request_id
+    frame = {"version": 1, "id": request_id, "method": "message.send", "params": {
+        **params, "actor": source, "sessionRef": session,
+    }}
+
+    def invoke():
+        if path == "worker":
+            method, forwarded = bound_request(frame, WorkerBinding(source, session, first.epoch))
+            return first.handle(method, forwarded, _trusted_message_origin="ipc")
+        return first._response(json.dumps(frame).encode())["result"]
+
+    if path != "mcp":
+        result = invoke()
+    if path in ("prior", "explicit", "malformed"):
+        assert len(looked_up) == 1 and not result["ok"]
+        assert result["deliveries"][0]["code"] == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        assert not first._inbox.outbox_items()
+        return
+    assert result["ok"] and result["deliveries"][0]["queued"]
+    assert invoke()["messageId"] == result["messageId"]
+    retry(first)
+    assert invoke()["messageId"] == result["messageId"]
+    assert not looked_up and not first._user_delivery.requests and not first._inbox.outbox_items()
+    row, = conversation_entries(second, BOB, result["conversationId"], origin=None)
+    assert row["messageId"] == result["messageId"]
+
+
+@pytest.mark.parametrize("invalid", [None, "", "   ", False, 0, 1, [], {}])
+def test_agent_send_refuses_invalid_explicit_key_on_each_ipc_replay(people, directory, monkeypatch, invalid):
+    first, _second = people
+    frame = json.dumps({
+        "version": 1, "id": "previous-request", "method": "message.send", "params": {
+            "from": first.agents.require(first.agent_name).uri, "sessionRef": SESSIONS[first.agent_name],
+            "to": [BOB], "summary": "question", "message": "no copy", "idempotencyKey": invalid,
+        },
+    }).encode()
+    activity = []
+    monkeypatch.setattr(first, "_queue_agent_activity", activity.append)
+    responses = [first._response(frame) for _ in range(2)]
+    assert [row.get("error", {}).get("code") for row in responses] == [ipc_errors.INVALID_ARGUMENT] * 2
+    assert not activity and not first._inbox.outbox_items() and not first._user_delivery.requests
 
 
 def test_agent_direct_does_not_create_new_delivery_when_legacy_status_is_unknown(people, directory, monkeypatch):
