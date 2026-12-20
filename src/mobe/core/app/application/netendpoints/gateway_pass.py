@@ -22,7 +22,7 @@ _Key = tuple[str, str, str]
 _STEPS = frozenset({"ledger-read", "ledger-write", "management", "save", "save-readback", "delete", "delete-readback"})
 _REASONS = frozenset({
     "ledger_unreadable", "ledger_unwritable", "management_unavailable", "authorization_rejected",
-    "gateway_address", "gateway_discovery", "gateway_identity", "gateway_offline", "gateway_response",
+    "gateway_address", "gateway_discovery", "gateway_identity", "gateway_offline", "gateway_response", "gateway_timeout",
     "private_state_invalid", "private_state_unavailable", "request_refused", "target_not_found",
     "service_unavailable", "service_missing", "service_manager_unavailable", "outcome_unknown", "conflict",
 })

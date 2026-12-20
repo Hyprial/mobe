@@ -77,6 +77,8 @@ def test_ledger_read_reservation_and_release_failures_are_distinct_and_retry(tmp
         (ModelProviderError("authorization_rejected", detail="private-body"), "authorization_rejected"),
         (ModelProviderError("gateway_offline"), "gateway_offline"),
         (ModelProviderError("gateway_response", detail="private-response"), "gateway_response"),
+        (ModelProviderError("gateway_response", detail="timeout"), "gateway_timeout"),
+        (ModelProviderError("gateway_response", detail="timeout private-response"), "gateway_response"),
         (ModelProviderError("arbitrary-access-key", gateway_status=499, detail="private-detail"), "unknown"),
         (PermissionError("private-home"), "management_unavailable"),
     ],

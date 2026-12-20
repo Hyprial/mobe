@@ -192,7 +192,7 @@ mobe agent secret grant <agent> \
 遇到警告时，可根据 `step` 和 `reason` 定位问题。
 
 - `ledger-read` 或 `ledger-write` 表示台账读取、预登记或清理受阻。先检查本机的存储和访问权限，保留台账。
-- `management` 表示访问本机 Magpie、读取目录或检查已有 provider 时遇到问题。结合 `gateway_offline`、`authorization_rejected` 等原因检查本机服务及管理授权。
+- `management` 表示访问本机 Magpie、读取目录或检查已有 provider 时遇到问题。`gateway_timeout` 表示等待网关响应超时，`gateway_offline` 表示网关离线，`authorization_rejected` 提示检查管理授权。
 - `save` 或 `delete` 表示管理请求没有成功返回。`save-readback` 或 `delete-readback` 表示返回的目录无法确认操作结果。遇到 `outcome_unknown` 时保留现场，等下一轮自动复查，避免重复操作。
 - `unknown` 表示没有可安全记录的分类。恢复后正常状态不带上一次的故障信息。日志不会附上本机路径、密钥或接口报文。
 

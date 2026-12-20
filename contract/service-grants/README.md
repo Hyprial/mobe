@@ -421,10 +421,12 @@ recipient's provider exists.
 
 `reason` is one of `ledger_unreadable`, `ledger_unwritable`,
 `management_unavailable`, `authorization_rejected`, `gateway_address`,
-`gateway_discovery`, `gateway_identity`, `gateway_offline`, `gateway_response`,
+`gateway_discovery`, `gateway_identity`, `gateway_offline`, `gateway_response`, `gateway_timeout`,
 `private_state_invalid`, `private_state_unavailable`, `request_refused`,
 `target_not_found`, `service_unavailable`, `service_missing`,
 `service_manager_unavailable`, `outcome_unknown` or `conflict`.
+Only a gateway response error with the adapter's exact timeout marker yields
+`gateway_timeout`. An uncertain write still reports `outcome_unknown`.
 Unrecognized step or reason values become `unknown` before deduplication.
 Only these codes are added. The event never includes exception text, paths,
 credentials, management request or response data. Normal states omit both

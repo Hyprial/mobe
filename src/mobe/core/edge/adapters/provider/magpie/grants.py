@@ -84,7 +84,11 @@ def _during(step: str) -> Iterator[None]:
     try:
         yield
     except ModelProviderError as error:
-        reason = "outcome_unknown" if step in {"save-readback", "delete-readback"} else error.reason
+        reason = error.reason
+        if step in {"save-readback", "delete-readback"}:
+            reason = "outcome_unknown"
+        elif reason == "gateway_response" and error.detail == "timeout":
+            reason = "gateway_timeout"
         raise _ProviderFailure(step, reason) from None
     except (OSError, PrivateAccessUnsupported):
         raise _ProviderFailure(step, "management_unavailable") from None
