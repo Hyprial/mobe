@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from mobe import __version__
 from mobe.daemon import daemon_catalog as local_catalog
 from mobe.kernel import DaemonRequestError, RequestPortError, ipc_errors
@@ -124,12 +126,29 @@ def test_missing_adapter_keeps_domain_404_and_dispatched_stage() -> None:
     )
 
 
-def test_org_actor_timeout_preserves_data_and_reports_unknown_operation_outcome() -> None:
+@pytest.mark.parametrize(
+    ("failure", "code", "status", "dispatch"),
+    [
+        (RequestPortError("MEMBERSHIP_NOT_INITIALIZED", "offline"), "MEMBERSHIP_NOT_INITIALIZED", 500, "dispatched"),
+        (ipc_errors.DaemonRestoringError("restoring"), "DAEMON_RESTORING", 503, "not-dispatched"),
+        (ipc_errors.DaemonUnavailableError("offline", before_send=True), "DAEMON_UNAVAILABLE", 503, "not-dispatched"),
+        (RequestPortError("ACCOUNT_REQUIRED", "login"), "HTTP_NOT_READY", 503, "not-dispatched"),
+    ],
+)
+def test_invite_readiness_preserves_dispatch(failure, code, status, dispatch) -> None:
     server, _ = _server()
-    route = server._view.routes["org.join"]
+    route = server._view.routes["org.invite"]
+    envelope = server._daemon_failure(failure, route, "http-1", "org.invite")
+    assert (envelope.status, envelope.payload["code"], envelope.payload["dispatch"]) == (status, code, dispatch)
+
+
+@pytest.mark.parametrize("method", ["org.join", "org.invite"])
+def test_org_actor_timeout_preserves_data_and_reports_unknown_operation_outcome(method: str) -> None:
+    server, _ = _server()
+    route = server._view.routes[method]
     envelope = server._daemon_failure(
         RequestPortError("ORG_ACTOR_TIMEOUT", "private details", {"timeoutSeconds": 30.0}),
-        route, "http-1", "org.join",
+        route, "http-1", method,
     )
     assert (envelope.status, envelope.payload["code"], envelope.payload["dispatch"]) == (
         504, "ORG_ACTOR_TIMEOUT", "dispatched",
