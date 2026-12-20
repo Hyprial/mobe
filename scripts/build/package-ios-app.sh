@@ -38,6 +38,9 @@
 #   Without a launch screen iOS treats the app as legacy and letterboxes it at
 #   320x480; an empty dictionary (iOS 14+) is enough for a hand-assembled bundle
 #   without a storyboard. The build fails if plutil cannot extract it.
+# - NSCameraUsageDescription (#1478, 2026-12-20): the phone scans the pairing QR
+#   code with the WebView camera (getUserMedia); iOS terminates an app that opens
+#   the camera without this string. The build fails if plutil cannot extract it.
 # - TestFlight (owner approved 2026-12-20): the app-store mode builds the same
 #   device bundle, adds the App Store keys (DT* SDK keys, UILaunchScreen,
 #   orientations, UIRequiredDeviceCapabilities and an AppIcon compiled by actool
@@ -326,6 +329,8 @@ cat > "$APP_BUNDLE/Info.plist" <<EOF
     <true/>
     <key>MinimumOSVersion</key>
     <string>$MIN_IOS_VERSION</string>
+    <key>NSCameraUsageDescription</key>
+    <string>mobe uses the camera only to scan the pairing QR code shown on your computer.</string>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UIDeviceFamily</key>
@@ -344,6 +349,8 @@ fi
 plutil -lint "$APP_BUNDLE/Info.plist" >/dev/null
 plutil -extract UILaunchScreen raw -expect dictionary "$APP_BUNDLE/Info.plist" >/dev/null 2>&1 || \
     fail "Info.plist has no UILaunchScreen dictionary; iOS would run the app in 320x480 compatibility mode"
+plutil -extract NSCameraUsageDescription raw -expect string "$APP_BUNDLE/Info.plist" >/dev/null 2>&1 || \
+    fail "Info.plist has no NSCameraUsageDescription; iOS would terminate the app when pairing opens the camera"
 
 FILE_OUTPUT="$(file "$APP_BUNDLE/Mobe")"
 [[ "$FILE_OUTPUT" == *"Mach-O 64-bit executable arm64"* ]] || \

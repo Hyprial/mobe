@@ -1047,6 +1047,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/npm/get-nonce/LICENSE`
 
+### jsqr 1.4.0 (npm)
+
+- License: Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/npm/jsqr/LICENSE`
+
 ### motion 15.0.3 (npm)
 
 - License: MIT
@@ -1112,6 +1118,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: 0BSD
 - NOTICE: absent-upstream
 - `third-party/npm/tslib/LICENSE.txt`
+
+### uqr 0.1.3 (npm)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/npm/uqr/LICENSE`
 
 ### use-callback-ref 1.3.3 (npm)
 

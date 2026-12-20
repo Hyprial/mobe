@@ -22,7 +22,7 @@ const ids = new Set(operations.map(operation => operation.operationId));
 const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
-const APPROVED_HTTP_COUNT = 177;
+const APPROVED_HTTP_COUNT = 181;
 const APPROVED_METHOD_COUNT = 275;
 
 describe('daemon request HTTP projection gap', () => {
@@ -147,6 +147,10 @@ describe('daemon request HTTP projection gap', () => {
       'feed.blocks.replies.list',
       'feed.blocks.save.set',
       'feed.blocks.status',
+      'mobile.pair.confirm',
+      'mobile.pair.create',
+      'mobile.pair.revoke',
+      'mobile.pair.status',
       'notifications.list',
       'notifications.seen',
       'notifications.status',
@@ -195,10 +199,6 @@ describe('daemon request HTTP projection gap', () => {
       'down',
       'ps',
       'message.member_delivery.retry',
-      'mobile.pair.confirm',
-      'mobile.pair.create',
-      'mobile.pair.revoke',
-      'mobile.pair.status',
       'user.device.approve',
       'user.device.pairing.confirm',
       'user.device.pairing.join',

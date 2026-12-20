@@ -6,17 +6,22 @@
  *   names. Remote devices show only the count from the device list.
  * - 「重启 daemon」 appears only when the actions carry onAskRestart, and always goes through a confirmation.
  * - The shared daemon proxy dialog opens only from the current device page (never on remote devices).
+ * - 连接手机 (#1478) opens the phone pairing dialog, also only on the current device and only when the
+ *   mobile.pair methods are admitted (the `mobilePairing` port exists).
  */
 import { useState } from 'react';
 import { Button, ConfirmDialog, EmptyState, ErrorState, Icon, ListRow, LoadingState, Notice } from '../../../../components/primitives';
 import type { DaemonProxyApi } from '../api/daemon-proxy-api';
+import type { MobilePairingApi } from '../api/mobile-pairing-api';
 import { DaemonProxyDialog } from '../daemon-proxy/DaemonProxyDialog';
+import { MobilePairingDialog } from '../mobile-pairing/MobilePairingDialog';
 import type { DevicePageActions, DevicePageViewModel } from './device-page-view-model';
 
 export interface DevicePageViewProps {
   readonly onRestartDeclined?: () => void;
   readonly onRemove?: () => void;
   readonly daemonProxy?: DaemonProxyApi;
+  readonly mobilePairing?: MobilePairingApi;
   readonly model: DevicePageViewModel;
   readonly actions: DevicePageActions;
 }
@@ -104,8 +109,9 @@ function SectionsBlock({ model, actions }: DevicePageViewProps) {
   );
 }
 
-export function DevicePageView({ model, actions, onRestartDeclined, onRemove, daemonProxy }: DevicePageViewProps) {
+export function DevicePageView({ model, actions, onRestartDeclined, onRemove, daemonProxy, mobilePairing }: DevicePageViewProps) {
   const [proxyOpen, setProxyOpen] = useState(false);
+  const [phonesOpen, setPhonesOpen] = useState(false);
 
   if (model.status === 'loading') return <LoadingState title="正在读取设备" />;
   if (model.status === 'error') {
@@ -142,6 +148,23 @@ export function DevicePageView({ model, actions, onRestartDeclined, onRemove, da
             </ul>
           </section>
           <DaemonProxyDialog open={proxyOpen} onClose={() => setProxyOpen(false)} api={daemonProxy} />
+        </>
+      ) : null}
+      {model.scope === 'current' && mobilePairing ? (
+        <>
+          <section className="device-block" aria-label="手机">
+            <ul className="device-list">
+              <li>
+                <ListRow
+                  title="连接手机"
+                  subtitle="配对手机，查看或撤销已配对的手机"
+                  trailing={<Icon name="caret-right" size="sm" />}
+                  onClick={() => setPhonesOpen(true)}
+                />
+              </li>
+            </ul>
+          </section>
+          <MobilePairingDialog open={phonesOpen} onClose={() => setPhonesOpen(false)} api={mobilePairing} />
         </>
       ) : null}
       {model.scope === 'current' && (onRemove || onRestartDeclined) && (
