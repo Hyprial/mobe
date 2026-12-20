@@ -85,6 +85,7 @@ _AGENT_ROW = {
     "lastSessionId": None,
     "lastActiveAtMs": None,
     "createdAtMs": 1760000000000,
+    "agentId": "a.worker" + "a" * 20,
     "main": False,
     "activityHints": {
         "createdAtMs": 1760000000000,
@@ -102,6 +103,7 @@ _MAIN_AGENT_ROW = {
     **_AGENT_ROW,
     "uri": "agent:acme:node-1:mobe",
     "actor": "mobe",
+    "agentId": "a.mobe" + "a" * 22,
     "cwd": "/work/mobe",
     "provider": None,
     "preferredHarness": None,
@@ -115,6 +117,7 @@ _TWO_HARNESS_ROW = {
     **_AGENT_ROW,
     "uri": "agent:acme:node-1:pair",
     "actor": "pair",
+    "agentId": "a.pair" + "a" * 22,
     "cwd": "/work/pair",
     "provider": None,
     "preferredHarness": None,

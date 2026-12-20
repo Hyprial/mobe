@@ -267,13 +267,19 @@ produces today (measured on dev `f18af14059b`):
 - `message.send` from the owner to it is accepted (`accepted: true`,
   `queued: false`) and held as a pending inbox message until a harness starts;
   it is not refused.
+- `targets {kind: "agent"}` lists it as a deliverable chat target
+  (`status: "offline"`, `deliverable: true`, with its `agentId` and
+  `displayName`), so a client opens its conversation by `targetUri`.
 
 Setting a member kind or model with `agent.cell.update` changes no
 `agent.list` row field, so the row alone cannot say a harness was chosen. A
 client shows 「给 mobe 选一个 harness」 when the row's `preferredHarness` is
 `null` and `agent.cell.get` gives no `kind` for the entry member (or, without
 `cell.entry`, for any harness member). The examples carry this state: the
-`agent.list` case `with-main-agent` (the Contract Mock default) and the
+`agent.list` case `with-main-agent` (the Contract Mock default; every row
+carries an `agentId`, which a client uses to recognise the main Agent's
+conversation), the `targets` case `deliverable-agent` (the main Agent row
+first) and the
 `agent.cell.get` case `main-agent-no-harness`; `two-harnesses-no-entry` is an
 Agent with two harness members and no entry, which cannot start until one is
 chosen.

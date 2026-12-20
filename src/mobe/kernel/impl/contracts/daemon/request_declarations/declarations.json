@@ -1267,6 +1267,7 @@
     "result": {
      "agent": {
       "actor": "worker",
+      "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
       "capabilities": {},
       "config": null,
       "createdAtMs": 1760000000000,
@@ -1303,6 +1304,7 @@
     "result": {
      "agent": {
       "actor": "worker",
+      "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
       "capabilities": {},
       "config": null,
       "createdAtMs": 1760000000000,
@@ -1348,6 +1350,7 @@
     "result": {
      "agent": {
       "actor": "worker",
+      "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
       "capabilities": {},
       "config": null,
       "createdAtMs": 1760000000000,
@@ -1795,6 +1798,7 @@
         "hasLastSessionId": false
        },
        "actor": "mobe",
+       "agentId": "a.mobeaaaaaaaaaaaaaaaaaaaaaa",
        "capabilities": {},
        "config": null,
        "createdAtMs": 1760000000000,
@@ -1823,6 +1827,7 @@
         "hasLastSessionId": false
        },
        "actor": "worker",
+       "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
        "capabilities": {},
        "config": null,
        "createdAtMs": 1760000000000,
@@ -1851,6 +1856,7 @@
         "hasLastSessionId": false
        },
        "actor": "pair",
+       "agentId": "a.pairaaaaaaaaaaaaaaaaaaaaaa",
        "capabilities": {},
        "config": null,
        "createdAtMs": 1760000000000,
@@ -1891,6 +1897,7 @@
         "hasLastSessionId": false
        },
        "actor": "worker",
+       "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
        "capabilities": {},
        "config": null,
        "createdAtMs": 1760000000000,
@@ -13381,7 +13388,7 @@
   ],
   "targets": [
    {
-    "description": "the daemon lists alice's two deliverable agents, ordered by address; they are the members of the group examples",
+    "description": "the daemon lists the device's main Agent mobe (never started, no harness: offline but deliverable, messages wait in its inbox) and alice's two deliverable agents, ordered by address; the latter two are the members of the group examples",
     "kind": "success",
     "name": "deliverable-agent",
     "params": {
@@ -13389,6 +13396,15 @@
     },
     "result": {
      "targets": [
+      {
+       "actor": "agent:acme:node-1:mobe",
+       "agentId": "a.mobeaaaaaaaaaaaaaaaaaaaaaa",
+       "deliverable": true,
+       "displayName": "mobe",
+       "status": "offline",
+       "targetKind": "agent",
+       "targetUri": "agent:acme:node-1:mobe"
+      },
       {
        "actor": "agent:alice:node:reviewer",
        "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
