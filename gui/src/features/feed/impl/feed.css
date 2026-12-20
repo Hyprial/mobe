@@ -33,8 +33,11 @@
 
 .feed-header__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--ui-space-2);
+  min-width: 0;
 }
 
 .feed-filter {
@@ -274,6 +277,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-space-3);
+  min-width: 0;
   margin-left: calc(38px + var(--ui-space-3) - var(--ui-space-2));
 }
 
