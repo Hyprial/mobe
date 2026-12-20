@@ -151,53 +151,6 @@
   background: var(--ui-ground);
 }
 
-.mobile-shell__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ui-space-2);
-  padding: var(--ui-space-2) var(--ui-space-4);
-  background: var(--ui-surface);
-  border-bottom: 1px solid var(--ui-border);
-}
-
-.mobile-shell__host {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-space-2);
-  min-width: 0;
-}
-
-.mobile-shell__badge {
-  padding: 2px var(--ui-space-2);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-accent-wash);
-  color: var(--ui-accent);
-  font-size: var(--ui-text-xs);
-  font-weight: var(--ui-weight-semibold);
-}
-
-.mobile-shell__host-name {
-  color: var(--ui-ink-1);
-  font-size: var(--ui-text-sm);
-}
-
-.mobile-shell__host-id {
-  color: var(--ui-ink-3);
-  font-family: var(--ui-font-mono);
-  font-size: var(--ui-text-xs);
-}
-
-.mobile-shell__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-space-2);
-}
-
-.mobile-shell__switcher select,
 .mobile-shell__field input,
 .mobile-shell__field select,
 .mobile-shell__field textarea {
@@ -212,12 +165,12 @@
   font-size: var(--ui-text-sm);
 }
 
-.mobile-shell__sr-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+.mobile-shell__pending {
+  padding: var(--ui-space-2) var(--ui-space-4);
+  background: var(--ui-surface);
+  color: var(--ui-ink-2);
+  border-bottom: 1px solid var(--ui-border);
+  font-size: var(--ui-text-xs);
 }
 
 .mobile-shell__skew {

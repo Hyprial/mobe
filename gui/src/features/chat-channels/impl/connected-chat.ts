@@ -11,7 +11,9 @@
  * history read, allow two automatic retries. An empty forward update checks
  * the tail for late arrivals without changing the loaded page boundaries.
  *
- * Only an eligible target can start a conversation. A pending send belongs to
+ * Only an eligible target can start a conversation or send. A listed head whose peer is not an eligible target
+ * (an agent no longer in the directory, a person this connection cannot message) stays listed and opens
+ * read-only: a conversation the user has is never hidden (#1487, 2026-12-20). A pending send belongs to
  * its original selection. An accepted receipt adds a row by message id, and
  * history takes precedence for that id. Sending never confirms the history.
  * Unknown sends hold the original tab-local lookup key and are never replayed
@@ -182,22 +184,17 @@ export class ConnectedChatController {
         this.update({ targetRefresh: undefined });
         return;
       }
-      const { eligible, localUser } = await readDirectTargets(this.port.targets, this.port.identity);
+      const { eligible, localUser, listing } = await readDirectTargets(this.port.targets, this.port.identity);
       if (epoch !== this.targetEpoch) return;
       this.eligible = eligible;
       this.localUser = localUser;
-      this.update({
-        targets: eligible.map(targetOf), targetRefresh: undefined,
-        sessions: this.snapshot.sessions.filter(head => !head.peer.startsWith('user:')
-          || eligible.some(row => row.targetUri === head.peer)),
-      });
+      this.update({ targets: eligible.map(targetOf), listing, targetRefresh: undefined });
     } catch (error) {
       if (epoch === this.targetEpoch) {
         this.eligible = this.eligible.filter(row => row.targetKind === 'agent');
         this.localUser = undefined;
         this.update({
           targets: this.eligible.map(targetOf),
-          sessions: this.snapshot.sessions.filter(head => !head.peer.startsWith('user:')),
           targetRefresh: { status: 'error', error: `聊天对象读取失败：${failureText(error)}` },
         });
       }
@@ -218,7 +215,7 @@ export class ConnectedChatController {
     const { targets, query, send } = this.port;
     let directory;
     try {
-      directory = targets ? await readDirectTargets(targets, this.port.identity) : { eligible: [] };
+      directory = targets ? await readDirectTargets(targets, this.port.identity) : { eligible: [], listing: undefined };
     } catch (error) {
       if (epoch !== this.startEpoch) return;
       this.update({
@@ -228,10 +225,10 @@ export class ConnectedChatController {
       return;
     }
     if (epoch !== this.startEpoch) return;
-    const { eligible, localUser } = directory;
+    const { eligible, localUser, listing } = directory;
     this.localUser = localUser;
     this.eligible = eligible;
-    this.update({ targets: eligible.map(targetOf), error: undefined, sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [] });
+    this.update({ targets: eligible.map(targetOf), listing, error: undefined, sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [] });
 
     let notice: string | undefined;
     let directoryNotice: string | undefined;
@@ -305,9 +302,7 @@ export class ConnectedChatController {
     if (!list) return { sessions: [], groups: [], groupsUnknown: false };
     const dir = await readDirectoryPages(list, this.port.includeGroups, fresh);
     if (!dir || !fresh()) return null;
-    return {
-      ...dir, sessions: dir.sessions.filter(row => !this.port.targets || this.eligible.some(target => target.targetUri === row.peer)),
-    };
+    return dir;
   }
 
   private knownDocument(targetId: string, conversationId: string): string | null {
@@ -507,7 +502,9 @@ export class ConnectedChatController {
   }
 
   select(targetId: string, mode?: 'new', draftId?: string): void {
-    if ((this.port.targets || isCanonicalUserUri(targetId)) && !this.knownTarget(targetId)) return;
+    if (this.port.targets) {
+      if (!this.knownTarget(targetId) && !this.hasListedSession(targetId)) return;
+    } else if (isCanonicalUserUri(targetId) && !this.knownTarget(targetId)) return;
     this.update({ activeTargetId: targetId });
     const explicitConversationId = draftId && (
       draftId === this.conversations.get(targetId) || this.hasListedSession(targetId, draftId)
@@ -561,7 +558,6 @@ export class ConnectedChatController {
 
   selectConversation(targetId: string, conversationId: string): void {
     if (!this.hasListedSession(targetId, conversationId)) return;
-    if (this.port.targets && !this.knownTarget(targetId)) return;
     this.conversations.set(targetId, conversationId);
     this.update({ activeTargetId: targetId });
     void this.openHistory(targetId, conversationId);
@@ -875,7 +871,7 @@ export class ConnectedChatController {
 
   private isReading(targetId: string, epoch: number): boolean {
     return epoch === this.historyEpoch && this.snapshot.activeTargetId === targetId && this.port.isCurrentSession?.() !== false
-      && (!this.port.targets || !isCanonicalUserUri(targetId) || this.knownTarget(targetId));
+      && (!this.port.targets || !isCanonicalUserUri(targetId) || this.knownTarget(targetId) || this.hasListedSession(targetId));
   }
 
   private applyPage(targetId: string, query: HistoryQuery, page: HistoryPage, older = false): void {

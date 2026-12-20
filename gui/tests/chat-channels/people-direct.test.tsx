@@ -456,7 +456,7 @@ it('rejects another organisation, then retries the directory and reopens existin
   expect(send).not.toHaveBeenCalled();
 });
 
-it('removes stale user access on a failed refresh while leaving agents available', async () => {
+it('removes stale user access on a failed refresh but keeps the conversation listed (#1487)', async () => {
   const { controller, targets, heads, send } = directory();
   heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 4 });
   await controller.start();
@@ -467,7 +467,7 @@ it('removes stale user access on a failed refresh while leaving agents available
   });
   await controller.refreshTargets();
   expect(controller.getSnapshot().targets.map(row => row.id)).toEqual([AGENT]);
-  expect(controller.getSnapshot().sessions).toHaveLength(0);
+  expect(controller.getSnapshot().sessions.map(head => head.peer)).toEqual([PEER]);
   await controller.send(PEER, 'must not send');
   expect(send).not.toHaveBeenCalled();
 });

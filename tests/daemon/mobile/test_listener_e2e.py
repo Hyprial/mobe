@@ -298,7 +298,7 @@ def test_authenticated_rpc_stream_all_methods_security_and_live_revoke(short_tmp
             assert hello_ok is not None and hello_ok["ok"] is True and hello_ok["type"] == "hello-ok"
             assert hello_ok["verifiedWrites"] == ["conversations.post", "message.send"]
             revs = {entry["name"]: entry["revision"] for entry in hello_ok["methods"]}
-            assert len(revs) == 7
+            assert len(revs) == 8
 
             rpc_calls = [
                 ("daemon.status", {}, None, None),
@@ -334,7 +334,6 @@ def test_authenticated_rpc_stream_all_methods_security_and_live_revoke(short_tmp
             assert by_method["message.send.key_lookup"]["actor"] == expected_uri
 
             for forbidden in (
-                "targets",
                 "message.query",
                 "conversations.create",
                 "conversations.members.add",

@@ -1,3 +1,9 @@
+/**
+ * Decision record (#1487, 2026-12-20, t1rd ruling): the directory read also records every address it listed and
+ * whether the person read answered, so a conversation the connection cannot address stays listed read-only and
+ * `directReadonlyReason` says truthfully why: an agent or person no longer listed, one listed but not deliverable,
+ * or a connection that cannot read people at all (the phone, whose `targets` admits agents only).
+ */
 import { isCanonicalUserUri } from '../../../lib/user-address';
 import { historyBlockMetadata, type HistoryPage } from './message-read-api';
 import type { SessionTarget, ConversationMessage } from '../../../state/gui-view-model';
@@ -15,12 +21,36 @@ export interface ConnectedChatTargetRow extends SendDirectoryTarget {
 
 export type ReadChatTargets = (kind: 'agent' | 'user') => Promise<readonly ConnectedChatTargetRow[]>;
 
+export interface DirectoryListing {
+  readonly agents: readonly string[];
+  readonly users: readonly string[] | null;
+}
+
+/** Why a direct conversation with `peer` cannot be written to, or null when the directory has it as a target. */
+export function directReadonlyReason(
+  peer: string,
+  targets: readonly SessionTarget[],
+  listing: DirectoryListing | undefined,
+  phone: boolean,
+): string | null {
+  if (!listing || targets.some(row => row.id === peer)) return null;
+  if (peer.startsWith('user:')) {
+    if (listing.users === null) return phone ? '不能从手机给联系人发消息，只能查看。' : '当前连接读不到联系人目录，只能查看。';
+    return listing.users.includes(peer) ? '这位联系人现在不能接收消息，只能查看。' : '这位联系人已不在目录中，只能查看。';
+  }
+  return listing.agents.includes(peer) ? '这个 Agent 现在不能接收消息，只能查看。' : '这个 Agent 已不在目录中，只能查看。';
+}
+
 function userAddress(identity?: string): string | undefined {
   return identity?.startsWith('u.') ? `user:${identity}` : identity;
 }
 
 export async function readDirectTargets(read: ReadChatTargets, identity?: string) {
-  const [agents, users] = await Promise.all([read('agent'), read('user').catch(() => [])]);
+  const [agents, userRead] = await Promise.all([read('agent'), read('user').catch(() => null)]);
+  const users = userRead ?? [];
+  const listing: DirectoryListing = {
+    agents: agents.map(row => row.targetUri), users: userRead ? userRead.map(row => row.targetUri) : null,
+  };
   const eligible = agents.filter(row => row.targetKind === 'agent' && row.deliverable && isCanonicalAgentUri(row.targetUri));
   const bound = userAddress(identity);
   const seen = new Set<string>();
@@ -33,12 +63,12 @@ export async function readDirectTargets(read: ReadChatTargets, identity?: string
     && isCanonicalUserUri(row.targetUri) && row.actor === row.targetUri && !duplicates.has(row.targetUri));
   const local = verified.filter(row => row.status === 'local-inbox');
   const localUser = local[0]?.targetUri;
-  if (local.length > 1 || (localUser && isCanonicalUserUri(bound) && bound !== localUser)) return { eligible };
+  if (local.length > 1 || (localUser && isCanonicalUserUri(bound) && bound !== localUser)) return { eligible, listing };
   for (const row of verified) {
     if (row.status === 'unknown' && row.targetUri !== bound && Array.isArray(row.orgs) && row.orgs.length > 0
       && row.orgs.every(org => typeof org === 'string' && org.trim().length > 0)) eligible.push(row);
   }
-  return { eligible, localUser };
+  return { eligible, localUser, listing };
 }
 
 export function targetOf(row: ConnectedChatTargetRow): SessionTarget {

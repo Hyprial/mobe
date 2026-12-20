@@ -41,8 +41,6 @@ const ROUTE_GUARDS = [
   ['agents', 'avatar', ['avatar.list', 'avatar.set'], "ctx => ctx.authenticated && ctx.ports !== undefined"],
   ['feed', 'feed', [FEED_LIST], 'ctx => ctx.authenticated && !!ctx.ports?.feed'],
   ['feed', 'notifications', ['notifications.list'], 'ctx => ctx.authenticated && !!ctx.ports?.notifications'],
-  ['conversations', 'chat-new', ['targets'],
-    '({ capabilities }) => Boolean(capabilities.chatTargets && capabilities.messageRead && capabilities.chatSend && capabilities.chatSession?.actor)'],
   ['conversations', 'group-new', ['conversations.create'],
     "({ capabilities, canCall }) => Boolean(capabilities.groupAdmin) && canCall('conversations.create')"],
 ];
@@ -104,7 +102,6 @@ export function checkHiddenPages(ts, root, whitelist, violations) {
 
   const caps = statementsOf(ts, read(CAPS), 'createConnectedGuiCapabilities');
   requireHidden(CAPS, 'contacts', local(caps, 'agents', "directory.list !== undefined && accessRefusal(methodAccess, 'agent.list') === null ? directory : undefined"));
-  requireHidden(CAPS, 'chat-new', local(caps, 'targetsReadable', "accessRefusal(methodAccess, 'targets', { kind: 'agent' }) === null"));
 
   const feedRel = `${DIR}/feed.tsx`;
   const feed = read(feedRel);

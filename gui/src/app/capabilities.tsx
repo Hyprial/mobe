@@ -61,6 +61,7 @@ import { nativeAuthorizationOpener } from '../platform/auth';
 import { createOrgLiveSource, type OrgDomainSource } from '../features/org';
 import { createPlatformIntegrationsApiFromClient, type PlatformIntegrationsApi } from '../features/connections';
 import { createAgentAdapterBindingsFromClient, type AgentAdapterBindingsApi } from '../features/agents';
+import type { HostLinkPort } from '../features/settings';
 import type { BackendConnection } from './backend';
 
 /** App composition only. Pages never select a process, endpoint or credential store. */
@@ -86,6 +87,8 @@ export interface GuiCapabilities {
   /** Composition-level action availability from the served catalog. */
   readonly methodAccess?: MethodAccess;
   readonly client?: GeneratedClient;
+  /** The paired computer this composition reaches its daemon through, with switch, add and disconnect (the phone). */
+  readonly hostLink?: HostLinkPort;
   /** Asks the connection to enter its reconnecting state; absent where the connection has none (Contract Mock). */
   readonly beginTransition?: () => void;
 }

@@ -110,11 +110,11 @@ const NEGATIVE_CASES = [
     expectedKind: 'unaudited-method-in-mobile-whitelist',
   },
   {
-    id: 'target-directory-in-whitelist',
-    relPath: ADMISSION_REL,
-    target: '"daemon.status",',
-    replacement: '"daemon.status",\n    "targets",',
-    expectedKind: 'forbidden-pc-method-in-mobile-whitelist',
+    id: 'host-link-not-the-shell-store',
+    relPath: 'gui/src/app/backend/mobile-shell.tsx',
+    target: '    hostLink,\n  });',
+    replacement: '    hostLink: hostLink ?? (globalThis as never),\n  });',
+    expectedKind: 'mobile-projection-expanded',
   },
   {
     id: 'pc-method-in-whitelist',

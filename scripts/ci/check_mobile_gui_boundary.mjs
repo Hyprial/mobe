@@ -8,9 +8,11 @@
  *   duplicating the daemon mobile allowlist in CI code.
  * - Verifies MOBILE_WHITELIST excludes desktop-only method families (agent.*,
  *   auth.*, onboarding.*, adapter.*, org.*, orgfs.*, autoupdate.*, upgrade.*,
- *   log.*, top.*, management.*, harness.*, targets) and stays within the design
+ *   log.*, top.*, management.*, harness.*) and stays within the design
  *   section 2 #5 mobile boundary (status, conversation list/get/history/post,
- *   message send/key_lookup, authorized attachment read).
+ *   message send/key_lookup, authorized attachment read) plus the read-only
+ *   agent directory `targets` (#1487, 2026-12-20, coordinator ruling recorded
+ *   in docs/reference/decisions.md#d-mobile-targets).
  * - Verifies Tauri mobile configs (tauri.android.conf.json, tauri.ios.conf.json)
  *   enforce withGlobalTauri=false, CSP connect-src 'none', and empty permission
  *   grants.
@@ -32,6 +34,14 @@
  *   the same run; if either fails or connection.ts is missing, `client` is
  *   reported as unconditional-capability-on-mobile again. No baseline row is
  *   added and ALLOWED_MOBILE_GATED_CAPABILITIES is unchanged.
+ *
+ * Decision update (#1487, 2026-12-20; d-mobile-targets):
+ * - `targets` is admitted read-only for agents, so `chatTargets` is an allowed
+ *   mobile-gated capability and chat-new (the agent picker) is reachable on the
+ *   phone; it is no longer a hidden-page guard. Contacts and group-new stay hidden.
+ * - The mobile projection may carry one more key, `hostLink`, bound to the
+ *   shell's host-link store (switch, add, disconnect a paired computer). It is
+ *   not a daemon capability and reaches no method.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -84,11 +94,12 @@ const FORBIDDEN_WHITELIST_PREFIXES = [
   'pty.',
   'shell.',
 ];
-const FORBIDDEN_WHITELIST_EXACT = new Set(['targets']);
+const FORBIDDEN_WHITELIST_EXACT = new Set([]);
 const ALLOWED_MOBILE_METHOD_PATTERNS = [
   /^daemon\.status$/,
   /^conversations\.(?:list|get|history|post)$/,
   /^message\.send(?:\.key_lookup)?$/,
+  /^targets$/,
   /^attachments?\.[a-z0-9_.-]+$/,
 ];
 const CATALOG_BOUNDED_CAPABILITY = 'client';

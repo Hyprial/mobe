@@ -58,6 +58,7 @@ MOBILE_WHITELIST: tuple[str, ...] = (
     "daemon.status",
     "message.send",
     "message.send.key_lookup",
+    "targets",
 )
 MOBILE_WHITELIST_SET = frozenset(MOBILE_WHITELIST)
 MOBILE_STREAM_WHITELIST: tuple[str, ...] = ("daemon.subscribe",)
@@ -113,7 +114,7 @@ def _to_plain_json(value: Any) -> Any:
 
 
 def project_mobile_params_schema(spec: MethodSpec) -> dict[str, Any]:
-    """Strip identity fields and keep mobile direct sends limited to agents."""
+    """Strip identity fields and keep mobile direct sends and the target directory limited to agents."""
 
     constraints = spec.http_binding.params_constraints if spec.http_binding is not None else None
     if spec.name == "message.send" and constraints is not None:
@@ -126,6 +127,9 @@ def project_mobile_params_schema(spec: MethodSpec) -> dict[str, Any]:
     if isinstance(properties, dict):
         for field in FORBIDDEN_IDENTITY_FIELDS:
             properties.pop(field, None)
+    if spec.name == "targets" and isinstance(properties, dict):
+        properties["kind"] = {"const": "agent"}
+        projected["required"] = ["kind"]
     required = projected.get("required")
     if isinstance(required, list):
         filtered = [field for field in required if field not in FORBIDDEN_IDENTITY_FIELDS]

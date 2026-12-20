@@ -33,6 +33,7 @@ import type { NoticeAction } from '../../../../state/types';
 import { avatarKey, useAvatar, type AvatarKey, type AvatarPorts } from '../../../avatar';
 import {
   CONNECTED_CHAT_RECOVERY_PENDING_NOTICE,
+  directReadonlyReason,
   EMPTY_GROUP_CHAT_SNAPSHOT,
   EMPTY_GROUP_SEND_SNAPSHOT,
   GROUP_POST_UNKNOWN_NOTICE,
@@ -388,9 +389,13 @@ function useChatProjection({
   }, [groupSelected, hasRecapBlock, groupAdmin]);
 
   const confirmed = directEntry?.historyStatus !== 'new' && typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
-  const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && (capabilities.chatTargets !== undefined
-    || Boolean(verified.row && verified.row.uri === directSelected)
-    || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
+  const unaddressable = capabilities.chatTargets !== undefined && directSelected && state.status === 'ready'
+    ? directReadonlyReason(directSelected, state.targets, state.listing, capabilities.hostLink !== undefined)
+    : null;
+  const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && unaddressable === null
+    && (capabilities.chatTargets !== undefined
+      || Boolean(verified.row && verified.row.uri === directSelected)
+      || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
   const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
   const unknownGroupOperation = groupOperation?.status === 'unknown' ? groupOperation.requestId : undefined;
@@ -492,6 +497,7 @@ function useChatProjection({
     input = {
       history,
       composer: sendable ? 'ready' : 'readonly',
+      readonlyReason: unaddressable,
       draft: state.drafts[directSelected] ?? '',
       recapDraft: state.recapDrafts[directSelected],
       operation: state.recoveryPending ? undefined : directEntry?.operation,

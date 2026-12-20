@@ -81,6 +81,20 @@ gui/
    产物。不另建独立应用或第二个 React root 来绕过现有页面结构。
 6. 先验证少量实际消费者，再继续添加组件。保留类型检查、交互测试和生产构建；修改
    来源后重建，不手改 `dist`，不运行时从 CDN 下载组件代码。
+7. WebView 下限：共享 GUI 运行在不随应用更新的 WebView 里，`gui/src` 用到的 Web API
+   不得高于 [`scripts/ci/gui-webview-floor.json`](../../scripts/ci/gui-webview-floor.json)
+   记录的下限。当前下限是：
+   - Chrome 与 Android System WebView 113：在托管 API 34 模拟器上实测为 WebView
+     113.0.5672.136；
+   - Safari 与 iOS Safari 16：macOS 13 的 WKWebView，iOS 部署目标随之提高到 16.0，
+     两个平台共用同一个 WebKit 下限。
+   `gate` 的 `gui-unit` 任务运行 `node scripts/ci/check_gui_webview_floor.mjs`，按
+   `@mdn/browser-compat-data` 核对全局对象、静态成员和实例成员，并在同一任务里运行它的自测。
+   超过下限时，改用每次走同一路径的本地实现（例如 `connection.ts` 的 `linkSignals` 代替
+   `AbortSignal.any`），不用按特性探测的 polyfill，也不加例外清单。调整下限时同步修改该
+   JSON 的 `basis`、`scripts/build/package-ios-app.sh` 的部署目标和
+   [决策索引](../reference/decisions.md#d-webview-floor)。#1373 是这条规则的来源：
+   `AbortSignal.any` 需要 Chrome 116 和 Safari 17.4，在 WebView 113 上让移动端聊天订阅一打开就中断。
 
 ## 4. 主题与样式规则
 

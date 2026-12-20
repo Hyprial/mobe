@@ -68,6 +68,9 @@
 #   other job succeeded, so adding a job does not need a rule change. Its one
 #   step requires success from static, pytest, actor-turn-audit and gui-unit.
 #   Skipped, cancelled, failure, timed_out and an empty result fail.
+# - gui-unit checks gui/src web APIs against the WebView floor in
+#   scripts/ci/gui-webview-floor.json before building (#1373 follow-up,
+#   2026-12-20), and self-tests that gate in the same job.
 # - The old-name gate (2026-12-03, product rename, task brief deliverable 3)
 #   runs in `static` before the locked environment is installed, like the other
 #   gates there, so it stays standard library only. Its whitelist only shrinks
@@ -437,6 +440,10 @@ jobs:
         run: node --test scripts/ci/check_gui_motion.selftest.mjs
       - name: Check GUI motion tokens and imports
         run: node scripts/ci/check_gui_motion.mjs
+      - name: Check GUI web APIs against the WebView floor
+        run: node scripts/ci/check_gui_webview_floor.mjs
+      - name: Self-test the WebView floor gate
+        run: node --test scripts/ci/check_gui_webview_floor.selftest.mjs
       - name: Build the GUI
         run: npm --prefix gui run build
       - name: Run the GUI unit suite

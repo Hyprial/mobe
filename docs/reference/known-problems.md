@@ -303,6 +303,7 @@
 | KP-469 | macOS 上 TTY 交接测试超时、主端查询报错与描述符清理失败 | 待测，2026-12-18 |
 | KP-470 | Zenoh detach 测试第三个监听器绑定时报端口占用 | 单次观察，待复核，2026-12-19 |
 | KP-471 | restore gate 用例在 adapter restore 开始前报 SQLITE_CANTOPEN | 单次观察，待复核，2026-12-20 |
+| KP-472 | OrgFS due tick 测试在 tick 前读到 synced 已为 true | 单次观察，待复核，2026-12-20 |
 | KP-473 | 旧候选 APK 换用持久签名密钥后不能覆盖升级 | 一次性，不修，2026-12-20 |
 | KP-474 | Windows 套件 harness 自测 `test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet` 偶发只记到 `worker-unconfigure`：pytest unraisableexception 清理的 5 次全量 GC 超过 2 秒泄漏计时 | 已修复（只改测试），2026-12-20 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
@@ -5294,6 +5295,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
   - 待复核。保留首轮日志并单独重跑失败分片。
   - 再次出现时，先收集该 state 目录在失败时刻的存在性、权限与进程描述符数，再判断是夹具问题还是产品存储打开问题。不放宽 2 秒等待，也不跳过该用例。
 - 负责人：core-boundary 线（t329）登记；restore 与存储打开的维护者复核。
+
+## KP-472 OrgFS due tick 测试在 tick 前读到 synced 已为 true
+
+- 现象与依据。2026-12-20，#1378 的 pytest (1)（运行 `50523654863`，作业 `155894487856`，提交 `ab20d5a5d5`）中，`tests/daemon/orgfs/runtime_state/synced/test_due_tick_pull.py::test_one_due_tick_after_a_local_write_makes_synced_true` 在第 50 行 `assert member.runtime.status(space_id).synced is False` 失败（`assert True is False`）：成员写入后、测试触发 due tick 之前，`synced` 已经是 true。同一提交之后的 `53eaa93972` 全量 gate（运行 `50528599364`）通过。#1378 不改 `src/mobe/`。
+- 影响与原因。该分片失败。推断（未验证）：写入经广播到达所有者后，后台的观测或拉取先于测试读状态完成，使 `synced` 提前变为 true；测试假定 tick 前一定未同步。没有证据表明 synced 语义本身有误。
+- 决定与规避。待复核。单独重跑失败分片。再次出现时，先确认 tick 前是否有后台调度的拉取或观测，再决定是在测试中暂停后台维护，还是把前置断言改为条件分支。不加容差，不删断言。
+- 负责人。OrgFS 同步测试维护者。
 
 ## KP-473 旧候选 APK 换用持久签名密钥后不能覆盖升级
 

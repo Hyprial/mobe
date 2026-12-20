@@ -53,7 +53,9 @@ Maintainer process guides: [dev source-branch rule](guides/dev-source-branch-rul
 Frontend work: [frontend components](guides/frontend-components.md),
 [dev-03 components](guides/dev-03-components.md),
 [GUI journey and method ledger](design/gui-v0.1-method-plan-2026-11-13.md),
+[Agent configuration journey](design/user-journey/agent-config/journey.md),
 [daemon request Contract Mock](guides/daemon-request-contract-mock.md),
+[mobile pairing journey](design/user-journey/mobile-pairing/journey.md),
 [GUI prototype handoff](guides/gui-prototype-handoff/README.md).
 
 ## Reference — how the system is today

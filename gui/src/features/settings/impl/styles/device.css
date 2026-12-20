@@ -2,12 +2,32 @@
  * Decision record (GUI rework P4 layer B, 2026-12-09):
  * - Device popover, device page, diagnostics and updates share one block language; tokens only.
  * - Presence is carried by data-presence on the dot so the view never builds colour class names.
+ * - The host-link block (#1487) sits above the device list and is divided from it by a rule; alone it has none.
  */
 
 .device-popover {
   display: grid;
   gap: var(--ui-space-3);
   min-width: 0;
+}
+
+.device-popover__hosts {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+  padding-bottom: var(--ui-space-3);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.device-popover__hosts:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.device-popover__host-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
 }
 
 .device-popover__heading {
