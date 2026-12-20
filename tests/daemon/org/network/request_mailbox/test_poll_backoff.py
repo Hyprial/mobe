@@ -79,3 +79,211 @@ def test_idle_worker_keeps_generation_checks_bounded(monkeypatch):
     calls, waits = _observe_polls(monkeypatch, {}, until=10)
     assert calls == {}
     assert waits == [5, 5, 5]
+
+
+def _drive(monkeypatch, poll, *, cycles, spaces=("hidden-space",)):
+    clock = SimpleNamespace(now=0.0)
+    clock.monotonic = lambda: clock.now
+    events = []
+    worker = worker_module.OrgRequestMailboxWorker(
+        poll_org=lambda space: poll(space, clock, worker),
+        logger=lambda level, component, event, **fields: events.append((event, fields)),
+    )
+    for space in spaces:
+        worker.resume_org(space)
+
+    def wait(timeout):
+        nonlocal cycles
+        clock.now += timeout
+        cycles -= 1
+        if not cycles:
+            worker.stop_event.set()
+
+    monkeypatch.setattr(worker_module, "time", clock)
+    monkeypatch.setattr(worker._wake_event, "wait", wait)
+    worker._loop()
+    assert "hidden" not in str(events)
+    return [(name.rsplit(".", 1)[-1], fields) for name, fields in events]
+
+
+def test_failure_reports_safe_fields_once_then_real_recovery(monkeypatch):
+    from mobe.identity import OrgRegistryUnavailable
+
+    def poll(space, clock, worker):
+        if space == "other":
+            return True
+        if not clock.now:
+            clock.now += 1.125
+            raise OrgRegistryUnavailable("timeout").at("token")
+        if clock.now < 12:
+            return None
+        return True
+
+    events = _drive(monkeypatch, poll, cycles=7, spaces=("hidden-space", "other"))
+    assert [name for name, _ in events] == [
+        "worker_poll_failed", "worker_poll_skipped", "worker_poll_recovered"
+    ]
+    failed, skipped, recovered = [fields for _, fields in events]
+    assert failed["code"] == "ORG_REGISTRY_UNAVAILABLE"
+    assert (failed["step"], failed["reason"], failed["elapsedMs"]) == ("token", "timeout", 1125)
+    assert skipped["outcome"] == "no-target"
+    assert recovered["outcome"] == "executed"
+    assert failed["incident"] == skipped["incident"] == recovered["incident"]
+
+
+def test_poll_never_logs_arbitrary_exception_fields(monkeypatch):
+    from mobe.identity import MailboxNotLoggedIn
+
+    errors = iter([ValueError("hidden"), MailboxNotLoggedIn("hidden").at("hidden")])
+
+    def poll(space, clock, worker):
+        raise next(errors)
+
+    events = _drive(monkeypatch, poll, cycles=2)
+    assert [fields["code"] for _, fields in events] == ["UNEXPECTED", "NOT_LOGGED_IN"]
+    assert all(fields["step"] == "worker" and fields["reason"] == "unknown" for _, fields in events)
+
+
+def test_backoff_without_a_target_does_not_manufacture_a_failure(monkeypatch):
+    events = _drive(monkeypatch, lambda *args: False, cycles=3)
+    assert events == []
+
+
+def test_registry_recovery_only_after_due_lookup(monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network import binding
+    from mobe.core.domain.cells.kinds.org.network.authorities import sync
+    from mobe.identity import OrgRegistryUnavailable
+
+    root = "12345678-1234-4234-8234-123456789abc"
+    calls = []
+    monkeypatch.setattr(binding, "resolve_org_acl_space", lambda *_: (SimpleNamespace(space_id=root), None))
+    monkeypatch.setattr(sync, "read_policy", lambda *_: (SimpleNamespace(policy=sync.AUTO), None))
+
+    def lookup(org_id, *, timeout):
+        assert org_id == root and timeout == 5
+        calls.append(sync.time.monotonic())
+        if len(calls) == 1:
+            raise OrgRegistryUnavailable("timeout").at("token")
+        return None
+
+    port = SimpleNamespace(get_join_address=lookup)
+    admission = SimpleNamespace(registry_lifecycle=True, org_registry_claim=lambda: port)
+    app = SimpleNamespace(org_request_admission=admission)
+
+    def poll(space, clock, worker):
+        monkeypatch.setattr(sync, "time", clock)
+        worker.polls.query("mailbox", lambda: ())
+        if clock.now == 15:
+            return None
+        sync.offer_to_new_device(app, root, None, polls=worker.polls)
+        return True
+
+    events = _drive(monkeypatch, poll, cycles=26, spaces=(root,))
+    assert calls == [0, 60, 120]
+    assert [fields.get("outcome", "failed") for _, fields in events] == [
+        "failed", "not-due", "no-target", "not-due", "executed",
+    ]
+    assert {fields["operation"] for _, fields in events} == {"registry"}
+    assert [fields.get("reloginRequired") for _, fields in events[:1]] == [False]
+    assert events[-1][0] == "worker_poll_recovered"
+
+
+def test_mailbox_and_registry_report_independent_timing_and_recovery(monkeypatch):
+    from mobe.identity import MailboxUnavailable, OrgRegistryNotLoggedIn
+
+    def poll(space, clock, worker):
+        def mailbox():
+            clock.now += 2
+            if clock.now == 2:
+                raise MailboxUnavailable("network-unreachable").at("mailbox")
+
+        def registry():
+            clock.now += 3
+            if clock.now == 5:
+                raise OrgRegistryNotLoggedIn("relogin-required").at("token")
+
+        try:
+            worker.polls.query("mailbox", mailbox)
+        except MailboxUnavailable:
+            pass
+        if 5 < clock.now < 25:
+            worker.polls.not_due()
+        else:
+            worker.polls.query("registry", registry)
+        return True
+
+    events = _drive(monkeypatch, poll, cycles=6)
+    failures = [fields for name, fields in events if name == "worker_poll_failed"]
+    assert [(e["operation"], e["elapsedMs"], e["reloginRequired"]) for e in failures] == [
+        ("mailbox", 2000, False), ("registry", 3000, True),
+    ]
+    assert failures[0]["incident"] != failures[1]["incident"]
+    recovered = [fields for name, fields in events if name == "worker_poll_recovered"]
+    assert [e["incident"] for e in recovered] == [e["incident"] for e in failures]
+    assert [e["elapsedMs"] for e in recovered] == [2000, 3000]
+
+
+def test_durable_poll_events_omit_identifiers_and_do_not_recover_across_logins(tmp_path, monkeypatch):
+    import json
+
+    from mobe.identity import OrgRegistryUnavailable
+    from mobe.kernel import Logger
+
+    logger = Logger.daemon(tmp_path, name="test")
+    now = 0
+    generation = 1
+
+    def poll(space):
+        if generation == 1:
+            raise OrgRegistryUnavailable("timeout").at("token")
+        return True
+
+    worker = worker_module.OrgRequestMailboxWorker(
+        poll_org=poll,
+        logger=lambda level, component, event, **fields: logger.bind(component=component).log(level, event, **fields),
+        account_generation=lambda: generation,
+        can_recover_generation=lambda old, new: (old, new) == (1, 2),
+    )
+    worker._expected_generation = generation
+    worker.resume_org("hidden-account-space")
+
+    def wait(timeout):
+        nonlocal now, generation
+        now += timeout
+        generation = 2
+        if now > 15:
+            worker.stop_event.set()
+
+    monkeypatch.setattr(worker_module, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(worker._wake_event, "wait", wait)
+    worker._loop()
+    raw = logger.path.read_text(encoding="utf-8")
+    assert "hidden" not in raw
+    rows = [json.loads(line) for line in raw.splitlines()]
+    assert [row["event"] for row in rows] == [
+        "org.request.worker_poll_failed",
+        "org.request.worker_cancelled_generation_change",
+        "org.request.worker_recovered_generation_change",
+    ]
+    failure = rows[0]
+    assert (failure["step"], failure["reason"], failure["code"]) == ("token", "timeout", "ORG_REGISTRY_UNAVAILABLE")
+    assert not failure["reloginRequired"]
+
+
+def test_mailbox_failure_cannot_mask_later_worker_failure(monkeypatch):
+    from mobe.identity import MailboxUnavailable
+
+    def poll(space, clock, worker):
+        def unavailable():
+            raise MailboxUnavailable("server-error").at("mailbox")
+
+        try:
+            worker.polls.query("mailbox", unavailable)
+        except MailboxUnavailable:
+            pass
+        raise TimeoutError("hidden detail")
+
+    events = _drive(monkeypatch, poll, cycles=1)
+    assert [(fields["operation"], fields["code"]) for _, fields in events] == [
+        ("mailbox", "MAILBOX_UNAVAILABLE"), ("worker", "TIMEOUT")
+    ]

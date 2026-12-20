@@ -703,4 +703,5 @@ NATIVE_ORIGINS_PART = {
     "core/app/configuration/operator_settings.py": ("resident", ("new-module: read-only operator settings view behind config.get (#1452)",)),
     "core/edge/api/request_catalog/maintenance/operator_settings/__init__.py": ("resident", ("new-module: config.get request declaration and handler (#1452)",)),
     "core/app/application/messaging/inbox_surface/history/receipts.py": ("resident", ("new-module: project the local operator's delivery receipts onto a direct history page (#1250, #1471)",)),
+    "core/domain/cells/kinds/org/network/authorities/polling.py": ("resident", ("new-module: isolate mailbox and registry poll outcomes in the authority worker (#1234)",)),
 }
