@@ -239,6 +239,15 @@ response remains `dispatch=unknown` and is recovered by `message.send.key_lookup
 never by an automatic resend. Generated clients and Contract Mock consume the
 same projected schema.
 
+The HTTP `message.send` deadline is 90 seconds. A remote member's directory
+check and the send share that deadline. This allows for roster reads during
+admission and route selection, plus time for local processing. The server
+rechecks the binding before dispatch and passes only the remaining time to
+the daemon. An exhausted deadline before dispatch returns `HTTP_TIMEOUT`
+with `dispatch=not-dispatched`. The generated client defaults to 100 seconds
+including the standard transport margin. A missing receipt never authorizes a
+second write.
+
 `message.send` conversation attribution (2026-11-17): a `conversationId` the
 caller passes is used verbatim for every target. When the caller passes none
 (over IPC, and over HTTP since 2026-11-18), each target's message

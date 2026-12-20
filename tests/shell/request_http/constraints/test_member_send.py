@@ -131,8 +131,10 @@ def test_unavailable_directory_never_dispatches_a_read_or_send(absent):
     assert not calls
 
 
-@pytest.mark.parametrize("case", ["rebind", "expired", "within-budget"])
-def test_directory_read_and_send_share_the_admitted_binding_and_deadline(monkeypatch, case):
+@pytest.mark.parametrize(("case", "elapsed"), [
+    ("rebind", 3), ("expired", 90), ("within-budget", 3), ("within-budget", 19.719),
+])
+def test_directory_read_and_send_share_the_admitted_binding_and_deadline(monkeypatch, case, elapsed):
     server = _server([])
     start = time.monotonic()
     clock = SimpleNamespace(now=start)
@@ -144,7 +146,7 @@ def test_directory_read_and_send_share_the_admitted_binding_and_deadline(monkeyp
         if name == "targets":
             if case == "rebind":
                 server._binding = replace(server._binding, admit_after=start + 1)
-            clock.now += 16 if case == "expired" else 3
+            clock.now += elapsed
             return {"targets": [LOCAL, REMOTE]}
         return _receipt(params)
 
@@ -152,8 +154,8 @@ def test_directory_read_and_send_share_the_admitted_binding_and_deadline(monkeyp
     response = server._invoke("message.send", "test", start, {**BODY, "to": [PEER]}, None)
     if case == "within-budget":
         assert response.status == 200
-        assert calls == [("targets", 15), ("message.send", 12)]
+        assert calls == [("targets", 90), ("message.send", pytest.approx(90 - elapsed))]
     else:
         assert response.code == ("HTTP_TIMEOUT" if case == "expired" else "DAEMON_UNAVAILABLE")
         assert response.dispatch == "not-dispatched"
-        assert calls == [("targets", 15)]
+        assert calls == [("targets", 90)]
