@@ -328,3 +328,39 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 产品决定见交接决定，接口与动作分别见动作表和待补能力。组织内可见、卡内发布、发布后标签固定和回来源卡均有交接依据。系统通知、动态小点、互动数字和跨入口已读按 D01、D02 验收；引用对象和后续结论按 D03、D04 验收。小结由成员请求生成；撤回规则仍待选择。预置消息和本地模拟回复只用于演示。
 
 原型验收 覆盖提及、手动总结、发布提示和普通评论。Alice 主片验收 对应提及与小结版。上版成片验收 保留了小周短片与首版 Alice 主片的检查结果。机器可读的分镜、操作、断言和实际时标在 [group-feed.yaml](group-feed.yaml) 的 `recordings` 中。本目录是 PR #272 的旅程交接入口。
+
+## 用户旅程的写法
+
+适用于 `docs/design/user-journey/` 下的所有旅程（负责人 2026-12-20 裁定，[d-journey-template](../../reference/decisions.md#d-journey-template)）。
+
+- **一份旅程一个目录**：`docs/design/user-journey/<名字>/journey.md`。文件头第一行是状态（草稿、评审中、临时参考、已定）和本文的编号前缀。
+- **每一步先写 daemon 方法**，再各写一行 **GUI**、**CLI**、**手机**：
+
+  ```markdown
+  ### UP-2 换轨道
+  - 初态：……
+  - daemon：`autoupdate.configure`
+  - GUI：……
+  - CLI：`mobe config set updateTrack <轨道>`
+  - 手机：不适用
+  - 期望：……
+  - 失败：……
+  ```
+
+  没有对应方法时写「无」并给出缺口编号；只在本机完成、不经 daemon 的写「无，本机……」。某一端不涉及时写「不适用」，不省略该行。
+- **GUI 与 CLI 只允许交互方式不同**：同一步调用同一个 daemon 方法，得到同一个结果和同样的错误码。CLI 做不到 GUI 能做的事（或反过来）时，记为缺口。
+- **编号带文档前缀**，跨文档引用时写全（如 `AC-G12`、`MP-P1`），避免重名：
+
+  | 前缀 | 旅程 |
+  | --- | --- |
+  | AC | [Agent 配置](agent-config/journey.md) |
+  | MP | [手机配对](mobile-pairing/journey.md) |
+  | GF | 群聊与动态（本页与 `group-feed.yaml`） |
+  | IN | [安装与首次启动](install/journey.md) |
+  | UP | [更新与发布轨道](updates/journey.md) |
+  | DR | [doctor 与排障](doctor/journey.md) |
+  | NT | [通知](notifications/journey.md) |
+  | MD | [多设备](multi-device/journey.md) |
+
+  新旅程从 `-S`（起点）、`-G`（缺口）、`-Q`（待决定）开始编号。AC、MP、GF 三份早于本规则，正文保留原编号，下次修订时改写为本格式。
+- **mobe skill 属于旅程核对的一部分**：旅程中的 CLI 步骤改变时，同步 `skills/mobe/` 与 `src/mobe/skills/` 中对应的说明。

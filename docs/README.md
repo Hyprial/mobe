@@ -56,6 +56,7 @@ Frontend work: [frontend components](guides/frontend-components.md),
 [Agent configuration journey](design/user-journey/agent-config/journey.md),
 [daemon request Contract Mock](guides/daemon-request-contract-mock.md),
 [mobile pairing journey](design/user-journey/mobile-pairing/journey.md),
+[journey drafts: install](design/user-journey/install/journey.md), [updates](design/user-journey/updates/journey.md), [doctor](design/user-journey/doctor/journey.md), [notifications](design/user-journey/notifications/journey.md), [multi-device](design/user-journey/multi-device/journey.md),
 [GUI prototype handoff](guides/gui-prototype-handoff/README.md).
 
 ## Reference — how the system is today
