@@ -32,6 +32,20 @@
 #   Without a launch screen iOS treats the app as legacy and letterboxes it at
 #   320x480; an empty dictionary (iOS 14+) is enough for a hand-assembled bundle
 #   without a storyboard. The build fails if plutil cannot extract it.
+# - TestFlight (owner approved 2026-12-20): the app-store mode builds the same
+#   device bundle, adds the App Store keys (DT* SDK keys, UILaunchScreen,
+#   orientations, UIRequiredDeviceCapabilities and an AppIcon compiled by actool
+#   from clients/native/src-tauri/icons/icon.png with its alpha removed), takes
+#   CFBundleShortVersionString from MOBE_IOS_MARKETING_VERSION and
+#   CFBundleVersion from MOBE_IOS_BUILD_NUMBER, and wraps the ad-hoc bundle in
+#   Mobe.xcarchive, re-signed ad hoc with the keychain entitlements of team
+#   MOBE_IOS_TEAM_ID, with an ExportOptions.plist (app-store-connect, upload,
+#   manual signing with the "mobe CI App Store" profile, internal TestFlight
+#   only). It still signs ad hoc only and reads no credential:
+#   .github/workflows/testflight.yml installs the distribution certificate and
+#   profile and runs xcodebuild -exportArchive, which
+#   re-signs and uploads with the App Store Connect API key. Export compliance
+#   (ITSAppUsesNonExemptEncryption) is left to the owner in App Store Connect.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,6 +55,8 @@ usage() {
     cat <<'EOF'
 usage:
   MOBE_IOS_OUT=<dir> scripts/build/package-ios-app.sh [simulator|device]
+  MOBE_IOS_OUT=<dir> MOBE_IOS_MARKETING_VERSION=<x.y.z> MOBE_IOS_BUILD_NUMBER=<n[.n[.n]]> \
+      scripts/build/package-ios-app.sh app-store
 
 required environment variables:
   MOBE_IOS_OUT             isolated output and cache directory (must not be $HOME or its ancestor)
@@ -54,6 +70,9 @@ optional environment variables:
   MOBE_IOS_SIGN_IDENTITY   only empty or "-" (ad-hoc) is accepted; any other value fails closed
   MOBE_IOS_MIN_VERSION     Minimum iOS deployment target (default: 15.0)
   MOBE_SKIP_GUI_BUILD      Set to 1 to reuse an already built gui/dist directory
+  MOBE_IOS_MARKETING_VERSION  app-store only: CFBundleShortVersionString (three integers)
+  MOBE_IOS_BUILD_NUMBER       app-store only: CFBundleVersion (one to three integers, increasing)
+  MOBE_IOS_TEAM_ID            app-store only: 10-character Apple team ID for the entitlements and export
 EOF
 }
 
@@ -93,6 +112,8 @@ run_python() {
     env HOME="$ISOLATED_HOME" PYTHONDONTWRITEBYTECODE=1 python3 "$@"
 }
 
+source "$SCRIPT_DIR/ios-package/app-store.sh"
+
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     usage
     exit 0
@@ -106,16 +127,31 @@ case "$TARGET_MODE" in
         TAILCAT_SUBDIR="ios-iphonesimulator-arm64"
         SUPPORTED_PLATFORM="iPhoneSimulator"
         ;;
-    device)
+    device|app-store)
         SDK_NAME="iphoneos"
         RUST_TARGET="aarch64-apple-ios"
         TAILCAT_SUBDIR="ios-iphoneos-arm64"
         SUPPORTED_PLATFORM="iPhoneOS"
         ;;
     *)
-        fail "unsupported iOS target mode: $TARGET_MODE (expected: simulator or device)"
+        fail "unsupported iOS target mode: $TARGET_MODE (expected: simulator, device or app-store)"
         ;;
 esac
+
+MARKETING_VERSION="0.2.0"
+BUILD_NUMBER="1"
+TEAM_ID=""
+if [[ "$TARGET_MODE" == "app-store" ]]; then
+    MARKETING_VERSION="${MOBE_IOS_MARKETING_VERSION:-}"
+    BUILD_NUMBER="${MOBE_IOS_BUILD_NUMBER:-}"
+    [[ "$MARKETING_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || \
+        fail "app-store mode needs MOBE_IOS_MARKETING_VERSION as three integers (x.y.z), got: '$MARKETING_VERSION'"
+    [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*(\.(0|[1-9][0-9]*)){0,2}$ ]] || \
+        fail "app-store mode needs MOBE_IOS_BUILD_NUMBER as one to three integers, got: '$BUILD_NUMBER'"
+    TEAM_ID="${MOBE_IOS_TEAM_ID:-}"
+    [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || \
+        fail "app-store mode needs MOBE_IOS_TEAM_ID as the 10-character Apple team ID, got: '$TEAM_ID'"
+fi
 
 OUT="${MOBE_IOS_OUT:-}"
 [[ -n "$OUT" ]] || fail "MOBE_IOS_OUT is required and must point to an isolated directory"
@@ -254,13 +290,13 @@ cat > "$APP_BUNDLE/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.0</string>
+    <string>$MARKETING_VERSION</string>
     <key>CFBundleSupportedPlatforms</key>
     <array>
         <string>$SUPPORTED_PLATFORM</string>
     </array>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$BUILD_NUMBER</string>
     <key>DTPlatformName</key>
     <string>$SDK_NAME</string>
     <key>LSRequiresIPhoneOS</key>
@@ -277,6 +313,10 @@ cat > "$APP_BUNDLE/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+if [[ "$TARGET_MODE" == "app-store" ]]; then
+    add_app_store_bundle_keys
+fi
 
 plutil -lint "$APP_BUNDLE/Info.plist" >/dev/null
 plutil -extract UILaunchScreen raw -expect dictionary "$APP_BUNDLE/Info.plist" >/dev/null 2>&1 || \
@@ -298,8 +338,13 @@ codesign --force --sign - --deep "$APP_BUNDLE"
 CODESIGN_LOG="$OUT/codesign-verify.txt"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE" > "$CODESIGN_LOG" 2>&1
 
+ARCHIVE_PATH=""
+if [[ "$TARGET_MODE" == "app-store" ]]; then
+    write_app_store_archive
+fi
+
 MANIFEST_PATH="$OUT/manifest.json"
-run_python - "$APP_BUNDLE" "$APP_BUNDLE/Mobe" "$RUST_LIB" "$TAILCAT_LIB" "$ROOT/gui/dist/index.html" "$FILE_OUTPUT" "$OTOOL_LOG" "$CODESIGN_LOG" "$MANIFEST_PATH" "$TARGET_MODE" "$RUST_TARGET" "$SDK_NAME" "-" "$MIN_IOS_VERSION" <<'PY'
+run_python - "$APP_BUNDLE" "$APP_BUNDLE/Mobe" "$RUST_LIB" "$TAILCAT_LIB" "$ROOT/gui/dist/index.html" "$FILE_OUTPUT" "$OTOOL_LOG" "$CODESIGN_LOG" "$MANIFEST_PATH" "$TARGET_MODE" "$RUST_TARGET" "$SDK_NAME" "-" "$MIN_IOS_VERSION" "$MARKETING_VERSION" "$BUILD_NUMBER" "$ARCHIVE_PATH" <<'PY'
 import hashlib
 import json
 import os
@@ -320,6 +365,9 @@ import sys
     sdk_name,
     sign_identity,
     min_ios_version,
+    marketing_version,
+    build_number,
+    archive_path,
 ) = sys.argv[1:]
 
 def sha256_file(path: str) -> str:
@@ -342,7 +390,9 @@ manifest = {
     "sdkName": sdk_name,
     "minimumOsVersion": min_ios_version,
     "bundleIdentifier": "app.mobe.mobile",
-    "versionName": "0.2.0",
+    "versionName": marketing_version,
+    "buildNumber": build_number,
+    "archivePath": archive_path or None,
     "bundlePath": bundle_path,
     "executable": {
         "path": bin_path,
@@ -376,3 +426,7 @@ PY
 
 printf 'iOS app bundle ready: %s\n' "$APP_BUNDLE"
 printf 'iOS manifest: %s\n' "$MANIFEST_PATH"
+if [[ -n "$ARCHIVE_PATH" ]]; then
+    printf 'iOS App Store archive: %s\n' "$ARCHIVE_PATH"
+    printf 'iOS export options: %s\n' "$OUT/ExportOptions.plist"
+fi

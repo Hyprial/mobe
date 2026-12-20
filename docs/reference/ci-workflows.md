@@ -11,7 +11,7 @@
 
 ## 工作流清单
 
-共 27 个。文件名链接到触发条件和具体路径。定时均为每日 UTC 时间。「派发」指
+共 28 个。文件名链接到触发条件和具体路径。定时均为每日 UTC 时间。「派发」指
 `workflow_dispatch`，可由人或获准的工作流发起。最后一栏列出按工作流名、文件名或运行名
 触发、查验或选路的工作流和脚本，省略测试夹具及注释。「无」表示没有找到这样的调用方。
 
@@ -42,5 +42,6 @@
 | [wheel-release.yml](../../.github/workflows/wheel-release.yml) | 构建、暂存或发布各轨道的 wheel | dev 派发 | 否 | `release-tag.yml`、`internal_publish.py`、`nightly_promote.py` 派发，`wheel_release_run.py` 核验，`ci-plan.mjs`、`audit_actor_rustify_ci.py`、`cancel-queue-plan.py` 识别路径或名称 |
 | [pypi-publish.yml](../../.github/workflows/pypi-publish.yml) | 验证候选包、发布至 PyPI 并检查公开安装 | dev 派发 | 否 | 无 |
 | [package-clients.yml](../../.github/workflows/package-clients.yml) | 构建所选桌面和移动客户端并汇总产物清单 | dev 派发 | 否 | `release-desktop.yml` 经 `desktop_release.py` 派发或核对已有运行 |
+| [testflight.yml](../../.github/workflows/testflight.yml) | 构建所选 dev 提交的 iOS 应用，签名后上传到 TestFlight 内部测试，见 [iOS TestFlight 指南](../guides/ios-testflight.md) | dev 派发，需 `release-signing` 审批 | 否 | 无 |
 | [release-desktop.yml](../../.github/workflows/release-desktop.yml) | 按版本核验、附加并镜像桌面安装包 | dev 派发 | 否 | 无 |
 | [release-install-scripts.yml](../../.github/workflows/release-install-scripts.yml) | 校验、发布并回查安装脚本 | dev 派发 | 否 | 无 |

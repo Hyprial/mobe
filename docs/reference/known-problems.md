@@ -103,7 +103,7 @@
 | KP-094 | serving 启动恢复进行设备登记期间，`onboarding.status` 的 `nextActions` 暂列 `device.ensure`，而 serving 拒绝该方法 | 不修（Z-3；瞬态，需要新增状态字段即契约变更；owner：daemon onboarding 维护者）；Z-5 起 daemon 驱动的首次登录在设备登记失败时也会停在这个状态（#2958）；核实 2026-12-14 |
 | KP-095 | 原生壳每次启动换端口，GUI 的 `localStorage`（Squire 身份存储）不跨启动保留 | 不修（OD-4 默认 `--port 0`，待 owner 确认）；核实 2026-12-14 |
 | KP-096 | 原生壳的 WKWebView 数据不随 `HOME` 重定向，测试与冒烟在真实账号 `~/Library` 下留下 `com.hyprial.mobe` 条目；共享默认 home 后更不能把生产状态当测试清理对象 | 不修（记录位置与选择性清理；冒烟只列出不删除；真实薄壳非服务路径与选择性清理已测，服务/GUI ready 待专用测试账户）；核实 2026-12-14 |
-| KP-100 | 仓库里的 workflow 条件与策略测试不能单独保护签名凭据；正式签名、公证与 GUI 验收需要真实运行 | 2026-12-15 方案 B：正式签名迁至 GitHub 托管 macOS arm64，凭据放在仅 `dev` 可用、需 owner 审批的 `release-signing` 环境；每次作业建临时 keychain，签名后删除。真实运行 UNKNOWN |
+| KP-100 | 仓库里的 workflow 条件与策略测试不能单独保护签名凭据；正式签名、公证与 GUI 验收需要真实运行 | 2026-12-15 方案 B：正式签名迁至 GitHub 托管 macOS arm64，凭据放在仅 `dev` 可用、需 owner 审批的 `release-signing` 环境；每次作业建临时 keychain，签名后删除。2026-12-20 起 `testflight.yml::upload` 以同样方式做 iOS App Store 签名与上传（#1379）。真实运行 UNKNOWN |
 | KP-101 | daemon 在同一进程内每经历一次登出，就多留一个 `shutdown-stall.log` 的打开句柄（每次 1 个文件描述符，线程数不增长） | 已修复（v0.5.5.6，#365） |
 | KP-102 | GUI 打开时 daemon 被停掉：各情形下子进程与 GUI 的行为 | 已修复（v0.5.5.5，归档 #3059） |
 | KP-103 | GUI 聊天页对 `recordAvailable: false`（daemon 读不到会话记录，只按本机队列作答）没有任何界面提示 | 已修复（v0.5.5.5，#133） |
@@ -1675,6 +1675,8 @@
 - 发布编排补充（2026-12-12，Gap 4）：`release-desktop.yml` 与 `scripts/ci/desktop_release.py` 不持有签名凭据、不调用签名入口、不选择签名 runner，也不创建或移动 tag；它们只以固定 stable/formal/macos 输入 dispatch 既有 `package-clients.yml`，并要求该 run/attempt 的未过期 bundle artifact 与预发布 Release 的四个对象逐字节相同，防止同提交的后续 run 覆盖预发布后造成串 run 附加。签名信任边界仍完全由上一条的专用 runner、独立 keychain、环境保护与 owner 审批承担，编排层的策略测试不替代这些外部控制。
 
 - 状态变化（2026-12-15，owner 方案 B）：`desktop-macos-signed` 改用 GitHub 托管 macOS arm64（`macos-15`）；不再使用专用 runner 或其持久 keychain。仅凭据准备步骤读取 `release-signing` 环境的 Developer ID `.p12`、密码与公证 Team API key，在 `RUNNER_TEMP` 新建临时 keychain，保留 `mobe-notary` 和 Team ID 核对。`if: always()` 在签名后、验证与冒烟前恢复原搜索列表并删除临时凭据；构建阶段不持有签名身份。`workflow_dispatch`、`dev` 和 `signing=formal` 的准入不变；实际边界是 GitHub 上的环境审批、部署分支限制和 `dev` 分支保护，非仓库内测试。配置见 [macOS 签名凭据指南](../guides/macos-signing-secrets.md)；新路径未做真实签名、公证或发布，结论为 **UNKNOWN**。
+
+- 状态变化（2026-12-20，TestFlight，#1379，owner 方案 B）：`release-signing` 环境的第二个、也是唯一另一个使用者是 `testflight.yml::upload`（托管 `macos-15`，Xcode 26，仅 `dev` 派发）。`prepare_app_store_credentials` 步骤独享 Apple Distribution `.p12`、密码、App Store 描述文件与 Team ID，在 `RUNNER_TEMP` 新建临时 keychain 并安装描述文件；`upload_to_testflight` 独享三个 `ASC_API_*` 值，用 `xcodebuild -exportArchive` 手动签名并上传；`if: always()` 的 `cleanup_app_store_credentials` 恢复搜索列表、删除 keychain、描述文件、`.p8` 与导出目录。`test_signing_only_by_switch.py`、`policy/test_app_store_upload.py` 与 `policy/test_repository_scan.py` 把 App Store 开关与凭据限定在这些步骤，仍只防误开启，不是安全边界；控制点同上。真实签名与上传尚未运行，结论为 **UNKNOWN**，操作见 [iOS TestFlight 指南](../guides/ios-testflight.md)。
 
 ## KP-101 同一进程内每次登出多留一个 `shutdown-stall.log` 句柄
 
