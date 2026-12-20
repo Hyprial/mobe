@@ -19278,6 +19278,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "AGENT_NOT_FOUND"
                         },
                         "message": {
@@ -19841,6 +19857,22 @@
                       "properties": {
                         "code": {
                           "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -136332,6 +136364,11 @@
           "description": ""
         },
         {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "AGENT_NOT_FOUND",
           "dataSchema": null,
           "description": ""
@@ -136590,6 +136627,11 @@
         },
         {
           "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },

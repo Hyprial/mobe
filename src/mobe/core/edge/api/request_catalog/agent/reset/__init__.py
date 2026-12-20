@@ -1,7 +1,9 @@
 """``agent.reset.preview`` / ``agent.reset`` handlers.
 
 The confirmation caller and session binding are the destroy pair's
-(:func:`..preview.confirmation_caller`); the daemon application owns the
+(:func:`..preview.confirmation_caller`), so only the local operator process
+topology is admitted (#1582): a process the daemon manages is refused with
+``LOCAL_OPERATOR_REQUIRED``.  The daemon application owns the
 preview registry, the runtime stop and every cleared store.  A code outside
 the declared set leaves as ``DAEMON_ERROR``.
 """
