@@ -11,9 +11,9 @@ This skill is for the person operating mobe and the harness helping them. It can
 
 | Task | Open |
 | --- | --- |
-| Find or install mobe, initialize, sign in, join with an invite, or diagnose a host | [Setup and diagnostics](references/setup.md) |
-| Configure model access, create an agent, or check, start or stop it | [Agents and models](references/agents.md) |
-| Send as the signed-in user, read a conversation, or trace delivery | [Messages](references/messages.md) |
+| Find or install mobe, sign in or out, join or switch an organization, update, pair a phone, or diagnose a host | [Setup and diagnostics](references/setup.md) |
+| Sign in a model account, create an agent, choose its model, or start, stop, rename or delete it | [Agents and models](references/agents.md) |
+| Send as the signed-in user, create a group or mention an agent, read a conversation, or trace delivery | [Messages](references/messages.md) |
 | Connect a Lark App, authorize it, bind an agent, or verify delivery | [Lark](references/lark.md) |
 | Plan, dispatch, inspect, or cancel a PAC run | [PAC workflows](references/workflows.md) |
 
