@@ -230,7 +230,7 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 ## G7 · 2027 年 4 月前改用 iOS 27 SDK 构建
 
-**到期 2027-04（Apple 公告的月份，以 App Store Connect 提示为准）；2027-02-01 起执行，不等最后一个月。** 2026-12-20 的 P1 验收运行（[50673578519](https://github.com/Hyprial/mobe/actions/runs/50673578519)）上传成功，但 App Store Connect 警告：本构建用 iOS 26.2 SDK，自 2027 年 4 月起 iOS / iPadOS app 须用 iOS 27 SDK 或更新版本（Xcode 27 或更新）构建才能上传 App Store Connect。到期后 `testflight.yml` 的上传会被拒，internal、nightly、stable 三个轨道的 TestFlight 同时停。
+**到期 2027-04（Apple 公告的月份，以 App Store Connect 提示为准）；2027-02-01 起执行，不等最后一个月。** 2026-12-20 的 P1 验收运行（`testflight.yml` 运行 50673578519）上传成功，但 App Store Connect 警告：本构建用 iOS 26.2 SDK，自 2027 年 4 月起 iOS / iPadOS app 须用 iOS 27 SDK 或更新版本（Xcode 27 或更新）构建才能上传 App Store Connect。到期后 `testflight.yml` 的上传会被拒，internal、nightly、stable 三个轨道的 TestFlight 同时停。
 
 - 现状：`testflight.yml` 在托管 `macos-15` 镜像上用 `DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer` 固定 Xcode 26.3；`package-clients.yml` 的 iOS 候选包也在 `macos-15` 上构建。
 - 触发：2027-02-01，或 GitHub 托管 macOS 镜像提供 Xcode 27 正式版时，取先到者。每次发版过本文件时也核对一次。
