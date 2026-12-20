@@ -228,6 +228,18 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 ---
 
+## G7 · 2027 年 4 月前改用 iOS 27 SDK 构建
+
+**到期 2027-04（Apple 公告的月份，以 App Store Connect 提示为准）；2027-02-01 起执行，不等最后一个月。** 2026-12-20 的 P1 验收运行（[50673578519](https://github.com/Hyprial/mobe/actions/runs/50673578519)）上传成功，但 App Store Connect 警告：本构建用 iOS 26.2 SDK，自 2027 年 4 月起 iOS / iPadOS app 须用 iOS 27 SDK 或更新版本（Xcode 27 或更新）构建才能上传 App Store Connect。到期后 `testflight.yml` 的上传会被拒，internal、nightly、stable 三个轨道的 TestFlight 同时停。
+
+- 现状：`testflight.yml` 在托管 `macos-15` 镜像上用 `DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer` 固定 Xcode 26.3；`package-clients.yml` 的 iOS 候选包也在 `macos-15` 上构建。
+- 触发：2027-02-01，或 GitHub 托管 macOS 镜像提供 Xcode 27 正式版时，取先到者。每次发版过本文件时也核对一次。
+- 执行：在托管镜像软件清单里确认 Xcode 27 的安装路径（必要时换到提供它的镜像）；改 `testflight.yml` 的 `DEVELOPER_DIR` 与文件头说明、`package-clients.yml` 的 iOS 作业；派发一次 internal 轨道 TestFlight（`ref` 取派发前一刻的 `refs/tags/internal`），确认上传日志不再出现 SDK 警告，build 处理完成并到达内部测试组。
+- 通过判据：一次 internal 轨道 TestFlight 运行成功，日志 `xcodebuild -version` 为 Xcode 27.x，App Store Connect 不再给出 SDK 版本警告。
+- 红线：不为赶期限关闭上传前的证书核对或出口合规检查；不把描述文件、证书或 API key 写进仓库。
+
+---
+
 ## 维护规则
 
 - **每次发版必须过一遍本文件**(发版是天然的触发点,不设"定期维护" —— 定期维护的东西一定会烂);
