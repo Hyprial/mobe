@@ -366,6 +366,35 @@ def test_member_choices_use_exact_visible_ids_and_exclude_configuration():
         accounts.model_choices("agy")
 
 
+def test_member_choices_skip_malformed_rows_and_mark_partial():
+    management = Management()
+    management.visible_models = ("group/team", "good/demo", "good/kept", "twin/demo", "loose/demo")
+    good = {"id": "good", "off": False, "ready": True, "name": "Good", "models": [
+        {"id": "demo", "name": "Demo", "on": True}, {"id": "kept", "on": True},
+        {"id": "bad", "on": "yes"}, {"id": "bad id", "on": True}, "not-a-row",
+    ]}
+    providers = [
+        good, {**good, "id": "twin"}, {**good, "id": "twin"}, {**good, "id": "bad id"},
+        {**good, "id": "loose", "off": "no"}, 7,
+    ]
+    groups = [{"id": "group/team"}, {"id": "plain"}]
+    management.request = lambda path: {"providers": deepcopy(providers), "gateway": {"groups": groups}}
+    accounts = MagpieAccounts(management, policy=FakePolicy())
+    reply = accounts.model_choices("codex")
+    assert [x["id"] for x in reply["models"]] == ["group/team", "good/demo", "good/kept"]
+    assert reply["partial"] is True
+    disabled = {key: value for key, value in good.items() if key != "ready"}
+    providers[:] = [{**good, "models": good["models"][:2]}, {**disabled, "id": "parked", "off": True}]
+    groups[:] = [{"id": "group/team"}]
+    assert "partial" not in accounts.model_choices("codex")
+    for state, detail in (({"providers": {}}, "directory_shape"),
+                          ({"providers": [], "fileError": "x"}, "directory_file_error")):
+        management.request = lambda path, state=state: state
+        with pytest.raises(ModelProviderError) as caught:
+            accounts.model_choices("pi")
+        assert (caught.value.reason, caught.value.detail) == ("gateway_response", detail)
+
+
 def test_catalog_uses_single_read_allowlists_choices_and_projects_capabilities():
     state = {
         "presets": [

@@ -14,6 +14,7 @@ import ipaddress
 import json
 import re
 import time
+from collections import Counter
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 
@@ -247,19 +248,33 @@ def _member_choice(entry, ident, model, *, full_id=None):
     return choice
 
 
-def _selection_rows(state):
-    if not isinstance(state, dict) or state.get("fileError"):
-        raise ModelProviderError("gateway_response")
-    available = {}
-    seen = set()
-    for row in _rows(state, "providers"):
-        ident = row.get("id")
-        if not _valid_id(ident) or ident in seen:
-            raise ModelProviderError("gateway_response")
-        seen.add(ident)
-        if not _flag(row, "off") and _flag(row, "ready"):
-            available[ident] = row
-    return available
+def _selection_rows(state, dropped):
+    if not isinstance(state, dict) or not isinstance(state.get("providers"), list):
+        raise ModelProviderError("gateway_response", detail="directory_shape")
+    if state.get("fileError"):
+        raise ModelProviderError("gateway_response", detail="directory_file_error")
+    rows = [row for row in state["providers"] if isinstance(row, dict) and _valid_id(row.get("id"))]
+    counts = Counter(row["id"] for row in rows)
+    kept = [
+        row for row in rows
+        if counts[row["id"]] == 1 and type(row.get("off")) is bool
+        and (row["off"] or type(row.get("ready")) is bool)
+    ]
+    if len(kept) != len(state["providers"]):
+        dropped.append("provider")
+    return {row["id"]: row for row in kept if not row["off"] and row["ready"]}
+
+
+def _picker_models(rows, dropped, *, groups=False):
+    if not isinstance(rows, list):
+        dropped.append("models")
+        return []
+    models = [parsed[0] for row in rows if (parsed := _directory_models([row], groups=groups))]
+    counts = Counter(model["id"] for model in models)
+    kept = [model for model in models if counts[model["id"]] == 1]
+    if len(kept) != len(rows):
+        dropped.append("model")
+    return kept
 
 
 def _decision_choices(state, available):
@@ -274,27 +289,22 @@ def _decision_choices(state, available):
     return list(options.values())
 
 
-def _chat_choices(state, available, visible):
+def _chat_choices(state, available, visible, dropped):
     candidates = {}
     metadata = state.get("gateway")
     if isinstance(metadata, dict) and "groups" in metadata:
-        groups = _directory_models(metadata["groups"], groups=True)
-        if groups is None:
-            raise ModelProviderError("gateway_response")
-        for group in groups:
+        for group in _picker_models(metadata["groups"], dropped, groups=True):
             candidates[group["id"]] = {"kind": "group", **group}
     for ident, row in available.items():
         if row.get("unlisted") or row.get("noModels") or row.get("switchOnly"):
             continue
-        models = _directory_models(row.get("models"))
-        if models is None:
-            raise ModelProviderError("gateway_response")
-        for model in models:
+        for model in _picker_models(row.get("models"), dropped):
             if not model["on"] or model.get("noAPI"):
                 continue
             choice = _member_choice(row, ident, model)
             if choice["id"] in candidates:
-                raise ModelProviderError("gateway_response")
+                dropped.append("choice")
+                continue
             candidates[choice["id"]] = choice
     return [candidates[ident] for ident in dict.fromkeys(visible) if ident in candidates]
 
@@ -516,11 +526,22 @@ class MagpieAccounts:
         management: MagpieManagement,
         *,
         policy: "MagpieMutationPolicy",
+        log=None,
     ):
         if policy is None:
             raise TypeError("policy is required")
         self._management = management
         self._policy = policy
+        self._log = log
+
+    def record(self, event, **fields):
+        """Write one daemon warning; the caller passes fixed, non-secret fields only."""
+        if self._log is None:
+            return
+        try:
+            self._log("warn", "daemon", event, **fields)
+        except Exception:  # noqa: BLE001 - logging never replaces the reply
+            pass
 
     def _require_ordinary(self, provider) -> None:
         if self._policy.protected(provider):
@@ -575,10 +596,13 @@ class MagpieAccounts:
             raise ModelProviderError("invalid_target")
         session = self._management.open_session()
         state = session.request("providers")
-        available = _selection_rows(state)
+        dropped = []
+        available = _selection_rows(state, dropped)
         if harness == "jev":
-            return {"models": _decision_choices(state, available)}
-        return {"models": _chat_choices(state, available, session.visible_models)}
+            models = _decision_choices(state, available)
+        else:
+            models = _chat_choices(state, available, session.visible_models, dropped)
+        return {"models": models, **({"partial": True} if dropped else {})}
 
     def catalog(self, *, include_directory=False):
         with self._policy.guard():

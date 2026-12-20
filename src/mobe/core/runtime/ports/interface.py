@@ -364,10 +364,13 @@ PI_CONNECTION_KEY_ENV = "MOBE_PI_CONNECTION_KEY"
 class ModelProviderError(RuntimeError):
     """A provider failure identified by a neutral reason without upstream payloads."""
 
-    def __init__(self, reason: str, *, gateway_status: int | None = None) -> None:
+    def __init__(
+        self, reason: str, *, gateway_status: int | None = None, detail: str | None = None
+    ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.gateway_status = gateway_status
+        self.detail = detail
 
 
 @dataclass(frozen=True, slots=True)
