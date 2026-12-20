@@ -99,8 +99,14 @@ export const ORG_COPY = {
     if (code === 'MEMBERSHIP_NOT_INITIALIZED') {
       return '邀请链接未生成：组织网络尚未就绪。请检查本机网络连接，确认管理设备在线。网络恢复后再点「生成邀请链接」。';
     }
-    if (code === 'DAEMON_NOT_READY') {
-      return '邀请链接未生成：本机服务尚未就绪。请等待 mobe 启动完成后再点「生成邀请链接」。';
+    if (code === 'DAEMON_RESTORING') {
+      return '邀请链接未生成：本机服务正在恢复。请等待恢复完成后再点「生成邀请链接」。';
+    }
+    if (code === 'DAEMON_UNAVAILABLE') {
+      return '邀请链接未生成：无法连接本机服务。请确认 mobe 正在运行，连接恢复后再点「生成邀请链接」。';
+    }
+    if (code === 'HTTP_NOT_READY') {
+      return '邀请链接未生成：邀请功能尚未就绪。请确认已登录，重新打开邀请页后再点「生成邀请链接」。';
     }
     return `邀请链接未生成：${reason}`;
   },
