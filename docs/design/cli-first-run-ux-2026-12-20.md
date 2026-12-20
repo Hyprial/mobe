@@ -1,4 +1,4 @@
-# 首次使用的 CLI 体验：GUI 运行方式、帮助分组与旧 hyprial 安装（2026-12-20）
+# 首次使用的 CLI 体验：GUI 运行方式、帮助分组与改名前的旧安装（2026-12-20）
 
 议题：#1461（父议题 #1454）。状态：待负责人选择。本文只列选项和推荐，合入前不改行为。
 
@@ -34,22 +34,28 @@
 
 推荐：A。分组名称与每条说明在实现 PR 中逐条列出供评审；术语以 [GLOSSARY.md](../../GLOSSARY.md) 为准。
 
-## F8 旧的 `hyprial` 安装悄悄与 mobe 共存
+## F8 改名前的旧安装悄悄与 mobe 共存
 
-现状：改名前的 CLI 以 uv tool `hyprial` 安装，数据在 `~/.hyprial` 与 `~/.config/hyprial`，可能还有旧的 launchd 或 systemd 单元。
-mobe 不检测也不提示。走查中由操作员手动 `uv tool uninstall hyprial` 并删除两个目录。
+下文以 `<旧名>` 指改名前的产品名（见 #1454 的 F8）。本仓库的旧产品名门禁（`scripts/verify/check_mobe_merge_residuals.py`）不允许新增该名称，
+其白名单只减不增，因此本文不写出它。
+
+现状：改名前的 CLI 以 uv tool `<旧名>` 安装，数据在 `~/.<旧名>` 与 `~/.config/<旧名>`，可能还有旧的 launchd 或 systemd 单元。
+mobe 不检测也不提示。走查中由操作员手动 `uv tool uninstall <旧名>` 并删除两个目录。
 
 候选检测位置：
 
 | 位置 | 时机 | 内容 |
 |---|---|---|
-| `install.sh` / `install.ps1` | 安装或重装结束时 | 若 `uv tool list` 中有 `hyprial`，打印一段提示：旧工具已不再维护，可运行 `uv tool uninstall hyprial`；旧数据目录的位置，以及“确认不再需要后再手动删除” |
-| `mobe doctor` | 每次体检 | 新增 `legacy-hyprial` 行，状态为 warn，`action.command` 为 `uv tool uninstall hyprial`，说明列出仍存在的旧数据目录和旧服务单元。`--fix` 不处理这一行 |
+| `install.sh` / `install.ps1` | 安装或重装结束时 | 若 `uv tool list` 中有 `<旧名>`，打印一段提示：旧工具已不再维护，可运行 `uv tool uninstall <旧名>`；旧数据目录的位置，以及“确认不再需要后再手动删除” |
+| `mobe doctor` | 每次体检 | 新增 `legacy-install` 行，状态为 warn，`action.command` 为 `uv tool uninstall <旧名>`，说明列出仍存在的旧数据目录和旧服务单元。`--fix` 不处理这一行 |
 | daemon 启动 | 启动时 | 不推荐：这是本机安装事实，与 daemon 的业务无关；放进 daemon 只会让日志多一条无人看的警告 |
 
 推荐：`install.sh` / `install.ps1` 与 `mobe doctor` 两处都做，内容一致。安装时提示一次，之后体检持续提醒，
 直到用户自己卸载。任何路径都不自动卸载或删除：旧目录里可能有用户仍需要的历史数据和凭据。旧服务单元若仍在加载，
 提示中给出 `launchctl bootout` / `systemctl --user disable --now` 的确切命令，同样由用户执行。
+
+实现约束：检测代码和提示文字必须写出旧名称，而旧产品名门禁不接受新增。实现 PR 需要先由负责人决定是否为这两处登记例外
+（例如由 `scripts/rename/rename.py allowlist` 按批准的保护规则重新生成白名单），不得改名拼接或编码来绕过门禁。
 
 ## 不在本文范围
 
