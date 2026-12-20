@@ -22,7 +22,7 @@ _FIELDS = {
     "agent", "user", "from", "to", "intent", "createdAtMs", "conversationId",
     "messageId", "payloadSha256", "body",
 }
-_SOURCE = "owner-history"
+OWNER_HISTORY_SOURCE = "owner-history"
 _MAX_BODY = 384 * 1024
 
 
@@ -67,7 +67,7 @@ def restore_entry(authority, user, agent, wire) -> RecordEntry:
     _message(body, by_agent=sender == agent, intent=wire["intent"])
     position = int.from_bytes(hashlib.sha256(mid.encode()).digest()[:6], "big")
     return RecordEntry(
-        key=entry_key(_SOURCE, position, sha), source=_SOURCE, position=position,
+        key=entry_key(OWNER_HISTORY_SOURCE, position, sha), source=OWNER_HISTORY_SOURCE, position=position,
         message_id=mid, conversation_id=cid, thread_id=key.id,
         cell_id=conversation_cell_id(authority, key.id, cid),
         sender=sender, recipient=recipient, intent=wire["intent"], created_at_ms=created,

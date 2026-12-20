@@ -148,6 +148,38 @@ def test_delivery_after_recovery_keeps_one_body_and_local_grant_reference(pair):
     assert b.commits == [DOC]
 
 
+@pytest.mark.parametrize("incoming", [
+    entry(1, text="actual"),
+    entry(1, author=USER, recipient=AGENT, via="operator"),
+    replace(entry(1), created_at_ms=303),
+    entry(1).placeholder("redacted"),
+])
+def test_late_native_delivery_takes_precedence_over_provisional_history(pair, incoming):
+    a, b = pair
+    record(a, entry(1))
+    packet = a.recorder.owner_history(USER, after=0)[0][1]
+    b.recorder.recover_owner_message(USER, AGENT, packet)
+    ref, actual = b.blocks.append(OWNER, DOC, [incoming])[incoming.key]
+    assert actual == incoming == b.blocks.read(ref)
+    assert doc(b) == {"sample-1": incoming.to_json()}
+    assert b.commits == [DOC, DOC]
+    with pytest.raises(RecordUnavailable):
+        b.recorder.recover_owner_message(USER, AGENT, packet)
+    assert b.blocks.read(ref) == incoming
+
+
+def test_confirmed_history_keeps_prior_native_reference_on_later_identifier_reuse(pair):
+    a, b = pair
+    record(a, entry(1))
+    packet = a.recorder.owner_history(USER, after=0)[0][1]
+    b.recorder.recover_owner_message(USER, AGENT, packet)
+    ref, original = b.blocks.append(OWNER, DOC, [entry(1)])[entry(1).key]
+    other = replace(entry(2, text="conflict"), message_id="sample-1")
+    b.blocks.append(OWNER, DOC, [other])
+    assert b.blocks.read(ref) == original
+    assert b.commits == [DOC]
+
+
 def test_interrupted_record_read_keeps_receiver_and_cursor_unchanged(pair, monkeypatch):
     a, b = pair
     record(a, entry(1))
