@@ -468,9 +468,8 @@ class DaemonApplication(
         self.epoch = uuid4().hex
         from mobe.core.edge.api.request_catalog.preview import PreviewRegistry
 
-        self._agent_destroy_previews = PreviewRegistry(epoch=self.epoch)
-        self._reset_preview_registry = PreviewRegistry(epoch=self.epoch)
-        self._adapter_remove_previews = PreviewRegistry(epoch=self.epoch)
+        previews = [PreviewRegistry(epoch=self.epoch) for _ in range(3)]
+        self._agent_destroy_previews, self._reset_preview_registry, self._adapter_remove_previews = previews
         self._workflow_service: GraphWorkflowService | None = None
         self._held_reminder: Any | None = None
         self._routine_service: RoutineServicePort | None = None
