@@ -176,3 +176,21 @@ def test_malformed_management_ids_never_trigger_save_or_confirm_deletion(tmp_pat
         warning("withdrawing", "delete-readback", "outcome_unknown"),
         normal("removed"),
     ]
+
+
+@pytest.mark.parametrize("revoke", [False, True])
+def test_edited_provider_reports_conflict_even_if_releasing_ledger_fails(tmp_path, revoke):
+    run = Run(tmp_path)
+    run.twice()
+    run.management.rows[0]["name"] = "private-edited-provider"
+    edited = dict(run.management.rows[0])
+    if revoke:
+        run.origins.clear()
+    with patch.object(grants, "write_private_file_atomic", side_effect=PermissionError("private-path")):
+        run.twice()
+    run.twice()
+    run.origins.clear()
+    run.twice()
+    assert run.management.rows == [edited]
+    assert [path for path, _ in run.management.calls if path != "providers"] == ["provider/save"]
+    assert run.events == [normal("ready"), warning("conflict", "management", "conflict")]

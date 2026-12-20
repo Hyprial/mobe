@@ -203,7 +203,8 @@ mobe agent secret grant <agent> \
 - 持有有效授权的设备可以用授权人网关暴露的**全部模型**；授权人的 Magpie 把这些用量记在授权人自己名下，不区分是哪台设备调用的（KP-223 关闭时记录的已知后果）。
 - daemon 停机时不撤 provider。停机期间映射也不在了，用这个 provider 的请求连不上。下次启动后第一次同步按授权快照和台账收回或更新它（**实测**：同上 `test_grant_provider.py` 的重启用例）。
 - 不要手工改这个 provider：改了以后 daemon 判为 `conflict` 并放手，授权失效时也不会替你删。手工删掉的，授权仍有效时下一周期会重建（**读代码推断**）。
-- 这个 provider 的模型在本机 Magpie 模型目录里叫什么、agent 怎样选用它，以及整条链路在两端真实 Magpie 上是否如上运行，都还没有实测：UNKNOWN，由 E2E-033 模型分支验收。
+- [同账号双机实测](../notes/received-grants-1266-2026-12-21/README.md)使用两端真实 Magpie 和受控模型上游，覆盖网页连接、映射与接收端 provider 调用以及撤销。[接收端故障实测](../notes/grant-gateway-diagnostics-1267-2026-12-21/README.md)还覆盖管理接口超时、恢复与撤下等待。
+- 真实模型在目录中的命名和 agent 选用过程仍为 UNKNOWN。完整 E2E-033 三方验收仍为 BLOCKED，缺少三个独立的预发布账号会话和获批验收配置。
 
 #### 3b. 模型网关按普通服务授权时怎样使用
 
