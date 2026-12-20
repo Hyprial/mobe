@@ -494,3 +494,74 @@ def test_doctor_fix_repairs_an_older_module_entry_unit_that_also_drifted(
     assert plistlib.loads(path.read_bytes())["ProgramArguments"][1:] == list(MODULE_ARGS)
     assert "NO_PROXY" in plistlib.loads(path.read_bytes())["EnvironmentVariables"]
     assert [call for call in calls if call != "print"] == ["bootout", "bootstrap"]
+
+
+UNIT = Path("/agents/LaunchAgents/com.hyprial.mobe.daemon.plist")
+REREGISTER = (
+    "`launchctl bootout gui/$(id -u)/com.hyprial.mobe.daemon`, move the file out of "
+    "/agents/LaunchAgents, then run `mobe daemon service install --yes`"
+)
+
+
+def test_doctor_fix_refusing_an_unattributed_unit_prints_the_reregistration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        raise ServiceOwnershipError(f"refusing to modify foreign or unsafe service file {UNIT}")
+
+    manager = SimpleNamespace(platform="launchd", unit_path=UNIT, reconcile=refuse)
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+
+    check = service_module.daemon_service_doctor_check(serving_pid=None, fix=True)
+
+    assert check is not None and check["status"] == "fail"
+    assert check["metrics"] == {"reason": "service-file-unattributed"}
+    assert REREGISTER in check["action"]["description"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        (None, REREGISTER),
+        ("unit-permissions-unsafe", "Fix the file's owner and permissions"),
+    ],
+)
+def test_restart_refusal_names_the_file_the_reason_and_the_next_step(
+    monkeypatch: pytest.MonkeyPatch, reason: str | None, expected: str
+) -> None:
+    status = SimpleNamespace(
+        platform="launchd", unit="com.hyprial.mobe.daemon", unit_path=UNIT,
+        installed=True, loaded=True, running=True, pid=4202, boot_persistent=None,
+        changed=None, attributed=False, template_matches=False, serving_pid=4202,
+        supervision="lost", ownership_reason=reason,
+    )
+    manager = SimpleNamespace(inspect=lambda serving_pid=None: status)
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+
+    with pytest.raises(_cli_get_services().CliError) as refused:
+        service_module.restart_supervised_daemon(4202)
+
+    assert refused.value.code == "SERVICE_OWNERSHIP_REFUSED"
+    message = str(refused.value)
+    assert message.startswith("refusing to restart through an unattributed or unsafe")
+    assert str(UNIT) in message and (reason or "service-file-unattributed") in message
+    assert expected in message
+
+
+@pytest.mark.parametrize(("action", "change"), [
+    ("install", "writes and loads"), ("uninstall", "unloads and removes"),
+])
+def test_a_missing_yes_says_what_would_change_and_how_to_confirm(
+    monkeypatch: pytest.MonkeyPatch, action: str, change: str
+) -> None:
+    monkeypatch.setattr(
+        service_module, "_service_manager", lambda: SimpleNamespace(unit_path=UNIT)
+    )
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "service", action, "--json"])
+
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert payload["code"] == "CONFIRMATION_REQUIRED"
+    assert f"{change} the per-user supervisor unit {UNIT}" in payload["error"]
+    assert f"`mobe daemon service {action} --yes`" in payload["error"]

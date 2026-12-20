@@ -1,4 +1,9 @@
-"""User-service ownership for ``mobe daemon service`` and doctor."""
+"""User-service ownership for ``mobe daemon service`` and doctor.
+
+Issue #1453 (2026-12-20): a refusal names its cause and one next step. A unit
+file mobe cannot attribute is never adopted; the refusal prints the manual
+re-registration (unload, move the file aside, ``service install --yes``).
+"""
 
 from __future__ import annotations
 
@@ -249,14 +254,33 @@ def _install_status(manager: Any) -> JsonObject:
     return payload
 
 
-def _confirmation(action: str, *, yes: bool, json_output: bool) -> None:
+def _reregister_steps(platform: str, unit_path: Any) -> str:
+    path = Path(unit_path)
+    unload = (
+        f"launchctl bootout gui/$(id -u)/{path.stem}"
+        if platform == "launchd"
+        else f"systemctl --user disable --now {path.name}"
+    )
+    return (
+        f"If {path} was written by an older mobe, re-register the service: "
+        f"`{unload}`, move the file out of {path.parent}, then run "
+        "`mobe daemon service install --yes`."
+    )
+
+
+def _confirmation(
+    action: str, *, yes: bool, json_output: bool, manager: Any = None
+) -> None:
     services = get_services()
     if yes:
         return
     if json_output or not _service_is_interactive():
+        change = {"install": "writes and loads", "uninstall": "unloads and removes"}
         raise services.CliError(
             "CONFIRMATION_REQUIRED",
-            f"daemon service {action} requires --yes in non-interactive mode",
+            f"daemon service {action} {change[action]} the per-user supervisor unit "
+            f"{getattr(manager, 'unit_path', '')}; it requires --yes in non-interactive mode: "
+            f"`mobe daemon service {action} --yes`",
         )
     if not confirm(f"{action.title()} the mobe daemon user service?"):
         raise services.CliError("OPERATION_DECLINED", f"service {action} declined")
@@ -293,7 +317,7 @@ def daemon_service_install(
     services = get_services()
 
     def install(manager: Any) -> JsonObject:
-        _confirmation("install", yes=yes, json_output=json_output)
+        _confirmation("install", yes=yes, json_output=json_output, manager=manager)
         return _install_status(manager)
 
     def operation() -> CliResult:
@@ -312,7 +336,7 @@ def daemon_service_uninstall(
     services = get_services()
 
     def uninstall(manager: Any) -> JsonObject:
-        _confirmation("uninstall", yes=yes, json_output=json_output)
+        _confirmation("uninstall", yes=yes, json_output=json_output, manager=manager)
         return _status_payload(manager.uninstall())
 
     def operation() -> CliResult:
@@ -378,7 +402,13 @@ def restart_supervised_daemon(
         reason = ownership_reason or "service-file-unattributed"
         raise services.CliError(
             "SERVICE_OWNERSHIP_REFUSED",
-            "refusing to restart through an unattributed or unsafe supervisor file",
+            "refusing to restart through an unattributed or unsafe supervisor file "
+            f"{before.unit_path} ({reason}). "
+            + (
+                _reregister_steps(before.platform, before.unit_path)
+                if reason == "service-file-unattributed"
+                else "Fix the file's owner and permissions, then run `mobe doctor --fix`."
+            ),
             _lost_restart_data(before, reason),
         )
     if before.loaded is not True:
@@ -836,6 +866,8 @@ def daemon_service_doctor_check(
             description = (
                 "Manually unload the stale supervisor label, then reinstall the service."
             )
+        elif reason == "service-file-unattributed":
+            description = _reregister_steps(manager.platform, manager.unit_path)
         else:
             description = "Inspect ownership before changing the supervisor file."
         return {
