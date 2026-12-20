@@ -270,14 +270,20 @@ jobs:
           export MOBE_IOS_OUT="$RUNNER_TEMP/mobe-ios-app-store-out"
           MOBE_SKIP_GUI_BUILD=1 bash scripts/build/package-ios-app.sh app-store
           app="$MOBE_IOS_OUT/Mobe.xcarchive/Products/Applications/Mobe.app"
-          test -f "$app/Assets.car"
-          for key in UILaunchScreen CFBundleIconName DTSDKName DTXcode UIRequiredDeviceCapabilities UISupportedInterfaceOrientations; do
-            plutil -extract "$key" xml1 -o - "$app/Info.plist" >/dev/null
-          done
-          test "$(plutil -extract CFBundleVersion raw -o - "$app/Info.plist")" = 1
-          test "$(plutil -extract teamID raw -o - "$MOBE_IOS_OUT/ExportOptions.plist")" = "$MOBE_IOS_TEAM_ID"
-          codesign -d --entitlements - --xml "$app" | grep -F "$MOBE_IOS_TEAM_ID.app.mobe.mobile" >/dev/null
+          plutil -p "$app/Info.plist"
           plutil -p "$MOBE_IOS_OUT/Mobe.xcarchive/Info.plist"
+          plutil -p "$MOBE_IOS_OUT/ExportOptions.plist"
+          failed=0
+          check() { echo "check: $1"; shift; "$@" || { echo "::error::App Store archive check failed: $*"; failed=1; }; }
+          check "icon catalog" test -f "$app/Assets.car"
+          for key in UILaunchScreen CFBundleIconName DTSDKName DTXcode UIRequiredDeviceCapabilities UISupportedInterfaceOrientations; do
+            check "Info.plist key $key" plutil -extract "$key" xml1 -o /dev/null "$app/Info.plist"
+          done
+          check "build number" test "$(plutil -extract CFBundleVersion raw -o - "$app/Info.plist")" = 1
+          check "export team" test "$(plutil -extract teamID raw -o - "$MOBE_IOS_OUT/ExportOptions.plist")" = "$MOBE_IOS_TEAM_ID"
+          entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)"
+          check "keychain entitlement" grep -qF "$MOBE_IOS_TEAM_ID.app.mobe.mobile" <<<"$entitlements"
+          test "$failed" = 0
       - name: Upload iOS packaging manifest and smoke logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
