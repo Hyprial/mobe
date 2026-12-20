@@ -29,7 +29,7 @@ class _Router:
         if name in ("_handle_agent", "_handle_agent_migration"):
             mixin = _REAL_HANDLERS[name]
             return types.MethodType(mixin, self)
-        if not name.startswith(("_ipc_", "_workflow_caller")):
+        if not name.startswith(("_ipc_", "workflow_caller")):
             raise AssertionError(f"unexpected read of {name}")
 
         def reached(*args, **kwargs):

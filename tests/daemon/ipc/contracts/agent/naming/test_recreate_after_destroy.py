@@ -97,7 +97,7 @@ def test_recreating_a_destroyed_name_is_a_new_agent_that_inherits_nothing(app) -
         }
     )
     try:
-        assert app._routines_bound_to(new.uri) == []
+        assert app.routines_bound_to(new.uri) == []
     finally:
         app._routine_service = service
     assert default_conversation_id(endpoint_key(new.uri), endpoint_key(USER)) != (

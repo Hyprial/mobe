@@ -299,9 +299,9 @@ def test_real_set_ownership_refusal_precedes_yaml_parsing_and_update(
     original = _scheduled_routine("duty", actor)
     METHOD_REGISTRY.invoke(app, "routine.add", {"yaml": original, "actor": "user:op"})
     monkeypatch.setattr(
-        app, "_workflow_caller", lambda _params: "agent:op:node-1:foreign"
+        app, "workflow_caller", lambda _params: "agent:op:node-1:foreign"
     )
-    monkeypatch.setattr(app, "_routine_caller_is", lambda *_args: False)
+    monkeypatch.setattr(app, "routine_caller_is", lambda *_args: False)
 
     with pytest.raises(DaemonRequestError) as caught:
         METHOD_REGISTRY.invoke(
@@ -320,11 +320,11 @@ def test_real_add_has_no_remove_set_ownership_gate(
 ) -> None:
     app = _app(tmp_path)
     monkeypatch.setattr(
-        app, "_workflow_caller", lambda _params: "agent:op:node-1:foreign"
+        app, "workflow_caller", lambda _params: "agent:op:node-1:foreign"
     )
     monkeypatch.setattr(
         app,
-        "_routine_caller_is",
+        "routine_caller_is",
         lambda *_args: (_ for _ in ()).throw(AssertionError("add ownership gate used")),
     )
     with pytest.raises(DaemonRequestError) as caught:

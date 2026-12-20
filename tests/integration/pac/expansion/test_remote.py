@@ -182,7 +182,7 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
     origin._workflow_tier_launches = select_origin_tiers
     executor._workflow_tier_launches = lambda: pytest.fail("executor chose the origin launch")
     executor._remote_workflow = executor.remote
-    executor._workflow_caller = lambda _params: caller
+    executor.workflow_caller = lambda _params: caller
 
     def admit(spec, _sender):
         validated = validate_parent(spec, policy=load_expansion_policy(home))

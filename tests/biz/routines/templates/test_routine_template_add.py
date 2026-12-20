@@ -34,15 +34,18 @@ def registration(monkeypatch, tmp_path):
     def request(method, params, **_kwargs):
         calls.append((method, params))
         if method == "routine.plan":
-            from types import SimpleNamespace
-
             from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
             from mobe.kernel import DaemonRequestError, RequestPortError
             from mobe.core.app.daemon_wiring.routines import routine_text_loader
+            from tests.support.application_port import FakeRoutinePort
+
+            class _PlanApp(FakeRoutinePort):
+                def load_routine_text(self, text: str, *, label: str = "routine"):
+                    return routine_text_loader(text, label=label)
 
             try:
                 return METHOD_REGISTRY.invoke(
-                    SimpleNamespace(_routine_text_loader=routine_text_loader),
+                    _PlanApp(),
                     method,
                     params,
                 )

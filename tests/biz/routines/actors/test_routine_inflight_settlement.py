@@ -54,7 +54,7 @@ def listed(case):
     app = SimpleNamespace(
         _routine_service=case.svc, _workflow_service=None, owner="o"
     )
-    return _RoutinesMixin._ipc_routine_list(app, {"all": True}, "agent:o:n:duty")["routines"][0]
+    return _RoutinesMixin.routine_list(app, {"all": True}, "agent:o:n:duty")["routines"][0]
 
 
 def observed_tick(case):

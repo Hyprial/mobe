@@ -115,7 +115,7 @@ def world(tmp_path, monkeypatch, request):
         assert receipt["agent_entity_token"] == agent.entity_token
         claims = {"actor": agent.uri, "sessionRef": "local-owned-worker-session"}
         assert app._worker_session_ref(agent.uri) == claims["sessionRef"]
-        assert app._workflow_caller(claims) == agent.uri
+        assert app.workflow_caller(claims) == agent.uri
         assert row["state"] == "requested" and row["requestId"]
         yield SimpleNamespace(app=app, service=service, store=store, graph=graph,
                               row=row, receipt=receipt, agent=agent, claims=claims,
@@ -143,7 +143,7 @@ def completion(world, graph=None, request=None, claims=None):
 def test_managed_worker_with_verified_current_identity_can_complete_its_node(world, spelling):
     assert world.receipt["actor_uri"] == world.row["owner"]
     claims = {**world.claims, "actor": world.agent.uri if spelling == "official" else world.row["owner"]}
-    assert world.app._workflow_caller(claims) == world.agent.uri
+    assert world.app.workflow_caller(claims) == world.agent.uri
     try:
         result = completion(world, claims=claims)
     except DaemonRequestError as error:
@@ -215,7 +215,7 @@ def test_managed_owner_proof_failures_do_not_become_name_alias_authority(world, 
     if fault == "new-incarnation":
         replacement = world.app._agent_session_domains._registry.rotate_secret_authority(world.agent.actor)
         assert world.app.agents.current(world.agent.actor) == replacement
-        assert world.app._workflow_caller(claims) == world.agent.uri
+        assert world.app.workflow_caller(claims) == world.agent.uri
     else:
         with world.store.write():
             if fault == "missing-token":
@@ -236,7 +236,7 @@ def test_current_registry_read_failure_refuses_managed_owner(world, monkeypatch,
         raise RuntimeError("isolated durable identity read unavailable")
 
     monkeypatch.setattr(world.app._agent_session_domains.agent, "read_current_agent", unavailable)
-    assert world.app._workflow_caller(world.claims) == world.agent.uri
+    assert world.app.workflow_caller(world.claims) == world.agent.uri
     with pytest.raises(DaemonRequestError) as refused:
         if method == "workflow.complete":
             completion(world)
@@ -269,7 +269,7 @@ def test_managed_expansion_checks_live_identity_at_preflight_and_commit(world, m
     receipt = world.store.workflow_worker_receipts(parent)[0]
     agent = world.app.agents.require(receipt["actor_name"])
     claims = {"actor": agent.uri, "sessionRef": "local-owned-worker-session"}
-    assert world.app._workflow_caller(claims) == agent.uri
+    assert world.app.workflow_caller(claims) == agent.uri
     child = yaml.safe_dump({"version": 2, "nodes": [
         {"id": "child", "task": "child", "owner": "user:owner-probe", "timeout": "30s"},
     ]})

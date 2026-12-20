@@ -3,7 +3,7 @@
 Decision record (implS3, 2026-11-02 — codex-daemon-request REWORK of 394effc0bf,
 reviewer evidence 647c820f76, base #2270 @ 95ed848f0e)
 - R1: on 394effc0bf the three caller-entangled selector paths skipped the
-  ``_workflow_caller`` fence entirely: a synthetic ``actor`` with a
+  ``workflow_caller`` fence entirely: a synthetic ``actor`` with a
   non-existent ``sessionRef`` plus ``agent=<target>`` read the target's
   routine rows and workflow runs that the base refuses with
   PAC_PRINCIPAL_UNVERIFIED{cause: CALLER_NOT_AUTHORIZED}.  The fence order is
@@ -184,13 +184,13 @@ def _base_refusal(
 
     try:
         if method == "routine.list":
-            app._ipc_routine_list(dict(claims), app._workflow_caller(dict(claims)))
+            app.routine_list(dict(claims), app.workflow_caller(dict(claims)))
         elif method == "workflow.list":
             app._ipc_workflow_status_group("workflow.list", dict(claims))
         else:
             from mobe.kernel import canonical_user_uri
 
-            routine_caller = app._workflow_caller(dict(claims))
+            routine_caller = app.workflow_caller(dict(claims))
             current = app._routine_service.status(name="delegated")
             if routine_caller not in (
                 canonical_user_uri(app.owner),
@@ -201,7 +201,7 @@ def _base_refusal(
                     ipc_errors.CALLER_NOT_AUTHORIZED,
                     "caller does not own this routine",
                 )
-            app._ipc_routine_status(dict(claims))
+            app.routine_status(dict(claims))
     except DaemonRequestError as error:
         return error
     raise AssertionError(f"{method} base path answered without a refusal")
@@ -245,7 +245,7 @@ def test_bound_caller_selecting_a_foreign_agent_is_refused(
         yaml_text=WORKFLOW_YAML, sender=USER, operation_key="s3-hole-2"
     )
     _register_live_session(app, OTHER, "session-s3-2")
-    caller = app._workflow_caller({"actor": OTHER, "sessionRef": "session-s3-2"})
+    caller = app.workflow_caller({"actor": OTHER, "sessionRef": "session-s3-2"})
     # The verified caller is the agent's official address (its a.<id> URI
     # under id-form minting), never a URI minted from the name.
     assert caller == app.agents.uri_for(OTHER)
@@ -278,7 +278,7 @@ def test_bound_caller_selecting_itself_answers_exactly_its_own_rows(
     _register_live_session(app, OTHER, "session-s3-3")
     claims = {"actor": OTHER, "sessionRef": "session-s3-3"}
     routed = _routed(app, "routine.list", {**claims, "agent": OTHER})
-    base = app._ipc_routine_list(dict(claims), app._workflow_caller(dict(claims)))
+    base = app.routine_list(dict(claims), app.workflow_caller(dict(claims)))
     assert [row["name"] for row in routed["routines"]] == ["other-delegated"]
     assert routed == base
     status = _routed(
@@ -437,7 +437,7 @@ def test_a_bound_caller_selects_itself_by_any_spelling(
     agent = _id_form_rows(app)
     _register_live_session(app, AGENT, "session-i2-1")
     claims = {"actor": AGENT, "sessionRef": "session-i2-1"}
-    assert app._workflow_caller(dict(claims)) == agent.uri
+    assert app.workflow_caller(dict(claims)) == agent.uri
     for selector in _spellings(agent):
         rows = _routed(app, "routine.list", {**claims, "agent": selector})["routines"]
         assert sorted(row["name"] for row in rows) == ["delegated", "id-bound"]
@@ -454,7 +454,7 @@ def test_a_bound_caller_selects_itself_by_any_spelling(
 def test_routine_status_gate_accepts_the_frozen_name_alias_of_the_caller(
     app: DaemonApplication,
 ) -> None:
-    """The router's routine.* fence (_routine_caller_is), not a bare ``in``."""
+    """The router's routine.* fence (routine_caller_is), not a bare ``in``."""
 
     agent = _id_form_rows(app)
     _register_live_session(app, AGENT, "session-i2-2")

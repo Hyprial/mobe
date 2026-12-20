@@ -471,7 +471,7 @@ class _AgentDestroyMixin:
 
 
     def _remove_agent_routines(self, agent: Agent) -> list[str]:
-        routines = self._routines_bound_to(agent.uri)
+        routines = self.routines_bound_to(agent.uri)
         if not routines:
             return []
         coordinator = self._routine_coordinator

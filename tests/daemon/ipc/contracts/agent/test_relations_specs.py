@@ -314,7 +314,7 @@ def test_malformed_caller_params_keep_the_legacy_wrap(app: DaemonApplication) ->
         legacy_error = None
         try:
             if method == "routine.list":
-                legacy = app._ipc_routine_list(dict(params), app._workflow_caller(dict(params)))
+                legacy = app.routine_list(dict(params), app.workflow_caller(dict(params)))
             elif method == "workflow.list":
                 legacy = app._ipc_workflow_status_group("workflow.list", dict(params))
             else:
@@ -419,7 +419,7 @@ def test_routine_list_without_selector_matches_the_legacy_path(
     ):
         legacy_error = None
         try:
-            legacy = app._ipc_routine_list(dict(params), app._workflow_caller(dict(params)))
+            legacy = app.routine_list(dict(params), app.workflow_caller(dict(params)))
         except DaemonRequestError as error:
             legacy, legacy_error = None, error
         try:
@@ -467,7 +467,7 @@ def _legacy_routine_status(app: DaemonApplication, params: dict[str, Any]) -> An
     from mobe.core.edge.api.ipc.params import _required_string
     from mobe.kernel import canonical_user_uri
 
-    routine_caller = app._workflow_caller(dict(params))
+    routine_caller = app.workflow_caller(dict(params))
     if app._routine_service is not None:
         current = app._routine_service.status(
             name=_required_string(dict(params).get("name"), "name")
@@ -480,7 +480,7 @@ def _legacy_routine_status(app: DaemonApplication, params: dict[str, Any]) -> An
             raise DaemonRequestError(
                 ipc_errors.CALLER_NOT_AUTHORIZED, "caller does not own this routine"
             )
-    return app._ipc_routine_status(dict(params))
+    return app.routine_status(dict(params))
 
 
 def test_routine_status_without_selector_keeps_the_legacy_gate(
@@ -503,13 +503,13 @@ def test_routine_status_without_selector_keeps_the_legacy_gate(
         assert actual.value.code == expected.value.code
         assert str(actual.value) == str(expected.value)
 
-    original_caller = app._workflow_caller
-    app._workflow_caller = lambda params: AGENT_URI
+    original_caller = app.workflow_caller
+    app.workflow_caller = lambda params: AGENT_URI
     try:
         with pytest.raises(DaemonRequestError) as refused:
             _routed(app, "routine.status", {"name": "heartbeat", "actor": AGENT_URI})
     finally:
-        app._workflow_caller = original_caller
+        app.workflow_caller = original_caller
     assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
     assert str(refused.value) == "caller does not own this routine"
 
@@ -770,8 +770,8 @@ _METHOD_BOUNDARIES = {
         (_RELATIONS, "_selector_claims_caller"),
         (_RELATIONS, "_refuse_foreign_selector"),
         (_RELATIONS, "_resolve_agent_selector"),
-        (_ROUTINES, "_ipc_routine_list"),
-        (_WORKFLOWS, "_workflow_caller"),
+        (_ROUTINES, "routine_list"),
+        (_WORKFLOWS, "workflow_caller"),
         (_WORKFLOWS, "_pac_bound_caller"),
     ),
     "routine.status": (
@@ -779,8 +779,8 @@ _METHOD_BOUNDARIES = {
         (_RELATIONS, "_selector_claims_caller"),
         (_RELATIONS, "_refuse_foreign_selector"),
         (_RELATIONS, "_resolve_agent_selector"),
-        (_ROUTINES, "_ipc_routine_status"),
-        (_WORKFLOWS, "_workflow_caller"),
+        (_ROUTINES, "routine_status"),
+        (_WORKFLOWS, "workflow_caller"),
         (_WORKFLOWS, "_pac_bound_caller"),
     ),
     "workflow.list": (
@@ -789,7 +789,7 @@ _METHOD_BOUNDARIES = {
         (_RELATIONS, "_refuse_foreign_selector"),
         (_RELATIONS, "_resolve_agent_selector"),
         (_WORKFLOWS, "_ipc_workflow_status_group"),
-        (_WORKFLOWS, "_workflow_caller"),
+        (_WORKFLOWS, "workflow_caller"),
         (_WORKFLOWS, "_pac_bound_caller"),
     ),
     "agent.home-census": (
@@ -837,7 +837,7 @@ _TRANSLATIONS = {
 }
 
 _PAC_WRAP = (
-    "_workflow_caller raises it via an import name while wrapping every "
+    "workflow_caller raises it via an import name while wrapping every "
     "DaemonRequestError from _pac_bound_caller"
 )
 _DAEMON_REPLACEMENT = (

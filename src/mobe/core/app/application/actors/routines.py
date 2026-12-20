@@ -135,7 +135,7 @@ class _RoutinesMixin:
             return produced if isinstance(produced, str) else None
         return None
 
-    def _routine_actor_key(self, value: str) -> tuple[str, str]:
+    def routine_actor_key(self, value: str) -> tuple[str, str]:
         """Comparison key for a routine binding or an agent address.
 
         Both sides resolve through the registry to the local actor, so a
@@ -178,7 +178,7 @@ class _RoutinesMixin:
         named = canonical_agent_uri(located[0], located[1], agent.actor)
         return agent.uri if named == value else value
 
-    def _routine_caller_is(self, caller: str, *principals: object) -> bool:
+    def routine_caller_is(self, caller: str, *principals: object) -> bool:
         """Whether ``caller`` is one of a routine's ``principals`` (any spelling).
 
         A live id-minted agent and its name URI are one principal for a
@@ -202,7 +202,7 @@ class _RoutinesMixin:
         parsed = parse_agent_uri(produced)
         if parsed is None:
             raise DaemonRequestError("ROUTINE_COORDINATOR_INVALID", "produces must be a canonical agent URI")
-        kind, local = self._routine_actor_key(produced)
+        kind, local = self.routine_actor_key(produced)
         if kind == "local":
             name = local
         elif is_agent_id_segment(parsed[2]):
@@ -216,16 +216,16 @@ class _RoutinesMixin:
             return name, produced
         return name, self._agent_address(name)
 
-    def _routines_bound_to(self, actor: str) -> list[dict[str, object]]:
+    def routines_bound_to(self, actor: str) -> list[dict[str, object]]:
         if self._routine_service is None:
             return []
-        key = self._routine_actor_key(actor)
+        key = self.routine_actor_key(actor)
         return [
             routine
             for routine in self._routine_service.list()["routines"]
             if isinstance(routine, dict)
             and (binding := self._routine_binding(routine)) is not None
-            and self._routine_actor_key(binding) == key
+            and self.routine_actor_key(binding) == key
         ]
 
     def _compensate_default_agent_incarnation(
@@ -409,8 +409,8 @@ class _RoutinesMixin:
         })
         launched_actor = launched.get("actor") if isinstance(launched, dict) else None
         if not isinstance(launched_actor, str) or (
-            self._routine_actor_key(launched_actor)
-            != self._routine_actor_key(produced)
+            self.routine_actor_key(launched_actor)
+            != self.routine_actor_key(produced)
         ):
             self.handle("down", {"target": actor_name, "provider": launch["harness"]})
             raise DaemonRequestError("ROUTINE_COORDINATOR_IDENTITY_MISMATCH",
@@ -449,7 +449,7 @@ class _RoutinesMixin:
         if (
             parsed is not None
             and is_agent_id_segment(parsed[2])
-            and self._routine_actor_key(produced)[0] != "local"
+            and self.routine_actor_key(produced)[0] != "local"
         ):
             return {"actor": produced, "retired": False, "changed": False}
         actor_name, official = self._routine_coordinator_identity(produced)
@@ -464,7 +464,15 @@ class _RoutinesMixin:
         result = self.handle("down", {"target": actor_name, "provider": item.harness})
         return {"actor": official, "retired": True, "changed": bool(result.get("removed"))}
 
-    def _ipc_routine_add(self, params) -> Any:
+    def routine_service_status(self, name: object) -> dict[str, Any] | None:
+        if self._routine_service is None:
+            return None
+        return self._routine_service.status(name=_required_string(name, "name"))
+
+    def load_routine_text(self, text: str, *, label: str = "routine") -> Any:
+        return self._routine_text_loader(text, label=label)
+
+    def routine_add(self, params: Mapping[str, Any]) -> Any:
         if self._routine_service is None:
             raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, "routine service is not running")
         yaml_text = _required_string(params.get("yaml"), "yaml")
@@ -473,7 +481,7 @@ class _RoutinesMixin:
             spec = self._routine_text_loader(yaml_text)
         except RoutineSchemaPortError as error:
             raise DaemonRequestError(ipc_errors.ROUTINE_SCHEMA_ERROR, str(error)) from error
-        source = self._workflow_caller(params)
+        source = self.workflow_caller(params)
         if spec.actor is None and spec.produces is None:
             document = yaml.safe_load(yaml_text)
             from hashlib import sha256
@@ -514,8 +522,8 @@ class _RoutinesMixin:
         with self._routine_legacy_lock:
             if spec.produces is not None and any(
                 isinstance(item.get("produces"), str)
-                and self._routine_actor_key(item["produces"])
-                == self._routine_actor_key(spec.produces)
+                and self.routine_actor_key(item["produces"])
+                == self.routine_actor_key(spec.produces)
                 for item in self._routine_service.list()["routines"]
             ):
                 raise DaemonRequestError("ROUTINE_COORDINATOR_CONFLICT",
@@ -534,7 +542,9 @@ class _RoutinesMixin:
                 raise
             return {**result, **({"coordinator": coordinator} if coordinator is not None else {})}
 
-    def _ipc_routine_list(self, params, routine_caller) -> Any:
+    def routine_list(
+        self, params: Mapping[str, Any], routine_caller: str
+    ) -> Any:
         if self._routine_service is None:
             raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, "routine service is not running")
         all_callers = params.get("all", False)
@@ -555,7 +565,7 @@ class _RoutinesMixin:
             if not (
                 all_callers
                 or routine_caller == canonical_user_uri(self.owner)
-                or self._routine_caller_is(routine_caller, owner, actor)
+                or self.routine_caller_is(routine_caller, owner, actor)
             ):
                 continue
             outcomes = routine.get("outcomes")
@@ -572,7 +582,7 @@ class _RoutinesMixin:
             )
         return {"routines": visible}
 
-    def _ipc_routine_status(self, params) -> Any:
+    def routine_status(self, params: Mapping[str, Any]) -> Any:
         if self._routine_service is None:
             raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, "routine service is not running")
         name = _required_string(params.get("name"), "name")
@@ -581,7 +591,7 @@ class _RoutinesMixin:
         except RoutinePortError as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
-    def _ipc_routine_audit(self) -> Any:
+    def routine_audit(self) -> Any:
         if self._routine_service is None:
             raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, "routine service is not running")
         # Doctor surface (approved Q1): quarantined routines and the
@@ -596,7 +606,7 @@ class _RoutinesMixin:
             "addressMigrations": self._routine_service.address_migrations(),
         }
 
-    def _ipc_routine_remove(self, params) -> Any:
+    def routine_remove(self, params: Mapping[str, Any]) -> Any:
         if self._routine_service is None:
             raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, "routine service is not running")
         name = _required_string(params.get("name"), "name")
@@ -676,7 +686,7 @@ class _RoutinesMixin:
                         name=name, reservation_id=reservation_id
                     )
 
-    def _ipc_routine_set(self, params) -> Any:
+    def routine_set(self, params: Mapping[str, Any]) -> Any:
         if self._routine_service is None:
             raise DaemonRequestError(
                 ipc_errors.ROUTINE_UNAVAILABLE,
@@ -699,7 +709,7 @@ class _RoutinesMixin:
         if requested != bound and (
             requested is None
             or bound is None
-            or self._routine_actor_key(requested) != self._routine_actor_key(bound)
+            or self.routine_actor_key(requested) != self.routine_actor_key(bound)
         ):
             raise DaemonRequestError(
                 ipc_errors.ROUTINE_BINDING_IMMUTABLE,
@@ -711,7 +721,7 @@ class _RoutinesMixin:
         except RoutinePortError as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
-    def _ipc_routine_pause(self, params) -> Any:
+    def routine_pause(self, params: Mapping[str, Any]) -> Any:
         if self._routine_service is None:
             raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, "routine service is not running")
         name = _required_string(params.get("name"), "name")
@@ -720,7 +730,7 @@ class _RoutinesMixin:
         except RoutinePortError as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
-    def _ipc_routine_resume(self, params) -> Any:
+    def routine_resume(self, params: Mapping[str, Any]) -> Any:
         if self._routine_service is None:
             raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, "routine service is not running")
         name = _required_string(params.get("name"), "name")

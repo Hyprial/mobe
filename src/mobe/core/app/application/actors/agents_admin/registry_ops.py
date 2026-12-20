@@ -435,7 +435,7 @@ class _AgentRegistryOpsMixin:
                     agents.append(self._agent_status_json(agent, activity_hints=hints))
                     routine_candidates.append(agent.uri)
                 bound_actors = {
-                    self._routine_actor_key(binding)
+                    self.routine_actor_key(binding)
                     for routine in (
                         self._routine_service.list()["routines"]
                         if self._routine_service is not None
@@ -450,7 +450,7 @@ class _AgentRegistryOpsMixin:
                     "agentsWithoutRoutine": [
                         actor
                         for actor in routine_candidates
-                        if self._routine_actor_key(actor) not in bound_actors
+                        if self.routine_actor_key(actor) not in bound_actors
                     ],
                 }
         if method == "agent.home-census":

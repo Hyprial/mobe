@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.core.edge.api.ipc.params import _required_string
+from mobe.core.edge.api.ports import RoutineWorkflowPort
 from mobe.kernel import (
     DaemonRequestError,
     IdempotencySpec,
@@ -193,32 +193,34 @@ SET_SPEC = _spec(
 
 
 def add(
-    app: Any,
+    app: RoutineWorkflowPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
     del trusted_message_origin
     copied = dict(params)
-    app._workflow_caller(copied)
-    return app._ipc_routine_add(copied)
+    app.workflow_caller(copied)
+    return app.routine_add(copied)
 
 
-def _authorize_remove_or_set(app: Any, params: Mapping[str, Any]) -> None:
-    caller = app._workflow_caller(params)
-    if app._routine_service is None or caller == canonical_user_uri(app.owner):
+def _authorize_remove_or_set(
+    app: RoutineWorkflowPort, params: Mapping[str, Any]
+) -> None:
+    caller = app.workflow_caller(params)
+    if caller == canonical_user_uri(app.owner):
         return
-    current = app._routine_service.status(
-        name=_required_string(params.get("name"), "name")
-    )
-    if not app._routine_caller_is(caller, current["owner"], current.get("actor")):
+    current = app.routine_service_status(params.get("name"))
+    if current is None:
+        return
+    if not app.routine_caller_is(caller, current["owner"], current.get("actor")):
         raise DaemonRequestError(
             ipc_errors.CALLER_NOT_AUTHORIZED, "caller does not own this routine"
         )
 
 
 def remove(
-    app: Any,
+    app: RoutineWorkflowPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -226,11 +228,11 @@ def remove(
     del trusted_message_origin
     copied = dict(params)
     _authorize_remove_or_set(app, copied)
-    return app._ipc_routine_remove(copied)
+    return app.routine_remove(copied)
 
 
 def set_(
-    app: Any,
+    app: RoutineWorkflowPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -238,7 +240,7 @@ def set_(
     del trusted_message_origin
     copied = dict(params)
     _authorize_remove_or_set(app, copied)
-    return app._ipc_routine_set(copied)
+    return app.routine_set(copied)
 
 
 BINDINGS = ((ADD_SPEC, add), (REMOVE_SPEC, remove), (SET_SPEC, set_))

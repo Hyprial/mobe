@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
+from mobe.core.edge.api.ipc.params import _required_string
 from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.support.application_port import FakeRoutineWorkflowPort
 
 CONTROL_METHODS = ("routine.add", "routine.remove", "routine.set")
 HANDLERS = {
-    "routine.add": "_ipc_routine_add",
-    "routine.remove": "_ipc_routine_remove",
-    "routine.set": "_ipc_routine_set",
+    "routine.add": "routine_add",
+    "routine.remove": "routine_remove",
+    "routine.set": "routine_set",
 }
 PARAM_FIELDS = {
     "routine.add": {"actor", "sessionRef", "yaml", "operationId"},
@@ -121,18 +124,7 @@ def result_for(method: str) -> dict[str, Any]:
     return deepcopy(values[method])
 
 
-class ProxyService:
-    def __init__(self, app: ProxyApp) -> None:
-        self.app = app
-
-    def status(self, *, name: str) -> dict[str, Any]:
-        self.app.events.append(("status", name))
-        if self.app.status_error is not None:
-            raise self.app.status_error
-        return deepcopy(self.app.current)
-
-
-class ProxyApp:
+class ProxyApp(FakeRoutineWorkflowPort):
     def __init__(
         self,
         *,
@@ -155,37 +147,46 @@ class ProxyApp:
             "actor": "agent:owner:node:duty",
         }
         self.allowed = allowed
+        self.service_present = service_present
         self.status_error = status_error
         self.events: list[tuple[Any, ...]] = []
-        self._routine_service = ProxyService(self) if service_present else None
 
     @property
     def calls(self) -> list[tuple[str, dict[str, Any]]]:
         return [event for event in self.events if event[0] in CONTROL_METHODS]
 
-    def _workflow_caller(self, params: dict[str, Any]) -> str:
+    def routine_service_status(self, name: object) -> dict[str, Any] | None:
+        if not self.service_present:
+            return None
+        checked = _required_string(name, "name")
+        self.events.append(("status", checked))
+        if self.status_error is not None:
+            raise self.status_error
+        return deepcopy(self.current)
+
+    def workflow_caller(self, params: Mapping[str, Any]) -> str:
         self.events.append(("caller", params))
         if self.caller_error is not None:
             raise self.caller_error
         return self.caller
 
-    def _routine_caller_is(self, caller: str, owner: str, actor: str | None) -> bool:
-        self.events.append(("caller_is", caller, owner, actor))
+    def routine_caller_is(self, caller: str, *principals: object) -> bool:
+        self.events.append(("caller_is", caller, *principals))
         return self.allowed
 
-    def _answer(self, method: str, params: dict[str, Any]) -> Any:
+    def _answer(self, method: str, params: Mapping[str, Any]) -> Any:
         self.events.append((method, params))
         if self.error is not None:
             raise self.error
         return deepcopy(result_for(method) if self.result is None else self.result)
 
-    def _ipc_routine_add(self, params: dict[str, Any]) -> Any:
+    def routine_add(self, params: Mapping[str, Any]) -> Any:
         return self._answer("routine.add", params)
 
-    def _ipc_routine_remove(self, params: dict[str, Any]) -> Any:
+    def routine_remove(self, params: Mapping[str, Any]) -> Any:
         return self._answer("routine.remove", params)
 
-    def _ipc_routine_set(self, params: dict[str, Any]) -> Any:
+    def routine_set(self, params: Mapping[str, Any]) -> Any:
         return self._answer("routine.set", params)
 
 

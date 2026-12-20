@@ -34,4 +34,4 @@ def test_timeout_handlers_precede_their_generic_port_base():
             if "RoutinePortTimeout" in names and "RoutinePortError" in names:
                 assert names.index("RoutinePortTimeout") < names.index("RoutinePortError")
                 checked.add(method.name)
-    assert checked == {"_ipc_routine_add", "_ipc_routine_remove", "_remove_registered_routine"}
+    assert checked == {"routine_add", "routine_remove", "_remove_registered_routine"}

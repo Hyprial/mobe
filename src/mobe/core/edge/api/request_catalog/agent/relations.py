@@ -10,7 +10,7 @@ Decision record (implRel, 2026-11-02)
   phase; adapter pins/routes and org membership belong to their owning lines
   and are not re-declared here.
 - Each handler delegates to the single legacy implementation
-  (``app._ipc_routine_list``, ``app._ipc_routine_status``,
+  (``app.routine_list``, ``app.routine_status``,
   ``app._ipc_workflow_status_group``, ``app._handle_agent``) so visibility,
   enrichment and result shapes stay one-sourced.  The registry binds the
   exact names, so dispatch no longer reaches the legacy ``routine.`` /
@@ -37,7 +37,7 @@ Decision record (implRel, 2026-11-02)
   keeps its legacy boolean check.  Without the selector, caller behaviour is
   byte-identical to the pre-migration router, including the
   ``routine.status`` ownership gate and the ``PAC_PRINCIPAL_UNVERIFIED``
-  wrap of every ``_workflow_caller`` refusal.
+  wrap of every ``workflow_caller`` refusal.
 - Reachable errors are enumerated mechanically in
   ``tests/daemon/ipc/contracts/agent/test_relations_specs.py``; codes the
   scanner finds but that cannot reach the boundary are excluded there with
@@ -47,7 +47,7 @@ Decision record (implRel, 2026-11-02)
 Rel2 corrections (implRel2, 2026-11-02 — revRel REJECT ddca55d782)
 - F1: revRel proved the round-1 "byte-identical" claim false for the legacy
   caller fields: the params schema constraints on ``actor``/``sessionRef``
-  pre-empted ``_workflow_caller``'s PAC_PRINCIPAL_UNVERIFIED wrap, and the
+  pre-empted ``workflow_caller``'s PAC_PRINCIPAL_UNVERIFIED wrap, and the
   ``routine.status`` ``name`` minLength pre-empted the degraded ordering
   (service-unavailable before name validation).  These properties are now
   documentation-only; the original handlers keep admitting them, pinned by
@@ -71,12 +71,12 @@ Rel2 corrections (implRel2, 2026-11-02 — revRel REJECT ddca55d782)
 
 S3 (implS3, 2026-11-02 — codex-daemon-request REWORK of 394effc0bf, reviewer
 647c820f76)
-- R1: the selector paths skipped ``_workflow_caller`` entirely, so a
+- R1: the selector paths skipped ``workflow_caller`` entirely, so a
   synthetic ``actor`` with a non-existent ``sessionRef`` plus
   ``agent=<target>`` read the target's rows that the base refuses with
   PAC_PRINCIPAL_UNVERIFIED{cause: CALLER_NOT_AUTHORIZED}.  The fence order is
   admission first, selector second: a claims-carrying request (``actor`` or
-  ``sessionRef`` present) must pass ``_workflow_caller`` before any selector
+  ``sessionRef`` present) must pass ``workflow_caller`` before any selector
   work and is refused exactly as the base on failure.  A verified
   non-operator caller may only select itself (a foreign target is
   CALLER_NOT_AUTHORIZED, now declared on ``routine.list``/``workflow.list``;
@@ -94,15 +94,15 @@ I2 (UUID addressing merge into 0.5.5.4)
   stored URI is its official address and whose ``actor`` is the key the
   census rows carry.  Malformed bare values keep the INVALID_ARGUMENT
   grammar answer; a URI nothing local stores stays AGENT_NOT_FOUND.
-- Rows are matched by actor key (``_routine_actor_key``), so a routine bound
+- Rows are matched by actor key (``routine_actor_key``), so a routine bound
   at the name URI minted by ``routine.add`` and one at the coordinator's id
   URI both belong to the agent.  ``workflow.list`` views at the official
   address and the live agent's name URI (the spelling workflow YAML names
   it by; a run naming an earlier same-name agent is listed too, KP-117), merged
   in the service order with the service clamp.
-- A bound caller may select itself by any spelling (``_routine_caller_is``
+- A bound caller may select itself by any spelling (``routine_caller_is``
   against the official address), and the no-selector
-  ``routine.status`` gate is the router's ``_routine_caller_is`` check
+  ``routine.status`` gate is the router's ``routine_caller_is`` check
   (router.py routine.* fence), which the registry dispatch otherwise skips.
 """
 
@@ -111,7 +111,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from mobe.core.edge.api.ipc.params import _required_string
+from mobe.core.edge.api.ports import RoutinePort, RoutineWorkflowPort, WorkflowPort
 from mobe.identity import (
     PAC_PRINCIPAL_UNVERIFIED,
     AgentError,
@@ -723,10 +723,10 @@ def _resolve_agent_selector(app: Any, value: Any) -> tuple[str, str]:
     return record.uri, record.actor
 
 
-def _names_actor(app: Any, value: Any, actor: str) -> bool:
+def _names_actor(app: RoutinePort, value: Any, actor: str) -> bool:
     """Whether a stored routine binding names the local agent ``actor``."""
 
-    return isinstance(value, str) and app._routine_actor_key(value) == ("local", actor)
+    return isinstance(value, str) and app.routine_actor_key(value) == ("local", actor)
 
 
 def _registry_get(app: Any, name: str) -> Any:
@@ -746,7 +746,7 @@ def _routine_port_error(error: Any) -> DaemonRequestError:
     )
 
 
-def _selector_claims_caller(app: Any, params: Any, selector: Any) -> str | None:
+def _selector_claims_caller(app: WorkflowPort, params: Any, selector: Any) -> str | None:
     """Admission before any selector work; the verified caller, or None.
 
     A claims-carrying request must pass the legacy caller fence exactly as
@@ -758,15 +758,15 @@ def _selector_claims_caller(app: Any, params: Any, selector: Any) -> str | None:
 
     if selector is None or ("actor" not in params and "sessionRef" not in params):
         return None
-    return app._workflow_caller(params)
+    return app.workflow_caller(params)
 
 
-def _refuse_foreign_selector(app: Any, caller: str | None, uri: str) -> None:
+def _refuse_foreign_selector(app: RoutinePort, caller: str | None, uri: str) -> None:
     """A verified non-operator caller may only select itself."""
 
     if caller is None or caller == canonical_user_uri(app.owner):
         return
-    if not app._routine_caller_is(caller, uri):
+    if not app.routine_caller_is(caller, uri):
         raise DaemonRequestError(
             ipc_errors.CALLER_NOT_AUTHORIZED,
             "a bound caller may only select itself",
@@ -774,7 +774,7 @@ def _refuse_foreign_selector(app: Any, caller: str | None, uri: str) -> None:
 
 
 def routine_list(
-    app: Any,
+    app: RoutineWorkflowPort,
     params: Any,
     *,
     trusted_message_origin: str | None = None,
@@ -785,10 +785,10 @@ def routine_list(
     caller = _selector_claims_caller(app, params, selector)
     try:
         if selector is None:
-            return app._ipc_routine_list(params, app._workflow_caller(params))
+            return app.routine_list(params, app.workflow_caller(params))
         uri, actor = _resolve_agent_selector(app, selector)
         _refuse_foreign_selector(app, caller, uri)
-        rows = app._ipc_routine_list(
+        rows = app.routine_list(
             {"all": True}, canonical_user_uri(app.owner)
         )["routines"]
         return {
@@ -804,7 +804,7 @@ def routine_list(
 
 
 def routine_status(
-    app: Any,
+    app: RoutineWorkflowPort,
     params: Any,
     *,
     trusted_message_origin: str | None = None,
@@ -815,24 +815,23 @@ def routine_status(
     caller = _selector_claims_caller(app, params, selector)
     try:
         if selector is None:
-            caller = app._workflow_caller(params)
-            if app._routine_service is not None:
-                current = app._routine_service.status(
-                    name=_required_string(params.get("name"), "name")
-                )
-                if caller != canonical_user_uri(
-                    app.owner
-                ) and not app._routine_caller_is(
+            caller = app.workflow_caller(params)
+            current = app.routine_service_status(params.get("name"))
+            if (
+                current is not None
+                and caller != canonical_user_uri(app.owner)
+                and not app.routine_caller_is(
                     caller, current["owner"], current.get("actor")
-                ):
-                    raise DaemonRequestError(
-                        ipc_errors.CALLER_NOT_AUTHORIZED,
-                        "caller does not own this routine",
-                    )
-            return app._ipc_routine_status(params)
+                )
+            ):
+                raise DaemonRequestError(
+                    ipc_errors.CALLER_NOT_AUTHORIZED,
+                    "caller does not own this routine",
+                )
+            return app.routine_status(params)
         uri, actor = _resolve_agent_selector(app, selector)
         _refuse_foreign_selector(app, caller, uri)
-        current = app._ipc_routine_status({"name": params.get("name")})
+        current = app.routine_status({"name": params.get("name")})
         if not (
             _names_actor(app, current.get("owner"), actor)
             or _names_actor(app, current.get("actor"), actor)

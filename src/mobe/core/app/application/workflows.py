@@ -81,7 +81,7 @@ class _WorkflowSurfaceMixin:
             )
         graph_id = _required_string(params.get("graphId"), "graphId")
         actor_name = _required_string(params.get("actorName"), "actorName")
-        caller = self._workflow_caller(params)
+        caller = self.workflow_caller(params)
         try:
             operation = (
                 self._workflow_service.stop_worker
@@ -97,7 +97,7 @@ class _WorkflowSurfaceMixin:
         if self._workflow_service is None:
             raise DaemonRequestError(ipc_errors.WORKFLOW_UNAVAILABLE, "workflow service is not running")
         yaml_text = _required_string(params.get("yaml"), "yaml")
-        source = self._workflow_caller(params)
+        source = self.workflow_caller(params)
         try:
             creator = self._workflow_creator(source)
             result = self._workflow_service.start(
@@ -120,7 +120,7 @@ class _WorkflowSurfaceMixin:
         from mobe.core.domain.pac.contracts.workflow import WorkflowSchemaError
         from mobe.identity import PacError
 
-        source = self._workflow_caller(params)
+        source = self.workflow_caller(params)
         try:
             spec = self._load_authored_workflow(_required_string(params.get("yaml"), "yaml"))
             admitted = self._workflow_admit(spec, source)
@@ -158,7 +158,7 @@ class _WorkflowSurfaceMixin:
             expansion_deadline_ms,
         )
 
-        source = self._workflow_caller(params)
+        source = self.workflow_caller(params)
         graph_id = _required_string(params.get("graphId"), "graphId")
         placeholder_id = _required_string(params.get("nodeId"), "nodeId")
         if self._remote_workflow is not None:
@@ -248,7 +248,7 @@ class _WorkflowSurfaceMixin:
     def _ipc_workflow_complete_or_fail(self, method, params) -> Any:
         if self._workflow_service is None:
             raise DaemonRequestError(ipc_errors.WORKFLOW_UNAVAILABLE, "workflow service is not running")
-        source = self._workflow_caller(params)
+        source = self.workflow_caller(params)
         graph_id = _required_string(params.get("graphId"), "graphId")
         node_id = _required_string(params.get("nodeId"), "nodeId")
         request = _required_string(params.get("requestId"), "requestId")
@@ -378,7 +378,7 @@ class _WorkflowSurfaceMixin:
         return self._handle_pac_write(method, params)
 
     def _ipc_workflow_status_group(self, method, params) -> Any:
-        caller = self._workflow_caller(params)
+        caller = self.workflow_caller(params)
         from mobe.core.domain.pac.storage.legacy import LegacyWorkflowHistory
         from mobe.identity import PacError
         try:
@@ -611,7 +611,7 @@ class _WorkflowSurfaceMixin:
             return caller
         return bound
 
-    def _workflow_caller(self, params: JsonObject) -> str:
+    def workflow_caller(self, params: Mapping[str, Any]) -> str:
         actor = params.get("actor")
         if actor == canonical_user_uri(self.owner) and "sessionRef" not in params:
             # The private local control socket is the trusted human boundary.

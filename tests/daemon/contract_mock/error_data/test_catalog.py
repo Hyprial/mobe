@@ -7,10 +7,12 @@ import pytest
 
 from mobe.core.app.application.workflows import _WorkflowSurfaceMixin
 from mobe.core.app.application.actors.agents_admin.registry_ops import _AgentRegistryOpsMixin
+from mobe.core.edge.api.ipc.params import _required_string
 from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, daemon_openapi
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.kernel import DaemonRequestError
+from tests.support.application_port import FakeRoutinePort
 
 
 CASES = [
@@ -32,14 +34,12 @@ class _ServiceApp:
         return self.manager.handle(method, params)
 
 
-class _RoutineStatus:
-    def status(self, *, name):
-        pytest.fail(f"invalid name reached routine status: {name!r}")
-
-
-class _RoutineApp(_WorkflowSurfaceMixin):
+class _RoutineApp(FakeRoutinePort, _WorkflowSurfaceMixin):
     owner = "owner"
-    _routine_service = _RoutineStatus()
+
+    def routine_service_status(self, name):
+        checked = _required_string(name, "name")
+        pytest.fail(f"invalid name reached routine status: {checked!r}")
 
     def _pac_bound_caller(self, params):
         pytest.fail(f"unexpected routine caller: {params!r}")
