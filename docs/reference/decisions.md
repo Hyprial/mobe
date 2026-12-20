@@ -12,6 +12,8 @@
 |---|---|---|---|---|---|
 | <a id="d-sub-issues"></a>设计与实现分开跟踪；全部子议题关闭才完成父议题，重开子议题时重开父议题 | 2026-12-19 | #1313、[子议题设计](../design/sub-issue-rollup-2026-12-19.md) | 生效中 | dev PR、议题自动化、看板汇总契约 | [交付声明与豁免](../../CONTRIBUTING.md#设计先行)；#1320 合入后创建的 PR 才强制新规则，旧 PR 违规只警告并保留原校验；同步端独立接入 |
 | <a id="d-index"></a>设计或改变行为前先查本表，决策变动随同一 PR 登记 | 2026-12-16 | [仓库入口](../../AGENTS.md#决策)（负责人） | 生效中 | AGENTS.md、CLAUDE.md | 后者只导入前者 |
+| <a id="d-ci-rewire"></a>contract-impact 与 GUI 请求路径、mock 来源检查接回 CI 并阻断（后两者以 PR base 为基线只减不增）；Skill-Impact、inline 注释、CHANGELOG [Next] 只做 CI 提醒（退出 0 加 `::warning`） | 2026-12-20 | 负责人裁定（协调者转达，#1516） | 生效中 | .github/workflows/contributing-rules.yml、gate.yml；scripts/verify/check_contract_impact.py、scripts/ci/check_gui_request_paths.mjs、check_gui_mock_source.mjs、check_inline_comments.py、check_pr_reminders.py | 2026-11-26 删除 gate-python.yml、gate-gui.yml 后这些检查不在 CI 中运行；各文档对检查位置的描述由 #1514 统一 |
+| <a id="d-workflow-merge"></a>只有签名、凭据和发布相关的 workflow 改动需负责人合入；其他 workflow 改动走普通 ready 流程 | 2026-12-20 | 负责人裁定（协调者转达，#1516） | 生效中 | .github/workflows/ | 取代 mobe-workflow 技能与 ROADMAP 中「workflow 改动一律由 Allen 合入」的说法，由 #1514 改写 |
 | <a id="d-comments"></a>代码注释限文件头，保留文档字符串与工具指令 | 2026-10-17 | [负责人裁定 L210](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L210) | 生效中 | scripts/ci/check_inline_comments.py | 增量检查，不要求改写旧记录 |
 | <a id="d-architecture"></a>手写差异超预算时按 PR 的 Architecture 节审查 | 2026-12-08 | [负责人裁定 L138](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L138) | 生效中 | scripts/ci/architecture_review.py | 不因预算强制拆 PR |
 | <a id="d-waits"></a>actor turn 等待账本只减，新增例外由负责人确认 | 2026-12-07 | [负责人裁定 L157](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L157) | 生效中 | scripts/ci/actor-turn-waits-baseline.json | KP-213，保留合并前确认 |

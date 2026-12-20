@@ -33,6 +33,14 @@
 #   beyond pull-requests: read.
 # - Design and issue references use that same live pull and complete file list.
 #   Only this job may read issues to distinguish a discussion from a PR.
+# - Owner ruling 2026-12-20 (decisions.md d-ci-rewire): contract-impact is a
+#   blocking step here, not in gate.yml, because a `Contract-Impact:` line in
+#   the body downgrades its red and only this workflow reruns when the body is
+#   edited. It reads the base and head SHAs from the same live pull, so the
+#   checkout keeps full history for the merge base. Skill-Impact and the
+#   CHANGELOG [Next] entry are reminders: scripts/ci/check_pr_reminders.py
+#   exits 0 and prints ::warning, so they never turn this check red. No step
+#   uses continue-on-error.
 name: contributing-rules
 
 on:
@@ -65,6 +73,8 @@ jobs:
       issues: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: ${{ env.UV_VERSION }}
@@ -104,4 +114,22 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_design_first.py \
+            "${RUNNER_TEMP}/arch-pr.json" "${RUNNER_TEMP}/arch-files.json"
+      - name: Require a contract/ sync or a Contract-Impact line when a published name changes
+        run: |
+          set -euo pipefail
+          base="$(jq -er '.base.sha' "${RUNNER_TEMP}/arch-pr.json")"
+          head="$(jq -er '.head.sha' "${RUNNER_TEMP}/arch-pr.json")"
+          git fetch --no-tags --quiet origin "${base}" "${head}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/verify/check_contract_impact.py \
+            --base "${base}" --head "${head}" --pr-body-file "${RUNNER_TEMP}/arch-body.txt"
+      - name: Remind about the Skill-Impact line (warning only)
+        run: |
+          set -euo pipefail
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_reminders.py skill-impact \
+            "${RUNNER_TEMP}/arch-pr.json" "${RUNNER_TEMP}/arch-files.json"
+      - name: Remind about the CHANGELOG [Next] entry (warning only)
+        run: |
+          set -euo pipefail
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_reminders.py changelog \
             "${RUNNER_TEMP}/arch-pr.json" "${RUNNER_TEMP}/arch-files.json"

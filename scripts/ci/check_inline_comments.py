@@ -10,10 +10,12 @@ Decision (Allen, 2026-10-17, relayed by the coordinator):
   tree, so the backlog is worked down gradually.  A clean run exits 0; a run
   with findings also exits 0 unless ``--strict`` is passed.  ``--strict`` is
   the single upgrade point when Allen decides to block.
-* The CI step in ``.github/workflows/gate-python.yml`` is ``continue-on-error`` and
-  emits ``::warning`` annotations, so a finding is visible without reddening
-  the job.  That step is the single upgrade point: to block, add ``--strict``
-  and drop ``continue-on-error`` there; nothing else in this file changes.
+* CI runs it in the ``static`` job of ``.github/workflows/gate.yml`` without
+  ``--strict`` and with ``--annotations``, so a finding shows as a ``::warning``
+  and the step still exits 0 (owner, 2026-12-20, decisions.md d-ci-rewire).
+  gate.yml allows no ``continue-on-error``.  To block, add ``--strict`` to that
+  step; nothing else in this file changes.  The intg local gate already runs
+  it with ``--strict``.
 
 What counts as a new inline comment (rules are fixed and covered by
 ``tests/tooling/ci/hygiene/test_inline_comments.py``):
