@@ -78,6 +78,9 @@ _HUMAN_MESSAGES = {
     codes.IDENTITY_OVERRIDE_FORBIDDEN: (
         "permission denied: identity overrides and user changes require operator authorization"
     ),
+    codes.MAIN_AGENT_UNDELETABLE: (
+        "主 Agent 不能删除，可用 `mobe agent stop <名字>` 停用或 `mobe agent reset <名字>` 重置"
+    ),
 }
 
 
