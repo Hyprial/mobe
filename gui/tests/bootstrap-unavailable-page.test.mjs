@@ -11,7 +11,7 @@ describe('bootstrap unavailable page copy', () => {
   it('renders the owner-approved title, body, primary action and problem code', () => {
     expect(main).toContain('这个页面不能直接打开');
     expect(main).toContain(
-      '请从 mobe 桌面应用或启动器打开界面，以连接本机服务。打开后，如果此页面仍未恢复，请点击“重新检查”。',
+      '请回到 mobe gui 打开的那个标签页。如果它已经关闭，请在终端重新运行 mobe gui（若上一次仍在运行，先在那个终端按 Ctrl-C 停止）。',
     );
     expect(main).toContain('重新检查');
     expect(main).toContain('问题编号：');
@@ -20,6 +20,7 @@ describe('bootstrap unavailable page copy', () => {
 
   it('keeps the previous copy and obsolete styling hooks out', () => {
     expect(main).not.toContain('需要可信启动入口');
+    expect(main).not.toContain('桌面应用或启动器');
     expect(main).not.toContain('重新检查会话');
     expect(main).not.toContain('这里不会回退到示例数据');
     expect(main).not.toContain('button button-secondary');
