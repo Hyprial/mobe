@@ -47,6 +47,7 @@ class PageReceipts:
                 and message.recipient != message.sender
                 and is_user_id_segment(parse_user_uri(message.recipient) or "")
                 and not getattr(message, "redacted", False)
+                and "editedAtMs" not in row
                 and not row.get("bodyOmitted")
             ):
                 self.rows.append((message, row))

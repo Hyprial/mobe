@@ -175,6 +175,24 @@ def test_direct_reply_confirms_only_to_its_own_sender(people):
                 assert "deliveryReceipt" not in row
 
 
+def test_a_local_edit_cannot_reuse_the_original_device_receipt(people, monkeypatch):
+    app, receiver = people
+    with monkeypatch.context() as patched:
+        patched.setattr(app, "_orgfs_runtime", app._require_orgfs_runtime())
+        receipt = send(app)
+        assert not app._conversation_recorder.run_once().failed
+        assert history(app, receipt)["deliveryReceipt"] == "delivered"
+        head, = app.handle("conversations.list", {"from": ALICE})["conversations"]
+        app.handle("conversations.block.edit", {
+            "from": ALICE, "conversationId": head["conversationId"],
+            "blockId": receipt["messageId"], "message": "local revision",
+        })
+        edited, = conversation_entries(app, ALICE, receipt["conversationId"])
+        assert edited["message"] == "local revision" and edited["editedAtMs"] > 0
+        assert history(receiver, receipt, BOB)["message"] == "body question"
+        assert "deliveryReceipt" not in edited
+
+
 def test_history_batches_only_the_requested_page_and_never_resends(people, monkeypatch):
     app = people[0]
     for key in ("first", "second", "third"):

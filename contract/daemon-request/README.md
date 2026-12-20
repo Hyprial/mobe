@@ -341,8 +341,9 @@ insufficient. Show delivery as unconfirmed if the field is absent.
 The daemon checks the current page against local sender copies and terminal
 records in one read, up to 200 entries. It matches the original send
 conversation, endpoints, message, operation key and payload. Pending, missing,
-inconsistent or unavailable evidence leaves the field absent. The field is
-also absent for incoming messages, groups, Agents, adapters, delegated
+inconsistent or unavailable evidence leaves the field absent. A local edit
+also drops the field because the receipt covers only the original message.
+The field is absent for incoming messages, groups, Agents, adapters, delegated
 reads and signed-out users. Rereading the tail can update an existing entry
 without a new message. History reads initiate no delivery, remote query or
 resend. `message.status` remains IPC only.
