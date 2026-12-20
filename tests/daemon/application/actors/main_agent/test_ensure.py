@@ -107,3 +107,13 @@ def test_no_committed_owner_creates_nothing(app, monkeypatch):
     assert app._ensure_main_agent() is None
     assert "mobe" not in rows(app)
 
+
+
+def test_skipping_without_a_committed_owner_is_logged(app, monkeypatch):
+    events = []
+    monkeypatch.setattr(app, "_bound_inbox_uid", lambda: None)
+    monkeypatch.setattr(app, "_log", lambda level, area, event, **fields: events.append((level, event, fields)))
+    app._startup_ensure_main_agent()
+    [(level, event, fields)] = [row for row in events if row[1].startswith("agent.main.")]
+    assert (level, event, fields["reason"]) == ("info", "agent.main.skipped", "no-committed-owner")
+    assert app._main_agent_retry is False

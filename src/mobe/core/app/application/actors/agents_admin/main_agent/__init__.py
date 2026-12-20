@@ -22,6 +22,9 @@
 #   same committed identity and cannot change the owner, so it needs no step.
 # - The internal user agent (``mobe-user``) is untouched: its hidden creation
 #   stays retired (cdaa691f4c4).
+# - A home without a committed owner (no login, or an operator override such
+#   as ``MOBE_USER_ID``/``MOBE_OWNER``, which no product launch path sets)
+#   gets no main Agent; the step logs ``agent.main.skipped`` with the reason.
 """The device's main Agent: idempotent creation and lazy retry."""
 
 from __future__ import annotations
@@ -89,6 +92,11 @@ class _MainAgentMixin(_AgentResetMixin):
         """Return the main Agent, creating it on a home with a committed owner."""
 
         if self._bound_inbox_uid() is None:
+            self._log(
+                "info", "agents", "agent.main.skipped", reason="no-committed-owner",
+                detail="the serving account, active login and home binding do not agree "
+                "(for example MOBE_USER_ID or MOBE_OWNER overrides the login)",
+            )
             return None
         with _LOCK:
             existing = self._agent_registry.main_agent()
