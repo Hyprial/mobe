@@ -23,7 +23,8 @@
  * - The connected view has no connection bar. The connected computer, switching, adding and disconnecting are a
  *   host link (`features/settings`) that this root creates once, publishes its state into, and hands to the App in
  *   the capabilities; the shared device entry draws it. The disconnected card stays the one actionable notice for a
- *   lost or failed connection; a switch or reconnect in flight shows as the host link's busy state.
+ *   lost or failed connection. While a switch, connect or disconnect is in flight the connected view shows one
+ *   status line above the App (the native bridge has no reconnecting state of its own).
  */
 
 import {
@@ -227,7 +228,7 @@ export function createMobileCapabilities(ownerScope: string, hostLink?: HostLink
     account: Object.freeze({
       getAccountState: async () => snapshot,
     }),
-    ...(hostLink ? { hostLink } : {}),
+    hostLink,
   });
 }
 
@@ -468,6 +469,7 @@ export function MobileShellRoot({
 }: MobileShellRootProps) {
   const [state, setState] = useState<MobileShellState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
   const [formError, setFormError] = useState<MobileBridgeError | null>(null);
   const [showPairingForm, setShowPairingForm] = useState(false);
   const [introText, setIntroText] = useState('');
@@ -689,7 +691,9 @@ export function MobileShellRoot({
   };
 
   const handleConnectOrSwitch = async (targetHost: string, isSwitch: boolean) => {
+    const label = state?.hosts.find((host) => host.targetHost === targetHost)?.label || targetHost;
     setBusy(true);
+    setPendingNotice(isSwitch ? `正在切换到 ${label}…` : `正在连接 ${label}…`);
     setFormError(null);
     retireActiveConnection();
     try {
@@ -702,11 +706,13 @@ export function MobileShellRoot({
       void refreshState();
     } finally {
       setBusy(false);
+      setPendingNotice(null);
     }
   };
 
   const handleDisconnect = async () => {
     setBusy(true);
+    setPendingNotice('正在断开连接…');
     setFormError(null);
     retireActiveConnection();
     try {
@@ -716,6 +722,7 @@ export function MobileShellRoot({
       setFormError(normalizeBridgeError(error));
     } finally {
       setBusy(false);
+      setPendingNotice(null);
     }
   };
 
@@ -757,6 +764,9 @@ export function MobileShellRoot({
   if (state.status === 'connected' && connectedBinding && !showPairingForm) {
     return (
       <div className="mobile-shell" data-mobile-shell="connected">
+        {pendingNotice && (
+          <div className="mobile-shell__pending" role="status" aria-label="电脑连接">{pendingNotice}</div>
+        )}
         {state.skewNotice && (
           <div className="mobile-shell__skew" role="status" data-mobile-skew="true">
             {state.skewNotice.message}

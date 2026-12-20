@@ -165,6 +165,14 @@
   font-size: var(--ui-text-sm);
 }
 
+.mobile-shell__pending {
+  padding: var(--ui-space-2) var(--ui-space-4);
+  background: var(--ui-surface);
+  color: var(--ui-ink-2);
+  border-bottom: 1px solid var(--ui-border);
+  font-size: var(--ui-text-xs);
+}
+
 .mobile-shell__skew {
   padding: var(--ui-space-2) var(--ui-space-4);
   background: var(--ui-warning-wash);

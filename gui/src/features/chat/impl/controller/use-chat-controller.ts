@@ -380,8 +380,15 @@ function useChatProjection({
   }, [groupSelected, hasRecapBlock, groupAdmin]);
 
   const confirmed = directEntry?.historyStatus !== 'new' && typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
-  const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && (capabilities.chatTargets !== undefined
-    || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
+  const unaddressable = capabilities.chatTargets !== undefined && directSelected && state.status === 'ready'
+    && !state.targets.some(row => row.id === directSelected)
+    ? directSelected.startsWith('user:')
+      ? capabilities.hostLink ? '不能从手机给联系人发消息，只能查看。' : '这位联系人已不在目录中，只能查看。'
+      : '这个 Agent 已不在目录中，只能查看。'
+    : null;
+  const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && unaddressable === null
+    && (capabilities.chatTargets !== undefined
+      || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
   const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
   const unknownGroupOperation = groupOperation?.status === 'unknown' ? groupOperation.requestId : undefined;
@@ -483,6 +490,7 @@ function useChatProjection({
     input = {
       history,
       composer: sendable ? 'ready' : 'readonly',
+      readonlyReason: unaddressable,
       draft: state.drafts[directSelected] ?? '',
       recapDraft: state.recapDrafts[directSelected],
       operation: state.recoveryPending ? undefined : directEntry?.operation,

@@ -11,8 +11,9 @@
  *   1. Every bridge.invoke call emitted in mobile mode is a subset of
  *      MOBILE_WHITELIST.
  *   2. PC-only destinations (Agent management, Connections/Credentials, Org,
- *      First-Run Harness Wizard) are hidden and unreachable. Contacts and new chat
- *      read the admitted `targets` directory (#1487, 2026-12-20).
+ *      First-Run Harness Wizard) are hidden and unreachable. The agent picker and new chat with an agent
+ *      read the admitted agent-only `targets` directory (#1487, 2026-12-20);
+ *      contacts stay hidden.
  *   3. Negative control: attempting to invoke PC-only daemon methods
  *      (agent.start, agent.create, agent.tui.attach, onboarding.initialize,
  *      auth.login.begin, auth.logout) through the mobile connection fails

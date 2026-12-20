@@ -41,7 +41,17 @@ const HOSTS = [
   { targetHost: HOST_B, label: 'Office PC', port: 7448, active: false, paired: true },
 ];
 
-function answer(method: string): unknown {
+let extraPeers: readonly string[] = [];
+
+function head(peer: string, index: number) {
+  return { conversationId: `c.${String(index).repeat(26)}`, legacyConversationId: `dc.${index}`, kind: 'agent', peer,
+    lastMessageAtMs: 1790000000000 - index, lastMessageId: `m-${index}`, messageClass: 'interaction', messages: 1 };
+}
+
+function answer(method: string, params?: { kind?: string }): unknown {
+  if (method === 'targets' && params?.kind !== 'agent') {
+    throw { code: 'INVALID_ARGUMENT', message: 'params do not match mobile schema', dispatch: 'not-dispatched' };
+  }
   if (method === 'daemon.status') return { running: true, phase: 'serving', version: '0.5.5.4' };
   if (method === 'targets') {
     return { targets: [{ targetKind: 'agent', targetUri: WORKER, actor: WORKER, status: 'online', deliverable: true,
@@ -51,7 +61,7 @@ function answer(method: string): unknown {
     return { ok: true, participant: 'user:alice', nextCursor: null, recordAvailable: true, conversations: [{
       conversationId: `c.${'d'.repeat(26)}`, legacyConversationId: 'dc.one', kind: 'agent', peer: WORKER,
       lastMessageAtMs: 1790000060000, lastMessageId: 'm-1', messageClass: 'interaction', messages: 1,
-    }] };
+    }, ...extraPeers.map((peer, index) => head(peer, index + 2))] };
   }
   if (method === 'conversations.history') {
     return { ok: true, conversationId: `c.${'d'.repeat(26)}`, entries: [], nextCursor: null, recordAvailable: true };
@@ -73,7 +83,7 @@ function mount(methods: readonly Method[]) {
     connectHost: async () => current,
     switchHost: spies.switchHost,
     disconnectHost: spies.disconnectHost,
-    invoke: (async (_h: string, _g: string, method: string) => answer(method)) as MobileShellBridge['invoke'],
+    invoke: (async (_h: string, _g: string, method: string, params: { kind?: string }) => answer(method, params)) as MobileShellBridge['invoke'],
   };
   render(
     <MobileShellRoot
@@ -94,7 +104,7 @@ async function openDeviceEntry() {
 }
 
 describe('mobile device entry (#1487)', () => {
-  afterEach(() => cleanup());
+  afterEach(() => { cleanup(); extraPeers = []; });
 
   it('drops the top connection bar and names the recent agent by its display name', async () => {
     mount(READS);
@@ -132,5 +142,29 @@ describe('mobile device entry (#1487)', () => {
     expect(screen.queryByRole('list', { name: '设备列表' })).toBeNull();
     fireEvent.click(within(section).getByRole('button', { name: '断开连接' }));
     await waitFor(() => expect(spies.disconnectHost).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps a person and an unlisted agent in recents on the phone', async () => {
+    const person = `user:u.ou_${'b'.repeat(32)}`;
+    extraPeers = [person, 'agent:alice:node:gone'];
+    mount(READS);
+    await screen.findByText('worker-name');
+    const recents = screen.getByRole('navigation', { name: '最近对话' });
+    await waitFor(() => expect(within(recents).getAllByRole('button')).toHaveLength(3));
+    expect(recents).toHaveTextContent(person);
+    expect(recents).toHaveTextContent('agent:alice:node:gone');
+  });
+
+  it('shows one notice on the home screen while a switch is in flight', async () => {
+    const spies = mount(READS);
+    let finish: () => void = () => {};
+    spies.switchHost.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ status: 'connected', targetHost: HOST_B, hosts: HOSTS, descriptor: descriptor(READS) });
+    }));
+    const section = await openDeviceEntry();
+    fireEvent.click(within(section).getByRole('button', { name: '切换到 Office PC' }));
+    expect(await screen.findByRole('status', { name: '电脑连接' })).toHaveTextContent('正在切换到 Office PC');
+    finish();
+    await waitFor(() => expect(screen.queryByRole('status', { name: '电脑连接' })).toBeNull());
   });
 });
