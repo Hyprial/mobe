@@ -886,9 +886,15 @@ callability and verified writes for that host and generation.
 | Read status and recent conversations | `daemon.status`, `conversations.list`, `conversations.history` | Use the listed document ID for direct history. Request direct and group heads together when group reads are available. |
 | Send text in an existing direct conversation | `message.send`, `message.send.key_lookup` | Use the listed agent URI and legacy conversation ID. Resolve an unknown result by the original key on the original PC. |
 | Inspect an existing group and post text | `conversations.get`, `conversations.post` | Use the group ID. The PC checks membership. Reconcile uncertain posts with group history. |
+| Name agents, pick an agent, start a chat with it | `targets` | Read-only, agents only: the phone must pass `kind: "agent"`; `user`, an absent kind, `actor`, `from` and `sessionRef` are refused. The PC answers from its own directory, the same one the desktop GUI reads. |
 
-Only the two send methods mutate state. No target discovery, inbox query, group
-creation, membership changes or attachment reads are admitted. A catalog
+Only the two send methods mutate state. The owner approved the agent directory
+for the phone on 2026-12-20 (#1487), so the phone names agents as the desktop does,
+offers the agent picker and starts a chat with an agent. Those sends use
+`message.send`. A listed direct conversation the phone cannot write to (a person, or
+an agent no longer in the directory) stays listed and opens read-only. No inbox
+query, group creation, membership changes or attachment reads are admitted, and
+contacts stay unreachable. A catalog
 without the group detail read still supports existing direct conversations.
 
 <a id="service-sharing-http"></a>

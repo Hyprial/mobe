@@ -14,6 +14,8 @@
  *   only exist for this machine, so they always navigate to the id-less section route (critic-509 M1, 2026-12-09).
  * - The devices popover declares `gatedBy: 'device'` (the shell's popover gate, P5 2026-12-09): its trigger is
  *   offered only while the device page is, so signed out or with no device read there is no trigger.
+ * - A composition with a host link (the phone, #1487) keeps the device page and its popover even with no device
+ *   read, so the 「电脑」 block (switch, add, disconnect) is always reachable; the popover then has no device list.
  * - 用户设置 is always available (the shell falls back to it), unconnected it offers only 外观.
  * - Every page and sub-page is a ShellPage. Top-level pages use the shell's back to the chat; sub-pages go back
  *   one level with their own label (返回设备页 / 返回用户设置).
@@ -65,6 +67,7 @@ import {
   useDevicePageController,
   useDevicesController,
   useDiagnosticsController,
+  useHostLink,
   useUpdatesController,
   type DaemonProxyApi,
   type DeviceApis,
@@ -265,7 +268,14 @@ function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports
     ctx.shell.closePopover();
     ctx.shell.navigate(deviceRoute(deviceId));
   });
-  return <DevicesPopoverView model={model} actions={actions}
+  const port = ctx.capabilities.hostLink;
+  const snapshot = useHostLink(port);
+  const hostLink = port && snapshot ? { snapshot, actions: {
+    switchTo: (targetHost: string) => { ctx.shell.closePopover(); port.switchTo(targetHost); },
+    addComputer: () => { ctx.shell.closePopover(); port.addComputer(); },
+    disconnect: () => { ctx.shell.closePopover(); port.disconnect(); },
+  } } : null;
+  return <DevicesPopoverView model={hasDeviceRead(ports.device) ? model : null} actions={actions} hostLink={hostLink}
     onReadOthers={ports.device.devices ? undefined : () => unavailable('查看其他设备')} />;
 }
 
@@ -302,7 +312,8 @@ export const deviceModule = defineRouteModule<DevicePorts>({
     settings: (ctx) => <SettingsPageRoute ctx={ctx} route={ctx.route} />,
   },
   available: {
-    device: (ctx) => ctx.authenticated && ctx.ports !== undefined && hasDeviceRead(ctx.ports.device),
+    device: (ctx) => ctx.authenticated && ctx.ports !== undefined
+      && (hasDeviceRead(ctx.ports.device) || ctx.capabilities.hostLink !== undefined),
     settings: () => true,
   },
   popovers: {

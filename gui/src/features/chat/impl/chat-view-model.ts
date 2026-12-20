@@ -47,6 +47,8 @@ export interface ChatComposerModel {
   readonly draft: string;
   readonly recapDraft?: RecapDraft;
   readonly capability: 'ready' | 'readonly';
+  /** Why a read-only conversation cannot be written to, when the controller knows. */
+  readonly readonlyReason?: string | null;
   readonly sending: boolean;
   readonly blocked: boolean;
   readonly quote: QuoteModel | null;
@@ -135,6 +137,7 @@ export interface ChatModelInput {
   readonly history?: ChatHistoryInput;
   readonly historyInterrupted?: boolean;
   readonly composer?: 'ready' | 'readonly';
+  readonly readonlyReason?: string | null;
   readonly draft?: string;
   readonly recapDraft?: RecapDraft;
   readonly membership?: ChatMembership;
@@ -223,6 +226,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
       draft: input.draft ?? '',
       recapDraft: input.recapDraft,
       capability,
+      readonlyReason: capability === 'readonly' ? input.readonlyReason ?? null : null,
       sending: outgoing?.status === 'pending',
       blocked: input.recovery != null || outgoing?.status === 'pending' || (subject?.kind === 'group' && outgoing?.status === 'unknown'),
       quote: input.quote ?? null,

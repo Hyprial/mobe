@@ -25,6 +25,16 @@ export type {
   UpgradeStep,
 } from './impl/api/read-validators';
 export { DevicesPopoverView, type DevicesPopoverViewProps } from './impl/devices/DevicesPopoverView';
+export { HostLinkSection, type HostLinkSectionProps } from './impl/devices/HostLinkSection';
+export {
+  createHostLinkStore,
+  useHostLink,
+  type HostLinkActions,
+  type HostLinkHost,
+  type HostLinkPort,
+  type HostLinkSnapshot,
+  type HostLinkStore,
+} from './impl/devices/host-link';
 export { toDevicesViewModel, type DevicesActions, type DevicesViewModel, type DeviceRowModel, type Presence } from './impl/devices/devices-view-model';
 export {
   useCurrentDeviceMatch,

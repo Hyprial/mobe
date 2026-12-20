@@ -16,6 +16,7 @@ import {
   getMobileShellBridge,
   type ManagedBackendConnection,
   type MobilePublicDescriptor,
+  type MobileCapabilitiesProjection,
   type MobileShellBridge,
   type MobileShellState,
 } from '../../src/app/backend';
@@ -177,7 +178,8 @@ describe('mobile-shell composition root', () => {
     await screen.findByText('等待目标电脑确认');
     fireEvent.click(screen.getByRole('button', { name: '立即检查状态' }));
 
-    await screen.findByText('Office PC');
+    await screen.findByRole('navigation', { name: '侧栏' });
+    expect(screen.queryByRole('region', { name: '目标电脑切换栏' })).toBeNull();
     expect(screen.queryByText('请先登录')).toBeNull();
     const caps = createMobileCapabilities('u:verified-owner');
     expect(await caps.account.getAccountState?.()).toEqual({
@@ -220,11 +222,15 @@ describe('mobile-shell composition root', () => {
     });
 
     const connections: ManagedBackendConnection[] = [];
+    const hostLinks = new Set<unknown>();
+    let hostLink: MobileCapabilitiesProjection['hostLink'];
     render(
       <MobileShellRoot
         bridge={bridge}
-        renderConnected={({ hostKey, connection }) => {
+        renderConnected={({ hostKey, connection, capabilities }) => {
           if (!connections.includes(connection)) connections.push(connection);
+          hostLink = capabilities.hostLink;
+          hostLinks.add(capabilities.hostLink);
           return <div data-testid="mounted-app">{hostKey}</div>;
         }}
       />,
@@ -235,12 +241,17 @@ describe('mobile-shell composition root', () => {
     expect(connections).toHaveLength(1);
     const firstConnection = connections[0];
 
-    fireEvent.change(screen.getByLabelText('切换目标电脑'), {
-      target: { value: hostB },
-    });
+    await waitFor(() => expect(hostLink?.getSnapshot()).toEqual({
+      current: { targetHost: hostA, label: 'Host A' },
+      others: [{ targetHost: hostB, label: 'Host B' }],
+      busy: false,
+    }));
+    act(() => hostLink!.switchTo(hostB));
 
     await screen.findByText(`${hostB}:2:4`);
     expect(spies.switchHost).toHaveBeenCalledWith(hostB);
+    expect(hostLinks.size).toBe(1);
+    await waitFor(() => expect(hostLink?.getSnapshot()?.current).toEqual({ targetHost: hostB, label: 'Host B' }));
     expect(connections).toHaveLength(2);
 
     await expect(firstConnection.client.daemon.status({})).rejects.toMatchObject({

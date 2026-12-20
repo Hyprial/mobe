@@ -393,7 +393,7 @@ fn live_five_journeys_against_real_stack_a() {
 
     assert!(
         da.catalog_digest.starts_with("sha256:")
-            && da.methods.len() == 7
+            && da.methods.len() == 8
             && da
                 .methods
                 .iter()

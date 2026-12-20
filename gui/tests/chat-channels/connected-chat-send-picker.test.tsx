@@ -192,7 +192,10 @@ describe('ChatView connected send session and directory guards', () => {
     const clear = vi.fn();
     const previous: GuiCapabilities = {
       ...createWebGuiCapabilities(),
-      messageRead: makeRead(),
+      messageRead: makeRead({
+        query: async () => [],
+        conversations: async () => ({ entries: [], groups: [], nextCursor: null, recordAvailable: true }),
+      }),
       chatTargets: async () => [],
       chatSend: { ...makeSend(), clear },
       chatSession: { actor: 'user:owner', generation: 'one' },

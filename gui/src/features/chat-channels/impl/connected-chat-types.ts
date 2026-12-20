@@ -14,6 +14,7 @@ import type { ConversationHead, ConversationKind, ConversationPage, GroupHead, H
 import type { HistoryProgress } from './history-progress';
 import type { TabDrafts } from './tab-drafts';
 import type { ComposerDrafts } from './composer-draft';
+import type { DirectoryListing } from './direct-targets';
 import type { ReadChatTargets } from './direct-targets';
 
 export interface ConnectedChatPort {
@@ -58,6 +59,7 @@ export interface ConnectedChatSnapshot extends ComposerDrafts {
   readonly notice?: string;
   readonly directoryNotice?: string;
   readonly targets: readonly SessionTarget[];
+  readonly listing?: DirectoryListing;
   readonly sessions: readonly ConversationHead[];
   readonly groups: readonly GroupHead[];
   readonly groupsUnknown: boolean;
