@@ -245,6 +245,43 @@ describe('the organisation dialog: join', () => {
     expect(writes(double, 'org.join')).toHaveLength(0);
   });
 
+  it.each([LINK, 'mobe://join/#v3.example-only', '"mobe://join//#v3.example-only"', '  "mobe-invite:v3:example-only"  ', "'v3.example-only'"])(
+    'explains the device-only invitation before consent and never applies on cancel (%s)', async link => {
+      const double = port(() => joinResult(key));
+      const dialog = await openDialog(double);
+      joinIn(dialog, link);
+      const confirm = await within(dialog).findByRole('button', { name: '确认加入' });
+      const note = within(dialog).getByText(/只登记设备/);
+      expect(note).toHaveTextContent('私聊');
+      expect(note).toHaveTextContent('账号核验邀请');
+      expect(note).toHaveTextContent('组织地址「申请加入」');
+      expect(note).not.toHaveTextContent('example-only');
+      expect(confirm).toHaveAccessibleDescription(/只登记设备/);
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      for (const method of ['org.join', 'org.join.confirm', 'org.request']) expect(writes(double, method)).toHaveLength(0);
+    },
+  );
+
+  it('does not infer a device-only invitation from an account invitation preview', async () => {
+    const double = port(() => joinResult(key));
+    const dialog = await openDialog(double);
+    joinIn(dialog, 'mobe://join#v4.example-only');
+    await within(dialog).findByRole('button', { name: '确认加入' });
+    expect(within(dialog).queryByText(/只登记设备/)).toBeNull();
+  });
+
+  it('offers no address request when that capability is unavailable', async () => {
+    const double = port(() => joinResult(key));
+    const orgSource = createOrgLiveSource(orgBackendFor(double), method => ({ available: method !== 'org.request' }));
+    const dialog = await openDialog(double, { orgSource });
+    joinIn(dialog, LINK);
+    const note = await within(dialog).findByText(/只登记设备/);
+    expect(within(dialog).queryByRole('tab', { name: '申请加入' })).toBeNull();
+    expect(note).toHaveTextContent('账号核验邀请');
+    expect(note).not.toHaveTextContent('申请加入');
+  });
+
   it('focuses the verified target and never confirms on implicit submission', async () => {
     const double = port(() => joinResult(key));
     const dialog = await openDialog(double);
