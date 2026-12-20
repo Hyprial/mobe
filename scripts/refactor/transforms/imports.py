@@ -5,6 +5,23 @@
 # The output must stay byte-identical: all committed import and layout manifests replay the same on their
 # baselines with old and new engine (equivalence table in the PR). Before this, one mobe.daemon rule
 # took about 190 s and #1422 replayed in about 170 s, against the review driver's 100 s timeout.
+#
+# Decision 2026-12-20 (#1357, CI replay budget, round 2): round 1 still parsed all files spelling a wide
+# new_module (e.g. mobe.kernel in ~2,383 files) for `_count_new_form`, and ~500 files mentioning
+# mobe.daemon outside imports (logger names, launchd labels, docstrings, unrelated relative imports in
+# mobe.*) when paired with short symbols (name, support, launch). Round 2 adds a conservative byte-level
+# statement-shape check (`scripts/refactor/transforms/import_prefilter.py`) on both sides before
+# `ctx.parse`: a file is parsed only if it can contain an `import` or `from` statement (absolute or
+# relative via `ModuleIndex.resolve_relative`) matching the required exact/subpackage module and, in
+# symbol mode, the required symbol or star target (and for `cst.Import` in symbol mode, a `.old_symbol`
+# attribute access, since `_FilePlanner` only rewrites/refuses dotted chains ending in `.old_symbol`).
+# It accounts for UTF-8 BOM, backslash line continuations, horizontal whitespace and comments where
+# Python's grammar allows them (including `)` and trailing `\` inside comments of parenthesised
+# `from ... import (...)`), comma-separated `import a, b.c as d` lists, `;`-separated statements, and
+# block or inline `:` suites (`if TYPE_CHECKING:`, `def`, `try`); any unclosed parenthesised shape passes
+# conservatively. `_collect_import_statements` walks only LibCST statement containers rather than
+# expressions/whitespace. `_count_new_form` stays exact without skipping the count; output stays
+# byte-identical to `origin/dev` across all executable manifests.
 """Import rewrite transform with binding-aware usage updates.
 
 Supported rule kinds:
@@ -27,12 +44,17 @@ affected file.
 
 from __future__ import annotations
 
-import re
-
 import libcst as cst
 from libcst.metadata.scope_provider import BaseAssignment, ImportAssignment
 
 from .common import Diagnostic, ERROR, Rule, RuleOutcome, WARNING
+from .import_prefilter import (
+    ModuleMatcher,
+    compile_attr_re,
+    compile_symbol_re,
+    may_have_new_form,
+    may_match_old,
+)
 from .parsing import (
     import_target_name,
     ParsedPython,
@@ -46,103 +68,6 @@ from .parsing import (
 
 KINDS = ("import_module", "import_symbol")
 _REFLECT_FUNCS = {"getattr", "hasattr", "setattr", "delattr"}
-_STAR_IMPORT_RE = re.compile(rb"import(?:[ \t\f]|\\\r?\n)*\*")
-_REL_FROM_RE = re.compile(rb"from(?:[ \t\f]|\\\r?\n)*\.")
-
-
-class _ModuleMatcher:
-    """Necessary byte matcher for absolute and relative references to a module."""
-
-    def __init__(self, module: str) -> None:
-        self.parts = tuple(module.split("."))
-        self.is_ascii = all(part.isascii() for part in self.parts)
-        self.seg_bytes = (
-            tuple(part.encode("ascii") for part in self.parts) if self.is_ascii else ()
-        )
-        self._exact: tuple[bytes, ...] = (
-            tuple(b".".join(self.seg_bytes[i:]) for i in range(len(self.seg_bytes)))
-            if self.is_ascii
-            else ()
-        )
-        self._regex: tuple[re.Pattern[bytes] | None, ...] = (
-            tuple(
-                re.compile(
-                    rb"(?:\s|\\)*\.(?:\s|\\)*".join(
-                        re.escape(seg) for seg in self.seg_bytes[i:]
-                    )
-                )
-                if len(self.seg_bytes) - i > 1
-                else None
-                for i in range(len(self.seg_bytes))
-            )
-            if self.is_ascii
-            else ()
-        )
-
-    def matches_suffix(self, data: bytes, start: int) -> bool:
-        if not self.is_ascii or start >= len(self.seg_bytes):
-            return True
-        if self._exact[start] in data:
-            return True
-        pattern = self._regex[start]
-        if pattern is None:
-            return False
-        if not all(seg in data for seg in self.seg_bytes[start:]):
-            return False
-        return pattern.search(data) is not None
-
-    def can_reference(self, data: bytes, package: str) -> bool:
-        if not self.is_ascii:
-            return True
-        if self.matches_suffix(data, 0):
-            return True
-        if b"from" not in data or b"." not in data or not _REL_FROM_RE.search(data):
-            return False
-        pkg_parts = package.split(".") if package else []
-        common = 0
-        for left, right in zip(pkg_parts, self.parts):
-            if left != right:
-                break
-            common += 1
-        if common == 0:
-            return False
-        if common >= len(self.parts):
-            return True
-        return self.matches_suffix(data, common)
-
-
-def _may_match_old(
-    data: bytes,
-    package: str,
-    old_matcher: _ModuleMatcher,
-    symbol_mode: bool,
-    old_sym_bytes: bytes | None,
-) -> bool:
-    if b"import" not in data:
-        return False
-    if symbol_mode:
-        if old_sym_bytes is None or old_sym_bytes in data:
-            return old_matcher.can_reference(data, package)
-        if b"*" not in data or b"from" not in data or not _STAR_IMPORT_RE.search(data):
-            return False
-        return old_matcher.can_reference(data, package)
-    return old_matcher.can_reference(data, package)
-
-
-def _may_have_new_form(
-    data: bytes,
-    package: str,
-    new_matcher: _ModuleMatcher,
-    symbol_mode: bool,
-    new_sym_bytes: bytes | None,
-) -> bool:
-    if b"import" not in data:
-        return False
-    if new_matcher.matches_suffix(data, 0):
-        return True
-    if symbol_mode and new_sym_bytes is not None and new_sym_bytes not in data:
-        return False
-    return new_matcher.can_reference(data, package)
 
 
 class _Refusal(Exception):
@@ -202,16 +127,59 @@ def _make_from(level: int, module: str | None, symbol: str, asname: str | None) 
     )
 
 
-def _module_bound(parsed: ParsedPython, module: str) -> bool:
-    stack = [parsed.module]
+def _collect_import_statements(module: cst.Module) -> list[cst.Import | cst.ImportFrom]:
+    stmts: list[cst.Import | cst.ImportFrom] = []
+    stack: list[cst.CSTNode] = [module]
     while stack:
         node = stack.pop()
+        if isinstance(node, (cst.Import, cst.ImportFrom)):
+            stmts.append(node)
+        elif isinstance(
+            node,
+            (
+                cst.Module,
+                cst.IndentedBlock,
+                cst.SimpleStatementLine,
+                cst.SimpleStatementSuite,
+            ),
+        ):
+            stack.extend(node.body)
+        elif isinstance(node, (cst.If, cst.For, cst.While)):
+            stack.append(node.body)
+            if node.orelse is not None:
+                stack.append(node.orelse)
+        elif isinstance(node, (cst.Try, cst.TryStar)):
+            stack.append(node.body)
+            stack.extend(node.handlers)
+            if node.orelse is not None:
+                stack.append(node.orelse)
+            if node.finalbody is not None:
+                stack.append(node.finalbody)
+        elif isinstance(node, cst.Match):
+            stack.extend(node.cases)
+        elif isinstance(
+            node,
+            (
+                cst.FunctionDef,
+                cst.ClassDef,
+                cst.With,
+                cst.Else,
+                cst.ExceptHandler,
+                cst.ExceptStarHandler,
+                cst.Finally,
+                cst.MatchCase,
+            ),
+        ):
+            stack.append(node.body)
+    return stmts
+
+
+def _module_bound(parsed: ParsedPython, module: str) -> bool:
+    for node in _collect_import_statements(parsed.module):
         if isinstance(node, cst.Import):
             for alias in import_aliases(node):
                 if import_target_name(alias) == module:
                     return True
-        for child in node.children:
-            stack.append(child)
     return False
 
 
@@ -299,15 +267,7 @@ class _FilePlanner:
 
     def _iter_import_statements(self) -> list[cst.Import | cst.ImportFrom]:
         if self._import_stmts is None:
-            stmts: list[cst.Import | cst.ImportFrom] = []
-            stack = [self.parsed.module]
-            while stack:
-                node = stack.pop()
-                if isinstance(node, (cst.Import, cst.ImportFrom)):
-                    stmts.append(node)
-                for child in node.children:
-                    stack.append(child)
-            self._import_stmts = stmts
+            self._import_stmts = _collect_import_statements(self.parsed.module)
         return self._import_stmts
 
     # -- import statements -------------------------------------------------
@@ -755,9 +715,7 @@ def _count_new_form(
 ) -> int:
     count = 0
     package = ctx.workspace.index.file_package(parsed.path)
-    stack = [parsed.module]
-    while stack:
-        node = stack.pop()
+    for node in _collect_import_statements(parsed.module):
         if isinstance(node, cst.Import):
             for alias in import_aliases(node):
                 if import_target_name(alias) == new_module:
@@ -775,8 +733,6 @@ def _count_new_form(
                     import_target_name(a) == new_symbol for a in import_aliases(node)
                 ):
                     count += 1
-        for child in node.children:
-            stack.append(child)
     return count
 
 
@@ -798,8 +754,8 @@ def apply_rule(rule: Rule, ctx: TransformContext) -> RuleOutcome:
     total_matches = 0
     total_new_form = 0
     changed: list[str] = []
-    old_matcher = _ModuleMatcher(old_module)
-    new_matcher = _ModuleMatcher(new_module)
+    old_matcher = ModuleMatcher(old_module)
+    new_matcher = ModuleMatcher(new_module)
     old_sym_str = str(old_symbol) if symbol_mode else ""
     new_sym_str = str(new_symbol) if symbol_mode else None
     old_sym_bytes = (
@@ -810,6 +766,9 @@ def apply_rule(rule: Rule, ctx: TransformContext) -> RuleOutcome:
         if new_sym_str is not None and new_sym_str.isascii()
         else None
     )
+    old_sym_re = compile_symbol_re(old_sym_bytes)
+    old_attr_re = compile_attr_re(old_sym_bytes)
+    new_sym_re = compile_symbol_re(new_sym_bytes)
 
     scope_excluded_snapshot = list(ctx.scope_excluded)
     for path in ws.iter_python():
@@ -817,17 +776,24 @@ def apply_rule(rule: Rule, ctx: TransformContext) -> RuleOutcome:
             continue
         data = ws.read(path)
         package = ws.index.file_package(path)
-        may_match_old = _may_match_old(
-            data, package, old_matcher, symbol_mode, old_sym_bytes
+        may_old = may_match_old(
+            data,
+            package,
+            ws.index,
+            old_matcher,
+            symbol_mode,
+            old_sym_bytes,
+            old_sym_re,
+            old_attr_re,
         )
-        may_have_new = _may_have_new_form(
-            data, package, new_matcher, symbol_mode, new_sym_bytes
+        may_new = may_have_new_form(
+            data, package, ws.index, new_matcher, symbol_mode, new_sym_bytes, new_sym_re
         )
-        if not may_match_old and not may_have_new:
+        if not may_old and not may_new:
             continue
         try:
             parsed = ctx.parse(path)
-            if may_match_old:
+            if may_old:
                 planner = _FilePlanner(
                     parsed, old_module, new_module, old_symbol, new_symbol, ctx
                 )
@@ -839,7 +805,7 @@ def apply_rule(rule: Rule, ctx: TransformContext) -> RuleOutcome:
                         changed.append(path)
                 total_matches += planner.matched_statements + planner.chain_sites
                 outcome.diagnostics.extend(planner.warnings)
-            if may_have_new:
+            if may_new:
                 total_new_form += _count_new_form(
                     parsed, new_module, new_sym_str, ctx
                 )
