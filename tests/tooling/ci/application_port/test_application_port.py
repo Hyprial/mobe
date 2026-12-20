@@ -169,3 +169,36 @@ def test_committed_ledger_matches_the_repository_scan() -> None:
     assert not [k for k in current if k[2] == "dynamic"]
     assert +allowed == +Counter({k: v for k, v in current.items() if k[2] != "dynamic"})
     assert json.loads((root / gate.BASELINE_RELATIVE_PATH).read_text())["schema"] == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("def f(app):\n    daemon = app\n    return daemon._x\n", {("_x", "attribute"): 1}),
+        ("def f(app):\n    a = app\n    b = a\n    return b._y\n", {("_y", "attribute"): 1}),
+        ("def f(app):\n    d = app\n    return getattr(d, '_inbox')\n", {("_inbox", "string"): 1}),
+        ("class H:\n    def f(self):\n        d = self._app\n        return d._z\n", {("_z", "attribute"): 1}),
+        ("def f(app, other):\n    d = app\n    d = other\n    return d._x\n", {}),
+        ("def f(app):\n    d = app\n\n\ndef g(d):\n    return d._x\n", {}),
+    ],
+)
+def test_a_simple_alias_of_a_receiver_is_a_receiver_in_its_scope(repo: Path, body: str, expected: dict) -> None:
+    assert found(repo, body) == Counter(expected)
+
+
+def test_port_typed_and_receiver_valued_instance_attributes_are_receivers(repo: Path) -> None:
+    write(repo, f"{API}/ports/routine.py", "from typing import Protocol\n\nclass RoutinePort(Protocol):\n    pass\n")
+    body = (
+        "class A:\n"
+        "    def __init__(self, port):\n        self._svc: RoutinePort = port\n"
+        "    def f(self):\n        return self._svc._x\n"
+        "class B:\n"
+        "    _port: 'RoutinePort'\n"
+        "    def f(self):\n        return self._port._y\n"
+        "class C:\n"
+        "    def __init__(self, app):\n        self._daemon = app\n"
+        "    def f(self):\n        return self._daemon._z\n"
+        "class D:\n"
+        "    def f(self, other):\n        return self._svc._w, other._svc._v\n"
+    )
+    assert found(repo, body) == Counter({("_x", "attribute"): 1, ("_y", "attribute"): 1, ("_z", "attribute"): 1})
