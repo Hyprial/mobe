@@ -9,15 +9,15 @@
 | 页面 | 唯一展示入口 | 数据与操作来源 |
 |---|---|---|
 | 对话 | `app/routes/conversations.tsx` 组合 `features/chat/impl/ChatView.tsx`（公共入口 `features/chat/index.ts`） | `useChatController` 按会话 capabilities 接入直聊与群聊控制器。预览和正式入口分别由 Contract Mock 和真实 daemon 提供请求能力，历史和最近对话使用同一控制器。 |
-| 平台接入 | `features/connections/PlatformIntegrationsSection.tsx`、`PlatformIntegrationDetail.tsx` | capability 注入正式 adapter 或 `dev/mock/platform-integrations.ts`；没有端口时整个模块不渲染，端口上没有的方法不渲染对应控件；平台身份明细只读展示记录（2026-11-19 起 IM 账号只是用户的可选信息，无 mobe 账号列，无“查询绑定”“配置绑定”面板） |
+| 平台接入 | `features/connections/impl/views/PlatformsView.tsx`、`PlatformRowDetail.tsx`（由 `app/routes/device.tsx` 组合） | capability 注入正式 adapter；预览数据来自 Contract Mock；没有端口时整个模块不渲染，端口上没有的方法不渲染对应控件；平台身份明细只读展示记录（2026-11-19 起 IM 账号只是用户的可选信息，无 mobe 账号列，无“查询绑定”“配置绑定”面板） |
 | 通讯录 | `features/account/impl/contacts/ContactsView.tsx`（公共入口 `features/account/index.ts`） | `app/routes/org.tsx` 注入 Agent 目录、组织域、头像端口和本地用户端口。`identity.users.list` 读取本地用户及成员显示名。`identity.users.add` 登记本地用户，回执后重读目录。 |
 | Agent | `features/agents/impl/edit/AgentEditView.tsx`、`features/agents/impl/panel/AgentPanelView.tsx` | 通讯录打开共享对象面板或导航到创建页。面板与编辑页通过 `app/routes/agents.tsx` 注入端口。 |
 | 组织 | `features/org/impl/overview/OrgOverviewView.tsx`、`features/org/impl/manage/OrgManageView.tsx`、`features/org/impl/dialogs/InviteDialog.tsx` | `OrgDomainProvider` 注入数据。`org` 保留稳定 group-UUID，`name` 只来自回执或 `org.list`，未到显示“名称同步中”。创建经 `org.create {name,spaceId,parent?}`，每个对话框意图持有 UUID；所有者经 `org.rename {spaceId,name}` 改名并按同一 ID 重读，未确认回执名称不显示成功。原始 org 路径不直出，空间 ID 只经显式复制入口提供。组织所有者经 `org.invite {org}` 生成一次性链接，收到链接的一方经 `org.join` 兑换。 |
 | 机器、拓扑 | 组织工作区内的对应页签 | 使用现有数据源及兼容展示能力；组织未加入时不泄露预置机器数据 |
-| 设备 | `pages/DevicePage.tsx` | 侧栏底部的设备入口（GUI 重构 F，2026-12-09 起由新外壳 `app/shell/` 承载，不再有主导航 tab）；组合当前设备、`LocalManagementSection`、升级、主机、在线诊断与日志；初始化经一次 `onboarding.initialize`（daemon 内准备设备），其余读取继续共用既有 capabilities |
-| 设置 | `pages/SettingsPage.tsx` | 仅组合账号及设备/组织导航；不内嵌 provider、设备卡、daemon 状态卡或组织表单 |
+| 设备 | `features/settings/impl/device-page/DevicePageView.tsx`（由 `app/routes/device.tsx` 组合） | 侧栏底部的设备入口（GUI 重构 F，2026-12-09 起由新外壳 `app/shell/` 承载，不再有主导航 tab）；组合当前设备、`LocalManagementSection`、升级、主机、在线诊断与日志；初始化经一次 `onboarding.initialize`（daemon 内准备设备），其余读取继续共用既有 capabilities |
+| 设置 | `features/account/impl/settings/UserSettingsView.tsx`（由 `app/routes/device.tsx` 组合） | 仅组合账号及设备/组织导航；不内嵌 provider、设备卡、daemon 状态卡或组织表单 |
 
-控制器可以有多个，页面不能按预览/正式分叉。两个入口只在组合根选择不同输入（mock/real 数据源、能力适配器、控制器）；相同输入下产品 `#root` 的规范化 DOM、关键布局与操作结果一致。页面的隐藏与路由拒绝逻辑对两个入口相同，只由注入的 capabilities 决定，不检查构建模式。真实服务特有的授权链接、取消确认、消息结果未知、刷新和历史续载必须保留。模拟场景不能伪造这些服务已接通。
+控制器可以有多个，页面不能按预览/正式分叉；规则见 [单套 GUI §1.3.1](ui-development-standard.zh-CN.md#single-gui)。
 
 mock 组合集中在 `src/dev/parity-composition.tsx`；`src/main.tsx` 只按编译期入口标记动态加载它。产品 `App` 与 feature 公共入口不导入 dev/fixture，开发浮动工具独立挂载在产品 `#root` 之外。
 
@@ -38,7 +38,7 @@ mock 组合集中在 `src/dev/parity-composition.tsx`；`src/main.tsx` 只按编
 
 ## 团队修改规则
 
-1. 在共享页面、组件、样式中修改视觉和交互；开发期场景选择、数据来源说明、会话工具与模块索引只存在于独立浮动开发工具层（默认收起的右下浮动球，点击展开，Escape/外部点击关闭），位于产品 `#root` 之外，不进入正式构建。产品内常驻开发工具栏、底部模块索引、导航 `devLabels` 与 `.dev-preview-frame` 随 2026-11-09 dev/product 等价改造退役，不得恢复。
+1. 在共享页面、组件、样式中修改视觉和交互；开发期附加 UI 只在独立浮动开发工具层，规则见 [§1.3.1](ui-development-standard.zh-CN.md#single-gui)。
 2. 业务控制器负责操作状态、重试与结果确认；展示组件不直接调用 CLI、系统 API 或网络。
 3. 真实模式不得注入开发会话、模拟 Agent 或模拟凭据。未提供的数据标记未知，不能转换为“已连接”或零条记录。
 4. 新增状态同时检查开发场景与真实控制器。`unknown` 不等于失败，更不等于成功；保留原请求标识，避免重复发送。

@@ -86,7 +86,7 @@
 | 项目 | 本次取值 | 来源 |
 | --- | --- | --- |
 | 字体/字号 | `<token>` | `tokens.css` / 新设计 |
-| 颜色/tone | `<--ui-* 或旧 token>` | `tokens.css` |
+| 颜色/tone | `<--ui-*>` | `tokens.css`（旧 token 层已退役） |
 | 间距/圆角 | `<token>` | `tokens.css` |
 | 图标/头像 | `<复用现有或新增>` | `<源码>` |
 
@@ -108,12 +108,14 @@
 
 ### 4.4 响应式
 
+断点数值只引用 [设计与研发规范 §3.4](ui-development-standard.zh-CN.md) 的布局契约，这里不抄写。
+
 | 宽度/场景 | 行为 |
 | --- | --- |
 | 宽桌面 | `<列/栏宽/最大宽度>` |
-| 窄桌面（现有 1359px 契约如适用） | `<折叠/宽度变化>` |
-| 手机（现有 979px 契约如适用） | `<顶部导航/单列/安全区>` |
-| 很窄（现有 430px 契约如适用） | `<换行/隐藏非关键信息>` |
+| 窄桌面（§3.4 断点如适用） | `<折叠/宽度变化>` |
+| 手机（§3.4 外壳单列断点如适用） | `<顶部导航/单列/安全区>` |
+| 很窄（§3.4 契约如适用） | `<换行/隐藏非关键信息>` |
 | 长文本/200% 缩放 | `<换行/滚动/不溢出>` |
 
 如果改变现有断点或聊天三栏宽度，必须同时改契约测试并说明影响页面。不能重新引入 980px 桌面最小宽度。
@@ -147,7 +149,8 @@
 
 ### 5.1 允许修改
 
-- `<gui/src/pages/...>`
+- `<gui/src/app/...>`
+- `<gui/src/features/<模块>/...>`
 - `<gui/src/components/...>`
 - `<gui/tests/...>`
 - `<文档>`
@@ -241,35 +244,15 @@
 - [ ] 相对链接可解析；示例参数与真实源码一致。
 - [ ] `git diff --check` 通过。
 - [ ] 新 head 上的验证证据已更新；旧 head 的结果不能沿用。
-- [ ] PR 目标分支符合任务派单；不自行合入 `dev`。
+- [ ] PR 目标分支符合任务派单；合入按 CONTRIBUTING.md 的流程。
 
-PR 正文至少包含：
+PR 正文、声明行（`Submitted-by`、`Contract-Impact`、`Skill-Impact`、`## Architecture`、Design-PR/Issue）与合入流程按仓库
+[PR 模板](../../.github/PULL_REQUEST_TEMPLATE.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md) 与根
+[AGENTS.md「提交与 PR」](../../AGENTS.md#提交与-pr)，这里不另写样板。GUI 改动另在正文写明：
 
-```text
-Submitted-by: agent:<真实的发起 agent URI>
-
-## 动机
-<...>
-
-## 改动
-<...>
-
-## 验证
-<实际命令与结果>
-
-## 当前限制与未验证项
-<UNKNOWN/BLOCKED；fixture/real 区分>
-
-Contract-Impact: <none / 说明；改变已发布字段语义时同步 contract/>
-Skill-Impact: <none / 说明；改变 agent 操作方式时同步 skill/>
-```
-
-要求：
-
-- `Submitted-by` 首行写发起本次 PR 的真实 agent URI，不冒用审查者或他人身份。
-- `Contract-Impact`、`Skill-Impact` 必须如实；不能用 `none` 掩盖接口或操作方式变化。
+- 两个入口复用的共享视图路径与能力差异（§1.3.1）；
+- 数据来源（fixture / Contract Mock / 真实 daemon），以及未测项 UNKNOWN/BLOCKED；
 - 不包含 token、密钥、邀请材料、私有日志、个人绝对路径或本机用户名。
-- `dev` 合入由独立 verifier 完成；研发不代审、不代合、不改保护。
 
 ## 9. 最终检查清单
 

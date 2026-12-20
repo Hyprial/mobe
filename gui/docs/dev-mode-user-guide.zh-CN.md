@@ -86,7 +86,7 @@ macOS、Linux 用户在相应终端执行命令；Windows + WSL 用户可在 WSL
 mobe gui dev
 ```
 
-运行会启动网页与占位后端（不创建工作树、不自动安装依赖；`gui/node_modules` 缺失时先在该目录运行 `npm ci --ignore-scripts`），并调用浏览器打开预览。默认地址：
+运行会启动网页并接入 daemon（默认 driver 为 `daemon`；不创建工作树、不自动安装依赖；`gui/node_modules` 缺失时先在该目录运行 `npm ci --ignore-scripts`），并调用浏览器打开预览。默认地址：
 
 ```text
 http://localhost:4173/
@@ -180,7 +180,7 @@ git diff --check
 npm run verify
 ```
 
-`npm run verify` 包含类型检查、GUI 测试和构建。单次小样式调整无需反复运行完整验证；正式提交前按变更范围记录命令、结果和精确提交。自动测试通过不能代替浏览器效果检查。
+`npm run verify` 的范围见 `gui/package.json` 的 `verify` 脚本（远多于类型检查、测试和构建，含多项浏览器合同）；CI 只跑其中的 `build` 与 `test:unit`。单次小样式调整无需反复运行完整验证；正式提交前按变更范围记录命令、结果和精确提交。自动测试通过不能代替浏览器效果检查。
 
 确认后可交给 agent：
 
@@ -190,7 +190,7 @@ npm run verify
 报告提交 SHA、PR 链接、验证结果和未验证项。
 ```
 
-执行者在自己的分支上提交，并推送到独立命名的远程功能分支。PR 审核、合入权限及 CI 要求遵循当前工作流，不由 dev mode 自动处理。
+分支、PR 与合入按根 [AGENTS.md「提交与 PR」](../../AGENTS.md#提交与-pr) 执行，不由 dev mode 自动处理。
 
 ## 8. “预览生效”和“正式应用”的区别
 

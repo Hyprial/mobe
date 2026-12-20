@@ -43,12 +43,15 @@ requirements; source and tests remain authoritative.
 the same `App`, and the launcher-level driver selection (`daemon` vs
 `contract-mock`) plus the injected capabilities are the only intended
 differences. Product components must not branch on `import.meta.env.DEV`,
-`__MOBE_DEV_*` or build mode, and `firstRunWizardEnabled` is capability
-data, never a build-mode check. The dev-only surface is the independent
+`__MOBE_DEV_*` or build mode; page hiding is capability data, never a
+build-mode check. The dev-only surface is the independent
 floating tool layer (default-collapsed launcher ball, expand on click) mounted
 outside the product `#root`; it never alters product layout and never ships in
-a production build. Anti-regression is enforced by three gates wired into
-`gate-gui.yml`: `verify:dev-product-parity` (static import/env-branch gate),
+a production build. Anti-regression uses three gates (rules in
+[§1.3.1 of the UI standard](../../gui/docs/ui-development-standard.zh-CN.md#single-gui)).
+Only the artifact gate runs in CI, through `npm run build` in `gate`'s
+`gui-unit` job; the first two run locally only, CI does not run them:
+`verify:dev-product-parity` (static import/env-branch gate),
 `verify:dev-browser-parity` (dual-entry browser comparison plus floating-tool
 interaction; its production side runs a separate `dist-parity` test artifact,
 built with the same PROD build and DCE as the release bundle, explicit mock

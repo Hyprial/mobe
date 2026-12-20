@@ -14,7 +14,7 @@ node gui/scripts/check-module-boundaries.mjs --update-baseline
 node gui/scripts/check-module-boundaries.mjs --update-baseline --accept-new
 ```
 
-- `check:module-boundaries` 已纳入 `npm --prefix gui run verify` 的第一环。
+- `check:module-boundaries` 是 `npm --prefix gui run build` 与 `verify` 的第一环；`build` 在 `gate` 的 `gui-unit` 中运行，所以本门进 CI。
 - 退出码：`0` 通过；`1` 边界失败或拒绝更新；`2` baseline 文件本身不可用（未知键、非法 JSON、版本不符）。
   所有失败都是 fail closed：解析失败、读取失败、无法解析的 import 一律失败，不会静默放行。
 - `--gui-root` 供隔离测试指向合成树，日常不需要。
@@ -28,11 +28,11 @@ multiline import 与 JSX 内的动态 import 均被覆盖。相对路径与 `@/`
 | 规则键 | 含义 |
 |---|---|
 | `feature-structure` | `src/features/<module>/` 必须有显式 `index.ts` 与含至少一个代码文件的 `impl/` |
-| `cross-feature-deep-import` | 目标在 `src/features/<其他模块>/` 内的 import（静态/动态/type-only）必须精确指向该模块 `index.ts`，不得穿透 `impl/` 或子路径；模块内部相对导入不受限。该约束适用于 src 内所有消费者（pages、app、dev、其他 feature） |
+| `cross-feature-deep-import` | 目标在 `src/features/<其他模块>/` 内的 import（静态/动态/type-only）必须精确指向该模块 `index.ts`，不得穿透 `impl/` 或子路径；模块内部相对导入不受限。该约束适用于 src 内所有消费者（app、dev、其他 feature） |
 | `prod-imports-dev` | `src/dev/` 之外的源码不得引用 `src/dev/**`。唯一内置豁免：`src/main.tsx` 以动态 `import()` 加载开发组合（设计规则 5 明确允许） |
 | `src-imports-tests` | `src/`（含 `dev/`）任何文件不得引用 `gui/tests/**` |
 | `feature-index-exports-mock` | feature 公共 `index.ts` 不得 import/re-export 解析到 mock/fixture 的文件（路径或文件名含 mock/fixture 记号）、`src/dev/`、`src/fixtures/` 或 `gui/tests/` 的目标 |
-| `primitives-layering` | `src/components/primitives/` 不得依赖 `src/features/`、`src/pages/`、`src/dev/`、`src/state/`（业务状态） |
+| `primitives-layering` | `src/components/primitives/` 不得依赖 `src/features/`、`src/pages/`（已不存在，检查器仍保留该规则）、`src/dev/`、`src/state/`（业务状态） |
 | `base-layer-references-feature` | `src/client/`、`src/platform/` 不得反向引用 `src/features/` |
 
 语法错误（`parse-error`）与无法解析的引用（`unresolved-import`）是硬失败，**不能**进 baseline。
@@ -45,6 +45,8 @@ multiline import 与 JSX 内的动态 import 均被覆盖。相对路径与 `@/`
 - **新增违规**（当前出现、baseline 未登记）→ 失败，列出 `NEW` 项；必须改代码，或走下面的显式登记流程。
 - **stale 例外**（baseline 有、当前已消除）→ 同样失败，列出 `STALE` 项；B2/B4/C 阶段消除例外后必须收缩 baseline。
 - 完全一致 → 通过。baseline 每条规则的例外数会打印在输出里，评审时可对照只减不增。
+
+检查器只比对树内的 baseline，不读基线分支：同一 PR 用 `--accept-new` 写入新例外，检查照样通过。“只减不增”靠评审逐条核对 baseline diff，不是 CI 强制。
 
 更新流程（可审查、不可静默并入）：
 

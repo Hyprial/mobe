@@ -1,6 +1,6 @@
 # GUI 深模块结构迁移计划
 
-状态：WIP。目标分支为 `dev`，基线为 `e8d38384372e06a14601090fece5833beeb92b58`。
+当前状态：已实现（迁入 GitHub 前在内部仓库完成，无公开 PR 号；13 个 feature 均为 `index.ts + impl/`，`gui/config/module-boundary-baseline.json` 各规则为空）。下文是 2026-11-08 的计划原文，保留为历史；原基线 `e8d38384372e06a14601090fece5833beeb92b58`。
 
 ## 背景与目标
 
@@ -42,7 +42,7 @@ gui/src/
   styles/
 ```
 
-`pages/` 逐步缩减为路由组合或由 feature 公共入口替代；`state/` 只保留跨页面 UI 状态，业务状态归入所属 feature。`server/` 继续保持 Node 宿主边界，不套 React feature 结构。
+`pages/` 逐步缩减为路由组合或由 feature 公共入口替代；`state/` 只保留跨页面 UI 状态，业务状态归入所属 feature。`server/` 继续保持 Node 宿主边界，不套 React feature 结构（已失效：Node host 于 2026-11-16 删除，`gui/server/` 已不存在）。
 
 ## 依赖规则
 

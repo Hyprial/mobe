@@ -7,19 +7,15 @@ description: "GUI 工作方式入口：业务线分工、fixtures 规则与开�
 
 ## 当前启动与原生壳
 
-- 启动只有一条路径：`mobe gui`；`mobe gui dev` 等价于 `mobe gui --with-dev-tools --live-source`；
-  开发工具层只在 `--with-dev-tools` 下提供；`mobe gui start|status|stop|upgrade` 返回 `INVALID_ARGUMENT`。
-  daemon 驱动下会话 host 在自己的进程内提供 `request_http`，`mobe gui` 只起一个 Python 子进程；启动记录的
-  `backend_pid` 为 `null`、`backend_endpoint` 为空串，只有 `contract-mock` 驱动另起 Node 子进程。
-  参数、准入、启动记录与开发模式见 `docs/guides/gui-dev-mode.md`。
-- daemon 先行：daemon 是唯一常驻后端。`mobe gui` 在 home 的每种状态下都先确保 daemon（前提：home 目录已存在且为私有，否则先报 `GUI_HOME_NOT_INITIALIZED` / `GUI_HOME_UNSAFE`；无 owner 的 home
-  启动 bootstrap daemon）；关闭 GUI 不停 daemon（用 `mobe daemon stop`）；登录、登出时 principal 在原 GUI 进程内换绑，
-  origin 不变。不要在 GUI 之前手工 `daemon run`，也不要把“daemon 没起”当作准入错误去绕。
+- 启动只有 `mobe gui`（`mobe gui dev` = `--with-dev-tools --live-source`）。参数、源选择、准入、进程与启动记录
+  只以 `docs/guides/gui-dev-mode.md` 为准，这里不复述。
+- daemon 先行：`mobe gui` 自己确保 daemon，关闭 GUI 不停 daemon；见
+  `docs/guides/gui-dev-mode.md#login-logout-and-the-daemon`。不要在 GUI 之前手工 `daemon run`。
 - 最小原生壳在 `clients/native/`（`launcher`、`src-tauri`），打包在 `packaging/clients/`（见该目录 README 与
   `scripts/build/package-macos-shell.sh`）。壳运行 `mobe gui --no-open --json --port 0 --stdin-stop`，只负责窗口、
   单实例与监督该子进程，不持有 GUI/backend/session/inbox 权威，也不启动或停止 daemon。
-- 旧独立 GUI（`src/gui`）与旧 Tauri 外壳（`app`）已不在仓库里，不恢复；恢复范围与责任见
-  `docs/design/gui-retirement-restore-ledger-2026-10-27.md`，设计与进度见 `docs/design/gui-single-launch-2026-11-14.md`。
+- 旧 `src/gui` 与 `app` 已退场、不恢复（`docs/reference/decisions.md#d-legacy-gui`）；单入口设计见
+  `docs/design/gui-single-launch-2026-11-14.md`。
 
 ## 业务线工作（当前）
 
@@ -89,8 +85,8 @@ Agent 平台绑定中的消息路由走 `adapter.routes.list/candidates/add/remo
 根 `gui/` 的 13 个业务模块现已统一使用显式 `index.ts` 公共面和承载实际实现的 `impl/`；
 不提交空 `.gitkeep`，跨 feature 不穿透 `impl/`。`settings` 是 `user-settings` 的现行源码目录，
 `dev/` 是开发预览、mock 与共享开发 fixtures 的现行根目录。`npm --prefix gui run check:module-boundaries`
-及 `gui/config/module-boundary-baseline.json` 是结构例外的事实源；`App` 组合根等当前例外只减不增，
-收尾分工见 `docs/design/gui-deep-module-structure-2026-11-08.md`。
+及 `gui/config/module-boundary-baseline.json` 是结构例外的事实源（当前为空）。baseline 只减不增靠评审：
+检查器只比对树内 baseline，不读基线分支；见 `gui/docs/module-boundaries.md`。
 
 ## 仍然适用的通用规则
 

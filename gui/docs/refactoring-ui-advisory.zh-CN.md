@@ -94,9 +94,8 @@ npm --prefix gui run check:refactoring-ui -- --base origin/dev --annotations
 - 无参数：输出三层的规则计数与命中最多的文件。
 - `--verbose`：逐条列出 `文件:行 [规则] 声明`。
 - `--layer base|composite|page`：只看一层。
-- `--base <ref>`：只报告相对 `<ref>` 新增行上的命中；CI 用它给 PR 发 `::warning` 注解。
-- `--strict`：有命中即退出 1。CI 当前不传此参数。
+- `--base <ref>`：只报告相对 `<ref>` 新增行上的命中；加 `--annotations` 时输出 `::warning` 注解格式。
+- `--strict`：有命中即退出 1。
 
-CI 位置：`.github/workflows/gate-gui.yml` 的 “Remind on Refactoring UI findings” 步骤，`continue-on-error: true`。
-升级为门禁时在该步骤加 `--strict` 并去掉 `continue-on-error`，其余不变。
+CI 位置：无。本检查只在本地运行，CI 未接入（原 `gate-gui.yml` 的提示步骤已随该 workflow 删除）。
 规则测试见 `gui/tests/tooling/refactoring-ui-check.test.mjs`。
