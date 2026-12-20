@@ -78,9 +78,11 @@ describe('agents route module in the shell', () => {
   it('returns from optional setup to the unsubmitted Agent draft', async () => {
     const { create, start, send } = await directory();
     fireEvent.click(screen.getByRole('button', { name: '配置 AI 引擎' }));
-    const dialog = within(await screen.findByRole('dialog', { name: '添加本机模型账号' }));
-    fireEvent.click(dialog.getByRole('radio', { name: 'Pi' }));
-    expect(await dialog.findByText('未安装')).toBeVisible();
+    const box = await screen.findByRole('dialog', { name: '添加本机模型账号' });
+    const dialog = within(box);
+    expect(await dialog.findByRole('button', { name: '添加供应商' })).toBeVisible();
+    expect(dialog.queryByRole('radio')).toBeNull();
+    expect(box).not.toHaveTextContent(/AI 引擎|Harness|未安装/);
     fireEvent.click(dialog.getByRole('button', { name: '返回 Agent' }));
     expect(screen.getByLabelText(/^名字/)).toHaveValue('worker');
     expect(create).not.toHaveBeenCalled();

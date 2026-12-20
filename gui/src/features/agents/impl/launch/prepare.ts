@@ -3,6 +3,9 @@
  * - `launchBlocker` is the synchronous part of `prepareLaunch`: from the published cell alone it names why 启用 cannot
  *   start (no harness, or several harnesses and no entry), so the panel can say it under the switch before any click.
  *   Reasons that need the member read (model, binding, Pi directory) still come only from `prepareLaunch`.
+ * - `harnessChoiceHint` is the contract's 「给 <名> 选一个 harness」 state (no `preferredHarness` on the row, no `kind`
+ *   on the entry harness: a fresh main Agent or any Agent after `agent.reset`). It is only said, never blocks the
+ *   switch, because a stored model binding can still name the harness at start.
  * - Reason texts use the journey's words (harness, 默认 harness, 「运行」) and never 「入口成员」.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -42,6 +45,16 @@ export const START_NO_HARNESS = '还没有 harness，请先选一个 harness';
 
 export function startNoEntry(harnessCount: number): string {
   return `有 ${harnessCount} 个 harness，请先选默认 harness`;
+}
+
+/** 「给 <名> 选一个 harness」 when neither the row nor the entry harness names a harness yet. */
+export function harnessChoiceHint(cell: CellDocument, preferredHarness: string | null | undefined, name: string): string | null {
+  if (preferredHarness) return null;
+  const draft = draftFromCell(cell);
+  const entry = effectiveEntry(draft);
+  if (!entry) return null;
+  const kind = draft.members.find((member) => member.ref === entry)?.data?.kind;
+  return typeof kind === 'string' && kind ? null : `给 ${name} 选一个 harness`;
 }
 
 /** Why the published cell alone cannot start, or null when only the member read can tell. */
