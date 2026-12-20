@@ -1,6 +1,6 @@
 # 三轨五端同发与 install.sh 安装桌面 app（2026-12-20）
 
-状态：签名环境已由负责人裁定（2026-12-20，见第 2 节）；其余各题列出选项和推荐，待负责人选择。本文只是设计，不改 workflow、脚本或产品代码。
+状态：已裁定（2026-12-20）。签名环境与三轨范围见第 2 节；其余各题负责人全部采用本文的推荐（第 10 节）。Windows 签名服务商留待以后选择。本文只是设计，不改 workflow、脚本或产品代码。
 
 关联：#1473（internal 同步发布五端；设计子议题 #1481，实现子议题 #1482）、#1474（macOS 上 install.sh 同时安装 mobe.app；设计子议题 #1483，实现子议题 #1484）。决策索引：[d-five-platform-release](../reference/decisions.md#d-five-platform-release)。
 
@@ -42,6 +42,8 @@
 3. stable 保留人工、经审批的正式发布。
 
 “每次审批还是不设审批”不再是待选问题。下文第 4 节只设计环境的形状和风险控制。
+
+同日负责人第二次裁定：五端同步发布的方案全部采用本文的推荐；证书与密钥由人机协同角色在负责人已登录的浏览器中代办，需要负责人本人的步骤（双重认证、Account Holder 权限）由负责人完成。
 
 ## 3. 问题一：总入口与编排
 
@@ -86,7 +88,7 @@
 
 ### wheel 字节统一（建议随第二阶段做）
 
-让 `package-clients.yml` 的桌面作业接受 `wheel-release` 的 stage 绑定（run ID、attempt、artifact ID、清单摘要），直接用那三份 wheel 作为内嵌种子，不再自己构建。这样一个版本的每个平台只有一份 wheel 摘要，doctor 和清单都能按字节比对。负责人选择 B 后再决定是否在第一版就做。
+让 `package-clients.yml` 的桌面作业接受 `wheel-release` 的 stage 绑定（run ID、attempt、artifact ID、清单摘要），直接用那三份 wheel 作为内嵌种子，不再自己构建。这样一个版本的每个平台只有一份 wheel 摘要，doctor 和清单都能按字节比对。已裁定：作为 P2b，在 P2 之后做。
 
 ## 4. 问题二：internal / nightly 的自动签名环境（已裁定，设计形状）
 
@@ -112,11 +114,33 @@
 ### 4.3 各端的签名身份
 
 - **macOS。** 为自动轨道另申请一张 Developer ID Application 证书，并另建一个公证用 API key，都放在 `macos-auto-signing`。stable 继续用 `release-signing` 里原有的证书和 key。两张证书属于同一个 Team ID，Gatekeeper 和 install.sh 的 Team ID 校验对两者一视同仁。自动轨道的凭据泄漏时，只撤销这一张证书和这一个 key，不影响 stable 的签名链。Apple 对同一团队 Developer ID 证书的数量上限，以及撤销证书对已发布 app 的影响，在实施时按 Apple 当时的规则核对；本文不预设。
-- **Windows。** 仓库今天没有代码签名证书（五端设计的 S4b）。现行行业规则要求代码签名私钥保存在硬件或云端 HSM 中，因此 CI 签名应使用云端签名服务。推荐用 OIDC 联合身份，联合凭据的 subject 绑定 `repo:<org>/<repo>:environment:windows-auto-signing`：只有在这个环境里运行的作业才能换到签名令牌，环境里不存放长期 secret。选哪家服务、证书类型（OV / EV）由负责人决定；到位之前 Windows 签名为 **BLOCKED**，Windows 安装包继续标为未签名发布，不阻塞五端整体（清单逐端记录签名状态）。
+- **Windows。** 仓库今天没有代码签名证书（五端设计的 S4b）。现行行业规则要求代码签名私钥保存在硬件或云端 HSM 中，因此 CI 签名应使用云端签名服务。推荐用 OIDC 联合身份，联合凭据的 subject 绑定 `repo:<org>/<repo>:environment:windows-auto-signing`：只有在这个环境里运行的作业才能换到签名令牌，环境里不存放长期 secret。已裁定采用云端签名 + OIDC；服务商与证书类型（OV / EV）留待以后选择；到位之前 Windows 签名为 **BLOCKED**，Windows 安装包继续标为未签名发布，不阻塞五端整体（清单逐端记录签名状态）。
 - **Android。** 不变，继续用 `android-candidate` 与持久密钥（KP-473）。stable 的 Android 是否换用单独的发布密钥属于第 8 节。
-- **iOS。** 为 `ios-auto-upload` 另建一个 App Store Connect API key，取能上传构建的最低角色（具体角色在实施时按 Apple 当时的权限表核对）。Apple Distribution 证书与描述文件可以与 stable 共用一份副本，也可以另申请一张，推荐另申请，原因与 macOS 相同。该环境只用于 TestFlight 内部测试；提交 App Store 审核不在本设计范围内。
+- **iOS。** 为 `ios-auto-upload` 另建一个 App Store Connect API key，取能上传构建的最低角色（具体角色在实施时按 Apple 当时的权限表核对）。Apple Distribution 证书与描述文件已裁定另申请一张，并另建描述文件 `mobe CI App Store Auto`，原因与 macOS 相同。该环境只用于 TestFlight 内部测试；提交 App Store 审核不在本设计范围内。
 
-### 4.4 剩余风险与控制
+### 4.4 环境中的 secret 与变量名
+
+新环境沿用 `release-signing` 里已有的 secret 名，workflow 只需按轨道切换 `environment:`，取值步骤不变。值由人机协同角色按 P1 操作手册写入，不进入仓库、终端输出或对话。
+
+| 环境 | 类型 | 名称 | 内容 |
+| --- | --- | --- | --- |
+| `macos-auto-signing` | secret | `MACOS_DEVELOPER_ID_P12_BASE64` | 自动轨道 Developer ID Application `.p12` 的 base64 |
+| `macos-auto-signing` | secret | `MACOS_DEVELOPER_ID_P12_PASSWORD` | 该 `.p12` 的导出密码 |
+| `macos-auto-signing` | secret | `APPLE_NOTARY_API_KEY_P8_BASE64` | 公证用 Team API key `.p8` 的 base64 |
+| `macos-auto-signing` | secret | `APPLE_NOTARY_API_KEY_ID` | 该 key 的 Key ID |
+| `macos-auto-signing` | secret | `APPLE_NOTARY_API_ISSUER_ID` | Team Keys 页的 Issuer ID |
+| `ios-auto-upload` | secret | `IOS_DIST_CERT_P12_BASE64` | 自动轨道 Apple Distribution `.p12` 的 base64 |
+| `ios-auto-upload` | secret | `IOS_DIST_CERT_PASSWORD` | 该 `.p12` 的导出密码 |
+| `ios-auto-upload` | secret | `IOS_APPSTORE_PROFILE_BASE64` | 绑定该证书的 App Store 描述文件的 base64 |
+| `ios-auto-upload` | secret | `ASC_API_KEY_P8_BASE64` | 上传用 Team API key `.p8` 的 base64 |
+| `ios-auto-upload` | secret | `ASC_API_KEY_ID` | 该 key 的 Key ID |
+| `ios-auto-upload` | secret | `ASC_API_ISSUER_ID` | Team Keys 页的 Issuer ID |
+| `ios-auto-upload` | variable | `APPLE_TEAM_ID` | Apple Developer Team ID（不是 secret） |
+| `ios-auto-upload` | variable | `IOS_APPSTORE_PROFILE_NAME` | 新描述文件的名称：`mobe CI App Store Auto` |
+
+`IOS_APPSTORE_PROFILE_NAME` 是新增的变量。今天的描述文件名 `mobe CI App Store` 写死在 `scripts/build/ios-package/app-store.sh` 和 `testflight.yml` 中；P1 要改为从变量读取，`release-signing` 中设同名变量，值为原名称。`windows-auto-signing` 在服务商选定后另行设计，不存放长期 secret。
+
+### 4.5 剩余风险与控制
 
 - **核心风险：** 任何进入 dev 并被晋升到 internal 或 nightly 的提交，会在一天之内被自动签名、公证，并分发到内测用户；其中也包括 workflow 文件本身。真正的边界在仓库之外：dev 的分支保护（必须经 PR、必须过 CI），以及谁能合入 dev。KP-100 的结论仍然成立：仓库里的条件判断与策略测试只防误开启，不是安全边界。这一点要写进 KP-100 的状态更新。
 - **dev 的 workflow 改动：** 建议在 GitHub ruleset 中，对 `.github/workflows/**`、`scripts/build/**` 和 `packaging/clients/sign_bundle.py` 要求 CODEOWNERS 审查。本仓库的 gh 操作共用同一个 owner 账号，这条在技术上不能区分审查人，只是一道约定上的关口，这里如实写明。
@@ -182,7 +206,7 @@
 
 **回执：** `install.json` 增加 `app` 块，字段为 `status`（`installed`、`unchanged`、`deferred`、`missing`、`skipped`、`failed`）、`path`、`version`、`sourceCommit`、`dmg_sha256`、`team_id`。实施前核对原生壳读取回执时容忍新增字段；契约随同 PR 更新。
 
-**app 安装失败不改变 CLI 的结果：** CLI 已装好并写了回执，app 步骤失败只打印原因、回执记 `failed`，退出码非 0。是否改为 0 由负责人选（推荐非 0，让自动化看得到）。
+**app 安装失败不改变 CLI 的结果：** CLI 已装好并写了回执，app 步骤失败只打印原因、回执记 `failed`，退出码非 0。已裁定为非 0，让自动化看得到。
 
 **随之要改的打包件：**
 
@@ -223,15 +247,15 @@
 
 - **流程：** `release-desktop.yml` 在 tag 与 stable 晋升之后，用 `track=stable` 派发同一个编排器。审批仍在人工入口上：`release-tag.yml`、`pypi` 环境、`release-desktop.yml` 的派发，以及 `release-signing`。stable 的 macOS 签名继续在 `release-signing` 中、使用 stable 自己的证书。
 - **wheel：** stable 的 wheel 已经在 tag 前发布，编排器对 stable 跳过 wheel 的提交点。stable 的提交点是 `release/stable.json`（今天已由 `release-desktop.yml` 写入），推迟到五端都完成后再写。
-- **iOS：** stable 的 iOS 仍是上传 TestFlight（同一个内测群组，或另建一个 stable 群组，由负责人选）。[d-testflight](../reference/decisions.md#d-testflight)「iOS 只经 TestFlight 内部测试」不变；提交 App Store 上架是另一个决定，不在本设计范围内。
-- **Android：** APK 附到 `v<VERSION>` Release，并镜像到 `desktop/stable/<VERSION>/`。stable 继续用持久候选密钥还是另建发布密钥，由负责人选。推荐暂用同一把：换密钥会让所有设备再卸载一次（KP-473）。
+- **iOS：** stable 的 iOS 仍是上传 TestFlight（已裁定：同一个内测群组）。[d-testflight](../reference/decisions.md#d-testflight)「iOS 只经 TestFlight 内部测试」不变；提交 App Store 上架是另一个决定，不在本设计范围内。
+- **Android：** APK 附到 `v<VERSION>` Release，并镜像到 `desktop/stable/<VERSION>/`。已裁定沿用持久候选密钥：换密钥会让所有设备再卸载一次（KP-473）。
 - **改动：** 发布规则第 2 节第 8、9 步要随之改写，新增 Android 与 iOS 两端的核对和真机验收项。这些在实施 PR 中修改，本 PR 不改。
 
 ## 9. 分阶段计划与实现议题
 
 | 阶段 | 内容 | 依赖 | 拟建 impl 子议题 |
 | --- | --- | --- | --- |
-| P1 | 建立 `macos-auto-signing`、`ios-auto-upload`（负责人在 GitHub 设置中操作，另申请证书与 key）；`package-clients.yml` 允许 internal/nightly 使用 `signing=formal` 并走新环境；`testflight.yml` 按轨道选择环境；扩展签名策略测试；更新 KP-100 | 本设计合入 | #1473：自动轨道签名环境与策略固定 |
+| P1 | 建立 `macos-auto-signing`、`ios-auto-upload`（负责人在 GitHub 设置中操作，另申请证书与 key）；`package-clients.yml` 允许 internal/nightly 使用 `signing=formal` 并走新环境；`testflight.yml` 按轨道选择环境，描述文件名改由 `IOS_APPSTORE_PROFILE_NAME` 变量提供；扩展签名策略测试；更新 KP-100 | 本设计合入 | #1473：自动轨道签名环境与策略固定 |
 | P2 | 编排器 `track-release.yml`（由 `internal-publish.yml` 演进）、清单契约、提交点顺序、按端续跑；`release` 作业去掉 `--clobber`；nightly 晋升改派编排器；`bootstrap-manifest.json` 的 track 跟随打包轨道 | P1 | #1473：三轨五端编排器与发布清单 |
 | P2b | 桌面包复用 wheel-release 的 stage wheel（可选） | P2 | #1473：桌面包种子与 R2 wheel 字节统一 |
 | P3 | R2 `desktop/<track>/<version>/` 写入与保留期；Info.plist 三个新键；install.sh 在 macOS 上安装 app；回执 `app` 块与契约 | P2 | #1474：install.sh 在 macOS 安装 mobe.app |
@@ -242,14 +266,14 @@
 
 每个实现 PR 都按 `Design-PR` 引用本设计，并按 AGENTS.md 跑焦点测试与静态门。真实签名、公证、TestFlight 上传和真机安装在实施时逐项报告 PASS / FAIL / BLOCKED，编排成功不代替真机结果。
 
-## 10. 待负责人选择
+## 10. 负责人裁定（2026-12-20：全部采用推荐）
 
-| 题 | 推荐 | 备选 |
+| 题 | 裁定（采用的推荐） | 未采用的备选 |
 | --- | --- | --- |
 | 编排方式 | B 派发并等待的编排器 | A `workflow_call`；C 并入 `package-clients` |
 | 签名环境的划分 | 每端一个环境 | 一个合并环境 |
-| 自动轨道是否另用一套 Apple 凭据 | 另申请 Developer ID 证书、公证 key、上传 key | 与 stable 共用 |
-| Windows 签名服务 | 云端签名 + OIDC，由负责人选服务商 | 暂不签名 |
+| 自动轨道是否另用一套 Apple 凭据 | 另申请 Developer ID 证书、Apple Distribution 证书与描述文件、公证 key、上传 key | 与 stable 共用 |
+| Windows 签名服务 | 云端签名 + OIDC；服务商留待以后选择 | 暂不签名 |
 | 桌面包安装来源 | R2 `desktop/<track>/<version>/` | GitHub 预发布 Release |
 | wheel 已前进但没有 DMG | CLI 成功、跳过 app、退出码 0 | 整体失败 |
 | app 安装失败的退出码 | 非 0 | 0 |
