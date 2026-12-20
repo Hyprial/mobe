@@ -14,6 +14,10 @@
 #   caller's ``waiter.done`` so callers returning from ``apply_remote`` do not
 #   race ahead of custody settlement; an abandoned owner fails queued/deferred
 #   commands immediately without submitting new effect work.
+# Decision record (#1547 G5, design gui-polls-and-write-locks §B.5 item 2):
+# - ``_space_command_scope`` wraps one command inside the worker's single
+#   space-lock hold, so per-command bookkeeping (the registry's pin scope and
+#   snapshot publication) never takes the space lock a second time.
 from __future__ import annotations
 
 
@@ -29,6 +33,7 @@ import uuid
 
 import weakref
 
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Callable, Mapping
 
 
@@ -219,6 +224,12 @@ class FacadeSpaceState:
         raise TypeError(f"unsupported OrgSpace operation: {type(operation).__name__}")
 
 
+    def _space_command_scope(self, space_id: str, operation: object) -> AbstractContextManager[None]:
+        """Hook: bracket one command inside its space-lock hold."""
+
+        return nullcontext()
+
+
     def _execute_space_state(
         self, space_id: str, command: _SpaceStateCommand
     ) -> _SpaceStateOutcome:
@@ -228,7 +239,7 @@ class FacadeSpaceState:
         try:
             authority_lock = self._lock if space_id == "__directory__" else self._space_lock(space_id)
             outcome: _SpaceStateOutcome
-            with authority_lock:
+            with authority_lock, self._space_command_scope(space_id, command.operation):
                 try:
                     value = self._execute_space_operation(command.operation)
                     outcome = _SpaceStateOutcome(value=value)
