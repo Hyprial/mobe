@@ -18,7 +18,7 @@ async function connected() {
 
 it('returns from organisation settings to the same unsubmitted group form', async () => {
   await connected();
-  fireEvent.click(screen.getByRole('button', { name: '新建' }));
+  fireEvent.click(within(screen.getByRole('toolbar', { name: '工具' })).getByRole('button', { name: '新建' }));
   fireEvent.click(screen.getByRole('menuitem', { name: '新建群聊' }));
   fireEvent.change(await screen.findByLabelText('群聊名称'), { target: { value: '校对草稿' } });
   fireEvent.click(screen.getByRole('button', { name: '前往组织设置' }));
@@ -34,7 +34,7 @@ it('returns from organisation settings to the same unsubmitted group form', asyn
 
 it('limits global creation to entities and locates services in the footer', async () => {
   await connected();
-  fireEvent.click(screen.getByRole('button', { name: '新建' }));
+  fireEvent.click(within(screen.getByRole('toolbar', { name: '工具' })).getByRole('button', { name: '新建' }));
   expect(screen.getAllByRole('menuitem').map(row => row.textContent)).toEqual(['创建 Agent', '新建群聊']);
   fireEvent.keyDown(document, { key: 'Escape' });
   const services = screen.getByRole('button', { name: '服务' });
