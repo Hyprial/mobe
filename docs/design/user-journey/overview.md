@@ -36,16 +36,16 @@ P0–P8 是电脑操作，M0–M5 是手机操作。编号用于引用，同一�
 | 日期 | 修改摘要 | 关联 Issue | 版本 |
 | --- | --- | --- | --- |
 | 2026-12-20 | 按 owner 裁定改写：手机离不开电脑，课程问答经配对电脑；“AI 引擎 / 接入 AI”改为默认 harness 与本机模型账号。链接 Agent 配置与手机配对两份旅程。原要求在标注中保留 | [#1345](/../../issues/1345) · [裁定](#owner-裁定-2026-12-20) | 当前页 |
-| 2026-12-20 | P6 补充分享前试问。沿用原编号 | [#1345](/../../issues/1345) | [83664f69f](/../../blob/83664f69f5d0c3c19c5fde78f1eb3d7fbf71bc58/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 各版共用一份数据需求，旅程步骤不变 | [#1345](/../../issues/1345) | [d1287515d](/../../blob/d1287515d9be2cb15d28485553d00cdd64c0e8c6/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 手机首版调整为 0.6.0。补充各版数据核对要求 | [#1346](/../../issues/1346) | [95d447ea1](/../../blob/95d447ea15f42a3782756facf6ed7b422ea8dcd2/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 新增不依赖个人电脑的课程问答与恢复标准 | [#1340](/../../issues/1340) | [cb90562eb](/../../blob/cb90562ebb03fcc1739beee65b0f67c639f98eec/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 将四项通用验证材料归入 overview_materials，操作和通过标准不变 | [#1345](/../../issues/1345) | [83f50acb8](/../../blob/83f50acb8caeba337ca96579d15f2f9ab9821a5c/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 按已确认的手机首版方案更新电脑分流、配对与跨端验收 | [#1340](/../../issues/1340) | [cbdd12840](/../../blob/cbdd128400cd68357a29f89f765f613083191e3d/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 明确总旅程与场景的维护方式，更新课堂入口 | [#1345](/../../issues/1345) | [1aa7e7b87](/../../blob/1aa7e7b876a5615e97c07b2f8e44343fc5c3678b/docs/design/user-journey/overview.md) |
-| 2026-12-20 | 补充 P7 找回服务并用于新任务的路径 | [#1345](/../../issues/1345) | [e52c0e27f](/../../blob/e52c0e27f5f69b154df6e0803a7ecb9b534fd903/docs/design/user-journey/overview.md) |
-| 2026-12-19 | 分开通用操作与课堂场景，六项取舍恢复为待确认 | [#1345](/../../issues/1345) | [4d067aba3](/../../blob/4d067aba374747306a4f089a835a480d82c8752b/docs/design/user-journey/overview.md) |
-| 2026-12-19 | 首次整理两端旅程。此版对手机范围的判断已撤回 | [#1340](/../../issues/1340) | [80bcd06ce](/../../blob/80bcd06ced260e50ae5a30378c8fc043d1f7fec8/docs/design/user-journey/overview.md) |
+| 2026-12-20 | P6 补充分享前试问。沿用原编号 | [#1345](/../../issues/1345) | [d1ad627c2](/../../blob/d1ad627c2f740e3390bd7f6d069c2abf9723bac4/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 各版共用一份数据需求，旅程步骤不变 | [#1345](/../../issues/1345) | [385ca1824](/../../blob/385ca18244018e53795113b6ba675149bee1aff9/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 手机首版调整为 0.6.0。补充各版数据核对要求 | [#1346](/../../issues/1346) | [53248664c](/../../blob/53248664ccf584e99ef6ea4358815069ead4d71d/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 新增不依赖个人电脑的课程问答与恢复标准 | [#1340](/../../issues/1340) | [c365be05a](/../../blob/c365be05a9ff9d65162d8e7836626d4ec69a805d/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 将四项通用验证材料归入 overview_materials，操作和通过标准不变 | [#1345](/../../issues/1345) | [f1181c2c6](/../../blob/f1181c2c61a17992e317fec08f8c40323b1abf01/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 按已确认的手机首版方案更新电脑分流、配对与跨端验收 | [#1340](/../../issues/1340) | [559903486](/../../blob/559903486935b8376a4566f21efdb50b2dd68f56/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 明确总旅程与场景的维护方式，更新课堂入口 | [#1345](/../../issues/1345) | [1a51561e1](/../../blob/1a51561e102a86f04a54f04ea0a98dc5e411114c/docs/design/user-journey/overview.md) |
+| 2026-12-20 | 补充 P7 找回服务并用于新任务的路径 | [#1345](/../../issues/1345) | [d8568d0d2](/../../blob/d8568d0d2d00582364bceee64f0d5661a4673b32/docs/design/user-journey/overview.md) |
+| 2026-12-19 | 分开通用操作与课堂场景，六项取舍恢复为待确认 | [#1345](/../../issues/1345) | [01ce5df86](/../../blob/01ce5df866befc5bb8498a16cf7fba4e4b790d86/docs/design/user-journey/overview.md) |
+| 2026-12-19 | 首次整理两端旅程。此版对手机范围的判断已撤回 | [#1340](/../../issues/1340) | [e2cfd6f46](/../../blob/e2cfd6f463c52549787ae2c63ff295f0490d88b1/docs/design/user-journey/overview.md) |
 
 在仓库根目录运行 `git log --follow -- docs/design/user-journey/overview.md` 查看提交历史。一次合并若只保留一个提交，可从上表打开合并前的快照。
 
