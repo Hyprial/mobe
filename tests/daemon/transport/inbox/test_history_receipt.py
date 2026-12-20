@@ -193,6 +193,80 @@ def test_a_local_edit_cannot_reuse_the_original_device_receipt(people, monkeypat
         assert "deliveryReceipt" not in edited
 
 
+@pytest.mark.parametrize("terminal", ["delivered", "expired"])
+def test_late_receipt_wakes_the_sender_document_only_after_commit(people, monkeypatch, terminal):
+    app, receiver = people
+    receipt = send(app, settle=False)
+    head, = app.handle("conversations.list", {"from": ALICE})["conversations"]
+    assert "deliveryReceipt" not in history(app, receipt)
+    service = app._inbox_coordinator._active_handler._service
+    notices = []
+
+    def notify(document, *, reset):
+        notices.append((document, reset, service._db.in_transaction))
+
+    monkeypatch.setattr(app._subscriptions, "history", notify)
+    monkeypatch.setattr(service, "_on_history_commit", app._notify_inbox_history)
+    pending, = app._inbox.outbox_items()
+    now = pending.expires_at_ms if terminal == "expired" else pending.next_attempt_ms + 1
+    app._inbox.retry_due(now_ms=now)
+    assert history(app, receipt)["deliveryReceipt"] == terminal
+    app._inbox.retry_due(now_ms=now + 1)
+    assert notices == [(head["conversationId"], True, False)]
+    assert not app._inbox.outbox_items()
+    if terminal == "delivered":
+        assert "deliveryReceipt" not in history(receiver, receipt, BOB)
+
+
+def test_history_notification_failure_cannot_undo_a_confirmed_delivery(people, monkeypatch):
+    app, receiver = people
+    receipt = send(app, settle=False)
+    pending, = app._inbox.outbox_items()
+    service = app._inbox_coordinator._active_handler._service
+    attempted = []
+
+    def unavailable(message):
+        attempted.append(message.message_id)
+        raise RuntimeError("subscription unavailable")
+
+    monkeypatch.setattr(service, "_on_history_commit", unavailable)
+    app._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    assert not app._inbox.outbox_items()
+    assert history(app, receipt)["deliveryReceipt"] == "delivered"
+    assert history(receiver, receipt, BOB)["message"] == "body question"
+    assert attempted == [receipt["messageId"]]
+
+
+@pytest.mark.parametrize("agent", [False, True])
+def test_service_receipt_refresh_is_limited_to_human_senders(tmp_path, agent):
+    from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport
+    from mobe.kernel import canonical_agent_uri
+    from tests.daemon.transport.inbox.test_user_direct import question
+
+    notices = []
+    transport = MemoryDeliveryTransport()
+    msg = question()
+    if agent:
+        msg = replace(msg, sender=canonical_agent_uri("owner", "node", "assistant"),
+                      reply_device="agent-dm:" + "a" * 64)
+        assert msg.agent_direct
+    service = InboxService(tmp_path / "sender", transport, on_history_commit=notices.append)
+    try:
+        assert service.submit(msg, now_ms=100).queued
+        assert len(notices) == 1
+        notices.clear()
+        pending, = service.outbox_items()
+        service.retry_due(now_ms=pending.next_attempt_ms + 1)
+        assert not notices
+        transport.confirm_direct(msg.message_id)
+        pending, = service.outbox_items()
+        service.retry_due(now_ms=pending.next_attempt_ms + 1)
+        assert not service.outbox_items()
+        assert [m.message_id for m in notices] == ([] if agent else [msg.message_id])
+    finally:
+        service.close()
+
+
 def test_history_batches_only_the_requested_page_and_never_resends(people, monkeypatch):
     app = people[0]
     for key in ("first", "second", "third"):

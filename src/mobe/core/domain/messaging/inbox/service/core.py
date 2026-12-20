@@ -787,6 +787,7 @@ class InboxServiceCoreMixin:
                 self._db.execute(
                     "DELETE FROM outbox WHERE message_id = ?", (message.message_id,)
                 )
+            self._receipt_committed(message)
             return True
         row = self._db.execute(
             "SELECT attempts, expires_at_ms FROM outbox WHERE message_id = ?",

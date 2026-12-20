@@ -69,6 +69,7 @@ class DeliveryCustodyOutcomesMixin:
                     result,
                     now_ms,
                 )
+            self._service._receipt_committed(item.message)
             return result
         if outcome.kind is DispatchOutcomeKind.CUSTODY:
             result = SubmissionResult(
