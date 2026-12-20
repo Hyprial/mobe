@@ -5,8 +5,8 @@
  *   that object once per connection) instead of inside either component; neither reads the daemon a second time.
  * - The chat route owns history subscriptions. The sidebar shares the directory, drafts and recovery key.
  * - Refusals go to the reporter of whichever user rendered last; every user hands in the same notifier.
- * - The daemon catalog gates each write. Without a target directory the controller can send only
- *   to the canonical agent of an existing participant-scoped conversation.
+ * - The daemon catalog gates each write. Without a target directory a listed Agent session or a
+ *   freshly verified organization contact is required.
  * - The inbox/outbox query port is handed to the controller only while the served catalog admits `message.query`
  *   (#569 mobile guard, 2026-12-09). The mobile whitelist does not, so the phone discovers conversations through conversations.list.
  */
@@ -58,6 +58,8 @@ function entryFor(capabilities: GuiCapabilities): SharedEntry | null {
     draftStore: capabilities.chatDrafts?.store,
     send: capabilities.chatSend,
     identity: capabilities.chatSession?.actor,
+    loginGeneration: capabilities.chatSession?.generation,
+    login: capabilities.chatLogin,
     isCurrentSession: () => scope.current === activeSession,
     reportUnavailable: (subject, detail) => reporter.current?.(subject, detail),
   });

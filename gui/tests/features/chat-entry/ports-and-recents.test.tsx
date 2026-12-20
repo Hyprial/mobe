@@ -9,10 +9,12 @@ import { renderWithNotifications, expectUnavailableToast } from '../../support/n
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { PageAvailabilityProvider } from '../../../src/app/page-availability';
-import type { MethodAccess } from '../../../src/client';
+import { DomainError, type MethodAccess } from '../../../src/client';
 import type { GeneratedClient } from '../../../src/client/generated';
 import {
   ConnectedRecents,
+  ChatView,
+  useChatController,
   MobeCard,
   useSharedConnectedChat,
   createConversationPorts,
@@ -481,20 +483,34 @@ function person(account: string, displayName: string, chatTargetId?: string, isM
     sync: 'synced', machineIds: [], agentIds: [], chatTargetId };
 }
 
-function openPeople(input: string, withAgent = false) {
+function DraftChat({ capabilities }: { capabilities: GuiCapabilities }) {
+  const chat = useChatController({ capabilities, route: { targetUri: LIN, orgId: SPACE }, navigate: vi.fn() });
+  return <ChatView {...chat} />;
+}
+
+function openPeople(input: string, withAgent = false, options: { noTargets?: boolean; noSend?: boolean; alias?: boolean; second?: OrgPerson[] } = {}) {
   const setting = {
     rows: [person('owner', '本人', SELF, true), person('lin', '小林', LIN)],
+    cell: 'c.cc5vdqtv6mwgsdklq47quyrllu', owner: 'owner', authenticated: true,
+    issue: undefined as string | undefined,
     targets: [LIN, LI], fail: false, wait: undefined as Promise<void> | undefined,
   };
   const reads = vi.fn();
   const list = vi.fn(async () => []);
   const send = vi.fn();
+  const login = vi.fn(async () => ({
+    owner: setting.owner, ok: true as const, phase: 'serving' as const, authenticated: setting.authenticated,
+    userCell: setting.cell ? { cellId: setting.cell, replication: 'pending' as const, localRevision: 0 } : undefined,
+  }));
+  const lookup = vi.fn(async () => ({ status: 'unknown' as const, reason: 'not-found' as const }));
   const navigate = vi.fn();
   const source: OrgDomainSource = {
     initial: {
       ...UNWIRED_SNAPSHOT, currentOrgId: SPACE, status: 'ready',
       orgs: [{ id: SPACE, name: '校样室', spaceId: 's-paper', kind: 'work', role: 'member', lifecycle: 'active',
-        authorityDevice: false, ownerLabel: null, deviceCount: 3, parentId: null, tailnetId: 's' }],
+        authorityDevice: false, ownerLabel: null, deviceCount: 3, parentId: null, tailnetId: 's' },
+      ...options.second ? [{ id: 'extra', name: '工作小组', spaceId: 's-extra', kind: 'work' as const, role: 'member' as const,
+        lifecycle: 'active' as const, authorityDevice: false, ownerLabel: null, deviceCount: 2, parentId: null, tailnetId: 'e' }] : []],
     },
     createGateway: store => ({
       ...createUnwiredGateway(),
@@ -502,21 +518,22 @@ function openPeople(input: string, withAgent = false) {
         reads(id);
         await setting.wait;
         if (setting.fail) throw new Error('org unavailable');
-        const detail: OrgDetail = { people: setting.rows, agents: [], machines: [], files: {}, trash: {}, config: null,
+        const detail: OrgDetail = { identityIssue: setting.issue, people: id === SPACE ? setting.rows : options.second!, agents: [], machines: [], files: {}, trash: {}, config: null,
           routes: null, stats: null, spaces: [], updatedAt: null };
-        store.update(state => ({ ...state, details: { [id]: detail } }));
+        store.update(state => ({ ...state, details: { ...state.details, [id]: detail } }));
         return { kind: 'ok', value: undefined };
       },
     }),
   };
   const capabilities: GuiCapabilities = {
     ...directoryCapabilities(), ...(withAgent ? { agents: { list } } : {}),
-    chatSession: { actor: SELF, generation: 'people' },
-    chatTargets: async kind => kind === 'agent' ? [] : [SELF, ...setting.targets].map(uri => ({
+    chatSession: { actor: options.alias ? OWNER : SELF, generation: 'people' },
+    ...(options.alias ? { chatLogin: login } : {}),
+    chatTargets: options.noTargets ? undefined : async kind => kind === 'agent' ? [] : [SELF, ...setting.targets].map(uri => ({
       targetKind: 'user', actor: uri, targetUri: uri, deliverable: true, orgs: [SPACE],
       status: uri === SELF ? 'local-inbox' : 'unknown',
     })),
-    chatSend: createChatSendApi({ send, keyLookup: async () => ({ status: 'unknown', reason: 'not-found' }) }),
+    chatSend: options.noSend ? undefined : createChatSendApi({ send, keyLookup: lookup }),
   };
   const probe = renderHook(() => useSharedConnectedChat(capabilities));
   const renderEntry = (value: GuiCapabilities) => <OrgDomainProvider source={source}>
@@ -527,10 +544,222 @@ function openPeople(input: string, withAgent = false) {
   fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: input } });
   const pick = (label = '选择接收人') => fireEvent.click(screen.getByRole('button', { name: label }));
   const reset = () => rerender(renderEntry({ ...capabilities, chatSession: { actor: SELF, generation: 'later' } }));
-  return { pick, reset, reads, navigate, send, list, chat: probe.result.current!, setting };
+  const openChat = (sidebar = false) => rerender(<OrgDomainProvider source={source}>
+    <GuiCapabilitiesProvider value={capabilities}>
+      {sidebar && <MobeCard navigate={navigate} />}
+      <DraftChat capabilities={capabilities} />
+    </GuiCapabilitiesProvider>
+  </OrgDomainProvider>);
+  return { pick, reset, openChat, reads, navigate, send, list, lookup, login, chat: probe.result.current!, setting };
 }
 
 describe('home contact drafts', () => {
+  it.each(['duplicate owner', 'duplicate account', 'duplicate address', 'other organization'] as const)(
+    'refuses a conflicting identity across active organizations including %s', async reason => {
+      const local = person(reason === 'duplicate owner' ? 'lin' : 'owner', '本人', SELF, true);
+      const other = reason === 'duplicate address' ? person('li', '小李', LIN) : person('lin', '小林', LI);
+      const second = reason === 'duplicate owner' ? [local] : [local, {
+        ...other, sync: reason === 'other organization' ? 'synced' as const : 'syncing' as const,
+      }];
+      const { pick, navigate, chat, send } = openPeople('告诉小林：核对', true, { noTargets: true, second });
+      pick();
+      await screen.findByText(/组织信息待核对/);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(chat.getSnapshot().drafts[LIN]).toBeUndefined();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it('merges the same verified account and address across active organizations', async () => {
+    const second = [person('owner', '本人', SELF, true), person('lin', '小林', LIN)];
+    const { pick, navigate, chat, send } = openPeople('告诉小林：核对', false, { noTargets: true, second });
+    pick();
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    expect(chat.getSnapshot().drafts[LIN]).toBe('核对');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(['cancel', 'close', 'again'])('retains the open conversation when the sidebar picker exits via %s', async action => {
+    const { pick, openChat, navigate, send, chat, login } = openPeople('告诉小林：核对', false, {
+      noTargets: true, alias: action !== 'close',
+    });
+    send.mockImplementationOnce(async params => ({
+      ok: true, operationId: params.idempotencyKey, messageId: 'mine', conversationId: SEND_ID,
+      deliveries: [{ target: LIN, messageId: 'mine', conversationId: SEND_ID }],
+    }));
+    pick();
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    openChat(true);
+    const input = await screen.findByRole('textbox', { name: '发消息' });
+    expect(input).toHaveValue('核对');
+    fireEvent.click(screen.getByRole('button', { name: '和 mobe 对话' }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: '补充' } });
+    fireEvent.click(dialog.getByRole('button', { name: '给联系人发消息' }));
+    const contact = await dialog.findByRole('button', { name: /小林/ });
+    if (action === 'again') {
+      fireEvent.click(contact);
+      fireEvent.click(await dialog.findByRole('button', { name: '接在原草稿后' }));
+      await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2));
+      expect(input).toHaveValue('核对\n补充');
+    } else {
+      if (action === 'cancel') fireEvent.click(dialog.getByRole('button', { name: '返回修改' }));
+      fireEvent.click(dialog.getByRole('button', { name: /关闭/ }));
+      expect(input).toHaveValue('核对');
+      expect(navigate).toHaveBeenCalledTimes(1);
+    }
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '仍可编辑' } });
+    expect(chat.getSnapshot().drafts[LIN]).toBe('仍可编辑');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0][0]).toMatchObject({ to: [LIN], message: '仍可编辑' });
+    if (action === 'close') expect(login).not.toHaveBeenCalled();
+  });
+
+  it.each([['owner alias', SELF, 'c.cc5vdqtv6mwgsdklq47quyrllu'],
+    ['stable subject', 'user:u.00000000-0000-4000-8000-000000000001', 'c.4cnbnvj5pbgxi4rc5enqkcax5q']])(
+    'checks the signed-in User Cell independently before selecting and sending for %s', async (_, uid, cellId) => {
+      const { pick, openChat, navigate, send, chat, setting, login } = openPeople('告诉小林：核对', true, { noTargets: true, alias: true });
+      setting.rows[0] = person('owner', '本人', uid, true);
+      setting.cell = cellId;
+      pick();
+      await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+      expect(chat.getSnapshot().drafts[LIN]).toBe('核对');
+      expect(login).toHaveBeenCalledTimes(2);
+      openChat();
+      await screen.findByRole('textbox', { name: '发消息' });
+      setting.cell = 'c.zzzzzzzzzzzzzzzzzzzzzzzzzz';
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+      await screen.findByText(/组织信息待核对/);
+      expect(login).toHaveBeenCalledTimes(4);
+      expect(send).not.toHaveBeenCalled();
+      expect(chat.getSnapshot().drafts[LIN]).toBe('核对');
+    },
+  );
+
+  it.each(['missing', 'unbound', 'wrong-owner', 'wrong-cell', 'logout', 'failed'])(
+    'never trusts an owner label by itself if the login evidence is %s', async reason => {
+      const { setting, pick, chat, send, navigate, list, login } = openPeople('告诉小林：核对', true, { noTargets: true, alias: true });
+      if (reason === 'missing') setting.rows[0] = person('owner', '本人', undefined, true);
+      if (reason === 'unbound') setting.cell = '';
+      if (reason === 'wrong-owner') setting.owner = 'someone-else';
+      if (reason === 'wrong-cell') setting.cell = 'c.4cnbnvj5pbgxi4rc5enqkcax5q';
+      if (reason === 'logout') setting.authenticated = false;
+      if (reason === 'failed') login.mockRejectedValueOnce(new Error('unavailable'));
+      pick();
+      await screen.findByText(/组织信息待核对/);
+      expect(chat.getSnapshot().drafts[LIN]).toBeUndefined();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      expect(list).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['本人缺失', '本人地址', '同一地址', '同一账号', '未同步', '核验错误', '非规范地址', '空账号', '空名字'])(
+    'does not turn an unverified contact into a draft without targets (%s)', async condition => {
+      const { setting, pick, navigate, chat, send, list } = openPeople('告诉小林：核对', true, { noTargets: true });
+      if (condition === '本人缺失') setting.rows.shift();
+      if (condition === '本人地址') setting.rows[0] = person('owner', '本人', LI, true);
+      if (condition === '同一地址') setting.rows.push(person('li', '小李', LIN));
+      if (condition === '同一账号') setting.rows.push(person('lin', '小李', LI));
+      if (condition === '未同步') setting.rows[1] = { ...setting.rows[1], sync: 'syncing' };
+      if (condition === '核验错误') setting.issue = '待核实';
+      if (condition === '非规范地址') setting.rows[1] = person('lin', '小林', 'user:lin');
+      if (condition === '空账号') setting.rows[1] = person(' ', '小林', LIN);
+      if (condition === '空名字') setting.rows[1] = person('lin', ' ', LIN);
+      pick();
+      await screen.findByText(/组织信息待核对/);
+      expect(chat.getSnapshot().drafts[LIN]).toBeUndefined();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      expect(list).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['UNSUPPORTED_TARGET', 'TARGET_UNRESOLVED', 'accepted'])('checks a contact before sending once and handles %s', async code => {
+    const { pick, openChat, reads, navigate, send, lookup, chat } = openPeople('告诉小林：核对', true, { noTargets: true });
+    if (code === 'accepted') {
+      send.mockImplementationOnce(async params => ({
+        ok: true, operationId: params.idempotencyKey, messageId: 'mine', conversationId: SEND_ID,
+        deliveries: [{ target: LIN, messageId: 'mine', conversationId: SEND_ID }],
+      }));
+    } else {
+      send.mockRejectedValueOnce(new DomainError(code, 'refused', null, {
+        method: 'message.send', requestId: 'request-9', status: 409, dispatch: 'dispatched',
+        catalogDigest: null, attempts: 1, startedAt: Date.now(), durationMs: 2,
+      }));
+    }
+    pick();
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    await act(() => chat.send(LIN, '未打开页面'));
+    expect(send).not.toHaveBeenCalled();
+    openChat();
+    const input = await screen.findByRole('textbox', { name: '发消息' });
+    expect(input).toHaveValue('核对');
+    expect(reads).toHaveBeenCalledTimes(3);
+    expect(send).not.toHaveBeenCalled();
+    const button = screen.getByRole('button', { name: '发送' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0][0]).toMatchObject({ to: [LIN], message: '核对' });
+    expect(reads.mock.calls).toEqual([[SPACE], [SPACE], [SPACE], [SPACE]]);
+    if (code === 'accepted') await waitFor(() => expect(input).toHaveValue(''));
+    else {
+      await screen.findByText(/本次未发送/);
+      expect(input).toHaveValue('核对');
+    }
+    expect(lookup).not.toHaveBeenCalled();
+    expect(chat.getSnapshot().targets).toEqual([]);
+  });
+
+  it.each(['removed', 'failed', 'renamed', 'identity', 'relogin', 'closed', 'edited'])(
+    'drops stale contact reads at send time after %s', async reason => {
+      const { pick, openChat, reads, navigate, send, chat, setting, reset } = openPeople('告诉小林：核对', false, { noTargets: true });
+      pick();
+      await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+      openChat();
+      const input = await screen.findByRole('textbox', { name: '发消息' });
+      let resolve!: () => void;
+      setting.wait = new Promise<void>(done => { resolve = done; });
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(4));
+      if (reason === 'removed') setting.rows = setting.rows.slice(0, 1);
+      if (reason === 'failed') setting.fail = true;
+      if (reason === 'renamed') setting.rows = [setting.rows[0], person('lin', '小王', LIN)];
+      if (reason === 'identity') setting.issue = '待核对';
+      if (reason === 'relogin') reset();
+      if (reason === 'closed') act(() => { chat.close(); });
+      if (reason === 'edited') fireEvent.change(input, { target: { value: '变更' } });
+      await act(async () => { resolve(); await setting.wait; });
+      expect(send).not.toHaveBeenCalled();
+      expect(chat.getSnapshot().drafts[LIN]).toBe(reason === 'edited' ? '变更' : '核对');
+      if (!['relogin', 'closed', 'edited'].includes(reason)) await screen.findByText(/组织信息待核对/);
+    },
+  );
+
+  it('opens a verified human draft when targets is not served and never asks an Agent', async () => {
+    const { pick, navigate, chat, send, list, reads } = openPeople('给小林发消息：核对', true, { noTargets: true });
+    pick();
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', orgId: SPACE, targetUri: LIN }));
+    expect(reads.mock.calls).toEqual([[SPACE], [SPACE]]);
+    expect(chat.getSnapshot().drafts[LIN]).toBe('核对');
+    expect(chat.getSnapshot().targets).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('stays on a private refusal when a named person cannot be messaged', async () => {
+    const { pick, navigate, send, list, reads } = openPeople('告诉小林：校稿', true, { noSend: true });
+    pick();
+    expect(await screen.findByText('当前连接缺少真人私聊权限')).toBeVisible();
+    expect(reads).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it.each(['给小林发消息：', '告诉lin:'])('opens the addressed user directly for %s without an Agent or send', async prefix => {
     const body = '明天十点见：带样张。\n附注：🙂';
     const { pick, navigate, chat, send, list, reads } = openPeople(prefix + body);

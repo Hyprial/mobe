@@ -34,6 +34,7 @@ import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, HISTORY_RETRY_NOTICE, history
 import { HistoryQueue, historyErrorCode, temporaryHistoryError, type HistoryRefresh } from './history-queue';
 import { refreshHistory } from './history-read';
 import { appendReceipt, pendingMessage } from './pending-message';
+import { TemporaryHumanTargets } from './directory/people';
 import { documentKey, readDirectoryPages } from './directory/pages';
 import { sendSessionsFromMessages } from './send-session-selection';
 import { DirectDrafts, clearAcceptedDraft, type RecapDraft } from './composer-draft';
@@ -100,11 +101,17 @@ export class ConnectedChatController {
   private documents = new Map<string, string>();
   private eligible: readonly ConnectedChatTargetRow[] = [];
   private localUser?: string;
+  private readonly people = new TemporaryHumanTargets(() => this.port);
+  readonly createDraftSelection = this.people.createDraftSelection;
+  readonly confirmLocalInbox = this.people.confirm;
+  readonly setTemporaryHumanTargets = this.people.set;
+  readonly clearTemporaryHumanTargets = this.people.clear;
   get localInboxUri(): string | undefined {
-    return this.port.isCurrentSession?.() === false ? undefined : this.localUser;
+    if (this.port.isCurrentSession?.() === false) return undefined;
+    return this.port.targets ? this.localUser : this.people.localUser;
   }
   private get reader(): Reader {
-    return { participant: this.snapshot.participant, identity: this.port.identity, localUser: this.localUser };
+    return { participant: this.snapshot.participant, identity: this.port.identity, localUser: this.localInboxUri };
   }
   private memberRetries = 0;
   private readonly reads = new HistoryQueue(kind => this.readUpdates(kind));
@@ -145,7 +152,6 @@ export class ConnectedChatController {
     return (this.started ??= this.initialize());
   }
 
-  /** Re-runs the directory read after a visible failure; never a silent retry. */
   retry(): Promise<void> {
     this.started = this.initialize();
     return this.started;
@@ -199,6 +205,7 @@ export class ConnectedChatController {
   }
 
   private async initialize(): Promise<void> {
+    this.people.clear();
     this.targetEpoch += 1;
     const epoch = ++this.startEpoch;
     this.beginDirectoryRead();
@@ -293,7 +300,6 @@ export class ConnectedChatController {
     });
   }
 
-  /** Reads every `conversations.list` page; null when `fresh` turned false meanwhile. */
   private async readDirectory(fresh: () => boolean): Promise<Directory | null> {
     const list = this.port.conversations;
     if (!list) return { sessions: [], groups: [], groupsUnknown: false };
@@ -308,7 +314,6 @@ export class ConnectedChatController {
     return this.documents.get(documentKey(targetId, conversationId)) ?? null;
   }
 
-  /** The document of a target's send id; re-reads the directory once when it is not known yet. */
   private async documentOf(targetId: string, conversationId: string): Promise<DocumentLookup> {
     const known = this.knownDocument(targetId, conversationId);
     if (known) return { status: 'found', documentId: known };
@@ -334,7 +339,7 @@ export class ConnectedChatController {
   }
 
   private knownTarget(targetId: string): boolean {
-    return this.snapshot.targets.some(target => target.id === targetId);
+    return Boolean(this.people.get(targetId)) || this.snapshot.targets.some(target => target.id === targetId);
   }
 
   private hasListedSession(targetId: string, conversationId?: string): boolean {
@@ -343,12 +348,11 @@ export class ConnectedChatController {
   }
 
   private canAddress(targetId: string, conversationId?: string | null): boolean {
-    if (this.port.targets) return this.knownTarget(targetId);
+    if (this.port.targets || isCanonicalUserUri(targetId)) return this.knownTarget(targetId);
     return conversationId !== null && conversationId !== '' && isCanonicalAgentUri(targetId)
       && this.hasListedSession(targetId, conversationId);
   }
 
-  /** Re-reads only the stored operation key; it never dispatches a send. */
   async recover(epoch = this.startEpoch): Promise<void> {
     const send = this.port.send;
     if (!send || this.port.isCurrentSession?.() === false) return;
@@ -412,7 +416,6 @@ export class ConnectedChatController {
     }
   }
 
-  /** Explicit owner cancel of the tab-local key; it never claims the send failed. */
   abandon(): void {
     if (this.port.isCurrentSession?.() === false) return;
     this.recoveryEpoch += 1;
@@ -458,6 +461,7 @@ export class ConnectedChatController {
   }
 
   close(): void {
+    this.people.clear();
     this.deselect();
     for (const [targetId, entry] of Object.entries(this.snapshot.entries)) {
       if (entry.pendingMessage) this.entry(targetId, { pendingMessage: undefined });
@@ -503,7 +507,7 @@ export class ConnectedChatController {
   }
 
   select(targetId: string, mode?: 'new', draftId?: string): void {
-    if (this.port.targets && !this.knownTarget(targetId)) return;
+    if ((this.port.targets || isCanonicalUserUri(targetId)) && !this.knownTarget(targetId)) return;
     this.update({ activeTargetId: targetId });
     const explicitConversationId = draftId && (
       draftId === this.conversations.get(targetId) || this.hasListedSession(targetId, draftId)
@@ -564,12 +568,14 @@ export class ConnectedChatController {
   }
 
   setRecapDraft = (targetId: string, value: RecapDraft): void => {
+    if (!this.port.targets && isCanonicalUserUri(targetId) && !this.people.get(targetId)) return;
     const id = this.snapshot.entries[targetId]?.conversationId;
     if (id) this.port.draftStore?.save(['direct', targetId, id], this.snapshot.drafts[targetId] ?? '', value);
     this.update({ recapDrafts: { ...this.snapshot.recapDrafts, [targetId]: value } });
   };
 
   setDraft = (targetId: string, value: string): void => {
+    if (!this.port.targets && isCanonicalUserUri(targetId) && !this.people.get(targetId)) return;
     const id = this.snapshot.entries[targetId]?.conversationId;
     if (id) this.port.draftStore?.save(['direct', targetId, id], value, this.snapshot.recapDrafts[targetId]);
     this.update({ drafts: { ...this.snapshot.drafts, [targetId]: value } });
@@ -585,6 +591,7 @@ export class ConnectedChatController {
     if (!this.port.targets && this.snapshot.activeTargetId !== targetId) return;
     if (!this.canAddress(targetId, conversationId) || entry.historyRevoked
       || entry.operation?.status === 'in-flight' || text.trim().length === 0) return;
+    if (!this.port.targets && isCanonicalUserUri(targetId) && !await this.people.verify(targetId, this.getSnapshot)) return;
     const pending = pendingMessage(targetId, this.port.identity, text);
     const submitted = this.snapshot;
     const kind = options?.kind;

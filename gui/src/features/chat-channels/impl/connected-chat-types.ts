@@ -6,6 +6,7 @@
  * Entry notices describe dispatch, while page notices describe directory or
  * recovery state. An unsettled tab key requires lookup before confirmation.
  */
+import type { OnboardingStatusResult } from '../../../client/generated/types';
 import type { UnavailableDetail } from '../../../components/notifications';
 import type { ConversationMessage, SessionTarget } from '../../../state/gui-view-model';
 import type { OperationStatus } from '../../../state/operation-lifecycle';
@@ -26,6 +27,8 @@ export interface ConnectedChatPort {
   readonly send?: ChatSendApi;
   readonly reportUnavailable?: (subject: string, detail: UnavailableDetail) => void;
   readonly identity?: string;
+  readonly loginGeneration?: string;
+  readonly login?: () => Promise<Pick<OnboardingStatusResult, 'ok' | 'phase' | 'authenticated' | 'owner' | 'userCell'>>;
   readonly isCurrentSession?: () => boolean;
 }
 
