@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "baseline_commit": "cb3ceb215d56506fc7208027ca263b8b7eba2fe5",
+  "baseline_commit": "711da4aa47d75977d9d74d98d5663228db993cc6",
   "rules": [
     {
       "rule_id": "core-boundary.daemon.messaging.ALARM_THROTTLE_WINDOW_MS",
