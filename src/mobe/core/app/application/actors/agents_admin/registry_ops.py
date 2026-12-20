@@ -413,6 +413,7 @@ class _AgentRegistryOpsMixin:
                     self._agent_registry.now_ms(),
                     int(seconds * 1_000),
                 )
+            self._retry_main_agent_if_pending()
             with self._worker_status_snapshot():
                 from mobe.core.domain.cells.user_agent.naming import is_user_agent
 

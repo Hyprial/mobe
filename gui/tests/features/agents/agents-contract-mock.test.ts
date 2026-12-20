@@ -23,7 +23,8 @@ describe('agents write api against the real Contract Mock', () => {
     const api = await apiFor('success');
 
     const rows = await api.list();
-    expect(rows.map((row) => row.actor)).toEqual(['worker']);
+    expect(rows.map((row) => row.actor)).toEqual(['mobe', 'worker', 'pair']);
+    expect(rows.map((row) => row.main)).toEqual([true, false, false]);
 
     const created = await api.create({
       name: 'worker',

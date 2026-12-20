@@ -154,6 +154,9 @@ class ModelBindingStore:
             cleanup.clear, text(agent_id), text(entity_token), text(destroy_attempt)
         )
 
+    def clear_agent_bindings(self, agent_id):
+        return self._write(cleanup.clear_bindings, text(agent_id))
+
     def purge_destroyed_agent(self, agent_id, entity_token, destroy_attempt):
         return self._write(
             cleanup.clear,

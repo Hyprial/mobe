@@ -568,6 +568,16 @@ class AgentDirectoryFacade:
         assert event.agent is not None
         return _agent(event.agent)
 
+    def mark_main(self, actor: str, *, expected_entity_token: str) -> Agent:
+        event = self._domains.call_agent(
+            self._domains.agent.mark_main_command(
+                f"agent-command:mark-main:{uuid.uuid4().hex}", actor, expected_entity_token,
+            ),
+            AgentMutationCompleted,
+        )
+        assert event.agent is not None
+        return _agent(event.agent)
+
     def destroy(
         self, actor: str, *, expected_entity_token: str | None = None
     ) -> bool:
@@ -818,6 +828,7 @@ def _agent(value: AgentProjection) -> Agent:
         last_active_at_ms=value.last_active_at_ms,
         created_at_ms=value.created_at_ms,
         display_name=value.display_name,
+        is_main=value.is_main,
     )
 
 

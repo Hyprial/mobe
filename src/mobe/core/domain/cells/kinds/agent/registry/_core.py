@@ -31,11 +31,12 @@ from ._home_destroy import _RegistryHomeDestroyMixin
 from ._records import _RegistryRecordsMixin
 from .config_binding import _RegistryConfigBindingMixin
 from .harness_args import _RegistryHarnessArgsMixin
+from .main_marker import _RegistryMainMarkerMixin, stored_is_main
 from .naming import _RegistryNamingMixin
 from mobe.core.domain.cells.kinds.agent.secret_store.defaults import DefaultCredentialMixin
 
 
-class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _RegistryConfigBindingMixin, _RegistryNamingMixin, _RegistryLifecycleMixin, _RegistryHomeCreateMixin, _RegistryHomeDestroyMixin, _RegistryRecordsMixin):
+class AgentRegistry(_RegistryMainMarkerMixin, DefaultCredentialMixin, _RegistryHarnessArgsMixin, _RegistryConfigBindingMixin, _RegistryNamingMixin, _RegistryLifecycleMixin, _RegistryHomeCreateMixin, _RegistryHomeDestroyMixin, _RegistryRecordsMixin):
     """Every agent on this machine, in one real SQLite database.
 
     The database path is a constructor argument so tests (and a second daemon
@@ -401,6 +402,7 @@ class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _Registry
             ),
             created_at_ms=int(row["created_at_ms"]),
             display_name=row["display_name"],
+            is_main=stored_is_main(row),
         )
     def _import_legacy_files(self, directory: Path) -> None:
         """One-shot import of pre-sqlite ``<actor>.json`` records.

@@ -387,6 +387,7 @@ def _build_registry() -> MethodRegistry:
     from .agent.relations import RELATIONS_BINDINGS
     from .agent.rename import AGENT_RENAME_BINDINGS
     from .agent.destroy import BINDINGS as AGENT_DESTROY_BINDINGS, admit as destroy_admit
+    from .agent.reset import BINDINGS as AGENT_RESET_BINDINGS, admit as reset_admit
     from .daemon.catalog import CATALOG_BINDINGS
     from .daemon.subscription import SUBSCRIPTION_BINDING
     from .daemon_proxy import (
@@ -475,6 +476,7 @@ def _build_registry() -> MethodRegistry:
         TUI_ATTACH_BINDING, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
         *AGENT_PROVIDER_BINDINGS, *AGENT_ATTACH_BINDINGS, *AGENT_RENAME_BINDINGS,
         *(BoundMethod(spec, handler, preauthorize=destroy_admit) for spec, handler in AGENT_DESTROY_BINDINGS),
+        *(BoundMethod(spec, handler, preauthorize=reset_admit) for spec, handler in AGENT_RESET_BINDINGS),
         *RELATIONS_BINDINGS, *WORKFLOW_HISTORY_BINDINGS, *GRANT_SIMULATION_BINDINGS,
         *IDENTITY_WRITE_BINDINGS, *IDENTITY_BINDING_METHODS, *SETUP_BINDINGS, *ORG_BINDINGS,
         *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_CONTROL_BINDINGS, *ROUTINE_PLAN_BINDINGS,

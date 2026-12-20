@@ -61,6 +61,7 @@ _AGENT_COST_TYPES = (
     "UpdateAgentCommand",
     "SetHarnessArgsCommand",
     "RenameAgentCommand",
+    "MarkMainAgentCommand",
     "BindAgentConfigCommand",
     "DestroyAgentCommand",
     "SettleAgentDestroyCommand",
@@ -464,6 +465,7 @@ def _agent_projection(
         last_active_at_ms=agent.last_active_at_ms,
         created_at_ms=agent.created_at_ms,
         display_name=agent.display_name,
+        is_main=agent.is_main,
         restore_disposition=(
             None
             if disposition is None

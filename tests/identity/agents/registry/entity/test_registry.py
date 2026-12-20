@@ -69,6 +69,7 @@ def test_agent_record_stores_configuration_and_no_runtime_state() -> None:
         "last_active_at_ms",
         "created_at_ms",
         "display_name",
+        "is_main",
     )
     assert "harness" not in fields
     assert "state" not in fields

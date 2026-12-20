@@ -59,6 +59,7 @@ REMOVE = _case("conversations.members.remove", "remove-reviewer")
 REMOVE_WORKER = _case("conversations.members.remove", "remove-worker")
 ADD = _case("conversations.members.add", "add-reviewer")
 TARGETS = _result("targets", "deliverable-agent")["targets"]
+MAIN_AGENT_URI = "agent:acme:node-1:mobe"
 ENTRIES = HISTORY["entries"]
 MESSAGES = [entry for entry in ENTRIES if entry["messageClass"] == "interaction"]
 SYSTEM = [entry for entry in ENTRIES if entry["messageClass"] == "system"]
@@ -98,7 +99,7 @@ def test_one_group_id_is_minted_by_create_and_named_everywhere() -> None:
 
 
 def test_every_agent_member_is_an_agent_the_directory_lists() -> None:
-    directory = {row["agentId"]: row for row in TARGETS}
+    directory = {row["agentId"]: row for row in TARGETS if row["targetUri"] != MAIN_AGENT_URI}
     agents = [member for member in GROUP["members"] if member["kind"] == "agent"]
     assert [member["memberId"] for member in agents] == CREATE["params"]["members"]
     for member in agents:
