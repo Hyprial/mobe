@@ -16,7 +16,12 @@ import pytest
 from typer.testing import CliRunner
 
 import mobe.cli.commands.daemon.service as service_module
-from mobe.core.app.operations.service import ServiceConfig, ServiceManager, ServiceOwnershipError
+from mobe.core.app.operations.service import (
+    LAUNCHD_LABEL,
+    ServiceConfig,
+    ServiceManager,
+    ServiceOwnershipError,
+)
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
@@ -496,9 +501,9 @@ def test_doctor_fix_repairs_an_older_module_entry_unit_that_also_drifted(
     assert [call for call in calls if call != "print"] == ["bootout", "bootstrap"]
 
 
-UNIT = Path("/agents/LaunchAgents/com.hyprial.mobe.daemon.plist")
+UNIT = Path(f"/agents/LaunchAgents/{LAUNCHD_LABEL}.plist")
 REREGISTER = (
-    "`launchctl bootout gui/$(id -u)/com.hyprial.mobe.daemon`, move the file out of "
+    f"`launchctl bootout gui/$(id -u)/{LAUNCHD_LABEL}`, move the file out of "
     "/agents/LaunchAgents, then run `mobe daemon service install --yes`"
 )
 
@@ -530,7 +535,7 @@ def test_restart_refusal_names_the_file_the_reason_and_the_next_step(
     monkeypatch: pytest.MonkeyPatch, reason: str | None, expected: str
 ) -> None:
     status = SimpleNamespace(
-        platform="launchd", unit="com.hyprial.mobe.daemon", unit_path=UNIT,
+        platform="launchd", unit=LAUNCHD_LABEL, unit_path=UNIT,
         installed=True, loaded=True, running=True, pid=4202, boot_persistent=None,
         changed=None, attributed=False, template_matches=False, serving_pid=4202,
         supervision="lost", ownership_reason=reason,
