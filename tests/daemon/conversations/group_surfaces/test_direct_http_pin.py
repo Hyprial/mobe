@@ -15,6 +15,7 @@ with a group id.  Group posts over HTTP must not move a byte of any of these.
 2026-12-13（feed/recap 切片 4a 提交 1b，#746）：``message.send`` 增加可选的
 ``kind``（``message`` | ``recap``）与 ``tags``，必填键与直发行为不变，摘要随之更新。
 2026-12-16（KP-463）：HTTP 单目标允许已核验的远端成员 UID，保留 Agent 地址和身份注入规则。
+2026-12-20（#1308）：操作与方法均声明 90 秒时限，成员核验和派发共享该时限。
 """
 
 from __future__ import annotations
@@ -33,8 +34,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "6f8bd6ab902af65cc0752d3ba2f0d3b2922a05450729adc794928741288dd573"
-METHOD_ENTRY_SHA256 = "a988bb423c4642dc6666c5731095b0b8b47ef68af7614c807061a6ce54cbbe6b"
+OPERATION_SHA256 = "4b85876556e5295ba03df74d42f439629f7808f0ac7d637df85b3f9f2c638341"
+METHOD_ENTRY_SHA256 = "14515d86b28eb1585fa71dbbf0969982831efd6cacddeaf2d32efd26704c9811"
 KEY = "direct-http-pin-key-0001"
 
 
@@ -53,6 +54,7 @@ def test_the_message_send_http_projection_is_unchanged() -> None:
         "actor", "conversationId", "idempotencyKey", "kind", "message", "summary", "tags", "to",
     ]
     assert schema["required"] == ["to", "message", "summary", "idempotencyKey"]
+    assert operation["post"]["x-mobe-timeout-seconds"] == entry["timeoutSeconds"] == 90
     assert (_digest(operation), _digest(entry)) == (OPERATION_SHA256, METHOD_ENTRY_SHA256)
 
 
