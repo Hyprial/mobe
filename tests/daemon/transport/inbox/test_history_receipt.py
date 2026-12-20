@@ -175,6 +175,42 @@ def test_direct_reply_confirms_only_to_its_own_sender(people):
                 assert "deliveryReceipt" not in row
 
 
+@pytest.mark.parametrize("key", ["answer", "reply:by-operator"])
+def test_send_with_reply_to_projects_only_its_own_confirmed_receipt(people, key):
+    first, second = people
+    question = send(first)
+    reply = second.handle("message.send", {
+        "from": BOB, "to": [ALICE], "replyTo": question["messageId"],
+        "message": "answer", "summary": "answer", "idempotencyKey": key,
+    })
+    assert reply["conversationId"] == question["conversationId"]
+    pending, = second._inbox.outbox_items()
+    assert pending.message.message_id == reply["messageId"]
+    assert pending.message.intent == "reply"
+    second._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    assert not second._inbox.outbox_items()
+    with closing(database(second)) as db:
+        assert db.execute(
+            "SELECT state, reason FROM delivery_status WHERE message_id=?", (reply["messageId"],),
+        ).fetchone() == ("fetched", "ACK_RECEIVED")
+
+    def answer(app, who):
+        rows = conversation_entries(app, who, reply["conversationId"])
+        row, = [entry for entry in rows if entry["messageId"] == reply["messageId"]]
+        assert row["message"] == "answer"
+        return row
+
+    for _ in range(2):
+        assert "deliveryReceipt" not in answer(first, ALICE)
+        assert answer(second, BOB).get("deliveryReceipt") == "delivered"
+        for app in people:
+            assert not app._conversation_recorder.run_once().failed
+    with closing(database(second)) as db, db:
+        db.execute("UPDATE sender_copies SET idempotency_key='unrelated' WHERE message_id=?", (reply["messageId"],))
+        db.execute("UPDATE delivery_status SET idempotency_key='unrelated' WHERE message_id=?", (reply["messageId"],))
+    assert "deliveryReceipt" not in answer(second, BOB)
+
+
 def test_a_local_edit_cannot_reuse_the_original_device_receipt(people, monkeypatch):
     app, receiver = people
     with monkeypatch.context() as patched:

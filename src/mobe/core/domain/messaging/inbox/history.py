@@ -101,10 +101,10 @@ def history_receipts(
             or not re.fullmatch(r"[0-9a-f]{64}", row["reply_device"] or "")
         ):
             continue
-        if message.intent == "request":
-            if message.message_id != InboxMessage.direct_request_id(sender, key):
-                continue
-        elif not key.startswith("reply:") or not key[6:] or message.message_id != reply_message_id(key[6:]):
+        if message.message_id != InboxMessage.direct_request_id(sender, key) and not (
+            message.intent == "reply" and key.startswith("reply:") and key[6:]
+            and message.message_id == reply_message_id(key[6:])
+        ):
             continue
         digest = payload_sha256(message.payload)
         if getattr(message, "payload_sha256", digest) != digest:
