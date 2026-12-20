@@ -58,7 +58,7 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
       else if (reply.kind === 'failed') {
         setOutcome(reply.unknown
           ? { tone: 'warning', text: ORG_COPY.inviteUnknown }
-          : { tone: 'danger', text: ORG_COPY.inviteFailed(reply.message) });
+          : { tone: 'danger', text: ORG_COPY.inviteFailed(reply.message, reply.code) });
       }
     } catch {
       if (alive.current) setOutcome({ tone: 'warning', text: ORG_COPY.inviteUnknown });

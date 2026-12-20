@@ -95,7 +95,15 @@ export const ORG_COPY = {
   copyCommand: '复制加入命令',
   generateInvite: '生成邀请',
   generatingInvite: '正在生成邀请链接…',
-  inviteFailed: (reason: string) => `邀请链接未生成：${reason}`,
+  inviteFailed: (reason: string, code?: string) => {
+    if (code === 'MEMBERSHIP_NOT_INITIALIZED') {
+      return '邀请链接未生成：组织网络尚未就绪。请检查本机网络连接，确认管理设备在线。网络恢复后再点「生成邀请链接」。';
+    }
+    if (code === 'DAEMON_NOT_READY') {
+      return '邀请链接未生成：本机服务尚未就绪。请等待 mobe 启动完成后再点「生成邀请链接」。';
+    }
+    return `邀请链接未生成：${reason}`;
+  },
   orgAddressTitle: '组织地址',
   showOrgAddress: '显示组织地址',
   loadingOrgAddress: '正在获取组织地址…',
