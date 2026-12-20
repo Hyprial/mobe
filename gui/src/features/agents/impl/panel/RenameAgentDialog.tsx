@@ -1,6 +1,7 @@
 /**
- * Decision record (GUI rework P2 layer 5, 2026-12-09; P2-plan §1.7, owner decision #13):
- * - 「重命名 <名>」 edits the display name, free text. The dialog is a pure view: the controller owns the value, the
+ * Decision record (GUI rework P2 layer 5, 2026-12-09; P2-plan §1.7, owner decision #13; issue #1502, 2026-12-20):
+ * - 「编辑资料 <名>」 edits the display name, free text; the panel opens it from 「编辑资料」 only when the edit page is
+ *   not available, so the name has one entry. The dialog is a pure view: the controller owns the value, the
  *   empty-name toast and the `agent.rename{name: agentId, displayName}` call.
  */
 import { useId } from 'react';
@@ -20,7 +21,7 @@ export function RenameAgentDialog({ name, value, busy, onChange, onSave, onCance
   return (
     <Dialog
       open
-      title={`重命名 ${name}`}
+      title={`编辑资料 ${name}`}
       onClose={() => { if (!busy) onCancel(); }}
       closeOnEscape={!busy}
       actions={[

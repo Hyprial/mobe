@@ -256,7 +256,7 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await open('library', page.getByRole('tab', { name: '资料库' }));
         await page.getByText(token + '.md', { exact: true }).waitFor();
         await check();
-        await open('edit', button('编辑'));
+        await open('edit', button('编辑资料'));
         await open('editor', page.getByRole('tab', { name: '成员', exact: true }));
         await check();
         await open('harness', page.locator('.agent-edit__group .ui-list-row').first());

@@ -8,6 +8,13 @@
  * - A control whose action is missing is not rendered: 启用, 重命名, 删除 Agent, 编辑, the members link, the 网关账号
  *   link and the recap link. Without the 网关账号 action the credential row is plain text. Library rows are not
  *   clickable in stage 2.
+ * Decision record (issue #1502, 2026-12-20; journey #1469 E4/E5, supersedes 「编辑」 in the frame's actions):
+ * - The Agent's own actions sit in a row under its name and status, inside the header: 「编辑资料」 and the organisation
+ *   pill. Nothing goes in the frame's bar, which keeps only 「关闭面板」, so no button floats in the corner.
+ * - 「编辑资料」 is the one place to change the name and profile: it opens the edit page when the composition offers it,
+ *   else the name dialog. There is no separate 「重命名」. The settings footer keeps only 「删除 Agent」.
+ * - Under 启用 the view says `enabled.reason` in place, with 「去设置」 to the members settings when that link exists;
+ *   a cell-only reason disables the switch.
  */
 import { Avatar } from '../../../../components/avatar';
 import {
@@ -51,9 +58,17 @@ function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel;
           <Switch
             label="启用"
             checked={model.enabled.checked}
-            disabled={model.enabled.busy}
+            disabled={model.enabled.busy || model.enabled.blocked}
             onChange={actions.onToggle}
           />
+          {model.enabled.reason ? (
+            <p className="agent-panel__reason" role="status">
+              <span>{model.enabled.reason}</span>
+              {actions.onOpenMembers ? (
+                <Button variant="ghost" size="sm" onClick={actions.onOpenMembers}>去设置</Button>
+              ) : null}
+            </p>
+          ) : null}
         </div>
       ) : null}
       <dl className="agent-panel__facts">
@@ -68,10 +83,9 @@ function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel;
       {actions.onOpenRecap ? (
         <Button variant="ghost" size="sm" onClick={actions.onOpenRecap}>{RECAP_LINK_TEXT}</Button>
       ) : null}
-      {actions.onRenameOpen || actions.onDeleteOpen ? (
+      {actions.onDeleteOpen ? (
         <div className="agent-panel__footer">
-          {actions.onRenameOpen ? <Button variant="secondary" onClick={actions.onRenameOpen}>重命名</Button> : null}
-          {actions.onDeleteOpen ? <Button variant="danger" onClick={actions.onDeleteOpen}>删除 Agent</Button> : null}
+          <Button variant="danger" onClick={actions.onDeleteOpen}>删除 Agent</Button>
         </div>
       ) : null}
     </div>
@@ -104,14 +118,18 @@ function Body({ model, actions }: { readonly model: AgentPanelViewModel; readonl
 
 export function AgentPanelView({ agentId, model, actions, deleteDialog }: AgentPanelViewProps) {
   const ready = model.status === 'ready';
+  const editProfile = ready ? actions.onEdit ?? actions.onRenameOpen : undefined;
   const header = (
     <div className="agent-panel__head">
       <Avatar subject={model.avatar} activity={model.activity} size={48} decorative />
       <div className="agent-panel__identity">
         <h2 className="agent-panel__name">{model.title}</h2>
         {ready ? <span className="agent-panel__status">{model.statusLine}</span> : null}
+        <div className="agent-panel__actions">
+          {editProfile ? <Button variant="secondary" size="sm" onClick={editProfile}>编辑资料</Button> : null}
+          <ObjectOrgPill subject={{ kind: 'agent', agentId }} />
+        </div>
       </div>
-      <ObjectOrgPill subject={{ kind: 'agent', agentId }} />
     </div>
   );
   const tabs = ready && model.tabs.length > 1 ? (
@@ -127,7 +145,6 @@ export function AgentPanelView({ agentId, model, actions, deleteDialog }: AgentP
       title={model.title}
       onClose={actions.onClose}
       header={header}
-      actions={actions.onEdit && ready ? <Button variant="secondary" size="sm" onClick={actions.onEdit}>编辑</Button> : undefined}
       tabs={tabs}
     >
       <div className="agent-panel">
