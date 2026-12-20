@@ -75,6 +75,15 @@ def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
     setup = next(step for step in steps if step.get("uses", "").startswith("actions/setup-node@"))
     assert str(setup["with"]["node-version"]) == "24"
     commands = [step["run"] for step in steps if "run" in step]
+    ledgers = commands.pop(2)
+    for fragment in (
+        "node --test scripts/ci/check_gui_request_paths.selftest.mjs",
+        "node --test scripts/ci/check_gui_mock_source.selftest.mjs",
+        'args=(--base-ref "${GUI_LEDGER_BASE_SHA}")',
+        'node scripts/ci/check_gui_request_paths.mjs "${args[@]}"',
+        'node scripts/ci/check_gui_mock_source.mjs "${args[@]}"',
+    ):
+        assert fragment in ledgers
     assert commands == [
         'uv sync --locked --python "${PYTHON_VERSION}" --extra test',
         "npm --prefix gui ci",

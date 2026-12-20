@@ -71,6 +71,14 @@
 # - gui-unit checks gui/src web APIs against the WebView floor in
 #   scripts/ci/gui-webview-floor.json before building (#1373 follow-up,
 #   2026-12-20), and self-tests that gate in the same job.
+# - Owner ruling 2026-12-20 (decisions.md d-ci-rewire): gui-unit runs the GUI
+#   request-path and mock-source gates and their self-tests after npm ci (they
+#   load TypeScript from gui/node_modules). Their ledgers only shrink against
+#   the exact event base, fetched by full SHA like the module boundary gate; a
+#   push that created the branch has no base and the ledger is checked, not
+#   compared. static prints new inline comments as ::warning annotations
+#   (scripts/ci/check_inline_comments.py without --strict exits 0); it is a
+#   reminder, which is how this workflow keeps continue-on-error out.
 # - The old-name gate (2026-12-03, product rename, task brief deliverable 3)
 #   runs in `static` before the locked environment is installed, like the other
 #   gates there, so it stays standard library only. Its whitelist only shrinks
@@ -181,6 +189,18 @@ jobs:
             echo "== ${gate}"
             uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
           done
+      - name: Remind about new inline comments (warning only)
+        env:
+          INLINE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${INLINE_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${INLINE_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "no base commit for this event: nothing to compare"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "${INLINE_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_inline_comments.py \
+            --base "${INLINE_BASE_SHA}" --head HEAD --annotations
       - name: Actor turn waits (${{ github.sha }})
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py ast
       - name: Old product names outside the whitelist
@@ -436,6 +456,22 @@ jobs:
         run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
       - name: Install locked GUI dependencies
         run: npm --prefix gui ci
+      - name: Check GUI request paths and mock source against the base
+        env:
+          GUI_LEDGER_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          node --test scripts/ci/check_gui_request_paths.selftest.mjs
+          node --test scripts/ci/check_gui_mock_source.selftest.mjs
+          args=()
+          if [[ "${GUI_LEDGER_BASE_SHA}" =~ ^[0-9a-f]{40}$ && ! "${GUI_LEDGER_BASE_SHA}" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "${GUI_LEDGER_BASE_SHA}"
+            args=(--base-ref "${GUI_LEDGER_BASE_SHA}")
+          else
+            echo "no base commit for this event: the ledgers are checked, not compared"
+          fi
+          node scripts/ci/check_gui_request_paths.mjs "${args[@]}"
+          node scripts/ci/check_gui_mock_source.mjs "${args[@]}"
       - name: Test GUI motion rules
         run: node --test scripts/ci/check_gui_motion.selftest.mjs
       - name: Check GUI motion tokens and imports
