@@ -81,6 +81,7 @@ _HUMAN_MESSAGES = {
     codes.MAIN_AGENT_UNDELETABLE: (
         "主 Agent 不能删除，可用 `mobe agent stop <名字>` 停用或 `mobe agent reset <名字>` 重置"
     ),
+    codes.MAIN_AGENT_NOT_MOVABLE: "主 Agent 每台设备一个，不能迁移到别的设备",
 }
 
 
