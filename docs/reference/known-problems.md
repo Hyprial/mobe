@@ -357,7 +357,7 @@
 | KP-411 | `test_orgfs_redial_fixture.py::test_deadline_during_term_grace_still_kills_and_reaps_the_owned_child` 在 teardown 偶发报 1 个管道 fd 泄漏 | 待核实 |
 | KP-412 | `qq/test_submit.py::test_post_body_timeout_is_unknown` 偶发得到 `failed-retryable` 而非 `unknown` | 待核实 |
 | KP-413 | `test_restart_keeps_intent.py::test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent` 复制状态目录时偶发 `shutil.Error`（`lifecycle-operations.sqlite3-wal` 已不存在） | 观察（重跑通过；待 harness 生命周期测试维护者评估）；核实 2026-12-14 |
-| KP-414 | 升级成功后结果的 `gui` 字段仍报退役 GUI 组件的 `GUI_UNAVAILABLE`（"mobe GUI is temporarily unavailable in this build"） | 暂不修（0.5.6 只登记；忽略该字段）；核实 2026-12-14 |
+| KP-414 | 升级成功后结果的 `gui` 字段仍报退役 GUI 组件的 `GUI_UNAVAILABLE`（"mobe GUI is temporarily unavailable in this build"） | 已修复（#1454：删去该步骤与 `gui` 键，2026-12-20） |
 | KP-415 | 升级与重启不重写已安装的 systemd 用户 unit，新版本的 unit 模板修复（如 #600 日志路径）对已装 unit 不生效 | 暂不修（0.5.6 只登记；规避：`mobe doctor --fix`）；核实 2026-12-14 |
 | KP-426 | 脚本安装（install.sh/ps1 安装的 `file://` wheel）被当作本地安装源，`mobe daemon upgrade` 报 `UPGRADE_LOCAL_SOURCE`，普通用户无法升级 | 已修复（v0.5.5.7，#595） |
 | KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息）；核实 2026-12-14 |
@@ -4833,7 +4833,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-414 升级结果里残留退役 GUI 组件的占位文案
 
-- 决定：暂不修（0.5.6 只登记；忽略该字段）；核实 2026-12-14
+- 决定：已修复（#1454，2026-12-20）。原决定「暂不修」保留于下方。
+- 修复：负责人在 2026-12-20 真机走查（#1454 F12）后要求修复。`_unpack_paired_gui` 与 `mobe.gui.apps` 删除，升级结果不再有 `gui` 键；`upgrade_bootstrap` 的预加载、post-install fence 的 surface（由 `scripts/verify/regenerate_post_install_surface.py` 重新生成）与相关测试同步更新。`gui` 键在 `contract/` 中没有登记，仓库内也无读取方。
+- 原决定：暂不修（0.5.6 只登记；忽略该字段）；核实 2026-12-14
 - 核实依据：`src/mobe/cli/commands/upgrade/commands.py:40-61` 的 `_unpack_paired_gui` 仍调用已退役的 `mobe.gui.apps.upgrade` 并将异常写入升级结果 `gui` 字段（`code: GUI_UNAVAILABLE`），`tests/shell/upgrades/test_upgrade_gui_unpack.py:40-52` 仍钉住 `"temporarily unavailable"` 占位文案。仅误导结果读取，不影响升级与内置 GUI 使用。
 
 - 现象：脚本安装的 `mobe daemon upgrade` 装上新 wheel 后，结果里的 `gui` 字段仍是 `{"ok": false, "code": "GUI_UNAVAILABLE", "error": "mobe GUI is temporarily unavailable in this build; use the CLI for daemon, agent, and messaging."}`；0.5.5.7 发布期间的真实脚本安装升级中观察到。（2026-12-11）

@@ -46,7 +46,7 @@ def test_committed_surface_is_the_true_root_profile_projection(
         "module": "mobe.cli.commands.upgrade.commands",
         "function": "_perform_upgrade",
         "swapCall": "_install_channel_wheel",
-        "continuationLine": 249,
+        "continuationLine": 292,
     }
     assert len(functions) == len(set(functions)) == data["functionCount"]
     assert len(modules) == len(set(modules)) == data["moduleCount"]
@@ -247,16 +247,10 @@ def test_every_profiled_function_rejects_a_new_lazy_import_under_m2(
 @pytest.mark.parametrize(
     "function_id",
     (
-        "mobe.gui.apps:upgrade",
-        "mobe.cli.commands.upgrade.commands:_unpack_paired_gui",
-        "mobe.gui.apps:_unavailable",
         "mobe.cli.commands.common.support:request_upgrade_steps",
         "mobe.cli.output.errors:json_failure",
     ),
     ids=(
-        "paired-gui",
-        "gui-retirement-result",
-        "gui-unavailable",
         "upgrade-steps",
         "error-rendering",
     ),
@@ -281,16 +275,10 @@ def test_true_root_mutations_fail_the_static_scan(
 @pytest.mark.parametrize(
     ("function_id", "scenario"),
     (
-        ("mobe.gui.apps:upgrade", "gui-present"),
-        ("mobe.cli.commands.upgrade.commands:_unpack_paired_gui", "gui-present"),
-        ("mobe.gui.apps:_unavailable", "gui-present"),
         ("mobe.cli.commands.common.support:request_upgrade_steps", "steps-pending"),
         ("mobe.cli.output.errors:json_failure", "child-exited"),
     ),
     ids=(
-        "paired-gui",
-        "gui-retirement-result",
-        "gui-unavailable",
         "upgrade-steps",
         "error-rendering",
     ),

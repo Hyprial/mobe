@@ -544,3 +544,94 @@ def test_whole_report_non_ok_rows_all_carry_an_action(monkeypatch) -> None:
     assert {"pac-gc", "maintenance-tick", "zenoh", "lark-inbound"} <= {item["name"] for item in non_ok}
     for item in non_ok:
         _needs_action(item)
+
+
+_HUMAN_REPORT = {
+    "ok": False,
+    "schemaVersion": 1,
+    "checks": [
+        {"name": "upgrade-steps", "status": "ok", "detail": "no pending steps",
+         "metrics": {"stepIds": ["a", "b"], "digest": "f" * 64}},
+        {"name": "zenoh", "status": "warn", "detail": "session rebuilt recently",
+         "action": {"command": "mobe daemon status", "description": "Watch the session."}},
+        {"name": "daemon-service", "status": "fail",
+         "detail": "the installed service file is not attributable to mobe",
+         "action": {"command": "mobe doctor --fix", "description": "Rewrite the service file."}},
+        {"name": "daemon", "status": "ok", "detail": "daemon IPC is available"},
+    ],
+    "summary": {"ok": 2, "warn": 1, "fail": 1, "unknown": 0},
+    "exitCode": 1,
+}
+
+
+def test_human_doctor_leads_with_the_verdict_and_lists_only_rows_to_act_on() -> None:
+    from mobe.cli.commands.doctor.render import render_doctor
+
+    assert render_doctor(_HUMAN_REPORT).splitlines() == [
+        "mobe doctor: 1 failed, 1 warning, 2 ok.",
+        "FAIL    daemon-service: the installed service file is not attributable to mobe",
+        "        next: mobe doctor --fix  (Rewrite the service file.)",
+        "WARN    zenoh: session rebuilt recently",
+        "        next: mobe daemon status  (Watch the session.)",
+        "Details: mobe doctor --json",
+    ]
+
+
+def test_human_doctor_on_a_healthy_machine_is_one_line_plus_the_pointer() -> None:
+    from mobe.cli.commands.doctor.render import render_doctor
+
+    healthy = {
+        "ok": True,
+        "checks": [{"name": "daemon", "status": "ok", "detail": "fine"}] * 3,
+        "summary": {"ok": 3, "warn": 0, "fail": 0, "unknown": 0},
+    }
+
+    assert render_doctor(healthy).splitlines() == [
+        "mobe doctor: all 3 checks passed.",
+        "Details: mobe doctor --json",
+    ]
+
+
+def test_human_doctor_command_uses_the_summary_view_and_json_keeps_every_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typer.testing import CliRunner
+
+    from mobe.cli.commands.common.root import app as root_app
+    import mobe.cli.commands.doctor.commands as doctor_commands
+
+    monkeypatch.setattr(doctor_commands, "_doctor_result", lambda fix=False: dict(_HUMAN_REPORT))
+
+    human = CliRunner().invoke(root_app, ["doctor"])
+    machine = CliRunner().invoke(root_app, ["doctor", "--json"])
+
+    assert human.exit_code == 1
+    assert human.stdout.splitlines()[0] == "mobe doctor: 1 failed, 1 warning, 2 ok."
+    assert "digest" not in human.stdout
+    assert "daemon IPC is available" not in human.stdout
+    assert machine.exit_code == 1
+    assert json.loads(machine.stdout)["checks"] == _HUMAN_REPORT["checks"]
+
+
+def test_human_doctor_fix_lists_the_rows_it_left_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from mobe.cli.commands.common.root import app as root_app
+    import mobe.cli.commands.doctor.commands as doctor_commands
+
+    fixed = {
+        "ok": True,
+        "checks": [
+            {"name": "daemon-service", "status": "ok", "detail": "rewrote the service file"},
+            {"name": "daemon", "status": "ok", "detail": "daemon IPC is available"},
+        ],
+        "summary": {"ok": 2, "warn": 0, "fail": 0, "unknown": 0},
+    }
+    monkeypatch.setattr(doctor_commands, "_doctor_result", lambda fix=False: dict(fixed))
+
+    plain = CliRunner().invoke(root_app, ["doctor"])
+    repaired = CliRunner().invoke(root_app, ["doctor", "--fix"])
+
+    assert plain.exit_code == 0 and "rewrote" not in plain.stdout
+    assert repaired.exit_code == 0
+    assert "ok      daemon-service: rewrote the service file" in repaired.stdout.splitlines()

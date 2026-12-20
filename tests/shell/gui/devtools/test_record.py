@@ -78,7 +78,11 @@ def test_a_default_session_reports_no_developer_tools(
         payload = launcher.startup_payload(session)
         validator(corpus).validate(json.loads(json.dumps(payload)))
         assert payload["dev_tools"] is False and payload["api_docs"] is False
-        assert "  dev tools: not used" in launcher.render_startup(payload).splitlines()
+        human = launcher.render_startup(payload).splitlines()
+        assert human[0] == f"mobe is running at {payload['url']}"
+        assert "press Ctrl-C here to quit" in human[1]
+        assert "run `mobe gui` again" in human[2]
+        assert not any("dev tools" in line or "request-http" in line for line in human)
     finally:
         session.stop()
 
@@ -120,5 +124,12 @@ def test_a_dev_session_reports_the_tools_without_the_docs_page(
 
 
 def test_the_rendering_tolerates_a_record_without_the_keys(corpus: dict[str, Any]) -> None:
-    example = {k: v for k, v in corpus["examples"]["startup"][0].items() if k not in ("dev_tools", "api_docs")}
-    assert "  dev tools: not used" in launcher.render_startup(example).splitlines()
+    everyday, source = corpus["examples"]["startup"][0], corpus["examples"]["startup"][3]
+    assert everyday["installed"] is True and source["installed"] is False
+    for record in (everyday, source):
+        example = {k: v for k, v in record.items() if k not in ("dev_tools", "api_docs")}
+        rendered = launcher.render_startup(example).splitlines()
+        if record is everyday:
+            assert rendered[0] == f"mobe is running at {record['url']}"
+        else:
+            assert "  dev tools: not used" in rendered

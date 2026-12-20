@@ -51,11 +51,9 @@ def test_shell_public_face_has_no_gui_lifecycle():
         importlib.import_module("mobe.gui.runtime")
 
 
-def test_gui_apps_keeps_only_the_upgrade_placeholder():
-    from mobe.gui import apps
-
-    assert not hasattr(apps, "perform")
-    assert not hasattr(apps, "resolve_invocation")
+def test_gui_apps_placeholder_is_gone():
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("mobe.gui.apps")
 
 
 def test_cli_services_carry_no_gui_background_start():

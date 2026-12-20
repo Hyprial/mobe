@@ -119,6 +119,7 @@ skip 不冒充通过。
   `upgrade`（仍返回 `GUI_UNAVAILABLE`）；`shell/interface.py` 里对应的 GUI 生命周期名称与
   `start_gui_background` 删除。`mobe gui start|status|stop|upgrade` 由
   `backend/config.py` 以 `INVALID_ARGUMENT` 拒绝，不再经过这些占位。
+- 状态变化（2026-12-20，#1454 / KP-414）：`apps.py` 整个删除，`mobe daemon upgrade` 不再调用它，升级结果不再带 `gui` 字段；`test_gui_apps.py` 与 `test_upgrade_gui_unpack.py` 随之删除，由 `tests/shell/upgrades/test_upgrade_summary.py` 断言结果中没有 `gui` 键。
 ## R05 — 旧 `src/gui/**` UI、exports、启动脚本
 
 - 旧入口：`src/gui/**` 全部跟踪文件（`client/`、`core/`、`host/`、`plugins/`、

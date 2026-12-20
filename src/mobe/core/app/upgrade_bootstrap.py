@@ -54,7 +54,6 @@ def prime_post_install_imports() -> frozenset[str]:
     from mobe.gui import launcher as gui_launcher
     from mobe.gui import termination as gui_termination
     from mobe.core.app.login import generation as login_generation
-    from mobe.gui.apps import upgrade as unpack_gui
     from mobe.gui.install import launch as gui_install_launch
 
     _ = (
@@ -95,7 +94,6 @@ def prime_post_install_imports() -> frozenset[str]:
         gui_install_launch,
         gui_launcher,
         gui_termination,
-        unpack_gui,
         login_generation,
     )
     return frozenset(
