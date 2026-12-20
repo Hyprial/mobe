@@ -85,6 +85,10 @@
   border-radius: var(--ui-radius-lg);
 }
 
+.ui-card.ui-card--lg.first-use-card {
+  padding-inline: 0;
+}
+
 .first-use-card__head {
   display: grid;
   gap: var(--ui-space-3);

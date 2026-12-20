@@ -117,6 +117,8 @@ describe('account settings accessibility & responsive contracts', () => {
     expect(settingsCss).toContain('text-align: end;');
 
     const firstUseCssBody = firstUseCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(firstUseCssBody).toContain('.ui-card.ui-card--lg.first-use-card');
+    expect(firstUseCssBody).toContain('padding-inline: 0;');
     expect(firstUseCssBody).toMatch(/@media\s*\(max-width:\s*640px\)/);
     expect(firstUseCssBody).toContain('env(safe-area-inset-bottom');
     expect(firstUseCssBody).toContain('min-width: 0');
