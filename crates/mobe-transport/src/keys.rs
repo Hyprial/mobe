@@ -65,7 +65,7 @@ pub(crate) fn validate_key(key_expr: &str, operation: Operation) -> TransportRes
                 return false;
             }
             zenoh::key_expr::KeyExpr::new(pattern)
-                .map(|pattern| pattern.includes(key_expr))
+                .map(|pattern| pattern.includes(&key_expr))
                 .unwrap_or(false)
         })
     });
