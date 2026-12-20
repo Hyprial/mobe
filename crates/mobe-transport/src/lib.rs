@@ -250,13 +250,6 @@ pub struct Registration {
 }
 
 impl Registration {
-    fn new() -> Self {
-        Self {
-            active: true,
-            close_action: None,
-        }
-    }
-
     fn with_close_action(close_action: impl FnOnce() + Send + 'static) -> Self {
         Self {
             active: true,
@@ -503,7 +496,7 @@ impl Session for ZenohSession {
         &mut self,
         key_expr: &str,
         handler: QueryableHandler,
-        generation: u64,
+        _generation: u64,
     ) -> TransportResult<Registration> {
         use std::sync::mpsc::sync_channel;
         use zenoh::Wait;
@@ -542,7 +535,6 @@ impl Session for ZenohSession {
                             let _ = query.reply_err(b"QUERY_HANDLER_FAILED").wait();
                         }
                     }
-                    let _ = generation;
                 }
             })
             .map_err(|error| TransportError::Native(error.to_string()))?;
@@ -559,7 +551,7 @@ impl Session for ZenohSession {
         &mut self,
         key_expr: &str,
         handler: QueryHandler,
-        generation: u64,
+        _generation: u64,
     ) -> TransportResult<Registration> {
         use std::sync::mpsc::sync_channel;
         use zenoh::Wait;
@@ -620,7 +612,6 @@ impl Session for ZenohSession {
                     if failed {
                         let _ = query.reply_err(b"QUERY_HANDLER_FAILED").wait();
                     }
-                    let _ = generation;
                 }
             })
             .map_err(|error| TransportError::Native(error.to_string()))?;
