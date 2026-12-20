@@ -70,7 +70,8 @@ fn registration_and_sink_have_callback_safe_shapes() {
 
 #[test]
 fn operation_signatures_are_byte_oriented() {
-    let transport = Transport::new(TransportConfig::default());
+    let transport =
+        Transport::with_factory(TransportConfig::default(), Arc::new(TestFactory)).unwrap();
     transport
         .put("mobe/v1/inbox/actor/message", b"payload")
         .unwrap_err();
