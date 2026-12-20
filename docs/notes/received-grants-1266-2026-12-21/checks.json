@@ -1,0 +1,25 @@
+{
+  "receiver": [
+    {"sample":"old1","normal":{"granted":1,"received":0,"limited":0,"unreadable":0},"includeRevoked":{"granted":1,"received":0,"limited":0,"unreadable":0},"source":[{"effective":true,"hasCredential":false,"noExpiry":true}],"status":[],"mapping":[]},
+    {"sample":"old2","normal":{"granted":1,"received":0,"limited":0,"unreadable":0},"includeRevoked":{"granted":1,"received":0,"limited":0,"unreadable":0},"source":[{"effective":true,"hasCredential":false,"noExpiry":true}],"status":[],"mapping":[{"listening":true,"sourceMatches":true,"portMatches":true}]},
+    {"sample":"old3","normal":{"granted":0,"received":0,"limited":0,"unreadable":0},"includeRevoked":{"granted":1,"received":0,"limited":0,"unreadable":0},"source":[{"effective":false,"hasCredential":false,"noExpiry":true}],"status":[],"mapping":[]},
+    {"sample":"fix1","normal":{"granted":1,"received":1,"limited":0,"unreadable":0},"includeRevoked":{"granted":1,"received":1,"limited":0,"unreadable":0},"source":[{"effective":true,"hasCredential":false,"noExpiry":true}],"status":[{"effective":true,"connected":false,"keyStored":false,"hasCredential":false,"nameMatches":true,"nameAbsent":false}],"mapping":[]},
+    {"sample":"fix2","normal":{"granted":1,"received":1,"limited":0,"unreadable":0},"includeRevoked":{"granted":1,"received":1,"limited":0,"unreadable":0},"source":[{"effective":true,"hasCredential":false,"noExpiry":true}],"status":[{"effective":true,"connected":true,"keyStored":false,"hasCredential":false,"nameMatches":true,"nameAbsent":false}],"mapping":[{"listening":true,"sourceMatches":true,"portMatches":true}]},
+    {"sample":"fix3","normal":{"granted":0,"received":0,"limited":0,"unreadable":0},"includeRevoked":{"granted":1,"received":1,"limited":0,"unreadable":0},"source":[{"effective":false,"hasCredential":false,"noExpiry":true}],"status":[{"effective":false,"connected":false,"keyStored":false,"hasCredential":false,"nameMatches":false,"nameAbsent":true}],"mapping":[]}
+  ],
+  "probes": [
+    {"probe":"base-model","status":200,"answerMatch":true,"targetMatch":true,"noAnswer":false},
+    {"probe":"base-denied","status":0,"answerMatch":false,"targetMatch":true,"noAnswer":true},
+    {"probe":"fix66-direct","status":200,"answerMatch":true,"targetMatch":true,"noAnswer":false},
+    {"probe":"fix66-provider","status":200,"answerMatch":true,"targetMatch":true,"noAnswer":false},
+    {"probe":"fix66-denied","status":0,"answerMatch":false,"targetMatch":true,"noAnswer":true},
+    {"probe":"fix66-provider-removed","status":404,"noAnswer":true,"noModel":true}
+  ],
+  "chrome": {
+    "empty": {"activeOrg":true,"empty":true,"got":0,"seenName":false},
+    "before": [{"activeOrg":true,"empty":false,"got":1,"seenName":true},{"rightOrg":true,"gateway":true,"disconnected":true,"connected":false,"actual":1,"connectEnabled":true,"disconnect":0}],
+    "connect": [{"activeOrg":true,"empty":false,"got":1,"seenName":true},{"writes":1,"dialog":0,"alert":0},{"rightOrg":true,"gateway":true,"disconnected":false,"connected":true,"actual":1,"connectEnabled":false,"disconnect":1}],
+    "afterReload": [{"activeOrg":true,"empty":false,"got":1,"seenName":true},{"rightOrg":true,"gateway":true,"disconnected":false,"connected":true,"actual":1,"connectEnabled":false,"disconnect":1}],
+    "afterRevoke": {"activeOrg":true,"empty":true,"got":0,"seenName":false}
+  }
+}
