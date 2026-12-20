@@ -58847,7 +58847,8 @@
         },
         "x-mobe-mode": "unary",
         "x-mobe-mutates": true,
-        "x-mobe-retry": "never"
+        "x-mobe-retry": "never",
+        "x-mobe-timeout-seconds": 90
       }
     },
     "/daemon/request/message.send.key_lookup": {
@@ -162045,6 +162046,7 @@
         "type": "object"
       },
       "retry": "never",
+      "timeoutSeconds": 90,
       "x-mobe-example-gaps": {
         "empty": "a send produces deliveries or a domain error"
       },
