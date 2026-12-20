@@ -1,0 +1,46 @@
+/**
+ * Main Agent slot states and the quick-action strip above the composer, using `--ui-*` tokens only.
+ */
+.main-agent-assist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  box-sizing: border-box;
+  margin: 0 auto;
+  width: min(100% - var(--ui-space-8), var(--ui-measure-content));
+  padding: var(--ui-space-2) 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+}
+
+.main-agent-assist__harness {
+  margin: 0;
+  flex-basis: 100%;
+  justify-content: flex-start;
+}
+
+p.main-agent-assist__harness,
+.main-agent-assist__hint {
+  margin: 0;
+}
+
+.main-agent-assist__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+
+.mobe-card--status {
+  display: grid;
+  justify-items: center;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+  text-align: center;
+}
+
+.mobe-card--status p {
+  margin: 0;
+}
