@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 import mobe.identity as identity
-from mobe.daemon import export_bundle
+from mobe.core.engine.interface import export_bundle
 
 
 def api():

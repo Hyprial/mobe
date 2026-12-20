@@ -33,11 +33,11 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mobe.daemon import (
-    DECLARED_HARNESSES,
-    PLUGIN_KINDS,
-    support,
-)
+from mobe.core.runtime.harness import support
+
+from mobe.core.runtime.harness import PLUGIN_KINDS
+
+from mobe.kernel import DECLARED_HARNESSES
 
 from mobe.kernel import SupportLevel
 

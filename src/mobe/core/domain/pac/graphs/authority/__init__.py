@@ -31,7 +31,7 @@ from uuid import uuid4
 from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import HookEventPublisher
 from mobe.kernel import PAC_WORKTREE_GIT_TIMEOUT_SECONDS
-from mobe.daemon import summary_from_text
+from mobe.kernel import summary_from_text
 from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
 
 if TYPE_CHECKING:

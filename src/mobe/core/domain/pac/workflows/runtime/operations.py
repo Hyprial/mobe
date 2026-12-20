@@ -17,8 +17,7 @@ from mobe.core.domain.pac.storage.store import (
 from mobe.core.domain.pac.workflows.graphs  import input_token
 from mobe.core.domain.pac.workflows.outputs  import validate_workflow_output_text
 from mobe.core.domain.pac.workflows.runtime.types import WorkflowServiceError, _changed, close_workflow
-from mobe.kernel import canonical_user_uri
-from mobe.daemon import summary_from_text
+from mobe.kernel import canonical_user_uri, summary_from_text
 
 # Preserve the existing candidate set and open-before-closed ordering. Each
 # arm has a matching partial index; historical delivered alerts are not scanned.

@@ -25,7 +25,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.daemon import DaemonOwnershipBusy
+from mobe.kernel import DaemonOwnershipBusy
 from mobe.kernel import canonical_user_uri
 from mobe.gui.request.request_http.bootstrap import gui
 from mobe.gui.request.request_http.config import (

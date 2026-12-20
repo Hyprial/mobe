@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
-from mobe.daemon import DesiredStateStore  # noqa: E402
+from mobe.core.runtime.agent.interface import DesiredStateStore  # noqa: E402
 from mobe.kernel import create_actor_host  # noqa: E402
 from mobe.core.app.runtime import DaemonEventBridge  # noqa: E402
 from mobe.core.app.composition.cell_delivery import HeadlessCellDelivery  # noqa: E402

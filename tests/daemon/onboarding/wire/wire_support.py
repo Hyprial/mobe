@@ -17,7 +17,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
-from mobe.daemon import DaemonOwnershipBusy, DaemonStateOwnershipFence
+from mobe.kernel import DaemonOwnershipBusy, DaemonStateOwnershipFence
 from mobe.identity import (
     AuthProfile,
     IdentityBegin,
