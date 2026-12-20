@@ -80,6 +80,8 @@ def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
         "npm --prefix gui ci",
         "node --test scripts/ci/check_gui_motion.selftest.mjs",
         "node scripts/ci/check_gui_motion.mjs",
+        "node scripts/ci/check_gui_webview_floor.mjs",
+        "node --test scripts/ci/check_gui_webview_floor.selftest.mjs",
         "npm --prefix gui run build",
         "npm --prefix gui run test:unit",
         'MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" npm --prefix gui run test:long-text',

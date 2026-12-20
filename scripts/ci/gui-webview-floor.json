@@ -1,0 +1,14 @@
+{
+  "browsers": {
+    "chrome": "113",
+    "webview_android": "113",
+    "safari": "16",
+    "safari_ios": "16"
+  },
+  "basis": {
+    "webview_android": "Android System WebView 113.0.5672.136, measured on the hosted API 34 emulator image system-images;android-34;google_apis;x86_64 (probe run 50525005381, #1373).",
+    "chrome": "Same Chromium floor as the measured Android WebView; the desktop browser and WebView2 are evergreen and newer.",
+    "safari": "macOS 13 is the desktop minimumSystemVersion (clients/native/src-tauri/tauri.conf.json); its WKWebView is Safari 16.",
+    "safari_ios": "iOS deployment target 16.0 (scripts/build/package-ios-app.sh), so iOS and macOS share the Safari 16 WebKit floor."
+  }
+}
