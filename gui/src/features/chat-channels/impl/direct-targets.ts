@@ -79,6 +79,10 @@ function messageOf(entry: HistoryPage['entries'][number], targetId: string, read
     id: entry.messageId, targetId, author: system ? 'system' : authorOf({ ...entry, from: sender }, targetId, reader),
     text: entry.message, createdAt: new Date(entry.createdAtMs).toISOString(),
     ...(system ? {} : { authorId: sender }), ...(entry.bodyOmitted === undefined ? {} : { bodyNotRecorded: true }),
+    ...(entry.deliveryReceipt && entry.to === targetId && isCanonicalUserUri(targetId)
+      && entry.from === sender && entry.kind === 'message' && !system && !entry.bodyOmitted
+      && entry.editedAtMs === undefined
+      ? { deliveryReceipt: entry.deliveryReceipt } : {}),
     ...historyBlockMetadata(entry),
   };
 }
