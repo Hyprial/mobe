@@ -1,6 +1,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 pub mod config;
@@ -168,6 +169,17 @@ pub trait Session: Send {
         ))
     }
 
+    fn subscribe(
+        &mut self,
+        _key_expr: &str,
+        _sink: Arc<dyn Sink>,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
     fn declare(&mut self, _key: &str, _generation: u64) -> TransportResult<()> {
         Ok(())
     }
@@ -180,15 +192,37 @@ pub trait SessionFactory: Send + Sync {
 
 pub struct Registration {
     active: bool,
+    close_action: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Registration {
     fn new() -> Self {
-        Self { active: true }
+        Self {
+            active: true,
+            close_action: None,
+        }
+    }
+
+    fn with_close_action(close_action: impl FnOnce() + Send + 'static) -> Self {
+        Self {
+            active: true,
+            close_action: Some(Box::new(close_action)),
+        }
     }
 
     pub fn close(&mut self) {
-        self.active = false;
+        if self.active {
+            self.active = false;
+            if let Some(close_action) = self.close_action.take() {
+                close_action();
+            }
+        }
+    }
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -291,6 +325,58 @@ impl Session for ZenohSession {
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
         collect_replies(replies, errors)
+    }
+
+    fn subscribe(
+        &mut self,
+        key_expr: &str,
+        sink: Arc<dyn Sink>,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        use zenoh::handlers::{IntoHandler, RingChannel};
+        use zenoh::Wait;
+
+        let subscriber = self
+            .session
+            .declare_subscriber(key_expr)
+            .with(RingChannel::new(4096))
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        let handler = subscriber.handler().clone();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let thread_stopped = Arc::clone(&stopped);
+        let callback_thread = thread::Builder::new()
+            .name("mobe-transport-subscriber".to_owned())
+            .spawn(move || {
+                while !thread_stopped.load(Ordering::Acquire) {
+                    match handler.recv_timeout(Duration::from_millis(50)) {
+                        Ok(Some(sample)) => sink.send(sample_to_transport(sample, generation)),
+                        Ok(None) => {}
+                        Err(_) => break,
+                    }
+                }
+            })
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        Ok(Registration::with_close_action(move || {
+            use zenoh::Wait;
+
+            stopped.store(true, Ordering::Release);
+            let _ = subscriber.undeclare().wait();
+            let _ = callback_thread.join();
+        }))
+    }
+}
+
+fn sample_to_transport(sample: zenoh::sample::Sample, generation: u64) -> TransportSample {
+    let kind = match sample.kind() {
+        zenoh::sample::SampleKind::Put => SampleKind::Put,
+        zenoh::sample::SampleKind::Delete => SampleKind::Delete,
+    };
+    TransportSample {
+        key: sample.key_expr().as_str().to_owned(),
+        payload: sample.payload().to_bytes().to_vec(),
+        kind,
+        generation,
     }
 }
 
@@ -439,12 +525,19 @@ impl Transport {
 
     pub fn subscribe(
         &self,
-        _key_expr: &str,
-        _sink: Arc<dyn Sink>,
-        _generation: u64,
+        key_expr: &str,
+        sink: Arc<dyn Sink>,
+        generation: u64,
     ) -> TransportResult<Registration> {
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .subscribe(key_expr, sink, generation)
     }
 
     pub fn declare_queryable(
