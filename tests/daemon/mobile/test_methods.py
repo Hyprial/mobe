@@ -12,10 +12,10 @@ import pytest
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.api.request_catalog.mobile import (
-    DEFAULT_MOBILE_PORT, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_PAIR_CREATE_SPEC,
+    DEFAULT_MOBILE_PORT, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_STREAM_WHITELIST, MOBILE_WHITELIST, MOBILE_PAIR_CREATE_SPEC,
     MOBILE_PAIR_REVOKE_SPEC, MOBILE_PAIR_STATUS_SPEC, PAIRING_TTL_MS, SIDECAR_EXPOSE_UNSUPPORTED,
     derive_target_host, desired_mobile_exposure_for_app,
-    parse_intro_code, parse_pairing_code,
+    parse_intro_code, parse_pairing_code, parse_pairing_link,
 )
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
@@ -42,11 +42,18 @@ def _err(app: Any, method: str, params: dict[str, Any], code: str, cls: type[Dae
 def test_mobile_method_specs_match_frozen_metadata() -> None:
     for spec in (MOBILE_PAIR_CREATE_SPEC, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_PAIR_REVOKE_SPEC):
         assert spec.name in METHOD_REGISTRY
-        assert (spec.audience, spec.http_exposed, spec.mode, spec.confirmation, spec.mutates, spec.retry) == (('internal',), False, 'unary', 'none', True, 'never')
+        assert (spec.audience, spec.http_exposed, spec.mode, spec.confirmation, spec.mutates, spec.retry) == (('local-operator', 'internal'), True, 'unary', 'none', True, 'never')
+        assert spec.http_binding is not None and spec.http_binding.identity.mode == 'none'
         assert all(err.code != 'SERVICE_NOT_READY' for err in spec.errors)
     s = MOBILE_PAIR_STATUS_SPEC
-    assert s.name in METHOD_REGISTRY and (s.audience, s.http_exposed, s.mutates, s.retry) == (('internal',), False, False, 'safe')
+    assert s.name in METHOD_REGISTRY and (s.audience, s.http_exposed, s.mutates, s.retry) == (('local-operator', 'internal'), True, False, 'safe')
+    assert s.http_binding is not None and s.http_binding.identity.mode == 'none'
     assert all(err.code != 'SERVICE_NOT_READY' for err in s.errors)
+
+
+def test_mobile_pair_methods_stay_off_the_phone_whitelists() -> None:
+    names = {spec.name for spec in (MOBILE_PAIR_CREATE_SPEC, MOBILE_PAIR_STATUS_SPEC, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_PAIR_REVOKE_SPEC)}
+    assert names.isdisjoint(MOBILE_WHITELIST) and names.isdisjoint(MOBILE_STREAM_WHITELIST)
 
 
 def test_pair_create_refuses_when_forwarding_not_ready_without_creating_record(tmp_path: Path) -> None:
@@ -76,16 +83,17 @@ def test_registry_create_status_confirm_revoke_flow_and_redaction(tmp_path: Path
     created = _inv(app, 'mobile.pair.create', {})
     assert created['targetHost'] == th
     intro, pairing = parse_intro_code(created['introCode']), parse_pairing_code(created['pairingCode'])
+    assert parse_pairing_link(created['pairingLink']) == (intro, pairing)
     assert intro.address == ADDR and intro.port == DEFAULT_MOBILE_PORT
     assert pairing.target_host == th and pairing.expires_at_ms == created['expiresAtMs']
     log_blob = json.dumps(app.logs, ensure_ascii=False)
-    assert ADDR not in log_blob and pairing.secret not in log_blob and created['shortCode'] not in log_blob
+    assert ADDR not in log_blob and pairing.secret not in log_blob and created['shortCode'] not in log_blob and created['pairingLink'] not in log_blob
     _err(app, 'mobile.pair.confirm', {}, E.INVALID_ARGUMENT)
 
     store = app.mobile_access_store()
     store.handle_pair_request(target_host=th, secret=pairing.secret, client_public=CP_A, installation_name='Work Phone', tunnel_public=CP_A, expected_target_host=th)
     waiting = _inv(app, 'mobile.pair.status', {})
-    assert waiting['pending'] == {'status': 'PENDING_CONFIRM', 'targetHost': th, 'expiresAtMs': created['expiresAtMs'], 'clientPublic': CP_A, 'installationName': 'Work Phone'}
+    assert waiting['pending'] == {'status': 'PENDING_CONFIRM', 'targetHost': th, 'expiresAtMs': created['expiresAtMs'], 'clientPublic': CP_A, 'installationName': 'Work Phone', 'requestId': CP_A[8:16]}
     wb = json.dumps(waiting, ensure_ascii=False)
     assert ADDR not in wb and pairing.secret not in wb
 
@@ -108,6 +116,36 @@ def test_registry_create_status_confirm_revoke_flow_and_redaction(tmp_path: Path
     _err(app, 'mobile.pair.revoke', {'clientPublic': CP_B}, E.TARGET_NOT_FOUND)
     app.forwarding_supervisor = None
     assert _inv(app, 'mobile.pair.status', {})['targetHost'] is None
+
+
+def test_confirm_accepts_the_short_request_id_from_status_and_nothing_ambiguous(tmp_path: Path) -> None:
+    th = derive_target_host(bind_home_identity(tmp_path), PUB)
+    app = App(mobe_home=tmp_path, forwarding_supervisor=Sup(server_public=PUB, address=ADDR))
+    created = _inv(app, 'mobile.pair.create', {})
+    pairing = parse_pairing_code(created['pairingCode'])
+    store = app.mobile_access_store()
+    _err(app, 'mobile.pair.confirm', {'requestId': CP_A[8:16]}, E.TARGET_NOT_FOUND)
+    store.handle_pair_request(target_host=th, secret=pairing.secret, client_public=CP_A, installation_name='Work Phone', tunnel_public=CP_A, expected_target_host=th)
+    request_id = _inv(app, 'mobile.pair.status', {})['pending']['requestId']
+    assert request_id == CP_A[8:16]
+    _err(app, 'mobile.pair.confirm', {'clientPublic': CP_A, 'requestId': request_id}, E.INVALID_ARGUMENT)
+    _err(app, 'mobile.pair.confirm', {'requestId': request_id[:6]}, E.INVALID_ARGUMENT)
+    _err(app, 'mobile.pair.confirm', {'requestId': CP_B[8:16]}, E.TARGET_NOT_FOUND)
+    conf = _inv(app, 'mobile.pair.confirm', {'requestId': request_id})
+    assert conf['status'] == 'confirmed' and conf['clientPublic'] == CP_A and conf['installationName'] == 'Work Phone'
+
+
+def test_ambiguous_request_id_reaches_the_wire_as_ambiguous_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mobe.core.edge.api.request_catalog.mobile import state as mobile_state
+
+    bind_home_identity(tmp_path)
+    app = App(mobe_home=tmp_path, forwarding_supervisor=Sup(server_public=PUB, address=ADDR))
+    store = app.mobile_access_store()
+    twin = 'nodekey:' + CP_A[8:16] + 'c' * 56
+    monkeypatch.setattr(store, 'confirm', lambda **kw: mobile_state.match_request_id([CP_A, twin], kw['request_id']))
+    with pytest.raises(DaemonRequestError) as e:
+        _inv(app, 'mobile.pair.confirm', {'requestId': CP_A[8:16]})
+    assert e.value.code == E.AMBIGUOUS_TARGET and e.value.data == {'reason': 'request-id-ambiguous'}
 
 
 def test_real_daemon_application_wires_mobile_store_and_trusted_owner_uid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

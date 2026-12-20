@@ -1,4 +1,11 @@
-'''Internal daemon request management methods for mobile pairing and revocation.'''
+'''Local owner daemon request methods for mobile pairing and revocation.
+
+The four ``mobile.pair.*`` methods serve the local owner through the CLI and, since #1478, the
+shared GUI over its local HTTP binding (identity mode ``none``). They are never on the phone
+whitelists in ``admission``; a phone reaches pairing only through the pair frames.
+``mobile.pair.create`` also returns ``pairingLink``, the pairing QR payload built by
+``codec.encode_pairing_link``, so the CLI and GUI render the same bytes.
+'''
 
 from __future__ import annotations
 
@@ -6,11 +13,11 @@ from collections.abc import Mapping
 import re
 from typing import Any
 
-from mobe.kernel import DaemonRequestError, MethodError, MethodSpec, ipc_errors as E
+from mobe.kernel import DaemonRequestError, HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors as E
 
 from .codec import (
     DEFAULT_MOBILE_PORT, NODEKEY_RE, TAILCAT_ADDRESS_RE,
-    derive_target_host, encode_intro_code, encode_pairing_code,
+    derive_target_host, encode_intro_code, encode_pairing_code, encode_pairing_link, pairing_request_id,
 )
 from .state import MobileAccessStore
 
@@ -42,14 +49,15 @@ def _spec(name: str, params: dict[str, Any], result: dict[str, Any], extra: tupl
     return MethodSpec(
         name=name, owner='daemon.mobile', params_schema=params, result_schema=result,
         errors=_BASE_ERRORS + extra, mode='unary', mutates=mutates,
-        retry='never' if mutates else 'safe', audience=('internal',),
-        http_exposed=False, http_binding=None, confirmation='none',
+        retry='never' if mutates else 'safe', audience=('local-operator', 'internal'),
+        http_exposed=True, http_binding=HttpBinding(IdentityBinding('none')), confirmation='none',
     )
 
 
+_REQUEST_ID = {'type': 'string', 'pattern': r'^[0-9a-f]{8}$'}
 _PENDING_SCHEMA = _obj(
-    {'status': {'enum': ['PENDING_CONFIRM', 'CONFIRMED']}, 'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'clientPublic': _null(_NODEKEY), 'installationName': _null(_NAME)},
-    ('status', 'targetHost', 'expiresAtMs', 'clientPublic', 'installationName'),
+    {'status': {'enum': ['PENDING_CONFIRM', 'CONFIRMED']}, 'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'clientPublic': _null(_NODEKEY), 'installationName': _null(_NAME), 'requestId': _null(_REQUEST_ID)},
+    ('status', 'targetHost', 'expiresAtMs', 'clientPublic', 'installationName', 'requestId'),
 )
 _BINDING_SCHEMA = _obj(
     {'bindingId': _NONEMPTY, 'clientPublic': _NODEKEY, 'installationName': _NAME, 'status': {'enum': ['ACTIVE', 'REVOKED']}, 'createdAtMs': _UINT, 'revokedAtMs': _null(_UINT)},
@@ -60,8 +68,8 @@ MOBILE_PAIR_CREATE_SPEC = _spec(
     'mobile.pair.create',
     _obj({'port': {'type': 'integer', 'minimum': 1024, 'maximum': 65535}}),
     _obj(
-        {'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'generation': _UINT, 'pairingCode': _NONEMPTY, 'shortCode': {'type': 'string', 'pattern': r'^[1-9][0-9]{7}$'}, 'introCode': _NONEMPTY},
-        ('targetHost', 'expiresAtMs', 'generation', 'pairingCode', 'shortCode', 'introCode'),
+        {'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'generation': _UINT, 'pairingCode': _NONEMPTY, 'shortCode': {'type': 'string', 'pattern': r'^[1-9][0-9]{7}$'}, 'introCode': _NONEMPTY, 'pairingLink': {'type': 'string', 'pattern': r'^mobe://pair\?v=1&'}},
+        ('targetHost', 'expiresAtMs', 'generation', 'pairingCode', 'shortCode', 'introCode', 'pairingLink'),
     ),
     (MethodError(FORWARDING_UNAVAILABLE), MethodError(SIDECAR_EXPOSE_UNSUPPORTED)),
 )
@@ -73,9 +81,9 @@ MOBILE_PAIR_STATUS_SPEC = _spec(
 )
 MOBILE_PAIR_CONFIRM_SPEC = _spec(
     'mobile.pair.confirm',
-    _obj({'clientPublic': _NODEKEY}, ('clientPublic',)),
+    _obj({'clientPublic': _NODEKEY, 'requestId': _REQUEST_ID}),
     _obj({'status': {'const': 'confirmed'}, 'targetHost': _TARGET_HOST, 'clientPublic': _NODEKEY, 'installationName': _NAME, 'expiresAtMs': _UINT, 'generation': _UINT}, ('status', 'targetHost', 'clientPublic', 'installationName', 'expiresAtMs', 'generation')),
-    (MethodError(E.PREVIEW_EXPIRED, _REASON), MethodError(E.TARGET_NOT_FOUND, _REASON)),
+    (MethodError(E.PREVIEW_EXPIRED, _REASON), MethodError(E.TARGET_NOT_FOUND, _REASON), MethodError(E.AMBIGUOUS_TARGET, _REASON)),
 )
 MOBILE_PAIR_REVOKE_SPEC = _spec(
     'mobile.pair.revoke',
@@ -188,6 +196,10 @@ def mobile_pair_create_handler(app: Any, params: Mapping[str, Any], *, trusted_m
         'pairingCode': encode_pairing_code(target_host=c.target_host, secret=c.secret, expires_at_ms=c.expires_at_ms),
         'shortCode': c.short_code,
         'introCode': encode_intro_code(target_host=c.target_host, address=addr, server_public=pub, port=active_port),
+        'pairingLink': encode_pairing_link(
+            target_host=c.target_host, address=addr, server_public=pub, port=active_port,
+            secret=c.secret, expires_at_ms=c.expires_at_ms,
+        ),
     }
 
 
@@ -199,14 +211,14 @@ def mobile_pair_status_handler(app: Any, params: Mapping[str, Any], *, trusted_m
     return {
         'targetHost': None if pub is None else derive_target_host(uid, pub),
         'generation': snap.generation,
-        'pending': None if p is None else {'status': p.status, 'targetHost': p.target_host, 'expiresAtMs': p.expires_at_ms, 'clientPublic': p.client_public, 'installationName': p.installation_name},
+        'pending': None if p is None else {'status': p.status, 'targetHost': p.target_host, 'expiresAtMs': p.expires_at_ms, 'clientPublic': p.client_public, 'installationName': p.installation_name, 'requestId': None if p.client_public is None else pairing_request_id(p.client_public)},
         'bindings': [{'bindingId': b.binding_id, 'clientPublic': b.client_public, 'installationName': b.installation_name, 'status': b.status, 'createdAtMs': b.created_at_ms, 'revokedAtMs': b.revoked_at_ms} for b in snap.bindings],
     }
 
 
 def mobile_pair_confirm_handler(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
     uid = require_serving_owner_uid(app)
-    c = _store(app).confirm(owner_uid=uid, client_public=params['clientPublic'])
+    c = _store(app).confirm(owner_uid=uid, client_public=params.get('clientPublic'), request_id=params.get('requestId'))
     return {'status': 'confirmed', 'targetHost': c.target_host, 'clientPublic': c.client_public, 'installationName': c.installation_name, 'expiresAtMs': c.expires_at_ms, 'generation': c.generation}
 
 

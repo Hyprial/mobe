@@ -1,0 +1,45 @@
+.qr-code {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--ui-radius-md);
+}
+
+.qr-scanner {
+  display: grid;
+  gap: var(--ui-space-3);
+  justify-items: center;
+}
+
+.qr-scanner__viewport {
+  position: relative;
+  width: min(100%, 320px);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-camera-backdrop);
+}
+
+.qr-scanner__video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.qr-scanner__frame {
+  position: absolute;
+  inset: 14%;
+  border: 2px solid var(--ui-camera-frame);
+  border-radius: var(--ui-radius-md);
+}
+
+.qr-scanner__hint,
+.qr-scanner__error {
+  margin: 0;
+  text-align: center;
+  font-size: var(--ui-text-sm);
+}
+
+.qr-scanner__error {
+  color: var(--ui-danger);
+}

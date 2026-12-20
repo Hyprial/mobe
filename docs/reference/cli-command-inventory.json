@@ -17547,19 +17547,19 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.mobile.commands",
-      "help": "Confirm a pending mobile pairing request for the specified client nodekey.",
+      "help": "List phones waiting to pair, or allow one by its short id.",
       "params": [
         {
           "opts": [
-            "client_public"
+            "phone"
           ],
           "secondaryOpts": [],
-          "required": true,
+          "required": false,
           "isFlag": false,
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Pending mobile client nodekey to confirm.",
+          "help": "Short id from 'mobe mobile confirm' (8 hex digits) or the full client nodekey; omit to list waiting phones.",
           "nargs": 1,
           "metavar": null,
           "default": null,

@@ -10575,6 +10575,20 @@
       ],
       "ecosystem": "npm",
       "files": [
+        "third-party/npm/jsqr/LICENSE"
+      ],
+      "license": "Apache-2.0",
+      "name": "jsqr",
+      "notice": "absent-upstream",
+      "source_lock": "gui/package-lock.json",
+      "version": "1.4.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "npm",
+      "files": [
         "third-party/npm/motion/LICENSE.md"
       ],
       "license": "MIT",
@@ -10729,6 +10743,20 @@
       ],
       "ecosystem": "npm",
       "files": [
+        "third-party/npm/uqr/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "uqr",
+      "notice": "absent-upstream",
+      "source_lock": "gui/package-lock.json",
+      "version": "0.1.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "npm",
+      "files": [
         "third-party/npm/use-callback-ref/LICENSE"
       ],
       "license": "MIT",
@@ -10812,7 +10840,7 @@
     "clients/native/Cargo.lock": "ee9df2289841b15fdfb4c0ee4d46680f37dc99d1b24b25adda4d63c53bd01f50",
     "clients/native/src-tauri/Cargo.lock": "e093097c324b88e0f9025ddbb1742d658e47b2903f66b5a300e45b15819a4afb",
     "crates/Cargo.lock": "0fed23651046bfb42e37f70291d5e179d967f59f926d29ffa8db648965ea7fd4",
-    "gui/package-lock.json": "da9257465f6262b5a660db11eb300c9a627904bba90b4a535a0532be1d6c513b",
+    "gui/package-lock.json": "8453abd00ce57f54e9290e55de243f6991443095a9a6d49d1dc04b0247cb1734",
     "packaging/legal/about.toml": "826c8dd61be2ea7a844f1696d475266cac569092c40e475e76d91b25eedc0316",
     "packaging/legal/overrides.json": "5c5af8aaaddcdbdc787ceb80677dde619b72a0ec7e6e3a8905efacbc47ebad24",
     "packaging/legal/vendored.json": "e32e55fd2f7cdf80d2737b204e2469de8c4837a3e1c3ff5fb65427e97f9d9d70",

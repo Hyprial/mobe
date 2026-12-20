@@ -333,6 +333,7 @@ mobe builds on the work of many open-source maintainers and contributors. Thank 
   - [cryptography](https://github.com/pyca/cryptography) — cryptographic keys and secure messaging.
   - [Model Context Protocol Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [TypeSafe SDK](https://github.com/typesafe-ai/typesafe-sdk-python) — harness-facing tools and typed AI capabilities.
   - [Typer](https://github.com/fastapi/typer) and [Rich](https://github.com/Textualize/rich) — the command-line interface and terminal output.
+  - [Segno](https://github.com/heuer/segno) — the phone pairing QR code in the terminal.
 - **Networking**
   - [Tailcat](https://github.com/tailscale/tailcat), [Tailscale](https://github.com/tailscale/tailscale) and [WireGuard](https://github.com/tailscale/wireguard-go) — device connectivity and forwarding in the bundled sidecar.
   - [HTTPX](https://github.com/encode/httpx) and [WebSockets](https://github.com/python-websockets/websockets) — HTTP and realtime clients.
@@ -342,6 +343,7 @@ mobe builds on the work of many open-source maintainers and contributors. Thank 
   - [React](https://react.dev/), [Radix UI](https://github.com/radix-ui/primitives), [shadcn/ui](https://github.com/shadcn-ui/ui) and [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) — the shared web interface.
   - [Phosphor Icons](https://github.com/phosphor-icons/react), [Geist](https://github.com/vercel/geist-font) and [Noto Sans SC](https://fontsource.org/) — interface icons and multilingual typography.
   - [Swagger UI](https://github.com/swagger-api/swagger-ui) — the bundled API documentation viewer.
+  - [uqr](https://github.com/unjs/uqr) and [jsQR](https://github.com/cozmo/jsQR) — drawing the phone pairing QR code and reading it with the phone camera.
   - [Tauri](https://github.com/tauri-apps/tauri) — the native desktop and mobile shell.
   - [PyO3](https://github.com/pyo3/pyo3), [Ractor](https://github.com/slawlor/ractor) and [Tokio](https://github.com/tokio-rs/tokio) — the native actor engine and its Python bindings.
 - **Tooling and operations**

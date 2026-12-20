@@ -14,7 +14,7 @@ from mobe.core.edge.api.request_catalog.mobile import (
     generate_short_code, normalize_short_code, parse_intro_code, parse_pairing_code,
     sha256_hex, short_code_to_secret,
 )
-from mobe.core.edge.api.request_catalog.mobile.codec import validate_installation_name
+from mobe.core.edge.api.request_catalog.mobile.codec import encode_pairing_link, parse_pairing_link, validate_installation_name
 
 from .support import VECTOR_ADDRESS as ADDR, VECTOR_OWNER_UID as UID, VECTOR_SERVER_PUBLIC as PUB, VECTOR_TARGET_HOST as HOST
 
@@ -97,3 +97,20 @@ def test_duplicate_json_keys_and_installation_name_unicode_rules() -> None:
     for bad in ('', '   ', 'a\x00b', 'a\nb', 'a\x7fb', 'a\x85b', 'a\ud800b'):
         with pytest.raises(ValueError):
             validate_installation_name(bad)
+
+
+def test_pairing_link_carries_intro_and_pairing_codes_and_rejects_foreign_input() -> None:
+    link = encode_pairing_link(target_host=HOST, address=ADDR, server_public=PUB, port=7448, secret=QR, expires_at_ms=EXP)
+    assert link.startswith('mobe://pair?v=1&') and len(link) < 260
+    intro, pairing = parse_pairing_link(link)
+    assert (intro.target_host, intro.address, intro.server_public, intro.port) == (HOST, ADDR, PUB, 7448)
+    assert (pairing.target_host, pairing.secret, pairing.expires_at_ms) == (HOST, QR, EXP)
+    with pytest.raises(ValueError):
+        encode_pairing_link(target_host=HOST, address=ADDR, server_public=PUB, port=7448, secret=SHORT, expires_at_ms=EXP)
+    for bad in (
+        'https://example.invalid/pair', 'mobe://pair?v=2' + link[len('mobe://pair?v=1'):],
+        link.replace('&p=7448', ''), link + '&x=1', link + '&p=7448', link.replace('&p=7448', '&p=80'),
+        link.replace(f'&s={QR}', '&s=short'),
+    ):
+        with pytest.raises(ValueError):
+            parse_pairing_link(bad)
