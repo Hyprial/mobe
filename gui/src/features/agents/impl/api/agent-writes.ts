@@ -308,6 +308,7 @@ const RESET_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SUBMIT_OUTCOME_UNKNOWN: '重置受理结果未知；请核对 Agent 状态。',
   LIFECYCLE_OPERATION_UNSETTLED: '重置时的停止指令已发出但结果未知；请核对 Agent 状态，不要盲目重试。',
   USER_AGENT_IMMUTABLE: '用户 Agent 不能重置，操作未执行。',
+  LOCAL_OPERATOR_REQUIRED: '重置只能由本机操作者发起，重置未执行。请在本机终端或桌面应用中操作。',
 };
 
 const ADAPTER_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {

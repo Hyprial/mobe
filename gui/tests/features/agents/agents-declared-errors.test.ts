@@ -466,6 +466,16 @@ describe('P2 method failure projection specifics', () => {
     expect(resetOutcome.text).toContain('op-reset-3');
   });
 
+  it('reset refused to a non-local caller says so and that nothing was reset', () => {
+    const { text } = methodFailureMessage(
+      RESET_DECLARED_ERROR_TEXT,
+      new AgentRequestError('LOCAL_OPERATOR_REQUIRED', 'sentinel', 'dispatched'),
+    );
+    expect(text).toContain('重置只能由本机操作者发起');
+    expect(text).toContain('重置未执行');
+    expect(text).not.toContain('sentinel');
+  });
+
   it('none of the new P2 error tables contain 不支持', () => {
     const newTables = [
       CELL_GET_DECLARED_ERROR_TEXT,
