@@ -75,9 +75,13 @@ class _SubscriptionMixin:
     _subscriptions: SubscriptionHub
 
     def open_subscription(
-        self: Any, params: Mapping[str, Any], *, authorize: Callable[[], bool],
+        self: Any, params: Mapping[str, Any], *, authorize: Callable[[], bool], internal: bool = False,
     ) -> AbstractContextManager[Subscription]:
-        """Open from a dedicated transport with an already bound admission callback."""
+        """Open from a dedicated transport with an already bound admission callback.
+
+        ``internal`` is set by the local IPC transport alone, from its envelope, for the
+        GUI host's own subscription; it selects the separate internal admission class.
+        """
         from ..inbox_surface.history.receipts import operator_binding
 
         owner, document, peer = subscription_params(params)
@@ -115,7 +119,7 @@ class _SubscriptionMixin:
 
         return self._subscriptions.open(
             document=document, direct=direct, root=scope[0] if scope is not None else None, state=self._subscription_state,
-            authorize=verify, authorize_document=verify_document,
+            authorize=verify, authorize_document=verify_document, internal=internal,
         )
 
     def _subscription_state(self: Any) -> tuple[str, str]:
@@ -144,6 +148,12 @@ class _SubscriptionMixin:
         group = is_group_id_segment(document)
         if (group or is_cell_id_segment(document)) and block_path(document) == path:
             self._subscriptions.history(document, reset=True, membership=group)
+
+
+def notify_readiness(app: Any) -> None:
+    """Readiness owners call this after changing catalog readiness."""
+    if (hub := getattr(app, "_subscriptions", None)) is not None:
+        hub.readiness_changed()
 
 
 def notify_history(app: Any, document: str, reset: bool = False, membership: bool = False) -> None:

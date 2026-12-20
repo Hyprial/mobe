@@ -28,6 +28,8 @@ const shellFramesCss = read('src/components/shell/shell.css');
 const chatPanelsCss = read('src/features/chat/impl/panel/panels.css');
 const agentPanelSource = read('src/features/agents/impl/panel/AgentPanelView.tsx');
 const contactsCss = read('src/features/account/impl/contacts/contacts.css');
+const groupNewSource = read('src/features/chat/impl/new/GroupNewView.tsx');
+const memberSelectionSource = read('src/features/chat/impl/members/MemberSelection.tsx');
 const orgOverviewCss = read('src/features/org/impl/overview/org-overview.css');
 const orgManageCss = read('src/features/org/impl/manage/org-manage.css');
 const orgEntryCss = read('src/features/org/impl/entry/org-entry.css');
@@ -200,6 +202,7 @@ describe('Batch 4 member directory surfaces', () => {
     expect(list).toContain('border-radius: var(--ui-radius-row);');
     expect(row).toContain('min-height: 46px;');
     expect(row).toContain('padding-inline: var(--ui-space-3);');
+    expect(block(contactsCss, '.contacts__message-unconfirmed')).toContain('white-space: nowrap;');
     expect(contactsCss).toContain('@container (width < 480px)');
     expect(contactsCss).toContain('grid-column: 1 / -1;');
   });
@@ -225,6 +228,9 @@ describe('Batch 4 join and group form surfaces', () => {
     expect(chatNewCss).toContain('.chat-entry-page[data-page="group-new"] .chat-entry-page__content');
     expect(block(chatNewCss, '.group-new__form')).toContain('gap: var(--ui-space-5);');
     expect(block(chatNewCss, '.group-new__form')).toContain('min-width: 0;');
+    expect(groupNewSource).toContain('<MemberSelection searchLabel="成员"');
+    expect(groupNewSource).not.toContain('<legend className="group-new__section-title">成员</legend>');
+    expect(memberSelectionSource).toContain("searchLabel = '搜索成员'");
   });
 });
 

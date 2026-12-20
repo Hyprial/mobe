@@ -191,12 +191,18 @@ def watch_principal(server, config, live, stop):
 
     ``live`` is a ``LiveHost``; the watcher closes the hosts it abandons and never
     the live one, which the caller closes after the server has drained.  The hook
-    that publishes each new binding is the server's own ``on_rebound``.
+    that publishes each new binding is the server's own ``on_rebound``.  While the
+    server's own subscription is healthy the watcher sends no ping; when it ends the
+    watcher checks at once, and otherwise every ``DAEMON_WATCH_SECONDS`` (#1545).
     """
     pending = False
     noted = []
     while not stop.wait(0.1):
-        if not (pending or live.host.daemon_changed()):
+        signal = None if pending else server.principal_watch()
+        if signal == "healthy":
+            continue
+        changed = live.host.daemon_changed(immediate=True) if signal == "ended" else live.host.daemon_changed()
+        if not (pending or changed):
             continue
         live.host.close()
         reopened = reopen(config, stop)

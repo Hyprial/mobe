@@ -455,7 +455,9 @@ class DaemonApplication(
         self.persistent_config = PersistentConfigStore(self.mobe_home, self.state_dir)
         self._restore_policy_refresh_due = 0.0
         self.stop_event = threading.Event()
-        self._subscriptions = SubscriptionHub()
+        from mobe.core.edge.api.interface import catalog_readiness
+
+        self._subscriptions = SubscriptionHub(readiness=lambda: catalog_readiness(self))
         self.device_tools = build_device_tools(self.stop_event)
         from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies
 

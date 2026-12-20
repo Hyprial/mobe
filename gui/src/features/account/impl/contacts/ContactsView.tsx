@@ -54,6 +54,13 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
               <Button variant="secondary" size="sm" aria-label={`给 ${row.name} 发消息`} onClick={() => onMessage(row, target)}>
                 发消息
               </Button>
+            ) : row.kind === 'agent' && onMessage ? (
+              <span className="contacts__message-unconfirmed">
+                <Button variant="secondary" size="sm" disabled={row.kind === 'agent' && target == null} aria-label={`给 ${row.name} 发消息 · 状态未确认`} title="状态未确认">
+                  发消息
+                </Button>
+                <span>状态未确认</span>
+              </span>
             ) : null}
           </li>
         );

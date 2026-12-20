@@ -569,7 +569,7 @@ class BootstrapWireHost:
         def cancelled() -> bool:
             return self._leaving() or connection.peer_disconnected()
 
-        def open_stream(params):
+        def open_stream(params, *, internal=False):
             subscription_params(params, bootstrap=True)
             def authorize() -> None:
                 require_authorized(lambda: local_operator(
@@ -578,7 +578,7 @@ class BootstrapWireHost:
 
             return self._subscriptions.open(
                 document=None, root=None, state=lambda: (self._dispatcher.epoch, "bootstrap"),
-                authorize=authorize,
+                authorize=authorize, internal=internal,
             )
 
         def write(frame: bytes, stopped: Callable[[], bool]) -> bool:
