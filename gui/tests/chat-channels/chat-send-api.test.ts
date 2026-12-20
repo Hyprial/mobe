@@ -347,6 +347,31 @@ function dispatchedRefusal(code: string, data: unknown = null, dispatch: 'dispat
   });
 }
 
+it.each([
+  ['TARGET_UNRESOLVED', '当前无法给这位成员发私信，本次未发送。'],
+  ['TARGET_NOT_AUTHORIZED', '当前无法给这位成员发私信，本次未发送。'],
+  ['UNSUPPORTED_TARGET', '不支持向该目标发送，本次未发送。'],
+])('explains %s before dispatch to a person without guessing delivery', async (code, notice) => {
+  const target = 'user:u.ou_aaaaaaaaaaaaaaaa';
+  for (const supplied of [false, true]) {
+    const { storage, values } = memoryStorage();
+    const send = vi.fn(async () => {
+      throw new DomainError(code, 'refused', { address: TARGET }, {
+        method: 'message.send', requestId: 'request-9', status: 500, dispatch: 'not-dispatched',
+        catalogDigest: null, attempts: 1, startedAt: Date.now(), durationMs: 2,
+      });
+    });
+    const keyLookup = vi.fn(async () => { throw new Error('unexpected lookup'); });
+    const api = createChatSendApi({ send, keyLookup }, { storage, randomBytes: () => bytes32(6) });
+    const intent = { to: [target], message: 'hello', conversationId: CONVERSATION };
+    const outcome = supplied ? await api.sendWithKey(intent, 'one-operation-on-this-device') : await api.send(intent);
+    expect(outcome).toEqual({ status: 'not-started', reason: 'capability-unavailable', notice });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(keyLookup).not.toHaveBeenCalled();
+    expect(values.size).toBe(0);
+  }
+});
+
 it('settles a dispatched, declared admission refusal as definitive and clears the key', async () => {
   const address = 'agent:owner:node:a.aaaaaaaaaaaaaaaaaaaaaaaaaa';
   const { storage, values } = memoryStorage();

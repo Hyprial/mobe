@@ -308,6 +308,14 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
     return { status: 'not-started', reason, notice };
   }
 
+  function beforeDispatch(code: string, target: string): ChatSendOutcome {
+    const targetRefused = code === 'TARGET_UNRESOLVED' || code === 'TARGET_NOT_AUTHORIZED' || code === 'UNSUPPORTED_TARGET';
+    const notice = targetRefused && isCanonicalUserUri(target)
+      ? refusalNotice(code, undefined, target)
+      : `发送未开始：${code}。`;
+    return refusal('capability-unavailable', notice);
+  }
+
   function methodRefused(code: string, source: string): ChatSendMethodRefused {
     return { status: 'not-started', reason: 'method-refused', code, source };
   }
@@ -362,7 +370,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
         }
         if (error instanceof ClientError && error.dispatch === 'not-dispatched') {
           clearStorageIfCurrent(operationKey, epoch);
-          return refusal('capability-unavailable', `发送未开始：${error.code}。`);
+          return beforeDispatch(error.code, target);
         }
         if (error instanceof ClientError && error.dispatch === 'dispatched'
           && Object.hasOwn(DEFINITIVE_SEND_REFUSALS, error.code)) {
@@ -405,7 +413,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
           return methodRefused(transportRefusal.code, transportRefusal.source ?? 'message.send');
         }
         if (error instanceof ClientError && error.dispatch === 'not-dispatched') {
-          return refusal('capability-unavailable', `发送未开始：${error.code}。`);
+          return beforeDispatch(error.code, target);
         }
         if (error instanceof ClientError && error.dispatch === 'dispatched'
           && Object.hasOwn(DEFINITIVE_SEND_REFUSALS, error.code)) {

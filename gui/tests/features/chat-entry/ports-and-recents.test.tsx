@@ -677,7 +677,12 @@ describe('home contact drafts', () => {
     },
   );
 
-  it.each(['UNSUPPORTED_TARGET', 'TARGET_UNRESOLVED', 'accepted'])('checks a contact before sending once and handles %s', async code => {
+  it.each([
+    ['UNSUPPORTED_TARGET', 'dispatched'],
+    ['TARGET_UNRESOLVED', 'dispatched'],
+    ['TARGET_UNRESOLVED', 'not-dispatched'],
+    ['accepted', 'dispatched'],
+  ] as const)('checks a contact before sending once and handles %s (%s)', async (code, dispatch) => {
     const { pick, openChat, reads, navigate, send, lookup, chat } = openPeople('告诉小林：核对', true, { noTargets: true });
     if (code === 'accepted') {
       send.mockImplementationOnce(async params => ({
@@ -686,7 +691,7 @@ describe('home contact drafts', () => {
       }));
     } else {
       send.mockRejectedValueOnce(new DomainError(code, 'refused', null, {
-        method: 'message.send', requestId: 'request-9', status: 409, dispatch: 'dispatched',
+        method: 'message.send', requestId: 'request-9', status: dispatch === 'dispatched' ? 409 : 500, dispatch,
         catalogDigest: null, attempts: 1, startedAt: Date.now(), durationMs: 2,
       }));
     }
