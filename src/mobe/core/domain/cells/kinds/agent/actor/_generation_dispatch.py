@@ -63,6 +63,7 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import BindAgentConfigComman
 from mobe.core.domain.cells.kinds.agent.actor.ports import UpdateAgentCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import SetHarnessArgsCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import RenameAgentCommand
+from mobe.core.domain.cells.kinds.agent.actor.ports import MarkMainAgentCommand
 from mobe.core.domain.cells.kinds.agent.runtime.context import agent_home_mode
 from mobe.core.domain.cells.kinds.agent.runtime.context import build_agent_runtime_preparation
 from mobe.kernel import ipc_errors
@@ -170,6 +171,7 @@ class _GenerationDispatchMixin:
                 UpdateAgentCommand,
                 SetHarnessArgsCommand,
                 RenameAgentCommand,
+                MarkMainAgentCommand,
                 BindAgentConfigCommand,
                 DestroyAgentCommand,
                 SettleAgentDestroyCommand,
@@ -220,6 +222,8 @@ class _GenerationDispatchMixin:
                 self._set_harness_args(command)
             elif isinstance(command, RenameAgentCommand):
                 self._rename(command)
+            elif isinstance(command, MarkMainAgentCommand):
+                self._mark_main(command)
             elif isinstance(command, DestroyAgentCommand):
                 self._destroy(command)
             elif isinstance(command, SettleAgentDestroyCommand):

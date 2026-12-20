@@ -439,6 +439,19 @@ def translated_agent_errors() -> Iterator[None]:
         raise DaemonRequestError(AgentError.code, str(error)) from error
 
 
+def refuse_main_agent_target(
+    agents: Any, name: str, verb: str, *, code: str = ipc_errors.MAIN_AGENT_UNDELETABLE
+) -> None:
+    """Refuse *verb* with *code* when *name* is the main Agent."""
+
+    try:
+        agent = agents.get(name)
+    except Exception:  # noqa: BLE001 - the verb's own path reports a bad name
+        return
+    if agent is not None and getattr(agent, "is_main", False) is True:
+        raise DaemonRequestError(code, f"the main Agent cannot be the target of {verb}")
+
+
 def call_with_legacy_agent_errors(produce: Callable[[], Any]) -> Any:
     with translated_agent_errors():
         return produce()
@@ -448,5 +461,6 @@ __all__ = [
     "AGENT_IDENTITY_SNAPSHOT",
     "agent_status_row",
     "call_with_legacy_agent_errors",
+    "refuse_main_agent_target",
     "translated_agent_errors",
 ]

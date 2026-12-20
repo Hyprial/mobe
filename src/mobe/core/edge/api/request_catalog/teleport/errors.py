@@ -112,6 +112,6 @@ def teleport_errors() -> tuple[MethodError, ...]:
             description="No agent on this node answers to that name; no data payload.",
         ),
         MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="The named agent is the owner's user agent, which is never administered; no data payload."),
-        MethodError(ipc_errors.MAIN_AGENT_UNDELETABLE, description="The named agent is this device's main Agent, which stays on its device; no data payload."),
+        MethodError(ipc_errors.MAIN_AGENT_NOT_MOVABLE, description="The named agent is this device's main Agent, which stays on its device; no data payload."),
         *declared,
     )

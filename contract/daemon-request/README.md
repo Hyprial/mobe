@@ -285,8 +285,16 @@ Agent with two harness members and no entry, which cannot start until one is
 chosen.
 
 Undeletable. `agent.destroy.preview` and `agent.destroy` refuse the main
-Agent with `MAIN_AGENT_UNDELETABLE`; PAC GC, landing destroy and teleport-away
-refuse or skip it with the same code.
+Agent with `MAIN_AGENT_UNDELETABLE`; PAC GC skips it with the same code.
+
+Not movable (#1570 MD-G7). `teleport.run`, including its `dryRun` plan,
+refuses the main Agent with `MAIN_AGENT_NOT_MOVABLE`: the main Agent belongs
+to its device. Other Agents are unaffected.
+
+By agentId. A client that names an Agent by the `agentId` its `agent.list`
+row reports gets the same answer as by name; the examples carry `-by-agent-id`
+cases for the main Agent (`agent.cell.get`, `agent.reset.preview`,
+`agent.destroy.preview`), for `pair` and for `worker`.
 
 Reset. `agent.reset.preview({name})` and `agent.reset({operationId})` are a
 confirmation pair with the same binding and replay rules as destruction

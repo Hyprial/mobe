@@ -217,6 +217,12 @@ def _backfill_agent_ids(connection: sqlite3.Connection) -> None:
     )
 
 
+RUNTIME_FACT_KEYS = frozenset({
+    "harness", "interactive", "provider", "model", "tier",
+    "proactive_send", "tool_injection", "updated_at_ms",
+})
+
+
 @dataclass(frozen=True, slots=True)
 class Agent:
     """The durable "who is this agent, how is it configured" record (design §3).
@@ -274,6 +280,20 @@ class Agent:
         """Launch arguments recorded for ``harness``, empty when unknown."""
 
         return tuple(self.harness_args.get(harness, ()))
+
+    def harness_cleared(self, cwd: str | None) -> Agent:
+        """This record as ``agent.reset`` leaves it: harness choice, vendor,
+        model, launch arguments, last-session clues and launch-written runtime
+        facts cleared, ``cwd`` replaced; identity, name, memory and marker kept."""
+
+        from dataclasses import replace
+
+        return replace(
+            self, cwd=cwd, provider=None, model=None, harness_args={},
+            preferred_harness=None, last_harness=None, last_session_id=None,
+            capabilities={key: value for key, value in self.capabilities.items()
+                          if key not in RUNTIME_FACT_KEYS},
+        )
 
     @property
     def agent_id(self) -> str:
@@ -740,6 +760,9 @@ def _connect(database: Path) -> sqlite3.Connection:
         from .naming import ensure_naming_schema
 
         ensure_naming_schema(connection)
+        from .main_marker import ensure_main_schema
+
+        ensure_main_schema(connection)
         connection.execute(
             "CREATE TABLE IF NOT EXISTS agent_session_ref_history ("
             "history_id INTEGER PRIMARY KEY AUTOINCREMENT, "

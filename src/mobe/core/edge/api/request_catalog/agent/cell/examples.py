@@ -76,6 +76,13 @@ CELL_EXAMPLES = (
                 result={"ok": True, "cell": _TWO_HARNESS_CELL, "snapshot": None},
             ),
             MethodExample(
+                name="two-harnesses-no-entry-by-agent-id",
+                kind="success",
+                description="The two-harnesses-no-entry cell read by the agentId agent.list reports.",
+                params={"name": "a.pair" + "a" * 22},
+                result={"ok": True, "cell": _TWO_HARNESS_CELL, "snapshot": None},
+            ),
+            MethodExample(
                 name="main-agent-no-harness",
                 kind="success",
                 description=(
@@ -83,6 +90,13 @@ CELL_EXAMPLES = (
                     "member named by its address with no kind or model, no cell.entry."
                 ),
                 params={"name": "mobe"},
+                result={"ok": True, "cell": _MAIN_NO_HARNESS_CELL, "snapshot": None},
+            ),
+            MethodExample(
+                name="main-agent-no-harness-by-agent-id",
+                kind="success",
+                description="The main-agent-no-harness cell read by the agentId agent.list reports.",
+                params={"name": "a.mobe" + "a" * 22},
                 result={"ok": True, "cell": _MAIN_NO_HARNESS_CELL, "snapshot": None},
             ),
             MethodExample(

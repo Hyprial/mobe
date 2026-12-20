@@ -43,6 +43,7 @@ from collections import OrderedDict
 from mobe.kernel import PortAdmission
 from mobe.kernel import PortCommandRejected
 from mobe.core.domain.cells.kinds.agent.state.liveness import RUNTIME_INTERACTIVE
+from mobe.core.domain.cells.kinds.agent.actor.ports import MarkMainAgentCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import ReleaseAgentDestroyReservationCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import ReleaseAgentRuntimeLaunchCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import RetireAgentLifecycleReceiptCommand
@@ -632,6 +633,14 @@ class AgentActor(_AgentReadQueriesMixin):
 
     def read_agents(self) -> tuple[AgentProjection, ...]:
         return self._projection.read_agents()
+
+    @staticmethod
+    def mark_main_command(
+        correlation_id: str, name: str, expected_entity_token: str
+    ) -> MarkMainAgentCommand:
+        """The incarnation-fenced command that gives *name* the main marker."""
+
+        return MarkMainAgentCommand(correlation_id, name, expected_entity_token)
 
     def read_resolution(self, name: str) -> AgentResolveProjection:
         if ":" in name:

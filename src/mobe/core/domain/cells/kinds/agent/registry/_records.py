@@ -131,7 +131,7 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
         self._validate_config_location(agent)
         with self._lock, self._db:
             existing = self._db.execute(
-                "SELECT hosted_by, entity_token, last_active_at_ms, harness_args "
+                "SELECT hosted_by, entity_token, last_active_at_ms, harness_args, is_main "
                 "FROM agents WHERE actor = ?",
                 (agent.actor,),
             ).fetchone()
@@ -153,7 +153,10 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
                         if existing["last_active_at_ms"] is None
                         else int(existing["last_active_at_ms"])
                     ),
+                    is_main=bool(existing["is_main"]),
                 )
+            else:
+                agent = replace(agent, is_main=False)
             statement, values = self._insert_statement(agent)
             self._db.execute(
                 statement

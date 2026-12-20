@@ -1923,7 +1923,13 @@
             "name": "pair"
           },
           {
+            "name": "a.pairaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
             "name": "mobe"
+          },
+          {
+            "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
           },
           {
             "name": "missing"
@@ -2046,11 +2052,70 @@
           }
         },
         {
+          "description": "The two-harnesses-no-entry cell read by the agentId agent.list reports.",
+          "kind": "success",
+          "name": "two-harnesses-no-entry-by-agent-id",
+          "params": {
+            "name": "a.pairaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "cell": {
+              "cellId": "c.example000000000000000002",
+              "members": [
+                {
+                  "ref": "pair-claude",
+                  "role": "harness"
+                },
+                {
+                  "ref": "pair-codex",
+                  "role": "harness"
+                }
+              ],
+              "params": {
+                "cell.members": {
+                  "pair-claude": {
+                    "kind": "claude"
+                  },
+                  "pair-codex": {
+                    "kind": "codex"
+                  }
+                }
+              },
+              "revision": 3
+            },
+            "ok": true,
+            "snapshot": null
+          }
+        },
+        {
           "description": "The main Agent mobe as created and after agent.reset: one harness member named by its address with no kind or model, no cell.entry.",
           "kind": "success",
           "name": "main-agent-no-harness",
           "params": {
             "name": "mobe"
+          },
+          "result": {
+            "cell": {
+              "cellId": "c.example000000000000000003",
+              "members": [
+                {
+                  "ref": "agent:acme:node-1:mobe",
+                  "role": "harness"
+                }
+              ],
+              "params": {},
+              "revision": 1
+            },
+            "ok": true,
+            "snapshot": null
+          }
+        },
+        {
+          "description": "The main-agent-no-harness cell read by the agentId agent.list reports.",
+          "kind": "success",
+          "name": "main-agent-no-harness-by-agent-id",
+          "params": {
+            "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
           },
           "result": {
             "cell": {
@@ -2730,6 +2795,9 @@
           },
           {
             "name": "mobe"
+          },
+          {
+            "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
           }
         ],
         "properties": {
@@ -2813,6 +2881,18 @@
           "name": "main-agent",
           "params": {
             "name": "mobe"
+          }
+        },
+        {
+          "description": "The main Agent named by the agentId agent.list reports is refused the same way.",
+          "error": {
+            "code": "MAIN_AGENT_UNDELETABLE",
+            "message": "The main Agent cannot be deleted."
+          },
+          "kind": "domain-error",
+          "name": "main-agent-by-agent-id",
+          "params": {
+            "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
           }
         }
       ]
@@ -4601,6 +4681,9 @@
             "name": "mobe"
           },
           {
+            "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
             "name": "missing"
           },
           {
@@ -4631,6 +4714,46 @@
           "name": "ready",
           "params": {
             "name": "mobe"
+          },
+          "result": {
+            "actor": "agent:example:host:mobe",
+            "agent": "mobe",
+            "clears": [
+              "harness",
+              "modelBindings",
+              "launchSpecs",
+              "harnessArgs",
+              "cwd",
+              "preferredHarness",
+              "provider",
+              "model",
+              "lastHarness",
+              "lastSessionId",
+              "runtimeCapabilities"
+            ],
+            "expiresAt": 4102444800000,
+            "keeps": [
+              "address",
+              "displayName",
+              "avatar",
+              "memory",
+              "conversations",
+              "groups",
+              "main"
+            ],
+            "main": true,
+            "ok": true,
+            "operationId": "example-reset-operation",
+            "running": true,
+            "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+          }
+        },
+        {
+          "description": "The same preview requested by the agentId agent.list reports.",
+          "kind": "success",
+          "name": "ready-by-agent-id",
+          "params": {
+            "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
           },
           "result": {
             "actor": "agent:example:host:mobe",
