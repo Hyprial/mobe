@@ -333,26 +333,28 @@ impl Session for ZenohSession {
         sink: Arc<dyn Sink>,
         generation: u64,
     ) -> TransportResult<Registration> {
-        use zenoh::handlers::{IntoHandler, RingChannel};
+        use std::sync::mpsc::sync_channel;
         use zenoh::Wait;
 
+        let (sender, receiver) = sync_channel(4096);
         let subscriber = self
             .session
             .declare_subscriber(key_expr)
-            .with(RingChannel::new(4096))
+            .callback(move |sample| {
+                let _ = sender.try_send(sample);
+            })
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
-        let handler = subscriber.handler().clone();
         let stopped = Arc::new(AtomicBool::new(false));
         let thread_stopped = Arc::clone(&stopped);
         let callback_thread = thread::Builder::new()
             .name("mobe-transport-subscriber".to_owned())
             .spawn(move || {
                 while !thread_stopped.load(Ordering::Acquire) {
-                    match handler.recv_timeout(Duration::from_millis(50)) {
-                        Ok(Some(sample)) => sink.send(sample_to_transport(sample, generation)),
-                        Ok(None) => {}
-                        Err(_) => break,
+                    match receiver.recv_timeout(Duration::from_millis(50)) {
+                        Ok(sample) => sink.send(sample_to_transport(sample, generation)),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 }
             })
