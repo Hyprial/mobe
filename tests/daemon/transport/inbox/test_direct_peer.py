@@ -1,15 +1,24 @@
 """Run both sides of the encrypted endpoint against a controlled sidecar port."""
 
+from contextlib import closing
 from dataclasses import replace
 from types import SimpleNamespace
 import time
+from unittest.mock import Mock
 
 import pytest
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 from mobe.core.app.application.messaging.direct_users.peer import routes_for
 from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport
-from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
+from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
+from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
+from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.user_delivery.transport import (
+    ZenohUserDeliveryEndpoint, ZenohUserDeliveryTransport,
+)
+from mobe.core.runtime.ports.interface import LEGACY_USER_DELIVERY_ABSENT, UserDeliveryRequest
 from tests.daemon.transport.inbox.test_user_direct import ALICE, BOB, question
 
 
@@ -197,11 +206,29 @@ def people(golden_daemon, monkeypatch, request):
         app._direct_messages = None
 
 
-def test_verified_accounts_share_both_directions_and_history(people):
+@pytest.fixture
+def legacy_delivery(actor_host, tmp_path):
+    receiver = ReceiverUserDelivery(
+        node_id="receiver", owns=lambda owner: owner in (ALICE[5:], BOB[5:]),
+        ledger=UserDeliveryLedger(tmp_path / "deliveries.json"),
+    )
+    actor = UserDeliveryActor(receiver, actor_host=actor_host)
+    keys = KeySpace()
+    with ZenohTransport(ZenohConfig()) as session:
+        with closing(ZenohUserDeliveryEndpoint(session, actor, keys=keys)):
+            transport = ZenohUserDeliveryTransport(session, keys=keys, receipt_timeout=1)
+            control = UserDeliveryRequest("control", "key", BOB[5:], "alice/one", "body", "dc")
+            assert transport.legacy_receipt(control).code == LEGACY_USER_DELIVERY_ABSENT
+            yield Mock(spec_set=ZenohUserDeliveryTransport, wraps=transport)
+
+
+def test_verified_accounts_share_both_directions_and_history(people, legacy_delivery, monkeypatch):
     from tests.daemon.conversations.user_target.user_target_support import conversation_entries, operator_send
 
     first, second = people
     assert first.mobe_home != second.mobe_home
+    for app in people:
+        monkeypatch.setattr(app, "_user_delivery", legacy_delivery)
     sent = []
     for app, sender, target, text in (
         (first, ALICE, BOB, "first question"), (second, BOB, ALICE, "second reply"),
@@ -210,12 +237,16 @@ def test_verified_accounts_share_both_directions_and_history(people):
         peer_row, = [row for row in rows if row["targetUri"] == target]
         assert peer_row["status"] == "unknown" and peer_row["orgs"] == ["org"]
         receipt = operator_send(app, target, text, text=text, sender=sender)
-        assert receipt["ok"] and receipt["deliveries"][0]["queued"]
+        delivery, = receipt["deliveries"]
+        legacy_delivery.legacy_receipt.assert_not_called()
+        assert receipt["ok"] and delivery["accepted"] and delivery["queued"]
         pending, = app._inbox.outbox_items()
+        assert pending.message.message_id == receipt["messageId"]
         app._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
         assert operator_send(app, target, text, text=text, sender=sender)["messageId"] == receipt["messageId"]
         sent.append((receipt["messageId"], sender, target, text))
-        assert not app._user_delivery.requests
+        legacy_delivery.legacy_receipt.assert_not_called()
+        legacy_delivery.deliver.assert_not_called()
     for app, uid in zip(people, (ALICE, BOB), strict=True):
         for _ in range(2):
             rows = conversation_entries(app, uid, receipt["conversationId"])
