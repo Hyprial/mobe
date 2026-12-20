@@ -158,6 +158,8 @@ def gui_command(
 ) -> None:
     """Start the GUI and wait in the foreground.
 
+    On macOS, if you installed the mobe app, open it from Applications instead.
+
     One host process serves the GUI and the same-origin session, and with the
     daemon driver it relays requests to the daemon in-process (request-http
     v1), so no separate backend process is started; the explicit contract-mock
