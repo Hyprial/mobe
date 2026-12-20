@@ -316,7 +316,7 @@ def test_an_unsupervised_daemon_does_not_wait_forever_behind_a_healthy_owner(
     healthy; a CLI-spawned/manual loser exits after the bounded first attempt
     instead of lingering as a second process."""
 
-    from mobe.daemon import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonStateOwnershipFence
     from mobe.cli.commands.daemon import commands as daemon_commands
 
     services = SimpleNamespace(

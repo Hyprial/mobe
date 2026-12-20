@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 import mobe
-from mobe.daemon import ServiceOwnershipError
+from mobe.core.app.operations.service import ServiceOwnershipError
 from mobe.core.app.operations.service import (
     ServiceCommandError,
     ServiceStatus,

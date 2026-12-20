@@ -20,9 +20,8 @@ from __future__ import annotations
 import mimetypes
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from mobe.core.edge.adapters.platform.lark import LarkApiError
 from mobe.core.edge.api.path_authz import (
     REASON_CHANGED,
     REASON_EMPTY,
@@ -42,6 +41,9 @@ from mobe.core.edge.api.path_authz import (
 )
 from mobe.kernel import ChannelConfiguration, LarkGatewayConfig
 from mobe.kernel import ipc_errors
+
+if TYPE_CHECKING:
+    from mobe.core.edge.adapters.platform.lark import LarkApiError
 
 # Lark OpenAPI im/v1/messages create error codes (open.feishu.cn document
 # "Send message", error-code table).  230002 was additionally confirmed live

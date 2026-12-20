@@ -153,7 +153,7 @@ class _SettledBase:
 
 
 def test_agent_start_is_registered_with_its_real_handler(app) -> None:
-    from mobe.daemon import daemon_catalog
+    from mobe.core.edge.api.interface import daemon_catalog
 
     assert lifecycle_catalog.AGENT_START in METHOD_REGISTRY
     binding = METHOD_REGISTRY.get("agent.start")

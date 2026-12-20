@@ -13,7 +13,7 @@ from tests.daemon.org_membership.storage.support import FakeFacade
 
 
 def test_member_chat_directory_adds_no_org_ipc_methods() -> None:
-    from mobe.daemon import daemon_openapi
+    from mobe.core.edge.api.interface import daemon_openapi
     from mobe.core.edge.api.request_catalog.org import ORG_BINDINGS
 
     names = {binding[0].name for binding in ORG_BINDINGS}

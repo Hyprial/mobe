@@ -84,14 +84,14 @@ from _daemon_runner import (  # noqa: E402
 )
 from _service_grant_runtime import checked_result, show_device_challenge  # noqa: E402
 from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE  # noqa: E402
-from mobe.daemon import (  # noqa: E402
+from mobe.core.app.configuration.network_profile import (  # noqa: E402
     DEFAULT_PROFILE,
     NetworkProfile,
-    daemon_catalog,
     read_profile,
     validate_profile,
     write_profile,
 )
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.identity import read_onboarding_identity  # noqa: E402
 from mobe.kernel import RequestPortError, daemon_request_once, ipc_errors  # noqa: E402
 
@@ -445,7 +445,7 @@ def _configure_tailcat(
 ) -> None:
     """Provision a device and private Unix backend before the v8 control startup."""
 
-    from mobe.daemon import ensure_device_key
+    from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
     from mobe.identity import HomeBinding, write_settings_identity
 
     home = daemon.root / "home"

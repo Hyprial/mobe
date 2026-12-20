@@ -21,7 +21,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Co
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.edge.api.request_catalog.daemon.catalog import daemon_catalog_handler
 from mobe.core.edge.api.request_catalog.daemon.declared import NOT_IMPLEMENTED_ERROR, declared_only_names
-from mobe.daemon import daemon_catalog as local_catalog
+from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.gui.request.request_http.catalog import build_view
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.document.document_support import caller, cell_of, record_daemon

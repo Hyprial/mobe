@@ -186,7 +186,7 @@ def test_pi_provider_environment_refuses_a_secretless_config_default_launch(
     ``--provider deepseek`` path does.
     """
 
-    from mobe.daemon import pi_provider_environment
+    from mobe.core.runtime.ports.interface import pi_provider_environment
     from mobe.core.runtime.harness.model_provider import (
         AgentProviderCredentialMissing,
     )
@@ -219,7 +219,7 @@ def test_pi_provider_environment_honors_a_granted_config_default(
 ) -> None:
     """R1: the config-default path still launches once the grant exists."""
 
-    from mobe.daemon import pi_provider_environment
+    from mobe.core.runtime.ports.interface import pi_provider_environment
 
     registry, mobe_home, _repository, cwd, context = _deepseek_config_context(
         tmp_path
@@ -246,7 +246,7 @@ def test_pi_provider_environment_leaves_a_builtin_config_default_alone(
 ) -> None:
     """R1 negative: a built-in vendor default needs no mobe credential."""
 
-    from mobe.daemon import pi_provider_environment
+    from mobe.core.runtime.ports.interface import pi_provider_environment
 
     # ``_p2_pi_context`` writes defaultProvider=openai, defaultModel=gpt-4o-mini.
     registry, mobe_home, _repository, cwd, context = _deepseek_config_context(
@@ -351,7 +351,7 @@ def test_pi_rpc_process_carries_the_local_provider_endpoint_into_p2_loader(
 def test_pi_provider_environment_prefers_the_granted_launch_key(
     tmp_path: Path,
 ) -> None:
-    from mobe.daemon import pi_provider_environment
+    from mobe.core.runtime.ports.interface import pi_provider_environment
 
     spec = _deepseek_spec(tmp_path)
     environment = pi_provider_environment(
@@ -365,7 +365,7 @@ def test_pi_provider_environment_prefers_the_granted_launch_key(
 def test_pi_provider_environment_allows_the_legacy_home_fallback_only_on_legacy(
     tmp_path: Path,
 ) -> None:
-    from mobe.daemon import pi_provider_environment
+    from mobe.core.runtime.ports.interface import pi_provider_environment
 
     operator_home = _operator_home(tmp_path)
     spec = _deepseek_spec(tmp_path)
@@ -389,7 +389,7 @@ def test_pi_provider_environment_leaves_an_agent_owned_credential_in_place(
 ) -> None:
     """A shared-link/native credential wins; pi's loader reads it directly."""
 
-    from mobe.daemon import pi_provider_environment
+    from mobe.core.runtime.ports.interface import pi_provider_environment
 
     native_root = tmp_path / "native"
     native_root.mkdir()
@@ -411,7 +411,7 @@ def test_pi_provider_environment_leaves_an_agent_owned_credential_in_place(
 def test_pi_provider_environment_refuses_a_secretless_p2_launch(
     tmp_path: Path,
 ) -> None:
-    from mobe.daemon import pi_provider_environment
+    from mobe.core.runtime.ports.interface import pi_provider_environment
     from mobe.core.runtime.harness.model_provider import (
         AgentProviderCredentialMissing,
     )
@@ -461,7 +461,7 @@ def test_p2_pi_complete_environment_carries_a_granted_credential(
 ) -> None:
     """The daemon composition plus the resolver yield pi's credential env."""
 
-    from mobe.daemon import pi_provider_environment
+    from mobe.core.runtime.ports.interface import pi_provider_environment
 
     registry, mobe_home, _repository, cwd, context = _p2_pi_context(tmp_path)
     try:

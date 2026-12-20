@@ -731,7 +731,9 @@ class _WiringTransportMixin:
                 state_dir=self.state_dir,
                 turn_failure_observer=provider_auth.handle_turn_failure if provider_auth is not None else None,
                 turn_completed_observer=turn_observer,
-                process_observer=self._cell_member_policies.record_launch_process, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions,
+                process_observer=self._cell_member_policies.record_launch_process,
+                python_delivery_gate=python_worker_delivery_gate,
+                recorded_codex_versions=recorded_codex_versions,
                 actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
             ),
             # A dead child is first exposed as stopped/error and its actor
@@ -743,9 +745,7 @@ class _WiringTransportMixin:
             orphan_state_path=self.state_dir / "orphan-processes.json",
             orphan_logger=self._log,
             event_sink=harness_events,
-            desired_state=getattr(
-                self._state_persistence, "settled_desired", self.desired_state
-            ),
+            desired_state=getattr(self._state_persistence, "settled_desired", self.desired_state),
             desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process,
             persistence_late_result=self._state_persistence.result,
             agent_identity=AgentIdentityProjectionView(self._agent_session_domains),

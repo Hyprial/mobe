@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from mobe.daemon import DaemonStateOwnershipFence
+from mobe.kernel import DaemonStateOwnershipFence
 from mobe.kernel import ipc_errors
 
 from .conftest import pytestmark  # noqa: F401

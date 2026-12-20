@@ -15,7 +15,9 @@ from mobe.core.domain.pac.interface import RoutineService
 from mobe.core.domain.pac.interface import RoutineCoordinator
 
 from mobe.core.domain.pac.interface import PacRoutineDispatch
-from mobe.daemon import RoutineRuntime, RoutineRuntimeDeps, RoutineSchemaPortError
+from mobe.core.app.application.ports import RoutineSchemaPortError
+from mobe.core.app.application.ports import RoutineRuntimeDeps
+from mobe.core.app.application.ports import RoutineRuntime
 from mobe.kernel import ipc_errors
 
 from mobe.core.app.actor_custody import standalone_actor_host_registry

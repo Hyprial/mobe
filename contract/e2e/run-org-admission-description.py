@@ -26,7 +26,7 @@ from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_create
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot
-from mobe.daemon import ensure_device_key
+from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
 from mobe.identity import HomeBinding, address_path, device_key_path, write_settings_identity
 from mobe.kernel import FORWARDING_COMMAND_ENV, FORWARDING_UP_ENV
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION

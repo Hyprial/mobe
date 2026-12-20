@@ -17,7 +17,7 @@ import yaml
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 
-from mobe.daemon import CatalogEntry
+from mobe.core.edge.services.interface import CatalogEntry
 
 __all__ = ["ServiceDiscoveryError", "discover_installed_services"]
 

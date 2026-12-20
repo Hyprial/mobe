@@ -9,7 +9,7 @@ dispatch.  IPC keeps every field with its unchanged meaning.
 
 from __future__ import annotations
 
-from mobe.daemon import daemon_openapi
+from mobe.core.edge.api.interface import daemon_openapi
 from mobe.core.edge.api.request_catalog.conversations import (
     CONVERSATIONS_HISTORY_SPEC,
     CONVERSATIONS_LIST_SPEC,

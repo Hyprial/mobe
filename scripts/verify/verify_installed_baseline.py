@@ -84,7 +84,7 @@ from mobe.kernel import (
     ipc_errors,
     validate_method_specs,
 )
-from mobe.daemon import daemon_catalog, daemon_openapi
+from mobe.core.edge.api.interface import daemon_catalog, daemon_openapi
 
 sidecar = sys.argv[1]
 module = Path(mobe.__file__).resolve()

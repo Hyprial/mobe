@@ -19,12 +19,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from mobe.daemon import (
-    BootstrapLaunchError,
-    STOP_LOGOUT,
-    launch_daemon_lifecycle,
-    leave_interpreter_after_loop as _leave_interpreter_after_loop,
-)
+from mobe.core.app.bootstrap.exit_independence import leave_interpreter_after_loop as _leave_interpreter_after_loop
+
+from mobe.core.app.application.onboarding.lifecycle.ownerless import launch_daemon_lifecycle
+
+from mobe.core.app.application.onboarding.lifecycle.stop_reason import STOP_LOGOUT
+
+from mobe.core.app.application.onboarding.lifecycle.ownerless import BootstrapLaunchError
 from mobe.identity import read_identity_snapshot
 from mobe.kernel import node_owner_or_none
 
@@ -48,7 +49,7 @@ def build_daemon_application(state_dir: Path, socket_path: Path) -> Any:
     eagerly load application modules.
     """
 
-    from mobe.daemon import DaemonApplication
+    from mobe.core.app.application import DaemonApplication
 
     from mobe.core.app.daemon_wiring import daemon_dependencies, usage_factory
 

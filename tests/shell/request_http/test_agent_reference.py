@@ -22,7 +22,8 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog, daemon_openapi
+from mobe.core.edge.api.interface import daemon_openapi
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
 from mobe.gui.request.request_http.catalog import build_view

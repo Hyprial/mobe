@@ -20,7 +20,9 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
-from mobe.daemon import daemon_catalog, daemon_openapi
+from mobe.core.edge.api.interface import daemon_openapi
+
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.core.edge.api.request_catalog.org import (
     ORG_BINDINGS,
     ORG_CREATE_SPEC,

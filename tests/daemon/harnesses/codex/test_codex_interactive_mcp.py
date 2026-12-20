@@ -189,7 +189,7 @@ async def test_interactive_mcp_is_session_fenced(tmp_path: Path) -> None:
 def test_interactive_config_args_carry_no_session_ref() -> None:
     """The file is the only late-bound identity input: actor stays fixed."""
 
-    from mobe.daemon import interactive_channel_config_args
+    from mobe.core.edge.adapters.harness.codex.interface import interactive_channel_config_args
 
     args = interactive_channel_config_args(
         actor=ACTOR,

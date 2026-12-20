@@ -730,7 +730,7 @@ def test_pure_catalog_import_does_not_load_composition_or_uvicorn() -> None:
         "import sys\n"
         "from pathlib import Path\n"
         "import mobe\n"
-        "from mobe.daemon import daemon_catalog, daemon_openapi\n"
+        "from mobe.core.edge.api.interface import daemon_catalog, daemon_openapi\n"
         "root = Path(os.environ['M03_REPO_ROOT']).resolve()\n"
         "assert Path(mobe.__file__).resolve().is_relative_to(root / 'src'), mobe.__file__\n"
         "catalog = daemon_catalog()\n"

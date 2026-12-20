@@ -27,7 +27,7 @@ from typing import Any
 
 import pytest
 
-from mobe.daemon import NetworkProfile
+from mobe.core.app.configuration.network_profile import NetworkProfile
 from mobe.kernel import RequestPortError, resolve_node_id
 from tests.integration.e2e.harness.diagnostics.e2e034.test_echo_backend_and_unexpected import _stub_default_lifecycle
 

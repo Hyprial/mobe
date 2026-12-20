@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.daemon import BootstrapWireHost
+from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost
 from mobe.kernel import daemon_request_once, ipc_errors
 
 from tests.support.runtime.environment import isolated_environment

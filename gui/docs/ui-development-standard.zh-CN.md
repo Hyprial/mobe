@@ -47,10 +47,11 @@
 | `gui/src/components/primitives/` | 无业务语义的基础组件和统一交互/无障碍外壳 |
 | `gui/src/components/ui/` | 本地 shadcn Button/Card 内部实现，由 primitives 适配层消费 |
 | `gui/src/components/` | 共享的非 primitive 组件，如导航、账号菜单、头像、徽标 |
-| `gui/src/pages/` | 页面组合、页面局部组件、页面级展示逻辑 |
+| `gui/src/app/` | 组合根、应用壳（`app/shell/`）、路由（`app/routes/`）、宿主会话与能力装配 |
+| `gui/src/features/<模块>/` | 业务模块：`index.ts` 是公共面，实现放 `impl/`；见 [模块边界](module-boundaries.md) |
 | `gui/src/state/` | 展示状态、reducer、选择器、操作生命周期、视图模型 |
-| `gui/src/adapters/` | 类型化业务操作到当前宿主/占位服务的适配层 |
-| `gui/src/styles/tokens.css` | 旧 token 层与新增 `--ui-*` 语义 token 层 |
+| `gui/src/adapters/` | 少量跨模块适配（`live/`、`lark-unbind-state.ts`）；数据请求只经 daemon request |
+| `gui/src/styles/tokens.css` | `--ui-*` 语义 token 层（旧 token 层已退役，见 [主题](theming.zh-CN.md)） |
 | `gui/src/styles/primitives.css` | 仅服务于 `.ui-*` primitives 的样式 |
 | `gui/src/styles/shadcn.css` | Button/Card 的 `tw:` utilities 与 `--ui-*` 映射，不导入 Preflight |
 | `gui/src/styles/app.css`、`workspace-pages.css` | 现有应用壳和旧页面的样式，按迁移批次逐步收敛 |
@@ -77,7 +78,7 @@
 - 真实能力不可用时不换另一套页面、不回退模拟成功、也不在页面上写说明；按 [§4.7](#unavailable)：没有能力端口的不渲染，被拒绝的在用户操作时发通知。缺少数据证据不等于空列表。预览标记模拟，默认不得触发真实登录、凭据写入、进程启动或消息发送。
 - 新页面先登记共享视图与控制器路径。公共组件接口、路由和 token 改动协调收拢，不能复制一份规避团队并行冲突。研发补齐的视觉差异按交接模板交产品纳入后续设计。
 - 开发与正式模式运行同一组适用的 UI 交互断言，分别注入模拟能力与真实/不可用能力，覆盖草稿、加载、失败、未知、禁用和响应式状态。两种模式的业务能力不必相等，模拟测试不代表真实收发通过。
-- PR 列出两个入口复用的视图路径、能力差异、验证命令与结果。双入口等价防回归以三层门为准：静态门 `verify:dev-product-parity`（产品 import graph 与禁止的环境分支）、浏览器门 `verify:dev-browser-parity`（相同 mock 输入下比较产品根 DOM、布局与操作序列，并覆盖浮动工具交互；其 production 侧使用独立 `dist-parity` 测试产物——与正式产物一样执行 PROD 构建和 DCE，只在组合根开启显式 mock 输入、不挂载开发工具，只用于等价测试，不是发布物）、产物门 `verify:production-copy`（正式 bundle 不得包含开发工具、fixture 组合、场景文案或 dev-only CSS；正式 `dist` 零 mock——不含 mock、fixture URL 或场景数据，产物门只扫描正式 `dist`）；三者接入 `.github/workflows/gate-gui.yml`，浏览器或产物缺失必须 FAIL，不得 skip 后报告 PASS。不得为了让浏览器门直接驱动正式入口而把测试 URL、mock composition 或场景数据打包进正式发布产物。启动器相关改动还须验证实际 `mobe gui dev` 与 `mobe gui`。未运行项写 NOT RUN/BLOCKED，不宣称全量通过。
+- PR 列出两个入口复用的视图路径、能力差异、验证命令与结果。双入口等价防回归以三层门为准：静态门 `verify:dev-product-parity`（产品 import graph 与禁止的环境分支）、浏览器门 `verify:dev-browser-parity`（相同 mock 输入下比较产品根 DOM、布局与操作序列，并覆盖浮动工具交互；其 production 侧使用独立 `dist-parity` 测试产物——与正式产物一样执行 PROD 构建和 DCE，只在组合根开启显式 mock 输入、不挂载开发工具，只用于等价测试，不是发布物）、产物门 `verify:production-copy`（正式 bundle 不得包含开发工具、fixture 组合、场景文案或 dev-only CSS；正式 `dist` 零 mock——不含 mock、fixture URL 或场景数据，产物门只扫描正式 `dist`）。CI（`gate` 的 `gui-unit`）只经 `npm run build` 运行产物门；静态门与浏览器门本地运行，CI 未接入。浏览器或产物缺失必须 FAIL，不得 skip 后报告 PASS。不得为了让浏览器门直接驱动正式入口而把测试 URL、mock composition 或场景数据打包进正式发布产物。启动器相关改动还须验证实际 `mobe gui dev` 与 `mobe gui`。未运行项写 NOT RUN/BLOCKED，不宣称全量通过。
 
 发现新增第二套展示实现，应先收敛再交付。临时迁移例外必须经团队明确确认，并记录 owner、唯一主入口、退场条件和跟踪任务，不能自行以“预览需要”作为例外。
 
@@ -92,28 +93,25 @@
 
 ### 1.4.1 数据请求只有一条路径
 
-owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI 门禁守住，不靠评审记忆。
+owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI 门禁守住，不靠评审记忆。下面两个门禁（请求路径与 mock 来源）及其自测在 `gate` 的 `gui-unit` 中运行，以 PR base 作 `--base-ref`，失败即阻断。
 
 - `gui/src` 中只有传输模块可以引用 `fetch`、`XMLHttpRequest`、`EventSource`、`WebSocket`、`sendBeacon`（含 `globalThis['fetch']`、`const { fetch } = window`、`Reflect.get(globalThis, 'fetch')`、`window.navigator.sendBeacon` 等括号、解构与全局链写法），或书写请求路径（`/api/…`、`/daemon/…`、`/__gui/…`、绝对 URL）；`/api/gui/v1/`、`/api/reference/`、`/__gui/auth/` 三个旧前缀出现在任何字符串或模板字面量的任意位置都是违规（传输模块也不例外）。任何位置都不得导入 `axios`、`ky`、`got`、`undici`、`node-fetch`、`superagent`、`cross-fetch`、`ofetch`，`gui/package.json` 也不得依赖它们。`gui/index.html` 与 `gui/src`、`gui/public` 下 html 的内联 `<script>` 同样扫描；`gui/src` 内名为 `dist`、`node_modules` 的目录不跳过。传输模块是 `client/transport.ts`、`client/types.ts` 与 `app/backend/browser-session.ts`；`HttpTransport` 只在 `app/backend/browser-session.ts` 构造。feature、页面、适配器和 `gui/src/dev` 都不例外。
-- 数据宿主有两个：Python 会话 host（`src/mobe/gui/host`，同源宿主；`gui/server/daemon-request` 的 Node host 已于 2026-11-16 删除），以及 Contract Mock 引擎 `gui/contract-mock`（Node 进程形态与浏览器内 `fetch` 形态，只回放契约例子，不含自己的业务数据，产品代码不得导入；见下文 mock 来源门禁）。只有 Contract Mock 的 `gui/contract-mock/serve.ts` 登记为 `sanctionedHostRoots`，新增豁免需要 `REVIEWED_SCANNER_SHA256`。`gui/tests`、`gui/scripts`、`gui/server`（已无内容，回来的服务目录是无豁免的违规）与每个 `vite*.config.*`、`vitest*.config.*`、`playwright*.config.*` 不得挂载路由（`configureServer`、`configurePreviewServer`、`middlewares.use`，包括经别名、解构或括号访问）、启动服务（`node:http`/`https`/`http2`/`net`/`tls` 的命名、默认、命名空间、动态与 `require` 形式，`express`、`connect`、`koa`、`fastify`、`polka`、`sirv`，或带 `plugins`/`configureServer` 的 `vite` `createServer`），`route.fulfill`（含括号访问）也一样；浏览器测试也不得新增 `route.fulfill` 伪造业务应答（存量已随 PR 1e-4 全部删除）。`pending` 只剩 `gui/tests/daemon-request-host/host.test.ts` 的假上游 `listen`（Python host 契约套件的故障注入上游，见 KP-063）。需要模拟后端时使用 daemon request 的 Contract Mock driver。
-- 门禁：`node scripts/ci/check_gui_request_paths.mjs`，接入 `.github/workflows/gate-gui.yml` 的 “Check daemon request client generation and architecture”。扫描 `gui/src` 全部源码（含 `dev/` 与生成 client），没有目录级豁免。
+- 数据宿主有两个：Python 会话 host（`src/mobe/gui/host`，同源宿主；`gui/server/daemon-request` 的 Node host 已于 2026-11-16 删除），以及 Contract Mock 引擎 `gui/contract-mock`（Node 进程形态与浏览器内 `fetch` 形态，只回放契约例子，不含自己的业务数据，产品代码不得导入；见下文 mock 来源门禁）。只有 Contract Mock 的 `gui/contract-mock/serve.ts` 登记为 `sanctionedHostRoots`，新增豁免需要 `REVIEWED_SCANNER_SHA256`。`gui/tests`、`gui/scripts`、`gui/server`（已无内容，回来的服务目录是无豁免的违规）与每个 `vite*.config.*`、`vitest*.config.*`、`playwright*.config.*` 不得挂载路由（`configureServer`、`configurePreviewServer`、`middlewares.use`，包括经别名、解构或括号访问）、启动服务（`node:http`/`https`/`http2`/`net`/`tls` 的命名、默认、命名空间、动态与 `require` 形式，`express`、`connect`、`koa`、`fastify`、`polka`、`sirv`，或带 `plugins`/`configureServer` 的 `vite` `createServer`），`route.fulfill`（含括号访问）也一样；浏览器测试也不得新增 `route.fulfill` 伪造业务应答（存量已随 PR 1e-4 全部删除）。现存例外以清单 `scripts/ci/gui-request-paths-ledger.json` 为准。需要模拟后端时使用 daemon request 的 Contract Mock driver。
+- 门禁：`node scripts/ci/check_gui_request_paths.mjs`，在 `gate` 的 `gui-unit` 中以 `--base-ref <PR base>` 运行。扫描 `gui/src` 全部源码（含 `dev/` 与生成 client），没有目录级豁免。
 - 清单文件 `scripts/ci/gui-request-paths-ledger.json` 有两个列表，行都带 `kind`、`path`、`subject`、`count`，未知键或未知 `kind` 直接失败：`allowlist` 是暂时保留的例外，每行必须写明自己的理由（例如 Tauri 的强制要求）；`pending` 登记后续 PR 尚未删除的存量。条目不再匹配时门禁同样失败。指向保留域名 `.invalid` 的 URL 不可能被请求，不算违规；仅有 `https://` 前缀的输入框占位文案不是 URL。
 - 两个列表都只减不增：门禁用 `--base-ref` 与基线分支上的清单比较，新增行或变大的 `count` 失败，因此在同一 PR 里新增违规并新增清单行不会通过。基线没有清单时（首次落地）只在 `--allow-first-seed` 且基线分支为 dev/main、清单摘要与脚本内固定值一致时放行；空的、解析不了的基线引用或读不出的基线清单一律失败。已消除的条目必须从清单删除，`pending` 清空后保持为空。
 - 扫描器配置（模式、扫描根、跳过项、扩展名、禁用前缀、清单路径）是数据文件 `scripts/ci/gui-request-paths-scanner.json`，门禁用 `--base-ref` 读取基线分支上的该文件逐项比较：删除或改动模式、扫描根、扩展名、库名单、禁用前缀，新增跳过项或豁免，改清单路径，删除或新增未知键都会失败；新增模式、扫描根、扩展名与删除跳过项放行。其他需要人工判断的改动只在脚本内 `REVIEWED_SCANNER_SHA256` 与 `--print-scanner-digest` 一致时放行，因此改扫描器必然同时改这个被评审的脚本。基线有清单但没有配置时同样需要该常量；首次落地摘要只在基线没有清单时使用。扫描逻辑本身（脚本与测试文件）与字符串拼接、计算属性、内联事件属性等规避手法不在门禁覆盖内，由评审负责。
 - 新增规则或例外先写一个在植入违规时失败的用例：`node --test scripts/ci/check_gui_request_paths.selftest.mjs`。
-- mock 数据只有一个来源（owner 2026-11-15，PR 1e-2）：例子只在契约 `contract/daemon-request/openapi.json`，引擎只有 `gui/contract-mock`。`gui/src` 中不得出现手写的按方法名分派的应答（对象键、`case`、`===` 比较 daemon 方法名，生成 client 除外）、不得出现生成表以外的数据文件、不得导入或以路径引用生成表（只有 `src/dev/contract-mock/index.ts` 与生成器可以）；`gui/contract-mock` 中不得写方法名字面量，`presets.json` 只能放引用、不得放载荷；`contract/daemon-request` 下的 Python 只保留例子的加载与校验，不得再有 mock 服务或其启动；`gui/src/dev` 下手写 fixture 文件登记行数上限，新增、变大或文件已删而行未删都失败。门禁 `node scripts/ci/check_gui_mock_source.mjs`，清单 `scripts/ci/gui-mock-source-ledger.json`（`allowlist`、`pending`、`fixtures`）只减不增并与基线分支比较，扫描器配置 `scripts/ci/gui-mock-source-scanner.json` 逐项与基线比较，规则同上一条；自测 `node --test scripts/ci/check_gui_mock_source.selftest.mjs`，只在 `gate-gui` 运行（需要 `gui/node_modules`）。`gui/tests` 单元测试里的手写替身（D11）仍然合法。
+- mock 数据只有一个来源（owner 2026-11-15，PR 1e-2）：例子只在契约 `contract/daemon-request/openapi.json`，引擎只有 `gui/contract-mock`。`gui/src` 中不得出现手写的按方法名分派的应答（对象键、`case`、`===` 比较 daemon 方法名，生成 client 除外）、不得出现生成表以外的数据文件、不得导入或以路径引用生成表（只有 `src/dev/contract-mock/index.ts` 与生成器可以）；`gui/contract-mock` 中不得写方法名字面量，`presets.json` 只能放引用、不得放载荷；`contract/daemon-request` 下的 Python 只保留例子的加载与校验，不得再有 mock 服务或其启动；`gui/src/dev` 下手写 fixture 文件登记行数上限，新增、变大或文件已删而行未删都失败。门禁 `node scripts/ci/check_gui_mock_source.mjs`，清单 `scripts/ci/gui-mock-source-ledger.json`（`allowlist`、`pending`、`fixtures`）只减不增并与基线分支比较，扫描器配置 `scripts/ci/gui-mock-source-scanner.json` 逐项与基线比较，规则同上一条；自测 `node --test scripts/ci/check_gui_mock_source.selftest.mjs`；两者都在 `gate` 的 `gui-unit` 中运行（需要 `gui/node_modules`）。`gui/tests` 单元测试里的手写替身（D11）仍然合法。
 
 ## 2. 当前基线与目标标准
 
 ### 2.1 当前真实基线
 
-> 2026-11-09 等价改造状态：dev/product 等价改造（目标见
-> [gui-dev-product-parity-2026-11-09](../../docs/design/gui-dev-product-parity-2026-11-09.md)，
-> 集成 PR #2612）已确立 §1.3.1 的新约束：单一产品组合、差异仅 mock/real 输入、
-> 独立默认收起的浮动开发工具、`firstRunWizardEnabled` 仅由能力数据决定、
-> 三层防回归门。截至本日期，改造实现正在集成分支进行，常驻开发工具栏与
-> 环境分支的移除尚未在集成 HEAD 上验收；下表"当前真实基线"保留改造启动前
-> 的快照事实，落地状态以集成 HEAD 的三层门实测为准，不提前宣称通过。
+> dev/product 等价改造（目标见
+> [gui-dev-product-parity-2026-11-09](../../docs/design/gui-dev-product-parity-2026-11-09.md)）
+> 确立了 §1.3.1 的约束：单一产品组合、差异仅 mock/real 输入、独立默认收起的浮动开发工具、
+> 三层防回归门。三层门中只有产物门进 CI（见 §1.3.1）。
 
 截至本文档更新时：
 
@@ -122,14 +120,14 @@ owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI
 - S1 primitives 已存在并通过组件测试：Button、Card/StatusCard、States、Dialog、Field、Notice、PageHeader、ProgressBar、Stepper、DiagnosticBox。
 - Button/Card 已通过原有 primitives 接口适配本地 shadcn 实现；详见 [shadcn 示例说明](shadcn.md)。公共参数与其他页面的迁移范围见 [组件目录](component-catalog.zh-CN.md)。
 - 设置页和设备页已使用这些 primitives；聊天、Agent、组织页仍主要使用旧 `.page`、`.card`、`.button` 等类名。应用壳、侧栏、账号菜单与登出确认自 GUI 重构 F（2026-12-09）起由 `app/shell/` 与 `components/shell`、`components/avatar` 的高仿原型实现承载，只用 `--ui-*` token；这些页面随后续页面片替换。
-- token 存在两层：旧变量和新增 `--ui-*` 语义层。新 primitives 只消费 `--ui-*`；旧页面继续消费旧变量，尚未全量迁移。
+- token 只剩 `--ui-*` 语义层，旧变量层已退役（§3.1，[主题](theming.zh-CN.md)）。
 - 尺寸契约有自动化断言：不允许 980px 桌面最小宽度；聊天列宽、聊天页的 1359px/979px 断点、外壳的 820px 断点、`100dvh`、安全区、滚动稳定和 reduced-motion 都有测试保护。视觉实测只覆盖了已记录的局部页面/宽度，不能外推成全页面、所有平台或真机已验收。
-- 没有真实后端、真实登录、真实历史、桌面安装包、移动正式认证或更新流程的完成证据。
+- 安装态与源码态 `mobe gui` 默认经 Python 会话 host 接真实 daemon（见 [gui-dev-mode](../../docs/guides/gui-dev-mode.md)）。桌面安装包、移动正式认证与更新流程的验收另按各自交付门记录，本文不宣称完成。
 
 ### 2.2 目标标准
 
 - 新页面优先由 primitives 和共享组件组合；旧页面按迁移任务逐步收敛，不为了“看起来统一”而一次性大改并破坏行为。
-- 所有异步业务都具备明确状态：加载、空、错误、不支持、未知；未知不等于失败，也不等于成功。
+- 所有异步业务都具备明确状态：加载、空、错误、未知；未知不等于失败，也不等于成功。没有“不支持”状态，按 [§4.7](#unavailable) 处理。
 - 页面只投影状态和触发类型化操作，不构造 CLI 命令、不自行判定权限、不自行把服务状态改成成功。
 - 共享组件在 Web、桌面和移动间复用，平台差异放在适配器；产品设计、研发补齐、验收证据各自留痕。
 - 视觉、交互、无障碍和多宽度检查与真实后端验收分开记录。
@@ -328,7 +326,7 @@ toast 的自动消失默认只适用于 info / success；错误与警告停留�
 
 调用方式：`useNotifyUnavailable()`（`components/notifications`，由共享 `AppShell` 挂载 provider 与 toast 宿主）。文案固定为 `${subject}暂不可用。`，tone 为 warning；toast 与其他 toast 同样时长后自动消失，不会成为常驻 toast；技术原因或代码不写进 toast 文案，只作为通知的 `source`（`source · code`）。本地通知中心已随 GUI 重构 F 删除（原型没有这个列表，铃铛显示的是 daemon 通知，由 P5 片基于 `source` 实现）；在 P5 接入之前，没有任何界面显示拒绝的原因码。
 
-门：`tests/architecture/unavailable-copy.test.ts` 扫描 `gui/src` 的字符串、模板与 JSX 文本；命中词表的文案必须登记到 `STATE`、`NOTIFICATION`（或 `ELSEWHERE`、`LOGIC_NOT_COPY`）并在 PR 中说明理由，尚待移除的登记在按功能区分块的 `PENDING_*`。vitest 门只保证清单与扫描结果一致（不漏登记、不留过期条目），不能阻止“新文案连同新条目一起加入”；清单只能缩小由 CI 的 `scripts/ci/check_gui_unavailable_copy.mjs` 对基线分支比较来强制（任一桶新增条目或计数上升即失败，仅把 `PENDING_*` 中已有的字符串改登记到永久桶是允许的；首次引入时基线没有清单，按 first seed 通过）。扫描是词法层面的，运行时拼接的字符串不在其能力范围内。
+门：`tests/architecture/unavailable-copy.test.ts` 扫描 `gui/src` 的字符串、模板与 JSX 文本；命中词表的文案必须登记到 `STATE`、`NOTIFICATION`（或 `ELSEWHERE`、`LOGIC_NOT_COPY`）并在 PR 中说明理由，尚待移除的登记在按功能区分块的 `PENDING_*`。vitest 门只保证清单与扫描结果一致（不漏登记、不留过期条目），不能阻止“新文案连同新条目一起加入”；清单只能缩小由 `node scripts/ci/check_gui_unavailable_copy.mjs --base-ref <base>` 对基线分支比较来检查（本地运行，CI 未接入，靠评审把关；任一桶新增条目或计数上升即失败，仅把 `PENDING_*` 中已有的字符串改登记到永久桶是允许的；首次引入时基线没有清单，按 first seed 通过）。扫描是词法层面的，运行时拼接的字符串不在其能力范围内。
 
 ## 5. 组件复用与新增
 
@@ -383,7 +381,7 @@ toast 的自动消失默认只适用于 info / success；错误与警告停留�
 页面和 primitives 必须：
 
 - 不调用 `child_process`、shell、文件系统或任意命令行。
-- 不拼装 `mobe` 命令或把 command 字符串当成正式业务接口。当前占位适配器中的 command 名只是本批本地边界，不是未来契约。
+- 不拼装 `mobe` 命令或把 command 字符串当成正式业务接口；业务数据只经 daemon request（§1.4.1）。
 - 不自行保存/刷新 token、不自行判定服务端权限、不自行重试写操作。
 - 不直接导入 `src/mobe`、daemon 数据库或内部实现。
 - 不把“本地能显示”当成“服务端已授权”。
@@ -403,8 +401,8 @@ toast 的自动消失默认只适用于 info / success；错误与警告停留�
 
 - fixture 数据只能用于明确标记的演示/视觉核对，不能含真实凭据或个人隐私。
 - 真实模式缺接口时失败关闭：按 [§4.7](#unavailable)，不回退 fixture 或演示成功。
-- 当前 `dataMode` 只有 fixture；引入 live 前必须先有真实适配器和契约，不得靠改一个字符串把 fixture 页面叫成 live。
-- 适配器可以有一个受控的本地占位实现用于开发，但 UI 必须在术语和视觉上如实标注；占位 HTTP 501 不是正式业务契约。
+- 普通入口只经 daemon request 取数（daemon 或 Contract Mock driver，由 launcher 选择）；`dataMode: 'fixture'` 只存在于 `gui/src/dev/FixtureApp.tsx` 的开发组合，不得靠改一个字符串把 fixture 页面叫成真实数据。
+- 占位适配器 `adapters/stub.ts` 已随 PR 1e 删除，不再新增本地占位实现；需要模拟后端时用 Contract Mock driver。
 
 ## 7. 平台、Web、桌面与移动
 
@@ -419,7 +417,7 @@ toast 的自动消失默认只适用于 info / success；错误与警告停留�
 
 ### 8.1 开发预览
 
-首选 `mobe gui dev`，按 [开发模式操作手册](dev-mode-user-guide.zh-CN.md) 使用自动稀疏工作树。必须：
+首选 `mobe gui dev`，按 [开发模式操作手册](dev-mode-user-guide.zh-CN.md) 启动；源码选择规则见 [gui-dev-mode](../../docs/guides/gui-dev-mode.md)。必须：
 
 - 在独立任务 worktree 中修改，不覆盖他人的 dirty/untracked 文件。
 - 修改前先读适用的 `AGENTS.md`、本规范和组件目录。
@@ -441,7 +439,7 @@ toast 的自动消失默认只适用于 info / success；错误与警告停留�
 | 响应式/布局 | 受影响宽度真实浏览器检查；确认无横向溢出、输入不被遮挡、安全区正确 |
 | 发布/打包 | 另按对应平台构建、安装、启动、更新和回滚流程验收，不能只跑 `npm run verify` |
 
-`npm run verify`（typecheck + test + build）是 GUI 包的基线，不是全部验收。自动测试通过不能代替真实浏览器、真实后端、原生 WebView、安装包或真机。文档任务不应为了“看起来完整”跑无关的全量构建。
+`npm run verify` 的范围见 `gui/package.json` 的 `verify` 脚本，是 GUI 包的本地基线，不是全部验收；CI 只跑其中的 `build` 与 `test`（即 `test:unit`），另有 `gate` 的 `gui-unit` 自列的检查。自动测试通过不能代替真实浏览器、真实后端、原生 WebView、安装包或真机。文档任务不应为了“看起来完整”跑无关的全量构建。
 
 ### 8.3 代码与测试纪律
 
@@ -453,11 +451,7 @@ toast 的自动消失默认只适用于 info / success；错误与警告停留�
 
 ### 8.4 PR 与交付
 
-- 从目标分支的当前 head 建 `docs/*`、`fix/*`、`feat/*` 等短分支；提交使用 conventional commit。
-- PR 说明动机、改动范围、验证命令与实测结果；未测项明确写 UNKNOWN 或 BLOCKED。
-- 真实目标分支、合入权限和 CI 要求按仓库当前工作流执行；不要复用过期分支或旧规则。
-- 改变已发布字段/事件/错误码语义时同步契约，否则如实声明 `Contract-Impact`；改变 agent 操作方式时声明 `Skill-Impact` 并同步相关 skill。
-- PR 行为按仓库模板记录 `Submitted-by`，不冒用他人身份，不自行合入只允许独立审核的目标分支。
+- 分支、提交、PR 正文与合入按根 [AGENTS.md「提交与 PR」](../../AGENTS.md#提交与-pr) 与 [CONTRIBUTING.md](../../CONTRIBUTING.md) 执行；GUI 特有的交接证据见 [UI 交接模板](ui-change-handoff-template.zh-CN.md)。
 - 文档 PR 必须声明自己是否改变运行时契约；本文档本身**不改变**发布字段、HTTP、认证或 GUI 业务行为。
 
 ## 9. 产品设计、研发补齐与验收
@@ -543,9 +537,5 @@ toast 的自动消失默认只适用于 info / success；错误与警告停留�
 - [UI 变更交接模板](ui-change-handoff-template.zh-CN.md)：产品/研发/agent 共用的交接和验收格式。
 - [GUI 开发模式操作手册](dev-mode-user-guide.zh-CN.md)：启动、编辑、停止和常见问题。
 - [开发者技术说明](../README.md)：包边界、命令和当前验证状态。
+- [预览与正式入口共用 GUI](shared-ui-entry.zh-CN.md)：各线共享入口与例外状态（规则见 §1.3.1）。
 - 仓库级约束以根 `AGENTS.md` 和当前工作流为准；本规范不替代它们。
-
-
-## 预览与正式入口一致性
-
-页面与组件只维护一套。预览只在组合根替换数据/能力适配器等输入及独立的开发浮动工具，不另写页面。各线共享入口、例外状态与本轮调整见 [预览与正式入口共用 GUI](shared-ui-entry.zh-CN.md)。

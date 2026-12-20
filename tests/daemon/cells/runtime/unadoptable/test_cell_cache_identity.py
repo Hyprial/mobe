@@ -1,4 +1,9 @@
-"""The cell cache identity record and its read-only check (contract OC0 §1.9: T-ID-1 … T-ID-5)."""
+"""The cell cache identity record and its read-only check (contract OC0 §1.9: T-ID-1 … T-ID-5).
+
+Decision (core boundary slice 7, 2026-12-20, #1338): ``cell_cache_identity_conflict``
+moved off the legacy ``mobe.daemon`` forwarder onto the owning cells public face
+``mobe.core.domain.cells.interface``; the export pin checks that face directly.
+"""
 
 from __future__ import annotations
 
@@ -221,8 +226,8 @@ def test_t_id_5_the_check_reads_a_live_cache_without_changing_or_adding_files(
         cache.close()
 
 
-def test_the_daemon_face_exports_cell_cache_identity_conflict() -> None:
-    import mobe.daemon as daemon
+def test_the_cells_face_exports_cell_cache_identity_conflict() -> None:
+    import mobe.core.domain.cells.interface as cells_interface
 
-    assert daemon.cell_cache_identity_conflict is cell_cache_identity_conflict
-    assert not hasattr(daemon, "cell_authority_report")
+    assert cells_interface.cell_cache_identity_conflict is cell_cache_identity_conflict
+    assert not hasattr(cells_interface, "cell_authority_report")

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE
-from mobe.daemon import NetworkProfile
+from mobe.core.app.configuration.network_profile import NetworkProfile
 from mobe.kernel import RequestPortError, ipc_errors, is_user_id_segment
 
 if (siblings := str(Path(__file__).resolve().parent)) not in sys.path:

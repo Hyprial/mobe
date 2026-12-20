@@ -15,7 +15,13 @@ from threading import Thread
 from typing import Any, TextIO
 from urllib.parse import urlsplit
 
-from mobe.daemon import NetworkProfile, daemon_catalog, resolve_profile, write_profile
+from mobe.core.app.configuration.network_profile import (
+    NetworkProfile,
+    resolve_profile,
+    write_profile,
+)
+
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.identity import DeviceRecord, read_onboarding_identity
 from mobe.kernel import ProcessFileLock, RequestPortError, daemon_request_once, ipc_errors, probe_process
 

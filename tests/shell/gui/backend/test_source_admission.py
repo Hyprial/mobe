@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.kernel import ipc_errors
 from mobe.gui.backend.admission import SourceAdmission, admit_source
 from mobe.gui.errors import GuiError

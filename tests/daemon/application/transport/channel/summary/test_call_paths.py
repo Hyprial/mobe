@@ -229,7 +229,7 @@ def test_link_governed_exempts_an_internal_actor_in_both_directions() -> None:
 
 
 def _loud_identity(sender: str = "agent:op:node-1:driver"):  # type: ignore[no-untyped-def]
-    from mobe.daemon import AttemptIdentity
+    from mobe.core.app.correlation.availability_loud import AttemptIdentity
 
     return AttemptIdentity(
         delivery_id="req-loud",
@@ -243,7 +243,8 @@ def _loud_identity(sender: str = "agent:op:node-1:driver"):  # type: ignore[no-u
 
 
 def test_the_two_loud_notices_carry_a_derived_summary(tmp_path: Path) -> None:
-    from mobe.daemon import no_progress_notice, unavailable_notice
+    from mobe.core.app.correlation.availability_loud import unavailable_notice
+    from mobe.core.app.correlation.availability_loud import no_progress_notice
     from mobe.core.domain.messaging.inbox.contracts.summary import (
         SUMMARY_MAX_BYTES,
         summary_from_text,
@@ -271,7 +272,7 @@ def test_the_two_loud_notices_carry_a_derived_summary(tmp_path: Path) -> None:
 
 
 def test_the_human_loud_path_delivers_the_notice_text_unchanged() -> None:
-    from mobe.daemon import unavailable_notice
+    from mobe.core.app.correlation.availability_loud import unavailable_notice
     from mobe.core.app.runtime.forwards import _BridgeForwardsMixin
     from mobe.core.app.runtime.settlement import _owner_facing_notice_text
 

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from mobe.daemon import DaemonApplication
+from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.adapters.provider.provider_key_management.api import AgentRef
 from mobe.kernel import DaemonRequestError, ipc_errors
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog as local_catalog
+from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.core.edge.api.request_catalog.conversations import CONVERSATIONS_LIST_SPEC
 from mobe.core.edge.api.request_catalog.conversations.examples import CONVERSATION_EXAMPLES
 from mobe.core.edge.api.request_catalog.conversations.group_examples import GROUP_EXAMPLES

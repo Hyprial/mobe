@@ -163,7 +163,7 @@ def test_manual_follow_up_errors_declare_closed_data(code: str, sample: dict) ->
 
 
 def test_openapi_export_and_committed_snapshot_carry_the_method() -> None:
-    from mobe.daemon import daemon_openapi
+    from mobe.core.edge.api.interface import daemon_openapi
 
     exported = {m["name"]: m for m in daemon_openapi()["x-mobe-methods"]}
     assert "teleport.run" in exported

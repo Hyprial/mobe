@@ -111,7 +111,7 @@ def test_no_forwarding_configuration_keeps_existing_daemon_path(tmp_path):
 
 def test_listener_helper_derives_the_managed_target_on_windows(tmp_path, monkeypatch):
     import mobe.core.edge.services.forwarding.policy as policy
-    from mobe.daemon import managed_inbound_target_from_listener
+    from mobe.core.app.configuration.impl.forwarding_config import managed_inbound_target_from_listener
     gate_calls = []
     monkeypatch.setattr(
         policy, 'loopback_inbound_supported', lambda: gate_calls.append(True) or True
@@ -124,7 +124,7 @@ def test_listener_helper_derives_the_managed_target_on_windows(tmp_path, monkeyp
 
 def test_listener_helper_refuses_loopback_tcp_off_windows(tmp_path, monkeypatch):
     import mobe.core.edge.services.forwarding.policy as policy
-    from mobe.daemon import managed_inbound_target_from_listener
+    from mobe.core.app.configuration.impl.forwarding_config import managed_inbound_target_from_listener
     gate_calls = []
     monkeypatch.setattr(
         policy, 'loopback_inbound_supported', lambda: gate_calls.append(True) or False
@@ -137,7 +137,7 @@ def test_listener_helper_refuses_loopback_tcp_off_windows(tmp_path, monkeypatch)
 
 def test_listener_helper_keeps_unix_targets_platform_neutral(tmp_path, monkeypatch):
     import mobe.core.edge.services.forwarding.policy as policy
-    from mobe.daemon import managed_inbound_target_from_listener
+    from mobe.core.app.configuration.impl.forwarding_config import managed_inbound_target_from_listener
     directory = tmp_path / 'tailnet'
     directory.mkdir(mode=0o700)
     gate_calls = []
@@ -156,7 +156,7 @@ def test_listener_helper_keeps_unix_targets_platform_neutral(tmp_path, monkeypat
     'unixsock-stream/relative.sock',
 ])
 def test_listener_helper_refuses_malformed_listeners(listener):
-    from mobe.daemon import managed_inbound_target_from_listener
+    from mobe.core.app.configuration.impl.forwarding_config import managed_inbound_target_from_listener
     with pytest.raises(ForwardingConfigurationError) as caught:
         managed_inbound_target_from_listener(listener)
     assert caught.value.code == 'FORWARDING_TARGET_INVALID'

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from mobe.identity import UserKey
-from mobe.daemon import UserKey as DaemonUserKey
+from mobe.core.app.user_key import UserKey as DaemonUserKey
 
 
 def binding(issuer, **changes):

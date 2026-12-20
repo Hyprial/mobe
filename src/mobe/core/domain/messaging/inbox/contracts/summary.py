@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from mobe.kernel import DaemonRequestError, SUMMARY_MAX_BYTES, ipc_errors
+from mobe.kernel import DaemonRequestError, SUMMARY_MAX_BYTES, ipc_errors, summary_from_text
 
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 
@@ -23,7 +23,6 @@ _MESSAGE = (
     "summary is the only part of a message that enters the recipient's "
     f"context and must be at most {SUMMARY_MAX_BYTES} bytes of UTF-8"
 )
-_MARKER = "…[全文 {size} 字节，用 read_body 读取]"
 
 
 def _refuse(reason: str, **extra: Any) -> DaemonRequestError:
@@ -61,32 +60,6 @@ def check_summary(value: object, *, required: bool) -> str | None:
             {"summaryBytes": len(encoded), "maxBytes": SUMMARY_MAX_BYTES},
         )
     return value
-
-
-def summary_from_text(text: str) -> str:
-    """Derive a summary from text a person wrote.
-
-    Short text is its own summary.  Longer text keeps the longest prefix that
-    fits on a UTF-8 character boundary beside an explicit marker naming the
-    full byte count, so the reader knows the body was not truncated.  The
-    result is deterministic: a retried Lark inbound must reproduce the same
-    receipt digest.
-    """
-
-    size = len(text.encode("utf-8"))
-    if size <= SUMMARY_MAX_BYTES:
-        return text
-    marker = _MARKER.format(size=size)
-    budget = SUMMARY_MAX_BYTES - len(marker.encode("utf-8"))
-    used = 0
-    end = 0
-    for index, character in enumerate(text):
-        width = len(character.encode("utf-8"))
-        if used + width > budget:
-            break
-        used += width
-        end = index + 1
-    return text[:end] + marker
 
 
 def body_text(message: InboxMessage) -> str:

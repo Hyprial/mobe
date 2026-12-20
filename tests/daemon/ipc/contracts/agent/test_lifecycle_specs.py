@@ -33,7 +33,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
-from mobe.daemon import daemon_catalog
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_FAMILIES
 from mobe.core.edge.api.request_catalog.agent import lifecycle as lifecycle_catalog

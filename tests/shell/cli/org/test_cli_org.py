@@ -9,7 +9,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from mobe.daemon import NetworkProfile
+from mobe.core.app.configuration.network_profile import NetworkProfile
 from mobe.core.domain.cells.kinds.org.document import parse_document, serialize_document
 from mobe.cli.commands.common import support as _cli_support
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient

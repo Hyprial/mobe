@@ -170,7 +170,7 @@ def desired_state_document(root: Path) -> dict[str, Any]:
     renders the same document shape on both, so the assertions stay exactly
     as written and no runner learns a storage's file name.
     """
-    from mobe.daemon import DesiredStateStore
+    from mobe.core.runtime.agent.interface import DesiredStateStore
 
     return DesiredStateStore(root / "state" / "desired-state.json").load().to_json()
 

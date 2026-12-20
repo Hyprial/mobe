@@ -1,4 +1,9 @@
-"""Workflow node context crosses the daemon request boundary exactly once."""
+"""Workflow node context crosses the daemon request boundary exactly once.
+
+Decision (core boundary slice 7, 2026-12-20, #1338): ``node_context`` was
+removed from the CLI-only ``mobe.daemon`` forwarder; the local-read guard now
+patches ``mobe.core.domain.pac.interface.node_context``.
+"""
 
 import json
 import sqlite3
@@ -28,13 +33,13 @@ def test_context_is_registered_as_private_safe_ipc():
 
 
 def test_context_cli_sends_one_request_and_keeps_document(monkeypatch):
-    import mobe.daemon as daemon
+    import mobe.core.domain.pac.interface as pac_interface
 
     calls = []
     expected = {"ok": True, "graphId": "g-1", "nodeId": "n-1", "version": 3,
                 "cursor": 7, "briefRef": "brief:x", "completedCount": 2,
                 "currentActivation": {"round": 1}}
-    monkeypatch.setattr(daemon, "node_context", lambda *a, **k: (_ for _ in ()).throw(AssertionError("local read")))
+    monkeypatch.setattr(pac_interface, "node_context", lambda *a, **k: (_ for _ in ()).throw(AssertionError("local read")))
     monkeypatch.setattr(cli_support, "_daemon_request", lambda method, params=None, **kw:
                         calls.append((method, params)) or expected)
     result = CliRunner().invoke(cli_app, ["workflow", "inspect", "g-1", "--node", "n-1", "--context", "--json"])

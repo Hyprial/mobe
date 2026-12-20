@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from mobe.daemon import DaemonApplication
+from mobe.core.app.application import DaemonApplication
 import mobe.identity as identity
 from mobe.kernel import DaemonRequestError
 from mobe.cli.commands.common.root import app as cli

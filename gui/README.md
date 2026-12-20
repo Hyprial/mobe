@@ -52,43 +52,24 @@ ordinary product path and not evidence of backend success.
 
 Since the 2026-11-09 dev/product parity effort
 ([`../docs/design/gui-dev-product-parity-2026-11-09.md`](../docs/design/gui-dev-product-parity-2026-11-09.md)),
-the binding rules for this package are:
+the binding rules live in
+[§1.3.1 of the UI standard](docs/ui-development-standard.zh-CN.md#single-gui):
+one product composition, inputs chosen only at the composition root, page
+hiding decided only by injected capabilities, and dev tools only in the
+floating layer outside the product `#root`.
 
-- One product composition. `main.tsx` and the composition root only select the
-  mock/real inputs (data source, capability adapters, controllers) and mount the
-  same `App`. Product components, pages, reducers and view models must not read
-  `import.meta.env.DEV`, `__MOBE_DEV_*`, dev-only imports, or pick product
-  components by build mode. Identical inputs must produce an identical product
-  tree in both entries.
-- Capability data, not build mode. `firstRunWizardEnabled` is decided solely by
-  the injected capabilities. When it is `true`, both entries open the same
-  first-run page; when it is `false`, both entries run the same hide/routing
-  rejection. Auto-showing first-run setup must not consult DEV.
-- One development tool surface. The former resident dev toolbar, bottom module
-  index, navigation `devLabels` and the layout-shifting `.dev-preview-frame`
-  are retired by this effort. Development tools live only in the independent
-  floating tool layer (default collapsed, expand on click), mounted outside the
-  product `#root`, never altering product layout and never entering production
-  builds.
-- Three anti-regression gates wired into `.github/workflows/gate-gui.yml`:
-  the static gate (`verify:dev-product-parity`), the dual-entry browser parity
-  gate (`verify:dev-browser-parity`) and the production artifact gate
-  (`verify:production-copy`). A missing browser or artifact is FAIL, never a
-  skip reported as PASS. The browser gate's production side runs against a
-  separate `dist-parity` test artifact: built like the release bundle (PROD
-  build with DCE), with explicit mock inputs enabled only at the composition
-  root and no dev tools mounted. `dist-parity` is for parity testing only and
-  is never a release artifact; the release `dist` must contain no mocks,
-  fixture URLs or scenario data, and the artifact gate scans only the release
-  `dist`.
-
-Status as of 2026-11-09: this model is the agreed target and review standard.
-Its implementation is being integrated on `intg/gui-dev-diff-eliminate`
-(integration PR #2612); the parity gates and their readings are not yet
-verified at an integration HEAD and must not be reported as passing until that
-verification happens.
+Of the three anti-regression gates, only the artifact gate
+(`verify:production-copy`) runs in CI, through `npm run build` in the `gate`
+workflow's `gui-unit` job. The static gate (`verify:dev-product-parity`) and
+the browser gate (`verify:dev-browser-parity`) run locally only; CI does not
+run them. A missing browser or artifact is FAIL, never a skip reported as PASS.
 
 ## What is and is not wired
+
+> Historical snapshot (M1, 2026-11). Since then login and device
+> initialization use daemon request, and first-run setup was removed in GUI
+> rework F (2026-12-08). For the current pages and wiring see
+> [shared-ui-entry](docs/shared-ui-entry.zh-CN.md); the table is kept as history.
 
 Both entries render the same shared implementation; the two columns below
 differ only in the selected inputs (real client vs labelled fixture

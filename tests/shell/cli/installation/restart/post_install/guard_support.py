@@ -1,4 +1,11 @@
-"""Subprocess fixtures for the post-install import/profile guards."""
+"""Subprocess fixtures for the post-install import/profile guards.
+
+Decision (core boundary slice 7, 2026-12-20, #1338): the unused
+``live_daemon_pid`` export was removed from the CLI-only ``mobe.daemon``
+forwarder; the unprimed lazy-facade mutation target now uses the kept CLI
+export ``AdapterNotFoundError``
+(``mobe.core.app.bootstrap.adapter_registration``).
+"""
 
 from __future__ import annotations
 
@@ -17,7 +24,7 @@ REPOSITORY: Final = next(
 )
 SOURCE_PACKAGE: Final = REPOSITORY / "src" / "mobe"
 SURFACE_DATA: Final = Path(__file__).with_name("post_install_surface.json")
-LAZY_TARGET: Final = "mobe.core.app.configuration.home_guard"
+LAZY_TARGET: Final = "mobe.core.app.bootstrap.adapter_registration"
 SCENARIOS: Final = (
     "reconciled",
     "not-reconciled",
@@ -78,7 +85,7 @@ def mutate_function(package_root: Path, function_id: str) -> None:
     mutate_function_statement(
         package_root,
         function_id,
-        "from mobe.daemon import live_daemon_pid\n_ = live_daemon_pid",
+        "from mobe.daemon import AdapterNotFoundError\n_ = AdapterNotFoundError",
     )
 
 
@@ -351,7 +358,7 @@ sys.path.insert(0, package_root)
 # Reject the dedicated mutation target from process start so it cannot become
 # resident before the general post-swap fence is activated.
 blocked_imports = []
-mutation_target = "mobe.core.app.configuration.home_guard"
+mutation_target = "mobe.core.app.bootstrap.adapter_registration"
 class RejectMutationTarget:
     def find_spec(self, fullname, path=None, target=None):
         del path, target
@@ -374,7 +381,7 @@ prime_result = _services._prime_post_install_restart_imports()
 primed = prime_result if isinstance(prime_result, frozenset) else frozenset(
     name for name in sys.modules if name == "mobe" or name.startswith("mobe.")
 )
-assert "mobe.core.app.configuration.home_guard" not in primed
+assert "mobe.core.app.bootstrap.adapter_registration" not in primed
 
 def old_module(name):
     # This fixture dependency is loaded from the OLD tree before the swap. It

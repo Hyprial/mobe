@@ -13,7 +13,7 @@ from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
-from mobe.daemon import NetworkProfile
+from mobe.core.app.configuration.network_profile import NetworkProfile
 
 
 ADDRESS_V2 = (

@@ -12,7 +12,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from mobe.daemon import ensure_device_key
+from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
 from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.edge.services.tailnet import TailnetService

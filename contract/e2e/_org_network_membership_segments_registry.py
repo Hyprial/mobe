@@ -25,7 +25,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from mobe.daemon import NetworkProfile
+from mobe.core.app.configuration.network_profile import NetworkProfile
 
 _SIBLINGS = str(Path(__file__).resolve().parent)
 if _SIBLINGS not in sys.path:

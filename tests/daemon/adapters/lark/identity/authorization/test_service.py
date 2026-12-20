@@ -1,12 +1,11 @@
 """App authorization operations use isolated, owned effects and verified grants."""
+import mobe.core.edge.adapters.platform.lark.interface
 
 import json
 import threading
 import time
 
 import pytest
-
-import mobe.daemon as daemon
 
 
 def grants(state="authorized", app="cli_test"):
@@ -51,7 +50,7 @@ def home(tmp_path):
 @pytest.fixture
 def service(home, tmp_path):
     registrar = Registrar()
-    service = daemon.create_lark_authorization_service(home, tmp_path / "state", registrar=registrar)
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path / "state", registrar=registrar)
     yield service, registrar
     service.close()
 
@@ -141,7 +140,7 @@ def test_inventory_and_startup_deadlines_close_hung_effects(home, tmp_path):
         effects.append(effect)
         return effect
 
-    service = daemon.create_lark_authorization_service(home, tmp_path, registrar=registrar,
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path, registrar=registrar,
         inventory_timeout=0.05, startup_timeout=0.05)
     try:
         assert service.status("test")["authorization"] == "unconfirmed"
@@ -191,7 +190,7 @@ def test_capacity_rejects_excess_authorization_without_unbounded_queue(home, tmp
     for i in range(5):
         (home / "secrets" / f"lark-{i}.json").write_text('{"appSecret":"isolated-fixture"}')
     (home / "channels.json").write_text(json.dumps(configuration))
-    service = daemon.create_lark_authorization_service(home, tmp_path, registrar=lambda _: Effect())
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path, registrar=lambda _: Effect())
     try:
         operations = [service.start(f"app-{i}") for i in range(5)]
         assert operations[-1]["status"] == "failed"
@@ -205,7 +204,7 @@ def test_cleanup_failure_is_unknown_and_secret_safe(home, tmp_path):
         def close(self):
             raise RuntimeError("private-token-must-not-leak")
 
-    service = daemon.create_lark_authorization_service(home, tmp_path,
+    service = mobe.core.edge.adapters.platform.lark.interface.create_lark_authorization_service(home, tmp_path,
         registrar=lambda _: BrokenEffect({"status": "awaiting_user", "verificationUrl": "https://accounts.feishu.cn/a", "expiresIn": 600}))
     started = service.start("test")
     eventually(service, started["operationId"], "awaiting_user")

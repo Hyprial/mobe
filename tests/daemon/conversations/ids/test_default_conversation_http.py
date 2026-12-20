@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog as local_catalog
+from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.core.domain.messaging.conversations.ids import default_conversation_id, endpoint_key
 from mobe.gui.request.request_http.catalog import build_view
 from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig

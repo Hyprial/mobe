@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from mobe.daemon import BootstrapWireHost
+from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost
 from mobe.kernel import ipc_errors
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services

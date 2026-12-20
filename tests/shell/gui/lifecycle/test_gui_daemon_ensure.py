@@ -19,7 +19,7 @@ from typer.testing import CliRunner
 
 import mobe.cli.runtime.entry  # noqa: F401
 from mobe import __version__
-from mobe.daemon import daemon_catalog
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     WIRE_POLICY,
     BootstrapDispatcher,

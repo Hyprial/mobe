@@ -3,7 +3,7 @@
 from mobe.core.domain.pac.interface import RoutineServiceError
 
 from mobe.core.domain.pac.interface import RoutineService
-from mobe.daemon import RoutinePortError
+from mobe.core.app.application.ports import RoutinePortError
 from mobe.kernel import PortAdmission
 
 

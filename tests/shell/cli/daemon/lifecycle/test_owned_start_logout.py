@@ -104,7 +104,6 @@ def owned(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Setup:
     monkeypatch.setattr(services, "_state_dir", lambda: state)
     monkeypatch.setattr(services, "_socket_path", lambda: state / "daemon.sock")
     monkeypatch.setattr(mobe.identity, "IdentityTransactionLock", _IdentityTransactions)
-    monkeypatch.setattr(_daemon_public, "check_native_engine", lambda: None)
     monkeypatch.setattr(
         _daemon_commands, "_acquire_daemon_fence", lambda *_a, **_k: _Transaction()
     )

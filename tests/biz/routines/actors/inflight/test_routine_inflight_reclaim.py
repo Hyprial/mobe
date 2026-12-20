@@ -535,7 +535,8 @@ class ProbeAuditPac(AbsentPac):
 
 
 def test_graph_absent_is_read_only_and_closes_every_path(tmp_path: Path) -> None:
-    from mobe.daemon import PacGraphStore, default_database_path
+    from mobe.core.domain.pac.interface import PacGraphStore
+    from mobe.core.domain.pac.interface import default_database_path
     from mobe.core.domain.pac.routine.execution.pac_dispatch import PacRoutineDispatch
 
     state = tmp_path / "state"

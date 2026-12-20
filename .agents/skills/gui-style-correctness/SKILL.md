@@ -60,7 +60,7 @@ Do not transplant a confirmed visual into an old architecture by restoring delet
 - Search existing primitives, shared components, `--ui-*` tokens, and page patterns before proposing new code.
 - Separate global rules from page-specific Owner decisions.
 - Freeze the before-state warning output and the affected desktop/mobile visual baseline.
-- List capability states that the visual work must preserve: loading, ready, empty, unsupported, error, unknown, disabled, and stale where applicable.
+- List capability states that the visual work must preserve: loading, ready, empty, error, unknown, disabled, and stale where applicable. There is no separate unsupported state: a missing capability port renders nothing and a refused call raises a notification ([§4.7](../../../gui/docs/ui-development-standard.zh-CN.md#unavailable)).
 
 Use **reuse-first** in this order:
 
@@ -106,11 +106,8 @@ Keep tests tied to user-observable contracts. Do not lock obsolete class names, 
 
 ### Shared production and development UI
 
-- Reuse the same page, component, reducer, validation, styles, and view model in production and development.
-- Keep mock data, fixture selection, capabilities, adapters, controllers, and development tools at composition roots.
-- Keep development tools outside product `#root` and production bundles.
+- Follow [§1.3.1 of the GUI standard](../../../gui/docs/ui-development-standard.zh-CN.md#single-gui): one product implementation; inputs and development tools only at composition roots, tools outside product `#root`.
 - Preserve public barrels and `impl/` boundaries. Cross-feature code must consume public exports.
-- Do not add a preview-only product page or branch product components on build mode.
 
 ### Semantic HTML and accessibility
 
@@ -135,7 +132,7 @@ Keep tests tied to user-observable contracts. Do not lock obsolete class names, 
 
 - Render UNKNOWN when evidence is missing. Do not convert missing data to zero or empty.
 - Render BLOCKED when a known dependency prevents the check.
-- Keep unsupported, error, empty, and unknown distinct.
+- Keep error, empty, and unknown distinct. A missing capability is not rendered; a refused call notifies on use ([§4.7](../../../gui/docs/ui-development-standard.zh-CN.md#unavailable)).
 - Do not turn a save receipt into connected, authenticated, sent, replied, or complete.
 - Do not retry an unknown write automatically.
 - Never use fixture, Contract Mock, static HTML, screenshots, or build success as live-backend proof.
@@ -146,7 +143,7 @@ Keep tests tied to user-observable contracts. Do not lock obsolete class names, 
 2. Run theme, module-boundary, type, and production/dev parity hard gates when their surfaces are affected.
 3. Run the Refactoring UI advisory against the frozen base. Classify every new warning by rule, file, reason, and disposition.
 4. Run browser checks at the affected widths. Include 1440 and 390 for a page-level visual change; add 760 and 375 when narrow desktop or legacy regression contracts are affected. Capture console errors, uncaught page errors, failed requests, and unexpected external requests. Classify expected fixture, controlled contract-mock, and development traffic, and preserve zero and nonzero counts. A screenshot alone is insufficient.
-5. Capture before/after evidence from the real `App → AppShell → Rail` composition when the task changes product pages.
+5. Capture before/after evidence from the real `App → AppShell` composition (`AppShell` is `app/shell/Shell.tsx`; sidebar: `app/shell/Sidebar.tsx`) when the task changes product pages.
 6. State the data source on every visual package. Use “controlled contract-mock; not live-backend proof” when applicable.
 7. Run the full GUI verification only when the task or affected surface requires it. Preserve every failure and classify it.
 8. Run link checks, `git diff --check`, secret scanning, and document checks.
@@ -205,7 +202,7 @@ Before stopping, answer each item with PASS, FAIL, BLOCKED, UNKNOWN, or NOT RUN.
 
 - [ ] Production and development share one product implementation.
 - [ ] v5 theme, semantic HTML, keyboard, focus, announcements, and responsive rules are preserved.
-- [ ] Loading, empty, unsupported, error, unknown, disabled, and stale states remain truthful.
+- [ ] Loading, empty, error, unknown, disabled, and stale states remain truthful; missing capabilities follow §4.7.
 
 ### Phase 4
 

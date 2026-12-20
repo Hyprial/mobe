@@ -1,4 +1,10 @@
-"""Real upper composition and precise business-to-daemon error translations."""
+"""Real upper composition and precise business-to-daemon error translations.
+
+Decision (core boundary slice 7, 2026-12-20, #1338): ``RoutinePortError`` and
+``RoutineRuntime`` are owned by ``mobe.core.app.application.ports`` and were
+removed from the CLI-only ``mobe.daemon`` forwarder; the canonical binding pin
+checks ``mobe.core.app.application.ports`` directly.
+"""
 
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
@@ -28,14 +34,14 @@ def test_upper_composition_uses_only_public_lower_faces():
 
 
 def test_real_composition_symbols_have_canonical_public_bindings():
-    from mobe import daemon
+    from mobe.core.app.application import ports as app_ports
     from mobe.core.domain.pac import interface as pac_interface
     from mobe.core.domain.pac.routine.execution.service import RoutineService
     from mobe.core.app.application.ports import RoutinePortError, RoutineRuntime
 
     assert pac_interface.RoutineService is RoutineService
-    assert daemon.RoutinePortError is RoutinePortError
-    assert daemon.RoutineRuntime is RoutineRuntime
+    assert app_ports.RoutinePortError is RoutinePortError
+    assert app_ports.RoutineRuntime is RoutineRuntime
 
 
 @pytest.mark.parametrize("method,arguments", [
@@ -51,7 +57,7 @@ def test_real_composition_symbols_have_canonical_public_bindings():
 ])
 def test_service_adapter_preserves_code_data_chain_and_arguments(method, arguments):
     from mobe.core.domain.pac.interface import RoutineServiceError
-    from mobe.daemon import RoutinePortError
+    from mobe.core.app.application.ports import RoutinePortError
     from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter
 
     original = RoutineServiceError("ROUTINE_TEST", "specific detail", (("actor", "x"),))
@@ -87,7 +93,8 @@ def test_service_close_does_not_invent_success_and_unrelated_errors_propagate():
 
 def test_coordinator_timeout_is_canonical_and_close_forwards_timeout():
     from mobe.core.domain.pac.interface import RoutineCoordinatorTimeout
-    from mobe.daemon import RoutinePortError, RoutinePortTimeout
+    from mobe.core.app.application.ports import RoutinePortTimeout
+    from mobe.core.app.application.ports import RoutinePortError
     from mobe.core.app.daemon_wiring.routine_coordinator import RoutineCoordinatorAdapter
 
     original = RoutineCoordinatorTimeout("operation-17")
@@ -145,7 +152,7 @@ def test_enabled_factory_constructs_real_usage_authority_without_starting_collec
 
 def test_routine_schema_errors_are_not_leaked_up_the_daemon_port():
     from mobe.core.domain.pac.interface import RoutineSchemaError
-    from mobe.daemon import RoutineSchemaPortError
+    from mobe.core.app.application.ports import RoutineSchemaPortError
     from mobe.core.app.daemon_wiring.routines import routine_text_loader
 
     with pytest.raises(RoutineSchemaPortError) as caught:
@@ -157,7 +164,7 @@ def test_routine_schema_errors_are_not_leaked_up_the_daemon_port():
 def test_real_quota_evaluator_does_not_commit_before_daemon_settlement(tmp_path):
     from mobe.core.app.biz_hooks.quota.policy import QuotaWatchdog
     from mobe.core.app.usage.collection import QuotaWindow, SourceSnapshot
-    from mobe.daemon import QuotaWatchdogDeps
+    from mobe.core.app.application.ports import QuotaWatchdogDeps
     from mobe.core.app.daemon_wiring.quota import quota_evaluator_factory
 
     deliveries = []
@@ -178,7 +185,7 @@ def test_real_quota_evaluator_does_not_commit_before_daemon_settlement(tmp_path)
 
 def test_real_workflow_and_routine_service_factory(tmp_path):
     from mobe.core.domain.pac.interface import RoutineService
-    from mobe.daemon import RoutineRuntimeDeps
+    from mobe.core.app.application.ports import RoutineRuntimeDeps
     from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
     from mobe.core.app.daemon_wiring.routines import routine_runtime_factory
 
@@ -211,7 +218,7 @@ def test_real_workflow_and_routine_service_factory(tmp_path):
 
 
 def test_allocated_real_service_is_closed_if_coordinator_construction_fails(tmp_path, monkeypatch):
-    from mobe.daemon import RoutineRuntimeDeps
+    from mobe.core.app.application.ports import RoutineRuntimeDeps
     from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
     from mobe.core.app.daemon_wiring import routines
 
@@ -257,7 +264,7 @@ def test_allocated_real_service_is_closed_if_coordinator_construction_fails(tmp_
 
 def test_real_coordinator_uses_underlying_service_with_real_pac_authority(tmp_path):
     from mobe.core.domain.pac.interface import RoutineCoordinator
-    from mobe.daemon import RoutineRuntimeDeps
+    from mobe.core.app.application.ports import RoutineRuntimeDeps
     from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
     from mobe.core.domain.pac.storage.store import default_database_path
     from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
@@ -298,7 +305,7 @@ def test_real_coordinator_uses_underlying_service_with_real_pac_authority(tmp_pa
 def test_routine_factory_hands_the_binding_key_to_service_and_coordinator(
     tmp_path, monkeypatch,
 ):
-    from mobe.daemon import RoutineRuntimeDeps
+    from mobe.core.app.application.ports import RoutineRuntimeDeps
     from mobe.core.app.daemon_wiring import routines
 
     received: dict[str, object] = {}

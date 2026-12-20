@@ -1,5 +1,6 @@
 """Identity-checked local Cell storage and public cell governance operations."""
 
+from . import observability as cell_observation
 from .actor.contracts import CellDispatchEnvelope
 from .adapter_routing.index import (
     agent_adapter_bindings,
@@ -12,6 +13,7 @@ from .reconcile.effects import (
     CELL_MEMBER_POLICY_APPLY,
     CELL_MEMBER_STOP,
 )
+from .runtime import cell_cache_identity_conflict
 from .runtime.agents import (
     is_user_agent_cell, owned_harness_members, refuse_external_launch,
     refuse_foreign_owner_launch, require_agent_cell,
@@ -37,6 +39,8 @@ __all__ = [
     "agent_adapter_bindings",
     "agent_adapter_bindings_or_unknown",
     "canonical_user_end",
+    "cell_cache_identity_conflict",
+    "cell_observation",
     "committed_user_storage",
     "is_user_agent_address",
     "is_user_agent_cell",

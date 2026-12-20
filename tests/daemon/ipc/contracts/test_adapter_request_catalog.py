@@ -10,7 +10,7 @@ from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, daemon_
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.edge.adapters.platform.lark.contracts.lifecycle import ADAPTER_START_TIMEOUT
 from mobe.gui.request.request_http.catalog import build_view
-from mobe.daemon import daemon_catalog
+from mobe.core.edge.api.interface import daemon_catalog
 from tests.support.application_port import FakeAdapterPort
 
 

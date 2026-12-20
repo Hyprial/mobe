@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from mobe.daemon import NetworkProfile
+from mobe.core.app.configuration.network_profile import NetworkProfile
 from mobe.kernel import RequestPortError
 
 _SIBLINGS = str(Path(__file__).resolve().parent)

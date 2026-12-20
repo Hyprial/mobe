@@ -13,7 +13,9 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from mobe.daemon import Alarm, AlarmEmitter
+from mobe.core.domain.messaging.interface import AlarmEmitter
+
+from mobe.core.domain.messaging.interface import Alarm
 from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm as _EmitterAlarm
 from mobe.core.domain.messaging.inbox.actor.worker import DeliveryIoWorker
 from mobe.core.domain.messaging.inbox.actor.events import DispatchOutcomeKind

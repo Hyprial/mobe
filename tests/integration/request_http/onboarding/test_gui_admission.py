@@ -404,7 +404,7 @@ def _ping_answer(owner: str = "serving-owner") -> dict:
 def _serving_daemon(owner: str = "serving-owner") -> _RecordingDaemon:
     """A serving daemon that answers its ping and its whole declared catalog."""
 
-    from mobe.daemon import daemon_catalog
+    from mobe.core.edge.api.interface import daemon_catalog
 
     catalog = {
         "schemaVersion": 1,

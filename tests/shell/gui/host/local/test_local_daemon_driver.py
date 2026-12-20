@@ -25,7 +25,7 @@ from typing import Any
 import httpx
 import pytest
 
-from mobe.daemon import DaemonOwnershipBusy
+from mobe.kernel import DaemonOwnershipBusy
 from mobe.kernel.impl.ipc import gui_host
 from mobe.kernel import canonical_user_uri
 from mobe.gui.host.config import AuthorityUnavailable, Principal, read_local_config

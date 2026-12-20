@@ -19,7 +19,8 @@ import os
 from pathlib import Path
 
 from e2e_machine_identity import ensure_machine_id
-from mobe.daemon import DesiredStateStore, ensure_device_key
+from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
+from mobe.core.runtime.agent.interface import DesiredStateStore
 
 ensure_machine_id(Path("/etc/machine-id"))
 home = Path(os.environ["MOBE_HOME"])

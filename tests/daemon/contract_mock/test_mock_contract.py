@@ -163,7 +163,7 @@ def test_examples_without_any_mockable_method_are_blocked(
 def test_the_real_registered_method_projection_loads_and_passes_the_checks(
     tmp_path: Path,
 ) -> None:
-    from mobe.daemon import daemon_openapi
+    from mobe.core.edge.api.interface import daemon_openapi
 
     document = daemon_openapi()
     path = tmp_path / "openapi.json"

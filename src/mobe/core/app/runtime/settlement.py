@@ -16,9 +16,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 from mobe.core.domain.messaging.inbox import InboxAuthorityUnavailable, InboxMessage
 from mobe.core.domain.messaging.inbox.tracking.progress import COALESCE_KEPT_PHASES, ProgressEvent
-from mobe.daemon import (
-    AttemptIdentity,
-)
+from mobe.core.app.correlation.availability_loud import AttemptIdentity
 if TYPE_CHECKING:
     from mobe.core.domain.cells.actor.contracts import CellDispatchStamp
 

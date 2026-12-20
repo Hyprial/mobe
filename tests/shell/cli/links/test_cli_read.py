@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from mobe.daemon import IPC_MESSAGE_READ_BODY
+from mobe.kernel import IPC_MESSAGE_READ_BODY
 from mobe.kernel import ipc_errors
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app

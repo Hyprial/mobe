@@ -24,7 +24,7 @@ from mcp.client._memory import InMemoryTransport
 from mcp.client.session import ClientSession
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog as local_catalog
+from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.core.app.application import DaemonRequestError
 from mobe.core.edge.api.mcp import StatelessDaemonProxy, create_mcp_server
 from mobe.core.edge.api.mcp.api import DaemonRequestRejected

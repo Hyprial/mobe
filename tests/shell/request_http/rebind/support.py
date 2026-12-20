@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog
+from mobe.core.edge.api.interface import daemon_catalog
 from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     WIRE_POLICY,

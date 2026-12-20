@@ -6,6 +6,7 @@ store, its trust is a test-only stand-in and the owner anchor is a fake U2
 verifier that returns the U2 ``Lookup`` shape for that one key.
 """
 from __future__ import annotations
+import mobe.core.app.user_key
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import base64
@@ -17,7 +18,6 @@ from typing import Any
 
 import pytest
 
-import mobe.daemon as daemon
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.provider.provider_key_management import context, storage
 from mobe.core.app.user_key.verifier import Lookup
@@ -51,7 +51,7 @@ def bound_signer(state_dir: Path, *, bound: bool = True, enabled: bool = True,
             raise UserKey.Error("USER_KEY_UNBOUND")
         return UserKey.Trust(record.public_key, deadline, 1)
 
-    return daemon.UserKey.Signer(store, trust=trust, enabled=enabled)
+    return mobe.core.app.user_key.UserKey.Signer(store, trust=trust, enabled=enabled)
 
 
 class Anchor:

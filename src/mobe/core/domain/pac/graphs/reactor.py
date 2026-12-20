@@ -54,8 +54,7 @@ from mobe.identity import (
     PAC_NOTIFY_DELIVERY_FAILED,
     PacError,
 )
-from mobe.kernel import HookEventPublisher
-from mobe.daemon import summary_from_text
+from mobe.kernel import HookEventPublisher, summary_from_text
 from mobe.core.domain.pac.contracts.expansion.types import PreparedExpansion
 from mobe.core.domain.pac.graphs.edits  import BACK, FORWARD, canonical_edge
 from mobe.core.domain.pac.storage.journal  import GraphClosedRecord, activation_id, append_event

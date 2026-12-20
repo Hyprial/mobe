@@ -8,7 +8,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mobe.kernel import HarnessLaunchSpec, interactive_codex_runtime_args, validate_codex_member_plugins, validate_harness_launch_args
-from ..app_server import THREAD_START_TIMEOUT_SECONDS_DEFAULT, CodexInteractiveResumePending, _thread_execution_params
+from ..app_server import (
+    THREAD_START_TIMEOUT_SECONDS_DEFAULT,
+    CodexInteractiveResumePending,
+    _thread_execution_params,
+    interactive_channel_config_args,
+)
 from ..carrier import create_member_carrier
 from ..launch import build_codex_launch_inputs
 from ..native_env import preflight_member_credential as preflight_member_credential
@@ -19,7 +24,7 @@ if TYPE_CHECKING:
     from mobe.core.runtime.ports.interface import AgentRuntimeContext
 
 __all__ = ['THREAD_START_TIMEOUT_SECONDS_DEFAULT', 'CodexInteractiveResumePending', 'CodexTerminalPair', 'connect_codex_member',
-           'create_member_carrier', 'interactive_codex_runtime_args', 'preflight_member_credential',
+           'create_member_carrier', 'interactive_channel_config_args', 'interactive_codex_runtime_args', 'preflight_member_credential',
            'prepare_codex_terminals', 'validate_codex_member_plugins']
 
 
