@@ -339,3 +339,74 @@ def test_block_map_remote_admission_rejects_oversized_and_malformed_structures(a
         deliver(admission, fresh_receiver, forge_update(fresh_content.doc_id, _bad_root, author=ALICE, client_id=7)),
         "invalid-argument",
     )
+
+
+def _edit_map(replica, doc_id, edit):
+    from mobe.core.edge.adapters.storage.replicated_spaces.membership.authorship import local_commit
+
+    def write(doc):
+        with local_commit(doc, "content", ALICE):
+            edit(doc)
+
+    return replica._edit(doc_id, write)
+
+
+@pytest.mark.parametrize("atomic", [True, False])
+def test_atomic_json_and_regular_blocks_keep_their_remote_kind(admission, origin, atomic):
+    from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks
+
+    value = blocks.encode({"one": "value"})
+    if atomic:
+        doc_id = _doc_id(origin, DEVICE)
+        receiver = origin.clone(90)
+        first = _edit_map(origin, doc_id, lambda doc: blocks.replace_atomic_json(doc, value))
+        assert deliver(admission, receiver, first) == Accepted()
+    else:
+        _, first = _write_blocks(origin, "notes/blocks.json", {"one": "value"}, author=ALICE)
+        doc_id = first.doc_id
+        receiver = origin.clone(90)
+    before = receiver.staged(doc_id).materialize()
+    assert before.is_atomic_json is atomic
+    convert = blocks.replace_blocks if atomic else blocks.replace_atomic_json
+    trial = _edit_map(origin.clone(12), doc_id, lambda doc: convert(doc, value))
+    result = deliver(admission, receiver, trial)
+    _rejected(result, "invalid-argument")
+    assert result.detail["reason"] == "document-kind-mismatch"
+    assert receiver.staged(doc_id).materialize() == before
+    edit = blocks.replace_atomic_json if atomic else blocks.replace_blocks
+    next_value = blocks.encode({"one": "next"})
+    followup = _edit_map(origin, doc_id, lambda doc: edit(doc, next_value))
+    assert deliver(admission, receiver, followup) == Accepted()
+    assert receiver.staged(doc_id).materialize().text == next_value
+
+
+@pytest.mark.parametrize(("root", "key", "value"), [
+    ("atomic_json", "extra", "unexpected"),
+    ("blocks", "extra", "unexpected"),
+    ("blocks", "__mobe_atomic_json__", "unexpected"),
+    ("blocks", "__mobe_atomic_json__", None),
+    ("atomic_json", "value", 42),
+    ("atomic_json", "value", "not-json"),
+    ("atomic_json", "value", "[]"),
+])
+def test_atomic_json_requires_one_object_and_one_marker(admission, origin, root, key, value):
+    from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks
+
+    doc_id = _doc_id(origin, DEVICE)
+    receiver = origin.clone(90)
+    initial = _edit_map(origin, doc_id, lambda doc: blocks.replace_atomic_json(doc, '{"a":1}'))
+    assert deliver(admission, receiver, initial) == Accepted()
+
+    def edit(doc):
+        target = doc.get(root, type=Map)
+        if value is None:
+            del target[key]
+        else:
+            target[key] = value
+
+    before = receiver.staged(doc_id).materialize()
+    trial = _edit_map(origin, doc_id, edit)
+    result = deliver(admission, receiver, trial)
+    _rejected(result, "invalid-argument")
+    assert result.detail["reason"] == "blocks-format"
+    assert receiver.staged(doc_id).materialize() == before

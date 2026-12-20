@@ -64,6 +64,32 @@ def inspect_doc(doc: Doc) -> tuple[dict[str, str] | None, int]:
     return values, max_bytes
 
 
+def validate_atomic_json(content: str) -> None:
+    try:
+        parsed = json.loads(content)
+    except (ValueError, RecursionError) as error:
+        raise OrgFsError("invalid-argument", {"message": "invalid atomic JSON"}) from error
+    if not isinstance(parsed, dict):
+        raise OrgFsError("invalid-argument", {"message": "atomic JSON must be an object"})
+
+
+def inspect_atomic_json(doc: Doc) -> tuple[bool, str | None]:
+    """Distinguish an absent atomic value from a malformed document."""
+    if ATOMIC_ROOT not in doc.keys():
+        return False, None
+    try:
+        atomic = doc.get(ATOMIC_ROOT, type=Map)
+        if not len(atomic):
+            return False, None
+        value = atomic.get(ATOMIC_VALUE_KEY)
+        if len(atomic) != 1 or type(value) is not str:
+            return True, None
+        validate_atomic_json(value)
+    except (TypeError, ValueError, OrgFsError):
+        return True, None
+    return True, value
+
+
 def is_atomic_json(doc: Doc) -> bool:
     try:
         atomic = doc.get(ATOMIC_ROOT, type=Map)
