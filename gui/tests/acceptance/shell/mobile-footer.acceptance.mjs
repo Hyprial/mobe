@@ -3,9 +3,13 @@
  * (GUI refresh batch 2, 2026-12-20): it rises 8px and fades in, so its box and opacity settle then.
  */
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launchBrowser } from '../support/browser.mjs';
+
+const guiRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
 const insets = { top: 44, right: 8, bottom: 34, left: 8 };
 
@@ -39,7 +43,12 @@ async function tap(page, name) {
 }
 
 test('connected mobile shell keeps footer and Back reachable without scrolling', async t => {
-  const server = await createServer({ mode: 'test', server: { port: 0 } });
+  const server = await createServer({
+    root: guiRoot,
+    configFile: resolve(guiRoot, 'vite.config.ts'),
+    mode: 'test',
+    server: { port: 0 },
+  });
   t.after(() => server.close());
   await server.listen();
   const browser = await launchBrowser();
