@@ -70,7 +70,11 @@ def agent_uri(daemon, name):
     raise AssertionError(f"agent {name!r} has no canonical id address: {agents!r}")
 
 
-def assert_failed_worker_attempt(root, graph_id, name, owner, protocol):
+def assert_failed_worker_attempt(root, graph_id, name, worker, protocol):
+    assert worker.get("state") == "failed" and worker.get("reasonRef") == "harness:HARNESS_TRANSIENT_FAILURE", (
+        f"expected the fixture's native failure, got {worker.get('state')!r}/{worker.get('reasonRef')!r}"
+    )
+    owner = worker["owner"]
     events = worker_events(root, name)
     receipts = [event for event in events if event.get("event") == "worker.environment.receipt"]
     assert len(receipts) == 1, f"expected one native receipt for {name!r}: {receipts!r}"
@@ -87,10 +91,11 @@ def assert_failed_worker_attempt(root, graph_id, name, owner, protocol):
         event for event in events
         if event.get("event") == "worker.turn.started"
         and event.get("name") == name
-        and event.get("actorId") == owner
         and event.get("conversationId") == f"pac-{graph_id}"
     ]
-    assert len(turns) == 1, f"expected one associated graph/worker turn for {graph_id!r}/{name!r}: {turns!r}"
+    assert len(turns) == 1 and turns[0].get("actorId") == actor, (
+        f"expected one associated graph/worker turn under the receipt actor for {graph_id!r}/{name!r}: {turns!r}"
+    )
     assert sum(
         event.get("method") == "turn/start" and event.get("fixtureActor") == actor
         for event in protocol
@@ -326,7 +331,7 @@ nodes:
             ),
         )
         failed_status = daemon.command("workflow", "inspect", failure_graph, "--json")
-        failed_owner = next(node["owner"] for node in failed_status["nodes"] if node["nodeId"] == "work")
+        failed_worker = next(node for node in failed_status["nodes"] if node["nodeId"] == "work")
         with closing(sqlite3.connect(db_path)) as db:
             failed_name = db.execute(
                 "SELECT actor_name FROM nodes WHERE graph_id=? AND kind='actor'",
@@ -337,7 +342,7 @@ nodes:
             json.loads(line)
             for line in (root / "protocol.jsonl").read_text().splitlines()
         ]
-        assert_failed_worker_attempt(root, failure_graph, failed_name, failed_owner, protocol)
+        assert_failed_worker_attempt(root, failure_graph, failed_name, failed_worker, protocol)
 
         # Routine owns its coordinator across completed occurrence graphs.
         routine_file = root / "routine.yaml"

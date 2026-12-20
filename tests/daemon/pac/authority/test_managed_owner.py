@@ -3,8 +3,10 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from copy import copy
 import json
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -13,7 +15,8 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.domain.pac.actors.coordinator import ActorCoordinator, FileLaunchResolver, RuntimeObservation
 from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
 from mobe.core.domain.pac.storage.store import PacGraphStore
-from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
+from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService, WorkflowServiceError
+from mobe.identity import PacError
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
@@ -305,3 +308,84 @@ def test_managed_expansion_checks_live_identity_at_preflight_and_commit(world, m
         assert not world.store.node(parent, "planner").flag
         assert world.store._db.execute("SELECT 1 FROM workflow_expansions WHERE parent_graph_id=?", (parent,)).fetchone() is None
     assert world.store.workflow_roster(parent) == roster
+
+
+def _managed_request(world):
+    request = world.row["requestId"]
+    item = next(n for n in world.store.notifications_by_synthetic_event(world.graph) if n.event_id == request)
+    assert item.recipient == world.row["owner"] != world.agent.uri
+    sender = copy(world.service.sender)
+    sender.downstream = Mock(spec=Sender)
+    return sender, dict(
+        recipient=item.recipient, sender=item.sender, text=item.text, summary="managed work",
+        conversation_id=f"pac-{world.graph}", idempotency_key=f"pac-notify:{request}:{item.edge}",
+    )
+
+
+def _delivery(world):
+    return world.store._db.execute(
+        "SELECT message_id FROM workflow_deliveries WHERE graph_id=? AND request_id=?",
+        (world.graph, world.row["requestId"]),
+    ).fetchone()[0]
+
+
+def test_managed_request_delivers_only_to_the_pinned_official_agent(world):
+    sender, args = _managed_request(world)
+    before = world.store.workflow_worker_receipts(world.graph)
+    sender.send(**args)
+    sender.downstream.send.assert_called_once()
+    sent = sender.downstream.send.call_args.kwargs
+    assert sent["recipient"] == world.agent.uri
+    assert sent["idempotency_key"] == args["idempotency_key"]
+    assert sent["expires_at_ms"] == world.row["deadlineMs"]
+    assert world.store.node(world.graph, "work").owner == args["recipient"]
+    assert world.store.workflow_worker_receipts(world.graph) == before
+
+
+@pytest.mark.parametrize("fault", ["missing-token", "new-incarnation", "unavailable"])
+def test_managed_request_refuses_missing_or_changed_identity(world, monkeypatch, fault):
+    sender, args = _managed_request(world)
+    if fault == "missing-token":
+        with world.store.write():
+            world.store._db.execute(
+                "UPDATE workflow_worker_receipts SET agent_entity_token=NULL WHERE graph_id=?",
+                (world.graph,),
+            )
+    elif fault == "new-incarnation":
+        world.app._agent_session_domains._registry.rotate_secret_authority(world.agent.actor)
+    else:
+        monkeypatch.setattr(
+            world.app._agent_session_domains.agent, "read_current_agent", Mock(side_effect=OSError)
+        )
+    with pytest.raises(PacError) as refused:
+        sender.send(**args)
+    assert refused.value.code == "WORKFLOW_WORKER_RECEIPT_MISMATCH"
+    sender.downstream.send.assert_not_called()
+    for recipient in (world.agent.uri, None):
+        delivery = dict(message_id=_delivery(world), recipient=recipient)
+        assert not world.service.record_request_pruned(**delivery)
+        with pytest.raises(WorkflowServiceError) as refused:
+            world.service.record_harness_outcome(**delivery, failed=True)
+        assert refused.value.code == "WORKFLOW_NOT_OWNER"
+    assert world.service.status(run_id=world.graph)["state"] == "running"
+
+
+@pytest.mark.parametrize("pruned", [True, False])
+def test_managed_request_matches_native_failure_to_official_recipient_only(world, pruned):
+    message = _delivery(world)
+    service = world.service
+    logical = dict(message_id=message, recipient=world.row["owner"])
+    assert not service.record_request_pruned(**logical)
+    with pytest.raises(WorkflowServiceError) as refused:
+        service.record_harness_outcome(**logical, failed=True)
+    assert refused.value.code == "WORKFLOW_NOT_OWNER"
+    actual = dict(message_id=message, recipient=world.agent.uri)
+    if pruned:
+        assert service.record_request_pruned(**actual)
+    else:
+        assert service.record_harness_outcome(**actual, failed=True)
+    status = service.status(run_id=world.graph)
+    assert status["state"] == "held"
+    work = next(n for n in status["nodes"] if n["nodeId"] == "work")
+    assert work["state"] == "failed"
+    assert work["reasonRef"] == ("pac:request-expired" if pruned else "harness:HARNESS_TURN_FAILED")

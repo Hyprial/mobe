@@ -185,7 +185,7 @@
 | KP-179 | 登出不从组织目录撤下本设备的加密公钥 | 接受（不属于服务授权这次改动）；核实 2026-12-14 |
 | KP-180 | 授权人身份来自 OrgFS「作者等于路径主体」规则，作者没有签名 | 接受（与 `devices` 段同等强度）；核实 2026-12-14 |
 | KP-181 | 接收方对某授权人的扫描超限时，看不到他其间的撤销 | 接受（「未知」不等于「没有授权」）；核实 2026-12-14 |
-| KP-182 | E2E-015 本机工作流的首个受管节点在接收任务前到期 | 待核实 |
+| KP-182 | E2E-015 本机工作流的首个受管节点在接收任务前到期 | 修复中，#6 受管身份投递层已通过原脚本，2026-12-21 |
 | KP-183 | `test_smoke_cleanup.py::test_a_pid_that_cannot_be_signalled_is_reported_left_and_the_others_are_still_stopped` 本机全量偶发一次：`assert len(others) >= 2` 实得 1 | 待核实 |
 | KP-184 | `test_enforcement_faults.py` 的 `…ends_within_a_bound[a-derivation-stuck-on-the-push-of-that-port]` 偶发失败：最后一条断言 `fault_file.exists() is False`（与同文件其余用例一起跑时约 12%–23%，单独跑约 2%） | 已修复（v0.5.5.5，#152） |
 | KP-185 | `contract/run-all.sh --isolated-only` 在 dev 上固定红（11/14）：没有 daemon 时 `message send/ack/targets` 答 `NODE_ID_NOT_CONFIGURED`，runner 期望 `DAEMON_UNAVAILABLE` | 已修复（v0.5.5.6，#394、#397） |
@@ -2740,7 +2740,8 @@
 
 ## KP-182 E2E-015 本机工作流的首个受管节点在接收任务前到期
 
-- 决定：待核实
+- 决定：修复中。2026-12-21 在 `2c0c52b31` 复现。任务进了逻辑名称对应的收件队列，worker 按正式 ID 领取。#6 的投递修复按当前注册实体、启动回执和名册确认正式地址，同步核对失败回执与收件过期。原生失败用例按同一启动回执核对唯一回合。macOS 隔离环境执行 E2E-015 本机和跨节点入口均通过，见[复现记录](../notes/pac-recovery-6-2026-12-21/delivery.md)。由 #6 负责人跟进合入和版本。已过期节点的重启另测。
+- 以下保留最初核实记录。
 - 核实依据：`contract/e2e/run-pac-workflow.py` 与 `contract/e2e/run-pac-workflow-unified.py:169` 的 `isolated-chain` 仍在，git 历史无针对 build 节点 30 秒 `pac:deadline-expired` 的定位或修复提交，缺本次基线 在隔离 macOS home 实跑该脚本的运行结果与 worker turn 投递日志。需在隔离 macOS home 复跑 `run-pac-workflow.py` 并核对 worker 回执与 watchdog 日志。
 
 - 现象：在隔离的 macOS home 运行 `uv run python contract/e2e/run-pac-workflow.py`，首图 `isolated-chain` 的 build 节点在 30 秒时以 `pac:deadline-expired` 失败。worker 回执显示已启动并完成原生 thread/start，未观测到 turn/start。watchdog 随后记录该节点工作消息到期。

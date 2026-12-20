@@ -9,6 +9,7 @@ import pytest
 GRAPH = "wf-fixture"
 NAME = f"{GRAPH}-worker"
 OWNER = f"agent:e2e:pac-test:{NAME}"
+FAILED = {"owner": OWNER, "state": "failed", "reasonRef": "harness:HARNESS_TRANSIENT_FAILURE"}
 ACTOR = "agent:e2e:pac-test:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
 OTHER = "agent:e2e:pac-test:a.bbbbbbbbbbbbbbbbbbbbbbbbbb"
 
@@ -19,9 +20,9 @@ def check_attempt():
     return runpy.run_path(str(runner))["assert_failed_worker_attempt"]
 
 
-def write_events(root, *, receipt_actor=ACTOR, receipt_name=NAME, conversation=None, receipt=True):
+def write_events(root, *, receipt_actor=ACTOR, receipt_name=NAME, conversation=None, receipt=True, turn_actor=ACTOR):
     rows = [{
-        "event": "worker.turn.started", "name": NAME, "actorId": OWNER,
+        "event": "worker.turn.started", "name": NAME, "actorId": turn_actor,
         "conversationId": conversation or f"pac-{GRAPH}",
     }]
     if receipt:
@@ -41,14 +42,14 @@ def protocol(attempts=1):
 
 def test_official_receipt_selects_one_failed_worker_turn(check_attempt, tmp_path):
     write_events(tmp_path)
-    check_attempt(tmp_path, GRAPH, NAME, OWNER, protocol())
+    check_attempt(tmp_path, GRAPH, NAME, FAILED, protocol())
 
 
 @pytest.mark.parametrize("attempts", [0, 2])
 def test_missing_or_repeated_failed_worker_attempt_is_rejected(check_attempt, tmp_path, attempts):
     write_events(tmp_path)
     with pytest.raises(AssertionError, match="exactly one"):
-        check_attempt(tmp_path, GRAPH, NAME, OWNER, protocol(attempts))
+        check_attempt(tmp_path, GRAPH, NAME, FAILED, protocol(attempts))
 
 
 @pytest.mark.parametrize("changes", [
@@ -60,10 +61,28 @@ def test_missing_or_repeated_failed_worker_attempt_is_rejected(check_attempt, tm
 def test_missing_or_mismatched_receipt_is_rejected(check_attempt, tmp_path, changes):
     write_events(tmp_path, **changes)
     with pytest.raises(AssertionError, match="receipt"):
-        check_attempt(tmp_path, GRAPH, NAME, OWNER, protocol())
+        check_attempt(tmp_path, GRAPH, NAME, FAILED, protocol())
+
+
+@pytest.mark.parametrize("actor", [OWNER, OTHER])
+def test_turn_must_match_the_official_receipt(check_attempt, tmp_path, actor):
+    write_events(tmp_path, turn_actor=actor)
+    with pytest.raises(AssertionError, match="graph/worker"):
+        check_attempt(tmp_path, GRAPH, NAME, FAILED, protocol())
 
 
 def test_receipt_requires_a_turn_for_this_graph_and_worker(check_attempt, tmp_path):
     write_events(tmp_path, conversation="pac-wf-other")
     with pytest.raises(AssertionError, match="graph/worker"):
-        check_attempt(tmp_path, GRAPH, NAME, OWNER, protocol())
+        check_attempt(tmp_path, GRAPH, NAME, FAILED, protocol())
+
+
+@pytest.mark.parametrize("failure", [
+    {"state": "failed", "reasonRef": "pac:deadline-expired"},
+    {"state": "failed"},
+    {"state": "requested", "reasonRef": "harness:HARNESS_TRANSIENT_FAILURE"},
+])
+def test_failure_must_come_from_the_native_turn(check_attempt, tmp_path, failure):
+    write_events(tmp_path)
+    with pytest.raises(AssertionError, match="native failure"):
+        check_attempt(tmp_path, GRAPH, NAME, {**failure, "owner": OWNER}, protocol())
