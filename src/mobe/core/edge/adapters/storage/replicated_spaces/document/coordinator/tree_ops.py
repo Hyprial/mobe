@@ -51,6 +51,46 @@
 #   ``not-a-member`` (no ``suggestedHolders``, no content request) instead of
 #   ``content-pending``: no member serves it content.  Content already held
 #   locally stays readable.
+# - #1547 (KP-220 read side): while a read defers sync calls
+#   (``_read_hints.deferred``, set by the committed-read path below), ``_holders_hint``
+#   answers nothing and ``_content_pending`` queues the content request; the
+#   reader then asks the sync after it released the space lock.
+# Decision record (#1547, design gui-polls-and-write-locks §B.5 items 1 and 3,
+# committed reads and placement view live here so the state host owns them):
+# - G0: ``placement_view`` answers kind, owner, member set and the meta
+#   document's committed vector in ONE space-lock hold, so owner-home
+#   placement no longer reads ``space_meta`` and ``members`` separately.
+#   ``placement_revision`` reads that vector lock-free from the published
+#   vector table; every local and remote meta commit moves it.  A cache keyed
+#   on the view's own revision can never pair a revision with older data.
+# - G2: ``read_text_snapshot``, ``stat`` and ``read_text`` of a committed text
+#   document answer from ``DocRegistry.snapshots`` without the space lock.  An
+#   entry is an immutable ``(version, info, text, revision)`` of committed
+#   state and is written only inside a lock hold: by the space command worker
+#   after its command (``_publish_snapshots``, called from the command scope)
+#   or by a locked read that missed.  A commit parked or failing in its store
+#   never touches the table, so readers keep the previous committed state.
+# - After a text write the written node's entries are refreshed; after any
+#   other command that moved meta or tree (byte write, move, remove,
+#   membership, remote tree, reload) every entry is re-resolved and dropped or
+#   refreshed, and a remote content update refreshes the nodes naming that
+#   document.  An entry is reused only when its document did not change in
+#   the command (a delete-only CRDT update keeps the state vector).  A broken
+#   or reloaded store empties the table (``DocRegistry.load_directory``).
+# - Each publication builds a new table and swaps it in, so a reader never
+#   sees the path and ``id:`` keys of one node at different versions.  The
+#   table keeps at most ``SNAPSHOT_ENTRIES`` entries and ``SNAPSHOT_BYTES`` of
+#   UTF-8 text, oldest first out; a text over ``SNAPSHOT_ENTRY_BYTES`` UTF-8
+#   bytes is not kept.  A structural refresh also publishes the current path
+#   and ``id:`` keys of every node still in the table, so a moved document's
+#   new path is read without the lock (critic review of #1590).
+# - Only plain committed reads use the table: recorded authors, nested reads
+#   inside a running space command, pending content and every error go through
+#   the locked path, so their answers are unchanged.
+# - KP-220: a locked read that builds ``content-pending`` defers the sync calls
+#   (``observations`` for holder hints, ``request_content``) until the space
+#   lock is released, so a read never waits on the sync's supplier lock while
+#   holding the space lock.
 """Versions, reads, removal and restore of the state host."""
 
 from __future__ import annotations
@@ -60,9 +100,12 @@ import fnmatch
 import hashlib
 import json
 import uuid
-from typing import Any, Mapping
+from dataclasses import dataclass, replace
+from typing import Any, Callable, Mapping, TypeVar
 
-from mobe.kernel import ORGFS_URI_PREFIX
+from pycrdt import Map
+
+from mobe.kernel import ORGFS_CONTENT_PENDING, ORGFS_URI_PREFIX
 from mobe.core.edge.adapters.storage.replicated_spaces.api import (
     ChangeEvent,
     NodeInfo,
@@ -77,6 +120,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.model import (
     _ContentDocument,
     _Node,
     _Space,
+    _WriteText,
     _decode_content_frontier,
     _facade_locked,
     _node_uri,
@@ -112,6 +156,36 @@ def canonical_frontier(value: bytes | None) -> str | None:
 
 def _int_or_none(value: object) -> int | None:
     return value if type(value) is int else None
+
+
+SNAPSHOT_ENTRIES = 128
+SNAPSHOT_BYTES = 8 * 1024 * 1024
+SNAPSHOT_ENTRY_BYTES = 1024 * 1024
+_STRUCTURE_DOCS = frozenset({"meta", "tree"})
+_T = TypeVar("_T")
+
+
+@dataclass(frozen=True, slots=True)
+class SpacePlacement:
+    """Kind, owner and members of one space at one committed meta revision."""
+
+    space_id: str
+    kind: object
+    owner: str
+    members: frozenset[str]
+    revision: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class _TextSnapshot:
+    node_id: str
+    doc_id: str
+    version: str
+    info: NodeInfo
+    content: str
+    revision: str
+    state: bytes
+    size: int
 
 
 class StateTreeOps:
@@ -289,7 +363,7 @@ class StateTreeOps:
         return space, item, content
 
     @_facade_locked
-    def read_text_snapshot(
+    def _locked_text_snapshot(
         self, space_id: str, node: NodeRef, *, include_recorded_authors: bool = False
     ) -> TextReadSnapshot:
         """Read text, its revision and any requested author records under one lock."""
@@ -338,12 +412,17 @@ class StateTreeOps:
         return covered
 
     def _holders_hint(self, space: _Space, node: _Node) -> list[str]:
+        if getattr(self._read_hints, "deferred", None) is not None:
+            return []
+        return self._holder_hints(space.info.space_id)
+
+    def _holder_hints(self, space_id: str) -> list[str]:
         with self._lock:
-            sync = self._syncs.get(space.info.space_id)
+            sync = self._syncs.get(space_id)
         hints: dict[str, None] = {}
         if self.mesh is not None and hasattr(self.mesh, "known_holders"):
             try:
-                hints.update(dict.fromkeys(self.mesh.known_holders(space.info.space_id)))
+                hints.update(dict.fromkeys(self.mesh.known_holders(space_id)))
             except Exception:
                 pass
         if sync is not None and hasattr(sync, "observations"):
@@ -365,14 +444,21 @@ class StateTreeOps:
             })
         error = super()._content_pending(space, node, local_state=local_state)
         if node.kind == "doc" and node.doc_id:
-            with self._lock:
-                sync = self._syncs.get(space.info.space_id)
-            if sync is not None and hasattr(sync, "request_content"):
-                try:
-                    sync.request_content(node.doc_id)
-                except Exception as exc:
-                    self._log("warn", "orgfs.content.request-failed", docId=node.doc_id, error=str(exc))
+            deferred = getattr(self._read_hints, "deferred", None)
+            if deferred is not None:
+                deferred.append(node.doc_id)
+            else:
+                self._request_content(space.info.space_id, node.doc_id)
         return error
+
+    def _request_content(self, space_id: str, doc_id: str) -> None:
+        with self._lock:
+            sync = self._syncs.get(space_id)
+        if sync is not None and hasattr(sync, "request_content"):
+            try:
+                sync.request_content(doc_id)
+            except Exception as exc:
+                self._log("warn", "orgfs.content.request-failed", docId=doc_id, error=str(exc))
 
     def _node_info(
         self, space: _Space, node_id: str, nodes: Mapping[str, _Node] | None = None
@@ -601,4 +687,234 @@ class StateTreeOps:
         return self._node_info(space, item.node_id)
 
 
-__all__ = ["CURSOR_PREFIX", "StateTreeOps", "canonical_frontier"]
+
+    @_facade_locked
+    def placement_view(self, space_id: str) -> SpacePlacement:
+        """Kind, owner, member set and meta revision, read in one lock hold."""
+
+        space = self._space(space_id)
+        with self._lock:
+            registry = self._registries.get(space_id)
+        revision = b"" if registry is None else bytes(registry.vectors.get("meta", b""))
+        meta = space.meta.get("space", type=Map)
+        return SpacePlacement(
+            space_id, meta.get("kind"), space.info.owner, frozenset(space.members), revision,
+        )
+
+    def placement_revision(self, space_id: str) -> bytes | None:
+        """The committed meta revision, read without the space lock."""
+
+        registry = self._published_registry(space_id)
+        if registry is None:
+            return None
+        vector = registry.vectors.get("meta")
+        return None if vector is None else bytes(vector)
+
+    def read_text_snapshot(
+        self, space_id: str, node: NodeRef, *, include_recorded_authors: bool = False
+    ) -> TextReadSnapshot:
+        if not include_recorded_authors:
+            entry = self._published_text(space_id, node)
+            if entry is not None:
+                return TextReadSnapshot(
+                    content=entry.content, version=entry.version, node=entry.info,
+                    content_revision=entry.revision,
+                )
+        if self._in_space_command():
+            return self._locked_text_snapshot(
+                space_id, node, include_recorded_authors=include_recorded_authors
+            )
+        return self._deferring_hints(
+            space_id,
+            lambda: self._read_and_publish(space_id, node, "snapshot", include_recorded_authors),
+        )
+
+    def stat(self, space_id: str, node: NodeRef) -> NodeInfo:
+        entry = self._published_text(space_id, node)
+        if entry is not None:
+            return entry.info
+        if self._in_space_command():
+            return super().stat(space_id, node)
+        return self._deferring_hints(space_id, lambda: self._read_and_publish(space_id, node, "stat", False))
+
+    def read_text(self, space_id: str, node: NodeRef) -> tuple[str, str]:
+        entry = self._published_text(space_id, node)
+        if entry is not None:
+            return entry.content, entry.version
+        if self._in_space_command():
+            return super().read_text(space_id, node)
+        return self._deferring_hints(space_id, lambda: self._read_and_publish(space_id, node, "text", False))
+
+    @_facade_locked
+    def _read_and_publish(self, space_id: str, node: NodeRef, what: str, authors: bool) -> Any:
+        result: Any
+        if what == "snapshot":
+            result = self._locked_text_snapshot(space_id, node, include_recorded_authors=authors)
+        elif what == "stat":
+            result = super().stat(space_id, node)
+        else:
+            result = super().read_text(space_id, node)
+        self._publish_key(space_id, node)
+        return result
+
+    def _in_space_command(self) -> bool:
+        return bool(getattr(self._space_state_context, "running", False))
+
+    def _published_registry(self, space_id: str) -> Any:
+        with self._lock:
+            registry = self._registries.get(space_id)
+            live = space_id in self._spaces
+        if registry is None or not live or registry.broken:
+            return None
+        return registry
+
+    def _published_text(self, space_id: str, node: NodeRef) -> _TextSnapshot | None:
+        if not isinstance(node, str) or self._in_space_command():
+            return None
+        registry = self._published_registry(space_id)
+        if registry is None:
+            return None
+        return registry.snapshots.get(node)
+
+    def _deferring_hints(self, space_id: str, call: Callable[[], _T]) -> _T:
+        context = self._read_hints
+        if getattr(context, "deferred", None) is not None:
+            return call()
+        context.deferred = []
+        try:
+            return call()
+        except OrgFsError as error:
+            if error.code == ORGFS_CONTENT_PENDING and "suggestedHolders" in error.details:
+                error.details["suggestedHolders"] = self._holder_hints(space_id)
+            raise
+        finally:
+            requests, context.deferred = context.deferred, None
+            for doc_id in requests:
+                self._request_content(space_id, doc_id)
+
+    def _publish_key(self, space_id: str, key: NodeRef) -> None:
+        """Publish *key* from the committed state the calling lock hold sees."""
+
+        if not isinstance(key, str):
+            return
+        registry = self._published_registry(space_id)
+        space = self._existing_space(space_id)
+        if registry is None or space is None:
+            return
+        table = dict(registry.snapshots)
+        self._refresh_key(space, registry, table, key, table.get(key), frozenset())
+        registry.snapshots = self._bounded(table)
+
+    def _publish_snapshots(self, space_id: str, registry: Any, operation: object) -> None:
+        """Bring the published table up to the command's committed state."""
+
+        touched, registry.touched = registry.touched, set()
+        if not touched:
+            return
+        space = self._existing_space(space_id)
+        if space is None or registry.broken:
+            registry.snapshots = {}
+            return
+        changed = frozenset(touched - _STRUCTURE_DOCS)
+        table = dict(registry.snapshots)
+        if touched & _STRUCTURE_DOCS and not isinstance(operation, _WriteText):
+            for key, entry in list(table.items()):
+                self._refresh_key(space, registry, table, key, entry, changed)
+            self._publish_aliases(space, table)
+        for doc_id in sorted(changed):
+            for node in self._nodes_naming(space, doc_id):
+                keys = {key for key, entry in table.items() if entry.node_id == node.node_id}
+                keys.update((self._path(space, node.node_id), f"id:{node.node_id}"))
+                entry = self._snapshot_of(space, registry, node, None, changed)
+                for key in sorted(keys):
+                    self._store_key(space, table, key, node, entry)
+        registry.snapshots = self._bounded(table)
+
+    def _refresh_key(
+        self, space: _Space, registry: Any, table: dict[str, Any], key: str,
+        previous: _TextSnapshot | None, changed: frozenset[str],
+    ) -> None:
+        try:
+            node = self._one(space, key)
+        except OrgFsError:
+            table.pop(key, None)
+            return
+        if previous is not None and previous.node_id != node.node_id:
+            previous = None
+        self._store_key(space, table, key, node, self._snapshot_of(space, registry, node, previous, changed))
+
+    def _store_key(
+        self, space: _Space, table: dict[str, Any], key: str, node: _Node, entry: _TextSnapshot | None
+    ) -> None:
+        try:
+            resolved = self._one(space, key).node_id
+        except OrgFsError:
+            resolved = None
+        if entry is None or resolved != node.node_id:
+            table.pop(key, None)
+            return
+        table.pop(key, None)
+        table[key] = entry
+
+    def _publish_aliases(self, space: _Space, table: dict[str, Any]) -> None:
+        """Publish the current path and ``id:`` keys of every node still in *table*."""
+
+        entries: dict[str, _TextSnapshot] = {}
+        for entry in table.values():
+            entries[entry.node_id] = entry
+        for node_id, entry in entries.items():
+            node = space.nodes.get(node_id)
+            if node is None or node.deleted:
+                continue
+            for key in (self._path(space, node_id), f"id:{node_id}"):
+                if table.get(key) is not entry:
+                    self._store_key(space, table, key, node, entry)
+
+    @staticmethod
+    def _bounded(table: dict[str, Any]) -> dict[str, Any]:
+        total = sum(entry.size for entry in table.values())
+        while table and (len(table) > SNAPSHOT_ENTRIES or total > SNAPSHOT_BYTES):
+            oldest = next(iter(table))
+            total -= table.pop(oldest).size
+        return table
+
+    def _snapshot_of(
+        self, space: _Space, registry: Any, node: _Node, previous: _TextSnapshot | None,
+        changed: frozenset[str],
+    ) -> _TextSnapshot | None:
+        doc_id = node.doc_id
+        if node.kind != "doc" or not doc_id or node.deleted:
+            return None
+        if (
+            previous is not None and doc_id not in changed
+            and previous.version == node.version and previous.doc_id == doc_id
+        ):
+            loaded = registry.loaded(doc_id)
+            if loaded is not None and loaded.doc.get_state() == previous.state:
+                info = self._node_info(space, node.node_id)
+                return previous if info == previous.info else replace(previous, info=info)
+        try:
+            if self._content_doc(space, doc_id, None) is None or self._content_covered(space, node) is False:
+                return None
+            document = self._content_doc(space, doc_id)
+        except (KeyError, OrgFsError):
+            return None
+        content = document.value()
+        size = len(content.encode("utf-8"))
+        if size > SNAPSHOT_ENTRY_BYTES:
+            return None
+        state = document.doc.get_state()
+        return _TextSnapshot(
+            node.node_id, doc_id, node.version, self._node_info(space, node.node_id),
+            content, vector_digest(state), state, size,
+        )
+
+    def _nodes_naming(self, space: _Space, doc_id: str) -> list[_Node]:
+        index = self._live_index(space)
+        nodes = index.doc_nodes(doc_id) if index is not None else [
+            node for node in space.nodes.values() if node.doc_id == doc_id
+        ]
+        return [node for node in nodes if not node.deleted]
+
+
+__all__ = ["CURSOR_PREFIX", "SNAPSHOT_ENTRIES", "SpacePlacement", "StateTreeOps", "canonical_frontier"]

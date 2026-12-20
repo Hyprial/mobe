@@ -11,7 +11,10 @@
 #   loop, so the legacy host neither reserves effect custody for it nor
 #   publishes it (C4 report §12-1).  On the state host it is a command and its
 #   commit is published like every other (design §2.5 step 3).
-# - Every space command brackets the registry's pin scope (design §2.5).
+# - Every space command brackets the registry's pin scope (design §2.5).  Since
+#   #1547 G5 the bracket is ``_space_command_scope``, inside the worker's one
+#   space-lock hold: unpinning no longer takes the space lock a second time.
+#   The same bracket publishes the command's committed text snapshots (G2).
 # - Design §4.7 / §9 R12: ``SpaceSyncHost`` is the ``SyncHost`` of one space.
 #   ``read_vectors`` reads the immutable vector table without the space lock
 #   and only falls back to the lock for content documents not in it;
@@ -30,14 +33,15 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import wraps
 import inspect
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Sequence
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, NodeRef
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space, _SpaceStateCommand, _SpaceStateOutcome
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Pending
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
 
@@ -199,19 +203,24 @@ class StateDispatch:
             return type(self).blob_arrived.__wrapped__(self, operation.space_id, operation.digest)
         return super()._execute_space_operation(operation)
 
-    def _execute_space_state(
-        self, space_id: str, command: _SpaceStateCommand
-    ) -> _SpaceStateOutcome:
+    @contextmanager
+    def _space_command_scope(self, space_id: str, operation: object) -> Iterator[None]:
         with self._lock:
             registry = self._registries.get(space_id)
-        if registry is not None:
-            registry.begin_command()
+        if registry is None:
+            yield
+            return
+        registry.begin_command()
         try:
-            return super()._execute_space_state(space_id, command)
+            yield
         finally:
-            if registry is not None:
-                with self._space_lock(space_id):
-                    registry.end_command()
+            try:
+                self._publish_snapshots(space_id, registry, operation)
+            except Exception as exc:
+                registry.snapshots = {}
+                self._log("warn", "orgfs.snapshots.publish-failed", spaceId=space_id, error=str(exc))
+            finally:
+                registry.end_command()
 
 
 class AdmissionViewOf:

@@ -140,6 +140,7 @@ class _WriteText:
     create_only: bool
     blocks: bool
     atomic_json: bool
+    guards: tuple[tuple[str, str | None], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
