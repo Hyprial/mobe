@@ -4,7 +4,10 @@ E2E-005 会从候选源码构建并安装真实 wheel。actor 扩展进入源码
 Rust 1.93.1；editable 安装成功并不证明后面的 wheel 构建具备 Cargo。dev `284dcf729` 的
 macOS run 41797 在这一阶段明确报告没有 Cargo，不能通过跳过 native 来取得通过结果。
 
-`scripts/ci/ci-ensure-rust.sh` 在该 workflow 的 runtime 准备之后、场景执行之前运行：
+现状（核实 2026-12-21）：当前没有 CI 调用 `scripts/ci/ci-ensure-rust.sh`，也没有 workflow
+运行 E2E-005（`contract/e2e/run-uv-install-flow.py`）；下文描述的是内部 CI 时期的接法，脚本保留在树内，未接入 CI。
+
+`scripts/ci/ci-ensure-rust.sh` 原在该 workflow 的 runtime 准备之后、场景执行之前运行：
 
 - Cargo 和 rustup 配置目录位于本次 `MOBE_E2E_ROOT/toolchain/rust/`，不会使用用户
   默认的 `.cargo` 或 `.rustup` 配置。每条路径先校验物理父目录，拒绝通过 symlink 写入全局目录。

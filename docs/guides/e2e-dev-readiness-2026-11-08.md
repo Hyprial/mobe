@@ -1,5 +1,10 @@
 # dev E2E readiness — work in progress
 
+Status (checked 2026-12-21): historical snapshot of 2026-11-08, no longer
+maintained. Its run IDs, issues and workflows refer to the archived internal
+repository and CI. For the current E2E workflows see
+[E2E-004 runner](e2e-lark-runner.md) and [macOS isolated E2E](e2e-macos-runner.md).
+
 Scope baseline: `284dcf72942b1b1b2495c9bbddc1e646cfc386a3`.
 Isolated verification candidate: `39cf24a0918d64c4b1e1fd124aa2f91e400d67ff`.
 Formal release candidate remains **TBD**. This WIP does not approve a release.

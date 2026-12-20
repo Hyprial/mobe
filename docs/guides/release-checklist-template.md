@@ -86,7 +86,7 @@ candidate-owned temporary root. Do not let ambient `MOBE_BIN`, `MOBE_PYTHON`, or
 - [ ] `uv sync --locked --python 3.12 --extra test` succeeds from the locked
   dependency set.
 - [ ] `uv run --locked --python 3.12 --extra test pytest tests/ -q` passes with no
-  exclusions that differ from `.github/workflows/gate-python.yml`.
+  exclusions that differ from the pytest job in `.github/workflows/gate.yml`.
 - [ ] The CI-equivalent Linux container command documented in
   `.github/workflows/README.md` passes.
 - [ ] `env -u MOBE_BIN -u MOBE_PYTHON -u VIRTUAL_ENV ./contract/run-all.sh --isolated-only`
@@ -112,7 +112,7 @@ inference and unverified environmental explanations.
 
 - [ ] An authorized `ubuntu-latest` runner and, when required, a `macos-host`
   runner are online with the labels used by the repository workflows.
-- [ ] `.github/workflows/gate-python.yml` checks out and passes the exact candidate
+- [ ] `.github/workflows/gate.yml` checks out and passes the exact candidate
   SHA. `waiting`, `running`, skipped, cancelled, or a run from another SHA is
   not a pass.
 - [ ] The manually triggered or scheduled `.github/workflows/e2e-macos-isolated.yml` run
