@@ -17,7 +17,7 @@ import time
 from tests.daemon.conversations.group_messages.group_message_support import (
     group_daemon, handle, messages, send_params,
 )
-from tests.daemon.conversations.write_lock.lock_support import start
+from tests.daemon.conversations.write_lock.lock_support import remote_touch, start
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 ROOT_POSTS = 3
@@ -87,3 +87,23 @@ def test_a_busy_root_starves_no_child_post(golden_daemon, monkeypatch):
     assert max(durations) < 5.0
     assert sorted(row["message"] for row in messages(daemon, cid)) == sorted(f"child {i}" for i in range(10))
     assert len(messages(daemon, gid)) == len(posted) and posted
+
+
+def test_remote_root_updates_on_every_attempt_are_rechecked_within_the_budget(golden_daemon, monkeypatch):
+    daemon = group_daemon(golden_daemon, monkeypatch)
+    gid, cid = _topic(daemon)
+    original = daemon.fs.write_text
+    attempts: list[object] = []
+
+    def write_text(space, path, content, **options):
+        if path.endswith(f"/{cid}.blocks"):
+            attempts.append(options.get("guards"))
+            if len(attempts) <= ROOT_POSTS:
+                remote_touch(daemon, gid, f"remote-{len(attempts)}")
+        return original(space, path, content, **options)
+
+    monkeypatch.setattr(daemon.fs, "write_text", write_text)
+    handle(daemon, "conversations.post", "alpha", **send_params(cid, "child", "c" * 24))
+    assert len(attempts) == ROOT_POSTS + 1
+    assert all(guards for guards in attempts)
+    assert [row["message"] for row in messages(daemon, cid)] == ["child"]

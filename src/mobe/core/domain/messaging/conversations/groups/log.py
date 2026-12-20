@@ -162,7 +162,7 @@ class GroupLog:
             fs = self._placement.read_fs()
             spaces = tuple(self._placement.read_spaces(fs))
             return self._read_files(fs, spaces, group_id)
-        except RecordUnavailable:
+        except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise _unavailable(error) from error
@@ -191,7 +191,7 @@ class GroupLog:
             if self._on_commit is not None:
                 self._on_commit(conversation_id, True, False)
             return self.read_status(conversation_id)
-        except RecordUnavailable:
+        except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:
             raise _unavailable(error) from error
@@ -208,7 +208,7 @@ class GroupLog:
                 if node.kind == "doc" and node.name.endswith(SUFFIX)
                 and is_group_id_segment(node.name.removesuffix(SUFFIX))
             }
-        except RecordUnavailable:
+        except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise _unavailable(error) from error
@@ -226,7 +226,7 @@ class GroupLog:
             raise ValueError("an entry would not read back from its own line")
         try:
             return self._append(group_id, entries, feed_block_id)
-        except (RecordUnavailable, FeedReplyUnavailable, self.MembershipChanged):
+        except (RecordUnavailable, FeedReplyUnavailable, self.MembershipChanged, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise _unavailable(error) from error

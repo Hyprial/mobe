@@ -258,3 +258,70 @@ def test_a_child_write_holds_its_root_so_a_local_root_write_waits(monkeypatch) -
     assert child.join(5) and root.join(5)
     assert (child.error, root.error) == (None, None)
     assert blocks_module._LOCKS == {}
+
+
+def test_an_unrelated_read_through_the_group_log_fails_loudly(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from mobe.core.domain.messaging.conversations.groups import GroupLog
+
+    monkeypatch.setattr(blocks_module, "_ROOTS", {})
+    fs = local_fs()
+    space = private_space(fs)
+    placement = SimpleNamespace(fs=lambda: fs, read_fs=lambda: fs, write_space=lambda: space,
+                                read_spaces=lambda _fs: (space,))
+    log = GroupLog(placement=placement)
+
+    def peek(values: dict[str, str]) -> None:
+        log.read_status("g.groupexampleaaaaaaaaaaaaaa")
+        values["a"] = "1"
+
+    with pytest.raises(AssertionError, match="not its root"):
+        update_blocks(fs, space, CONVERSATION_A, peek)
+    assert blocks_module._LOCKS == {}
+
+
+class _SecondLockCancelled(BaseException):
+    pass
+
+
+def test_a_child_cancelled_on_its_root_lock_drops_both_references(monkeypatch) -> None:
+    go = threading.Event()
+    made: list[object] = []
+
+    class _Lock:
+        def __init__(self) -> None:
+            self._lock = threading.RLock()
+            made.append(self)
+
+        def acquire(self, *args, **kwargs) -> bool:
+            if threading.current_thread().name == "cancel" and self is made[0]:
+                assert go.wait(10)
+                raise _SecondLockCancelled
+            return self._lock.acquire(*args, **kwargs)
+
+        def release(self) -> None:
+            self._lock.release()
+
+    monkeypatch.setattr(blocks_module, "_new_lock", _Lock)
+    monkeypatch.setattr(blocks_module, "_ROOTS", {CONVERSATION_A: ROOT_ID})
+    assert CONVERSATION_A < ROOT_ID
+    fs = local_fs()
+    space = private_space(fs)
+    parked, release = threading.Event(), threading.Event()
+    root_holder = start(lambda: update_blocks(fs, space, ROOT_ID, _park(parked, release, "root")))
+    try:
+        assert parked.wait(5)
+        child = start(lambda: update_blocks(fs, space, CONVERSATION_A, lambda v: v.update(x="1")), "cancel")
+        assert wait_until(lambda: _entry(ROOT_ID).refs == 2 and _entry(CONVERSATION_A) is not None)
+        assert _entry(CONVERSATION_A).refs == 1
+        go.set()
+        assert child.join(5)
+        assert isinstance(child.error, _SecondLockCancelled)
+        assert _entry(CONVERSATION_A) is None
+        assert _entry(ROOT_ID).refs == 1
+    finally:
+        release.set()
+    assert root_holder.join(5) and root_holder.error is None
+    assert blocks_module._LOCKS == {}
+    assert read_blocks(fs, space, CONVERSATION_A) == {}

@@ -209,3 +209,17 @@ def remote_remove(daemon: Any, group_id: str, name: str) -> None:
     values[entry.entry_id] = entry.to_line().rstrip()
     inner.write_text(space, path, json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
                      blocks=True, expect_version=version)
+
+
+def remote_touch(daemon: Any, group_id: str, key: str) -> None:
+    """Write a plain key into a root the way an applied remote update does."""
+    import json
+
+    placement = daemon.app._conversation_placement
+    space = placement.write_space(placement.authority())
+    path = f"conversations/{group_id}.blocks"
+    inner = daemon.fs.inner
+    content, version = inner.read_text(space, path)
+    values = {**json.loads(content), key: "remote"}
+    inner.write_text(space, path, json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+                     blocks=True, expect_version=version)

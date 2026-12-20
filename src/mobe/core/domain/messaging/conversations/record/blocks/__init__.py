@@ -16,7 +16,11 @@
 #   escapes update_blocks) before the read and nothing is written, and
 #   update_blocks re-runs the pure callback holding both locks; this happens
 #   at most once per child per process. Reading any other conversation inside
-#   a change callback is a bug and raises AssertionError. Taking a further
+#   a change callback is a bug and raises AssertionError (the group log lets
+#   AssertionError through its broad "unavailable" handlers). A registration
+#   is kept even when the link later fails validation: the link names one
+#   fixed root, a conflicting link raises, and a child id is minted from its
+#   root id, so a kept entry can never point a child at a wrong root. Taking a further
 #   lock while holding one (a nested update_blocks of another conversation)
 #   raises AssertionError under pytest. A nested update_blocks on a held
 #   conversation re-enters without a second admission slot.
