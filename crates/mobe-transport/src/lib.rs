@@ -202,6 +202,38 @@ pub trait Session: Send {
         ))
     }
 
+    fn get_liveliness(
+        &mut self,
+        _key_expr: &str,
+        _timeout: Duration,
+    ) -> TransportResult<Vec<TransportSample>> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
+    fn declare_liveliness(
+        &mut self,
+        _key: &str,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
+    fn observe_liveliness(
+        &mut self,
+        _key_expr: &str,
+        _sink: Arc<dyn Sink>,
+        _history: bool,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
     fn declare(&mut self, _key: &str, _generation: u64) -> TransportResult<()> {
         Ok(())
     }
@@ -371,6 +403,83 @@ impl Session for ZenohSession {
         let thread_stopped = Arc::clone(&stopped);
         let callback_thread = thread::Builder::new()
             .name("mobe-transport-subscriber".to_owned())
+            .spawn(move || {
+                while !thread_stopped.load(Ordering::Acquire) {
+                    match receiver.recv_timeout(Duration::from_millis(50)) {
+                        Ok(sample) => sink.send(sample_to_transport(sample, generation)),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            })
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        Ok(Registration::with_close_action(move || {
+            use zenoh::Wait;
+
+            stopped.store(true, Ordering::Release);
+            let _ = subscriber.undeclare().wait();
+            let _ = callback_thread.join();
+        }))
+    }
+
+    fn get_liveliness(
+        &mut self,
+        key_expr: &str,
+        timeout: Duration,
+    ) -> TransportResult<Vec<TransportSample>> {
+        use zenoh::Wait;
+
+        let replies = self
+            .session
+            .liveliness()
+            .get(key_expr)
+            .timeout(timeout)
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        collect_replies(replies, None)
+    }
+
+    fn declare_liveliness(&mut self, key: &str, _generation: u64) -> TransportResult<Registration> {
+        use zenoh::Wait;
+
+        let token = self
+            .session
+            .liveliness()
+            .declare_token(key)
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        Ok(Registration::with_close_action(move || {
+            use zenoh::Wait;
+
+            let _ = token.undeclare().wait();
+        }))
+    }
+
+    fn observe_liveliness(
+        &mut self,
+        key_expr: &str,
+        sink: Arc<dyn Sink>,
+        history: bool,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        use std::sync::mpsc::sync_channel;
+        use zenoh::Wait;
+
+        let (sender, receiver) = sync_channel(4096);
+        let subscriber = self
+            .session
+            .liveliness()
+            .declare_subscriber(key_expr)
+            .history(history)
+            .callback(move |sample| {
+                let _ = sender.try_send(sample);
+            })
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        let stopped = Arc::new(AtomicBool::new(false));
+        let thread_stopped = Arc::clone(&stopped);
+        let callback_thread = thread::Builder::new()
+            .name("mobe-transport-liveliness".to_owned())
             .spawn(move || {
                 while !thread_stopped.load(Ordering::Acquire) {
                     match receiver.recv_timeout(Duration::from_millis(50)) {
@@ -672,13 +781,18 @@ impl Transport {
 
     pub fn get_liveliness(
         &self,
-        _key_expr: &str,
-        _timeout: Duration,
+        key_expr: &str,
+        timeout: Duration,
     ) -> TransportResult<Vec<TransportSample>> {
         self.ensure_open()?;
-        Err(TransportError::Native(
-            "transport implementation pending".to_owned(),
-        ))
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .get_liveliness(key_expr, timeout)
     }
 
     pub fn subscribe(
@@ -732,24 +846,34 @@ impl Transport {
             .declare_query_handler(key_expr, handler, generation)
     }
 
-    pub fn declare_liveliness(
-        &self,
-        _key: &str,
-        _generation: u64,
-    ) -> TransportResult<Registration> {
+    pub fn declare_liveliness(&self, key: &str, generation: u64) -> TransportResult<Registration> {
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .declare_liveliness(key, generation)
     }
 
     pub fn observe_liveliness(
         &self,
-        _key_expr: &str,
-        _sink: Arc<dyn Sink>,
-        _history: bool,
-        _generation: u64,
+        key_expr: &str,
+        sink: Arc<dyn Sink>,
+        history: bool,
+        generation: u64,
     ) -> TransportResult<Registration> {
         self.ensure_open()?;
-        Ok(Registration::new())
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| TransportError::Native("session lock poisoned".to_owned()))?;
+        session
+            .as_mut()
+            .ok_or(TransportError::Closed)?
+            .observe_liveliness(key_expr, sink, history, generation)
     }
 
     pub fn health(&self) -> HealthSnapshot {
