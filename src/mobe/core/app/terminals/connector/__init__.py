@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts, launch_member_name
+from mobe.core.app.plugins import selects_operator_skill
 from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
@@ -116,6 +117,7 @@ class MemberTerminalConnector:
                 cwd=cwd, session_ref=native_ref, mode='resume' if session_ref else 'fresh', digest=digest,
                 endpoint=endpoint, launch_id=launch_id, directory=directory,
                 gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
+                operator_skill=selects_operator_skill(agent),
             )
             try:
                 custody = nullcontext() if context is None else app._agent_runtime_launch_custody(context)

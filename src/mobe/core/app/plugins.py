@@ -14,6 +14,18 @@ codex       ``-c mcp_servers.*``   unsupported (no session-scoped mechanism)
 pi          unsupported            ``--skill`` / ``--extension``
 ==========  =====================  ==========================================
 
+The main Agent (an Agent record whose ``is_main`` marker is set) also gets the
+mobe operator skill (repository ``skills/mobe``, shipped in the wheel as
+``mobe/skills/mobe``). The selection is derived from the marker at every
+launch, never stored, so a fresh and a reset main Agent both carry it. Claude
+receives it inside the session plugin, Pi through ``--skill``, and Codex
+through the app-server's process-scoped ``skills/extraRoots/set`` on a
+per-generation root that holds only the planned skills; that Codex root is the
+plan's ``skill_dirs`` and does not change the manifest's Codex skill skipping.
+Permissions are unchanged: every managed Claude worker, the main Agent
+included, already allows ``Bash(mobe:*)`` and denies the template's
+destructive mobe commands through the ``managed-worker`` authority template.
+
 The manifest lives at ``$MOBE_HOME/plugins/plugins.json``; relative payload
 paths resolve inside ``$MOBE_HOME/plugins/``. With an empty or missing
 manifest, Claude and Pi plans still include the packaged mobe-agent skill.
@@ -140,6 +152,7 @@ class CodexPlan:
 
     config_args: tuple[str, ...]
     skipped: tuple[SkippedPlugin, ...]
+    skill_dirs: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +171,31 @@ def builtin_skill_dirs() -> tuple[Path, ...]:
     if not (directory / "SKILL.md").is_file():
         raise FileNotFoundError("missing packaged skill mobe-agent/SKILL.md. Reinstall mobe.")
     return (directory,)
+
+
+OPERATOR_SKILL_NAME = "mobe"
+
+
+def operator_skill_dir() -> Path:
+    """Return the packaged operator skill, or the checkout source in development."""
+
+    package = Path(__file__).resolve().parents[2]
+    candidates = [package / "skills" / OPERATOR_SKILL_NAME]
+    checkout = package.parents[1]
+    if package.parent.name == "src" and (checkout / "pyproject.toml").is_file():
+        candidates.append(checkout / "skills" / OPERATOR_SKILL_NAME)
+    for directory in candidates:
+        if (directory / "SKILL.md").is_file():
+            return directory
+    raise FileNotFoundError(
+        f"missing packaged skill {OPERATOR_SKILL_NAME}/SKILL.md. Reinstall mobe."
+    )
+
+
+def selects_operator_skill(agent: object | None) -> bool:
+    """The operator skill follows the main marker of the launching Agent record."""
+
+    return agent is not None and agent.is_main
 
 
 def manifest_path(home: Path) -> Path:
@@ -272,10 +310,14 @@ def _parse_payload(raw: object, *, where: str, base: Path, kind: str) -> Path:
 # skip. Any future kind addition must therefore add a dispatch branch and an
 # exhaustiveness test in the same change; MCPREV2 records but does not redesign
 # that boundary.
-def claude_plan(manifest: PluginManifest) -> ClaudePlan:
+def _session_skill_dirs(operator_skill: bool) -> list[Path]:
+    return [*builtin_skill_dirs(), *((operator_skill_dir(),) if operator_skill else ())]
+
+
+def claude_plan(manifest: PluginManifest, *, operator_skill: bool = False) -> ClaudePlan:
     servers: dict[str, dict[str, object]] = {}
     plugin_dirs: list[Path] = []
-    skill_dirs: list[Path] = list(builtin_skill_dirs())
+    skill_dirs: list[Path] = _session_skill_dirs(operator_skill)
     plugins, skipped = _plugins_for_harness(manifest, "claude")
     for plugin in plugins:
         if plugin.kind == "mcp":
@@ -295,18 +337,22 @@ def claude_plan(manifest: PluginManifest) -> ClaudePlan:
     )
 
 
-def codex_plan(manifest: PluginManifest) -> CodexPlan:
+def codex_plan(manifest: PluginManifest, *, operator_skill: bool = False) -> CodexPlan:
     config_args: list[str] = []
     plugins, skipped = _plugins_for_harness(manifest, "codex")
     for plugin in plugins:
         if plugin.kind == "mcp":
             assert plugin.server is not None
             config_args.extend(_codex_overrides(plugin.name, plugin.server))
-    return CodexPlan(config_args=tuple(config_args), skipped=skipped)
+    return CodexPlan(
+        config_args=tuple(config_args),
+        skipped=skipped,
+        skill_dirs=(operator_skill_dir(),) if operator_skill else (),
+    )
 
 
-def pi_plan(manifest: PluginManifest) -> PiPlan:
-    skill_dirs: list[Path] = list(builtin_skill_dirs())
+def pi_plan(manifest: PluginManifest, *, operator_skill: bool = False) -> PiPlan:
+    skill_dirs: list[Path] = _session_skill_dirs(operator_skill)
     extensions: list[Path] = []
     plugins, skipped = _plugins_for_harness(manifest, "pi")
     for plugin in plugins:
@@ -400,7 +446,20 @@ def materialize_claude_skill_plugin(
     return plugin_root
 
 
+def materialize_codex_skill_root(skill_dirs: tuple[Path, ...], target_dir: Path) -> Path:
+    """Copy skills into a root that Codex may scan without seeing any other skill."""
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for source in skill_dirs:
+        destination = target_dir / source.name
+        if destination.exists():
+            shutil.rmtree(destination)
+        shutil.copytree(source, destination)
+    return target_dir
+
+
 __all__ = [
+    "OPERATOR_SKILL_NAME",
     "RESERVED_MCP_SERVER",
     "ClaudePlan",
     "CodexPlan",
@@ -416,5 +475,8 @@ __all__ = [
     "load_manifest",
     "manifest_path",
     "materialize_claude_skill_plugin",
+    "materialize_codex_skill_root",
+    "operator_skill_dir",
     "pi_plan",
+    "selects_operator_skill",
 ]
