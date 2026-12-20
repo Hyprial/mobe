@@ -64,7 +64,7 @@ fn session_factory_is_injectable_without_exposing_zenoh() {
 fn registration_and_sink_have_callback_safe_shapes() {
     let sink: Arc<dyn Sink> = Arc::new(TestSink);
     let transport = Transport::new(TransportConfig::default());
-    let mut registration = transport.subscribe("mobe/v1/inbox/**", sink, 1).unwrap();
+    let mut registration = transport.subscribe("mobe/v1/inbox/*/**", sink, 1).unwrap();
     registration.close();
     assert_eq!(transport.callback_overflow_count(), 0);
 }
