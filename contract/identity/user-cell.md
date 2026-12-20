@@ -294,6 +294,19 @@ leaves that corroboration unavailable. The returned `scope` is `local`.
 Receiver selection, authorization for an external push and transfer to another
 device retain their separate admission checks.
 
+Only the local operator's read-only `user.device.status` and its CLI result
+include `historyVerification`. For a non-active device the value is
+`approval-required`. Inspect the membership state for absence, conflict or
+revocation before proceeding. An active device with no confirmed pairing
+on this home returns `pairing-required`. A proposal alone cannot change
+this result. An active device and a confirmed local pairing record for
+this identity yield `local-pairing-recorded`. This describes the local
+record only. Check the other home independently. The value grants no access,
+does not identify other approved devices and does not assert remote availability,
+message delivery or a completed history transfer. Each transfer still verifies
+both devices and the current shared organization. The approval and local
+registration responses are unchanged.
+
 A provisioned device can sign its own membership event with its existing local
 key. The operator reads the key ID from `mobe user key status --json` and the
 login generation from `mobe user device status <device> --json`, then runs

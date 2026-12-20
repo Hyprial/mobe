@@ -22,6 +22,15 @@ def _state_summary(data):
     return f"{data['device']} {data['state']} (local, login generation {data['loginGeneration']})"
 
 
+def _history_summary(data):
+    hint = {
+        "approval-required": "verify the device and check its approval or revocation before pairing.",
+        "pairing-required": "complete device verification and pairing on both devices (mobe user device pairing --help).",
+        "local-pairing-recorded": "pairing recorded locally. Check the other device too. Delivery is not confirmed here.",
+    }.get(data.get("historyVerification"), "verification unknown. Check approval and pairing on both devices.")
+    return f"{_state_summary(data)}\nAgent history: {hint}"
+
+
 def _device_request(perform, json_output, render=_state_summary):
     services = get_services()
 
@@ -40,7 +49,7 @@ _JsonOutput = Annotated[bool, typer.Option("--json", help="Write the result as a
 @device_app.command("status")
 def status(device: _Device, json_output: _JsonOutput = False):
     """Read this device's locally corroborated state and current login generation."""
-    _device_request(lambda runtime: runtime.request("user.device.status", {"device": device}), json_output)
+    _device_request(lambda runtime: runtime.request("user.device.status", {"device": device}), json_output, _history_summary)
 
 
 @device_app.command("approve")

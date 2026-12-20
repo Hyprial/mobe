@@ -207,7 +207,8 @@ def _state(app, *, device=None, wire=None, expected_generation=None, nomination=
     home, state = Path(app.mobe_home), Path(app.state_dir)
     with IdentityTransactionLock.acquire(home):
         identity, generation = _current_login(app, home, state)
-        approvals = _approvals(app, state, identity, _current_pairing(state, identity))
+        pairing = _current_pairing(state, identity)
+        approvals = _approvals(app, state, identity, pairing)
         if wire is not None or nomination is not None:
             if expected_generation != generation:
                 raise CellError("login-stale", "login generation changed")
@@ -224,6 +225,12 @@ def _state(app, *, device=None, wire=None, expected_generation=None, nomination=
                 "loginGeneration": generation}
         if nomination is not None:
             result["event"] = event.wire()
+        elif wire is None:
+            result["historyVerification"] = (
+                "approval-required" if result["state"] != "active"
+                else "pairing-required" if pairing is None
+                else "local-pairing-recorded"
+            )
         return result
 
 

@@ -43,7 +43,9 @@ REGISTER_LOCAL_DEVICE = _spec("user.device.registerLocal", True, {
     "keyId": _TEXT, "generation": _GENERATION, "state": {"enum": ["active", "revoked"]},
     "loginGeneration": _GENERATION,
 }, {**_STATE, "event": _EVENT})
-DEVICE_STATUS = _spec("user.device.status", False, {"device": _DEVICE})
+DEVICE_STATUS = _spec("user.device.status", False, {"device": _DEVICE}, {
+    **_STATE, "historyVerification": {"enum": ["approval-required", "pairing-required", "local-pairing-recorded"]},
+})
 
 _PROOF = _object({"device": _DEVICE, "keyId": _TEXT, "signature": _TEXT})
 _ORIGIN = {

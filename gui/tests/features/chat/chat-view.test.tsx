@@ -624,6 +624,27 @@ describe('useChatController', () => {
     expect(calls.posts).toHaveLength(0);
   });
 
+  it('explains how to verify Agent history on another device without changing the draft or sending', async () => {
+    const { capabilities, calls } = world();
+    const { navigate, rerender } = open(capabilities, { conversationId: DOCUMENT });
+    const button = await screen.findByRole('button', { name: '跨设备记录' });
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: '保留在本机' } });
+    fireEvent.click(button);
+    const info = screen.getByRole('dialog', { name: '跨设备查看 Agent 消息' });
+    expect(info).toHaveTextContent('设备核验和配对');
+    expect(info).toHaveTextContent('mobe user device status');
+    expect(info).toHaveTextContent('本机');
+    fireEvent.keyDown(info, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(input).toHaveValue('保留在本机');
+    expect(navigate).not.toHaveBeenCalled();
+    expect([...calls.sent, ...calls.posts]).toHaveLength(0);
+    rerender(<Harness capabilities={capabilities} navigate={navigate} route={{ conversationId: GROUP }} />);
+    expect(await screen.findByRole('tab', { name: /项目群/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '跨设备记录' })).toBeNull();
+  });
+
   it('lets the operator continue in the group form from a personal Agent conversation without resending or sharing the draft', async () => {
     const { capabilities, calls } = world({ directHistory: async () => ({
       entries: [entry('m-1', WORKER, OWNER, '没有权限执行此操作。')], nextCursor: null, recordAvailable: true,
