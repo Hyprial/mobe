@@ -126,5 +126,14 @@ describe('PR-A P4 agent, connections and provider login', () => {
     expect(rule).toContain('border-bottom: 1px solid var(--ui-border);');
   });
 
-
+  it('keeps empty, loading and error states centered and readable', () => {
+    const state = block(primitivesCss, '.ui-state');
+    expect(state).toContain('box-sizing: border-box;');
+    expect(state).toContain('align-content: center;');
+    expect(state).toContain('max-width: var(--ui-measure-content);');
+    expect(state).toContain('min-height: 180px;');
+    expect(state).toContain('margin-inline: auto;');
+    expect(state).toContain('border: 1px solid var(--ui-border);');
+    expect(state).toContain('border-radius: var(--ui-radius-lg);');
+  });
 });
