@@ -70,6 +70,7 @@ STATUS_BY_CODE: Mapping[str, int] = {
     "IPC_RESPONSE_TOO_LARGE": 502,
     ipc_errors.DAEMON_ERROR: 500,
     ipc_errors.CALLER_NOT_AUTHORIZED: 403,
+    ipc_errors.LOCAL_OPERATOR_REQUIRED: 403,
     ipc_errors.SENDER_NOT_AUTHENTICATED: 403,
     ipc_errors.SENDER_UNRESOLVED: 403,
     ipc_errors.TARGET_NOT_AUTHORIZED: 403,

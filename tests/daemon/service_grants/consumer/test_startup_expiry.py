@@ -134,7 +134,6 @@ class _Application(services._ServiceConnectOpsMixin):
 
 @pytest.fixture
 def startup_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", "reference-abi")
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     directory = _Directory()

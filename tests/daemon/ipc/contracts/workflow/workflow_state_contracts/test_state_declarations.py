@@ -328,7 +328,7 @@ def test_legacy_router_branches_and_history_prefix_retire() -> None:
         assert method in ipc_router._IPC_STATS_METHODS
 
     helper_source = inspect.getsource(
-        DaemonApplication._ipc_workflow_status_group
+        DaemonApplication.workflow_status_group
     )
     assert 'startswith("workflow.history.")' not in helper_source
     assert 'endswith("list")' not in helper_source

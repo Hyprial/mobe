@@ -146,7 +146,7 @@ def test_workflow_plan_rejects_wrong_structured_error_data(golden_daemon, monkey
     def invalid(_params):
         raise DaemonRequestError(code, "invalid producer error", data)
 
-    monkeypatch.setattr(app, "_ipc_workflow_plan", invalid)
+    monkeypatch.setattr(app, "workflow_plan", invalid)
     with pytest.raises(DaemonRequestError) as caught:
         METHOD_REGISTRY.invoke(app, "workflow.plan", {"actor": OWNER_USER, "yaml": document()})
     assert caught.value.code == ipc_errors.DAEMON_ERROR
@@ -154,7 +154,7 @@ def test_workflow_plan_rejects_wrong_structured_error_data(golden_daemon, monkey
 
 def test_invalid_result_is_rejected(golden_daemon, monkeypatch):
     app = golden_daemon().app
-    monkeypatch.setattr(app, "_ipc_dispatch_matrix_resolve", lambda params: "invalid-result")
+    monkeypatch.setattr(app, "dispatch_matrix_resolve", lambda params: "invalid-result")
     with pytest.raises(DaemonRequestError) as invalid:
         METHOD_REGISTRY.invoke(app, "dispatch.matrix.resolve", {"tier": "fast", "name": "worker"})
     assert invalid.value.code == ipc_errors.DAEMON_ERROR
@@ -166,7 +166,7 @@ def test_undeclared_error_is_rejected(golden_daemon, monkeypatch):
     def raise_unrelated(params):
         raise DaemonRequestError("UNRELATED_B5A_ERROR", "unexpected")
 
-    monkeypatch.setattr(app, "_ipc_dispatch_matrix_resolve", raise_unrelated)
+    monkeypatch.setattr(app, "dispatch_matrix_resolve", raise_unrelated)
     with pytest.raises(DaemonRequestError) as undeclared:
         METHOD_REGISTRY.invoke(app, "dispatch.matrix.resolve", {"tier": "fast", "name": "worker"})
     assert undeclared.value.code == ipc_errors.DAEMON_ERROR
@@ -178,7 +178,7 @@ def test_invalid_error_data_is_rejected(golden_daemon, monkeypatch):
     def raise_invalid_data(params):
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "invalid", {"unexpected": "marker"})
 
-    monkeypatch.setattr(app, "_ipc_dispatch_matrix_resolve", raise_invalid_data)
+    monkeypatch.setattr(app, "dispatch_matrix_resolve", raise_invalid_data)
     with pytest.raises(DaemonRequestError) as invalid:
         METHOD_REGISTRY.invoke(app, "dispatch.matrix.resolve", {"tier": "fast", "name": "worker"})
     assert invalid.value.code == ipc_errors.DAEMON_ERROR

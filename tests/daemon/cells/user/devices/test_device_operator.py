@@ -9,7 +9,6 @@ import pytest
 
 from mobe.core.app.application.wiring.services import _WiringServicesMixin
 from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
-from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
 from mobe.core.domain.cells.kinds.user.user_key import crypto
 from mobe.core.domain.cells.ports import CellIdentity
@@ -20,11 +19,10 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.cells.user.test_login_recovery import commit
 
 PHONE = "d." + "1" * 32
+WORKER_ENV = ("MOBE_WORKER_ACTOR", "MOBE_WORKER_SESSION_REF", "MOBE_MANAGED_WORKER")
 
 
 class Application(_IpcDispatchMixin, _WiringServicesMixin):
-    _private_core_hosts_peer = private_core_hosts_peer
-
     def __init__(self, home, fs):
         self.mobe_home = home
         self.state_dir = home / "state"
@@ -40,15 +38,12 @@ class Application(_IpcDispatchMixin, _WiringServicesMixin):
 
 
 @pytest.fixture
-def owner_app(tmp_path, monkeypatch):
-    from mobe.core.edge.api.ipc import router
-
+def owner_app(tmp_path):
     home = tmp_path / "owner"
     commit(home)
     app = Application(home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
     with IdentityTransactionLock.acquire(home):
         ensure_login_cell(home, app.state_dir, read_identity_snapshot(home))
-    monkeypatch.setattr(router, "process_parent_pid", {1003: 1002, 1002: 1}.get)
     return app
 
 
@@ -87,11 +82,15 @@ def test_owner_approves_exact_operation_reloads_and_refuses_stale_generation(own
     assert {p.name: p.read_bytes() for p in approval_files.glob("*.json")} == original_approvals
 
 
-@pytest.mark.parametrize("origin,extra", [("worker", {}), ("http", {}), (None, {}), ("ipc", {"actor": "user:alice"}), ("ipc", {"sessionRef": "s"})])
-def test_signed_event_cannot_authorize_a_relay_or_claimed_operator(owner_app, origin, extra):
+@pytest.mark.parametrize("origin,extra,code", [
+    *((origin, {}, ipc_errors.LOCAL_OPERATOR_REQUIRED) for origin in ("worker", "http", "mobile", None)),
+    ("ipc", {"actor": "user:alice"}, ipc_errors.INVALID_ARGUMENT),
+    ("ipc", {"sessionRef": "s"}, ipc_errors.INVALID_ARGUMENT),
+])
+def test_signed_event_cannot_authorize_a_relay_or_an_undeclared_field(owner_app, origin, extra, code):
     with pytest.raises(DaemonRequestError) as refused:
         approve(owner_app, signed(owner_app, "active"), origin=origin, **extra)
-    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert refused.value.code == code
     assert owner_app.fs.spaces() == ()
 
 
@@ -156,10 +155,9 @@ def test_history_requires_both_local_approval_and_confirmed_pairing(owner_app, m
 def test_cli_history_status_is_local_and_does_not_trigger_pairing(monkeypatch, verification, hint):
     from typer.testing import CliRunner
     from mobe.cli.commands.common.services import get_services
-    from mobe.cli.commands.agent.provider.commands import OWNER_KEY_WORKER_ENV
     from mobe.cli.runtime.entry import app as cli
 
-    for name in OWNER_KEY_WORKER_ENV:
+    for name in WORKER_ENV:
         monkeypatch.delenv(name, raising=False)
     calls = []
 
@@ -179,7 +177,6 @@ def test_operator_cli_reads_status_and_submits_exact_event(owner_app, monkeypatc
     from typer.testing import CliRunner
     from mobe.cli.commands.common.root import app as cli
     from mobe.cli.commands.common.services import get_services
-    from mobe.cli.commands.agent.provider.commands import OWNER_KEY_WORKER_ENV
     import mobe.cli.runtime.entry  # noqa: F401
 
     requests = []
@@ -188,7 +185,7 @@ def test_operator_cli_reads_status_and_submits_exact_event(owner_app, monkeypatc
         requests.append((method, params))
         return owner_app.handle(method, params, _trusted_message_origin="ipc")
 
-    for name in OWNER_KEY_WORKER_ENV:
+    for name in WORKER_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(type(get_services().runtime), "request", request)
     invoke = CliRunner().invoke
@@ -208,9 +205,11 @@ def test_operator_cli_reads_status_and_submits_exact_event(owner_app, monkeypatc
     assert requests[-1] == ("user.device.approve", {"event": wire, "loginGeneration": generation})
     assert json.loads(result.stdout)["state"] == "revoked"
     monkeypatch.setenv("MOBE_WORKER_ACTOR", "synthetic-worker")
-    refused = invoke(cli, command)
-    assert json.loads(refused.stdout)["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-    assert [method for method, _ in requests] == ["user.device.status", "user.device.status", "user.device.approve"]
+    from_agent = invoke(cli, command)
+    assert from_agent.exit_code == 0, from_agent.output
+    assert json.loads(from_agent.stdout)["state"] == "revoked"
+    assert [method for method, _ in requests] == ["user.device.status", "user.device.status",
+                                                  "user.device.approve", "user.device.approve"]
 
 
 def test_interrupted_orgfs_append_retries_only_the_original_event(owner_app, monkeypatch):
@@ -239,7 +238,6 @@ def test_interrupted_orgfs_append_retries_only_the_original_event(owner_app, mon
 
 
 def test_serving_application_composes_owner_orgfs_from_the_bound_home(tmp_path, monkeypatch):
-    from mobe.core.edge.api.ipc import router
     from tests.daemon.onboarding.wire.wire_support import commit_test_account
     from tests.support.golden.app import build_golden_daemon, close_golden_daemon, release_determinism
 
@@ -250,7 +248,6 @@ def test_serving_application_composes_owner_orgfs_from_the_bound_home(tmp_path, 
         with IdentityTransactionLock.acquire(app.mobe_home):
             ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
         app._ipc_peer.pid = 1003
-        monkeypatch.setattr(router, "process_parent_pid", {1003: 1}.get)
         previous = local_state(app)
         assert previous["state"] == "absent"
         identity = CellIdentity("user:u." + app.user_id, app.user_issuer, "user:" + app.owner, True)
@@ -304,17 +301,16 @@ def test_register_local_signs_only_the_confirmed_device_key_and_generation(owner
 @pytest.mark.parametrize("action", ["propose", "confirm", "join"])
 def test_pairing_requires_operator_ipc_before_accessing_the_record(owner_app, action):
     method = f"user.device.pairing.{action}"
-    for origin, params in (("http", {}), ("worker", {}), ("ipc", {"actor": "user:alice"})):
+    for origin in ("http", "worker", "mobile", None):
         with pytest.raises(DaemonRequestError) as denied:
-            owner_app.handle(method, params, _trusted_message_origin=origin)
-        assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+            owner_app.handle(method, {}, _trusted_message_origin=origin)
+        assert denied.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
 
 def test_pairing_cli_transports_public_records_and_explicit_fingerprints(owner_app, tmp_path, monkeypatch):
     import hashlib
     import json
     from typer.testing import CliRunner
-    from mobe.cli.commands.agent.provider.commands import OWNER_KEY_WORKER_ENV
     from mobe.cli.commands.common.root import app as cli
     from mobe.cli.commands.common.services import get_services
     import mobe.cli.runtime.entry  # noqa: F401
@@ -333,7 +329,7 @@ def test_pairing_cli_transports_public_records_and_explicit_fingerprints(owner_a
         calls.append((action, params))
         return {"record": proposal if action == "propose" else confirmed, "fingerprint": fingerprint}
 
-    for var in OWNER_KEY_WORKER_ENV:
+    for var in WORKER_ENV:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(owner_app, "owner_device_pairing", pairing)
     monkeypatch.setattr(type(get_services().runtime), "request", lambda _, method, params:
@@ -368,22 +364,21 @@ def test_pairing_cli_transports_public_records_and_explicit_fingerprints(owner_a
     assert missing.exit_code != 0
     monkeypatch.setenv("MOBE_WORKER_ACTOR", "synthetic-worker")
     worker = invoke("confirm", "--record-file", str(record_file), "--fingerprint", fingerprint, "--json")
-    assert json.loads(worker.stdout)["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-    assert len(calls) == 3
+    assert worker.exit_code == 0, worker.output
+    assert len(calls) == 4
 
 
 @pytest.mark.parametrize("action", ["vote", "select"])
-def test_receiver_operations_reject_remote_and_claimed_operator_before_reading_votes(owner_app, action):
-    for origin, params in (("http", {}), ("worker", {}), ("ipc", {"sessionRef": "synthetic"})):
+def test_receiver_operations_reject_remote_origins_before_reading_votes(owner_app, action):
+    for origin in ("http", "worker", "mobile", None):
         with pytest.raises(DaemonRequestError) as denied:
-            owner_app.handle(f"user.device.receiver.{action}", params, _trusted_message_origin=origin)
-        assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+            owner_app.handle(f"user.device.receiver.{action}", {}, _trusted_message_origin=origin)
+        assert denied.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
 
 def test_receiver_cli_passes_the_exact_vote_for_one_route_and_revision(owner_app, tmp_path, monkeypatch):
     import json
     from typer.testing import CliRunner
-    from mobe.cli.commands.agent.provider.commands import OWNER_KEY_WORKER_ENV
     from mobe.cli.commands.common.root import app as cli
     from mobe.cli.commands.common.services import get_services
     import mobe.cli.runtime.entry  # noqa: F401
@@ -400,7 +395,7 @@ def test_receiver_cli_passes_the_exact_vote_for_one_route_and_revision(owner_app
         calls.append((action, params))
         return vote if action == "vote" else result
 
-    for name in OWNER_KEY_WORKER_ENV:
+    for name in WORKER_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(owner_app, "owner_device_receiver", receiver)
     monkeypatch.setattr(type(get_services().runtime), "request", lambda _, method, params:

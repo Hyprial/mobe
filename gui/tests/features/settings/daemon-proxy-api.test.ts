@@ -121,7 +121,7 @@ describe('daemon proxy API', () => {
     }
     await expect((await mockApi('success', { 'daemon.proxy.test': 'proxy-working' })).test!({ expectedRevision: 0 }))
       .rejects.toMatchObject({ name: 'DaemonProxyRequestError', code: 'DAEMON_PROXY_RESULT_INVALID', action: 'test', method: 'daemon.proxy.test' });
-    for (const [name, rev, code, cur] of [['revision-conflict', 0, 'PROXY_REVISION_CONFLICT', 3], ['denied', 3, 'CALLER_NOT_AUTHORIZED', null], ['unavailable', 3, 'SERVICE_UNAVAILABLE', null]] as const) {
+    for (const [name, rev, code, cur] of [['revision-conflict', 0, 'PROXY_REVISION_CONFLICT', 3], ['denied', 3, 'LOCAL_OPERATOR_REQUIRED', null], ['unavailable', 3, 'SERVICE_UNAVAILABLE', null]] as const) {
       await expect((await mockApi('error', { 'daemon.proxy.test': name })).test!({ expectedRevision: rev }))
         .rejects.toMatchObject({ code, action: 'test', method: 'daemon.proxy.test', currentRevision: cur });
     }

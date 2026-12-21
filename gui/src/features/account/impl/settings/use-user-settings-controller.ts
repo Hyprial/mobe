@@ -46,7 +46,7 @@ export const PROFILE_COPY = {
   unknownUnread: '暂时无法确认是否保存成功，请稍后重新核对。不会重复提交。',
   failed: (code: string) => {
     if (code === 'DAEMON_UNAVAILABLE') return '暂时无法保存显示名称，输入已保留。请稍后再次点「保存」。';
-    if (code === 'CALLER_NOT_AUTHORIZED') return '无法确认当前账号，请先在本机检查登录状态。';
+    if (code === 'CALLER_NOT_AUTHORIZED' || code === 'LOCAL_OPERATOR_REQUIRED') return '无法确认当前账号，请先在本机检查登录状态。';
     if (code === 'INVALID_ARGUMENT') return '请检查显示名称，修改后再次保存。';
     return `保存没有完成（${code}）。`;
   },

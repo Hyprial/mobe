@@ -48,9 +48,9 @@ def _tracer() -> OwnerContextTracer:
 @pytest.mark.parametrize(
     ("method", "params", "producer", "wire_method"),
     [
-        ("workflow.remote.current", {"messageId": "message"}, "_ipc_workflow_remote_current", "current"),
+        ("workflow.remote.current", {"messageId": "message"}, "workflow_remote_current", "current"),
         ("workflow.expansion.plan", {"graphId": "graph", "nodeId": "slot", "yaml": "name: child"},
-         "_ipc_workflow_expansion_plan", "expansion_preview"),
+         "workflow_expansion_plan", "expansion_preview"),
     ],
 )
 def test_serving_workflow_reaches_wire_via_registered_callback(method, params, producer, wire_method):

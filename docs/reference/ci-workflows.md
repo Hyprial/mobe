@@ -32,14 +32,14 @@
 | [staging-org-network-e2e.yml](../../.github/workflows/staging-org-network-e2e.yml) | 验证预发布环境的组织网络 | dev 派发 | 否 | 无 |
 | [staging-user-dm-e2e.yml](../../.github/workflows/staging-user-dm-e2e.yml) | 验证预发布环境的用户私聊 | dev 派发 | 否 | 无 |
 | [internal-track.yml](../../.github/workflows/internal-track.yml) | 把 internal 轨道推进到验证过的提交 | 本仓库 dev 推送的 `gate` 成功完成 | 否 | 无 |
-| [internal-publish.yml](../../.github/workflows/internal-publish.yml) | 按 internal 轨道派发内部 wheel 发布 | 15:50 或派发，限 dev | 否 | 无 |
+| [internal-publish.yml](../../.github/workflows/internal-publish.yml) | 按 internal 轨道单独派发 wheel 发布 | 派发，限 dev | 否 | 无 |
 | [nightly-auto.yml](../../.github/workflows/nightly-auto.yml) | 对同一提交安排全量、Lark 和 macOS 验证，核对 dev gate 后申请推进 nightly | 16:37 或派发，限 dev | 否 | 无 |
 | [nightly-full.yml](../../.github/workflows/nightly-full.yml) | 对指定 dev 提交运行全量静态检查和 Python 测试 | 派发 | 否 | `nightly-auto.yml` 经 `nightly_auto.py` 派发，`nightly_promote.py` 核验证据，`pytest_impact.py` 识别路径 |
 | [e2e-lark-credentialed.yml](../../.github/workflows/e2e-lark-credentialed.yml) | 用凭据验证 Lark 端到端场景 E2E-004 | dev 派发，指定提交 | 否 | `nightly-auto.yml` 经 `nightly_auto.py` 派发，`nightly_promote.py` 核验证据 |
 | [e2e-macos-isolated.yml](../../.github/workflows/e2e-macos-isolated.yml) | 在隔离 macOS 环境验证 E2E-007、E2E-011 的无凭据部分 | dev 派发，指定提交 | 否 | `nightly-auto.yml` 经 `nightly_auto.py` 派发，`nightly_promote.py` 核验证据 |
-| [release-nightly-promote.yml](../../.github/workflows/release-nightly-promote.yml) | 核对同一提交的证据，推进 nightly 并发布 | dev 派发 | 否 | `nightly-auto.yml` 经 `nightly_auto.py` 派发并核对 |
+| [release-nightly-promote.yml](../../.github/workflows/release-nightly-promote.yml) | 核对同一提交的证据，推进 nightly 并派发 `track-release.yml` | dev 派发 | 否 | `nightly-auto.yml` 经 `nightly_auto.py` 派发并核对 |
 | [release-tag.yml](../../.github/workflows/release-tag.yml) | 校验候选提交及预演产物，创建版本标签和发布记录，再派发 wheel 发布 | dev 派发 | 否 | `.github/git-flow.json` 与 `git-flow.mjs` 指定入口，`cancel-queue-plan.py` 默认排除 |
-| [wheel-release.yml](../../.github/workflows/wheel-release.yml) | 构建、暂存或发布各轨道的 wheel | dev 派发 | 否 | `release-tag.yml`、`internal_publish.py`、`nightly_promote.py` 派发，`wheel_release_run.py` 核验，`ci-plan.mjs`、`audit_actor_rustify_ci.py`、`cancel-queue-plan.py` 识别路径或名称 |
+| [wheel-release.yml](../../.github/workflows/wheel-release.yml) | 构建、暂存或发布各轨道的 wheel | dev 派发 | 否 | `release-tag.yml`、`internal_publish.py`、`track_release.py` 派发，`wheel_release_run.py` 核验，`ci-plan.mjs`、`audit_actor_rustify_ci.py`、`cancel-queue-plan.py` 识别路径或名称 |
 | [pypi-publish.yml](../../.github/workflows/pypi-publish.yml) | 验证候选包、发布至 PyPI 并检查公开安装 | dev 派发 | 否 | 无 |
 | [package-clients.yml](../../.github/workflows/package-clients.yml) | 构建所选桌面和移动客户端并汇总产物清单 | dev 派发 | 否 | `release-desktop.yml` 经 `desktop_release.py` 派发或核对已有运行 |
 | [testflight.yml](../../.github/workflows/testflight.yml) | 构建所选 dev 提交的 iOS 应用，签名后上传到 TestFlight 内部测试，见 [iOS TestFlight 指南](../guides/ios-testflight.md) | dev 派发，需 `release-signing` 审批 | 否 | 无 |

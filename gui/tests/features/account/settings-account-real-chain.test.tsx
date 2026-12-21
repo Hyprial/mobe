@@ -136,6 +136,112 @@ describe('settings account real chain (port + hook)', () => {
     vi.restoreAllMocks();
   });
 
+  const ipcTimeout = (method: string) => new DomainError('IPC_TIMEOUT', 'timed out', null, {
+    ...dispatchDiagnostics(method), dispatch: 'unknown', status: 504,
+  });
+
+  it.each(['auth.login.begin', 'auth.operation.get'])('holds the original request after %s times out until a status read succeeds', async method => {
+    const { client, actions } = chainActions(fakeClient());
+    client.onboarding.status.mockResolvedValueOnce(signedOut)
+      .mockRejectedValueOnce(ipcTimeout('onboarding.status')).mockResolvedValue(pendingLoginStatus);
+    if (method === 'auth.login.begin') client.auth.login.begin.mockRejectedValueOnce(ipcTimeout(method));
+    else {
+      client.auth.login.begin.mockResolvedValue(beginPending());
+      client.auth.operation.get.mockRejectedValueOnce(ipcTimeout(method));
+    }
+    const result = await mountedHook(actions);
+    await act(async () => { await result.current.run('login'); });
+    const timeout = result.current.snapshot.account;
+    await act(async () => { await result.current.retry(); });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(timeout).toMatchObject({ message: expect.stringContaining('刷新账号状态') });
+    expect(client.auth.relogin).not.toHaveBeenCalled();
+    client.auth.operation.get.mockResolvedValue(loginReceipt('pending'));
+    await act(async () => { await result.current.run('read'); });
+    expect(result.current.snapshot.pendingLogin?.operationId).toBe('op-1');
+    expect(result.current.snapshot.account).toMatchObject({ status: 'unknown', pendingAuthorization: { userCode: 'CODE' } });
+    expect(client.auth.operation.get.mock.calls.every(([args]) => args.operationId === 'op-1')).toBe(true);
+    expect(client.auth.operation.cancel).not.toHaveBeenCalled();
+  });
+
+  it('uses the committed account after a query timeout without starting another login', async () => {
+    const { client, actions } = chainActions(fakeClient());
+    client.onboarding.status.mockResolvedValueOnce(signedOut)
+      .mockResolvedValue(statusReceipt({ authenticated: true, owner: OWNER, username: 'current' }));
+    client.auth.login.begin.mockResolvedValue(beginPending());
+    client.auth.operation.get.mockRejectedValueOnce(ipcTimeout('auth.operation.get'));
+    const result = await mountedHook(actions);
+    await act(async () => { await result.current.run('login'); });
+    expect(result.current.snapshot.account).toEqual({ status: 'authenticated', owner: OWNER, username: 'current' });
+    expect(result.current.snapshot.pendingLogin).toBeUndefined();
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+    expect(client.auth.relogin).not.toHaveBeenCalled();
+  });
+
+  it('keeps reauthorization instructions on refresh only after login has failed', async () => {
+    const { client, actions } = chainActions(fakeClient());
+    const terminal = statusReceipt({
+      operations: [{ kind: 'login', operationId: 'op-1', state: 'failed', receiptId: null }],
+    });
+    client.onboarding.status.mockResolvedValueOnce(signedOut).mockResolvedValueOnce(terminal)
+      .mockResolvedValueOnce(terminal).mockResolvedValue(statusReceipt({ authenticated: true, owner: OWNER }));
+    client.auth.login.begin.mockResolvedValueOnce(beginPending()).mockResolvedValueOnce(beginPending('new'));
+    client.auth.operation.get.mockRejectedValueOnce(ipcTimeout('auth.operation.get'))
+      .mockResolvedValueOnce(loginReceipt('authenticated', 'new', OWNER));
+    const result = await mountedHook(actions);
+    await act(async () => { await result.current.run('login'); });
+    const failure = result.current.snapshot.account;
+    expect(failure).toMatchObject({ status: 'failed', message: expect.stringMatching(/登录 mobe.*新.*核对账号.*批准/) });
+    await act(async () => { await result.current.run('read'); });
+    expect(result.current.snapshot.account).toEqual(failure);
+    expect(result.current.snapshot.pendingLogin).toBeUndefined();
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+    await act(async () => { await result.current.retry(); });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(2);
+    const [first, second] = client.auth.login.begin.mock.calls;
+    expect(second[0].operationKey).not.toEqual(first[0].operationKey);
+    expect(result.current.snapshot.account).toMatchObject({ status: 'authenticated', owner: OWNER });
+  });
+
+  it('never exposes an operation id or replaces a login after a receipt timeout', async () => {
+    const { client, actions } = chainActions(fakeClient());
+    client.auth.login.begin.mockResolvedValue(beginPending('opaque-login-id'));
+    client.auth.operation.get.mockRejectedValue(ipcTimeout('auth.operation.get'));
+    const login = () => actions.authenticateAccount!({ account: '', token: '' }, 'login');
+    for (const reply of [await login(), await login(), await actions.readLoginOperation!('opaque-login-id')]) {
+      expect(reply).toMatchObject({ status: 'unknown', message: expect.stringContaining('刷新账号状态') });
+      expect(reply).not.toMatchObject({ message: expect.stringContaining('opaque-login-id') });
+    }
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains a verified account conflict across status reads for the same failed login only', async () => {
+    const { client, actions } = chainActions(fakeClient());
+    const terminal = (operationId: string) => statusReceipt({
+      operations: [{ kind: 'login', operationId, state: 'failed', receiptId: null }],
+    });
+    client.onboarding.status.mockResolvedValueOnce(signedOut).mockResolvedValueOnce(terminal('op-1'))
+      .mockResolvedValueOnce(terminal('op-1')).mockResolvedValue(terminal('other'));
+    client.auth.login.begin.mockResolvedValue(beginPending());
+    const message = '本机已绑定其他账号，请先核对原账号。';
+    client.auth.operation.get.mockResolvedValue({
+      ok: true, operation: { ...loginReceipt('pending').operation, state: 'failed', verification: null,
+        error: { code: 'IDENTITY_CONFLICT', message } },
+    });
+    const result = await mountedHook(actions);
+    await act(async () => { await result.current.run('login'); });
+    expect(result.current.snapshot.account).toEqual({ status: 'failed', retryable: false, message });
+    await act(async () => { await result.current.run('read'); });
+    expect(result.current.snapshot.account).toEqual({ status: 'failed', retryable: false, message });
+    await act(async () => { await result.current.run('read'); });
+    expect(result.current.snapshot.account).not.toMatchObject({ message });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a pre-verification failure actionable until the user requests another login', async () => {
     const { client, actions } = chainActions(fakeClient());
     const rejected = statusReceipt({

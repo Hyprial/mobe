@@ -2,7 +2,7 @@
 
 The three jobs mirror the plan (Gap 1, section 2.4): ``admit`` reads evidence
 with ``actions: read``, ``promote`` moves the tag with a step-minted release
-App token and no elevated job permissions, ``publish`` dispatches wheel-release
+App token and no elevated job permissions, ``publish`` dispatches track-release
 with ``actions: write``.  The publish gate is the read-back ``nightly`` output,
 never ``promoted``, and it lives in the job's first step because the policy
 guard string forbids any extra clause in the job's ``if``.
@@ -62,7 +62,7 @@ def test_job_guards_runners_timeouts_and_needs(flow):
     assert "needs" not in admit
     assert promote["needs"] == ["admit"]
     assert publish["needs"] == ["promote"]
-    for name, timeout in (("admit", 10), ("promote", 15), ("publish", 360)):
+    for name, timeout in (("admit", 10), ("promote", 15), ("publish", 10)):
         assert jobs(flow)[name]["runs-on"] == "ubuntu-24.04"
         assert jobs(flow)[name]["timeout-minutes"] == timeout
 
@@ -70,9 +70,7 @@ def test_job_guards_runners_timeouts_and_needs(flow):
 def test_job_permissions_are_the_registered_grants(flow):
     assert jobs(flow)["admit"]["permissions"] == {"contents": "read", "actions": "read"}
     assert "permissions" not in jobs(flow)["promote"]
-    assert jobs(flow)["publish"]["permissions"] == {
-        "contents": "read", "actions": "write", "checks": "read",
-    }
+    assert jobs(flow)["publish"]["permissions"] == {"contents": "read", "actions": "write"}
     assert job_permission_offenders(flow, "release-nightly-promote.yml") == []
 
 
@@ -107,7 +105,7 @@ def _mutate_admit_if_extra(flow):
     _mutate_promote_contents_write,
     _mutate_admit_actions_write,
     _mutate_admit_if_extra,
-    lambda flow: jobs(flow)["publish"]["permissions"].update(checks="write"),
+    lambda flow: jobs(flow)["publish"]["permissions"].update(checks="read"),
     lambda flow: jobs(flow)["admit"]["permissions"].update(checks="read"),
 ])
 def test_permission_grant_mutations_are_reported(flow, mutator):

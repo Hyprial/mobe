@@ -40,11 +40,10 @@ Every `.acceptance.mjs` file allocates an isolated temp root (`withRoot`), ephem
 
 ## Running
 
-Build the GUI first (`npm --prefix gui run build`), then run with proxy variables unset so loopback HTTP/WebSocket traffic never routes through an external proxy:
+The daemon needs the native actor engine; build it first as described in [CONTRIBUTING.md](../../../CONTRIBUTING.md#开发环境). Then build the GUI (`npm --prefix gui run build`) and run with proxy variables unset so loopback HTTP/WebSocket traffic never routes through an external proxy:
 
 ```bash
 env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
-  MOBE_ACCEPTANCE_ACTOR_BACKEND=reference-abi \
   npm --prefix gui run test:acceptance
 ```
 
@@ -55,7 +54,7 @@ The direct reply, group reply and latency scenarios send incoming Agent messages
 
 ## Reproduce group latency (#1284, #1286)
 
-Run one checkout at a time with its own editable installation, GUI dependencies and Chromium. The opt-in runner uses the normal CLI build, an isolated `reference-abi` daemon, one human and two local Agents. It does not match the CI acceptance glob. From the checkout root run
+Run one checkout at a time with its own editable installation, GUI dependencies and Chromium. The opt-in runner uses the normal CLI build, an isolated daemon, one human and two local Agents. It does not match the CI acceptance glob. From the checkout root run
 
 ```bash
 env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy \
@@ -70,5 +69,7 @@ For a polling control copy only `gui/tests/acceptance/latency/` into the same lo
 
 ## Actor Backend (`MOBE_ACCEPTANCE_ACTOR_BACKEND`)
 
-- `reference-abi` (default): used on PR CI (`gate-gui.yml` `gui-acceptance` job) where the Rust native actor engine is not built.
-- `native`: built and verified by the nightly `schedule` run in `.github/workflows/gate-gui.yml`. Override locally with `MOBE_ACCEPTANCE_ACTOR_BACKEND=native`.
+- `native` (default): the engine the daemon ships with. Without a compiled `mobe._core.actors` the daemon refuses to start.
+- `reference-abi`: only for telling a native defect from an existing failure, by repeating the failed file on both backends. It is removed together with that backend (#1679).
+
+No workflow runs this suite; run it by hand before a change to the daemon or the GUI that needs it.

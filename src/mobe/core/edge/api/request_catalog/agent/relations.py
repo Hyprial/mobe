@@ -11,7 +11,7 @@ Decision record (implRel, 2026-11-02)
   and are not re-declared here.
 - Each handler delegates to the single legacy implementation
   (``app.routine_list``, ``app.routine_status``,
-  ``app._ipc_workflow_status_group``, ``app._handle_agent``) so visibility,
+  ``app.workflow_status_group``, ``app._handle_agent``) so visibility,
   enrichment and result shapes stay one-sourced.  The registry binds the
   exact names, so dispatch no longer reaches the legacy ``routine.`` /
   ``workflow.list`` / ``agent.*`` router branches for these four; the legacy
@@ -846,7 +846,7 @@ def routine_status(
 
 
 def workflow_list(
-    app: Any,
+    app: RoutineWorkflowPort,
     params: Any,
     *,
     trusted_message_origin: str | None = None,
@@ -857,10 +857,10 @@ def workflow_list(
     caller = _selector_claims_caller(app, params, selector)
     try:
         if selector is None:
-            return app._ipc_workflow_status_group("workflow.list", dict(params))
+            return app.workflow_status_group("workflow.list", dict(params))
         uri, actor = _resolve_agent_selector(app, selector)
         _refuse_foreign_selector(app, caller, uri)
-        if app._workflow_service is None:
+        if not app.workflow_ready:
             raise DaemonRequestError(
                 ipc_errors.WORKFLOW_UNAVAILABLE, "workflow service is not running"
             )
@@ -872,7 +872,7 @@ def workflow_list(
 
 
 def _workflow_runs_viewed_by(
-    app: Any, viewers: tuple[str | None, ...], limit: int
+    app: WorkflowPort, viewers: tuple[str | None, ...], limit: int
 ) -> JsonObject:
     """``workflow.list`` for every spelling one agent is stored under.
 
@@ -883,10 +883,10 @@ def _workflow_runs_viewed_by(
 
     spellings = tuple(dict.fromkeys(viewer for viewer in viewers if viewer))
     if len(spellings) == 1:
-        return app._workflow_service.list(limit=limit, viewer=spellings[0])
+        return app.workflow_runs(limit=limit, viewer=spellings[0])
     runs: dict[str, Any] = {}
     for viewer in spellings:
-        for run in app._workflow_service.list(limit=limit, viewer=viewer)["runs"]:
+        for run in app.workflow_runs(limit=limit, viewer=viewer)["runs"]:
             runs.setdefault(run["runId"], run)
     ordered = sorted(runs.values(), key=lambda run: (-run["createdAtMs"], run["graphId"]))
     return {"runs": ordered[: min(max(limit, 1), 500)]}
