@@ -63,6 +63,14 @@ Model configuration stage 4b retains the design's offline operation-capacity
 setting. One config/settings.py import writes that private setting through its
 public authority; no online business method, credential or binding write is
 exempted. Remove this row if the offline setting is retired or its authority moves.
+
+Main Agent reset (2026-12-21, #1519): `mobe agent reset` sends
+`agent.reset.preview`, shows what is cleared and kept on stderr, then sends
+`agent.reset` with the preview's `operationId`, the same confirmation pair as
+destroy, so `agent_reset.operation` reports one request fanout bounded to two
+requests.  Exit: delete the row when the confirmation request of
+d-confirm-request / S7 #1579 lands and the CLI sends a single request.
+Approved by the repository owner 2026-12-21 (relayed by the HQ coordinator).
 """
 
 from __future__ import annotations
@@ -117,6 +125,7 @@ REVIEWED_CLI_EXCEPTIONS: dict[tuple[str, str, str], int] = {
     ("backend-import", "src/mobe/cli/commands/agent/runtime/tiers.py", "mobe.daemon:probe_capabilities"): 1,
     ("command-without-request", "src/mobe/cli/commands/agent/runtime/tiers.py", "tiers.py"): 1,
     ("backend-import", "src/mobe/cli/commands/config/settings.py", "mobe.daemon:write_model_binding_operation_limit"): 1,
+    ("request-fanout", "src/mobe/cli/commands/agent/admin.py", "agent_reset.operation"): 2,
 }
 
 
