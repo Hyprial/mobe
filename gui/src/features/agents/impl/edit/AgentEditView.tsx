@@ -169,7 +169,7 @@ export function AgentEditView({ model, actions, onSetup, focusTitle = false, ent
       {entry && model.status !== 'loading' && <CreationNotice model={model} entry={entry} />}
       {onSetup && model.status === 'ready' && model.publish.state !== 'unknown' &&
         <div className="device-tools__actions">
-          <Button onClick={onSetup} disabled={model.creating}>配置 AI 引擎</Button>
+          <Button onClick={onSetup} disabled={model.creating}>添加本机模型账号</Button>
           <span>也可以先创建，稍后配置。</span>
         </div>}
       <Body model={model} actions={actions} unconfirmed={unconfirmed} />

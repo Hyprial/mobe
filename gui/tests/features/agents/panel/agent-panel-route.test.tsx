@@ -77,7 +77,7 @@ describe('agents route module in the shell', () => {
 
   it('returns from optional setup to the unsubmitted Agent draft', async () => {
     const { create, start, send } = await directory();
-    fireEvent.click(screen.getByRole('button', { name: '配置 AI 引擎' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加本机模型账号' }));
     const box = await screen.findByRole('dialog', { name: '添加本机模型账号' });
     const dialog = within(box);
     expect(await dialog.findByRole('button', { name: '添加供应商' })).toBeVisible();
