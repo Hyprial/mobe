@@ -8,6 +8,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -17,6 +18,7 @@ from mobe.core.edge.services.forwarding import (
     ForwardingSidecarError,
 )
 from mobe.core.edge.services.forwarding import authority
+from mobe.core.edge.services.forwarding.membership import wire as membership_wire
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.kernel import ipc_errors
 
@@ -123,6 +125,48 @@ def test_roster_deadline_late_answer_and_wrong_operation_are_isolated(actor_host
             again = pool.submit(wire.roster)
             wire.result(wire.writes.get(timeout=1), 3)
             assert again.result(1) == {"n": 3}
+        assert not wire.owner._pending
+    finally:
+        wire.owner.close()
+
+
+@pytest.mark.parametrize(("remaining", "allowed"), [(2.0, 2.0), (12.0, 4.0)])
+def test_roster_reader_caps_wait_at_both_deadlines(actor_host, monkeypatch, remaining, allowed):
+    wire = Wire(actor_host)
+    controller = wire.owner._controller
+    now = time.monotonic()
+    monkeypatch.setattr(membership_wire, "time", SimpleNamespace(monotonic=lambda: now))
+    reader = Mock(wraps=controller._await_response)
+    monkeypatch.setattr(controller, "_await_response", reader)
+    try:
+        read = controller.start_roster_read({"spaceId": "space", "tailnetId": "root"}, deadline=now + 4)
+        wire.result(wire.writes.get(timeout=1), 1)
+        assert read(remaining) == {"n": 1}
+        assert reader.call_args.kwargs["deadline"] == now + allowed
+    finally:
+        wire.owner.close()
+
+
+def test_roster_with_expired_handoff_does_not_enter_response_reader(actor_host, monkeypatch):
+    wire = Wire(actor_host, capacity=1)
+    now = time.monotonic()
+    monkeypatch.setattr(authority, "time", SimpleNamespace(monotonic=lambda: now))
+    reader = Mock(wraps=wire.owner._controller._await_response)
+
+    def delayed_send(request):
+        nonlocal now
+        wire.send(request)
+        now += 5
+        wire.result(request, 1)
+
+    monkeypatch.setattr(wire.owner._controller, "_send", delayed_send)
+    monkeypatch.setattr(wire.owner._controller, "_await_response", reader)
+    try:
+        with pytest.raises(ForwardingSidecarError) as caught:
+            wire.roster()
+        assert caught.value.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
+        assert wire.writes.get(timeout=1)["op"] == "dm-roster"
+        reader.assert_not_called()
         assert not wire.owner._pending
     finally:
         wire.owner.close()
