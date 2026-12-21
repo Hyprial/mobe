@@ -51,6 +51,7 @@ from mobe.core.app.application.netendpoints.reconcile_requests import (
     ReconcileWaiter,
 )
 from mobe.core.app.application.netendpoints.endpoints import (
+    prepare_withdrawal_zenoh_connect,
     validate_runtime_zenoh_endpoints,
 )
 from mobe.core.app.bootstrap.discovery  import (
@@ -614,11 +615,10 @@ class _ForwardingOpsMixin:
                 remaining_forwarding = backend.list_reachable_endpoints()
             else:
                 remaining_forwarding = backend.list_reachable_endpoints()
-        configured = getattr(self, "_connect_configured", ())
-        discovered = getattr(self, "_connect_discovered", ())
-        connect = merge_endpoints(configured, remaining_forwarding, discovered)
-        if not validate_runtime_zenoh_endpoints(self, remaining_forwarding):
+        withdrawal = prepare_withdrawal_zenoh_connect(self, remaining_forwarding)
+        if withdrawal is None:
             return
+        remaining_forwarding, connect = withdrawal
         transport = getattr(self, "_transport", None)
         if transport is None:
             self._forwarding_effective = remaining_forwarding

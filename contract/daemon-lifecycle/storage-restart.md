@@ -50,10 +50,12 @@ an empty snapshot as if a probe had succeeded. The legacy
 A daemon rejects unsupported Zenoh endpoint locators before opening a session and
 logs `zenoh.endpoints.invalid`. The event carries one `invalidEndpoints` array
 with every rejected item, each containing its `source` (`env`, `flag`,
-`discovery`, or `generated`) and the option-free `endpoint`. `daemon start`
-includes this event in its bounded `daemonEvents` failure evidence. A runtime
-forwarding update with an invalid locator logs the same event and keeps the
-current connect set.
+`discovery`, or `generated`), the option-free `endpoint`, and a `reason` of
+`unsupported_protocol`, `options_not_allowed`, `invalid_address`, or
+`unsupported_platform`. `daemon start` includes this event in its bounded
+`daemonEvents` failure evidence. A runtime forwarding update with an invalid
+locator logs the same event once per distinct invalid set, keeps the current
+connect set, and logs again only when that set changes or clears.
 
 The independent storage watchdog writes `daemon-health.json` every 30 seconds,
 labelled with PID, daemon epoch and `checkedAtMs`. A stale timestamp is a stale

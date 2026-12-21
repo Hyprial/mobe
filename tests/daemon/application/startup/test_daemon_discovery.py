@@ -317,13 +317,50 @@ def test_successful_discovery_rejects_all_invalid_endpoints_together(tmp_path) -
         validate_zenoh_endpoints(tuple(("discovery", endpoint) for endpoint in discovered))
 
     assert caught.value.invalid == (
-        {"source": "discovery", "endpoint": "tcp/bad:not-port"},
-        {"source": "discovery", "endpoint": "unsupported/value"},
+        {
+            "source": "discovery",
+            "endpoint": "tcp/bad:not-port",
+            "reason": "invalid_address",
+        },
+        {
+            "source": "discovery",
+            "endpoint": "unsupported/value",
+            "reason": "unsupported_protocol",
+        },
     )
 
 
+def test_endpoint_options_have_a_distinct_reason() -> None:
+    with pytest.raises(InvalidZenohEndpoints) as caught:
+        validate_zenoh_endpoints((("env", "tcp/host:7447?x=y"),))
+
+    assert caught.value.invalid == (
+        {
+            "source": "env",
+            "endpoint": "tcp/host:7447",
+            "reason": "options_not_allowed",
+        },
+    )
+
+
+def test_non_ascii_digit_is_not_a_tcp_port() -> None:
+    with pytest.raises(InvalidZenohEndpoints) as caught:
+        validate_zenoh_endpoints((("env", "tcp/host:²"),))
+
+    assert caught.value.invalid[0]["reason"] == "invalid_address"
+
+
+def test_unix_endpoint_is_rejected_as_unsupported_on_windows(monkeypatch) -> None:
+    from mobe.core.app.application.netendpoints import endpoints
+
+    monkeypatch.setattr(endpoints.os, "name", "nt")
+    with pytest.raises(InvalidZenohEndpoints) as caught:
+        validate_zenoh_endpoints((("generated", "unixsock-stream//tmp/slot"),))
+
+    assert caught.value.invalid[0]["reason"] == "unsupported_platform"
+
+
 def test_one_shot_endpoint_source_is_distinct_from_environment(monkeypatch) -> None:
-    monkeypatch.delenv("MOBE_ZENOH_ENDPOINT_SOURCE", raising=False)
     monkeypatch.delenv("MOBE_ZENOH_LISTEN_SOURCE", raising=False)
     assert endpoint_source("MOBE_ZENOH_LISTEN") == "env"
 

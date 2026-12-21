@@ -59,7 +59,6 @@ NETWORK_ISOLATED_ENV = "MOBE_NETWORK_ISOLATED"
 ISOLATED_DEFAULT_LISTEN = "tcp/127.0.0.1:0"
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
-_ENDPOINT_SOURCE_ENV = "MOBE_ZENOH_ENDPOINT_SOURCE"
 
 
 def _endpoint_without_options(endpoint: str) -> str:
@@ -85,35 +84,52 @@ def _valid_tcp_endpoint(endpoint: str) -> bool:
         if address.count(":") != 1:
             return False
         host, port = address.rsplit(":", 1)
-    return bool(host and port.isdigit() and 0 <= int(port) <= 65535)
+    return bool(
+        host
+        and port.isascii()
+        and port.isdigit()
+        and 0 <= int(port) <= 65535
+    )
+
+
+def _zenoh_endpoint_reason(endpoint: str) -> str | None:
+    option_free = _endpoint_without_options(endpoint)
+    if option_free.startswith("tcp/"):
+        if not _valid_tcp_endpoint(option_free):
+            return "invalid_address"
+        return "options_not_allowed" if option_free != endpoint else None
+    if option_free.startswith("unixsock-stream/"):
+        if os.name == "nt":
+            return "unsupported_platform"
+        if not Path(option_free.removeprefix("unixsock-stream/")).is_absolute():
+            return "invalid_address"
+        return "options_not_allowed" if option_free != endpoint else None
+    return "unsupported_protocol"
 
 
 def is_valid_zenoh_endpoint(endpoint: str) -> bool:
     """Accept only the product's TCP and Unix stream locator forms."""
 
-    if not endpoint or endpoint != _endpoint_without_options(endpoint):
-        return False
-    if endpoint.startswith("tcp/"):
-        return _valid_tcp_endpoint(endpoint)
-    if not endpoint.startswith("unixsock-stream/") or os.name == "nt":
-        return False
-    return Path(endpoint.removeprefix("unixsock-stream/")).is_absolute()
+    return _zenoh_endpoint_reason(endpoint) is None
 
 
 def invalid_zenoh_endpoints(
     inputs: tuple[tuple[str, str], ...],
 ) -> tuple[dict[str, str], ...]:
-    """Return all invalid endpoint inputs with option text removed."""
+    """Return all invalid endpoint inputs with reasons and safe display values."""
 
     invalid: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for source, endpoint in inputs:
         safe_endpoint = _endpoint_without_options(endpoint)
         item = (source, safe_endpoint)
-        if is_valid_zenoh_endpoint(endpoint) or item in seen:
+        reason = _zenoh_endpoint_reason(endpoint)
+        if reason is None or item in seen:
             continue
         seen.add(item)
-        invalid.append({"source": source, "endpoint": safe_endpoint})
+        invalid.append(
+            {"source": source, "endpoint": safe_endpoint, "reason": reason}
+        )
     return tuple(invalid)
 
 
@@ -189,31 +205,57 @@ def reject_invalid_zenoh_endpoints(
         raise
 
 
-def validate_runtime_zenoh_endpoints(app: object, generated: tuple[str, ...]) -> bool:
+def _runtime_zenoh_endpoint_inputs(
+    app: object, generated: tuple[str, ...]
+) -> tuple[tuple[str, str], ...]:
     source = endpoint_source("MOBE_ZENOH_CONNECT")
-    inputs = (
+    return (
         *((source, endpoint) for endpoint in getattr(app, "_connect_configured", ())),
         *(("discovery", endpoint) for endpoint in getattr(app, "_connect_discovered", ())),
         *(("generated", endpoint) for endpoint in generated),
     )
-    try:
-        validate_zenoh_endpoints(inputs)
-    except InvalidZenohEndpoints as error:
-        app._log(
-            "error",
-            "zenoh",
-            "zenoh.endpoints.invalid",
-            invalidEndpoints=list(error.invalid),
-        )
+
+
+def validate_runtime_zenoh_endpoints(app: object, generated: tuple[str, ...]) -> bool:
+    invalid = invalid_zenoh_endpoints(_runtime_zenoh_endpoint_inputs(app, generated))
+    invalid_key = tuple(
+        (item["source"], item["endpoint"], item["reason"]) for item in invalid
+    )
+    previous = getattr(app, "_runtime_invalid_zenoh_endpoints", None)
+    if invalid_key:
+        if invalid_key != previous:
+            app._log(
+                "error",
+                "zenoh",
+                "zenoh.endpoints.invalid",
+                invalidEndpoints=list(invalid),
+            )
+            setattr(app, "_runtime_invalid_zenoh_endpoints", invalid_key)
         return False
+    setattr(app, "_runtime_invalid_zenoh_endpoints", None)
     return True
 
 
-def endpoint_source(name: str | None = None) -> str:
+def prepare_withdrawal_zenoh_connect(
+    app: object, generated: tuple[str, ...]
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    if validate_runtime_zenoh_endpoints(app, generated):
+        valid = generated
+    else:
+        valid = tuple(endpoint for endpoint in generated if is_valid_zenoh_endpoint(endpoint))
+        if not validate_runtime_zenoh_endpoints(app, valid):
+            return None
+    return valid, merge_endpoints(
+        getattr(app, "_connect_configured", ()),
+        valid,
+        getattr(app, "_connect_discovered", ()),
+    )
+
+
+def endpoint_source(name: str) -> str:
     """Identify one-shot CLI overrides separately from inherited environment."""
 
-    marker = _ENDPOINT_SOURCE_ENV if name is None else f"{name}_SOURCE"
-    return "flag" if os.environ.get(marker) == "flag" else "env"
+    return "flag" if os.environ.get(f"{name}_SOURCE") == "flag" else "env"
 
 
 def network_isolated_from_environment() -> bool:

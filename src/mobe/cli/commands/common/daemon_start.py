@@ -645,7 +645,6 @@ def _launch_daemon_process_locked(
             # used to be their only route to the daemon, so removing
             # persistence alone turns them into a no-op that still prints a
             # reassuring note.
-            environment.pop("MOBE_ZENOH_ENDPOINT_SOURCE", None)
             environment.pop("MOBE_ZENOH_LISTEN_SOURCE", None)
             environment.pop("MOBE_ZENOH_CONNECT_SOURCE", None)
             if listen is not None:

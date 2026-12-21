@@ -158,10 +158,44 @@ def test_invalid_runtime_endpoint_keeps_the_current_connect_set(app) -> None:
                 {
                     "source": "generated",
                     "endpoint": "tcp/127.0.0.1:not-a-port",
+                    "reason": "invalid_address",
                 }
             ]
         }
     ]
+
+
+def test_withdrawal_applies_after_dropping_an_invalid_remaining_endpoint(app) -> None:
+    application, slots, transport, events = app
+    bad = "tcp/127.0.0.1:not-a-port?secret"
+    slots.append(bad)
+
+    application._detach_zenoh_tailnet("withdrawn-tailnet")
+
+    assert transport.calls == [CONFIGURED + (SLOT0,) + DISCOVERED]
+    assert application.zenoh_connect == CONFIGURED + (SLOT0,) + DISCOVERED
+    assert application._forwarding_effective == (SLOT0,)
+    assert len(_named(events, "zenoh.endpoints.invalid")) == 1
+
+
+def test_repeated_invalid_runtime_endpoint_logs_once_until_the_set_changes_or_clears(app) -> None:
+    application, slots, _transport, events = app
+    bad = "tcp/127.0.0.1:not-a-port?secret"
+    slots.append(bad)
+
+    application._reconcile_forwarding_endpoints()
+    application._reconcile_forwarding_endpoints()
+    assert len(_named(events, "zenoh.endpoints.invalid")) == 1
+
+    slots.append("tcp/127.0.0.1:²")
+    application._reconcile_forwarding_endpoints()
+    assert len(_named(events, "zenoh.endpoints.invalid")) == 2
+
+    slots[:] = [SLOT0]
+    application._reconcile_forwarding_endpoints()
+    slots.append(bad)
+    application._reconcile_forwarding_endpoints()
+    assert len(_named(events, "zenoh.endpoints.invalid")) == 3
 
 
 def test_map_peer_remap_counter_only_advances_when_a_peers_endpoint_changes(app) -> None:
