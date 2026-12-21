@@ -47,6 +47,45 @@ def _fd_targets() -> set[str]:
     return targets
 
 
+def _driver_fd_count() -> int:
+    return sum(
+        1
+        for target in _fd_targets()
+        if "eventpoll" in target or "eventfd" in target
+    )
+
+
+def _run_callback_roundtrip() -> None:
+    endpoint = _endpoint()
+    listener = _transport(listen=[endpoint])
+    received: list[bytes] = []
+    registration = listener.subscribe(
+        "mobe/v1/inbox/actor/message",
+        lambda _key, payload, _kind, _generation: received.append(bytes(payload)),
+        17,
+    )
+    client = _transport(connect=[endpoint])
+    try:
+        client.put("mobe/v1/inbox/actor/message", b"cycle")
+        deadline = time.monotonic() + 5
+        while not received and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert received == [b"cycle"]
+    finally:
+        registration.close()
+        client.close()
+        listener.close()
+
+
+def test_repeated_transport_cycles_keep_warmed_fd_count():
+    if sys.platform != "linux":
+        pytest.skip("Linux proc fd targets are required")
+    baseline = _driver_fd_count()
+    for _ in range(3):
+        _run_callback_roundtrip()
+    assert _driver_fd_count() == baseline
+
+
 def test_engine_does_not_open_linux_io_driver():
     if sys.platform != "linux":
         pytest.skip("Linux proc fd targets are required")
