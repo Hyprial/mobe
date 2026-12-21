@@ -4,6 +4,7 @@ Restore-light methods enter the registry before the restore gate. Other
 methods pass restore and admission checks first.
 """
 from __future__ import annotations
+from collections.abc import Mapping
 import hashlib
 import os
 from typing import Any
@@ -398,7 +399,7 @@ class _IpcDispatchMixin:
             inner_method, inner_params, _trusted_message_origin="worker"
         )
 
-    def _ipc_network_exposures(self) -> Any:
+    def network_exposures(self) -> Any:
         return {
             "exposures": self._exposure_store.list(),
             "rejected": self._exposure_store.rejected(),
@@ -420,14 +421,14 @@ class _IpcDispatchMixin:
             return None
         return target, port, matches[0] if matches else None
 
-    def _ipc_network_model_gateway(self) -> dict[str, object]:
+    def network_model_gateway(self) -> dict[str, object]:
         gateway = self._verified_model_gateway()
         if gateway is None:
             return {"ready": False, "port": None, "exposurePort": None}
         _, port, exposure_port = gateway
         return {"ready": True, "port": port, "exposurePort": exposure_port}
 
-    def _ipc_network_expose(self, params) -> Any:
+    def network_expose(self, params) -> Any:
         port = params.get("port")
         target = params.get("target")
         proxy_protocol = params.get("proxyProtocol", "v2")
@@ -578,7 +579,7 @@ class _IpcDispatchMixin:
         remove()
         return []
 
-    def _ipc_network_unexpose(self, params) -> Any:
+    def network_unexpose(self, params) -> Any:
         port = params.get("port")
         if (
             not isinstance(port, int)
@@ -605,7 +606,7 @@ class _IpcDispatchMixin:
             raise DaemonRequestError(code, str(error)) from error
         return {"port": port, "removed": True, "unrevoked": unrevoked}
 
-    def _ipc_network_peer_key(self, params) -> Any:
+    def network_peer_key(self, params) -> Any:
         address = params.get("addr")
         if not isinstance(address, str) or not address:
             raise DaemonRequestError(
@@ -650,7 +651,11 @@ class _IpcDispatchMixin:
             )
         return collector.preview()
 
-    def _ipc_autoupdate_status(self) -> Any:
+    @property
+    def autoupdate_ready(self) -> bool:
+        return getattr(self, "_autoupdate", None) is not None
+
+    def autoupdate_status(self) -> Any:
         return {
             "ok": True,
             "trigger": "daemon",
@@ -665,7 +670,7 @@ class _IpcDispatchMixin:
             **self._autoupdate.settings.read(),
         }
 
-    def _ipc_autoupdate_trigger(self) -> Any:
+    def autoupdate_trigger(self) -> Any:
         triggered = self._autoupdate.trigger("ipc")
         return {
             "ok": True,
@@ -677,6 +682,9 @@ class _IpcDispatchMixin:
             ),
             "scheduler": self._autoupdate.status(),
         }
+
+    def autoupdate_configure(self, params: Mapping[str, Any]) -> Any:
+        return self._autoupdate.settings.configure(params)
 
     def _ipc_shutdown(self, params=None) -> Any:
         expected = (params or {}).get("expectedEpoch")

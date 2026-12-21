@@ -54,7 +54,7 @@ def test_the_session_response_carries_the_published_shape_and_the_pinned_catalog
         cookies = opened.reply.headers.get_list("set-cookie")
         assert len(cookies) == 2
         for line in cookies:
-            assert "; Path=/daemon; Max-Age=60; HttpOnly; SameSite=Strict" in line
+            assert line.endswith("; Path=/daemon; HttpOnly; SameSite=Strict")
             assert "Secure" not in line
 
     run_gateway(scenario, clock=FakeClock())
@@ -526,7 +526,7 @@ def test_checked_invite_is_consumed_once_by_its_gui_session():
             body={"link": "synthetic"}, headers=opened.headers(),
         )
         assert read.status == 200
-        assert read.json["result"]["expiresAtMs"] < 2**52
+        assert read.json["result"]["expiresAtMs"] == 2**52
         assert calls == ["org.join.preview"]
         assert (await confirm()).status == 200
         assert (await confirm()).status == 409

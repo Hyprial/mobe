@@ -3,8 +3,10 @@
 - These cases pin the session model of contract/gui-session/README.md sections
   3, 4, 5, 11 and 13 black-box, through the Python host started by
   ../support/python-host.ts. Each case states the contract rule it pins.
-- Lifetime cases use the 1 000 ms minimum TTL steps because an out-of-process
-  host cannot share a clock; their sleeps only ever deepen expiry.
+- Only the launch-grant cases wait, on the 1 000 ms minimum TTL. Sessions have
+  no time limit; that a view outlives the old 12 hours needs an injected clock
+  and is pinned in process, in
+  tests/shell/gui/host.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -13,44 +15,36 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   GRANT, PRINCIPAL, browserHeaders, call, cleanups, config, conforms, cookieOf,
-  host, maxAge, open, rawCall, upstream,
+  host, open, rawCall, upstream,
 } from './host-harness';
 
 
 export function registerSessionConformance(): void {
   describe('session and control lifetime (README section 4)', () => {
-    it('fixes the control expiry at mint: a refresh never extends it', async () => {
+    it('answers the fixed never value and session cookies at mint and at refresh', async () => {
       const target = await upstream();
-      const gateway = await host(config(target.endpoint, { sessionTtlMs: 3_000 }));
-      const before = Date.now();
+      const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
-      const after = Date.now();
-      expect(opened.response.status).toBe(200);
-      const expiresAt = opened.session.expiresAt as number;
-      expect(expiresAt).toBeGreaterThanOrEqual(before + 3_000);
-      expect(expiresAt).toBeLessThanOrEqual(after + 3_000);
-      for (const name of ['mobe_gui_control', 'mobe_gui_session']) {
-        expect(maxAge(opened.response, name)).toBeGreaterThanOrEqual(2);
-        expect(maxAge(opened.response, name)).toBeLessThanOrEqual(3);
-      }
-
-      await gateway.advance(1_200);
       const refreshed = await call(gateway.origin, '/daemon/session', {
         method: 'POST', body: {}, headers: {
           cookie: cookieOf(opened.cookies, 'mobe_gui_control'), 'x-mobe-view': String(opened.session.view),
         },
       });
       expect(refreshed.status).toBe(200);
-      expect(refreshed.json?.expiresAt).toBe(expiresAt);
-      expect(maxAge(refreshed, 'mobe_gui_control')).toBe(1);
-      expect(maxAge(refreshed, 'mobe_gui_session')).toBe(1);
+      for (const [response, session] of [[opened.response, opened.session], [refreshed, refreshed.json]] as const) {
+        expect(session?.expiresAt).toBe(Number.MAX_SAFE_INTEGER);
+        const lines = response.headers['set-cookie'] ?? [];
+        expect(lines).toHaveLength(2);
+        for (const line of lines) expect(line).not.toMatch(/max-age|expires/iu);
+      }
+    });
 
-      await gateway.advance(1_900);
-      const readyz = await call(gateway.origin, '/daemon/readyz', {
-        headers: browserHeaders(refreshed.json as Record<string, unknown>, cookieJoin(refreshed)),
-      });
-      expect(readyz.status).toBe(401);
-      const late = await call(gateway.origin, '/daemon/session', {
+    it('ends every session with the host process', async () => {
+      const target = await upstream();
+      const first = await host(config(target.endpoint));
+      const opened = await open(first.origin);
+      const second = await host(config(target.endpoint));
+      const late = await call(second.origin, '/daemon/session', {
         method: 'POST', body: {}, headers: {
           cookie: cookieOf(opened.cookies, 'mobe_gui_control'), 'x-mobe-view': String(opened.session.view),
         },

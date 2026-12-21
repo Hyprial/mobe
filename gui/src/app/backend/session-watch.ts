@@ -1,25 +1,25 @@
 /**
  * Same-window lifecycle: watch the host control channel for generation changes.
  * When the connection keeps a daemon.subscribe stream, the watcher does not
- * poll: each stream end, page return and session expiry costs one coalesced
+ * poll: each stream end and page return costs one coalesced
  * session/status read. A current session reopens the stream with its backoff,
  * a stale one starts recovery, and a failed read counts as a disconnect.
  * Without a stream the 1-second status poll remains (#1542).
  * A catalog hint schedules a handshake on a 0 ms timer, after the triggering
  * request delivers its receipt and can signal an explicit rotation.
  * Recovery retires adapters and clears protected UI before a new handshake,
- * retrying every second. No business operation is replayed; expiry requires a
- * new launch. Recovery has one 30-second deadline, including rotation waits
+ * retrying every second. No business operation is replayed. A session has no
+ * time limit (#1649); a host that restarted or a view that was logged out
+ * answers 401, whose code is reported as it is, and requires a new launch.
+ * Recovery has one 30-second deadline, including rotation waits
  * and handshakes. A successful handshake clears it; failures never extend it.
  */
 import {
-  BrowserBootstrapError, connectBrowserBackend, requestSessionStatus,
+  BrowserBootstrapError, connectBrowserBackend, requestSessionStatus, sessionStatusError,
   type BrowserBackendBootstrap, type BrowserSession, type BrowserSessionOptions,
 } from './browser-session';
 import { superviseStream } from './connection';
 import type { BackendTransition } from './types';
-
-const MAX_TIMER_MS = 2_147_483_647;
 
 function samePrincipal(before: BrowserSession, after: BrowserSession): boolean {
   return before.driver === 'daemon' && after.driver === 'daemon'
@@ -48,7 +48,6 @@ export function watchBrowserSession(
   let catalogChangePending = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
-  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let statusRead: Promise<boolean> | undefined;
   let unsupervise: (() => void) | undefined;
   let unsubscribe = () => {};
@@ -61,7 +60,6 @@ export function watchBrowserSession(
     stopped = true;
     clearTimeout(timer);
     clearTimeout(recoveryTimer);
-    clearTimeout(expiryTimer);
     unsubscribe();
     unsupervise?.();
     current.connection.retire();
@@ -101,7 +99,7 @@ export function watchBrowserSession(
   };
   const readStatus = async (): Promise<boolean> => {
     const response = await requestSessionStatus(current.session, options);
-    if (!response.ok) throw new BrowserBootstrapError('SESSION_UNAVAILABLE', 'the view session is unavailable', response.status);
+    if (!response.ok) throw await sessionStatusError(response);
     const body = await response.json() as { ok?: boolean; current?: boolean };
     if (body.ok !== true || typeof body.current !== 'boolean') throw new BrowserBootstrapError('SESSION_INVALID_RESPONSE', 'the host session response is invalid');
     return body.current;
@@ -131,10 +129,6 @@ export function watchBrowserSession(
   const attach = () => {
     unsubscribe = current.subscribeTransition(transition);
     unsupervise = superviseStream(current.connection, check);
-    clearTimeout(expiryTimer);
-    expiryTimer = streaming()
-      ? setTimeout(() => { void check(); }, Math.min(MAX_TIMER_MS, Math.max(0, current.session.expiresAt - Date.now())))
-      : undefined;
   };
   const waitingForRotation = () => recovery === 'rotation';
   const tick = async () => {

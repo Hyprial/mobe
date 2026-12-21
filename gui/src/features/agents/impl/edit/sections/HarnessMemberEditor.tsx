@@ -45,7 +45,7 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
   return (
     <Dialog
       open
-      title={`harness 成员 ${editor.ref}`}
+      title={editor.displayName}
       description="一个 harness 成员是一个 AI 宿主进程。模型来自网关里已登录的 provider；mobe 不保存 Key。"
       onClose={actions.onCloseEditor}
       actions={dialogActions}

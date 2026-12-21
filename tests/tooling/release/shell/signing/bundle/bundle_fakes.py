@@ -664,6 +664,7 @@ def make_seed(app: Path) -> str:
     inputs = {
         "sourceCommit": COMMIT,
         "target": TARGET,
+        "track": "stable",
         "pythonVersion": "3.12.13",
         "uvVersion": "0.11.7",
         "wheel": SEED_WHEEL,

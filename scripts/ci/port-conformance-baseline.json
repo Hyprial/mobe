@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "path": "src/mobe/core/app/daemon_wiring/__init__.py",
+      "rule": "reportCallIssue",
+      "message": "Object of type \"ModuleType\" is not callable",
+      "count": 2
+    }
+  ]
+}

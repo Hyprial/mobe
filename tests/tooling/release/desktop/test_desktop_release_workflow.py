@@ -229,3 +229,18 @@ def test_wait_deadline_matches_the_publish_job_budget() -> None:
         if isinstance(target, ast.Name)
     }
     assert jobs()["publish"]["timeout-minutes"] * 60 == constants["ACTIVE_MAX_POLLS"] * constants["POLL_SECONDS"]
+
+
+@pytest.mark.parametrize("mode,suffix", [("formal", ""), ("candidate", "-candidate")])
+def test_package_clients_publishes_each_signing_mode_under_the_tag_release_desktop_reads(tmp_path: Path, mode, suffix) -> None:
+    clients = policy.load((policy.gate_path().parent / "package-clients.yml").read_text(encoding="utf-8"))
+    (step,) = [step for step in policy.jobs_of(clients)["release"]["steps"]
+               if step.get("name") == "Publish prerelease to GitHub Releases"]
+    head = step["run"].split('notes="$RUNNER_TEMP/release-notes.md"', 1)[0]
+    result = subprocess.run(
+        ["bash", "-c", head + 'printf "%s" "$tag"'], capture_output=True, text=True, check=True, timeout=30,
+        env={"PATH": os.environ["PATH"], "MOBE_RELEASE_TRACK": "stable", "SHORT_SHA": "abc1234", "SIGNING_MODE": mode},
+    )
+    assert result.stdout == f"clients-stable-abc1234{suffix}"
+    source = (Path(__file__).resolve().parents[4] / "scripts/ci/desktop_release.py").read_text(encoding="utf-8")
+    assert 'f"clients-stable-{source_sha[:7]}" + ("-candidate" if macos_signing == "candidate" else "")' in source

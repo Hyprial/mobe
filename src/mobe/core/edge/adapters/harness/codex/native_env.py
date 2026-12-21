@@ -15,6 +15,14 @@
 #   and update time) plus its .lock at the native root after the first turn.
 #   Both are runtime state like history.jsonl, so they are admitted by exact
 #   name; without them every relaunch after one turn was refused.
+# - 2026-12-21 (#1663): codex-cli 0.178.0 on macOS, measured with a real
+#   stop and start after one turn, leaves turn_metadata_<n>.sqlite (plus -shm
+#   and -wal) at the native root and tmp/arg0-macos/codex-arg0<6 characters>/
+#   holding .lock, apply_patch and applypatch. Both are runtime state. The
+#   macOS directory takes the same six-character name and the same alias
+#   target check as arg0-linux; other names stay refused. No file in this
+#   repository tracks the Codex version in use, so these names must be
+#   rechecked by hand on every Codex upgrade (KP-480).
 """Codex agent-home projection, native-load validation, thread config
 and turn-result parsing helpers."""
 from __future__ import annotations
@@ -66,21 +74,18 @@ from mobe.core.edge.adapters.harness.codex.projection import (
 )
 
 _CODEX_MUTABLE_ROOT_FILE = re.compile(
-    r"(?:state|logs|goals|memories|queue|thread_history)_\d+\.sqlite(?:-shm|-wal)?\Z"
+    r"(?:state|logs|goals|memories|queue|thread_history|turn_metadata)_\d+\.sqlite(?:-shm|-wal)?\Z"
 )
 
 # Codex 0.157+ keeps an arg0 dispatch directory in CODEX_HOME across runs:
 # one regular .lock file plus alias symlinks that resolve to the executable
 # this daemon launches. Linux adds ``codex-linux-sandbox`` on top of the three
 # aliases seen on macOS. Anything else under tmp/ stays refused.
-_CODEX_ARG0_ENTRY = re.compile(r"tmp/(?:arg0/codex-arg0[A-Za-z0-9]+|arg0-linux/codex-arg0[A-Za-z0-9]{6})/(?P<name>[^/]+)\Z")
+_CODEX_ARG0_ENTRY = re.compile(r"tmp/(?:arg0/codex-arg0[A-Za-z0-9]+|arg0-(?:linux|macos)/codex-arg0[A-Za-z0-9]{6})/(?P<name>[^/]+)\Z")
 _CODEX_TUI_BOOT_CONFIG = b'[tui]\nscreen_reader_detection_done = true\n'
 _CODEX_TUI_REFERENCE = re.compile(r'tui-thread-reference-capabilities/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\Z', re.ASCII)
 _CODEX_ARG0_ALIASES = frozenset(
     {"apply_patch", "applypatch", "codex-execve-wrapper", "codex-linux-sandbox"}
-)
-_CODEX_MACOS_ARG0_LOCK = re.compile(
-    r"tmp/arg0-macos/codex-arg0[A-Za-z0-9]{6}/\.lock\Z"
 )
 _CODEX_MUTABLE_FILES = frozenset(
     {
@@ -129,7 +134,6 @@ def _allowed_codex_mutable_file(relative: str) -> bool:
     return (
         relative in _CODEX_MUTABLE_FILES
         or _CODEX_MUTABLE_ROOT_FILE.fullmatch(relative) is not None
-        or _CODEX_MACOS_ARG0_LOCK.fullmatch(relative) is not None
         or relative.startswith(_CODEX_MUTABLE_PREFIXES)
     )
 

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mobe track release manifest",
+  "description": "One internal or nightly release of one commit on all five platforms. Encoded with sorted keys, two-space indent and one trailing newline; it holds no wall-clock field, so a retried publication writes the same bytes. Only a complete manifest is published, at https://dl.hyprial.com/release/<track>/<version>/release-manifest.json, after the wheels and before release/<track>.json; an incomplete one stays an artifact of its track-release run. A part is failed unless its conclusion is success; status is complete exactly when failed is empty. Writer: scripts/ci/track_manifest.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "track", "sourceCommit", "version", "status", "failed", "parts"],
+  "properties": {
+    "schema": {"const": "mobe-track-release@1"},
+    "track": {"enum": ["internal", "nightly"]},
+    "sourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "version": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)+\\+g[0-9a-f]{7}$"},
+    "status": {"enum": ["complete", "incomplete"]},
+    "failed": {"type": "array", "uniqueItems": true, "items": {"enum": ["wheels", "clients", "ios"]}},
+    "parts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wheels", "clients", "ios"],
+      "properties": {
+        "wheels": {"$ref": "#/$defs/wheels"},
+        "clients": {"$ref": "#/$defs/clients"},
+        "ios": {"$ref": "#/$defs/ios"}
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "integer", "minimum": 1},
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "notDispatched": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workflow", "runId", "runAttempt", "conclusion"],
+      "properties": {
+        "workflow": {"type": "string"},
+        "runId": {"type": "null"},
+        "runAttempt": {"type": "null"},
+        "conclusion": {"const": "not-dispatched"}
+      }
+    },
+    "unsuccessful": {
+      "description": "A run that is still in progress or did not succeed; a resume waits for it or reruns its failed jobs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workflow", "runId", "runAttempt", "conclusion"],
+      "properties": {
+        "workflow": {"type": "string"},
+        "runId": {"$ref": "#/$defs/id"},
+        "runAttempt": {"$ref": "#/$defs/id"},
+        "conclusion": {"type": "string", "minLength": 1, "not": {"enum": ["success", "not-dispatched"]}}
+      }
+    },
+    "wheels": {
+      "oneOf": [
+        {"allOf": [{"$ref": "#/$defs/notDispatched"}, {"properties": {"workflow": {"const": "wheel-release.yml"}}}]},
+        {"allOf": [{"$ref": "#/$defs/unsuccessful"}, {"properties": {"workflow": {"const": "wheel-release.yml"}}}]},
+        {
+          "description": "The successful wheel stage; the publication binds the same run, attempt, artifact and SHA256SUMS digest.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workflow", "runId", "runAttempt", "conclusion", "artifactId", "sha256sums"],
+          "properties": {
+            "workflow": {"const": "wheel-release.yml"},
+            "runId": {"$ref": "#/$defs/id"},
+            "runAttempt": {"$ref": "#/$defs/id"},
+            "conclusion": {"const": "success"},
+            "artifactId": {"$ref": "#/$defs/id"},
+            "sha256sums": {"$ref": "#/$defs/digest"}
+          }
+        }
+      ]
+    },
+    "clients": {
+      "oneOf": [
+        {"allOf": [{"$ref": "#/$defs/notDispatched"}, {"properties": {"workflow": {"const": "package-clients.yml"}}}]},
+        {"allOf": [{"$ref": "#/$defs/unsuccessful"}, {"properties": {"workflow": {"const": "package-clients.yml"}}}]},
+        {
+          "description": "The successful package-clients run; files are the installers of its clients-<track>-<sha7> prerelease, each checked against SHA256SUMS and the asset digest GitHub reports.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workflow", "runId", "runAttempt", "conclusion", "artifactId", "platforms", "prerelease", "files"],
+          "properties": {
+            "workflow": {"const": "package-clients.yml"},
+            "runId": {"$ref": "#/$defs/id"},
+            "runAttempt": {"$ref": "#/$defs/id"},
+            "conclusion": {"const": "success"},
+            "artifactId": {"$ref": "#/$defs/id"},
+            "platforms": {"const": ["macos", "windows", "linux", "android"]},
+            "prerelease": {"type": "string", "pattern": "^clients-(internal|nightly)-[0-9a-f]{7}$"},
+            "files": {
+              "type": "array",
+              "minItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["platform", "arch", "kind", "filename", "bytes", "sha256", "signing"],
+                "properties": {
+                  "platform": {"enum": ["macos", "windows", "linux", "android"]},
+                  "arch": {"type": ["string", "null"]},
+                  "kind": {"type": ["string", "null"]},
+                  "filename": {"type": "string", "pattern": "^[^/]+$"},
+                  "bytes": {"$ref": "#/$defs/id"},
+                  "sha256": {"$ref": "#/$defs/digest"},
+                  "signing": {"type": "object", "description": "The platform's signing record as package-clients wrote it in clients-manifest.json."}
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ios": {
+      "oneOf": [
+        {"allOf": [{"$ref": "#/$defs/notDispatched"}, {"properties": {"workflow": {"const": "testflight.yml"}}}]},
+        {"allOf": [{"$ref": "#/$defs/unsuccessful"}, {"properties": {"workflow": {"const": "testflight.yml"}}}]},
+        {
+          "description": "The successful TestFlight upload; buildNumber is <runNumber>.<runAttempt>, marketingVersion is the version without +g<sha7>.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workflow", "runId", "runAttempt", "conclusion", "runNumber", "buildNumber", "marketingVersion"],
+          "properties": {
+            "workflow": {"const": "testflight.yml"},
+            "runId": {"$ref": "#/$defs/id"},
+            "runAttempt": {"$ref": "#/$defs/id"},
+            "conclusion": {"const": "success"},
+            "runNumber": {"$ref": "#/$defs/id"},
+            "buildNumber": {"type": "string", "pattern": "^[1-9][0-9]*\\.[1-9][0-9]*$"},
+            "marketingVersion": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)+$"}
+          }
+        }
+      ]
+    }
+  }
+}

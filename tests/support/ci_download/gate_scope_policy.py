@@ -61,6 +61,15 @@ context is matched as a whole word wherever a string of the file carries it:
 writes R2 and the GitHub Release is still wheel-release's publish job and
 its gates.
 
+The dispatch-only five-platform orchestrator, track-release.yml (coordinator
+2026-12-21, #1605), holds actions: write in its build and commit jobs to
+dispatch, wait for and rerun wheel-release, package-clients and testflight. The
+exception is again the whole shape: this file, these two jobs with their exact
+guards, workflow_dispatch as the only trigger, contents: read at the top level
+and no secret anywhere. Adding a schedule takes this shape away until the owner
+approves the new one. R2, the Releases and the signing secrets stay with the
+dispatched workflows.
+
 contributing-rules.yml is held to the same whole-word match (KP-256 step 2
 review): it must reference no secret in any spelling, because the check
 runs with the run token only. An earlier check looked for the substring
@@ -410,6 +419,8 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
         ("pypi-publish.yml", "candidate"): {("actions", "read")},
         ("wheel-release.yml", "publish"): {("actions", "read"), ("contents", "write")},
         ("package-clients.yml", "release"): {("contents", "write")},
+        ("package-clients.yml", "admit"): {("contents", "read"), ("actions", "read")},
+        ("testflight.yml", "admit"): {("contents", "read"), ("actions", "read")},
         ("release-nightly-promote.yml", "admit"): {("actions", "read")},
         ("release-nightly-promote.yml", "publish"): {("actions", "read"), ("actions", "write"), ("checks", "read")},
         ("release-desktop.yml", "admit"): {("contents", "read"), ("actions", "read")},
@@ -448,6 +459,28 @@ def scheduled_publication_grant_allowed(document: dict[str, Any], name: str, job
     return (
         trigger_names(document) == {"schedule", "workflow_dispatch"}
         and job.get("if") == SCHEDULED_PUBLICATION_GUARD
+        and document.get("permissions") == {"contents": "read"}
+        and not any(SECRET_CONTEXT.search(text) for text in strings_of(document))
+    )
+
+
+DISPATCH_ORCHESTRATOR_JOBS = {
+    ("track-release.yml", "build"): "github.ref == 'refs/heads/dev'",
+    ("track-release.yml", "commit"): (
+        "github.ref == 'refs/heads/dev' && !inputs.dry_run && needs.build.outputs.status == 'complete'"
+    ),
+}
+
+
+def dispatch_orchestrator_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
+    """Return whether actions: write belongs to the registered dispatch-only orchestrator."""
+
+    guard = DISPATCH_ORCHESTRATOR_JOBS.get((name, job_name))
+    if guard is None or (scope, level) != ("actions", "write"):
+        return False
+    return (
+        trigger_names(document) == {"workflow_dispatch"}
+        and job.get("if") == guard
         and document.get("permissions") == {"contents": "read"}
         and not any(SECRET_CONTEXT.search(text) for text in strings_of(document))
     )
@@ -551,6 +584,8 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
             if release_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if scheduled_publication_grant_allowed(document, name, job_name, job, scope, level):
+                continue
+            if dispatch_orchestrator_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if issue_rollup_grant_allowed(document, name, job_name, job, scope, level):
                 continue
@@ -716,7 +751,7 @@ def nightly_workflow_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
     for job_name, job in jobs.items():
         if job_name.casefold() in {"gate", "contributing-rules"} or str(job.get("name", "")).strip().casefold() in {"gate", "contributing-rules"}:
             found.append(Finding(name, 0, f"nightly defines reserved job {job_name!r}"))
-        if job_name in {"nightly-static", "nightly-pytest", "nightly-summary"} and job.get("runs-on") != "ubuntu-latest":
+        if job_name in {"nightly-static", "nightly-pytest", "nightly-conformance", "nightly-summary"} and job.get("runs-on") != "ubuntu-latest":
             found.append(Finding(name, 0, f"job {job_name} must use the GitHub-hosted ubuntu-latest runner"))
         for index, step in enumerate(job.get("steps") or []):
             if isinstance(step, dict) and step.get("continue-on-error") not in {None, False, "false", "False", "FALSE"}:
@@ -770,11 +805,11 @@ def nightly_workflow_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
         if run_script.count('-m "not gui_acceptance"') != 1:
             found.append(Finding(name, 0, "nightly shard runner must use exactly one not gui_acceptance marker"))
     summary = jobs.get("nightly-summary") or {}
-    if summary.get("if") != "always()" or set(as_list(summary.get("needs"))) != {"nightly-static", "nightly-pytest"}:
-        found.append(Finding(name, 0, "nightly-summary must always require static and pytest"))
+    if summary.get("if") != "always()" or set(as_list(summary.get("needs"))) != {"nightly-static", "nightly-pytest", "nightly-conformance"}:
+        found.append(Finding(name, 0, "nightly-summary must always require static, pytest and conformance"))
     summary_run = str((summary.get("steps") or [{}])[0].get("run", ""))
-    if "STATIC=success" not in summary_run or "PYTEST=success" not in summary_run:
-        found.append(Finding(name, 0, "nightly-summary must require success from both jobs"))
+    if any(marker not in summary_run for marker in ("STATIC=success", "PYTEST=success", "CONFORMANCE=success")):
+        found.append(Finding(name, 0, "nightly-summary must require success from every job"))
     return found
 
 

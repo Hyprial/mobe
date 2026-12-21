@@ -11036,6 +11036,9 @@
             "conversationId": "c.conversationoneaaaaaaaaaaa"
           },
           {
+            "agents": true
+          },
+          {
             "conversationId": "c.conversationoneaaaaaaaaaaa"
           },
           {}
@@ -11048,6 +11051,10 @@
           "type": "object"
         },
         "properties": {
+          "agents": {
+            "default": false,
+            "type": "boolean"
+          },
           "conversationId": {
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
             "type": "string"
@@ -11096,6 +11103,20 @@
             "seq": 2,
             "type": "history",
             "version": "v2"
+          }
+        },
+        {
+          "description": "Reread the agent directory",
+          "kind": "success",
+          "name": "agents",
+          "params": {
+            "agents": true
+          },
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "seq": 2,
+            "type": "agents"
           }
         },
         {

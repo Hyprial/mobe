@@ -29,7 +29,6 @@ def host_config(**overrides: Any) -> HostConfig:
         handoff_path=None,
         publication_path=None,
         launch_ttl_ms=60_000,
-        session_ttl_ms=60_000,
         max_sessions=8,
     )
     return replace(base, **overrides)

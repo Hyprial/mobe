@@ -20,6 +20,7 @@ import type { InvitePreview, JoinStep, OrgResult, OrgSummary } from '../domain/t
 import { useCountdown } from '../request/use-countdown';
 import {
   normalizeOrgAddressInput,
+  parseOrgAddressInput,
   validateInviteLink,
   validateOrgAddress,
   validateOrgName,
@@ -78,6 +79,16 @@ export interface OrgPillController {
   readonly onToggle: () => void;
   readonly onJoinOrCreate?: () => void;
   readonly onRetry: () => void;
+}
+
+export function useCurrentInviteOrg(currentOrgId: string | null): OrgSummary | null {
+  const { snapshot, refusal, tabShown } = useOrgDomain();
+  if (snapshot.status !== 'ready' || refusal('createInvite') !== null || !tabShown('invites')) return null;
+  const id = currentOrgId ?? snapshot.currentOrgId;
+  const org = snapshot.orgs?.find(row => row.id === id);
+  if (!org || org.role !== 'owner' || org.lifecycle !== 'active' || org.namePending || org.legacyActive
+      || org.authorityDevice === false || (org.authority && org.authority.syncState !== 'ready')) return null;
+  return org;
 }
 
 export function useOrgPill(shell: OrgEntryShell): OrgPillController {
@@ -176,6 +187,7 @@ export interface OrgDialogController {
   readonly outcome: OrgDialogOutcome | null;
   readonly pending: { readonly remaining: number; readonly requestId?: string } | null;
   readonly requestUnknown: boolean;
+  readonly existingMembership: string | null;
   readonly cooldown: number;
   readonly joined: OrgSummary | null;
   readonly onMode: (mode: OrgDialogMode) => void;
@@ -209,6 +221,14 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   const unknownRequest = mode === 'request' && continuation?.kind === 'unknown' ? continuation : null;
   const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
   const [joined, setJoined] = useState<OrgSummary | null>(null);
+  const requestedId = mode === 'request' && !busy && !joined && domain.snapshot.status === 'ready'
+    ? parseOrgAddressInput(draft)?.orgId
+    : undefined;
+  const existingMembership = requestedId === undefined ? undefined : domain.snapshot.orgs?.find((org) =>
+    org.id === `group-${requestedId}` && org.spaceId === requestedId && org.lifecycle === 'active' && !org.legacyActive
+    && (org.role === 'owner' || org.role === 'member') && !org.namePending
+    && org.authority?.syncState !== 'waiting-for-sync' && org.authority?.syncState !== 'pending',
+  );
   const pendingRemaining = useCountdown(pending?.until ?? null);
   const cooldown = useCountdown(rateLimitUntil);
   const inFlight = useRef(false);
@@ -335,7 +355,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
 
   const submitRequest = async (address: string) => {
     const requestJoin = domain.labelled(ORG_COPY.requestJoin).requestJoin;
-    if (!requestJoin || inFlight.current || joined ||
+    if (!requestJoin || inFlight.current || joined || existingMembership ||
         (pending?.until ?? 0) > Date.now() || (rateLimitUntil ?? 0) > Date.now()) return;
     const normalizedAddress = normalizeOrgAddressInput(address);
     if (normalizedAddress === null) {
@@ -423,6 +443,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     outcome: unknownRequest ? { tone: 'unknown', text: unknownRequest.text } : outcome,
     pending: pending ? { remaining: pendingRemaining, requestId: pending.requestId } : null,
     requestUnknown: unknownRequest !== null,
+    existingMembership: existingMembership?.name ?? null,
     cooldown: mode === 'request' ? cooldown : 0,
     joined,
     onMode: (next) => {
@@ -443,6 +464,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
       }
       setDraft(text);
       setFieldError(null);
+      if (mode === 'request' && !cooldown) setOutcome(null);
       if (mode === 'request' && continuation && normalizeOrgAddressInput(text) !== continuation.address) {
         setContinuation(null);
       }

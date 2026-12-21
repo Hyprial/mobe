@@ -99,14 +99,14 @@ as absent (section 6).
 
 | Value | Carrier | Rotates |
 |---|---|---|
-| control id | cookie `mobe_gui_control` | never during a view; revoked on logout and expiry |
+| control id | cookie `mobe_gui_control` | never during a view; revoked on logout |
 | business session id | cookie `mobe_gui_session` | every handshake |
 | view proof | header `x-mobe-view`; browser `sessionStorage` | never; a refresh must return the same view |
 | generation | header `x-mobe-generation` | every handshake |
 | CSRF | header `x-mobe-csrf` | every handshake |
 
-Both cookies: `Path=/daemon; Max-Age=<seconds, at least 1>; HttpOnly; SameSite=Strict`, no
-`Secure` (loopback HTTP), no `Domain`. Values are percent-encoded; tokens are 32 random bytes,
+Both cookies: `Path=/daemon; HttpOnly; SameSite=Strict`, no `Secure` (loopback HTTP), no
+`Domain`, no `Max-Age` and no `Expires` (see Lifetime). Values are percent-encoded; tokens are 32 random bytes,
 base64url, compared in constant time. Cookie parsing: the `Cookie` header is split on `;`,
 each pair on its first `=`; a pair without a name, or with an empty value, is skipped; for a
 duplicated name the first non-skipped value wins (a later duplicate is never decoded); an
@@ -118,24 +118,27 @@ undecodable first value is 400 `INVALID_REQUEST`.
   view, a new generation and a new CSRF value. A refresh that is refused (for example because
   the upstream probe fails) changes nothing: the earlier business session stays live.
 - Sessions are in memory. A host restart ends them; durable state stays in the daemon.
-- Logout revokes the session and the control and expires both cookies: `Max-Age=0`, empty
+- Logout revokes the session and the control and clears both cookies: `Max-Age=0`, empty
   value, same `Path`, `HttpOnly` and `SameSite` attributes.
 - Capacity (default 32) is defensive: one host has one grant and so one control, and refresh
   revokes before it issues, so 429 `SESSION_CAPACITY` is unreachable over HTTP. It is pinned by
   unit tests, not by the HTTP suite.
 
-**Lifetime.** `sessionTtl` defaults to 12 h and is between 1 s and 24 h.
+**Lifetime.** Sessions do not expire by time. A control and its business sessions live until
+one of these happens:
 
-- The control's expiry is fixed at mint: `control.expiresAt = mintTime + sessionTtl`. A refresh
-  MUST NOT extend it. A refresh presented after it is 401 `SESSION_REQUIRED`.
-- Every business session, at mint and at each refresh, gets
-  `expiresAt = min(now + sessionTtl, control.expiresAt)`. The response's `expiresAt` is that
-  value in epoch milliseconds, so every refresh returns the same `expiresAt` as the mint did,
-  and a view lives at most one `sessionTtl` from its grant, however often it refreshes.
-- A session or control is expired when `expiresAt <= now`.
-- Each cookie's `Max-Age` is the time remaining to the expiry of the value it carries
-  (control cookie: the control's; session cookie: the session's) as whole seconds rounded
-  down, never less than 1, computed when the response is built.
+- the host process exits or restarts (sessions are in memory);
+- the user logs out of the view (`POST /daemon/session/logout`), which ends both.
+
+A refresh or an authority change (section 11) retires a business session but keeps the control,
+so the view refreshes and goes on, however long ago it was minted. There is no idle limit and no
+renewal.
+
+- `expiresAt` is a required v1 field, so it stays in `sessionResponse` and `attachResponse`. Its
+  value is always `9007199254740991` (the largest integer a JSON client reads exactly), which
+  means "never". A client MUST NOT schedule anything from it.
+- Both cookies are session cookies: no `Max-Age` and no `Expires`. The view proof lives in
+  `sessionStorage`, so a cookie that outlived the browser session could not be used anyway.
 
 ## 5. Routes
 
@@ -145,12 +148,12 @@ All `/daemon/*` routes first run the checks of section 5.1.
 |---|---|---|
 | `POST /daemon/session` body `{"grant":"..."}` | Origin | check the grant, probe the upstream, consume the grant, remove launch files, mint control and business sessions. Body: `sessionResponse` (see corpus). Two `Set-Cookie`. |
 | `POST /daemon/session` body `{}` | Origin, control cookie, `x-mobe-view` | probe the upstream, refresh as in section 4. Same body and cookies. |
-| `POST /daemon/session/status` body `{}` | Origin, control cookie, `x-mobe-view` | `{"current": bool}`: is the presented session cookie and generation the live one for this control. Read-only: it does not contact the upstream. `false` when the session cookie is absent, retired or expired; 401 when the control proof is missing or wrong. |
-| `POST /daemon/session/logout` | Origin, session cookie, `x-mobe-view`, `x-mobe-generation`, `x-mobe-csrf` | revoke session and control, expire both cookies, `{"revoked": true}` |
+| `POST /daemon/session/status` body `{}` | Origin, control cookie, `x-mobe-view` | `{"current": bool}`: is the presented session cookie and generation the live one for this control. Read-only: it does not contact the upstream. `false` when the session cookie is absent or retired; 401 when the control proof is missing or wrong. |
+| `POST /daemon/session/logout` | Origin, session cookie, `x-mobe-view`, `x-mobe-generation`, `x-mobe-csrf` | revoke session and control, clear both cookies, `{"revoked": true}` |
 | `GET /daemon/readyz` | session cookie, view, generation; optional digest pin | the upstream's readiness, relayed (the Contract Mock driver synthesises it from the session pin) |
 | `GET /daemon/request` | same | the upstream's catalog, query preserved (the Contract Mock driver synthesises it from the pin) |
 | `POST /daemon/request/{method}` | same, plus CSRF when the pinned catalog says `mutates` | the method call, relayed as bytes, query preserved |
-| `POST /daemon/session/attach` body `{}` (only with developer tools, section 12) | Origin, control cookie, session cookie, `x-mobe-view` | `{generation, csrf, expiresAt}` of the live business session of that control (`attachResponse`). It contacts no upstream, rotates nothing and sets no cookie. 401 `SESSION_REQUIRED` when the control proof is missing or wrong, or the session cookie is absent, retired, expired or not of that control. |
+| `POST /daemon/session/attach` body `{}` (only with developer tools, section 12) | Origin, control cookie, session cookie, `x-mobe-view` | `{generation, csrf, expiresAt}` of the live business session of that control (`attachResponse`). It contacts no upstream, rotates nothing and sets no cookie. 401 `SESSION_REQUIRED` when the control proof is missing or wrong, or the session cookie is absent, retired or not of that control. |
 | `GET /daemon/openapi.json` (only with developer tools and the daemon driver) | session cookie, view, generation | the upstream's request schema, projected: only the paths `/daemon/request` and `/daemon/request/*`; no `security`, no `servers`, no `components.securitySchemes`. The query is dropped. A non-200 upstream answer is reported like a failed probe (section 10). |
 | any other `/daemon/{anything else}` | none | 404 `METHOD_NOT_FOUND` |
 
@@ -173,8 +176,11 @@ During a scope switch, one replacement per view can wait up to 500 ms for the pr
 stream to release its slot. This wait opens no upstream connection. The host returns
 429 `HTTP_BUSY` if capacity is still unavailable or another replacement is already waiting.
 It rechecks the session before forwarding each event and closes
-on disconnect, expiry, rotation or authority change. Only errors before the first validated
+on disconnect, logout, rotation or authority change. Only errors before the first validated
 frame use JSON. Stream responses carry no content length and use `Cache-Control: no-store`.
+A browser may send `agents: true` to receive `agents` notices. The host relays them like any
+other notice and never adds the parameter. The host's own internal stream, which is outside
+the per-view and per-host limits above, does not ask for them.
 See the [subscription contract](../daemon-request/README.md).
 
 **Query strings.** `GET /daemon/readyz` drops the query: the upstream sees `GET /readyz`.
@@ -230,13 +236,13 @@ authenticates before it looks at the body (the same call is 401); an unknown met
 wrong digest is 404; a non-callable one with a wrong digest is 409 `METHOD_NOT_CALLABLE`; a
 wrong digest on a mutating method without CSRF is `CATALOG_MISMATCH`; a missing CSRF on a call
 with a `text/plain` body is `CSRF_REJECTED`. Authenticate means: a session cookie, view and
-generation (section 4): unknown, expired, revoked or view-mismatched session is 401
+generation (section 4): unknown, revoked or view-mismatched session is 401
 `SESSION_REQUIRED`, a live session with a different generation is 403 `GENERATION_REJECTED`;
 a wrong view together with a wrong generation is 401. Logout does not look at the catalog
 digest.
 
 A successful `org.join.preview` binds the returned operation to the authenticated session.
-Its expiry is the earlier of the upstream deadline and the session expiry. The host retains
+Its expiry is the upstream deadline. The host retains
 at most 64 operations per session, evicting the oldest first. An expired preview or a
 confirmation without exactly one live `operationId` returns 409 `INVITE_INVALID` with
 `not-dispatched` and no catalog digest. Confirmation consumes the operation before relay.
@@ -607,3 +613,9 @@ the reference host's choice there is the contract, so that a later host does not
   authority"; no code, status, key or order changed.
 - 2026-12-18, #1287 adds paired backend hints on daemon relays and optional
   `catalog.backendPhase` on a verified handshake. The session contract version stays 1.
+- 2026-12-21, #1649: sessions no longer expire by time (owner decision,
+  [d-gui-session-no-expiry](../../docs/reference/decisions.md#d-gui-session-no-expiry)).
+  `sessionTtl` and the rule that a refresh must not extend it are gone, and the cookies carry no
+  `Max-Age`. `expiresAt` keeps its name, type and place with one fixed value, because removing a
+  field is breaking (section 13); a client built before this change reads it as a far-future
+  time. No route, header, status or code changed, so the integer version stays 1.

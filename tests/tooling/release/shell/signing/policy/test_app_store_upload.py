@@ -63,7 +63,7 @@ def test_the_workflow_is_a_dev_dispatch_with_a_verified_ancestor_ref() -> None:
     admit = workflow["jobs"]["admit"]
     assert admit["if"] == "github.ref == 'refs/heads/dev'" and "environment" not in admit
     assert admit["steps"][0]["with"] == {"fetch-depth": 0, "persist-credentials": False}
-    verify = admit["steps"][1]["run"]
+    verify = next(step for step in admit["steps"] if step.get("id") == "verify")["run"]
     for needle in ('[[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || exit 1', 'git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA" || exit 1',
                    'git show "$TARGET:VERSION"', "printf 'marketing_version=%s\\n' \"${BASH_REMATCH[1]}\""):
         assert needle in verify, needle

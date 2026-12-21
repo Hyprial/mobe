@@ -2,7 +2,9 @@
 # - Owner 2026-12-15 moves the timer to nightly-auto. Standalone dispatch
 #   still tests the selected ref. Dispatch on dev may pin an earlier dev
 #   commit, so the run name records the tested checkout, even across pushes.
-# - Both static and all four shards must check out the same tested commit.
+# - nightly-conformance (2026-12-21, #1677) always runs the native engine
+#   suite, as the gate job does for engine changes; it has no path selection.
+# - Static, conformance and all four shards must check out the same tested commit.
 #   Keep the full-suite checks and independent non-cancelling queue.
 name: nightly-full
 run-name: nightly-full ${{ inputs.sha || github.sha }}
@@ -65,6 +67,8 @@ jobs:
           done
       - name: Install the locked environment
         run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
+      - name: Port conformance (pyright)
+        run: uv run --locked --no-sync python scripts/ci/check_port_conformance.py
       - name: Ruff
         run: uv run --locked --no-sync ruff check .
       - name: Compile every Python file
@@ -217,18 +221,76 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  nightly-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tested commit
+        env:
+          REQUESTED_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_SHA" ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/dev || ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::a pinned full run requires dev and a full SHA"
+              exit 1
+            fi
+            git merge-base --is-ancestor "$REQUESTED_SHA" origin/dev
+            git checkout --detach "$REQUESTED_SHA"
+          fi
+          test "$(git rev-parse HEAD)" = "${REQUESTED_SHA:-$GITHUB_SHA}"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install the locked environment and the free-threaded interpreter
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          uv python install 3.14t
+      - name: Build both conformance engines
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh --free-threaded --conformance
+          bash scripts/build/build_native_engine.sh --conformance
+      - name: Run the conformance suite on native
+        run: |
+          set -euo pipefail
+          MOBE_CONFORMANCE_FT_PYTHON="$(uv python find 3.14t)"
+          export MOBE_CONFORMANCE_FT_PYTHON
+          export MOBE_CONFORMANCE_FT_PATH="${PWD}/crates/target-ft/stage"
+          uv run --locked --no-sync pytest conformance/actor_engine --actor-backend=native -q \
+            -p no:cacheprovider --verdict-json="${RUNNER_TEMP}/native-verdict.json"
+      - name: Run the engine port tests on the conformance build
+        run: |
+          set -euo pipefail
+          uv run --locked --no-sync pytest tests/kernel/actors/port -q -rs \
+            -p no:cacheprovider --junitxml="${RUNNER_TEMP}/native-port.xml"
+      - name: Require the verdict and no skipped port test
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/native_conformance.py verify \
+            --selected true \
+            --verdict "${RUNNER_TEMP}/native-verdict.json" \
+            --junit "${RUNNER_TEMP}/native-port.xml"
+
   nightly-summary:
     if: always()
-    needs: [nightly-static, nightly-pytest]
+    needs: [nightly-static, nightly-pytest, nightly-conformance]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require static and pytest success
+      - name: Require static, pytest and conformance success
         env:
           STATIC: ${{ needs.nightly-static.result }}
           PYTEST: ${{ needs.nightly-pytest.result }}
+          CONFORMANCE: ${{ needs.nightly-conformance.result }}
         run: |
           set -euo pipefail
-          echo "static=${STATIC} pytest=${PYTEST}"
+          echo "static=${STATIC} pytest=${PYTEST} conformance=${CONFORMANCE}"
           test "STATIC=${STATIC}" = STATIC=success
           test "PYTEST=${PYTEST}" = PYTEST=success
+          test "CONFORMANCE=${CONFORMANCE}" = CONFORMANCE=success

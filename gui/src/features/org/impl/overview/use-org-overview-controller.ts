@@ -30,6 +30,7 @@ export interface OrgOverviewRoute {
 export interface OrgPageAccess {
   readonly chat: boolean;
   readonly manage: boolean;
+  readonly toolbarInviteOrgId?: string;
 }
 
 export interface OrgOverviewController {
@@ -41,6 +42,7 @@ export interface OrgOverviewController {
   readonly onGenerateInvite?: () => void;
   readonly onCloseInvite: () => void;
   readonly onManage?: () => void;
+  readonly onManageRequests?: () => void;
   readonly onMessage?: (targetUri: string | undefined) => void;
   readonly onOpenOrg: (orgId: string, tab?: OrgTab) => void;
   readonly onJoinOrCreate?: () => void;
@@ -152,7 +154,6 @@ export function useOrgOverview(
   const viewed = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'overview');
   const { viewedId, detailError, retry } = viewed;
   const openMemberChat = useMemberChat(shell, viewed);
-  const [inviteOpen, setInviteOpen] = useState(false);
 
   const model = orgOverviewModel({
     snapshot,
@@ -162,6 +163,9 @@ export function useOrgOverview(
     inviteOffered: domain.refusal('createInvite') === null,
     filesRefused: domain.tabRefusal('files') !== null,
   });
+  const inviteScope = useMemo(() => ({ gateway: domain.gateway, viewedId, invite: model.invite }),
+    [domain.gateway, viewedId, model.invite]);
+  const [inviteFor, setInviteFor] = useState<typeof inviteScope | null>(null);
   const keys = [
     ...(model.people ?? []).map((person) => personAvatarKey(person.owner)),
     ...(model.agents ?? []).map((agent) => agentAvatarKey(agent.id)),
@@ -169,21 +173,25 @@ export function useOrgOverview(
   const avatars = useAvatars(avatarPorts, keys);
   const joinOrCreate = useJoinOrCreate(shell);
   const pinned = route.orgId === undefined ? {} : { orgId: route.orgId };
+  const invitedFromToolbar = route.orgId === undefined && access.toolbarInviteOrgId === viewedId;
   const owner = model.org?.owner === true;
+  const onManage = owner && access.manage && model.org
+    ? () => shell.navigate({ page: 'org-manage', orgId: model.org!.id })
+    : undefined;
 
   return {
     model,
     avatars,
-    inviteOpen: inviteOpen && model.invite === 'owner',
+    inviteOpen: inviteFor === inviteScope && model.invite === 'owner',
     onTab: (tab) => shell.navigate({ page: 'org', ...pinned, tab }),
-    onInvite: owner && model.invite === 'owner'
+    onInvite: owner && model.invite === 'owner' && !invitedFromToolbar
       ? () => shell.navigate({ page: 'org', ...pinned, tab: 'invites' })
       : undefined,
-    onGenerateInvite: model.invite === 'owner' ? () => setInviteOpen(true) : undefined,
-    onCloseInvite: () => setInviteOpen(false),
-    onManage: owner && access.manage && model.org
-      ? () => shell.navigate({ page: 'org-manage', orgId: model.org!.id })
-      : undefined,
+    onGenerateInvite: model.invite === 'owner' ? () => setInviteFor(inviteScope) : undefined,
+    onCloseInvite: () => setInviteFor(null),
+    onManage,
+    onManageRequests: domain.gateway.getOrgAddress && domain.gateway.setRequestPolicy
+      && !domain.refusal('getOrgAddress') && !domain.refusal('setRequestPolicy') ? onManage : undefined,
     onMessage: access.chat ? (targetUri) => {
       if (targetUri?.startsWith('agent:')) shell.navigate({ page: 'chat', targetUri });
       else openMemberChat(targetUri);

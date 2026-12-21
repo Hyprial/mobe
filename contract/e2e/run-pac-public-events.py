@@ -216,6 +216,26 @@ def legacy_receipt_bootstrap(client, graph):
         time.sleep(0.05)
 
 
+def install_legacy_database(daemon, source, database):
+    """Replace the daemon's PAC database with an old image while it is stopped.
+
+    A running daemon opens this database for writing on its own schedule. If
+    it does so after the old file is removed and before the image is copied,
+    SQLite creates an empty database with its own WAL at the same path. The
+    copy replaces only the main file, so that WAL hides the image and its
+    graph reads as PAC_GRAPH_NOT_FOUND (#1669). ``wait_stopped`` waits for the
+    daemon lock, so no connection survives into the swap.
+    """
+
+    daemon.stop()
+    daemon.wait_stopped()
+    for path in (database, Path(f"{database}-wal"), Path(f"{database}-shm")):
+        path.unlink(missing_ok=True)
+    shutil.copyfile(source, database)
+    PacGraphStore(database).close()
+    daemon.start()
+
+
 def legacy_boundaries(executable):
     """Opaque fixture setup; all migration/floor/receipt observations use CLI JSON."""
     fixture = CLIENT_PATH.parent / "fixtures"
@@ -246,13 +266,8 @@ def legacy_boundaries(executable):
             # should not: `tests/daemon/pac/graphs/test_pac_graph_db_created_on_startup.py` now
             # asserts startup provisioning directly, and positively.
             assert graph_count(database) == 0, "do not overwrite a live PAC database"
-            # Startup closes its connection, so WAL/shm are checkpointed away;
-            # remove any survivors rather than leave them beside a replaced file.
-            for sidecar in (database, Path(f"{database}-wal"), Path(f"{database}-shm")):
-                sidecar.unlink(missing_ok=True)
-            shutil.copyfile(fixture / "slice-1-late-delivery.sqlite3", database)
             graph = manifest["graphId"]
-            PacGraphStore(database).close()  # internal fixture migration/open
+            install_legacy_database(daemon, fixture / "slice-1-late-delivery.sqlite3", database)
             bootstrap = legacy_receipt_bootstrap(client, graph)
             floor = bootstrap["cursorFloor"]
             expired = floor - 1

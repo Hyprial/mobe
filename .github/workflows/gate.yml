@@ -91,6 +91,10 @@
 # - The module boundary ratchet fetches the exact event base. The first seed
 #   scans the published #163 merge when the pinned rollout base has no ledger.
 #   Subsequent runs take the ceiling from the event base's committed ledger.
+# - Port conformance (2026-12-21, #1357/#1414) runs the pinned pyright on the
+#   daemon_wiring port checks, after the locked environment is installed so its
+#   imports resolve. uvx fetches pyright; it is not in uv.lock. The ledger only
+#   shrinks against the exact event base.
 # - Native resident source verification regenerates its evidence from a fixed
 #   Git anchor. The static job checks out full history and verifies it before
 #   any exact event-base fetch with --depth=1 can truncate that history.
@@ -115,6 +119,16 @@
 #   the PR head, actions:read to confirm that the status's target_url is a run
 #   of .github/workflows/architecture-review.yml (a status written with
 #   another token under the same context is not accepted).
+# - native-conformance (2026-12-21, #1677) runs the engine conformance suite and
+#   the engine port tests on the compiled engine. The shards use the ordinary
+#   build, on which eleven port tests skip; the conformance build runs them.
+#   The job always starts because the gate accepts no skipped job.
+#   scripts/ci/native_conformance.py selects its steps from the pull request
+#   diff, and its last step has no condition: it fails unless the scope said
+#   "false" or the run left a PASS verdict and a JUnit file with no skip.
+#   Pushes always run it. The conformance build never leaves this job.
+# - gui-unit builds the ordinary engine: its loopback tests start a daemon.
+#   No Rust cache (design decision 3 of native-only-actor-backend).
 name: gate
 
 on:
@@ -254,6 +268,18 @@ jobs:
         env:
           REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: uv run --locked --no-sync python -I scripts/ci/architecture_review.py --check-generated "${REVIEW_BASE_SHA}"
+      - name: Port conformance (pyright)
+        env:
+          PORT_CONFORMANCE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${PORT_CONFORMANCE_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${PORT_CONFORMANCE_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid port conformance base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${PORT_CONFORMANCE_BASE_SHA}"
+          uv run --locked --no-sync python scripts/ci/check_port_conformance.py \
+            --base-ref "${PORT_CONFORMANCE_BASE_SHA}"
       - name: Ruff
         run: uv run --locked --no-sync ruff check .
       - name: Compile every Python file
@@ -470,6 +496,12 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: Install the Python GUI host for the loopback tests
         run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
+      - name: Build and stage the native engine
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
       - name: Install locked GUI dependencies
         run: npm --prefix gui ci
       - name: Check GUI request paths and mock source against the base
@@ -505,6 +537,57 @@ jobs:
       - name: Check sidebar popovers in Chrome
         run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" MOBE_PARITY_REBUILD=1 npm --prefix gui run test:popover
 
+  native-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Decide whether an engine input changed
+        id: scope
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/native_conformance.py scope
+      - name: Install the locked environment and the free-threaded interpreter
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          uv python install 3.14t
+      - name: Build both conformance engines
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh --free-threaded --conformance
+          bash scripts/build/build_native_engine.sh --conformance
+      - name: Run the conformance suite on native
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          MOBE_CONFORMANCE_FT_PYTHON="$(uv python find 3.14t)"
+          export MOBE_CONFORMANCE_FT_PYTHON
+          export MOBE_CONFORMANCE_FT_PATH="${PWD}/crates/target-ft/stage"
+          uv run --locked --no-sync pytest conformance/actor_engine --actor-backend=native -q \
+            -p no:cacheprovider --verdict-json="${RUNNER_TEMP}/native-verdict.json"
+      - name: Run the engine port tests on the conformance build
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          uv run --locked --no-sync pytest tests/kernel/actors/port -q -rs \
+            -p no:cacheprovider --junitxml="${RUNNER_TEMP}/native-port.xml"
+      - name: Require the verdict or an explicit non-selection
+        env:
+          SELECTED: ${{ steps.scope.outputs.selected }}
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/native_conformance.py verify \
+            --selected "${SELECTED}" \
+            --verdict "${RUNNER_TEMP}/native-verdict.json" \
+            --junit "${RUNNER_TEMP}/native-port.xml"
+
   actor-turn-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -538,7 +621,7 @@ jobs:
 
   gate:
     if: always()
-    needs: [static, pytest, actor-turn-audit, gui-unit]
+    needs: [static, pytest, actor-turn-audit, gui-unit, native-conformance]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -548,10 +631,12 @@ jobs:
           PYTEST: ${{ needs.pytest.result }}
           AUDIT: ${{ needs.actor-turn-audit.result }}
           GUI_UNIT: ${{ needs.gui-unit.result }}
+          NATIVE_CONFORMANCE: ${{ needs.native-conformance.result }}
         run: |
           set -euo pipefail
-          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT}"
+          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT} native-conformance=${NATIVE_CONFORMANCE}"
           test "${STATIC}" = success
           test "${PYTEST}" = success
           test "${AUDIT}" = success
           test "${GUI_UNIT}" = success
+          test "${NATIVE_CONFORMANCE}" = success

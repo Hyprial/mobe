@@ -185,7 +185,7 @@
 | KP-179 | 登出不从组织目录撤下本设备的加密公钥 | 接受（不属于服务授权这次改动）；核实 2026-12-14 |
 | KP-180 | 授权人身份来自 OrgFS「作者等于路径主体」规则，作者没有签名 | 接受（与 `devices` 段同等强度）；核实 2026-12-14 |
 | KP-181 | 接收方对某授权人的扫描超限时，看不到他其间的撤销 | 接受（「未知」不等于「没有授权」）；核实 2026-12-14 |
-| KP-182 | E2E-015 本机工作流的首个受管节点在接收任务前到期 | 待核实 |
+| KP-182 | E2E-015 本机工作流的首个受管节点在接收任务前到期 | 修复中，#6 受管身份投递层已通过原脚本，2026-12-21 |
 | KP-183 | `test_smoke_cleanup.py::test_a_pid_that_cannot_be_signalled_is_reported_left_and_the_others_are_still_stopped` 本机全量偶发一次：`assert len(others) >= 2` 实得 1 | 待核实 |
 | KP-184 | `test_enforcement_faults.py` 的 `…ends_within_a_bound[a-derivation-stuck-on-the-push-of-that-port]` 偶发失败：最后一条断言 `fault_file.exists() is False`（与同文件其余用例一起跑时约 12%–23%，单独跑约 2%） | 已修复（v0.5.5.5，#152） |
 | KP-185 | `contract/run-all.sh --isolated-only` 在 dev 上固定红（11/14）：没有 daemon 时 `message send/ack/targets` 答 `NODE_ID_NOT_CONFIGURED`，runner 期望 `DAEMON_UNAVAILABLE` | 已修复（v0.5.5.6，#394、#397） |
@@ -308,6 +308,8 @@
 | KP-474 | Windows 套件 harness 自测 `test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet` 偶发只记到 `worker-unconfigure`：pytest unraisableexception 清理的 5 次全量 GC 超过 2 秒泄漏计时 | 已修复（只改测试），2026-12-20 |
 | KP-476 | 自由线程 Python（3.14t）上 daemon 导入 eclipse-zenoh 后重新开启 GIL，actor handler 仍然串行 | 暂不排期，zenoh 发布 cp314t 后重启，2026-12-20 |
 | KP-477 | E2E-001 本地诊断重启时丢失启动端点 | 待修夹具，保留单次启动语义，2026-12-21 |
+| KP-478 | API key 认证的 Claude 成员不加载 Channel，收件箱消息唤醒不了它 | 待测（真实 OAuth 下的主 Agent 唤醒未测），2026-12-21 |
+| KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -2740,7 +2742,8 @@
 
 ## KP-182 E2E-015 本机工作流的首个受管节点在接收任务前到期
 
-- 决定：待核实
+- 决定：修复中。2026-12-21 在 `2c0c52b31` 复现。任务进了逻辑名称对应的收件队列，worker 按正式 ID 领取。#6 的投递修复按当前注册实体、启动回执和名册确认正式地址，同步核对失败回执与收件过期。原生失败用例按同一启动回执核对唯一回合。macOS 隔离环境执行 E2E-015 本机和跨节点入口均通过，见[复现记录](../notes/pac-recovery-6-2026-12-21/delivery.md)。由 #6 负责人跟进合入和版本。已过期节点的重启另测。
+- 以下保留最初核实记录。
 - 核实依据：`contract/e2e/run-pac-workflow.py` 与 `contract/e2e/run-pac-workflow-unified.py:169` 的 `isolated-chain` 仍在，git 历史无针对 build 节点 30 秒 `pac:deadline-expired` 的定位或修复提交，缺本次基线 在隔离 macOS home 实跑该脚本的运行结果与 worker turn 投递日志。需在隔离 macOS home 复跑 `run-pac-workflow.py` 并核对 worker 回执与 watchdog 日志。
 
 - 现象：在隔离的 macOS home 运行 `uv run python contract/e2e/run-pac-workflow.py`，首图 `isolated-chain` 的 build 节点在 30 秒时以 `pac:deadline-expired` 失败。worker 回执显示已启动并完成原生 thread/start，未观测到 turn/start。watchdog 随后记录该节点工作消息到期。
@@ -4198,7 +4201,7 @@
 
 - 现象：R29 删除本机 IPC 的调用方分类后，保留了按进程拓扑的检查，拒绝时都返回 `CALLER_NOT_AUTHORIZED`，这个码与文案都表示授权失败，但判定的其实是进程拓扑：
   - `src/mobe/core/app/terminals/members.py` 的 `_check_operator_peer`：peer 是 daemon 受管的成员终端进程时拒绝 attach，防止受管终端 attach 自身形成自环（「Terminal viewer requires a local operator.」）。
-  - `src/mobe/core/edge/api/ipc/router.py` 的 `_is_local_operator`：投递恢复（不投影 `memberDeliveries`、拒绝投递重试，「Delivery retry requires local operator IPC.」）与 owner 设备审批（`_admit_owner_device`，「Device membership requires local operator IPC.」）共用这一处。合并 dev 时 dev 的这处按 identity binding 判定，`recovery.py` 另有自己的 `_operator`；按协调者 2026-12-09 裁定，保留 dev 的共用结构、内容换成拓扑判定，删去 `recovery.py` 的 `_operator`。
+  - `src/mobe/core/edge/api/ipc/router.py` 的 `_is_local_operator`：投递恢复（不投影 `memberDeliveries`、拒绝投递重试，「Delivery retry requires local operator IPC.」）与 owner 设备审批（`admit_owner_device`，「Device membership requires local operator IPC.」）共用这一处。合并 dev 时 dev 的这处按 identity binding 判定，`recovery.py` 另有自己的 `_operator`；按协调者 2026-12-09 裁定，保留 dev 的共用结构、内容换成拓扑判定，删去 `recovery.py` 的 `_operator`。
   - 拓扑判定的规则：origin 须为 `ipc` 且不带 `actor`/`sessionRef`/`onBehalfOf`；peer 父链经过 connector 持有的成员终端进程、或经过本 home 私有 hc core 报告的 server 或 holder 进程（`server.status` 的 `pid`、`holders[].pid`，带 birth identity 校验，`terminals.private_core_hosts_peer`），或经过 daemon 自身，即判为受管、拒绝。第二条不依赖收养，所以 connector 为空、没有 connector、私有 core 里有未被收养的终端这三种情形同样拒绝。私有 core 的 socket 存在但状态读不到、或认不出 core server 时按拒绝处理。只认本 home 的私有 core，运维者自己的 hc core 不参与判定。
 - 影响：调用方看到授权失败，会以为是身份或权限问题；文案里的 local operator 与 R29 之后「本机 IPC 不区分 agent 与运维者」的决定不一致。设备审批的判定从 identity binding 改为本 home 受管进程拓扑，影响 user-cell 线的设备审批（dev `ad530e4ab`）：hc 托管的成员即使未被收养也不能批准设备；在 hc 托管成员之外运行的 agent（例如运维者自己在 hc 里起的 agent）与运维者不可区分，按 R29 的原则放行。私有 core socket 残留而 core 已不在时，设备审批与投递重试被拒，直到 daemon 重新起私有 core 或 socket 被清理。
 - 规避：无需规避；从受管成员终端内部执行 attach、投递重试或设备审批本来就不受支持，请在成员终端之外的 shell 里执行。
@@ -5360,3 +5363,21 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与影响。2026-12-21 在 macOS 的隔离目录执行 `uv run --frozen --no-sync python contract/e2e/run-two-machine-roundtrip.py --local`。在 `a512278fd` 和 `27339d3a1` 上，第一阶段请求、回复和确认完成，第二阶段检查监听端点时都得到动态端口，无法继续验证重启后的往返。与 KP-444 的组织成员准备失败分属不同阶段。
 - 依据。[`run_local`](../../contract/e2e/_two_machine/local.py) 只在首次启动传入 `--listen` 与 `--connect`，重启时调用两次无参数的 `start()`。[启动器](../../src/mobe/cli/commands/common/daemon_start.py) 只在本次启动应用这两个参数。测试进程没有在下一次启动提供原端点，断言仍要求沿用首次端点。
 - 规避与决定。仅限排查时在隔离测试进程中把首轮分配的两端地址分别放入每次启动的 `MOBE_ZENOH_LISTEN` 和 `MOBE_ZENOH_CONNECT`。两版按此方式保留原端点与消息断言，两个阶段都通过。原脚本仍记 FAIL，Docker 跨网络未验。由 E2E-001 夹具维护者跟进每次重新传入端点，保留产品单次启动语义。
+
+## KP-478 API key 认证的 Claude 成员不加载 Channel，收件箱消息唤醒不了它
+
+- 现象。Claude 成员以 API key 认证（native 配置的 `apiKeyHelper` 或 `ANTHROPIC_*`，不是 claude.ai OAuth 登录）启动时，Claude Code 2.1.353 在 TUI 打印 `--dangerously-load-development-channels ignored (server:mobe)` 与 `Channels are not currently available`。之后发给该 Agent 的消息被 daemon 接收（`mobe message send` 返回 `accepted:true`），但成员不开始回合；在 TUI 内直接输入的回合正常运行。
+- 影响。以 API key 认证运行的 Claude 成员（含主 Agent）只能由附着在 TUI 的人驱动，mobe 消息、GUI 对话与 PAC 派单都唤醒不了它。OAuth 登录的成员不受影响（E2E-008 正因此使用专用 OAuth 登录 `~/.claude-ci`，模型凭据另走 DeepSeek 环境映射）。
+- 规避。需要经消息驱动的 Claude 成员使用 claude.ai OAuth 登录；或改用 Pi / Codex 成员。
+- 决定。待测。主 Agent 在真实 OAuth 登录下经消息唤醒并执行 mobe 命令的路径尚未实测（#1530 的 E2E 只覆盖受控假模型 + TUI 输入）。
+- 依据。2026-12-21 在隔离 home（`MOBE_NETWORK_ISOLATED=1`）中，以本地假 Anthropic Messages 端点与假 key 启动主 Agent 的 Claude 成员：TUI 出现上述两行；`mobe message send --from user:u.… --to mobe` 投递成功后 40 s 内假端点未收到任何回合请求；在 TUI 输入后假端点立即收到回合请求，成员执行 `mobe version --json` 与 `mobe agent list --json` 并把结果送回会话。
+- 负责人。main-agent 线（#1530）。
+
+## KP-480 Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动
+
+- 现象。`src/mobe/core/edge/adapters/harness/codex/native_env.py` 按名字核对 Codex native 根，未知文件一律拒绝。Codex 升级后若写出新的运行时文件，成员跑过一轮再停止，下次启动就报 `AGENT_HOME_ACCESS_FAILED`。同类问题已出现两次：0.171 的 `session_index.jsonl`（KP-310、#516），0.178.0 的 `turn_metadata_<n>.sqlite` 与 macOS 的 `tmp/arg0-macos/`（#1663）。
+- 影响。升级 Codex 后，已有 Codex 成员可能在停止后无法重新启动。目前只有用户遇到报错时才会发现。
+- 规避。升级 Codex 后，在隔离的 `MOBE_HOME`、`HOME`、`CODEX_HOME` 中用真实 Codex 跑一轮，再执行 `mobe agent stop` 与 `mobe agent start`；若被拒，核对报错的文件，确认是 Codex 自有的运行时文件后再按精确名字加入清单。
+- 决定。待定版本来源。仓库里没有随 Codex 升级而变的版本记录：打包的 `migration-support-matrix.json` 只有 `0.155.1`，它记录迁移证据，不代表用户或 CI 使用的版本；CI 与安装脚本也不固定 Codex 版本。用它钉测试不会在升级时失败，所以没有添加这种测试。等有了可依据的版本来源，再加测试：版本变动时失败，并提示重新核对这些文件。
+- 依据。2026-12-21 在 macOS 隔离 home 中用真实 codex-cli 0.178.0 与本地假模型端点实测。修复前，跑一轮后停止再启动，报 `unprojected personality item turn_metadata_1.sqlite-wal`；修复后，同一 home 不作清理即可重启并再跑一轮，放入未知的 `turn_notes_1.sqlite` 仍被拒绝。Linux 与 Windows 上的 0.178.0 未测。
+- 负责人。main-agent 线（#1663）。

@@ -392,17 +392,17 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                     condition.wait(remaining)
                     continue
                 self._response_reader = True
+            event = None
             try:
                 event = self._next(deadline=deadline)
             finally:
                 with condition:
+                    if event is not None:
+                        self._response_buffer.append((time.monotonic(), event))
+                        while len(self._response_buffer) > _RESPONSE_BUFFER_CAPACITY:
+                            self._response_buffer.popleft()
                     self._response_reader = False
                     condition.notify_all()
-            with condition:
-                self._response_buffer.append((time.monotonic(), event))
-                while len(self._response_buffer) > _RESPONSE_BUFFER_CAPACITY:
-                    self._response_buffer.popleft()
-                condition.notify_all()
 
     def _start(self) -> None:
         deadline = time.monotonic() + self._timeout

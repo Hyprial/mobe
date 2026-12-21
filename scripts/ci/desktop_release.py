@@ -9,7 +9,9 @@ DMG and a warning in the version Release notes. Windows and Linux stay unsigned.
 Publication requires the successful run's unexpired run-attempt artifact to
 match every prerelease asset byte-for-byte. Identical target bytes are skipped;
 different bytes stop all writes. A supplied run id resumes the same verification
-path after a timeout or partial attachment.
+path after a timeout or partial attachment. A candidate dispatch reads the
+clients-stable-<sha7>-candidate prerelease and a formal one reads
+clients-stable-<sha7>, so neither mode can take the other's assets (2026-12-21).
 """
 from __future__ import annotations
 
@@ -445,7 +447,7 @@ def _validate_desktop_assets(bodies: dict[str, bytes], source_sha: str, version:
 
 
 def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str, macos_signing: str) -> dict[str, bytes]:
-    source_tag = f"clients-stable-{source_sha[:7]}"
+    source_tag = f"clients-stable-{source_sha[:7]}" + ("-candidate" if macos_signing == "candidate" else "")
     source = _release(source_tag)
     _require_release_flags(source, source_tag, prerelease=True)
     if source.get("target_commitish") != source_sha:

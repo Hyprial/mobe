@@ -12,6 +12,8 @@ import json
 import sqlite3
 import threading
 from dataclasses import dataclass
+
+from mobe.core.runtime.ports import AgentDirectoryNotice, ignore_agent_directory_notice
 from pathlib import Path
 from typing import Any
 
@@ -178,6 +180,7 @@ class RoutineStore:
 
     def __init__(self, database: Path) -> None:
         database.parent.mkdir(parents=True, exist_ok=True)
+        self.directory_notice: AgentDirectoryNotice = ignore_agent_directory_notice
         self._lock = threading.RLock()
         self._db = sqlite3.connect(database, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
@@ -473,6 +476,8 @@ class RoutineStore:
                         effect.available_at_ms,
                     ),
                 )
+        if routine is not None or remove_routine is not None:
+            self.directory_notice()
 
     def retry_effect(
         self, effect_id: str, *, attempts: int, available_at_ms: int

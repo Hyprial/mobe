@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "ce32fb4839895e4a90fc7194fa0c892aed3728ce",
+  "rules": [
+    {
+      "rule_id": "port-identity.member-rename.identity_whoami",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication identity-domain members to public IdentityPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/status/views.py",
+      "class_name": "_StatusViewsMixin",
+      "old_name": "_ipc_identity_whoami",
+      "new_name": "identity_whoami",
+      "paths": [
+        "src/mobe/core/app/application/messaging/status/views.py",
+        "src/mobe/core/edge/api/request_catalog/identity/binding/__init__.py"
+      ]
+    },
+    {
+      "rule_id": "port-identity.member-rename.admit_owner_device",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication identity-domain members to public IdentityPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_admit_owner_device",
+      "new_name": "admit_owner_device",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/identity/binding/device.py"
+      ]
+    },
+    {
+      "rule_id": "port-identity.member-rename.local_owner_device_state",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication identity-domain members to public IdentityPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_local_owner_device_state",
+      "new_name": "local_owner_device_state",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/identity/binding/device.py"
+      ]
+    },
+    {
+      "rule_id": "port-identity.member-rename.owner_device_pairing",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication identity-domain members to public IdentityPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_owner_pairing",
+      "new_name": "owner_device_pairing",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/identity/binding/device.py"
+      ]
+    },
+    {
+      "rule_id": "port-identity.member-rename.owner_device_receiver",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Rename DaemonApplication identity-domain members to public IdentityPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_owner_receiver",
+      "new_name": "owner_device_receiver",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/identity/binding/device.py",
+        "tests/daemon/cells/user/devices/test_receiver_operator.py"
+      ]
+    }
+  ]
+}

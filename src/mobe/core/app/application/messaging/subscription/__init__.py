@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from mobe.kernel import (
@@ -18,8 +19,8 @@ if TYPE_CHECKING:
 
 
 def subscription_params(params: object, *, bootstrap: bool = False) -> tuple[str | None, str | None, str | None]:
-    allowed = set() if bootstrap else {"from", "conversationId", "directPeer"}
-    if not isinstance(params, Mapping) or set(params) - allowed:
+    allowed = set() if bootstrap else {"from", "conversationId", "directPeer", "agents"}
+    if not isinstance(params, Mapping) or set(params) - allowed or not isinstance(params.get("agents", False), bool):
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Invalid subscription parameters")
     subject = params.get("from")
     if not bootstrap and (not isinstance(subject, str) or not subject):
@@ -76,11 +77,15 @@ class _SubscriptionMixin:
 
     def open_subscription(
         self: Any, params: Mapping[str, Any], *, authorize: Callable[[], bool], internal: bool = False,
+        agent_list: bool = False,
     ) -> AbstractContextManager[Subscription]:
         """Open from a dedicated transport with an already bound admission callback.
 
         ``internal`` is set by the local IPC transport alone, from its envelope, for the
         GUI host's own subscription; it selects the separate internal admission class.
+        ``agent_list`` says the transport can call ``agent.list`` (local IPC only): the
+        ``agents`` frame is sent when that holds and the caller asked with
+        ``params.agents``; the mobile stream never passes it (design §A.3, #1543).
         """
         from ..inbox_surface.history.receipts import operator_binding
 
@@ -120,6 +125,7 @@ class _SubscriptionMixin:
         return self._subscriptions.open(
             document=document, direct=direct, root=scope[0] if scope is not None else None, state=self._subscription_state,
             authorize=verify, authorize_document=verify_document, internal=internal,
+            agents=agent_list and params.get("agents") is True,
         )
 
     def _subscription_state(self: Any) -> tuple[str, str]:
@@ -154,6 +160,50 @@ def notify_readiness(app: Any) -> None:
     """Readiness owners call this after changing catalog readiness."""
     if (hub := getattr(app, "_subscriptions", None)) is not None:
         hub.readiness_changed()
+
+
+def notify_agent_directory(app: Any, actor: str | None = None) -> None:
+    """The ``AgentDirectoryNotice`` bound to one daemon (#1543); inert until started."""
+    if (revision := getattr(app, "_agent_directory", None)) is not None:
+        revision.notice(actor)
+
+
+def start_agent_directory(app: Any) -> None:
+    """Create, seed and start the directory revision once restore has completed."""
+    from mobe.core.app.composition.agent_directory import AgentDirectoryRevision
+
+    hub = getattr(app, "_subscriptions", None)
+    if getattr(app, "_agent_directory", None) is not None or hub is None:
+        return
+    domains = getattr(app, "_agent_session_domains", None)
+    demanded = () if domains is None else (domains.agent.demand_directory,)
+    app._agent_directory = AgentDirectoryRevision(app._agent_directory_rows, hub, *demanded)
+    notice = partial(notify_agent_directory, app)
+    harnesses = getattr(app, "_harnesses", None)
+    for owner in (getattr(app, "_agent_session_domains", None), getattr(app, "_restore_policy", None),
+                  getattr(getattr(harnesses, "actor", None), "projection", None),
+                  getattr(getattr(app, "_routine_service", None), "service", None)):
+        if owner is not None:
+            owner.directory_notice = notice
+    if domains is not None:
+        domains.agent.watch_directory(notice, domains.cells.contact_left_ms)
+    if callable(bind := getattr(getattr(app, "_state_persistence", None), "bind_directory_notice", None)):
+        bind(notice)
+    app._agent_directory.start()
+
+
+def close_agent_directory(app: Any, *, timeout: float) -> None:
+    domains = getattr(app, "_agent_session_domains", None)
+    if domains is not None and getattr(app, "_agent_directory", None) is not None:
+        domains.agent.unwatch_directory()
+    if (revision := getattr(app, "_agent_directory", None)) is not None and not revision.close(timeout):
+        raise RuntimeError("agent directory revision worker did not stop")
+
+
+def agent_directory_batch(app: Any) -> AbstractContextManager[None]:
+    """One ``agent.reset``: hold notices and bump at most once at the outermost close."""
+    revision = getattr(app, "_agent_directory", None)
+    return nullcontext() if revision is None else revision.batch()
 
 
 def notify_history(app: Any, document: str, reset: bool = False, membership: bool = False) -> None:

@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 账号与 home | 一个 home 永久绑定一个账号；第二台电脑登录同一账号，得到自己的 home | [d-one-home](../../../reference/decisions.md#d-one-home) |
 | 主 Agent | 每台设备一个 mobe：带「主 Agent」标记的普通 Agent，登录后创建、没有 harness；换设备后是另一个 mobe，历史不跟随；不能删除，只能停用或重置 | [d-agent-journey](../../../reference/decisions.md#d-agent-journey)、[Agent 配置蓝图](../agent-config/blueprint.md#主-agentmobe) |
-| mobe 的执行范围 | 主 Agent 以登录用户身份在自己所在的电脑上执行 `mobe` 命令，只能操作这台电脑的 daemon | [d-confirm-request](../../../reference/decisions.md#d-confirm-request) |
-| 确认 | 停用、搬迁、退出登录等先发确认请求，未经确认绝不加 `--yes`；GUI 卡片桌面与手机共用，终端是 yes/no 提示（S6 #1530 实现） | [d-confirm-request](../../../reference/decisions.md#d-confirm-request)、[d-mobe-first](../../../reference/decisions.md#d-mobe-first) |
+| mobe 的执行范围 | 主 Agent 以登录用户身份在自己所在的电脑上执行 `mobe` 命令，只能操作这台电脑的 daemon；v1 不能请另一台电脑的 mobe 搬迁 Agent 或在那边执行命令（MD-Q3，已定 2026-12-21） | [d-confirm-request](../../../reference/decisions.md#d-confirm-request)、[d-no-mobe-to-mobe-v1](../../../reference/decisions.md#d-no-mobe-to-mobe-v1) |
+| 确认 | 停用、搬迁、退出登录等先在对话里问，用户同意后才执行，不擅自加 `--yes`；没有系统确认卡片 | [d-confirm-request](../../../reference/decisions.md#d-confirm-request)、[d-agent-acts-as-user](../../../reference/decisions.md#d-agent-acts-as-user)、[d-mobe-first](../../../reference/decisions.md#d-mobe-first) |
 | 其他 Agent | 属于创建它的设备（地址含设备号）；可以用 `mobe agent teleport` 搬到另一台 | `mobe agent teleport --help` |
 | 设备列表 | `user.device.list` 总是包含这台设备，其他行是本机 daemon 最近一次看到的同账号设备，在线状态可能是 `unknown`；今天只有声明，daemon 未实现（MD-G5） | `src/mobe/core/edge/api/request_catalog/account/__init__.py` 文件头 |
 | 移除设备 | 已撤回，不提供（负责人第 26 号裁定，同上文件头） | 同上 |
@@ -37,7 +37,7 @@
 
 ## mobe 的执行方式
 
-同 [Agent 配置蓝图](../agent-config/blueprint.md#mobe-的执行方式)：mobe 按公开 skill [`skills/mobe/`](../../../../skills/mobe/SKILL.md) 调用 `mobe` 命令，命令再调用 daemon 方法。多设备额外的约束是：**每台电脑的 mobe 只操作自己那台电脑的 daemon**。要操作另一台电脑上的东西（搬那台上的 Agent、退出那台的登录），必须找那台电脑上的 mobe，可以在那台电脑上，也可以用连着那台电脑的手机。两台 mobe 之间没有交接（MD-Q3）。
+同 [Agent 配置蓝图](../agent-config/blueprint.md#mobe-的执行方式)：mobe 按公开 skill [`skills/mobe/`](../../../../skills/mobe/SKILL.md) 调用 `mobe` 命令，命令再调用 daemon 方法。多设备额外的约束是：**每台电脑的 mobe 只操作自己那台电脑的 daemon**。要操作另一台电脑上的东西（搬那台上的 Agent、退出那台的登录），必须找那台电脑上的 mobe，可以在那台电脑上，也可以用连着那台电脑的手机。v1 不做两台 mobe 之间的命令（MD-Q3，已定 2026-12-21，[d-no-mobe-to-mobe-v1](../../../reference/decisions.md#d-no-mobe-to-mobe-v1)）。
 
 ## 逐步对照
 
@@ -75,7 +75,7 @@
 
 ### MD-4 给两台电脑的 mobe 起不同的名字（新增，对应旧 MD-3 的期望与 MD-Q1）
 - mobe：skill `skills/mobe/references/agents.md`「Rename or delete」；命令 `mobe agent rename <mobe 的名字或地址> "<新名字>" --json`；按主 Agent 标记找到自己缺命令（AC-G11）
-- 确认：复述新名字（不删除任何东西，不需要确认卡片）
+- 确认：复述新名字（不删除任何东西，改名前问一句即可）
 - daemon：`agent.rename`
 - 错误：`AGENT_NOT_FOUND`、`AGENT_EXISTS`、`INVALID_AGENT_NAME`、`USER_AGENT_IMMUTABLE`、`INVALID_ARGUMENT`；结果未知先 `agent.list` 读回
 - GUI：Agent 面板的改名对话框 `gui/src/features/agents/impl/panel/RenameAgentDialog.tsx`；对主 Agent 是否开放：UNKNOWN（主 Agent 标记未实现）
@@ -94,14 +94,14 @@
 - 缺口：MD-G3、MD-G11
 
 ### MD-6 把助手搬到笔记本（旧 MD-4）
-- mobe：skill 没有搬迁的小节（MD-G10）；命令先 `mobe agent teleport <Agent> --to <节点编号> --dry-run --json` 读计划，用户确认后 `mobe agent teleport <Agent> --to <节点编号> --yes --json`。`--to` 是目标电脑的节点编号（`MOBE_NODE_ID`），只能从 `mobe host list --json` 对照，不能用设备名（MD-G6）。必须由 Agent 所在电脑上的 mobe 执行（见[执行方式](#mobe-的执行方式)，MD-Q3）
+- mobe：skill 没有搬迁的小节（MD-G10）；命令先 `mobe agent teleport <Agent> --to <节点编号> --dry-run --json` 读计划，用户确认后 `mobe agent teleport <Agent> --to <节点编号> --yes --json`。`--to` 是目标电脑的节点编号（`MOBE_NODE_ID`），只能从 `mobe host list --json` 对照，不能用设备名（MD-G6）。必须由 Agent 所在电脑上的 mobe 执行（见[执行方式](#mobe-的执行方式)）；另一台电脑上的 mobe 收到这个请求时，说明要找所在电脑上的 mobe，不代为转达（[d-no-mobe-to-mobe-v1](../../../reference/decisions.md#d-no-mobe-to-mobe-v1)）
 - 确认：复述 Agent、目标电脑；说明会先停下、身份、home 与会话一起搬走、原电脑不再保留、进行中的回答中断、定时任务（结果的 `routines`、`commit.pausedRoutines`）在目标上暂停
 - daemon：`teleport.run`（一个方法兼做预演和搬迁，`dryRun`；`http_exposed=False`，不在 `contract/daemon-request/openapi.json` 中，只供本机操作员，见 `src/mobe/core/edge/api/request_catalog/teleport/spec.py` 文件头，MD-G4）。目标 daemon 把会话和模型选择存进一个**停止**的 Agent；在目标上启动是另一步 `agent.start`，由目标电脑的 mobe 或用户执行（MD-G12）
 - 错误：`TELEPORT_UNRESOLVED`（目标结果未确认，源 Agent 保持停止，错误列出人工核对项）、`TELEPORT_AGENT_EXISTS`、`TELEPORT_OWNER_MISMATCH`、`TELEPORT_WRONG_TARGET`、`TELEPORT_SOURCE_NOT_QUIESCED`、`TELEPORT_ROUTINE_CONFLICT`、`TELEPORT_RUNTIME_UNSUPPORTED`、`TELEPORT_LANDING_FAILED`、`TELEPORT_SOURCE_CLEANUP_FAILED` 等（`teleport/errors.py`）；`retry="never"`，结果不明不重放；主 Agent 不被拒绝（MD-G7）
 - GUI：Agent 设置 →「搬到另一台设备」，未实现（MD-G4）
 - CLI：同 mobe 的命令；`--yes` 跳过 CLI 自己的确认提示
-- 手机：经所连电脑上 mobe 的对话发起，确认卡片桌面与手机共用；没有直接操作入口
-- 缺口：MD-G4、MD-G6、MD-G7、MD-G10、MD-G12；MD-Q3
+- 手机：经所连电脑上 mobe 的对话发起，mobe 的提问在手机上的对话里回答；没有直接操作入口
+- 缺口：MD-G4、MD-G6、MD-G7、MD-G10、MD-G12
 
 ### MD-7 在笔记本上看动态与私信（旧 MD-5）
 - mobe：不适用（GUI 为先，阅读）；CLI 没有读动态的命令，mobe 不能回答「另一台电脑上发过什么动态」（MD-G9）
@@ -154,7 +154,8 @@
 
 1. **MD-Q1** 两台电脑上的 mobe 怎样区分：由用户分别改名（MD-4），还是默认自动加设备名？
 2. **MD-Q2** 第二台电脑是否需要「从另一台电脑继续」的入口（例如打开另一台电脑上的 mobe 对话）？
-3. **MD-Q3** 是否允许在 Agent 所在电脑之外发起搬迁，由两台电脑的 mobe 交接？今天只能由所在电脑上的 mobe 或 CLI 发起。
+
+**MD-Q3（已定 2026-12-21，[d-no-mobe-to-mobe-v1](../../../reference/decisions.md#d-no-mobe-to-mobe-v1)）**　v1 不允许在 Agent 所在电脑之外发起搬迁，也不做其他 mobe 之间的命令；只由所在电脑上的 mobe 或 CLI 发起。
 
 ## 核对方法与未核实项
 

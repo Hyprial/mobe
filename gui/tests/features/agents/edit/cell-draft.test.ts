@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   addConnection,
+  addHarnessMember,
   addMember,
   cellUpdateParams,
   draftFromCell,
@@ -108,6 +109,14 @@ describe('unreadable connections', () => {
 });
 
 describe('draft edits', () => {
+  it('preserves the current harness as entry when adding another harness to an implicit draft', () => {
+    const base: CellDocument = { cellId: 'c.2', revision: 1, members: [{ ref: 'lead', role: 'harness' }], params: {} };
+    const draft = addHarnessMember(draftFromCell(base), { ref: 'helper', role: 'harness', data: null });
+    expect(draft.entry).toBe('lead');
+    expect(draft.members.map((member) => member.ref)).toEqual(['lead', 'helper']);
+    expect(cellUpdateParams('a.y', base, draft).params?.['cell.entry']).toBe('lead');
+  });
+
   it('removing a member drops its connections and moves the entry', () => {
     const base = cell();
     const withThird = addMember(draftFromCell(base), { ref: 'third', role: 'harness', data: { kind: 'pi' } });
@@ -260,7 +269,7 @@ describe('diffGroups', () => {
       look: [{ shape: 'bean', hue: 'blue' }, { shape: 'oval', hue: 'pink' }],
       image: 'removed',
     }, { adapter: (id) => (id === 'lark-research' ? '飞书 · Research 机器人' : id) });
-    expect(groups.map((group) => group.title)).toEqual(['基础信息', '成员', '消息流向']);
+    expect(groups.map((group) => group.title)).toEqual(['身份', '运行', '平台接入']);
     expect(groups[0]!.lines).toEqual([
       { label: '名字', value: '研究 → 研究助手' },
       { label: '职责', value: '整理周报 → 新职责' },
@@ -286,8 +295,10 @@ describe('diffGroups', () => {
     expect(lastHarness.flatMap((group) => group.lines.map((line) => line.label))).not.toContain('入口成员');
     const created = diffGroups(null, addMember(emptyDraft(), { ref: 'lark', role: 'adapter', data: { adapter: 'x' } }), { cwd: ['', '~/work'] });
     expect(created.map((group) => [group.section, group.lines])).toEqual([
-      ['members', [{ label: '＋ 成员 lark', value: '平台接入 · x · 默认路由' }]],
-      ['run', [{ label: '工作目录', value: '— → ~/work' }]],
+      ['members', [
+        { label: '＋ 成员 lark', value: '平台接入 · x · 默认路由' },
+        { label: '工作目录', value: '— → ~/work' },
+      ]],
     ]);
   });
 });

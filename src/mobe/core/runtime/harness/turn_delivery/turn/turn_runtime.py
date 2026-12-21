@@ -27,7 +27,7 @@ from dataclasses import dataclass, replace
 import logging
 from typing import TYPE_CHECKING
 from uuid import uuid4
-from .observation import read_turn_facts
+from .observation import NoticedTurnProjection, read_turn_facts
 
 from mobe.kernel import (
     PROCESS_LIFECYCLE,
@@ -212,7 +212,7 @@ _InternalCompletion = (
 )
 
 
-class _TurnProjection:
+class _TurnProjection(NoticedTurnProjection):
     def __init__(self) -> None:
         self.lock = threading.RLock()
         self.in_flight: TurnDeliveryProjection | None = None
@@ -452,9 +452,7 @@ class _TurnShard:
             or command.result.delivery_id != current.delivery.delivery_id
         ):
             return
-        result = replace(
-            command.result, message_ids=current.delivery.message_ids
-        )
+        result = replace(command.result, message_ids=current.delivery.message_ids)
         if result.delivery_id in self._interrupted:
             result = replace(
                 result,
@@ -904,6 +902,9 @@ class TurnRuntime:
     def read_run_facts(self):
         return read_turn_facts(self._projection)
 
+    def bind_directory_notice(self, notice) -> None:
+        self._projection.notice = notice
+
     def read_in_flight(self) -> TurnDeliveryProjection | None:
         with self._projection.lock:
             return self._projection.in_flight
@@ -948,9 +949,7 @@ class TurnRuntime:
             with self._projection.lock:
                 in_flight = self._projection.in_flight
                 self._projection.in_flight = None
-            failed_delivery_id = (
-                in_flight.delivery_id if in_flight is not None else None
-            )
+            failed_delivery_id = in_flight.delivery_id if in_flight is not None else None
             failed_generation = event.generation
 
             def ready(

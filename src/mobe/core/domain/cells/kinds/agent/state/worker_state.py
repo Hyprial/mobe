@@ -15,6 +15,7 @@ from uuid import uuid4
 from typing import TYPE_CHECKING
 
 from mobe.kernel import AdmissionResult
+from mobe.core.runtime.ports import AgentDirectoryNotice, ignore_agent_directory_notice
 from mobe.kernel import EffectCompleted, EffectRequest
 from mobe.kernel import HarnessLaunchSpec
 from mobe.kernel import atomic_json_write
@@ -178,6 +179,7 @@ class RestorePolicyAuthority:
         if actor_host is None:
             raise ValueError("restore policy authority requires an actor host")
         self._actor_host = actor_host
+        self.directory_notice: AgentDirectoryNotice = ignore_agent_directory_notice
         if capacity < 1:
             raise ValueError("restore policy capacity must be positive")
         self.path = Path(path)
@@ -230,6 +232,8 @@ class RestorePolicyAuthority:
             reply = self._pending.pop(event.operation_id, None)
             if reply is not None:
                 reply.result = result
+        if result.changed:
+            self.directory_notice()
         effects = self._effects
         if effects is not None:
             effects.acknowledge(event.operation_id, event.generation)

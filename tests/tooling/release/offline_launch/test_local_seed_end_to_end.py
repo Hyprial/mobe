@@ -365,3 +365,15 @@ def test_missing_transitive_dependency_wheel_fails_offline_without_receipt(
     result = run_local_seed_installer(bundle.seed_dir, home=home, deny_network=True)
     assert result.returncode != 0
     assert not (home / "xdg-config/mobe/install.json").exists()
+
+
+def test_an_internal_seed_writes_an_internal_receipt_whatever_mobe_track_says(tmp_path: Path) -> None:
+    bundle = create_real_seed_bundle(tmp_path / "dmg-mount", read_only=True, track="internal")
+    home = tmp_path / "isolated home"
+    result = run_local_seed_installer(
+        bundle.seed_dir, home=home, extra_env={"MOBE_TRACK": "stable"}, deny_network=True,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    receipt = json.loads((home / "xdg-config/mobe/install.json").read_text(encoding="utf-8"))
+    assert receipt["install"]["track"] == "internal"
+    make_tree_writable(bundle.app_bundle)

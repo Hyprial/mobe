@@ -257,23 +257,26 @@ class _CoordinatorUp:
                 else:
                     self._complete_lost(graph_id, node, activation, observation)
             return
-        if observation.present:
-            self._complete_up(graph_id, node, activation, observation)
-            return
+        if not observation.present:
+            try:
+                launch = self._resolve_and_store(graph_id, node, activation)
+                observation = self.runtime.start(
+                    node.actor_name or "",
+                    launch,
+                    operation_id=activation["operation_id"],
+                    identity_marker=activation["identity_marker"],
+                )
+                if not observation.present or observation.identity_marker != activation["identity_marker"]:
+                    raise RuntimeError("start settled without the activation identity marker")
+            except Exception as error:
+                self._launch_failed(graph_id, node, activation, error)
+                return
         try:
-            launch = self._resolve_and_store(graph_id, node, activation)
-            observation = self.runtime.start(
-                node.actor_name or "",
-                launch,
-                operation_id=activation["operation_id"],
-                identity_marker=activation["identity_marker"],
-            )
-            if not observation.present or observation.identity_marker != activation["identity_marker"]:
-                raise RuntimeError("start settled without the activation identity marker")
-        except Exception as error:  # noqa: BLE001 - failure is a durable lifecycle outcome
+            self._complete_up(graph_id, node, activation, observation)
+        except PacError as error:
+            if error.code != WORKFLOW_WORKER_RECEIPT_MISMATCH:
+                raise
             self._launch_failed(graph_id, node, activation, error)
-            return
-        self._complete_up(graph_id, node, activation, observation)
 
     def _relaunch_accepted(
         self,
@@ -368,16 +371,15 @@ class _CoordinatorUp:
                 "WHERE graph_id=? AND actor_node=?",
                 (graph_id, node.node_id),
             ).fetchone()
+            if (
+                receipt is not None and receipt["agent_entity_token"] is not None
+                and receipt["agent_entity_token"] != observation.agent_entity_token
+            ):
+                raise PacError(
+                    WORKFLOW_WORKER_RECEIPT_MISMATCH,
+                    "workflow worker receipt agent entity token mismatch",
+                )
             if receipt is not None and observation.agent_entity_token is not None:
-                if (
-                    receipt["agent_entity_token"] is not None
-                    and receipt["agent_entity_token"]
-                    != observation.agent_entity_token
-                ):
-                    raise PacError(
-                        WORKFLOW_WORKER_RECEIPT_MISMATCH,
-                        "workflow worker receipt agent entity token mismatch",
-                    )
                 db.execute(
                     "UPDATE workflow_worker_receipts SET agent_entity_token=? "
                     "WHERE graph_id=? AND actor_node=? "

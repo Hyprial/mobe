@@ -718,7 +718,7 @@ class _WiringTransportMixin:
         provider_auth = self._build_provider_auth_coordinator()
         self._provider_auth = provider_auth
         from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
-        from mobe.core.app.processes.process_owner import own_process
+        from mobe.core.app.processes.process_owner import reporting_own_process
         from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
         harness_actor = HarnessRuntimeActor(
             HarnessLauncher(
@@ -746,7 +746,7 @@ class _WiringTransportMixin:
             orphan_logger=self._log,
             event_sink=harness_events,
             desired_state=getattr(self._state_persistence, "settled_desired", self.desired_state),
-            desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process,
+            desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=reporting_own_process(self),
             persistence_late_result=self._state_persistence.result,
             agent_identity=AgentIdentityProjectionView(self._agent_session_domains),
         )

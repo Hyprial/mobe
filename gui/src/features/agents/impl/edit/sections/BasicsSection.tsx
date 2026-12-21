@@ -19,6 +19,7 @@ export function BasicsSection({ basics, actions }: BasicsSectionProps) {
   const id = useId();
   return (
     <div className="agent-edit__section">
+      <p className="agent-edit__lead">Agent 是一个身份，记忆和对话属于 Agent；harness 是它运行的 AI 程序，可以换，也可以有多个。</p>
       <div className="agent-edit__identity">
         <Avatar subject={basics.avatar} size={52} decorative />
         {actions.onChangeAvatar ? (

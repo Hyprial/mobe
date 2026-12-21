@@ -6,6 +6,9 @@
 # - "Only through the commit helper" is observed two ways: every write entry
 #   calls ``membership.local_commit`` once per document it appends, and each
 #   entry makes exactly one ``StateStore.commit``.
+# - #1547 G2: plain committed reads answer from the published snapshot table,
+#   so the eviction test reloads an evicted document through a read that still
+#   needs its Doc (recorded authors).
 """Local commits of LocalOrgFs: helper, failures, ordering, versions."""
 
 from __future__ import annotations
@@ -336,7 +339,7 @@ def test_the_registry_evicts_least_recent_unpinned_documents_and_reloads_them() 
 
         assert list(registry.contents) == [infos[2].doc_id, infos[3].doc_id]
         loads = node.backing(space_id).loads
-        assert node.fs.read_text(space_id, "0.md")[0] == "0"
+        assert node.fs.read_text_snapshot(space_id, "0.md", include_recorded_authors=True).content == "0"
         assert node.backing(space_id).loads == loads + 1
         eventually(lambda: _assert_size(registry, 2))
         assert [item.size for item in node.fs.listdir(space_id, "")] == [1, 1, 1, 1]

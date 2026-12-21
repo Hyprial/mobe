@@ -272,7 +272,7 @@ function createHistoryWatcher(
             recheck();
             return;
           }
-          scope?.notify(event.type);
+          if (event.type !== 'agents') scope?.notify(event.type);
         },
         interrupted() {
           if (current === revision && !retired) scope?.notify('interrupted');

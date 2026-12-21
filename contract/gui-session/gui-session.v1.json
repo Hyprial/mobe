@@ -39,17 +39,17 @@
     "scope": "every path the origin serves; the Node reference host applies it to /daemon/* only because Vite serves the other paths"
   },
   "lifetime": {
-    "controlExpiresAt": "fixed at mint: mintTime + sessionTtl; a refresh never extends it",
-    "sessionExpiresAt": "min(now + sessionTtl, control.expiresAt) at mint and at every refresh",
-    "expiredWhen": "expiresAt <= now",
-    "cookieMaxAge": "max(1, floor(remaining milliseconds of the value the cookie carries / 1000))"
+    "endsWhen": ["the host process exits or restarts", "the user logs out of the view"],
+    "refreshExtendsOrShortens": false,
+    "expiresAt": 9007199254740991,
+    "expiresAtMeans": "never; the field is required in version 1 and carries no time",
+    "cookieLifetime": "browser session: no Max-Age and no Expires, except the Max-Age=0 that clears both on logout"
   },
   "cookies": {
     "control": { "name": "mobe_gui_control" },
     "session": { "name": "mobe_gui_session" },
     "attributes": ["Path=/daemon", "HttpOnly", "SameSite=Strict"],
-    "forbiddenAttributes": ["Secure", "Domain"],
-    "maxAgeMinimumSeconds": 1,
+    "forbiddenAttributes": ["Secure", "Domain", "Max-Age", "Expires"],
     "valueEncoding": "percent-encoded; the first value of a duplicated name wins; an undecodable value is 400 INVALID_REQUEST",
     "expiry": "Max-Age=0 with an empty value, both cookies, on logout"
   },
@@ -88,7 +88,6 @@
   },
   "hostDefaults": {
     "launchGrantTtlMilliseconds": 60000,
-    "sessionTtlMilliseconds": 43200000,
     "ttlMillisecondsRange": [1000, 86400000],
     "maxSessions": 32,
     "maxSessionsRange": [1, 1024],
@@ -329,7 +328,7 @@
     { "code": "INVALID_ARGUMENT", "status": [400], "dispatch": ["not-dispatched"], "when": "a stream is missing its digest or event-stream Accept header" },
     { "code": "HTTP_BUSY", "status": [429], "dispatch": ["not-dispatched"], "when": "one active subscription per view or four per host exceeded" },
     { "code": "INVALID_REQUEST", "status": [400], "dispatch": ["not-dispatched"], "when": "malformed body, cookie encoding or request target" },
-    { "code": "SESSION_REQUIRED", "status": [401], "dispatch": ["not-dispatched"], "when": "missing, expired, revoked or view-mismatched session" },
+    { "code": "SESSION_REQUIRED", "status": [401], "dispatch": ["not-dispatched"], "when": "missing, revoked or view-mismatched session" },
     { "code": "LAUNCH_GRANT_EXPIRED", "status": [401], "dispatch": ["not-dispatched"], "when": "the one-time grant outlived its TTL" },
     { "code": "HTTP_HOST_DENIED", "status": [403], "dispatch": ["not-dispatched"], "when": "Host is absent or does not name this loopback listener" },
     { "code": "ORIGIN_REQUIRED", "status": [403], "dispatch": ["not-dispatched"], "when": "a non-GET request without Origin" },
@@ -373,7 +372,7 @@
         "view": { "$ref": "#/$defs/text" },
         "generation": { "$ref": "#/$defs/text" },
         "csrf": { "$ref": "#/$defs/text" },
-        "expiresAt": { "type": "integer", "minimum": 1 },
+        "expiresAt": { "const": 9007199254740991 },
         "principal": { "oneOf": [{ "$ref": "#/$defs/anonymousPrincipal" }, { "$ref": "#/$defs/servingPrincipal" }] },
         "catalog": { "$ref": "#/$defs/catalog" },
         "sessionContract": { "$ref": "#/$defs/sessionContract" },
@@ -461,7 +460,7 @@
         "requestId": { "type": "string", "minLength": 1 },
         "generation": { "type": "string", "minLength": 1 },
         "csrf": { "type": "string", "minLength": 1 },
-        "expiresAt": { "type": "integer", "minimum": 1 }
+        "expiresAt": { "const": 9007199254740991 }
       }
     },
     "sessionStatusResponse": {
@@ -511,7 +510,7 @@
       "view": "view-proof",
       "generation": "generation-1",
       "csrf": "csrf-1",
-      "expiresAt": 1763200000000,
+      "expiresAt": 9007199254740991,
       "principal": { "kind": "serving", "owner": "owner", "node": "node", "actor": "user:owner" },
       "catalog": {
         "digest": "sha256:catalog",
@@ -536,7 +535,7 @@
       "view": "view-proof",
       "generation": "generation-1",
       "csrf": "csrf-1",
-      "expiresAt": 1763200000000,
+      "expiresAt": 9007199254740991,
       "principal": { "kind": "anonymous-bootstrap", "owner": null, "node": null, "actor": null },
       "catalog": {
         "digest": "sha256:catalog",
@@ -566,7 +565,7 @@
       "requestId": "gui-00000000-0000-4000-8000-000000000006",
       "generation": "generation-1",
       "csrf": "csrf-1",
-      "expiresAt": 1763200000000
+      "expiresAt": 9007199254740991
     },
     "hostError": {
       "schemaVersion": 1,

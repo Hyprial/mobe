@@ -31,6 +31,7 @@ from tests.shell.diagnostics.test_ps_status_snapshot import (
     StubPresence,
     _InlineLifecycleManager,
 )
+from tests.support.application_port import FakeMaintenancePort
 
 TOP_LEVEL_CORE_FIELDS = frozenset(
     {
@@ -260,8 +261,8 @@ class BlockingTransport:
         self.release.set()
 
 
-class ProxyPsApp:
-    """Minimal application double recording ``_ipc_ps`` delegation and params copy."""
+class ProxyPsApp(FakeMaintenancePort):
+    """Minimal application double recording ``ps`` delegation and params copy."""
 
     def __init__(
         self,
@@ -273,7 +274,7 @@ class ProxyPsApp:
         self._result = result if result is not None else minimal_ps_payload()
         self._error = error
 
-    def _ipc_ps(self, params: dict[str, Any]) -> Any:
+    def ps(self, params: dict[str, Any]) -> Any:
         self.calls.append(params)
         if self._error is not None:
             raise self._error
@@ -489,6 +490,7 @@ def install_refresh_authority(
 
     app._status_refresh.close()
     authority = CoalescedRefreshAuthority(
+        actor_host=app._actor_hosts.host_for("status-refresh"),
         capacity=capacity,
         workers=1,
         settlement_limit=settlement_limit,

@@ -130,7 +130,7 @@ MOBE_NETWORK_ISOLATED=1 uv run --python 3.12 pytest -q \
 
 ## G4 · dev CI 稳定性闭环与残余问题归属
 
-**状态：搁置（2026-12-21，核实 2026-12-21），尚未验收。** 本仓库没有五次完整 CI 窗口或残余 KP
+**状态：搁置（2026-12-21，核实 2026-12-21），尚未验收。负责人 2026-12-21 确认保持搁置（#1636）。** 本仓库没有五次完整 CI 窗口或残余 KP
 逐项闭环的记录，不能标 ✅。本条依据的内部 CI（下文第 4 步提到的原生一致性门等）已随迁移退役，
 现行 CI 见 [CI 工作流与必需检查](docs/reference/ci-workflows.md)。恢复执行前由负责人按现行 CI 重定范围与判据。
 
@@ -225,6 +225,31 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 - 续期按 [签名凭据指南](docs/guides/signing-credentials.md) 第 6 节：先在登记表加新证书一行（新 SHA-256 与 notAfter）并合入，再覆盖对应环境的 secret，核对只看名字，最后删旧行。例行续期不吊销 Developer ID 证书。证书与 secret 由 owner 或人机协同角色在 MacBook 上处理，任何人不得打印或粘贴 secret 值。
 - `release-signing` 两行的 SHA-256 暂为空（owner 2026-12-20 裁定）：下一次 stable 签名或 TestFlight 运行在日志里打印导入证书的公钥 SHA-256，照抄补进登记表后才强制比对。
 - 红线：不得为让检查通过而改 notAfter；不得把证书、私钥、口令、Team ID 或 API 密钥写进仓库。
+
+---
+
+## G7 · 2027 年 4 月前改用 iOS 27 SDK 构建
+
+**到期 2027-04（Apple 公告的月份，以 App Store Connect 提示为准）；2027-02-01 起执行，不等最后一个月。** 2026-12-20 的 P1 验收运行（`testflight.yml` 运行 50673578519）上传成功，但 App Store Connect 警告：本构建用 iOS 26.2 SDK，自 2027 年 4 月起 iOS / iPadOS app 须用 iOS 27 SDK 或更新版本（Xcode 27 或更新）构建才能上传 App Store Connect。到期后 `testflight.yml` 的上传会被拒，internal、nightly、stable 三个轨道的 TestFlight 同时停。
+
+- 现状：`testflight.yml` 在托管 `macos-15` 镜像上用 `DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer` 固定 Xcode 26.3；`package-clients.yml` 的 iOS 候选包也在 `macos-15` 上构建。
+- 触发：2027-02-01，或 GitHub 托管 macOS 镜像提供 Xcode 27 正式版时，取先到者。每次发版过本文件时也核对一次。
+- 执行：在托管镜像软件清单里确认 Xcode 27 的安装路径（必要时换到提供它的镜像）；改 `testflight.yml` 的 `DEVELOPER_DIR` 与文件头说明、`package-clients.yml` 的 iOS 作业；派发一次 internal 轨道 TestFlight（`ref` 取派发前一刻的 `refs/tags/internal`），确认上传日志不再出现 SDK 警告，build 处理完成并到达内部测试组。
+- 通过判据：一次 internal 轨道 TestFlight 运行成功，日志 `xcodebuild -version` 为 Xcode 27.x，App Store Connect 不再给出 SDK 版本警告。
+- 红线：不为赶期限关闭上传前的证书核对或出口合规检查；不把描述文件、证书或 API key 写进仓库。
+
+---
+
+## G8 · Auto 权限控制
+
+**待设计，自 2026-12-21 起。** 负责人裁定本机同用户的 Agent 以用户身份行事，系统不区分两者（[d-agent-acts-as-user](docs/reference/decisions.md#d-agent-acts-as-user)）。限制 Agent 能做什么，由以后的 Auto 机制负责，原则是先做功能、后加控制（[d-feature-before-control](docs/reference/decisions.md#d-feature-before-control)）；设计与议题编号待定。
+
+- 触发：负责人启动 Auto 机制时；日期待定。每次发版过本文件时核对是否已启动。
+- 执行：先按 [CONTRIBUTING「设计先行」](CONTRIBUTING.md#设计先行)开父议题与设计子议题，查现状用 `gh issue list --search "Auto 权限" --state all`；实现步骤与命令待定。
+- 输入：受管 harness 的权限模板（如受管 Claude 的拒绝规则）是这项设计的输入，本次不改。
+- 通过判据：待定，由设计写明。
+- 红线：设计定稿前，不另加区分本机 Agent 与用户的准入检查；不放宽对远程来源的拒绝；mobe 删除或改动账号前仍先在对话里问用户。
+- 实测记录：无。
 
 ---
 

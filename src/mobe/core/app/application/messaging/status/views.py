@@ -81,7 +81,7 @@ class _StatusViewsMixin:
     def _refresh_response_fields(self, params) -> dict[str, object]:
         return refresh_response_fields(self, params)
 
-    def _ipc_ps(self, params) -> Any:
+    def ps(self, params) -> Any:
         restore_now_ms = self._restore_now_ms()
         local_agents = self.agents.list()
         # Node-wide pending: rows wait under agent URIs, not the node
@@ -459,7 +459,7 @@ class _StatusViewsMixin:
         )
         return result
 
-    def _ipc_identity_whoami(self, params) -> Any:
+    def identity_whoami(self, params) -> Any:
         actor = self._mcp_actor(params)
         session_ref = _required_string(params.get("sessionRef"), "sessionRef")
         registered = self._worker_session_ref(actor) == session_ref

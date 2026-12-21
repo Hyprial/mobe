@@ -36,6 +36,26 @@
 #   cleanup_android_signing deletes the directory. check_android_signing_secrets sees only
 #   whether each value is set. A missing value fails the job; there is no fallback key.
 #   Shape: tests/tooling/release/shell/signing/policy/test_android_signing.py.
+# - A formal run publishes the clients-<track>-<sha7> prerelease and a candidate run
+#   publishes clients-<track>-<sha7>-candidate (2026-12-21), so a candidate run never
+#   shares a tag with the formal release of the same SHA. release-desktop.yml reads the
+#   tag of the signing mode it was dispatched with.
+# - That prerelease is never rewritten (five-platform design P2, #1605): an asset already
+#   present with identical bytes is skipped, any asset with different bytes fails the job
+#   before the first upload, missing assets are added, and a readback checks every name
+#   and size. The title and notes are those of the first publication. Android versionCode
+#   and the iOS build number change on every run, so a second package-clients run for the
+#   same track, signing mode and SHA fails here by design, and so does a single-platform
+#   run after a published one (SHA256SUMS and clients-manifest.json differ). A run with a
+#   failed platform publishes nothing, because manifest is skipped, so a failure is resumed
+#   on that run with a rerun of the failed jobs. To replace a prerelease on purpose, a
+#   maintainer deletes it first; the workflow never deletes or edits one. The rule lives
+#   in this step, not in a script, because the job checks out the source SHA and older
+#   commits lack any new script.
+# - release downloads the bundle by the name manifest reports (manifest's own attempt),
+#   not by this attempt's number: a rerun of only the failed release job runs in a new
+#   attempt while the bundle keeps the attempt that built it (five-platform design P2,
+#   #1605: resume reruns the failed jobs of the same run).
 # - Security: all external actions pinned to full 40-char commit SHAs; top-level permissions are
 #   contents: read; only release requests contents: write; checkout uses persist-credentials: false;
 #   no caching or credential uploads in desktop-macos-signed.
@@ -83,6 +103,9 @@ env:
 jobs:
   admit:
     if: github.ref == 'refs/heads/dev'
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -129,6 +152,7 @@ jobs:
           INPUT_TRACK: ${{ inputs.track }}
           INPUT_PLATFORMS: ${{ inputs.platforms }}
           INPUT_SIGNING: ${{ inputs.signing }}
+          GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py admit
       - name: Refuse a release whose signing certificate has expired
         if: steps.plan.outputs.signing_environment != ''
@@ -1025,6 +1049,8 @@ jobs:
       !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      bundle: mobe-clients-${{ needs.admit.outputs.track }}-${{ needs.admit.outputs.short_sha }}-${{ github.run_attempt }}
     env:
       SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
       SHORT_SHA: ${{ needs.admit.outputs.short_sha }}
@@ -1093,7 +1119,7 @@ jobs:
           enable-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: mobe-clients-${{ needs.admit.outputs.track }}-${{ needs.admit.outputs.short_sha }}-${{ github.run_attempt }}
+          name: ${{ needs.manifest.outputs.bundle }}
           path: ${{ runner.temp }}/release-bundle
       - name: Verify release bundle checksums
         run: |
@@ -1107,6 +1133,7 @@ jobs:
           if [[ "$SIGNING_MODE" == "formal" ]]; then
             title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [macOS Signed]"
           else
+            tag="${tag}-candidate"
             title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [Candidate - 未正式签名]"
           fi
           notes="$RUNNER_TEMP/release-notes.md"
@@ -1120,8 +1147,30 @@ jobs:
               echo "refusing to overwrite non-prerelease tag: $tag" >&2
               exit 1
             fi
-            gh release edit "$tag" --prerelease --title "$title" --notes-file "$notes"
-            gh release upload "$tag" --clobber "${assets[@]}"
+            existing="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+            held="$RUNNER_TEMP/release-held"
+            mkdir -p "$held"
+            missing=()
+            differ=0
+            for path in "${assets[@]}"; do
+              name="${path##*/}"
+              if grep -Fxq -- "$name" <<<"$existing"; then
+                gh release download "$tag" --pattern "$name" --dir "$held"
+                if ! cmp -s -- "$path" "$held/$name"; then
+                  echo "Release $tag already holds different bytes for $name" >&2
+                  differ=1
+                fi
+              else
+                missing+=("$path")
+              fi
+            done
+            if [[ "$differ" != 0 ]]; then
+              echo "refusing to replace assets of $tag; nothing was uploaded" >&2
+              exit 1
+            fi
+            if [[ "${#missing[@]}" -gt 0 ]]; then
+              gh release upload "$tag" "${missing[@]}"
+            fi
           else
             gh release create "$tag" \
               --target "$SOURCE_SHA" \
@@ -1130,3 +1179,8 @@ jobs:
               --notes-file "$notes" \
               "${assets[@]}"
           fi
+          readback="$(gh release view "$tag" --json assets --jq '.assets[] | "\(.name)\t\(.size)"')"
+          for path in "${assets[@]}"; do
+            grep -Fxq -- "${path##*/}"$'\t'"$(wc -c < "$path" | tr -d " ")" <<<"$readback" \
+              || { echo "Release $tag readback lacks ${path##*/} at its size" >&2; exit 1; }
+          done

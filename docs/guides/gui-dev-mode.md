@@ -449,7 +449,6 @@ User-provided source-entry inputs are limited to:
 | `MOBE_GUI_CONTRACT_MOCK_SCENARIO` | Contract Mock only: `success`, `empty`, `unconfigured` or `error`; default `success`. |
 | `MOBE_GUI_PRINCIPAL` | Optional; if present it must exactly equal the verified canonical `user:<owner>`. It is never accepted from a browser request. The Python session host also receives the verified `MOBE_NODE_ID`. |
 | `MOBE_GUI_LAUNCH_TTL_MS` | Optional one-time grant/handoff lifetime, 1000–86400000 ms; default 60000. |
-| `MOBE_GUI_SESSION_TTL_MS` | Optional host session lifetime, 1000–86400000 ms; default 12 hours. |
 | `MOBE_GUI_MAX_SESSIONS` | Optional live session capacity, 1–1024; default 32. |
 
 Any `MOBE_OWNER` value is forbidden, including one equal to the committed

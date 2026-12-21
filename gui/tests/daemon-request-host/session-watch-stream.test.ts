@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Session watch driven by the daemon.subscribe stream (#1542, design §A.2).
 // While a stream is open the watcher must not poll /daemon/session/status;
-// stream ends, page return and session expiry each cost one status read.
+// stream ends and page return each cost one status read.
 // Without a stream capability the 1 s poll remains. Catalog hints from a
 // receipt hand off to the handshake on a 0 ms timer, after the receipt.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ const BASE = [
   { name: 'agent.create', callable: true, state: 'available', mutates: true },
 ] as const;
 
-type Status = { ok: true; current: boolean } | 503;
+type Status = { ok: true; current: boolean } | 401 | 503;
 type StreamReply = 'open' | 'refused' | 'disconnected';
 
 function harness(input: {
@@ -52,6 +52,11 @@ function harness(input: {
     }
     if (path === '/daemon/session/status') {
       const status = await (input.status?.() ?? { ok: true, current: true });
+      if (status === 401) {
+        return new Response(JSON.stringify({
+          schemaVersion: 1, ok: false, requestId: 'gui-refused', code: 'SESSION_REQUIRED', message: 'refused', dispatch: 'not-dispatched',
+        }), { status });
+      }
       return status === 503 ? new Response('{}', { status: 503 }) : new Response(JSON.stringify(status));
     }
     if (path === '/daemon/request/daemon.subscribe') {
@@ -207,13 +212,21 @@ it('(e) recovery retries every second and fails at the 30 s deadline', async () 
   expect(connected).not.toHaveBeenCalled();
 });
 
-it('(e) reads status once when expiresAt passes, not before', async () => {
+it('(e) schedules nothing from expiresAt', async () => {
   const h = harness({ expiresAt: Date.now() + 5000 });
   await start(h);
-  await vi.advanceTimersByTimeAsync(4900);
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(h.statusReads()).toBe(0);
-  await vi.advanceTimersByTimeAsync(200);
+});
+
+it.each([true, false])('reports the host code when the session is gone (stream: %s)', async stream => {
+  const h = harness({ stream, streamReply: () => 'refused', status: () => 401 });
+  const { failed, connected } = await start(h);
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'SESSION_REQUIRED', status: 401 }));
+  await vi.advanceTimersByTimeAsync(5000);
   expect(h.statusReads()).toBe(1);
+  expect(connected).not.toHaveBeenCalled();
 });
 
 it('(e) does not poll while hidden and reads status once on return', async () => {

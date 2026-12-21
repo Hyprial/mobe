@@ -32,7 +32,7 @@ def test_runtime_declared_run_reads_live_ports_and_existing_context(tmp_path, mo
     app = SimpleNamespace(owner=OWNER, node_id="node", mobe_home=tmp_path, state_dir=tmp_path / "state",
         _agent_registry=SimpleNamespace(list=lambda: (agent,)),
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=fs), _log=lambda *a, **kw: events.append((a, kw)))
-    app._ipc_upgrade_steps_run = lambda **kw: _WiringServicesMixin._ipc_upgrade_steps_run(app, **kw)
+    app.upgrade_steps_run = lambda **kw: _WiringServicesMixin.upgrade_steps_run(app, **kw)
     monkeypatch.setattr("mobe.core.app.upgrade.steps.mcp_entry.legacy_processes", lambda **kw: [])
     result = METHOD_REGISTRY.invoke(app, "upgrade.steps.run", {"apply": True})
     row = next(step for step in result["steps"] if step["id"] == "org-membership-v1")

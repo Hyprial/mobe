@@ -2,6 +2,7 @@ export { createBackendConnection } from './connection';
 export { watchBrowserSession } from './session-watch';
 export {
   BrowserBootstrapError,
+  canResumeSession,
   connectBrowserBackend,
   requestSessionStatus,
   type BrowserBackendBootstrap,

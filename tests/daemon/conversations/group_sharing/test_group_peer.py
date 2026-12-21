@@ -88,6 +88,38 @@ def test_authenticated_group_projection_and_return_post(golden_daemon, monkeypat
     second.close()
 
 
+def test_group_request_checks_only_its_space_and_rechecks_the_current_route(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, route, _ = _pair(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
+    lookup = peer.routes_for
+    reads = []
+    removed = False
+
+    def scoped(app, *, space_id=None, **kwargs):
+        if app is second.channel.app:
+            reads.append(space_id)
+            if space_id is None:
+                raise TimeoutError("unrelated organization")
+            if removed:
+                return []
+        return lookup(app, space_id=space_id, **kwargs)
+
+    monkeypatch.setattr(peer, "routes_for", scoped)
+    try:
+        first.sync()
+        assert cid in second.current()
+        assert len(reads) >= 3
+        assert set(reads) == {route.view["spaceId"]}
+        removed = True
+        second.sync()
+        assert cid not in second.current()
+        assert not first.channel.send(lookup(boot.app)[0], cid, "withdraw", [])
+    finally:
+        first.close()
+        second.close()
+
+
 def test_device_authority_and_expired_view(golden_daemon, monkeypatch):
     from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange
 

@@ -63,8 +63,8 @@ def test_a_second_workflow_is_checked_alongside_the_gate(tree):
 def test_the_gate_is_present_and_is_the_merge_gate():
     assert policy.gate_path().is_file()
     assert GATE["name"] == "gate"
-    assert set(policy.jobs_of(GATE)) == {"static", "pytest", "actor-turn-audit", "gui-unit", "gate"}
-    assert policy.jobs_of(GATE)["gate"]["needs"] == ["static", "pytest", "actor-turn-audit", "gui-unit"]
+    assert set(policy.jobs_of(GATE)) == {"static", "pytest", "actor-turn-audit", "gui-unit", "native-conformance", "gate"}
+    assert policy.jobs_of(GATE)["gate"]["needs"] == ["static", "pytest", "actor-turn-audit", "gui-unit", "native-conformance"]
 
 
 def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
@@ -75,6 +75,9 @@ def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
     setup = next(step for step in steps if step.get("uses", "").startswith("actions/setup-node@"))
     assert str(setup["with"]["node-version"]) == "24"
     commands = [step["run"] for step in steps if "run" in step]
+    engine = commands.pop(1)
+    for fragment in ('rustup toolchain install "${RUST_VERSION}"', "bash scripts/build/build_native_engine.sh\n", "import mobe._core.actors"):
+        assert fragment in engine
     ledgers = commands.pop(2)
     for fragment in (
         "node --test scripts/ci/check_gui_request_paths.selftest.mjs",

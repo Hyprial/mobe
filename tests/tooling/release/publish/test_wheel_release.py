@@ -199,6 +199,21 @@ def test_wheel_build_dry_run_needs_no_staged_artifact(staged_run, monkeypatch):
     assert calls == []
 
 
+@pytest.mark.parametrize("case", ["stable-publication", "dry-run"])
+def test_a_release_manifest_binds_only_an_internal_or_nightly_publication(staged_run, monkeypatch, case):
+    producer, output, _, _, calls = staged_run
+    monkeypatch.setenv("RELEASE_MANIFEST", "1:2:" + "a" * 64)
+    if case == "dry-run":
+        monkeypatch.setenv("MOBE_RELEASE_TRACK", "internal")
+        monkeypatch.setenv("DRY_RUN", "true")
+        for field in ("STAGED_RUN_ID", "STAGED_RUN_ATTEMPT", "STAGED_MANIFEST_SHA256", "STAGED_ARTIFACT_ID"):
+            monkeypatch.delenv(field)
+    with pytest.raises(ValueError, match="release_manifest"):
+        producer.admit()
+    assert calls == []
+    assert not output.exists()
+
+
 def test_admission_refuses_a_new_attempt_of_the_pinned_run(staged_run):
     producer, output, run, _, _ = staged_run
     run["run_attempt"] = 4

@@ -429,6 +429,7 @@ describe('organisation overview page', () => {
     expect(within(page).queryByRole('button', { name: '编辑组织' })).toBeNull();
     fireEvent.click(within(page).getByRole('tab', { name: '邀请' }));
     expect(within(page).getByText('只有所有者可以邀请成员')).toBeTruthy();
+    expect(within(page).queryByRole('button', { name: '管理入组申请' })).toBeNull();
     expect(within(page).queryByRole('button', { name: '生成邀请链接' })).toBeNull();
   });
 
@@ -462,6 +463,19 @@ describe('organisation overview page', () => {
     expect(within(page).getByText('2 份文档')).toBeTruthy();
     const panel = page.querySelector<HTMLElement>('[data-org-section="files"]')!;
     expect(within(panel).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('separates a private invite from managing reusable requests for the displayed organization', async () => {
+    const port = backend();
+    await openOrg(port, { page: 'org', orgId: 'group-design', tab: 'invites' });
+    const page = within(shellPage());
+    expect(await page.findByRole('button', { name: '生成邀请链接' })).toBeEnabled();
+    expect(page.getByText(/单人邀请/)).toHaveTextContent('只能使用一次');
+    expect(page.getByText(/多人申请/)).toHaveTextContent('同一个组织地址');
+    fireEvent.click(page.getByRole('button', { name: '管理入组申请' }));
+    await waitFor(() => expect(harnessRoute()).toMatchObject({ page: 'org-manage', orgId: 'group-design' }));
+    expect(await screen.findByRole('button', { name: '显示组织地址' })).toBeInTheDocument();
+    expect(port.calls.filter(({ method }) => ['org.invite', 'org.address', 'org.request_policy.set'].includes(method))).toEqual([]);
   });
 
   it('issues one verified invite without entering the recipient name and removes the link when closed', async () => {

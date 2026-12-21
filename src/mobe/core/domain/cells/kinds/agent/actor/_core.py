@@ -14,7 +14,9 @@ from mobe.core.domain.cells.kinds.agent.registry._base import AgentError
 from mobe.core.runtime.agent.home.effects import AgentHomeEffectCompleted
 from mobe.core.runtime.agent.home.effects import AgentHomeEffectLane
 from mobe.core.runtime.agent.home.effects import HomeRuntimePreparer
+from mobe.core.domain.cells.kinds.agent.state.directory_deadline import AgentRowDeadlinesCommand, DirectoryDeadline
 from mobe.core.domain.cells.kinds.agent.state.liveness import AgentLiveness
+from mobe.core.runtime.ports import AgentDirectoryNotice
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentProjection
 from mobe.core.domain.cells.kinds.agent.state.read_port import AgentReadEffectPort
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
@@ -108,6 +110,7 @@ class _AgentGeneration(_GenerationDispatchMixin, _GenerationOpsMixin):
     migration_owner_call: Callable[[MigrationOwnerCall], None] | None = None
     migration_completed: Callable[[EffectCompleted[MigrationOutcome]], None] | None = None
     migration_conflicts: Callable[[object], bool] | None = None
+    directory_deadline: DirectoryDeadline | None = None
 
 
 
@@ -141,6 +144,8 @@ class AgentActor(_AgentReadQueriesMixin):
             worker_running=worker_running,
             clock=clock if clock is not None else time.monotonic,
         )
+        self._directory_deadline = DirectoryDeadline(self._liveness, clock if clock is not None else time.monotonic)
+        self._timer_host = actor_host
         self._desired_state = desired_state
         self._events = event_sink
         self._version = _Version()
@@ -193,6 +198,7 @@ class AgentActor(_AgentReadQueriesMixin):
             with self._generation_lock:
                 self._generation += 1
                 generation = self._generation
+            self._directory_deadline.restarted()
             return _AgentGeneration(
                 generation=generation,
                 registry=self._registry,
@@ -210,6 +216,7 @@ class AgentActor(_AgentReadQueriesMixin):
                 migration_owner_call=self._migration_owner_call,
                 migration_completed=self._migration_completed,
                 migration_conflicts=self._migration_conflicts,
+                directory_deadline=self._directory_deadline,
             )
 
         self._cell = None
@@ -231,6 +238,34 @@ class AgentActor(_AgentReadQueriesMixin):
             if self._cell is not None:
                 self._cell.stop(timeout=1.0)
             raise
+
+    def watch_directory(self, notice: AgentDirectoryNotice, contact_left_ms: Callable[[str], int | None]) -> None:
+        """Report rows that change with time alone through ``notice`` (#1543)."""
+        self._directory_deadline.watch(self._timer_host.timers(), self._handle, notice, contact_left_ms)
+
+    def demand_directory(self, wanted: bool) -> None:
+        self._directory_deadline.demand(wanted)
+
+    def report_row_deadlines(
+        self, rows: Mapping[str, tuple[int | None, tuple[str, int] | None]], *,
+        listed: frozenset[str], fresh: frozenset[str], full: bool,
+    ) -> None:
+        """Off-turn reader input; raises when not admitted, so the reader retries."""
+        if self._cell.tell(AgentRowDeadlinesCommand(rows, listed, fresh, full)) is not AdmissionResult.ACCEPTED:
+            raise RuntimeError("agent row deadlines were not admitted")
+
+    def fresh_heartbeats(self) -> frozenset[str]:
+        return frozenset(self._liveness.fresh_heartbeats())
+
+    def take_revived(self) -> set[str]:
+        """In the actor turn: agents whose heartbeat returned after expiry or absence."""
+        revived = self._liveness.take_revived()
+        for actor in revived:
+            self._directory_deadline.touched(actor)
+        return revived
+
+    def unwatch_directory(self) -> None:
+        self._directory_deadline.close()
 
     def _undelivered(self, command: object, reason: str) -> None:
         if isinstance(command, MigrationRequest):

@@ -50,6 +50,8 @@ import type {
   AgentCellUpdateResult,
   AgentDestroyPreviewResult,
   AgentDestroyResult,
+  AgentResetPreviewResult,
+  AgentResetResult,
 } from '../../../../client/generated/types';
 import type { MethodAccess } from '../../../../client';
 export { AGENTS_CLIENT_METHODS, type AgentsClient } from './client';
@@ -283,6 +285,8 @@ export interface AgentNativeLoginOutcome {
 export interface AgentsApi {
   previewDestroy?(name: string): Promise<AgentDestroyPreviewResult>;
   destroy?(operationId: string): Promise<AgentDestroyResult>;
+  previewReset?(name: string): Promise<AgentResetPreviewResult>;
+  reset?(operationId: string): Promise<AgentResetResult>;
   list?(): Promise<readonly AgentDirectoryRow[]>;
   listGrants?(actor: string): Promise<readonly AgentSecretGrantRow[]>;
   defaultProvider?(): Promise<ProviderDefaultStatus>;
@@ -632,6 +636,12 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
     },
     async destroy(operationId: string) {
       return callAgentMethod('agent.destroy', client?.agent?.destroy, { operationId }, access);
+    },
+    async previewReset(name: string) {
+      return callAgentMethod('agent.reset.preview', client?.agent?.reset?.preview, { name }, access);
+    },
+    async reset(operationId: string) {
+      return callAgentMethod('agent.reset', client?.agent?.reset, { operationId }, access);
     },
     async list() {
       const { agents } = await callAgentMethod('agent.list', client?.agent?.list, {}, access);

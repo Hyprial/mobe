@@ -80,7 +80,11 @@ WORKFLOW_WORKER_STOP = _spec(
 )
 WORKFLOW_WORKER_RESTART = _spec(
     "workflow.worker.restart", schemas.WORKER_PARAMS, schemas.STATUS,
-    WORKFLOW_WORKER_ERRORS, mutates=True,
+    (
+        *WORKFLOW_WORKER_ERRORS,
+        MethodError("WORKFLOW_DEADLINE_EXPIRED"), MethodError("PAC_GRAPH_CLOSED"),
+        WORKFLOW_ARTIFACT_CHANGED, WORKFLOW_ARTIFACT_UNAVAILABLE,
+    ), mutates=True,
 )
 
 WORKFLOW_START = _spec(

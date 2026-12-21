@@ -171,6 +171,7 @@ def test_stage_produces_exact_raw_layout_with_materialized_links_and_provenance(
     assert written == staged
     assert written["sourceCommit"] == COMMIT
     assert written["target"] == TARGET
+    assert written["track"] == "stable"
     assert written["pythonVersion"] == "3.12.16"
     assert written["uvVersion"] == "0.11.7"
     assert written["wheel"] == bundle["mobe_wheel"].name
@@ -456,3 +457,12 @@ def test_stage_cli_rejects_preexisting_output_exit_1(tmp_path: Path, capsys: pyt
     assert payload["ok"] is False
     assert "already exists" in payload["error"]
     assert WHEEL_VERSION == "0.5.6"
+
+
+@pytest.mark.parametrize("track", ["", "beta", "Internal"])
+def test_stage_refuses_an_unknown_track_before_any_work(tmp_path: Path, track: str) -> None:
+    stage_mod = load_offline_module("stage")
+    out = tmp_path / "offline-seed"
+    with pytest.raises(stage_mod.StageError, match="unsupported track"):
+        stage_mod.stage(wheel=tmp_path / "missing.whl", out=out, source_commit=COMMIT, track=track)
+    assert not out.exists()

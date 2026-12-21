@@ -28,6 +28,8 @@ from mobe.gui.host.session import (
 )
 from tests.shell.gui.host.support import GRANT, FakeClock, host_config
 
+HOUR_MS = 60 * 60_000
+
 
 def authority(phase: str = "ready") -> SessionAuthority:
     return SessionAuthority(
@@ -108,23 +110,36 @@ def test_logout_revocation_can_take_the_control_session_with_it() -> None:
     assert refused.code == "SESSION_REQUIRED"
 
 
-def test_an_expired_session_is_refused_and_pruned() -> None:
-    sessions, clock = store(session_ttl_ms=1_000)
-    rotated = sessions.mint(authority())
-    clock.advance(1_001)
-    refused = failure_of(
-        lambda: sessions.validate(rotated.session.id, rotated.session.view, rotated.session.generation)
-    )
-    assert refused.code == "SESSION_REQUIRED"
-    assert sessions.active_count == 0
-
-
-def test_a_business_session_never_outlives_its_control_session() -> None:
-    sessions, clock = store(session_ttl_ms=10_000)
+def test_a_session_outlives_any_length_of_time() -> None:
+    sessions, clock = store()
     first = sessions.mint(authority())
-    clock.advance(6_000)
+    for _ in range(30):
+        clock.advance(24 * HOUR_MS)
+        assert sessions.is_current(
+            first.control.id, first.control.view, first.session.id, first.session.generation
+        )
+    assert sessions.validate(first.session.id, first.session.view, first.session.generation) is first.session
+    assert sessions.active_count == 1
     refreshed = sessions.refresh(first.control.id, first.control.view, authority())
-    assert refreshed.session.expires_at == first.control.expires_at
+    assert refreshed.session.view == first.session.view
+
+
+def test_a_revoked_business_session_can_still_be_refreshed_after_the_old_limit() -> None:
+    sessions, clock = store()
+    first = sessions.mint(authority())
+    clock.advance(13 * HOUR_MS)
+    sessions.invalidate_business_sessions()
+    clock.advance(13 * HOUR_MS)
+    refreshed = sessions.refresh(first.control.id, first.control.view, authority())
+    assert refreshed.session.view == first.session.view
+
+
+def test_a_new_store_knows_no_session_of_the_previous_one() -> None:
+    before, _ = store()
+    rotated = before.mint(authority())
+    after, _ = store()
+    refused = failure_of(lambda: after.require_control(rotated.control.id, rotated.control.view))
+    assert (refused.status, refused.code) == (401, "SESSION_REQUIRED")
 
 
 def test_the_view_proof_is_compared_not_assumed() -> None:
@@ -207,26 +222,19 @@ def test_activation_reports_the_expiry_only_once_publication_exists(tmp_path) ->
 
 
 def test_cookie_headers_are_path_scoped_http_only_and_strict() -> None:
-    sessions, clock = store(session_ttl_ms=60_000)
+    sessions, _ = store()
     rotated = sessions.mint(authority())
-    control, business = session_cookies(rotated, clock.now_ms())
+    control, business = session_cookies(rotated)
     for line, name, value in (
         (control, CONTROL_COOKIE, rotated.control.id),
         (business, SESSION_COOKIE, rotated.session.id),
     ):
-        assert line == f"{name}={value}; Path=/daemon; Max-Age=60; HttpOnly; SameSite=Strict"
+        assert line == f"{name}={value}; Path=/daemon; HttpOnly; SameSite=Strict"
         assert "Secure" not in line
     assert expire_cookies() == (
         f"{CONTROL_COOKIE}=; Path=/daemon; Max-Age=0; HttpOnly; SameSite=Strict",
         f"{SESSION_COOKIE}=; Path=/daemon; Max-Age=0; HttpOnly; SameSite=Strict",
     )
-
-
-def test_cookie_max_age_is_at_least_one_second() -> None:
-    sessions, clock = store(session_ttl_ms=1_000)
-    rotated = sessions.mint(authority())
-    clock.advance(900)
-    assert "Max-Age=1;" in session_cookies(rotated, clock.now_ms())[0]
 
 
 def test_cookie_parsing_takes_the_first_value_and_ignores_unnamed_or_empty_parts() -> None:

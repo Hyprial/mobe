@@ -2,7 +2,8 @@
 
 Decision record (2026-12-11): these tests call ``cmd_emit_macos`` directly with
 local DMG and evidence fixtures. The bootstrap record describes the actual
-repository install.sh bytes and the fixed stable first-install track. Formal
+repository install.sh bytes and the packaging track (#1598: an internal build
+used to say stable, so a first launch without the CLI joined stable). Formal
 signing checks remain active, while runtime manifests no longer satisfy input
 admission or appear in normalized output.
 """
@@ -45,13 +46,13 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _write_bootstrap(out_dir: Path) -> Path:
+def _write_bootstrap(out_dir: Path, track: str = "internal") -> Path:
     path = out_dir / "bootstrap-manifest.json"
     path.write_text(
         json.dumps(
             {
                 "sourceCommit": SOURCE_COMMIT,
-                "track": "stable",
+                "track": track,
                 "installerSha256": INSTALL_SHA256,
                 "target": "aarch64-apple-darwin",
                 "seedSha256": "a" * 64,
@@ -116,7 +117,7 @@ def test_candidate_emits_bootstrap_instead_of_runtime_and_only_the_dmg(tmp_path:
     assert record["filename"] == bootstrap.name
     assert record["bytes"] == bootstrap.stat().st_size
     assert record["sha256"] == _sha256(bootstrap)
-    assert record["track"] == "stable"
+    assert record["track"] == "internal"
     assert record["seedSha256"] == "a" * 64
     assert record["target"] == "aarch64-apple-darwin"
     assert INSTALL_SHA256 in json.dumps(record, sort_keys=True)
@@ -146,8 +147,8 @@ def test_legacy_runtime_manifest_does_not_replace_required_bootstrap(tmp_path: P
     assert "bootstrap-manifest.json" in str(raised.value)
 
 
-@pytest.mark.parametrize("field,value", [("track", "internal"), ("installerSha256", "0" * 64), ("target", "x86_64-apple-darwin"), ("seedSha256", "x" * 64)])
-def test_bootstrap_must_pin_stable_track_and_actual_installer_bytes(
+@pytest.mark.parametrize("field,value", [("track", "stable"), ("track", "nightly"), ("installerSha256", "0" * 64), ("target", "x86_64-apple-darwin"), ("seedSha256", "x" * 64)])
+def test_bootstrap_must_name_the_packaging_track_and_actual_installer_bytes(
     tmp_path: Path, field: str, value: str
 ) -> None:
     (tmp_path / "mobe_0.5.6_aarch64.dmg").write_bytes(b"candidate dmg\n")
@@ -161,7 +162,7 @@ def test_bootstrap_must_pin_stable_track_and_actual_installer_bytes(
 
     message = str(raised.value).lower()
     assert "runtime-manifest.json" not in message
-    assert "bootstrap" in message or "install" in message or "stable" in message
+    assert "bootstrap" in message or "install" in message or "track" in message
 
 
 def test_formal_signing_shape_and_dmg_artifact_stay_release_compatible(tmp_path: Path) -> None:
@@ -194,7 +195,7 @@ def test_formal_signing_shape_and_dmg_artifact_stay_release_compatible(tmp_path:
         {"label": "dmg", "id": DMG_NOTARY_ID, "status": "Accepted"},
     ]
     assert "runtimeManifest" not in manifest
-    assert manifest["bootstrapManifest"]["track"] == "stable"
+    assert manifest["bootstrapManifest"]["track"] == "internal"
     assert [item["filename"] for item in manifest["artifacts"]] == [dmg.name]
     assert [item["kind"] for item in manifest["artifacts"]] == ["dmg"]
 

@@ -105,7 +105,14 @@ and phase ends every stream with a terminal `catalog` notice. Each carries one `
 or `heartbeat: true`. Before admission the ordinary error envelope applies. The HTTP 200
 schema describes one event. The first event is `reset` with `reason=open` and `seq=1`.
 Subsequent `history`, `catalog` and `reset` notices have consecutive sequence numbers and
-carry the daemon epoch and phase. `: ping` comments have no sequence number. Read history
+carry the daemon epoch and phase. A subscription that sends the optional boolean `agents: true`
+also receives `agents` notices of exactly `type`, `seq`, `epoch` and `phase` when a row of
+`agent.list` changed; reread `agent.list`. They are non-terminal and coalesced, and carry no
+agent data. Without the parameter, or with `false`, none is sent and the sequence stays
+contiguous, so a decoder that does not know the type is never sent one. Only a caller that
+may use `agent.list` receives them: bootstrap and mobile streams never do, whatever they send.
+The daemon tracks agent changes only while such a subscription is open; the first one waits,
+bounded, for a baseline before its open event. `: ping` comments have no sequence number. Read history
 again after reconnect. A notice never confirms a write. See the [wire and lifecycle rules](../../docs/design/gui-sse-2026-12-18.md).
  Error responses are a typed
 `oneOf` over the method's declared domain codes and their `data` schemas.
@@ -147,6 +154,34 @@ sidecar is called, so nothing is exposed and no exposure record is written.
 Retry with `proxyProtocol: "none"`. The error carries no data.
 `MODEL_GATEWAY_PROXY_UNSUPPORTED` is part of the frozen IPC error code set
 (owner 2026-12-08 批准).
+
+### Explicit recovery of a held worker
+
+`workflow.worker.restart` is an IPC-only owner operation on one graph-owned
+worker. It does not automatically retry work. On a held workflow, it may rearm
+the relative timeout of a failed request that expired in the scheduler or
+inbox. A recorded worker failure does not qualify, even when its reason text
+matches the system expiry reason. An unfinished task keeps a live deadline.
+Completed and cancelled work stays intact.
+
+The daemon checks the roster and the affected deadlines. Before rearming
+expired requests it also verifies the original specification and the current
+Agent against the worker receipt. A missing or changed identity returns
+`WORKFLOW_WORKER_RECEIPT_MISMATCH` without resetting the tasks. A mismatch
+at launch instead records a launch failure for the pending operation.
+A launch observation missing a previously pinned token also fails this check.
+An expired absolute deadline, a
+passed parent limit or an expired task without a verifiable relative budget
+returns `WORKFLOW_DEADLINE_EXPIRED`. An inaccessible or altered specification
+returns `WORKFLOW_ARTIFACT_UNAVAILABLE` or `WORKFLOW_ARTIFACT_CHANGED`.
+A closed graph returns `PAC_GRAPH_CLOSED`.
+
+For a rearmed task, the old clock is removed and the journal records a
+`workflow_changed` event with state `pending` and reason `pac:deadline-rearmed`.
+The old request loses its authority. Worker readiness and the replacement
+intent change in the same transaction. The next eligible request gets a new
+ID and one clock, capped by its parent. A running graph may still be waiting
+for that request.
 
 ### Missing Agent runtime executable
 

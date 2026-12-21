@@ -13,8 +13,10 @@
 //! - Outer app verification invokes absolute `/usr/bin/codesign --verify --deep --strict`
 //!   through the existing `ProcessRunner`, keeping native process spawn sites
 //!   limited to the two reviewed platform modules.
+//! - The first-install track is the one the signed seed's `manifest.json`
+//!   names; the installer reads it after verifying the seed. The launcher
+//!   removes any ambient `MOBE_TRACK` and never sets one (#1598).
 
-use super::FIRST_INSTALL_TRACK;
 use crate::command::LaunchCommand;
 use crate::home::EnvChange;
 use std::ffi::{OsStr, OsString};
@@ -40,6 +42,7 @@ const REQUIRED_SEED_DIRS: &[&str] = &["python", "wheels"];
 
 const STRIPPED_INSTALLER_ENV: &[&str] = &[
     "MOBE_DL_BASE",
+    "MOBE_TRACK",
     "UV_INDEX",
     "UV_DEFAULT_INDEX",
     "UV_INDEX_URL",
@@ -192,17 +195,13 @@ pub(crate) fn codesign_invocation(app_bundle: &Path) -> (LaunchCommand, Vec<OsSt
 }
 
 pub(crate) fn sanitized_installer_env() -> Vec<EnvChange> {
-    let mut env = Vec::with_capacity(STRIPPED_INSTALLER_ENV.len() + 2);
+    let mut env = Vec::with_capacity(STRIPPED_INSTALLER_ENV.len() + 1);
     for name in STRIPPED_INSTALLER_ENV {
         env.push(EnvChange::Remove(OsString::from(name)));
     }
     env.push(EnvChange::Set(
         OsString::from("PATH"),
         OsString::from(SYSTEM_PATH),
-    ));
-    env.push(EnvChange::Set(
-        OsString::from("MOBE_TRACK"),
-        OsString::from(FIRST_INSTALL_TRACK),
     ));
     env
 }

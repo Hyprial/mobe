@@ -560,7 +560,6 @@ def build_environment(source: Mapping[str, str]) -> dict[str, str]:
     _drop_runtime_controls(environment)
     for name in (
         "MOBE_GUI_LAUNCH_TTL_MS",
-        "MOBE_GUI_SESSION_TTL_MS",
         "MOBE_GUI_MAX_SESSIONS",
         "MOBE_GUI_CONTRACT_MOCK_SCENARIO",
     ):

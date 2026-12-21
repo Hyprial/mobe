@@ -32,6 +32,7 @@ from typing import Any
 SEED_DIR_NAME = "offline-seed"
 TARGET = "aarch64-apple-darwin"
 BOOTSTRAP_FIELDS = {"sourceCommit", "track", "installerSha256", "seedSha256", "target"}
+TRACKS = frozenset({"stable", "nightly", "internal"})
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 WHEEL_PLATFORM_ARM64 = re.compile(r"^macosx_\d+_\d+_(arm64|universal2)$")
 CPU_TYPE_ARM64 = 0x0100000C
@@ -81,8 +82,8 @@ def read_bootstrap_manifest(path: Path, installer: Path) -> tuple[bytes, dict[st
         raise ValueError(f"bootstrap manifest must contain exactly {sorted(BOOTSTRAP_FIELDS)}")
     if not isinstance(source["sourceCommit"], str) or not source["sourceCommit"].strip():
         raise ValueError("bootstrap manifest sourceCommit must be a nonempty string")
-    if source["track"] != "stable":
-        raise ValueError("bootstrap manifest track must be stable")
+    if source["track"] not in TRACKS:
+        raise ValueError("bootstrap manifest track must be stable, nightly or internal")
     if source["target"] != TARGET:
         raise ValueError(f"bootstrap manifest target must be {TARGET}")
     if not isinstance(source["seedSha256"], str) or not SHA256_PATTERN.match(source["seedSha256"]):
@@ -275,6 +276,8 @@ def validate_seed_tree(
         raise ValueError("offline-seed inputs.json pythonVersion must be 3.12.x")
     if not isinstance(inputs.get("uvVersion"), str) or not inputs["uvVersion"].strip():
         raise ValueError("offline-seed inputs.json uvVersion must be a nonempty string")
+    if inputs.get("track") not in TRACKS:
+        raise ValueError("offline-seed inputs.json track must be stable, nightly or internal")
     wheel = inputs.get("wheel")
     if not isinstance(wheel, str) or wheel not in wheel_dirs:
         raise ValueError("offline-seed inputs.json wheel does not match an expanded wheel under wheels/")
@@ -283,6 +286,7 @@ def validate_seed_tree(
         "root": root,
         "inputs": inputs,
         "inputsSha256": _sha256_file(inputs_path),
+        "track": inputs["track"],
         "wheel": wheel,
         "wheelDirs": wheel_dirs,
         "machos": sorted(machos),

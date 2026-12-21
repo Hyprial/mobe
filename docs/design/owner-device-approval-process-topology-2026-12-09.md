@@ -1,5 +1,7 @@
 # owner 设备审批与投递重试的本机运维者判定：从 identity binding 改为本 home 受管进程拓扑
 
+当前状态：已由 #511 实现；本机拓扑判定被 [d-agent-acts-as-user](../reference/decisions.md#d-agent-acts-as-user) 取代，只按来源区分，由 #1637 移除
+
 2026-12-09 · 已裁定（协调者 2026-12-09，#511 语义冲突 1 的两次裁定；#511 architecture review 后补本决议）· 负责人：hc 终端后端线（hc-terminal-backend）
 
 本文记录一条安全相关的判定规则为什么改、改成什么、防什么不防什么。术语见 [GLOSSARY](../../GLOSSARY.md) 的「本机运维者判定」「私有 core」「connector」「成员终端」。错误码与文案的后续修正见 [KP-308](../reference/known-problems.md)。
@@ -9,7 +11,7 @@
 daemon 有两类本机请求只接受运维者本人发起，不接受受管 agent 发起：
 
 - 成员投递恢复：投递重试，以及 `memberDeliveries` 的投影（`src/mobe/core/app/application/messaging/inbox_surface/recovery.py`）。
-- owner 设备审批：`user.device.approve` 等设备成员关系操作（`src/mobe/core/app/application/wiring/services.py` 的 `_admit_owner_device`）。批准一台设备，就是让它获得 owner 的接收身份，所以这是本文最在意的资产。
+- owner 设备审批：`user.device.approve` 等设备成员关系操作（`src/mobe/core/app/application/wiring/services.py` 的 `admit_owner_device`）。批准一台设备，就是让它获得 owner 的接收身份，所以这是本文最在意的资产。
 
 两者共用 `src/mobe/core/edge/api/ipc/router.py` 的 `_is_local_operator`。成员终端 attach 的自环保护（`core/app/terminals/members.py` 的 `_check_operator_peer`）只用 connector 判定，不在本文范围。
 

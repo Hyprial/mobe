@@ -71,7 +71,7 @@
 
 1. **五端范围**：macOS arm64、Windows x86-64、Linux x86-64、Android arm64、iOS arm64，不加其它架构（不含 macOS x86-64、Linux arm64、Android x86_64 模拟器产物）。
 2. **桌面包格式**：Linux 出 AppImage + deb（Tauri 同一次 bundle）；Windows 出 NSIS（Tauri 默认、免管理员按用户安装）。
-3. **候选包发布**：候选包自动发到 GitHub Release，标 `prerelease`，tag 形如 `clients-<track>-<shortsha>`，说明中写明「未正式签名，仅供测试」。
+3. **候选包发布**：候选包自动发到 GitHub Release，标 `prerelease`，tag 形如 `clients-<track>-<shortsha>-candidate`（2026-12-21 起候选包带 `-candidate` 后缀，正式签名为 `clients-<track>-<shortsha>`），说明中写明「未正式签名，仅供测试」。
 4. **正式签名与凭据**：当前凭据未齐备（Apple 证书已有，待本地 macOS runner 协调；Android 与 Windows 证书尚无）。本阶段（S1–S3）一律只做候选签名且不引用任何 secret；在 workflow 与设计稿中保留 `signing` 输入（默认 `candidate`，预留 `formal` 给 S4）。
 
 ## 7. 验收口径

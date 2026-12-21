@@ -31,8 +31,12 @@
  * - Backpressure is bounded by `MAX_PENDING_STREAM_FRAMES` (`highWaterMark`) and
  *   `writeTimeoutMs`: heartbeats never enqueue while `desiredSize <= 0`, and
  *   stalled readers that do not pull are closed cleanly after `writeTimeoutMs`.
- *   Streams also clean up on `AbortSignal` abort, `reader.cancel()`, session
- *   expiry, refresh, or logout.
+ *   Streams also clean up on `AbortSignal` abort, `reader.cancel()`, refresh,
+ *   or logout.
+ *
+ * Decision update (#1649, 2026-12-21)
+ * - Sessions do not expire by time, as in the host: a view ends on logout or
+ *   with this function. `expiresAt` is the contract's fixed "never" value.
  */
 
 import type { ContractMock, MockResponse, MockStreamPlan } from './respond.ts';
@@ -58,7 +62,6 @@ export interface ContractMockFetchOptions {
   origin?: string;
   now?: () => number;
   principal?: ContractMockPrincipal;
-  sessionTtlMs?: number;
   random?: () => string;
   heartbeatMs?: number;
   streamFrameDelayMs?: number;
@@ -76,14 +79,12 @@ interface BrowserSessionState {
   view: string;
   generation: string;
   csrf: string;
-  expiresAt: number;
-  controlExpiresAt: number;
   checkedInvites: Map<string, number>;
   activeStreams: Set<() => void>;
 }
 
 const DEFAULT_PRINCIPAL: ContractMockPrincipal = { owner: 'owner', node: 'node', actor: 'user:owner' };
-const DEFAULT_TTL_MS = 12 * 60 * 60_000;
+const NEVER_EXPIRES_AT = Number.MAX_SAFE_INTEGER;
 const MAX_SESSION_BYTES = 8_192;
 const MAX_REQUEST_BYTES = 131_072;
 const METHOD_NAME = /^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$/;
@@ -192,7 +193,6 @@ export function createContractMockFetch(
   const origin = options.origin ?? MOCK_ORIGIN;
   const now = options.now ?? Date.now;
   const principal = options.principal ?? DEFAULT_PRINCIPAL;
-  const ttl = options.sessionTtlMs ?? DEFAULT_TTL_MS;
   const token = options.random ?? randomToken;
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_STREAM_HEARTBEAT_MS;
   const streamFrameDelayMs = options.streamFrameDelayMs ?? 0;
@@ -221,7 +221,7 @@ export function createContractMockFetch(
     view: state.view,
     generation: state.generation,
     csrf: state.csrf,
-    expiresAt: state.expiresAt,
+    expiresAt: NEVER_EXPIRES_AT,
     principal: principalView,
     catalog: {
       digest: table.digest,
@@ -235,21 +235,12 @@ export function createContractMockFetch(
     requestId: id,
   });
 
-  const live = (view: string | null): BrowserSessionState | null => {
-    if (view === null) return null;
-    const state = sessions.get(view);
-    if (state === undefined) return null;
-    if (state.controlExpiresAt <= now()) {
-      for (const close of [...state.activeStreams]) close();
-      sessions.delete(view);
-      return null;
-    }
-    return state;
-  };
+  const live = (view: string | null): BrowserSessionState | null =>
+    view === null ? null : sessions.get(view) ?? null;
 
   const authenticate = (headers: Headers): BrowserSessionState => {
     const state = live(headers.get('x-mobe-view'));
-    if (state === null || state.expiresAt <= now()) {
+    if (state === null) {
       throw refuse(401, 'SESSION_REQUIRED', 'a live business session and view proof are required');
     }
     if (!sameText(state.generation, headers.get('x-mobe-generation'))) {
@@ -265,18 +256,15 @@ export function createContractMockFetch(
     }
   };
 
-  const mint = (id: string, view: string, controlExpiresAt: number): Response => {
+  const mint = (id: string, view: string): Response => {
     const previous = sessions.get(view);
     if (previous !== undefined) {
       for (const close of [...previous.activeStreams]) close();
     }
-    const at = now();
     const state: BrowserSessionState = {
       view,
       generation: token(),
       csrf: token(),
-      expiresAt: Math.min(at + ttl, controlExpiresAt),
-      controlExpiresAt,
       checkedInvites: new Map(),
       activeStreams: new Set(),
     };
@@ -303,15 +291,14 @@ export function createContractMockFetch(
         throw refuse(409, 'LAUNCH_GRANT_USED', 'the one-time launch grant was already consumed');
       }
       grants.add(grant);
-      return mint(id, token(), now() + ttl);
+      return mint(id, token());
     }
     if (keys.length !== 0) throw refuse(400, 'INVALID_REQUEST', 'a refresh body must be an empty JSON object');
     const view = headers.get('x-mobe-view');
-    const control = live(view);
-    if (view === null || control === null) {
+    if (view === null || live(view) === null) {
       throw refuse(401, 'SESSION_REQUIRED', 'refresh requires the control cookie and view proof');
     }
-    return mint(id, view, control.controlExpiresAt);
+    return mint(id, view);
   };
 
   const methodEnvelopeResponse = (reply: MockResponse): Response => {
@@ -412,7 +399,7 @@ export function createContractMockFetch(
         return;
       }
       heartbeatTimer = setInterval(() => {
-        if (live(state.view) !== state || state.expiresAt <= now()) {
+        if (live(state.view) !== state) {
           closeStream();
           return;
         }
@@ -536,14 +523,12 @@ export function createContractMockFetch(
       if (!isObject(preview) || typeof preview.operationId !== 'string' || typeof preview.expiresAtMs !== 'number') {
         throw refuse(500, 'HOST_INTERNAL_ERROR', 'the same-origin host could not complete the request');
       }
-      const expiresAtMs = Math.min(preview.expiresAtMs, state.expiresAt);
-      if (expiresAtMs <= now()) throw refuse(409, 'INVITE_INVALID', 'Check the invitation again.');
+      if (preview.expiresAtMs <= now()) throw refuse(409, 'INVITE_INVALID', 'Check the invitation again.');
       if (state.checkedInvites.size >= 64) {
         const oldest = state.checkedInvites.keys().next();
         if (!oldest.done) state.checkedInvites.delete(oldest.value);
       }
-      state.checkedInvites.set(preview.operationId, expiresAtMs);
-      reply.payload.result = { ...preview, expiresAtMs };
+      state.checkedInvites.set(preview.operationId, preview.expiresAtMs);
     }
     return methodEnvelopeResponse(reply);
   };
@@ -563,7 +548,7 @@ export function createContractMockFetch(
       const body = await readObject(input, init, headers, MAX_SESSION_BYTES);
       if (Object.keys(body).length !== 0) throw refuse(400, 'INVALID_REQUEST', 'session status takes no authority fields');
       const state = live(headers.get('x-mobe-view'));
-      const current = state !== null && state.expiresAt > now() && sameText(state.generation, headers.get('x-mobe-generation'));
+      const current = state !== null && sameText(state.generation, headers.get('x-mobe-generation'));
       return ok(id, { current });
     }
     if (path === '/daemon/session/logout') {

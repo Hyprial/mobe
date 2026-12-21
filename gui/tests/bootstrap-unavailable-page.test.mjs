@@ -5,29 +5,32 @@ import { readFileSync } from 'node:fs';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const main = read('../src/main.tsx');
+const page = read('../src/app/BootstrapUnavailable.tsx');
 const css = read('../src/styles/bootstrap-unavailable.css');
 
 describe('bootstrap unavailable page copy', () => {
   it('renders the owner-approved title, body, primary action and problem code', () => {
-    expect(main).toContain('这个页面不能直接打开');
-    expect(main).toContain(
+    expect(page).toContain('这个页面不能直接打开');
+    expect(page).toContain(
       '请回到 mobe gui 打开的那个标签页。如果它已经关闭，请在终端重新运行 mobe gui（若上一次仍在运行，先在那个终端按 Ctrl-C 停止）。',
     );
-    expect(main).toContain('重新检查');
-    expect(main).toContain('问题编号：');
-    expect(main).toContain('alt="mobe"');
+    expect(page).toContain('重新检查');
+    expect(page).toContain('问题编号：');
+    expect(page).toContain('alt="mobe"');
   });
 
   it('keeps the previous copy and obsolete styling hooks out', () => {
-    expect(main).not.toContain('需要可信启动入口');
-    expect(main).not.toContain('桌面应用或启动器');
-    expect(main).not.toContain('重新检查会话');
-    expect(main).not.toContain('这里不会回退到示例数据');
-    expect(main).not.toContain('button button-secondary');
+    for (const source of [main, page]) {
+      expect(source).not.toContain('需要可信启动入口');
+      expect(source).not.toContain('桌面应用或启动器');
+      expect(source).not.toContain('重新检查会话');
+      expect(source).not.toContain('这里不会回退到示例数据');
+      expect(source).not.toContain('button button-secondary');
+    }
   });
 
   it('keeps the bootstrap decision and DCE/host logic untouched', () => {
-    expect(main).toContain("error instanceof BrowserBootstrapError ? error.code : 'BOOTSTRAP_FAILED'");
+    expect(page).toContain("error instanceof BrowserBootstrapError ? error.code : 'BOOTSTRAP_FAILED'");
     expect(main).toContain('if (__MOBE_DEV_PREVIEW__)');
     expect(main).toContain('await connectBrowserBackend()');
     // 失败页不得引入 fixture / demo 分支
@@ -49,7 +52,7 @@ describe('bootstrap unavailable page visuals', () => {
 
   it('paints the primary action as the v13 ink pill without blue', () => {
     // BUTTON-008：主按钮配色/圆角/焦点由共享 Button 提供，页面 CSS 不再定义。
-    expect(main).toContain('variant="primary"');
+    expect(page).toContain('variant="primary"');
     expect(css).not.toContain('bootstrap-card__primary');
     expect(css).not.toMatch(/background:\s*#1a1620/);
     expect(css).not.toMatch(/border-radius:\s*999px/);

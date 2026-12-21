@@ -6,14 +6,14 @@ Decision notes:
   boundaries continue to refuse ``ps`` outside this handler.
 - ``ipc_param_validation="handler"`` with an open ``params_schema`` preserves
   exact legacy selector precedence and non-strict value tolerance in
-  ``app._ipc_ps``: ``refresh is True`` wins over ``refreshTailnetStatus is
+  ``app.ps``: ``refresh is True`` wins over ``refreshTailnetStatus is
   True``, ``refreshOperationId`` is consulted only when it is a string, and
   unknown/extension parameters are tolerated without error.
 - ``result_schema`` is one open composite object documenting every stable CLI,
-  Lark, and blackbox/E2E field observed on the real ``_ipc_ps`` producer while
+  Lark, and blackbox/E2E field observed on the real ``ps`` producer while
   allowing additive projection keys at top-level and nested composite blocks.
 - The single named callback ``ps`` delegates ``dict(params)`` directly to
-  ``app._ipc_ps`` without re-authoring producer logic, preserving existing
+  ``app.ps`` without re-authoring producer logic, preserving existing
   error surfaces and ``daemon.ipcStats`` attribution.
 """
 
@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import MaintenancePort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 _JSON: dict[str, Any] = {
@@ -645,15 +646,15 @@ PS_SPEC = MethodSpec(
 
 
 def _handle_ps(
-    app: Any,
+    app: MaintenancePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
-    """Delegate a copied legacy parameter mapping directly to ``app._ipc_ps``."""
+    """Delegate a copied legacy parameter mapping directly to ``app.ps``."""
 
     del trusted_message_origin
-    return app._ipc_ps(dict(params))
+    return app.ps(dict(params))
 
 
 PS_BINDING = (PS_SPEC, _handle_ps)

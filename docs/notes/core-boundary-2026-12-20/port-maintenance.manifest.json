@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "2c0c52b317f39f1a05130c11d4c903f9b5d46c25",
+  "rules": [
+    {
+      "rule_id": "port-maintenance.member-rename.autoupdate_status",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication maintenance-domain members to public MaintenancePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_autoupdate_status",
+      "new_name": "autoupdate_status",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/maintenance/read_specs.py",
+        "tests/daemon/ipc/contracts/maintenance/test_maintenance_reads.py",
+        "tests/daemon/ipc/contracts/settings_assembly/test_legacy_reads.py"
+      ]
+    },
+    {
+      "rule_id": "port-maintenance.member-rename.autoupdate_trigger",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication maintenance-domain members to public MaintenancePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/edge/api/ipc/router.py",
+      "class_name": "_IpcDispatchMixin",
+      "old_name": "_ipc_autoupdate_trigger",
+      "new_name": "autoupdate_trigger",
+      "paths": [
+        "src/mobe/core/edge/api/ipc/router.py",
+        "src/mobe/core/edge/api/request_catalog/maintenance/controls.py",
+        "tests/daemon/ipc/contracts/maintenance/maintenance_controls/support.py",
+        "tests/daemon/ipc/contracts/maintenance/maintenance_controls/test_autoupdate_trigger.py"
+      ]
+    },
+    {
+      "rule_id": "port-maintenance.member-rename.ps",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Rename DaemonApplication maintenance-domain members to public MaintenancePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/messaging/status/views.py",
+      "class_name": "_StatusViewsMixin",
+      "old_name": "_ipc_ps",
+      "new_name": "ps",
+      "paths": [
+        "src/mobe/core/app/application/messaging/status/views.py",
+        "tests/daemon/ipc/contracts/maintenance/ps/support.py"
+      ]
+    },
+    {
+      "rule_id": "port-maintenance.member-rename.upgrade_steps_status",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication maintenance-domain members to public MaintenancePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_upgrade_steps_status",
+      "new_name": "upgrade_steps_status",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/maintenance/steps.py",
+        "src/mobe/core/edge/api/request_catalog/upgrade/methods.py",
+        "tests/daemon/ipc/contracts/settings_assembly/test_legacy_reads.py"
+      ]
+    },
+    {
+      "rule_id": "port-maintenance.member-rename.upgrade_steps_run",
+      "kind": "member_rename",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 8,
+      "reason": "Rename DaemonApplication maintenance-domain members to public MaintenancePort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/wiring/services.py",
+      "class_name": "_WiringServicesMixin",
+      "old_name": "_ipc_upgrade_steps_run",
+      "new_name": "upgrade_steps_run",
+      "paths": [
+        "src/mobe/core/app/application/wiring/services.py",
+        "src/mobe/core/edge/api/request_catalog/upgrade/methods.py",
+        "tests/daemon/ipc/contracts/fallback_guard/test_migrated_fallbacks.py",
+        "tests/daemon/org_membership/migration/test_migration.py",
+        "tests/daemon/org_membership/migration/test_runtime.py"
+      ]
+    }
+  ]
+}

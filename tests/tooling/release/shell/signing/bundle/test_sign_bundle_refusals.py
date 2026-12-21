@@ -145,12 +145,14 @@ def test_discovery_refuses_none_or_several(bench: Bench, identities: list) -> No
     assert APPLE_DEV not in json.dumps(bench.evidence_json())
 
 
-@pytest.mark.parametrize("damage", ["missing", "track", "installer", "target", "seedSha256"])
+@pytest.mark.parametrize("damage", ["missing", "track", "unknown-track", "installer", "target", "seedSha256"])
 def test_refuses_a_missing_or_invalid_bootstrap_manifest(bench: Bench, damage: str) -> None:
     if damage == "missing":
         bench.bootstrap.unlink()
     elif damage == "track":
         bench.bootstrap.write_text(bench.bootstrap.read_text(encoding="utf-8").replace('"stable"', '"internal"'), encoding="utf-8")
+    elif damage == "unknown-track":
+        bench.bootstrap.write_text(bench.bootstrap.read_text(encoding="utf-8").replace('"stable"', '"beta"'), encoding="utf-8")
     else:
         manifest = json.loads(bench.bootstrap.read_text(encoding="utf-8"))
         if damage == "installer":

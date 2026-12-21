@@ -2,7 +2,7 @@ schema_version: 1
 journey:
   id: group-recap-feed
   name: 群聊小结发布到动态，再续写回原群
-  status: D01–D04、D11 及两项固定交接验收已确认；D05–D10、D12 待决定
+  status: D01–D03 及两项固定交接验收已确认；D04、D11 已被取代，D05、D06、D12 已定，均按 d-recap-blocks（负责人 2026-12-21，#1636）；D07–D10 待决定
   start: Alice 在设计评审群输入 @，选择成员并发出提问。
   finish: 从目标动态回到同一群、定位同一张小结，并找到刚从动态发送的那条原话。
   actors:
@@ -51,21 +51,21 @@ decisions:
   recommendation: null
   alternative: null
   impact: 核对其他任务的卡仍可发布。原帖对应的已分享卡保留“查看动态”，读者能还原每次讨论针对的结论。
-  status: 已确认
+  status: 已被取代（2026-12-21，见 docs/reference/decisions.md#d-recap-blocks）
   resolution: 发布前，成员可引用小结提出修改建议。助手成功给出新卡后，同一小结此前的未分享卡置灰，标“已更新”，不设“查看新版”。同一小结只有最新卡可分享。已发布的正文不可编辑。成员可直接在动态下评论，群中同一条消息引用原小结。结论改变时，助手给出新的可分享卡；成员手动发布后，新动态接续原动态。旧回复、旧链接和收藏继续指向原帖。
 - id: D05
   question: 首版是否提供取消发布？若提供，旧链接、收藏、回复和原群记录怎样处理？
   recommendation: 发布写入前取消，保留已经保存的小结且不创建动态。撤销已发布动态前确认影响范围，可放弃。撤销只关闭动态展示和该动态的新续写。来源小结和原群消息不删除。旧链接与收藏显示撤销占位，不再展示正文或历史版本。收藏关系保留到成员自行取消。既有回复按来源对话权限保留。
   alternative: 首版可暂不提供撤回入口，相关分支延期。若开放撤回，也可选仅下架：只从正常动态列表下架。旧链接与收藏仍可查看原正文，是否继续回复按原会话权限判断。
   impact: 两种方案对撤销后的可见范围含义不同，必须先选定。需要保存可辨认的撤销状态，并定义旧回复的访问边界。离线、读取失败和并发撤销的判断留给主协调场景。
-  status: 待决定
+  status: 已定（2026-12-21，见 docs/reference/decisions.md#d-recap-blocks）
   resolution: null
 - id: D06
   question: 谁可以撤销动态，撤销后重新发布沿用哪个身份？
   recommendation: 待决策建议分两项确认。授权：发布者本人可撤销，Agent 需要明确的代撤销授权。群成员或组织管理身份不自动获得该权限。重新发布：同一来源小结生成新动态标识，旧回复及收藏不迁移；旧发布保持已撤销。
   alternative: 另一组选项也需分项确认。授权：允许组织管理员代撤销，并记录操作者。重新发布：恢复旧动态标识，并保留该动态原有回复及收藏关系。
   impact: 授权范围决定撤销入口和操作校验。动态身份决定旧链接、回复、收藏是否再次指向可见内容。两项不能相互推导。交接文档未规定撤销或再次发布的后端方法。
-  status: 待决定
+  status: 已定（2026-12-21，见 docs/reference/decisions.md#d-recap-blocks）
   resolution: null
 - id: D07
   question: 重复提交、确认失败与结果未知分别怎样处理？
@@ -100,14 +100,14 @@ decisions:
   recommendation: null
   alternative: null
   impact: 本原型以至少 2 条含实际内容的新消息作为可用条件。寒暄、纯确认、系统提示和小结卡不计入。这个数量用于演示。
-  status: 已确认
+  status: 已被取代（2026-12-21，见 docs/reference/decisions.md#d-recap-blocks）
   resolution: 在有可用助手的会话里，上次小结之后积累了可总结的新内容，成员便可点击“总结新消息”。助手随后在原会话发出一张新卡。设计评审群由 Research 总结，成员从卡片手动发布。
 - id: D12
   question: 人授权助手代发时，授权绑定到谁、哪张小结和哪个组织？
   recommendation: 授权绑定发布人、组织和指定小结；有效时以授权人的身份发布，撤销或过期后停止代发并提示重新授权。
   alternative: 首版仅开放本人手动发布，把代发留到后续。
   impact: 影响授权有效、过期、越权时的署名和可发布范围；手动发布主线可单独验收。
-  status: 待决定
+  status: 已定（2026-12-21，见 docs/reference/decisions.md#d-recap-blocks）
   resolution: null
 scenarios:
 - id: H01

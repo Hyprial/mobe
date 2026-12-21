@@ -35,6 +35,8 @@ def test_nightly_workflow_is_clean():
         lambda document: next(step for step in document["jobs"]["nightly-pytest"]["steps"] if "upload-artifact" in step.get("uses", "")).pop("timeout-minutes"),
         lambda document: document["jobs"]["nightly-summary"].update({"if": "success()"}),
         lambda document: document["jobs"]["nightly-pytest"].update({"runs-on": "self-hosted"}),
+        lambda document: document["jobs"]["nightly-conformance"].update({"runs-on": "self-hosted"}),
+        lambda document: document["jobs"]["nightly-summary"]["needs"].remove("nightly-conformance"),
         lambda document: next(step for step in document["jobs"]["nightly-pytest"]["steps"] if step.get("name") == "Run the shard").update(run="pytest -q --ignore tests/daemon"),
         lambda document: next(step for step in document["jobs"]["nightly-pytest"]["steps"] if step.get("name") == "Run the shard").update(run="pytest -q --deselect tests/x.py"),
         lambda document: next(step for step in document["jobs"]["nightly-pytest"]["steps"] if step.get("name") == "Run the shard").setdefault("env", {}).update(PYTEST_ADDOPTS="-k smoke"),

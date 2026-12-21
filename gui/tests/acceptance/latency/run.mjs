@@ -40,7 +40,7 @@ await withRoot('sse-', async root => {
       from, title: '时延验收', members: agents.map(a => a.agentId), idempotencyKey: 'latency-create',
     });
     assert.ok(conversationId);
-    gui = await startActualGui({ root, driver: 'daemon', ttlMs: 180000, sessionTtlMs: 1800000 });
+    gui = await startActualGui({ root, driver: 'daemon', ttlMs: 180000 });
     browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
     page.setDefaultTimeout(15000);

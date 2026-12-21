@@ -23,6 +23,9 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
 - Python 3.12+，依赖与命令一律由 **uv** 管理：`uv sync --extra test`、`uv run --with libcst==1.9.0 pytest tests/`、`uv run ruff check .`。
   全套包含 `tests/tooling/refactor`；`--with` 只叠加工具项目已钉定的 LibCST，不修改产品依赖或根锁。
   普通产品焦点测试无需该叠加；工具独立命令见 `scripts/refactor/README.md`。
+- daemon 默认且即将唯一的 actor 后端是 native：运行 daemon、daemon 测试或 GUI 验收前先装 Rust 1.93.1 并执行
+  `MOBE_BUILD_NATIVE=1 uv sync --extra test`；缺少 `mobe._core.actors` 时 daemon 拒绝启动，不回退。
+  安装与离线步骤见 [CONTRIBUTING.md「开发环境」](CONTRIBUTING.md#开发环境)。
 - **禁止裸跑 `python`/`python3`**（会命中系统解释器、丢锁定依赖）。`.agents/hooks/enforce-uv.py` 只改写简单命令，
   Codex 需手动注册，适用边界见 [hooks 说明](.agents/hooks/README.md)。
 - 跨实现契约测试：`./contract/run-all.sh --isolated-only`，按影响在本地运行，CI 不跑。
@@ -125,7 +128,7 @@ mock 数据只来自契约例子与 `gui/contract-mock`。例外清单只减不�
   规则与例外见 [GUI 模块边界](gui/docs/module-boundaries.md)。
 - CLI 输出只经 `src/mobe/cli/output`：命令返回 `CliResult(data, render)`（流式为 `CliStream`），不自己
   `print`/`typer.echo`/写 stdout；`--json` 时 stdout 恰好一个 JSON 对象且必带 `ok`，`ok:false` 退出 1；进度、警告、
-  确认走 stderr。设计见 [CLI 输出统一](docs/design/cli-output-unification-2026-10-04.md)，门禁见
+  确认走 stderr。kernel、core、error 及 identity/daemon/biz 转发壳不导入 typer、click、rich。设计见 [CLI 输出统一](docs/design/cli-output-unification-2026-10-04.md)，门禁见
   `tests/shell/cli/output/test_output_discipline.py`。
 
 ## 代码注释纪律

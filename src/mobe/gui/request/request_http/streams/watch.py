@@ -15,7 +15,10 @@ selector (identity mode ``none``) still asks ``onboarding.status`` for the owner
 before dispatch: between ``seal()`` and the end reaching this host such a call
 could otherwise reach the next account.  ``targets`` does the same inside
 ``GuiRuntimeHost``.  Owner-selector routes are rechecked by the daemon per call.
-Health lapses ``HEALTH_SECONDS`` after the last frame or heartbeat.  A view is
+Health lapses ``HEALTH_SECONDS`` after the last frame or heartbeat, and a stream is
+healthy for the watcher only while its epoch and phase are the installed view's: a
+stream that reopened on a daemon that came back must not hide the new epoch from the
+watcher, so its first frame wakes the watcher as an end does.  A view is
 proved only after one probe or fetch that began after the open frame, because the
 frames carry no readiness.  A stream that cannot open leaves the probe in place
 and is retried with backoff from 1 s to 30 s.
@@ -178,7 +181,9 @@ class HostStream:
         if self.ended.is_set():
             self.ended.clear()
             return "ended"
-        if self._alive and time.monotonic() - self._last < HEALTH_SECONDS:
+        view = self._server._view
+        if (self._alive and time.monotonic() - self._last < HEALTH_SECONDS and view is not None
+                and self._state == (view.backend.epoch, view.backend.phase)):
             return "healthy"
         return None
 
@@ -205,9 +210,12 @@ class HostStream:
                 return False
             self._last, self._state = now, (epoch, phase)
             view = server._view
-            if kind == "catalog" or view is None or (view.backend.epoch, view.backend.phase) != (epoch, phase):
+            moved = view is not None and (view.backend.epoch, view.backend.phase) != (epoch, phase)
+            if kind == "catalog" or view is None or moved:
                 self._proved = None
                 server._needs_rehandshake = True
+            if moved:
+                self.ended.set()
             return kind != "catalog"
 
     def _run(self, generation: int, wake: threading.Event, socket_path, params: dict[str, Any]) -> None:

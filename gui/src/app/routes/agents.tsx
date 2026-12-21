@@ -40,10 +40,13 @@
  *   declined, so the shared avatar editor opens for local shape/colour preview and reports missing upload/save via
  *   `useNotifyUnavailable` without fake save; unauthenticated principals and absent ports stay hidden.
  * - `AgentPanel` and `AvatarPage` wire `useNotifyUnavailable()` into their controllers.
+ * Decision record (#1502 with #1529, 2026-12-21): the 「添加本机模型账号」 dialog mounts `LocalModelAccounts`, the
+ *   same per-provider list as Settings → 本机 and the device page. It carries no harness choice; which harness to use
+ *   stays on the Agent's own form.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog, Dialog } from '../../components/primitives';
-import { EngineSetup, createProviderAccountsApi, type ProviderAccountsApi } from '../../features/model';
+import { LocalModelAccounts, createProviderAccountsApi, type ProviderAccountsApi } from '../../features/model';
 import { useNotifyUnavailable } from '../../components/notifications';
 import {
   AgentEditView,
@@ -129,7 +132,7 @@ function useAgentSetup(ctx: Ctx, model: AgentEditViewModel) {
     shortcut: model.mode === 'create' ? onOpenDevice : undefined,
     dialog: open && <Dialog open title="添加本机模型账号" onClose={() => setOpen(false)}
       actions={[{ label: '返回 Agent', onClick: () => setOpen(false) }]}>
-      <EngineSetup api={api} initialEngine={initial} fixed={!!initial && model.editor?.kind === 'harness'} />
+      <LocalModelAccounts api={api} />
     </Dialog>,
   };
 }
@@ -290,7 +293,7 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
   };
   const route = ctx.shell.route;
   const conversationId = route.page === 'chat' ? route.conversationId : undefined;
-  const { model, actions, deleteDialog, directoryDialog } = useAgentPanelController({
+  const { model, actions, deleteDialog, resetDialog, directoryDialog } = useAgentPanelController({
     agentId,
     ports: ctx.ports?.agents.panel,
     shell,
@@ -310,7 +313,7 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
   });
   return (
     <>
-      <AgentPanelView agentId={agentId} model={model} actions={actions} deleteDialog={deleteDialog} />
+      <AgentPanelView agentId={agentId} model={model} actions={actions} deleteDialog={deleteDialog} resetDialog={resetDialog} />
       {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
     </>
   );

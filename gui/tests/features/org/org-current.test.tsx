@@ -1,5 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { createOrgLiveSource } from '../../../src/features/org';
+import { orgBackendFor } from '../../support/org-backend';
 import {
   createResult,
   harnessRoute,
@@ -74,6 +76,51 @@ describe('the organisation pill', () => {
 
     expect(within(sidebar()).queryByRole('button', { name: '当前组织，点击切换' })).toBeNull();
     expect(within(sidebar()).queryByRole('button', { name: '加入 / 创建组织' })).toBeNull();
+  });
+});
+
+describe('current organisation invitation shortcut', () => {
+  const trigger = () => within(sidebar()).queryByRole('button', { name: '新建' });
+
+  it.each(['empty', 'member', 'unknown role', 'waiting for sync', 'not authority', 'hidden', 'refused'] as const)(
+    'does not open an invite when the current organisation is %s', async reason => {
+      const port = orgPortDouble(method => {
+        if (method === 'targets') return { targets: [] };
+        if (method !== 'org.list') return notServed(method);
+        const result = orgList(reason === 'empty' ? [] : [{ org: 'group-acme', current: true,
+          role: reason === 'member' ? 'member' : reason === 'unknown role' ? null : 'owner' }]);
+        return { ...result, orgs: result.orgs.map(org => ({ ...org,
+          ...(reason === 'waiting for sync' ? { state: 'waiting-for-sync' } : {}),
+          ...(reason === 'not authority' ? { authorityDevice: false } : {}),
+        })) };
+      });
+      const orgSource = createOrgLiveSource(orgBackendFor(port), method =>
+        reason === 'refused' && method === 'org.invite' ? { available: false, code: 'METHOD_NOT_FOUND' } : { available: true });
+      await renderOrgShell(port, { capabilities: { orgSource }, hiddenPages: reason === 'hidden' ? ['org'] : [] });
+      if (reason === 'empty') await within(sidebar()).findByRole('button', { name: '加入 / 创建组织' });
+      else await pill();
+      expect(trigger()).toBeNull();
+      expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(0);
+    },
+  );
+
+  it('drops a pending invite dialog if the currently viewed owner organisation changes', async () => {
+    const { port } = listing([{ org: 'group-acme', role: 'owner', current: true }, { org: 'group-beta', role: 'owner' }]);
+    await renderOrgShell(port);
+    await pill();
+    const shell = harnessShell();
+    fireEvent.click(trigger()!);
+    fireEvent.click(screen.getByRole('menuitem', { name: /邀请成员.*acme/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '生成邀请链接' }));
+    await screen.findByRole('dialog', { name: /邀请成员加入 acme/ });
+    act(() => shell.setCurrentOrgId('group-beta'));
+    await waitFor(() => expect(harnessViewedOrg()).toBe('group-beta'));
+    await screen.findByRole('tab', { name: '邀请', selected: true });
+    expect(screen.queryByRole('dialog', { name: /邀请成员加入/ })).toBeNull();
+    act(() => shell.setCurrentOrgId(null));
+    await waitFor(() => expect(harnessViewedOrg()).toBeNull());
+    expect(screen.queryByRole('dialog', { name: /邀请成员加入/ })).toBeNull();
+    expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(0);
   });
 });
 

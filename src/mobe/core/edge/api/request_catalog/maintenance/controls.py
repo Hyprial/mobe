@@ -5,10 +5,10 @@ Decision record (B6a maintenance controls draft, 2026-12-12)
   ``http_binding=None``), preserving the HTTP inventory and leaving
   ``MAINTENANCE_BINDINGS`` strictly read-only.
 - Both callbacks delegate directly to the existing producers
-  (``app._ipc_autoupdate_trigger`` and ``app._ipc_down``) without changing
+  (``app.autoupdate_trigger`` and ``app._ipc_down``) without changing
   production behavior.  In particular, ``autoupdate.trigger`` does not insert
   a ``DAEMON_NOT_READY`` guard when ``_autoupdate`` is missing or ``None``:
-  pre-migration ``_ipc_autoupdate_trigger()`` raises ``AttributeError``, which
+  pre-migration ``autoupdate_trigger()`` raises ``AttributeError``, which
   ``_IpcServerMixin._response`` serializes as ``DAEMON_ERROR`` with no
   ``data`` payload; changing that wire error code to ``DAEMON_NOT_READY``
   requires an explicit owner decision.
@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
+from mobe.core.edge.api.ports import MaintenancePort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ..agent.lifecycle import _STOP_ERRORS, _STOP_RESULT
@@ -184,7 +185,7 @@ DOWN_SPEC = MethodSpec(
 
 
 def _handle_autoupdate_trigger(
-    app: Any,
+    app: MaintenancePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -192,7 +193,7 @@ def _handle_autoupdate_trigger(
     """Delegate ``autoupdate.trigger`` to the existing daemon producer."""
 
     del params, trusted_message_origin
-    return app._ipc_autoupdate_trigger()
+    return app.autoupdate_trigger()
 
 
 def _handle_down(

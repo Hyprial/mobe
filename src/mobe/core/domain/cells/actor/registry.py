@@ -104,6 +104,7 @@ class CellActorRegistry:
         history: CellActorHistoryStore | None = None,
         snapshots: CellActorSnapshotStore | None = None,
         request_index_retry: Callable[[], None] | None = None,
+        directory_notice: Callable[[], None] | None = None,
     ) -> None:
         self._host = host
         self._runtime = runtime
@@ -111,7 +112,7 @@ class CellActorRegistry:
         self._clock = clock_ms
         self._logger = logger
         self._history = history or CellActorHistoryStore()
-        self._snapshots = snapshots or CellActorSnapshotStore()
+        self._snapshots = snapshots or CellActorSnapshotStore(directory_notice)
         self._extensions = tuple(extensions)
         self._request_index_retry = request_index_retry
         if runtime is not None and request_index_retry is None:

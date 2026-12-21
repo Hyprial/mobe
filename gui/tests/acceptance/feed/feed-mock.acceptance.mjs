@@ -294,7 +294,7 @@ test('actual CLI Contract Mock feed and notifications at 1440 and 390', { timeou
     let gui = null;
     try {
       await prepareRoot(root);
-      gui = await startActualGui({ root, driver: 'contract-mock', scenario: 'success', ttlMs: 180_000, sessionTtlMs: 900_000 });
+      gui = await startActualGui({ root, driver: 'contract-mock', scenario: 'success', ttlMs: 180_000 });
       const results = await runFeedBrowser(gui.handoffPath, gui.launchUrl, gui.origin);
       for (const viewport of WIDTHS) {
         const result = results[viewport.name];

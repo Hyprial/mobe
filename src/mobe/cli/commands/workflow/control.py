@@ -112,7 +112,7 @@ def worker_restart(
     actor_name: str = typer.Argument(..., help="Graph-owned worker actor."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ):
-    """Restart an owned worker with a new incarnation and retain its work."""
+    """Restart an owned worker. A held task that timed out gets a fresh relative timeout at its next request. Absolute deadlines stay fixed."""
     _call("workflow.worker.restart", {"graphId": graph_id, "actorName": actor_name}, json_output=json_output)
 
 @notify_app.command("resend")

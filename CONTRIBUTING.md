@@ -5,12 +5,25 @@
 
 ## 开发环境
 
-项目要求 Python 3.12+，依赖和命令由 uv 管理：
+项目要求 Python 3.12+ 和 Rust 1.93.1（经 [rustup](https://rustup.rs) 安装），依赖和命令由 uv 管理：
 
 ```sh
-uv sync --extra test
+rustup toolchain install 1.93.1 --profile minimal
+MOBE_BUILD_NATIVE=1 uv sync --extra test
 uv run --with libcst==1.9.0 pytest tests/
 uv run ruff check .
+```
+
+daemon 默认且即将唯一的 actor 后端是 native。启动 daemon、运行 daemon 相关测试或 GUI 验收之前，必须先编译
+`mobe._core.actors`；缺少它时 daemon 拒绝启动，不会自动改用别的后端。改动 `crates/` 后重跑第二条命令。
+若已删除扩展而 `uv sync` 不重建，运行 `MOBE_BUILD_NATIVE=1 uv sync --reinstall-package mobe`。
+只改文档或前端展示代码时可以不编译。
+
+离线开发：联网时先执行一次下面的命令并完成一次 `uv sync`，之后设置 `CARGO_NET_OFFLINE=true` 和
+`uv sync --offline` 即可在断网时重建。Rust 工具链本身也须事先装好。
+
+```sh
+rustup run 1.93.1 cargo fetch --locked --manifest-path crates/Cargo.toml
 ```
 
 共享网页 UI 以根 `gui/` 为唯一主线，CLI 只公开 `mobe gui` 与 `mobe gui dev`；daemon 是唯一常驻后端。
@@ -114,8 +127,8 @@ GitHub 原生关闭关键字仍可能生效。不批量迁移旧议题。
 
 ## 提交与 Pull Request
 
-1. 从目标分支的新 head 建立短分支（`<type>/<slug>`，type 与 conventional commit 类型同一套），
-   保持每个提交可读、可测试。
+1. 从目标分支的新 head 建立短分支（`<type>/<slug>`，type 用 conventional commit 类型，或 `intg` 等工作分支前缀，全表见
+   [hook 说明](.agents/hooks/README.md)），保持每个提交可读、可测试。
 2. 在 PR 正文说明动机、改动、验证命令和实测结果；未测项显式写 UNKNOWN 或 BLOCKED。
 3. 若改变 agent 操作方式（CLI 命令、参数或 skill），同步相关 skill，并在正文写一行
    `Skill-Impact: updated` 或 `Skill-Impact: not-needed: <理由>`。`contributing-rules` 只提醒，不阻断。

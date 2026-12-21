@@ -6,8 +6,9 @@
 #     from journal envelope origins;
 #   * "a reader never observes a partial apply" gates the receiver's state
 #     store commit inside ``SyncHost.apply_remote`` (the remote path that
-#     replaced ``apply_envelope``); the read waits and then sees the whole
-#     update, as before;
+#     replaced ``apply_envelope``).  Since #1547 G2 the read does not wait:
+#     it answers the previous committed text from the published snapshot
+#     while the apply is parked, and the whole update once it committed;
 #   * the announce-during-liveliness-flip test (triage "pending", decided:
 #     keep) pins ``RuntimeDirectory``, which the state runtime composes
 #     unchanged; its announces carry ``protocol: 3``.
@@ -206,9 +207,10 @@ def test_reader_never_observes_partial_apply(
         raise errors[0]
     assert applied == [Accepted()]
     assert reached_commit
-    assert not reader_finished_while_paused
+    assert reader_finished_while_paused
     assert read_done.is_set()
-    assert seen == ["complete"]
+    assert seen == ["old"]
+    assert text(peer.fs, space_id, ref) == "complete"
 
 
 def test_announce_landing_during_liveliness_flip_not_stranded(tmp_path) -> None:

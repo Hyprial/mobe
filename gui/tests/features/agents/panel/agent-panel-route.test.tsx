@@ -77,10 +77,12 @@ describe('agents route module in the shell', () => {
 
   it('returns from optional setup to the unsubmitted Agent draft', async () => {
     const { create, start, send } = await directory();
-    fireEvent.click(screen.getByRole('button', { name: '配置 AI 引擎' }));
-    const dialog = within(await screen.findByRole('dialog', { name: '添加本机模型账号' }));
-    fireEvent.click(dialog.getByRole('radio', { name: 'Pi' }));
-    expect(await dialog.findByText('未安装')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '添加本机模型账号' }));
+    const box = await screen.findByRole('dialog', { name: '添加本机模型账号' });
+    const dialog = within(box);
+    expect(await dialog.findByRole('button', { name: '添加供应商' })).toBeVisible();
+    expect(dialog.queryByRole('radio')).toBeNull();
+    expect(box).not.toHaveTextContent(/AI 引擎|Harness|未安装/);
     fireEvent.click(dialog.getByRole('button', { name: '返回 Agent' }));
     expect(screen.getByLabelText(/^名字/)).toHaveValue('worker');
     expect(create).not.toHaveBeenCalled();
@@ -171,7 +173,7 @@ describe('agents route module in the shell', () => {
     await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', tab: 'basics' }));
     expect(screen.queryByRole('complementary', { name: 'worker' })).toBeNull();
     const edit = within(await screen.findByRole('region', { name: /worker/ }));
-    await edit.findByRole('tab', { name: '成员' });
+    await edit.findByRole('tab', { name: '运行' });
     expect(edit.getByRole('heading', { name: '编辑 worker' })).not.toHaveAttribute('tabindex');
     const methods = methodNames(invoke);
     expect(methods.filter((method) => method === 'agent.cell.get')).toHaveLength(2);
@@ -228,7 +230,7 @@ describe('agents route module in the shell', () => {
     const title = within(page).getByRole('heading', { name: '编辑 worker' });
     expect(title).toHaveFocus();
     expect(title).toHaveAttribute('tabindex', '-1');
-    await within(page).findByRole('tab', { name: '成员' });
+    await within(page).findByRole('tab', { name: '运行' });
     await user.tab();
     expect(within(page).getByRole('button', { name: '开始对话' })).toHaveFocus();
     await user.tab();
@@ -239,7 +241,7 @@ describe('agents route module in the shell', () => {
     const activeTab = within(page).getByRole('tab', { selected: true });
     expect(activeTab).toHaveFocus();
     await user.keyboard('{ArrowRight}');
-    const nextTab = within(page).getByRole('tab', { name: '成员', selected: true });
+    const nextTab = within(page).getByRole('tab', { name: '运行', selected: true });
     expect(nextTab).toHaveFocus();
   });
 
@@ -302,7 +304,7 @@ describe('agents route module in the shell', () => {
     await screen.findByText('这个 Agent 已不存在');
     await act(async () => { finish(); await oldRead.mock.results[0]!.value; });
     expect(screen.getByText('这个 Agent 已不存在')).toBeTruthy();
-    expect(screen.queryByRole('tab', { name: '成员' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: '运行' })).toBeNull();
     expect(newRead).toHaveBeenCalledExactlyOnceWith({ name: 'worker' });
   });
 
@@ -318,11 +320,11 @@ describe('agents route module in the shell', () => {
     });
     const path = [{ type: 'navigate', page: 'agent-edit', agentId: 'worker' }] as const;
     const { rerender } = render(<Harness capabilities={createConnectedGuiCapabilities(first)} path={path} />);
-    await screen.findByRole('tab', { name: '成员' });
+    await screen.findByRole('tab', { name: '运行' });
     rerender(<Harness capabilities={createConnectedGuiCapabilities(second)} path={path} />);
     try {
       await waitFor(() => expect(newRead).toHaveBeenCalledExactlyOnceWith({ name: 'worker' }));
-      expect(screen.queryByRole('tab', { name: '成员' })).toBeNull();
+      expect(screen.queryByRole('tab', { name: '运行' })).toBeNull();
     } finally {
       await act(async () => { finish(); });
     }

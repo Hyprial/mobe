@@ -20,6 +20,7 @@ from mobe.gui.request.request_http.bootstrap import gui
 from mobe.gui.request.request_http.server import RequestHttpServer
 from mobe.gui.request.request_http.streams import watch
 from mobe.kernel import canonical_user_uri, ipc_errors
+from mobe.kernel.impl.ipc import gui_host
 from tests.shell.request_http.rebind.support import (
     OTHER, OWNER, gui_config, install_daemon, list_result, new_host, write_home,
 )
@@ -365,3 +366,174 @@ def test_owner_change_before_the_end_reaches_the_host_refuses_unbound_reads(entr
     assert not daemon.dispatched("targets")
     assert not daemon.dispatched("agent.list")
     assert not daemon.dispatched("message.send")
+
+
+def test_a_stream_reopened_on_a_returned_daemon_does_not_hide_its_new_epoch(tmp_path, monkeypatch):
+    write_home(tmp_path)
+    daemon = install_daemon(monkeypatch, tmp_path)
+    opener = Opener()
+    monkeypatch.setattr(watch, "open_frames", opener)
+    host = new_host(tmp_path)
+    server = RequestHttpServer(gui_config(tmp_path), request_once=host, listen=False)
+    server.start()
+    reopened = threading.Event()
+
+    def reopen(config, stop):
+        reopened.set()
+        return None
+
+    monkeypatch.setattr(gui, "reopen", reopen)
+    stop = threading.Event()
+    watcher = threading.Thread(target=gui.watch_principal, args=(server, server.config, gui.LiveHost(host), stop))
+    try:
+        assert settle(lambda: opener.streams)
+        opener.streams[-1].queue.put(frame(daemon, 1))
+        assert settle(lambda: server.principal_watch() == "healthy")
+        watcher.start()
+        daemon.up = False
+        opener.streams[-1].queue.put(None)
+        assert settle(lambda: len(opener.streams) == 2)
+        daemon.become_bootstrap()
+        opener.streams[-1].queue.put(frame(daemon, 1))
+        assert settle(lambda: opener.streams[-1].queue.empty())
+        time.sleep(0.2)
+        daemon.up = True
+        assert reopened.wait(3.0), "the watcher trusted a stream opened on another daemon epoch"
+    finally:
+        stop.set()
+        watcher.join(5) if watcher.is_alive() else None
+        server.shutdown()
+        host.close()
+
+
+def _watching(server, host, monkeypatch):
+    from mobe.kernel.impl.ipc import gui_host
+
+    monkeypatch.setattr(gui_host, "DAEMON_WATCH_SECONDS", 60.0)
+    reopened = threading.Event()
+    monkeypatch.setattr(gui, "reopen", lambda config, stop: reopened.set())
+    stop = threading.Event()
+    watcher = threading.Thread(target=gui.watch_principal, args=(server, server.config, gui.LiveHost(host), stop))
+    return reopened, stop, watcher
+
+
+def _returns(server, daemon, opener, move):
+    daemon.up = False
+    opener.streams[-1].queue.put(None)
+    assert settle(lambda: len(opener.streams) == 2)
+    assert settle(lambda: not server._host_stream.ended.is_set())
+    move()
+    daemon.up = True
+    opener.streams[-1].queue.put(frame(daemon, 1))
+
+
+@pytest.mark.parametrize("move", ["bootstrap", "other-owner"])
+def test_a_serving_host_follows_a_returned_daemon_of_another_principal(entry, monkeypatch, move):
+    daemon, server, opener, host = entry
+    healthy(server, opener, daemon)
+    reopened, stop, watcher = _watching(server, host, monkeypatch)
+    watcher.start()
+    try:
+        change = daemon.become_bootstrap if move == "bootstrap" else (lambda: daemon.become_serving(OTHER, "daemon-epoch-9"))
+        _returns(server, daemon, opener, change)
+        assert reopened.wait(3.0), "the watcher trusted a stream opened under another principal"
+    finally:
+        stop.set()
+        watcher.join(5)
+
+
+def test_a_serving_host_keeps_its_binding_when_its_owner_returns_with_a_new_epoch(entry, monkeypatch):
+    daemon, server, opener, host = entry
+    healthy(server, opener, daemon)
+    reopened, stop, watcher = _watching(server, host, monkeypatch)
+    watcher.start()
+    try:
+        _returns(server, daemon, opener, lambda: daemon.become_serving(OWNER, "daemon-epoch-5"))
+        assert settle(lambda: server._host_stream._state == ("daemon-epoch-5", "serving"))
+        assert settle(lambda: not server._host_stream.ended.is_set())
+        assert server.principal_watch() is None
+        assert invoke(server).status == 200
+        assert settle(lambda: server.principal_watch() == "healthy")
+        assert not reopened.is_set()
+    finally:
+        stop.set()
+        watcher.join(5)
+
+
+def _user_targets(server):
+    return server._invoke("targets", "test", time.monotonic(), {"kind": "user"}, None)
+
+
+def _target_events(capsys):
+    lines = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
+    return [line for line in lines if line["event"].startswith("targets_")]
+
+
+def _first_read(daemon, happening):
+    """Serve ``targets``; ``happening`` runs while the daemon answers the first read."""
+
+    def answer(_params):
+        if calls_of(daemon, "targets") == 1:
+            happening()
+        return {"targets": []}
+
+    daemon.calls.clear()
+    daemon.handlers["targets"] = answer
+
+
+@pytest.mark.parametrize("lapse", ["catalog", "end"])
+def test_a_proof_that_lapses_during_target_discovery_is_replaced_by_the_probe_once(entry, capsys, lapse):
+    daemon, server, opener, host = entry
+    healthy(server, opener, daemon)
+    assert host.stream_proof() is not None
+    capsys.readouterr()
+
+    def happening():
+        opener.refuse = True
+        opener.streams[-1].queue.put(frame(daemon, 2, "catalog") if lapse == "catalog" else None)
+        assert settle(lambda: host.stream_proof() is None)
+
+    _first_read(daemon, happening)
+    answer = _user_targets(server)
+    assert answer.status == 200, answer.payload
+    assert calls_of(daemon, "targets") == 2
+    assert _target_events(capsys) == [{"event": "targets_retried", "reason": "proof-lapsed"}]
+
+
+@pytest.mark.parametrize(("change", "reason"), [("owner", "owner-changed"), ("revision", "identity-changed")])
+def test_a_real_change_during_target_discovery_is_still_refused(entry, capsys, change, reason):
+    daemon, server, opener, host = entry
+    healthy(server, opener, daemon)
+    capsys.readouterr()
+
+    def happening():
+        if change == "owner":
+            daemon.owner = OTHER
+        else:
+            host._identity_revision += 1
+
+    _first_read(daemon, happening)
+    with pytest.raises(ipc_errors.DaemonUnavailableError):
+        host("targets", {"kind": "user"}, socket_path=host.socket_path, timeout=5)
+    assert calls_of(daemon, "targets") == 1
+    assert _target_events(capsys) == [{"event": "targets_refused", "reason": reason}]
+
+
+@pytest.mark.parametrize(("method", "reason"), [("ping", "ping-timeout"), ("onboarding.status", "owner-check-timeout")])
+def test_a_timed_out_check_refuses_with_its_code_and_is_not_retried(entry, capsys, monkeypatch, method, reason):
+    daemon, server, opener, host = entry
+    healthy(server, opener, daemon)
+    monkeypatch.setattr(host, "stream_proof", lambda: None)
+    capsys.readouterr()
+    real = gui_host.daemon_request_once
+
+    def slow(name, *args, **kwargs):
+        if name == method:
+            raise ipc_errors.IpcTimeoutError("private detail")
+        return real(name, *args, **kwargs)
+
+    _first_read(daemon, lambda: monkeypatch.setattr(gui_host, "daemon_request_once", slow))
+    with pytest.raises(ipc_errors.DaemonUnavailableError):
+        host("targets", {"kind": "user"}, socket_path=host.socket_path, timeout=5)
+    assert calls_of(daemon, "targets") == 1
+    assert _target_events(capsys) == [{"event": "targets_refused", "reason": reason}]

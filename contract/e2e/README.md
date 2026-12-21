@@ -52,7 +52,7 @@ headless busy FIFO on pi and codex (E2E-008's cc TUI counterpart).
 | orgfs forwarding redial remains live (E2E-021) | Nightly isolated loopback | executable | not required |
 | forwarding-driven zid re-learn, direct and spliced TCP (E2E-024) | Nightly loopback-only | executable | not required |
 | Group conversations on one node (E2E-031) | Isolated gate; mock-model-harness-e2e `hosted` job with `--harness pi` (GC-11) | executable | not required |
-| Switch the viewed org in `mobe gui` with a real browser (E2E-032) | Stage F row 4; gate-gui.yml (gui-acceptance) | executable; BLOCKED without Node, `gui/node_modules` or a browser | not required |
+| Switch the viewed org in `mobe gui` with a real browser (E2E-032) | Stage F row 4; local run, not in CI | executable; BLOCKED without Node, `gui/node_modules` or a browser | not required |
 
 Retired scenario: E2E-014 (DSH API worker launch, roundtrip, interrupt, and
 recover) retired when the experimental `dsh` and `dsh_tui` harnesses were
@@ -160,7 +160,7 @@ readings from running the corresponding runner(s) standalone on the macOS
 host, explicitly labeled as **替代性、宿主类证据** (substitute, host-side
 evidence — NOT CI evidence): the command line used, the scenario's RESULT
 lines verbatim, and the zero-residue cleanup reading for runners that touch
-Docker. A green CI run of `gate-python.yml` does not substitute for this, and
+Docker. A green CI run of `gate.yml` does not substitute for this, and
 neither does an isolated-macos run that stopped at E2E-001.
 
 The E2E-001 image is reused only while its `mobe.e2e001.inputs` label

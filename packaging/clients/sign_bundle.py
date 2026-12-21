@@ -65,7 +65,8 @@
 # - Bootstrap manifest and offline seed (KP-433, macOS arm64 only): the staged
 #   handoff carries bootstrap-manifest.json beside the app (only the canonical
 #   direct-candidate app may fall back to dist/shell-macos-work). It must
-#   contain exactly sourceCommit (nonempty), track stable, installerSha256
+#   contain exactly sourceCommit (nonempty), track (stable, nightly or internal,
+#   equal to the track the offline seed's inputs.json names), installerSha256
 #   equal to the real root install.sh, seedSha256 equal to the SHA-256 of
 #   Contents/Resources/offline-seed/SHA256SUMS and target aarch64-apple-darwin.
 #   Preflight checks the offline-seed tree (regular files and directories only,
@@ -652,6 +653,8 @@ class Run:
             )
         except ValueError as error:
             raise Refused(str(error)) from error
+        if staged_seed["track"] != self.bootstrap_source["track"]:
+            raise Refused("bootstrap manifest track does not match the offline seed track")
         self.staged_seed_sha256 = staged_seed["seedSha256"]
         self.staged_inputs_sha256 = staged_seed["inputsSha256"]
         self.seed_wheel = staged_seed["wheel"]
@@ -660,7 +663,7 @@ class Run:
             "sha256": hashlib.sha256(self.bootstrap).hexdigest(),
             "stagedSha256": hashlib.sha256(self.bootstrap).hexdigest(),
             "sourceCommit": self.bootstrap_source["sourceCommit"],
-            "track": "stable",
+            "track": self.bootstrap_source["track"],
             "target": self.bootstrap_source["target"],
             "seedSha256": self.staged_seed_sha256,
             "stagedSeedSha256": self.staged_seed_sha256,
@@ -833,7 +836,7 @@ class Run:
             f"version: {self.version}\n"
             f"source commit: {source['sourceCommit']}\n"
             f"target: {source['target']}\n"
-            "bootstrap track: stable\n"
+            f"bootstrap track: {source['track']}\n"
             f"installer sha256: {source['installerSha256']}\n"
             f"staged seed sha256: {self.staged_seed_sha256}\n"
             f"seed sha256: {source['seedSha256']}\n"

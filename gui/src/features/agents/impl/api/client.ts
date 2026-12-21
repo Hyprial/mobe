@@ -16,7 +16,7 @@ import type { AgentsApi } from './index';
 export type AgentsClient = Pick<GeneratedClient, 'agent' | 'org' | 'routine' | 'workflow'>;
 
 export const AGENTS_CLIENT_METHODS = [
-  'agent.destroy', 'agent.destroy.preview',
+  'agent.destroy', 'agent.destroy.preview', 'agent.reset', 'agent.reset.preview',
   'agent.list', 'agent.create', 'agent.start', 'agent.stop', 'agent.rename',
   'agent.cell.get', 'agent.cell.update', 'agent.library.list',
   'agent.model.status', 'agent.model.configure',
@@ -50,6 +50,8 @@ export async function callAgentMethod<P, R>(
 const HANDLER_OF: { readonly [K in keyof AgentsApi]-?: (client?: AgentsClient) => unknown } = {
   previewDestroy: (client) => client?.agent?.destroy?.preview,
   destroy: (client) => client?.agent?.destroy,
+  previewReset: (client) => client?.agent?.reset?.preview,
+  reset: (client) => client?.agent?.reset,
   list: (client) => client?.agent?.list,
   listGrants: (client) => client?.agent?.secret?.list,
   defaultProvider: (client) => client?.agent?.provider?.default,

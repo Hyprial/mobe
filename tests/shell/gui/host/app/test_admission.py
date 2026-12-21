@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -213,17 +214,82 @@ def test_refresh_needs_the_control_cookie_and_view_proof() -> None:
     run_gateway(scenario)
 
 
-def test_sessions_expire_and_logout_revokes_both_cookies() -> None:
+def test_a_polling_view_outlives_the_old_twelve_hour_limit() -> None:
     clock = FakeClock()
 
-    async def expiring(gateway) -> None:
+    async def polling(gateway) -> None:
         opened = await gateway.open()
-        clock.advance(1_001)
-        expired = await gateway.call("/daemon/readyz", headers=opened.headers())
-        assert (expired.status, expired.json["code"]) == (401, "SESSION_REQUIRED")
+        for _ in range(26):
+            clock.advance(60 * 60_000)
+            polled = await gateway.call(
+                "/daemon/session/status", method="POST", body={}, headers=opened.headers()
+            )
+            assert (polled.status, polled.json["current"]) == (200, True)
+        assert (await gateway.call("/daemon/readyz", headers=opened.headers())).status == 200
+        refreshed = await gateway.call(
+            "/daemon/session",
+            method="POST",
+            body={},
+            headers={"cookie": opened.cookies, "x-mobe-view": str(opened.session["view"])},
+        )
+        assert refreshed.status == 200
+        assert refreshed.json["expiresAt"] == opened.session["expiresAt"] == 2**53 - 1
 
-    run_gateway(expiring, config=host_config(session_ttl_ms=1_000), clock=clock)
+    run_gateway(polling, clock=clock)
 
+
+def test_a_restarted_host_refuses_the_session_of_the_previous_one() -> None:
+    async def opening(gateway):
+        return await gateway.open()
+
+    opened = run_gateway(opening)
+
+    async def returning(gateway) -> None:
+        for path in ("/daemon/session/status", "/daemon/session"):
+            refused = await gateway.call(path, method="POST", body={}, headers=opened.headers())
+            assert (refused.status, refused.json["code"]) == (401, "SESSION_REQUIRED")
+
+    run_gateway(returning)
+
+
+def test_refused_session_checks_are_logged_without_any_presented_or_issued_value(capsys) -> None:
+    clock = FakeClock(1_797_811_200_000)
+    secrets: list[str] = [GRANT, UPSTREAM_TOKEN, "presented-view", "presented-csrf", "private-query"]
+
+    async def scenario(gateway) -> None:
+        opened = await gateway.open()
+        secrets.extend(part.split("=", 1)[1] for part in opened.cookies.split("; "))
+        secrets.extend(str(opened.session[key]) for key in ("view", "generation", "csrf"))
+        wrong_view = {**opened.headers(), "x-mobe-view": "presented-view"}
+        refused = await gateway.call("/daemon/session/status", method="POST", body={}, headers=wrong_view)
+        assert (refused.status, refused.json["code"]) == (401, "SESSION_REQUIRED")
+        assert (await gateway.call("/daemon/readyz?private-query=1", headers=wrong_view)).status == 401
+        retired = {**opened.headers(), "x-mobe-generation": "retired"}
+        assert (await gateway.call("/daemon/request", headers=retired)).status == 403
+        forged = await gateway.call(
+            "/daemon/request/agent.create", method="POST", body={}, headers=opened.headers(csrf="presented-csrf")
+        )
+        assert forged.status == 403
+        assert (await gateway.call("/daemon/nope", headers=opened.headers())).status == 404
+
+    run_gateway(scenario, clock=clock)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    at = "2026-12-21T00:00:00.000Z"
+    assert [json.loads(line) for line in captured.err.splitlines()] == [
+        {"event": "session_refused", "time": at, "code": code, "status": status, "route": route}
+        for code, status, route in (
+            ("SESSION_REQUIRED", 401, "session.status"),
+            ("SESSION_REQUIRED", 401, "daemon.readyz"),
+            ("GENERATION_REJECTED", 403, "daemon.catalog"),
+            ("CSRF_REJECTED", 403, "daemon.method"),
+        )
+    ]
+    for secret in secrets:
+        assert secret not in captured.err
+
+
+def test_logout_revokes_both_cookies_and_the_control() -> None:
     async def revoking(gateway) -> None:
         live = await gateway.open()
         logout = await gateway.call(

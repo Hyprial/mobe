@@ -477,6 +477,8 @@ class _Mailbox:
                 owner._dispatch_locked()
             else:
                 raise TypeError(type(command).__name__)
+            if not isinstance(command, BeginOperation):
+                owner.directory_notice()
             owner._condition.notify_all()
 
 
@@ -497,9 +499,11 @@ class LifecycleCoordinator:
         observation_host_id: str = "local",
         observation_fence: Callable[[str], tuple | None] | None = None,
         actor_host: object | None = None,
+        directory_notice: Callable[[], None] | None = None,
     ) -> None:
         if actor_host is None:
             raise ValueError("lifecycle coordinator requires an actor host")
+        self.directory_notice = directory_notice or (lambda: None)
         if capacity < 1 or effect_workers < 1:
             raise ValueError("capacity and effect_workers must be positive")
         if reservation_timeout <= 0:

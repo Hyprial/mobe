@@ -78,6 +78,35 @@ describe('Agent panel actions next to the identity', () => {
   });
 });
 
+describe('Agent panel settings rows (t1rd review of #1532)', () => {
+  const longPath = '/private/var/folders/xy/0123456789abcdef/T/hg-AbCdEf/home/agents/duo/workspace';
+
+  it('labels the harness count 「harness」, not 「成员」', async () => {
+    const { container } = mount({ list: async () => [row('offline')], cellGet: async () => cell(['lead', 'review'], 'lead') });
+    await screen.findByText('2 个 harness');
+    const labels = [...container.querySelectorAll('.agent-panel__facts dt')].map((node) => node.textContent);
+    expect(labels).toContain('harness');
+    expect(labels).not.toContain('成员');
+  });
+
+  it('shows the working directory on one line with a middle ellipsis, the full path on hover, and copies it', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const long = { ...row('offline'), cwd: longPath };
+    const { container, shell } = mount({ list: async () => [long] });
+    await screen.findByRole('heading', { name: 'Worker' });
+
+    const value = container.querySelector('.agent-panel__path') as HTMLElement;
+    expect(value.getAttribute('title')).toBe(longPath);
+    expect(value.querySelector('.agent-panel__path-head')?.textContent).toBe('/private/var/folders/xy/0123456789abcdef/T/hg-AbCdEf/home/agents');
+    expect(value.querySelector('.agent-panel__path-tail')?.textContent).toBe('/duo/workspace');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制工作目录' })); });
+    expect(writeText).toHaveBeenCalledWith(longPath);
+    expect(shell.toast).toHaveBeenCalledWith('已复制工作目录');
+  });
+});
+
 describe('Agent panel 启用 reason in place', () => {
   it('says why a two-harness Agent without an entry cannot start, links to the setting and sends nothing', async () => {
     const runtime = vi.fn<RuntimeActionHandler>();

@@ -8,6 +8,7 @@ from .steps import UPGRADE_STEP_EXAMPLES
 from .update_settings import SETTINGS_FIELDS, SCRIPT_SETTINGS
 from collections.abc import Mapping
 from typing import Any
+from mobe.core.edge.api.ports import MaintenancePort
 from mobe.kernel import DaemonRequestError
 from .steps import UPGRADE_STEP_BINDINGS
 
@@ -75,10 +76,10 @@ UPGRADE_EXAMPLES = (MethodExampleSet(
 UPGRADE_EXAMPLES = (*UPGRADE_EXAMPLES, *UPGRADE_STEP_EXAMPLES)
 
 
-def autoupdate_status(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
-    if getattr(app, "_autoupdate", None) is None:
+def autoupdate_status(app: MaintenancePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
+    if not app.autoupdate_ready:
         raise DaemonRequestError(ipc_errors.DAEMON_NOT_READY, "The update scheduler is not available.")
-    return app._ipc_autoupdate_status()
+    return app.autoupdate_status()
 
 
 UPGRADE_BINDINGS = ((AUTOUPDATE_STATUS_SPEC, autoupdate_status), *UPGRADE_STEP_BINDINGS)

@@ -502,6 +502,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             kind: 'work',
             role: roleOf(row.role),
             lifecycle: lifecycleOf(row.state),
+            ...(row.state === 'legacy-active' ? { legacyActive: true } : {}),
             ownerLabel: null,
             authorityDevice: row.authorityDevice ?? null,
             ...(row.authority ? { authority: row.authority } : {}),

@@ -13,6 +13,7 @@
  * - The panel's ports come from the same `createAgentsApi`: 启用 is `createRuntimeActionHandler`, present only when both
  *   `agent.start` and `agent.stop` are; delete needs both `agent.destroy.preview` and `agent.destroy`; the library port
  *   is `createLibraryPort`.
+ * - Reset (issue #1502, 2026-12-20) needs both `agent.reset.preview` and `agent.reset`, like delete.
  * Decision record (GUI rework P2 layer 6, 2026-12-09; P2-plan §3.4, v2.12):
  * - Model status and configure use the generated handlers and the same method access as the other Agent ports.
  */
@@ -101,6 +102,11 @@ function buildPanelPorts(client: GeneratedClient, access: MethodAccess, edit: Ag
   if (previewDestroy && destroy && can('agent.destroy.preview') && can('agent.destroy')) {
     ports.previewDestroy = (name) => previewDestroy(name);
     ports.destroy = (operationId) => destroy(operationId);
+  }
+  const { previewReset, reset } = api;
+  if (previewReset && reset && can('agent.reset.preview') && can('agent.reset')) {
+    ports.previewReset = (name) => previewReset(name);
+    ports.reset = (operationId) => reset(operationId);
   }
   const library = createLibraryPort(client, access);
   if (library) ports.library = library;

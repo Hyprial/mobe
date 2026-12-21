@@ -27,7 +27,9 @@ import time
 from dataclasses import replace
 from typing import Any, TYPE_CHECKING
 from uuid import uuid4
+from functools import partial
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
+from mobe.core.app.application.messaging.subscription import notify_agent_directory
 from mobe.identity import (
     AgentError,
     HandoverNotice,
@@ -268,6 +270,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             observation_host_id=self.node_id,
             observation_fence=self._agent_session_domains.cells.operation_fence,
             actor_host=self._agent_session_domains.actor_hosts.host_for("lifecycle"),
+            directory_notice=partial(notify_agent_directory, self),
         )
         self._lifecycle_router = router
         self._lifecycle_domain_ports = (agent_port, harness_port)

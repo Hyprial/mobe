@@ -79,6 +79,9 @@ concurrency:
 jobs:
   admit:
     if: github.ref == 'refs/heads/dev'
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -90,11 +93,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
       - id: verify
         shell: bash
         env:
           TARGET: ${{ inputs.ref }}
           TRACK: ${{ inputs.track }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -105,7 +113,7 @@ jobs:
             internal|nightly)
               environment=ios-auto-upload
               pointer="$(git rev-parse --verify --quiet "refs/tags/$TRACK^{commit}" || true)"
-              [[ "$pointer" == "$TARGET" ]] || { printf 'The %s track names %s, not %s\n' "$TRACK" "${pointer:-no commit}" "$TARGET" >&2; exit 1; } ;;
+              [[ "$pointer" == "$TARGET" ]] || uv run --no-project --python 3.12 python scripts/ci/internal_lag.py "$TRACK" "$TARGET" "$pointer" || { printf 'The %s track names %s, not %s\n' "$TRACK" "${pointer:-no commit}" "$TARGET" >&2; exit 1; } ;;
             *) exit 1 ;;
           esac
           version="$(git show "$TARGET:VERSION")"
@@ -115,10 +123,6 @@ jobs:
             printf 'marketing_version=%s\n' "${BASH_REMATCH[1]}"
             printf 'signing_environment=%s\n' "$environment"
           } >> "$GITHUB_OUTPUT"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: '0.11.7'
-          enable-cache: false
       - name: Refuse an upload whose signing certificate has expired
         env:
           SIGNING_ENVIRONMENT: ${{ steps.verify.outputs.signing_environment }}

@@ -4,7 +4,7 @@ Alice 在设计评审群把一张小结发成动态。读者可以从动态继�
 
 **12 月 8 日交接入口**　下载[最新演示 HTML](prototype/current.html)后用浏览器打开。交接版使用示例组织 Acme。要复现某支片，从[录制原型索引](prototype/README.md)按片名取回对应版本。复演第 3 支的新流程，请打开[飞书演示对话说明](recording/share-via-feishu/README.md)。第 3 支为 66 秒全屏无声的飞书消息流程；旧 54 秒版保留为历史记录。
 
-**阅读顺序**　先读主线和下方两项固定交接验收，再看[规则表](#规则表)。共 10 个主线场景、58 个其他场景。D01–D04、D11 已确认。D05–D10、D12 共 7 项待决定。[完整 YAML 清单](group-feed.yaml) · [制作流程与复用模板](流程.md)
+**阅读顺序**　先读主线和下方两项固定交接验收，再看[规则表](#规则表)。共 10 个主线场景、58 个其他场景。D01–D03 已确认。D04、D11 已被取代，D05、D06、D12 已定，都按 [d-recap-blocks](../../reference/decisions.md#d-recap-blocks)（负责人 2026-12-21，#1636）。D07–D10 共 4 项待决定。冲突的旧场景以[现行旅程](group-feed/journey.md)为准。[完整 YAML 清单](group-feed.yaml) · [制作流程与复用模板](流程.md)
 
 ## 视频后期
 
@@ -194,7 +194,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 ## 规则表
 
-此表与场景表从 [group-feed.yaml](group-feed.yaml) 读取。更正规则时先改 YAML，再同步首页。
+此表与场景表从 [group-feed.yaml](group-feed.yaml) 读取。更正规则时先改 YAML，再同步首页。规则与场景正文保留 v1.4 原文；被取代或已定的条目在标题下注明，现行规则见[群聊与动态蓝图](group-feed/blueprint.md#规则表)。
 
 ### 已确认
 
@@ -228,6 +228,8 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 <a id="d04"></a>
 ### D04　发布前怎样修改小结？发布后结论改变怎么办？
 
+**已被取代（2026-12-21）**　按 [d-recap-blocks](../../reference/decisions.md#d-recap-blocks)：只有作者能改，同一张小结原地更新，不出新卡、不发接续动态。以下为旧规则。
+
 **已确认**　发布前，成员可引用小结提出修改建议。助手成功给出新卡后，同一小结此前的未分享卡置灰，标“已更新”，不设“查看新版”。同一小结只有最新卡可分享。已发布的正文不可编辑。成员可直接在动态下评论，群中同一条消息引用原小结。结论改变时，助手给出新的可分享卡；成员手动发布后，新动态接续原动态。旧回复、旧链接和收藏继续指向原帖。
 
 **影响**　核对其他任务的卡仍可发布。原帖对应的已分享卡保留“查看动态”，读者能还原每次讨论针对的结论。
@@ -236,6 +238,8 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 <a id="d11"></a>
 ### D11　小结何时生成，谁发起？
+
+**已被取代（2026-12-21）**　按 [d-recap-blocks](../../reference/decisions.md#d-recap-blocks)：助手自动更新自己的小结，没有“总结新消息”。以下为旧规则。
 
 **已确认**　在有可用助手的会话里，上次小结之后积累了可总结的新内容，成员便可点击“总结新消息”。助手随后在原会话发出一张新卡。设计评审群由 Research 总结，成员从卡片手动发布。
 
@@ -248,6 +252,8 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 <a id="d05"></a>
 ### D05　首版是否提供取消发布？若提供，旧链接、收藏、回复和原群记录怎样处理？
 
+**已定（2026-12-21）**　按 [d-recap-blocks](../../reference/decisions.md#d-recap-blocks)：提供下架，对话中的小结保留。以下为原建议。
+
 **建议**　发布写入前取消，保留已经保存的小结且不创建动态。撤销已发布动态前确认影响范围，可放弃。撤销只关闭动态展示和该动态的新续写。来源小结和原群消息不删除。旧链接与收藏显示撤销占位，不再展示正文或历史版本。收藏关系保留到成员自行取消。既有回复按来源对话权限保留。
 
 **备选**　首版可暂不提供撤回入口，相关分支延期。若开放撤回，也可选仅下架：只从正常动态列表下架。旧链接与收藏仍可查看原正文，是否继续回复按原会话权限判断。
@@ -258,6 +264,8 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 <a id="d06"></a>
 ### D06　谁可以撤销动态，撤销后重新发布沿用哪个身份？
+
+**已定（2026-12-21）**　按 [d-recap-blocks](../../reference/decisions.md#d-recap-blocks)：作者、发布者或对话 owner 可以下架，重新发布仍是同一条。以下为原建议。
 
 **建议**　待决策建议分两项确认。授权：发布者本人可撤销，Agent 需要明确的代撤销授权。群成员或组织管理身份不自动获得该权限。重新发布：同一来源小结生成新动态标识，旧回复及收藏不迁移；旧发布保持已撤销。
 
@@ -314,6 +322,8 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 <a id="d12"></a>
 ### D12　人授权助手代发时，授权绑定到谁、哪张小结和哪个组织？
 
+**已定（2026-12-21）**　按 [d-recap-blocks](../../reference/decisions.md#d-recap-blocks)：用发布白名单，助手只能发布自己的小结。以下为原建议。
+
 **建议**　授权绑定发布人、组织和指定小结；有效时以授权人的身份发布，撤销或过期后停止代发并提示重新授权。
 
 **备选**　首版仅开放本人手动发布，把代发留到后续。
@@ -345,7 +355,7 @@ node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --appr
 
 ### mobe 优先
 
-- **主路径是「告诉 mobe」**：用户用自然语言告诉 mobe 要做什么 → mobe 通过它的 skill 和命令去做，遇到有风险的操作（删除、停用、重置、改权限、花钱、对外发送）先向用户确认 → GUI 显示结果。mobe 以登录用户身份执行命令，未经确认绝不加 `--yes`；确认在 GUI 是一张卡片（将要执行什么、影响、确认 / 取消），在终端是 yes/no 提示（[d-confirm-request](../../reference/decisions.md#d-confirm-request)）。
+- **主路径是「告诉 mobe」**：用户用自然语言告诉 mobe 要做什么 → mobe 通过它的 skill 和命令去做，遇到有风险的操作（删除、停用、重置、改权限、花钱、对外发送）先在对话里问用户 → GUI 显示结果。mobe 以登录用户身份执行命令；问的时候说明将要执行什么、有什么影响，用户同意后才执行，不擅自加 `--yes`。这是 mobe 的 skill 约定，没有系统确认卡片，daemon 也不把关（[d-confirm-request](../../reference/decisions.md#d-confirm-request)、[d-agent-acts-as-user](../../reference/decisions.md#d-agent-acts-as-user)）。GUI 按钮自己的确认对话框和 CLI 命令自己的提问不在此列。
 - **只有直接操作明显更快或更直观时，才以 GUI 为先**：扫码、从列表里挑选、阅读聊天与动态等。每个以 GUI 为先的步骤写明理由。
 - **起步阶段由安装器和 GUI 引导**：安装、给 mobe 选第一个 AI 程序、添加第一个模型账号。mobe 在有 AI 程序之前不能行动。
 - mobe 能做到的事，GUI 和 CLI 也必须能做到；三端是否等价在服务蓝图里核对，缺口记在蓝图。

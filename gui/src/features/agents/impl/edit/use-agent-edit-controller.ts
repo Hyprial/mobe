@@ -47,6 +47,7 @@ import {
   ADAPTER_ROLE,
   HARNESS_ROLE,
   addConnection,
+  addHarnessMember,
   addMember,
   cellUpdateParams,
   draftFromCell,
@@ -170,7 +171,7 @@ interface EditState {
 const EMPTY_CELL: CellDocument = { cellId: '', members: [], params: {}, revision: 0 };
 const IDLE: AgentEditPublish = { state: 'idle' };
 const NO_FREE_ADAPTER = '没有空闲的平台接入：每个接入只能绑给一个 Agent';
-const NEED_MORE_MEMBERS = '先在「成员」里再加一个 harness 成员或一个平台接入';
+const NEED_MORE_MEMBERS = '先在「运行」里再加一个 harness，或在「平台接入」里添加接入';
 const CELL_NOT_WRITTEN = '成员、连接与职责没有写入。';
 const EMPTY_NAME_TEXT = '名字不能为空，未发布改动。';
 const RENAME_UNKNOWN: AgentEditPublish = { state: 'unknown', message: RENAME_DECLARED_ERROR_TEXT.AGENT_ERROR };
@@ -906,7 +907,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           if (s.publish.state !== 'idle') return {};
           const ref = uniqueRef(s.draft, 'harness');
           return {
-            draft: addMember(s.draft, { ref, role: HARNESS_ROLE, data: null }),
+            draft: addHarnessMember(s.draft, { ref, role: HARNESS_ROLE, data: null }),
             editor: { kind: 'member', ref },
             modelEdits: { ...s.modelEdits, [ref]: { harness: 'claude', mode: 'headless', model: '' } },
           };

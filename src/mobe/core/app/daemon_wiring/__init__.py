@@ -113,9 +113,11 @@ __all__ = [
 
 if TYPE_CHECKING:
     from mobe.core.app.application import DaemonApplication
-    from mobe.core.edge.api.interface import AdapterPort, MaintenancePort, RoutinePort, WorkflowPort
+    from mobe.core.edge.api.interface import AdapterPort, IdentityPort, MaintenancePort, NetworkPort, RoutinePort, WorkflowPort
 
     _check_adapter_port: AdapterPort = cast("DaemonApplication", None)
+    _check_identity_port: IdentityPort = cast("DaemonApplication", None)
     _check_maintenance_port: MaintenancePort = cast("DaemonApplication", None)
+    _check_network_port: NetworkPort = cast("DaemonApplication", None)
     _check_routine_port: RoutinePort = cast("DaemonApplication", None)
     _check_workflow_port: WorkflowPort = cast("DaemonApplication", None)

@@ -1,9 +1,11 @@
 """A daemon's observation and relay for one identified terminal generation."""
 
 from dataclasses import replace
+from functools import partial
 from shutil import rmtree
 from threading import RLock
 
+from mobe.core.app.application.messaging.subscription import notify_agent_directory
 from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity, read_private_file
 
@@ -40,6 +42,7 @@ class MemberProcess:
             in_process=self.spec.harness == "pi",
             daemon_epoch=connector.app.epoch, observe=connector.observe,
             inbox=connector.inbox, drain_member_turns=connector.drain_member_turns,
+            directory_notice=partial(notify_agent_directory, connector.app, self.binding.actor),
         )
 
     def identities(self):
