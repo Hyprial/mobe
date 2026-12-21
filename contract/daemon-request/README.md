@@ -230,10 +230,10 @@ name-based execute payload is rejected on both IPC and HTTP. The CLI keeps
 
 A preview expires after 300 seconds and belongs to one daemon epoch, caller,
 transport session, and Agent entity token. The admitted GUI view session narrows
-this binding; a body-supplied identity is not authority. Known worker callers
-are refused and the worker relay allowlist is unchanged. Private IPC relies on
-socket OS access and on the local operator topology (see below): it does not
-prove a human issued the call.
+this binding; a body-supplied identity is not authority. Any local
+caller may confirm, an Agent session included; another origin is refused (see
+below) and the worker relay allowlist is unchanged. Private IPC relies on
+socket OS access: it does not prove a human issued the call.
 
 Execute reuses the existing destroy reservation, verifies the entity token and
 observed home token, adapter bindings and routine registration IDs before
@@ -251,24 +251,29 @@ execute. GUI cancellation sends no execute request.
 
 ### Local operator topology
 
-Owner-only methods answer a caller over private IPC only when its process is
-the local operator topology: the operator's own shell or the GUI host, not a
-process this home's daemon manages (a member terminal, a process in the home's
-private hc core, or a descendant of either or of the daemon) and not a peer
-whose ancestry cannot be read. The same check gates owner device approval,
-member delivery retry and member terminal attach. A refused peer receives
-`LOCAL_OPERATOR_REQUIRED`; it is a process-topology answer, not an
-authorization decision, and retrying from the same process cannot succeed.
-A worker origin or a request that carries `actor`, `sessionRef` (or, for
-deletion, `from` / `onBehalfOf`) still receives `CALLER_NOT_AUTHORIZED`.
+Every process that reaches this home's private IPC socket is the local
+operator, an Agent session included (#1637). Socket OS access admits only the
+same OS user, so neither the peer's place in the process tree nor `actor`,
+`sessionRef` or `onBehalfOf` changes admission. A method with a closed
+parameter schema still answers `INVALID_ARGUMENT` for a field it does not
+declare. A request from any other origin (a worker relay, another member or
+device) receives `LOCAL_OPERATOR_REQUIRED`; retrying from there cannot succeed.
 
 Methods under this rule: `user.provider.*`, `agent.model.configure`,
 `agent.model.status`, `agent.model.cancel`, `doctor.model-catalog`,
-`agent.secret.provider-list`, `userKey.*`, and every method that confirms
-through the daemon preview protocol (`agent.destroy.preview`,
+`agent.secret.provider-list`, `userKey.*`, `user.device.*` (pairing and
+receiver votes included), `user.profile.*`, `message.member_delivery.retry`,
+`daemon.proxy.*`, `autoupdate.configure`, `config.get`, and every method that
+confirms through the daemon preview protocol (`agent.destroy.preview`,
 `agent.destroy`, `agent.reset.preview`, `agent.reset`,
 `management.adapter.remove.preview`, `management.adapter.remove`). Each
 declares `LOCAL_OPERATOR_REQUIRED`.
+
+Three answers differ. Opening `daemon.subscribe` from a peer that is not this
+user answers `SENDER_NOT_AUTHENTICATED`. The phone listener answers
+`METHOD_NOT_FOUND` for a method outside its allowlist, before this rule.
+Member terminal attach also refuses, with `LOCAL_OPERATOR_REQUIRED`, a process
+inside a member terminal: a terminal attached to itself would loop.
 
 ### Main Agent and Agent reset
 

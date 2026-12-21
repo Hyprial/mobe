@@ -145,7 +145,6 @@ def test_internal_is_never_a_subscription_parameter(bootstrap):
 
 def test_host_stream_opens_internal_over_real_ipc_and_ends_on_a_readiness_push(golden_daemon, monkeypatch):
     app = group_daemon(golden_daemon, monkeypatch).app
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     hub = app._subscriptions
     monkeypatch.setattr(hub, "_capacity", 0)
     with serving(app):
@@ -186,7 +185,6 @@ def test_bootstrap_wire_admits_the_host_stream_as_internal(monkeypatch):
     monkeypatch.delenv("MOBE_OWNER", raising=False)
     monkeypatch.delenv("MOBE_USER_ID", raising=False)
     home = OwnerlessHome()
-    monkeypatch.setattr(bootstrap_wire._WireApplication, "_is_local_operator", lambda *_, **_desktop: True)
     try:
         with bootstrap_wire.BootstrapWireHost.open(home.home) as host:
             running = ServedWire(host)
@@ -206,7 +204,6 @@ def test_owner_selector_reads_are_rechecked_by_the_daemon_on_every_call(golden_d
     from mobe.kernel import canonical_user_uri
 
     app = group_daemon(golden_daemon, monkeypatch).app
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     selector = {"from": canonical_user_uri(app.owner)}
     assert app.handle("conversations.list", dict(selector), _trusted_message_origin="ipc")["ok"] is True
     monkeypatch.setattr(app, "owner", "another-account")

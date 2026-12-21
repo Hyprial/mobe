@@ -138,7 +138,7 @@ export function safeVerificationUrl(value: string | null): string | null {
 
 export function gatewayFromFailure(code: string): GatewayState {
   if (code === 'SERVICE_UNAVAILABLE') return 'service-error';
-  if (code === 'CALLER_NOT_AUTHORIZED') return 'forbidden';
+  if (code === 'CALLER_NOT_AUTHORIZED' || code === 'LOCAL_OPERATOR_REQUIRED') return 'forbidden';
   return 'read-failed';
 }
 

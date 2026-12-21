@@ -32,7 +32,6 @@ from tests.daemon.management.removal.test_protocol import (
     preview,
 )
 from tests.support.identity.cell_push import install_cell, push_cell, user_agent_cell
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 ADAPTER = "app"
 
