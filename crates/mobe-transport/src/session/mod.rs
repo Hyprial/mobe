@@ -1,11 +1,13 @@
 use std::sync::atomic::AtomicU64;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::{QueryHandler, QueryableHandler, TransportConfig, TransportError, TransportResult};
 
-pub trait Session: Send {
-    fn close(&mut self, deadline: Option<Duration>) -> TransportResult<()>;
+pub trait Session: Send + Sync {
+    fn close(&self, deadline: Option<Duration>) -> TransportResult<()>;
 
     fn callback_overflow_count(&self) -> u64 {
         0
@@ -19,22 +21,22 @@ pub trait Session: Send {
         0
     }
 
-    fn set_event_sink(&mut self, _sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {}
+    fn set_event_sink(&self, _sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {}
 
-    fn set_endpoint_peers(&mut self, _peers: Vec<(String, String)>) {}
+    fn set_endpoint_peers(&self, _peers: Vec<(String, String)>) {}
 
     fn link_diagnostic_counters(&self) -> crate::LinkCounters {
         crate::LinkCounters::default()
     }
 
-    fn put(&mut self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
+    fn put(&self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
         Err(TransportError::Native(
             "session operation unavailable".to_owned(),
         ))
     }
 
     fn get(
-        &mut self,
+        &self,
         _key_expr: &str,
         _timeout: Duration,
         _all_replies: bool,
@@ -46,7 +48,7 @@ pub trait Session: Send {
     }
 
     fn query(
-        &mut self,
+        &self,
         _key_expr: &str,
         _payload: &[u8],
         _timeout: Duration,
@@ -59,7 +61,7 @@ pub trait Session: Send {
     }
 
     fn subscribe(
-        &mut self,
+        &self,
         _key_expr: &str,
         _sink: Arc<dyn crate::Sink>,
         _generation: u64,
@@ -70,7 +72,7 @@ pub trait Session: Send {
     }
 
     fn declare_queryable(
-        &mut self,
+        &self,
         _key_expr: &str,
         _handler: QueryableHandler,
         _generation: u64,
@@ -81,7 +83,7 @@ pub trait Session: Send {
     }
 
     fn declare_query_handler(
-        &mut self,
+        &self,
         _key_expr: &str,
         _handler: QueryHandler,
         _generation: u64,
@@ -92,7 +94,7 @@ pub trait Session: Send {
     }
 
     fn declare_streaming_query_handler(
-        &mut self,
+        &self,
         _key_expr: &str,
         _handler: Box<crate::StreamingQueryHandler>,
         _generation: u64,
@@ -103,7 +105,7 @@ pub trait Session: Send {
     }
 
     fn get_liveliness(
-        &mut self,
+        &self,
         _key_expr: &str,
         _timeout: Duration,
     ) -> TransportResult<Vec<crate::TransportSample>> {
@@ -112,18 +114,14 @@ pub trait Session: Send {
         ))
     }
 
-    fn declare_liveliness(
-        &mut self,
-        _key: &str,
-        _generation: u64,
-    ) -> TransportResult<Registration> {
+    fn declare_liveliness(&self, _key: &str, _generation: u64) -> TransportResult<Registration> {
         Err(TransportError::Native(
             "session operation unavailable".to_owned(),
         ))
     }
 
     fn observe_liveliness(
-        &mut self,
+        &self,
         _key_expr: &str,
         _sink: Arc<dyn crate::Sink>,
         _history: bool,
@@ -134,14 +132,14 @@ pub trait Session: Send {
         ))
     }
 
-    fn declare(&mut self, _key: &str, _generation: u64) -> TransportResult<()> {
+    fn declare(&self, _key: &str, _generation: u64) -> TransportResult<()> {
         Ok(())
     }
 }
 
 pub trait SessionFactory: Send + Sync {
-    fn open(&self, config: &TransportConfig) -> TransportResult<Box<dyn Session>>;
-    fn close(&self, session: Box<dyn Session>, deadline: Option<Duration>) -> TransportResult<()>;
+    fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>>;
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()>;
 }
 
 pub struct Registration {
@@ -181,7 +179,7 @@ impl Drop for Registration {
 pub struct ZenohSessionFactory;
 
 impl SessionFactory for ZenohSessionFactory {
-    fn open(&self, config: &TransportConfig) -> TransportResult<Box<dyn Session>> {
+    fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
         use zenoh::Wait;
 
         let native_config = zenoh::config::Config::from_json5(&config.to_json5()?)
@@ -193,23 +191,26 @@ impl SessionFactory for ZenohSessionFactory {
         let events = crate::events::EventRecorder::default();
         let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new()?);
         let query_pool = Arc::new(crate::query::QueryPool::new()?);
-        Ok(Box::new(ZenohSession {
+        Ok(Arc::new(ZenohSession {
             session,
             overflow_count,
             events,
             callback_lanes,
             query_pool,
-            link_counters: std::sync::Mutex::new(crate::LinkCounters::default()),
+            link_counters: Mutex::new(crate::LinkCounters::default()),
+            native_close: Mutex::new(NativeClose::Ready),
         }))
     }
 
-    fn close(
-        &self,
-        mut session: Box<dyn Session>,
-        deadline: Option<Duration>,
-    ) -> TransportResult<()> {
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
     }
+}
+
+pub(crate) enum NativeClose {
+    Ready,
+    Pending(Receiver<TransportResult<()>>),
+    Complete,
 }
 
 pub(crate) struct ZenohSession {
@@ -218,5 +219,52 @@ pub(crate) struct ZenohSession {
     pub(crate) events: crate::events::EventRecorder,
     pub(crate) callback_lanes: Arc<crate::lanes::CallbackLanes>,
     pub(crate) query_pool: Arc<crate::query::QueryPool>,
-    pub(crate) link_counters: std::sync::Mutex<crate::LinkCounters>,
+    pub(crate) link_counters: Mutex<crate::LinkCounters>,
+    pub(crate) native_close: Mutex<NativeClose>,
+}
+
+impl ZenohSession {
+    pub(crate) fn close_native(&self, end: Instant) -> TransportResult<()> {
+        use zenoh::Wait;
+
+        let mut close = self
+            .native_close
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches!(*close, NativeClose::Ready) {
+            let session = self.session.clone();
+            let (done, completion) = mpsc::channel();
+            thread::Builder::new()
+                .name("mobe-zenoh-close".to_owned())
+                .spawn(move || {
+                    let result = session
+                        .close()
+                        .wait()
+                        .map_err(|error| TransportError::Native(error.to_string()));
+                    let _ = done.send(result);
+                })
+                .map_err(|error| TransportError::Native(error.to_string()))?;
+            *close = NativeClose::Pending(completion);
+        }
+        let NativeClose::Pending(completion) = &*close else {
+            return Ok(());
+        };
+        match completion.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(result) => {
+                *close = if result.is_ok() {
+                    NativeClose::Complete
+                } else {
+                    NativeClose::Ready
+                };
+                result
+            }
+            Err(RecvTimeoutError::Timeout) => Err(TransportError::Timeout),
+            Err(RecvTimeoutError::Disconnected) => {
+                *close = NativeClose::Ready;
+                Err(TransportError::Native(
+                    "native close worker exited".to_owned(),
+                ))
+            }
+        }
+    }
 }

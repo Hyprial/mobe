@@ -87,13 +87,13 @@ impl mobe_transport::SessionFactory for UnusedFactory {
     fn open(
         &self,
         _config: &TransportConfig,
-    ) -> Result<Box<dyn mobe_transport::Session>, TransportError> {
+    ) -> Result<std::sync::Arc<dyn mobe_transport::Session>, TransportError> {
         panic!("factory must not be used for invalid config");
     }
 
     fn close(
         &self,
-        _session: Box<dyn mobe_transport::Session>,
+        _session: std::sync::Arc<dyn mobe_transport::Session>,
         _deadline: Option<std::time::Duration>,
     ) -> Result<(), TransportError> {
         panic!("factory must not be used for invalid config");
