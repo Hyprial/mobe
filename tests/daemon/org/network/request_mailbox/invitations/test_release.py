@@ -358,7 +358,7 @@ def test_polling_reports_a_closed_public_mailbox_and_forgets_a_closed_private_on
 
 def test_the_worker_renews_a_closed_public_mailbox_at_most_once_an_hour(home):
     calls, clock = [], [0.0]
-    renew = worker_module.renew_closed_mailbox
+    renew = worker_module.maintain_public_address
 
     class Admission:
         def renew(self, org, mailbox_id):
@@ -370,6 +370,43 @@ def test_the_worker_renews_a_closed_public_mailbox_at_most_once_an_hour(home):
         clock[0] = moment
         renew(home.app, "org", "mbx-1", clock=lambda: clock[0])
     assert calls == [("org", "mbx-1")] * 2
+
+
+class PublishingAdmission:
+    def __init__(self, *failures):
+        self.calls, self.failures = [], list(failures)
+
+    def _answer(self, *call):
+        self.calls.append(call)
+        code = self.failures.pop(0) if self.failures else None
+        if code is not None:
+            raise DaemonRequestError(code, "the address was not published")
+
+    def renew(self, org, mailbox_id):
+        self._answer("renew", org, mailbox_id)
+
+    def publish_address(self, org):
+        self._answer("publish", org)
+
+
+def test_an_address_that_was_not_published_after_a_replacement_is_retried_hourly(home):
+    clock = [0.0]
+    admission = home.app.org_request_admission = PublishingAdmission("DAEMON_ERROR")
+    worker_module.maintain_public_address(home.app, "org", "mbx-1", clock=lambda: clock[0])
+    for moment in (5.0, 3599.0, 3601.0, 9000.0):
+        clock[0] = moment
+        worker_module.maintain_public_address(home.app, "org", None, clock=lambda: clock[0])
+    assert admission.calls == [("renew", "org", "mbx-1"), ("publish", "org")]
+
+
+@pytest.mark.parametrize("failure", [None, "ORG_REQUESTS_CLOSED"])
+def test_each_daemon_run_checks_the_published_address_once(home, failure):
+    admission = home.app.org_request_admission = PublishingAdmission(failure)
+    for moment in (0.0, 5.0, 9000.0):
+        worker_module.maintain_public_address(home.app, "org", None, clock=lambda moment=moment: moment)
+    assert admission.calls == [("publish", "org")]
+    worker_module.maintain_public_address(home.app, "org", "mbx-1", clock=lambda: 9001.0)
+    assert admission.calls[1:] == [("renew", "org", "mbx-1")]
 
 
 def test_the_worker_runs_the_upkeep_without_any_active_space():

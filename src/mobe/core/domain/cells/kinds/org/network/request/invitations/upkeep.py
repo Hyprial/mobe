@@ -12,6 +12,9 @@
 #   organization; idleness never closes them.
 # - Marked mailboxes are tried last, so one the issuer keeps refusing cannot
 #   use up the attempts of a reclaim.
+# - A replaced mailbox no longer looks closed, so a failed publication cannot be
+#   found by polling.  The address is therefore checked against the registry on
+#   the first successful poll of each daemon run, and hourly after a failure.
 # - No policy lock is ever taken here: a caller may hold the policy lock of
 #   another organization.
 """Close mailboxes nobody uses, and replace public ones the issuer has closed."""
@@ -22,6 +25,7 @@ import time
 from typing import Any
 
 from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound, MailboxUnauthorized
+from mobe.kernel import ipc_errors
 from ..ports import RequestMailboxPorts, mailbox_failure_cause
 from ..store import (
     MailboxStoreError, _digest, _read_json, _root, _write_json, mailbox_space_lock, read_private_mailbox,
@@ -216,20 +220,32 @@ def mailbox_upkeep(
     return sweep
 
 
-def renew_closed_mailbox(
-    app: Any, org: str, mailbox_id: str, *, clock: Callable[[], float] = time.monotonic,
+def maintain_public_address(
+    app: Any, org: str, closed_mailbox: str | None, *, clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Replace a public mailbox the issuer closed and publish its address, at most hourly per mailbox."""
+    """Replace a public mailbox the issuer closed, and keep the registry on the current address.
 
-    attempts = getattr(app, "_mailbox_renewals", None)
-    if attempts is None:
-        attempts = app._mailbox_renewals = {}
+    The address is published once per daemon run and after every replacement.
+    A failure is retried at most hourly.
+    """
+
+    states = getattr(app, "_public_addresses", None)
+    if states is None:
+        states = app._public_addresses = {}
     admission = getattr(app, "org_request_admission", None)
-    last = attempts.get(mailbox_id)
-    if admission is None or (last is not None and clock() - last < _UPKEEP_INTERVAL_SECONDS):
+    replacing, last, published = states.get(org, (None, None, False))
+    if admission is None or (closed_mailbox is None and published):
         return
-    attempts[mailbox_id] = clock()
+    if last is not None and closed_mailbox in (None, replacing) and clock() - last < _UPKEEP_INTERVAL_SECONDS:
+        return
     try:
-        admission.renew(org, mailbox_id)
+        if closed_mailbox is None:
+            admission.publish_address(org)
+        else:
+            admission.renew(org, closed_mailbox)
+        published = True
     except Exception as error:  # noqa: BLE001
-        app._log("warn", "org", "org.mailbox.renew_failed", errorClass=type(error).__name__)
+        published = getattr(error, "code", None) == ipc_errors.ORG_REQUESTS_CLOSED
+        if not published:
+            app._log("warn", "org", "org.mailbox.renew_failed", errorClass=type(error).__name__)
+    states[org] = (closed_mailbox or replacing, clock(), published)

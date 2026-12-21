@@ -48,7 +48,7 @@ from mobe.kernel import ipc_errors
 from .address import normalize_wire_nodekey, validate_issuer, validate_mailbox_id, validate_nodekey
 from .invitations import resolve_proof
 from .invitations.polling import PollTarget, has_active_invitations, poll_targets
-from .invitations.upkeep import forget_closed_mailbox, mailbox_is_gone, mailbox_upkeep, renew_closed_mailbox
+from .invitations.upkeep import forget_closed_mailbox, maintain_public_address, mailbox_is_gone, mailbox_upkeep
 from ..authorities.polling import PollHistory
 from .ports import (
     InvitationProof,
@@ -895,8 +895,9 @@ def _poll_space_for_app(
     )
     if tailnet_id == space_id and not (cancel_event and cancel_event.is_set()):
         offer_to_new_device(app, space_id, fs, polls=polls)
-    if counts.get("closed_mailbox") and not (cancel_event and cancel_event.is_set()):
-        renew_closed_mailbox(app, org, counts["closed_mailbox"])
+    closed = counts.get("closed_mailbox")
+    if (closed or not counts.get("list_failed")) and not (cancel_event and cancel_event.is_set()):
+        maintain_public_address(app, org, closed)
     return not counts.get("list_failed")
 
 

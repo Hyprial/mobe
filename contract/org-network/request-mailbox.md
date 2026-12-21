@@ -34,6 +34,10 @@ it again answers 200. The daemon therefore:
 - replaces a public mailbox found closed while requests are still accepted, and
   publishes the new organization address. It retries at most hourly. Addresses
   shared earlier stop working.
+- compares the address in the organization registry with the current one after
+  the first successful list of each daemon run, and writes it when they differ.
+  A failed write, including one that follows a replacement, is retried at most
+  hourly. The account that registered the organization is the only writer.
 - drops the local record of an invitation mailbox found closed. Its
   outstanding invitations stop working.
 

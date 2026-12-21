@@ -627,6 +627,25 @@ def test_renewing_a_closed_mailbox_publishes_only_a_replacement(monkeypatch, rep
     assert published == ([("group-team", True, ORG_ID)] if replaced else [])
 
 
+@pytest.mark.parametrize(("registered", "writes"), [(None, 1), ("stale-address", 1), ("current-address", 0)])
+def test_publishing_the_address_writes_only_a_difference(monkeypatch, registered, writes):
+    from threading import Lock
+
+    from mobe.core.app.daemon_wiring.onboarding import org_mailbox, org_registry
+    from mobe.core.domain.cells.kinds.org.network.request import operations
+
+    lifecycle, _, calls = harness(monkeypatch, rows=[record(address=registered)])
+    admission = org_mailbox.OrgRequestAdmission(lifecycle.app, lambda *_: object(), None)
+    admission.address = lambda _: {"address": "current-address"}
+    admission.org_registry_claim = lifecycle.admission.org_registry_claim
+    admission._registry_policy_lock = Lock()
+    admission.registry_lifecycle = org_registry.OrgRegistryLifecycle(admission)
+    monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)
+    monkeypatch.setattr(org_registry, "registry_directory_id", lambda *_: ORG_ID)
+    admission.publish_address("group-team")
+    assert calls == [("locator", ORG_ID, "current-address")] * writes
+
+
 def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monkeypatch):
     from functools import partial
     from threading import Lock

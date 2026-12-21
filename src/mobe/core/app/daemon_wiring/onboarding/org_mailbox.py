@@ -148,6 +148,17 @@ class OrgRequestAdmission:
 
         return self.set_policy(org, True, replacing=mailbox_id)
 
+    def publish_address(self, org):
+        """Write the current address of an accepting organization to the registry when it differs."""
+
+        from mobe.core.domain.cells.kinds.org.network.request.operations import registry_directory_id
+
+        lifecycle = self.registry_lifecycle
+        if lifecycle is None or not lifecycle.enabled:
+            return
+        with self._registry_policy_lock:
+            lifecycle.policy_committed(org, True, registry_directory_id(self.app, org))
+
     def set_policy(self, org, accept, *, bound_principal=None, registry_claim=None, replacing=None):
         if self.app.network_isolated and accept:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
