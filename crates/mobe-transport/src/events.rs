@@ -7,12 +7,23 @@ use crate::TransportEvent;
 pub(crate) struct EventRecorder {
     events: Arc<Mutex<Vec<TransportEvent>>>,
     overflow_counts: Arc<Mutex<HashMap<(TransportEvent, String), u64>>>,
+    sink: Arc<Mutex<Option<Arc<dyn Fn(TransportEvent) + Send + Sync>>>>,
 }
 
 impl EventRecorder {
     pub(crate) fn record(&self, event: TransportEvent) {
         if let Ok(mut events) = self.events.lock() {
-            events.push(event);
+            events.push(event.clone());
+        }
+        let sink = self.sink.lock().ok().and_then(|sink| sink.clone());
+        if let Some(sink) = sink {
+            sink(event);
+        }
+    }
+
+    pub(crate) fn set_sink(&self, sink: Arc<dyn Fn(TransportEvent) + Send + Sync>) {
+        if let Ok(mut current) = self.sink.lock() {
+            *current = Some(sink);
         }
     }
 

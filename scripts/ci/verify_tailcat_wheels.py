@@ -238,7 +238,10 @@ def verify_wheel(path: Path, version: str, target: str, commit: str | None = Non
                 actor_mode = (actors[0].external_attr >> 16) & 0xFFFF
                 if not stat.S_ISREG(actor_mode):
                     fail(f"{path.name} native actor module must be a regular file")
-                verify_binary(archive.read(actor_path), kind, machine, platform_tag)
+                actor_data = archive.read(actor_path)
+                if b"TRANSPORT_ABI_VERSION" not in actor_data:
+                    fail(f"{path.name} native actor lacks TRANSPORT_ABI_VERSION 1")
+                verify_binary(actor_data, kind, machine, platform_tag)
             info_dir = f"mobe-{version}.dist-info"
             if wheel_metadata[0].filename != info_dir + "/WHEEL" or package_metadata[0].filename != info_dir + "/METADATA":
                 fail(f"packaging metadata does not belong to {info_dir}")

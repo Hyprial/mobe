@@ -1,0 +1,293 @@
+from __future__ import annotations
+
+import socket
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from mobe._core import actors
+
+
+def _endpoint() -> str:
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    return f"tcp/127.0.0.1:{port}"
+
+
+def _transport(*, listen: list[str] | None = None, connect: list[str] | None = None):
+    return actors.transport.Transport(
+        listen=list(listen or []),
+        connect=list(connect or []),
+        mode="peer",
+        lease_ms=30_000,
+        keep_alive=4,
+        connect_retry_initial_ms=500,
+        connect_retry_max_ms=8_000,
+        connect_retry_multiplier=2.0,
+        multicast_enabled=False,
+        gossip_enabled=False,
+        shared_memory=False,
+    )
+
+
+def test_transport_module_contract_and_callback_roundtrip():
+    assert actors.transport.TRANSPORT_ABI_VERSION == 1
+    endpoint = _endpoint()
+    listener = _transport(listen=[endpoint])
+    received: list[tuple[str, bytes, str, int]] = []
+    registration = listener.subscribe(
+        "mobe/v1/inbox/actor/message",
+        lambda key, payload, kind, generation: received.append(
+            (key, bytes(payload), kind, generation)
+        ),
+        17,
+    )
+    client = _transport(connect=[endpoint])
+    try:
+        client.put("mobe/v1/inbox/actor/message", b"payload")
+        deadline = time.monotonic() + 5
+        while not received and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert received == [("mobe/v1/inbox/actor/message", b"payload", "put", 17)]
+        assert listener.listen == (endpoint,)
+        assert client.connect == (endpoint,)
+    finally:
+        registration.close()
+        client.close()
+        listener.close()
+
+
+def test_unixsock_callback_roundtrip():
+    socket_path = Path(tempfile.gettempdir()) / f"mobe-s4r-{time.time_ns()}.sock"
+    endpoint = f"unixsock-stream/{socket_path}"
+    listener = _transport(listen=[endpoint])
+    received: list[bytes] = []
+    registration = listener.subscribe(
+        "mobe/v1/inbox/actor/message",
+        lambda _key, payload, _kind, _generation: received.append(bytes(payload)),
+        19,
+    )
+    client = _transport(connect=[endpoint])
+    try:
+        client.put("mobe/v1/inbox/actor/message", b"unix")
+        deadline = time.monotonic() + 5
+        while not received and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert received == [b"unix"]
+    finally:
+        registration.close()
+        client.close()
+        listener.close()
+        socket_path.unlink(missing_ok=True)
+
+
+def test_callback_failure_emits_event_and_lane_continues():
+    endpoint = _endpoint()
+    listener = _transport(listen=[endpoint])
+    events: list[str] = []
+    received: list[bytes] = []
+    failed = threading.Event()
+    callback_failed = False
+
+    def event_sink(name, _fields):
+        events.append(name)
+        if name == "zenoh.subscriber.callback_failed":
+            failed.set()
+
+    def callback(_key, payload, _kind, _generation):
+        nonlocal callback_failed
+        if not callback_failed:
+            callback_failed = True
+            raise RuntimeError("callback failed")
+        received.append(bytes(payload))
+
+    listener.set_event_sink(event_sink)
+    registration = listener.subscribe(
+        "mobe/v1/inbox/actor/message", callback, 23
+    )
+    client = _transport(connect=[endpoint])
+    try:
+        client.put("mobe/v1/inbox/actor/message", b"first")
+        client.put("mobe/v1/inbox/actor/message", b"second")
+        assert failed.wait(5)
+        deadline = time.monotonic() + 5
+        while not received and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert received == [b"second"]
+        assert "zenoh.subscriber.callback_failed" in events
+    finally:
+        registration.close()
+        client.close()
+        listener.close()
+
+
+def test_lane_overload_emits_event_and_counter():
+    endpoint = _endpoint()
+    listener = _transport(listen=[endpoint])
+    events: list[str] = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def callback(_key, _payload, _kind, _generation):
+        started.set()
+        release.wait(5)
+
+    listener.set_event_sink(lambda name, _fields: events.append(name))
+    registration = listener.subscribe(
+        "mobe/v1/inbox/actor/message", callback, 29
+    )
+    client = _transport(connect=[endpoint])
+    try:
+        client.put("mobe/v1/inbox/actor/message", b"start")
+        assert started.wait(5)
+        for _ in range(12_000):
+            client.put("mobe/v1/inbox/actor/message", b"payload")
+        assert listener.callback_overflow_count() > 0
+        assert "zenoh.subscriber.overflow" in events
+    finally:
+        release.set()
+        registration.close()
+        client.close()
+        listener.close()
+
+
+def test_query_pool_overload_emits_event_and_counter():
+    endpoint = _endpoint()
+    listener = _transport(listen=[endpoint])
+    events: list[str] = []
+    started = threading.Event()
+    release = threading.Event()
+    started_count = 0
+    started_lock = threading.Lock()
+
+    def handler(_selector):
+        nonlocal started_count
+        with started_lock:
+            started_count += 1
+            if started_count >= 4:
+                started.set()
+        release.wait(5)
+        return b"reply"
+
+    listener.set_event_sink(lambda name, _fields: events.append(name))
+    registration = listener.declare_queryable(
+        "mobe/v1/org/request/node", handler, 31
+    )
+    clients = [_transport(connect=[endpoint]) for _ in range(280)]
+    threads: list[threading.Thread] = []
+    try:
+        def request(transport):
+            transport.get("mobe/v1/org/request/node", None, 2.0, False)
+
+        threads = [
+            threading.Thread(target=request, args=(transport,))
+            for transport in clients
+        ]
+        for thread in threads:
+            thread.start()
+        assert started.wait(5)
+        deadline = time.monotonic() + 5
+        while (
+            listener.callback_overflow_count() == 0
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        assert listener.callback_overflow_count() > 0
+        assert "zenoh.queryable.overflow" in events
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(5)
+        registration.close()
+        for transport in clients:
+            transport.close()
+        listener.close()
+
+
+def test_self_query_and_handler_failure_contract():
+    endpoint = _endpoint()
+    listener = _transport(listen=[endpoint])
+    nested = listener.declare_queryable(
+        "mobe/v1/msg/status/**", lambda _selector: b"nested", 37
+    )
+    self_query = listener.declare_queryable(
+        "mobe/v1/org/request/node",
+        lambda _selector: str(
+            len(listener.get("mobe/v1/msg/status/node", None, 1.0, False)[0])
+        ).encode(),
+        37,
+    )
+    client = _transport(connect=[endpoint])
+    try:
+        samples, errors = client.get(
+            "mobe/v1/org/request/node", None, 2.0, False
+        )
+        assert errors == []
+        assert samples[0][1] == b"1"
+    finally:
+        self_query.close()
+        nested.close()
+        client.close()
+        listener.close()
+
+
+def test_handler_failure_and_disjoint_reply_key_map_to_contract_error():
+    endpoint = _endpoint()
+    listener = _transport(listen=[endpoint])
+    registration = listener.declare_query_handler(
+        "mobe/v1/org/fs/blob/*",
+        lambda _selector, _payload: [
+            ("mobe/v1/org/fs/blob/one", b"one"),
+            ("mobe/v1/org/request/node", b"wrong"),
+        ],
+        41,
+    )
+    client = _transport(connect=[endpoint])
+    try:
+        samples, errors = client.get(
+            "mobe/v1/org/fs/blob/*", b"request", 2.0, True
+        )
+        assert samples == [("mobe/v1/org/fs/blob/one", b"one", "put", 1)]
+        assert errors == ["QUERY_HANDLER_FAILED"]
+    finally:
+        registration.close()
+        client.close()
+        listener.close()
+
+
+def test_generation_survives_reconfigure():
+    endpoint = _endpoint()
+    listener = _transport(listen=[endpoint])
+    received: list[int] = []
+    registration = listener.subscribe(
+        "mobe/v1/inbox/actor/message",
+        lambda _key, _payload, _kind, generation: received.append(generation),
+        43,
+    )
+    client = _transport(connect=[endpoint])
+    try:
+        listener.reconfigure_connect([])
+        client.reconfigure_connect([endpoint])
+        client.put("mobe/v1/inbox/actor/message", b"reconfigured")
+        deadline = time.monotonic() + 5
+        while not received and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert received == [43]
+    finally:
+        registration.close()
+        client.close()
+        listener.close()
+
+
+def test_transport_closed_error_message():
+    transport = _transport()
+    transport.close()
+    try:
+        transport.put("mobe/v1/inbox/actor/message", b"payload")
+    except actors.transport.TransportClosed as error:
+        assert "session closed" in str(error)
+    else:
+        raise AssertionError("closed transport accepted a put")

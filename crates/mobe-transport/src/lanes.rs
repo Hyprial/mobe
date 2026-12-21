@@ -14,6 +14,7 @@ struct CallbackMessage {
     sink: Arc<dyn Sink>,
     sample: zenoh::sample::Sample,
     generation: u64,
+    events: crate::events::EventRecorder,
 }
 
 pub(crate) struct CallbackLanes {
@@ -33,9 +34,15 @@ impl CallbackLanes {
                 .name(thread_name)
                 .spawn(move || {
                     while let Ok(message) = receiver.recv() {
-                        message
-                            .sink
-                            .send(sample_to_transport(message.sample, message.generation));
+                        let sink = message.sink;
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            sink.send(sample_to_transport(message.sample, message.generation));
+                        }));
+                        if result.is_err() || sink.callback_failed() {
+                            message
+                                .events
+                                .record(crate::TransportEvent::SubscriberCallbackFailed);
+                        }
                     }
                 })
                 .map_err(|error| TransportError::Native(error.to_string()))?;
@@ -126,6 +133,7 @@ pub(crate) fn subscribe(
                 sink: Arc::clone(&sink),
                 sample,
                 generation,
+                events: events.clone(),
             };
             if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(message) {
                 overflow_count.fetch_add(1, Ordering::Relaxed);
@@ -215,6 +223,7 @@ pub(crate) fn observe_liveliness(
                 sink: Arc::clone(&sink),
                 sample,
                 generation,
+                events: events.clone(),
             };
             if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(message) {
                 overflow_count.fetch_add(1, Ordering::Relaxed);

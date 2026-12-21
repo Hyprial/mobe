@@ -1213,6 +1213,7 @@ name = "mobe-py"
 version = "0.1.0"
 dependencies = [
  "mobe-core",
+ "mobe-transport",
  "pyo3",
  "pyo3-build-config",
  "ractor",

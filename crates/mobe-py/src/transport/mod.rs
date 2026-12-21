@@ -1,0 +1,492 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use mobe_transport::{
+    EventSink, Sink, Transport as RustTransport, TransportConfig, TransportError, TransportEvent,
+    TransportSample,
+};
+use pyo3::create_exception;
+use pyo3::exceptions::{PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyDict, PyTuple};
+
+create_exception!(transport, TransportClosed, PyRuntimeError);
+create_exception!(transport, TransportTimeout, PyTimeoutError);
+create_exception!(transport, TransportOverloaded, PyRuntimeError);
+create_exception!(transport, TransportKeyRejected, PyValueError);
+create_exception!(transport, TransportConfigInvalid, PyValueError);
+create_exception!(transport, TransportNativeError, PyRuntimeError);
+
+pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add("TRANSPORT_ABI_VERSION", 1u32)?;
+    module.add("TransportClosed", module.py().get_type::<TransportClosed>())?;
+    module.add(
+        "TransportTimeout",
+        module.py().get_type::<TransportTimeout>(),
+    )?;
+    module.add(
+        "TransportOverloaded",
+        module.py().get_type::<TransportOverloaded>(),
+    )?;
+    module.add(
+        "TransportKeyRejected",
+        module.py().get_type::<TransportKeyRejected>(),
+    )?;
+    module.add(
+        "TransportConfigInvalid",
+        module.py().get_type::<TransportConfigInvalid>(),
+    )?;
+    module.add(
+        "TransportNativeError",
+        module.py().get_type::<TransportNativeError>(),
+    )?;
+    module.add_class::<Transport>()?;
+    module.add_class::<Registration>()?;
+    Ok(())
+}
+
+#[pyclass(frozen, module = "mobe._core.actors.transport")]
+pub(crate) struct Registration {
+    inner: Mutex<Option<mobe_transport::Registration>>,
+}
+
+#[pymethods]
+impl Registration {
+    fn close(&self) {
+        if let Ok(mut registration) = self.inner.lock() {
+            if let Some(registration) = registration.as_mut() {
+                registration.close();
+            }
+            registration.take();
+        }
+    }
+}
+
+struct PySink {
+    callback: Py<PyAny>,
+    failed: AtomicBool,
+}
+
+impl Sink for PySink {
+    fn send(&self, sample: TransportSample) {
+        let kind = sample_kind(&sample);
+        let result: PyResult<()> = Python::attach(|py| {
+            let payload = PyBytes::new(py, &sample.payload);
+            self.callback
+                .bind(py)
+                .call1((sample.key, payload, kind, sample.generation))
+                .map(|_| ())
+        });
+        if result.is_err() {
+            self.failed.store(true, Ordering::Release);
+        }
+    }
+
+    fn callback_failed(&self) -> bool {
+        self.failed.swap(false, Ordering::AcqRel)
+    }
+}
+
+fn sample_kind(sample: &TransportSample) -> &'static str {
+    match sample.kind {
+        mobe_transport::SampleKind::Put => "put",
+        mobe_transport::SampleKind::Delete => "delete",
+    }
+}
+
+#[pyclass(name = "Transport", module = "mobe._core.actors.transport")]
+pub(crate) struct Transport {
+    inner: Arc<RustTransport>,
+}
+
+#[pymethods]
+impl Transport {
+    #[new]
+    #[pyo3(signature = (*, listen, connect, mode, lease_ms, keep_alive, connect_retry_initial_ms, connect_retry_max_ms, connect_retry_multiplier, multicast_enabled, gossip_enabled, shared_memory))]
+    fn new(
+        listen: Vec<String>,
+        connect: Vec<String>,
+        mode: String,
+        lease_ms: u64,
+        keep_alive: u32,
+        connect_retry_initial_ms: u64,
+        connect_retry_max_ms: u64,
+        connect_retry_multiplier: f64,
+        multicast_enabled: bool,
+        gossip_enabled: bool,
+        shared_memory: bool,
+    ) -> PyResult<Self> {
+        let config = TransportConfig {
+            listen,
+            connect,
+            mode,
+            lease_ms,
+            keep_alive,
+            connect_retry_initial_ms,
+            connect_retry_max_ms,
+            connect_retry_multiplier,
+            multicast_enabled,
+            gossip_enabled,
+            shared_memory,
+        };
+        let inner = RustTransport::with_factory(
+            config,
+            Arc::new(mobe_transport::session::ZenohSessionFactory),
+        )
+        .map_err(to_py_err)?;
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
+    }
+
+    #[getter]
+    fn listen(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let config = self.inner.config();
+        Ok(PyTuple::new(py, config.listen)?.unbind().into_any())
+    }
+
+    #[getter]
+    fn connect(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let config = self.inner.config();
+        Ok(PyTuple::new(py, config.connect)?.unbind().into_any())
+    }
+
+    fn put(&self, py: Python<'_>, key: &str, payload: &[u8]) -> PyResult<()> {
+        let transport = Arc::clone(&self.inner);
+        let key = key.to_owned();
+        let payload = payload.to_vec();
+        py.detach(move || transport.put(&key, &payload))
+            .map_err(to_py_err)
+    }
+
+    #[pyo3(signature = (key_expr, payload, timeout, all_replies))]
+    fn get(
+        &self,
+        py: Python<'_>,
+        key_expr: &str,
+        payload: Option<&[u8]>,
+        timeout: f64,
+        all_replies: bool,
+    ) -> PyResult<(Vec<(String, Py<PyBytes>, String, u64)>, Vec<String>)> {
+        let transport = Arc::clone(&self.inner);
+        let key_expr = key_expr.to_owned();
+        let payload = payload.map(ToOwned::to_owned);
+        let (samples, errors) = py
+            .detach(move || {
+                let mut errors = Vec::new();
+                let timeout = Duration::from_secs_f64(timeout.max(0.0));
+                let samples = match payload {
+                    Some(payload) => transport.query(
+                        &key_expr,
+                        &payload,
+                        timeout,
+                        Some(&mut errors),
+                        all_replies,
+                    )?,
+                    None => transport.get(&key_expr, timeout, Some(&mut errors), all_replies)?,
+                };
+                Ok::<_, TransportError>((samples, errors))
+            })
+            .map_err(to_py_err)?;
+        let values = samples
+            .into_iter()
+            .map(|sample| {
+                let kind = sample_kind(&sample).to_owned();
+                let payload = PyBytes::new(py, &sample.payload).unbind();
+                (sample.key, payload, kind, sample.generation)
+            })
+            .collect();
+        Ok((values, errors))
+    }
+
+    fn get_liveliness(
+        &self,
+        py: Python<'_>,
+        key_expr: &str,
+        timeout: f64,
+    ) -> PyResult<Vec<(String, Py<PyBytes>, String, u64)>> {
+        let transport = Arc::clone(&self.inner);
+        let key_expr = key_expr.to_owned();
+        let samples = py
+            .detach(move || {
+                transport.get_liveliness(&key_expr, Duration::from_secs_f64(timeout.max(0.0)))
+            })
+            .map_err(to_py_err)?;
+        Ok(samples
+            .into_iter()
+            .map(|sample| {
+                let kind = sample_kind(&sample).to_owned();
+                let payload = PyBytes::new(py, &sample.payload).unbind();
+                (sample.key, payload, kind, sample.generation)
+            })
+            .collect())
+    }
+
+    fn subscribe(
+        &self,
+        py: Python<'_>,
+        key_expr: &str,
+        callback: Py<PyAny>,
+        generation: u64,
+    ) -> PyResult<Registration> {
+        validate_callable(py, &callback)?;
+        let sink = Arc::new(PySink {
+            callback,
+            failed: AtomicBool::new(false),
+        });
+        let registration = self
+            .inner
+            .subscribe(key_expr, sink, generation)
+            .map_err(to_py_err)?;
+        Ok(Registration {
+            inner: Mutex::new(Some(registration)),
+        })
+    }
+
+    fn observe_liveliness(
+        &self,
+        py: Python<'_>,
+        key_expr: &str,
+        callback: Py<PyAny>,
+        history: bool,
+        generation: u64,
+    ) -> PyResult<Registration> {
+        validate_callable(py, &callback)?;
+        let sink = Arc::new(PySink {
+            callback,
+            failed: AtomicBool::new(false),
+        });
+        let registration = self
+            .inner
+            .observe_liveliness(key_expr, sink, history, generation)
+            .map_err(to_py_err)?;
+        Ok(Registration {
+            inner: Mutex::new(Some(registration)),
+        })
+    }
+
+    fn declare_queryable(
+        &self,
+        py: Python<'_>,
+        key_expr: &str,
+        handler: Py<PyAny>,
+        generation: u64,
+    ) -> PyResult<Registration> {
+        validate_callable(py, &handler)?;
+        let handler = Python::attach(|py| handler.clone_ref(py));
+        let native_handler = Box::new(move |selector: &str| {
+            let result: Result<Option<Vec<u8>>, PyErr> = Python::attach(|py| {
+                let result = handler.bind(py).call1((selector,))?;
+                if result.is_none() {
+                    return Ok(None);
+                }
+                Ok(Some(result.extract::<Vec<u8>>()?))
+            });
+            result.map_err(|error| TransportError::Native(error.to_string()))
+        });
+        let registration = self
+            .inner
+            .declare_queryable(key_expr, native_handler, generation)
+            .map_err(to_py_err)?;
+        Ok(Registration {
+            inner: Mutex::new(Some(registration)),
+        })
+    }
+
+    fn declare_query_handler(
+        &self,
+        py: Python<'_>,
+        key_expr: &str,
+        handler: Py<PyAny>,
+        generation: u64,
+    ) -> PyResult<Registration> {
+        validate_callable(py, &handler)?;
+        let handler = Python::attach(|py| handler.clone_ref(py));
+        let native_handler = Box::new(move |selector: &str, payload: Option<&[u8]>| {
+            Python::attach(|py| {
+                let request = payload.map(|value| PyBytes::new(py, value));
+                let result = handler.bind(py).call1((selector, request))?;
+                result.extract::<Vec<(String, Vec<u8>)>>()
+            })
+            .map_err(|error| TransportError::Native(error.to_string()))
+        });
+        let registration = self
+            .inner
+            .declare_query_handler(key_expr, native_handler, generation)
+            .map_err(to_py_err)?;
+        Ok(Registration {
+            inner: Mutex::new(Some(registration)),
+        })
+    }
+
+    fn declare_liveliness(&self, key: &str, generation: u64) -> PyResult<Registration> {
+        let registration = self
+            .inner
+            .declare_liveliness(key, generation)
+            .map_err(to_py_err)?;
+        Ok(Registration {
+            inner: Mutex::new(Some(registration)),
+        })
+    }
+
+    #[pyo3(signature = (deadline = None))]
+    fn close(&self, py: Python<'_>, deadline: Option<f64>) -> PyResult<()> {
+        let transport = Arc::clone(&self.inner);
+        py.detach(move || {
+            transport.close(deadline.map(|value| Duration::from_secs_f64(value.max(0.0))))
+        })
+        .map_err(to_py_err)
+    }
+
+    fn reconfigure_connect(&self, py: Python<'_>, endpoints: Vec<String>) -> PyResult<()> {
+        let transport = Arc::clone(&self.inner);
+        py.detach(move || transport.reconfigure_connect(endpoints))
+            .map_err(to_py_err)
+    }
+
+    fn on_rebuild(&self, py: Python<'_>, hook: Py<PyAny>) -> PyResult<Registration> {
+        validate_callable(py, &hook)?;
+        let hook = Python::attach(|py| hook.clone_ref(py));
+        let registration = self.inner.on_rebuild(Arc::new(move || {
+            Python::attach(|py| {
+                let _ = hook.bind(py).call0();
+            });
+        }));
+        Ok(Registration {
+            inner: Mutex::new(Some(registration)),
+        })
+    }
+
+    fn on_rebuild_complete(&self, py: Python<'_>, hook: Py<PyAny>) -> PyResult<Registration> {
+        validate_callable(py, &hook)?;
+        let hook = Python::attach(|py| hook.clone_ref(py));
+        let registration = self.inner.on_rebuild_complete(Arc::new(move || {
+            Python::attach(|py| {
+                let _ = hook.bind(py).call0();
+            });
+        }));
+        Ok(Registration {
+            inner: Mutex::new(Some(registration)),
+        })
+    }
+
+    fn session_health(&self) -> PyResult<Py<PyAny>> {
+        Python::attach(|py| {
+            let health = self.inner.session_health();
+            let dict = PyDict::new(py);
+            dict.set_item("state", format!("{:?}", health.state).to_lowercase())?;
+            dict.set_item(
+                "closed",
+                matches!(health.state, mobe_transport::SessionState::Closed),
+            )?;
+            dict.set_item(
+                "rebuilding",
+                matches!(health.state, mobe_transport::SessionState::Rebuilding),
+            )?;
+            dict.set_item("rebuildingSinceMs", health.rebuilding_since_ms)?;
+            dict.set_item(
+                "degraded",
+                matches!(health.state, mobe_transport::SessionState::Degraded),
+            )?;
+            dict.set_item("recoveryAttempts", health.recovery_attempts)?;
+            dict.set_item("recoveryLastError", health.recovery_last_error)?;
+            dict.set_item("generation", health.generation)?;
+            let counters = PyDict::new(py);
+            counters.set_item("zenoh_link_delete", health.counters.zenoh_link_delete)?;
+            counters.set_item("map_peer_remap", health.counters.map_peer_remap)?;
+            dict.set_item("counters", counters)?;
+            Ok(dict.into_any().unbind())
+        })
+    }
+
+    fn set_endpoint_peers(&self, peers: std::collections::HashMap<String, String>) {
+        self.inner.set_endpoint_peers(peers.into_iter().collect());
+    }
+
+    fn link_diagnostic_counters(&self) -> (u64, u64) {
+        let counters = self.inner.link_diagnostic_counters();
+        (counters.map_peer_remap, counters.zenoh_link_delete)
+    }
+
+    fn callback_overflow_count(&self) -> u64 {
+        self.inner.callback_overflow_count()
+    }
+
+    fn lock_holder(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let holder = self.inner.lock_holder();
+        holder
+            .map(|values| {
+                let dict = PyDict::new(py);
+                for (key, value) in values {
+                    dict.set_item(key, value)?;
+                }
+                Ok(dict.into_any().unbind())
+            })
+            .transpose()
+    }
+
+    fn query_status(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let values = self.inner.query_status();
+        let rows = values
+            .into_iter()
+            .map(|(active, capacity)| PyTuple::new(py, [active, capacity]))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(PyTuple::new(py, rows)?.unbind().into_any())
+    }
+
+    fn set_event_sink(&self, py: Python<'_>, sink: Py<PyAny>) -> PyResult<()> {
+        validate_callable(py, &sink)?;
+        let sink = Python::attach(|py| sink.clone_ref(py));
+        let event_sink: EventSink = Arc::new(move |event| {
+            Python::attach(|py| {
+                let name = event_name(&event);
+                let fields = PyDict::new(py);
+                let _ = sink.bind(py).call1((name, fields));
+            });
+        });
+        self.inner.set_event_sink(event_sink);
+        Ok(())
+    }
+}
+
+fn validate_callable(py: Python<'_>, callback: &Py<PyAny>) -> PyResult<()> {
+    if callback.bind(py).is_callable() {
+        Ok(())
+    } else {
+        Err(PyTypeError::new_err("callback must be callable"))
+    }
+}
+
+fn event_name(event: &TransportEvent) -> &'static str {
+    match event {
+        TransportEvent::SessionOpened => "zenoh.session.opened",
+        TransportEvent::SessionClosed => "zenoh.session.closed",
+        TransportEvent::SessionRebuilt => "zenoh.session.rebuilt",
+        TransportEvent::SessionReopened => "zenoh.session.reopened",
+        TransportEvent::SessionReplayFailed => "zenoh.session.replay_failed",
+        TransportEvent::LinkEvent => "zenoh.link.event",
+        TransportEvent::MapPeerRemap => "zenoh.forwarding.map_peer_remap",
+        TransportEvent::DiagnosticUnavailable => "zenoh.diagnostic.unavailable",
+        TransportEvent::DiagnosticDropped => "zenoh.diagnostic.dropped",
+        TransportEvent::SubscriberOverflow => "zenoh.subscriber.overflow",
+        TransportEvent::SubscriberCallbackFailed => "zenoh.subscriber.callback_failed",
+        TransportEvent::QueryableOverflow => "zenoh.queryable.overflow",
+        TransportEvent::QueryableCallbackFailed => "zenoh.queryable.callback_failed",
+        TransportEvent::QueryableDropFailed => "zenoh.queryable.drop_failed",
+        TransportEvent::QueryableRetireFailed => "zenoh.queryable.retire_failed",
+        TransportEvent::LockWaitExceeded => "zenoh.lock.wait_exceeded",
+        TransportEvent::PutSlow => "zenoh.put.slow",
+    }
+}
+
+fn to_py_err(error: TransportError) -> PyErr {
+    match error {
+        TransportError::Closed => TransportClosed::new_err("session closed"),
+        TransportError::Timeout => TransportTimeout::new_err("transport timeout"),
+        TransportError::Overloaded => TransportOverloaded::new_err("transport overloaded"),
+        TransportError::KeyRejected => TransportKeyRejected::new_err("transport key rejected"),
+        TransportError::ConfigInvalid(message) => TransportConfigInvalid::new_err(message),
+        TransportError::Native(message) => TransportNativeError::new_err(message),
+    }
+}
