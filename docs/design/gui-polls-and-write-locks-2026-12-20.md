@@ -1,6 +1,6 @@
 # GUI 剩余轮询改为订阅，会话写入去掉全局锁
 
-2026-12-20 · #1541（父议题 #1540）· 设计提案待审，实现 #1542–#1547 未开始 · 决策：[轮询改订阅](../reference/decisions.md#d-gui-push-polls)、[会话写锁](../reference/decisions.md#d-conversation-write-lock)
+2026-12-20 · #1541（父议题 #1540）· 设计已合入（#1549），#1542、#1545、#1546、#1547 已实现，#1543、#1550 实现中；2026-12-21 按实现与实测修订 · 决策：[轮询改订阅](../reference/decisions.md#d-gui-push-polls)、[会话写锁](../reference/decisions.md#d-conversation-write-lock)
 
 负责人 2026-12-20：「三个轮询按你的建议去改，那两把锁看起来都可以按照 CRDT 的方法去掉？」本文先回答这个问题，再给出改法和切片。
 
@@ -68,13 +68,17 @@
 
 - **不终止流**（`catalog` 终止并强制重握手，所以不能复用）。
 - **合并：**每个订阅一个 `agents` 脏标记，像 `history` 一样在下一次唤醒时最多发一帧。
-- **只发给可调用 `agent.list` 的订阅：**桌面 IPC 路径和 host 自身的订阅打开 `agents=True`。手机 `mobile/stream` 保持默认 `False`，bootstrap（无 owner）的 hub 不接 Agent 变更源。
+- **订阅方显式请求才发（2026-12-21 修订）：**`daemon.subscribe` 增加可选布尔参数 `agents`，默认 `false`。只有带 `agents: true`、且走可调用 `agent.list` 的桌面 IPC 路径的订阅收到该帧；host 的内部订阅由 host 自己打开。手机 `mobile/stream` 不论参数一律为 `false`，bootstrap（无 owner）的 hub 不接 Agent 变更源。
+  - 原因：桌面 GUI 的解码器同样严格，遇到未知帧类型会断流；升级后仍在运行的旧页面也是如此。先由客户端声明能解码再发送，就没有合入顺序和版本错配问题。
+  - #1543 只让解码器接受该帧，GUI 不请求；#1544 才发送 `agents: true`。
 - **为什么手机要在 daemon 侧关掉：**旧手机 App 内置的 GUI 解码器严格校验帧类型，遇到未知类型会断开重连，并在每次 Agent 活动时反复提示「更新中断」。手机没有 `agent.list`（不在 `MOBILE_WHITELIST`）。在编码器里丢帧会造成 `seq` 缺口，同样被判为无效。以后手机需要时，在 hello 中协商新能力再开启。
 - **唯一的目录修订号：**`agent.list` 的响应在读取时合成（`agents_registry.py:671-718`，`status/snapshots.py:80-115`）。
   - **拥有方：**`core/app/composition/views.py` 中与 `AgentDirectoryFacade` 并列的 `AgentDirectoryRevision`。它持有进程内单调修订号，并为每个 Agent 记一份**规范化行摘要**。
   - **端口：**`core/runtime/ports` 中的 `AgentDirectoryNotice`，一个带可选 actor 参数的回调。各层只依赖这个端口，由 `core/app` 组合根注入；`core/domain` 与 `core/runtime` 不导入 `core/app`。
+  - **重算不在 actor 回合内：**通知常在 actor 回合内到达，此时只置脏并唤醒，由拥有方在回合外合并重算，最多排队一次；重算随 daemon 关闭而停止，等待都有上界。重算与 `agent.list` 共用同一段行合成代码，但不触发任何写入。
   - **收到通知后：**拥有方只重算受影响 Agent 的规范化行（不带 actor 时重算全部），摘要变化才把修订号加一，并调用 `SubscriptionHub.agents_changed()`。
-  - **心跳刷新不会刷屏：**心跳刷新、`changed=False` 的变更、只改连续字段的读取，都不产生帧。
+  - **先上报，再唤醒等待方（2026-12-21 补入）：**写入方必须在答复或唤醒调用方之前上报。否则 `agent.reset` 可能在最后一条通知到达前关闭批次，多发一帧。
+  - **心跳刷新不会刷屏：**心跳刷新、`changed=False` 的变更、只改连续字段的读取，都不产生帧。例外：此前心跳已过期或不存在时，`touch` 或相同绑定的重新 bind 使 Agent 从离线变为在线，即使写入以 `changed=False` 完成也须上报，恰好一帧。
   - **规范化行：**去掉随读取时间变化的字段，即 runState 的 `revision`、`observedAtMs`、`turnAgeMs`，以及 `heartbeatAgeSeconds`、`blockedAgeMs`、`idleAgeMs`，还有 `status` 文本中的年龄（`agents_registry.py:730-776`）。`status` 只保留类别，其余字段原样参与。
 
 | 输入 | 写入点（上报位置） |
@@ -82,21 +86,22 @@
 | Agent actor 的全部变更：创建、改名、配置、cell 能力、owner、阻断与解除、恢复处置、活动时间、心跳 bind/touch/release、共享凭据配置 | 已有钩子 `AgentSessionDomains.on_agent_mutation`（`core/app/composition/domains.py:119`）经 `AgentDirectoryFacade.on_mutation`（`views.py:188`）。注册表写入都经 `_generation_dispatch.py:120` 的 `_dispatch` 与 `_generation_ops.py:596` 的 `_completed` |
 | 删除完成 `AgentDestroySettled` | 同一 `agent_event`（`domains.py:96-99`），今天不通知，补上 |
 | cell 运行状态：cell actor 快照 | `CellActorSnapshotStore.publish`（`core/domain/cells/actor/snapshot.py:251`）。Agent cell 成员更新（`cell_admin/service.py:396`）与模型绑定改 cell（`model_binding/configure/cell.py:47`、`teleport.py:36`）也经这里生效 |
-| cell 运行状态：headless 运行事实 | `ProcessOwner._settle`（`core/app/processes/process_owner.py:350`）；turn 运行时 `_start`、`_complete`、`_io_failed`、`_on_actor_event`（`core/runtime/harness/turn_delivery/turn/turn_runtime.py:425,447,585,935`） |
+| cell 运行状态：headless 运行事实 | `ProcessOwner._settle`（`core/app/processes/process_owner.py:350`）；turn 运行时 `_start`、`_complete`、`_io_failed`、`_on_actor_event` 都只改 `in_flight`，在共享的 turn 投影上用一个钩子上报（`core/runtime/harness/turn_delivery/turn/turn_runtime.py:425,447,585,935`） |
 | cell 运行状态：交互终端台账 | `RunLedger.record`、`confirm_completed`、`refresh`（`core/domain/cells/observability/projection.py:56,69,79`） |
 | worker 是否在运行、进程表 | `HarnessProjection.publish`（`core/runtime/harness/actor/contracts.py:362`） |
-| 启动失败与已完成的停止 | `LifecycleCoordinator` 每次 `_deliver` 之后（`core/app/lifecycle/lifecycle_coordinator.py:816`） |
+| 启动失败与已完成的停止 | `LifecycleCoordinator` 的邮箱**应用**完成结果之处，不是 `_deliver` 之后：`_deliver` 只入队，此时重读可能早于变更（`core/app/lifecycle/lifecycle_coordinator.py:816`） |
 | 恢复活动未知集合 | `_classify_activity_restore_specs` 修改集合之后（`core/app/application/restore.py:305,333,407`） |
+| routine 绑定（`agent.list` 的 `agentsWithoutRoutine`，2026-12-21 补入） | routine 服务的绑定、解绑与删除写入 |
 | 恢复阈值策略 | `RestorePolicyAuthority._receive`（`core/domain/cells/kinds/agent/state/worker_state.py:217`） |
 | 期望状态（启动、停止、harness 失败、搁置、移除 harness） | `desired_state/store.py` 的 `save`、`mark_harness_*`、`shelve_*`、`remove_harness`；模型绑定 `bindings/store.py:20` 的 `_write` |
 
   - **跨阈值的时间变化**由下面的单一定时器上报。没有写入、只随时间跨过阈值的变化有：心跳 12 s TTL、turn 超预算、权限等待过长、5 s 无进程联系（`process_owner.py:456`）。
   - **daemon 外的变化**不由事件保证：共享凭据的链接与目标文件、Agent home 的修改时间（`activityHints.agentHomeMtimeMs`）。它们由操作者在文件系统中改动。GUI 在任何事件触发的读取、回到前台和显式刷新时得到新值，安全重读删除条件中的规范化比较也不包括这两项。
-  - **一次 `agent.reset` 只发一帧：**reset 处理开始时在拥有方打开一个批次，期间的通知只记录受影响的 Agent，处理结束（含失败）时合并重算，最多加一次修订号、发一帧。reset 的处理文件属于主 Agent 线，这两行在 #1534 合入后与该线核对后加入。
+  - **一次 `agent.reset` 只发一帧：**reset 处理开始时在拥有方打开一个批次，期间的通知只记录受影响的 Agent，处理结束（含失败）时合并重算，最多加一次修订号、发一帧。位置是 `agents_admin/main_agent/reset.py` 的 `_reset_agent` 整个函数体（2026-12-21 与主 Agent 线核对）。批次可嵌套，只有最外层结束时发帧；重放的 reset 与预览过期的早退不改状态，不发帧。
   - **测试：**上表每一行一条测试，执行该写入后恰好一帧 `agents`；`changed=False` 与心跳刷新不发帧；一次 reset 只发一帧。实现时发现表外的输入，补进表和测试，不靠安全重读兜底。
-- **心跳过期定时器：**交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有阈值中最早的一个：各 Agent 的 `last_seen + ttl`、turn 超预算、权限等待过长、5 s 无进程联系，以及恢复投影的下一个时间阈值。每次 `touch` 时按需重排，不按 Agent 开线程。到期命令投递给持有心跳表的 actor，在其回合内比较并上报，不做阻塞等待，符合 KP-213 与 actor-turn-audit。实现时在 PR 中写明接收命令的是哪个 actor。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，提前重排时不发。
+- **心跳过期定时器：**交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有阈值中最早的一个：各 Agent 的 `last_seen + ttl`、turn 超预算、权限等待过长、5 s 无进程联系，以及恢复投影的下一个时间阈值。不按 Agent 开线程。定时器由持有心跳表的 `AgentActor` 拥有；turn、权限等待与进程联系的阈值由回合外的重算交给它。`touch` 只会推迟截止时间，所以不逐次重排，到期时按最新截止时间重新设定；出现比已设定时间更早的截止时间时立即提前重排。到期命令投递给该 actor，在其回合内比较并上报，不做阻塞等待，符合 KP-213 与 actor-turn-audit。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，到期前已被 `touch` 推迟时不发，出现更早的截止时间时按新时间发出。
 - **安全重读是临时的：**GUI 在页面可见时保留 60 s 一次的安全重读，作为验收前的保险。删除条件：每种输入的测试都通过，并且真实 daemon 上按表逐项触发全部变更、持续 30 分钟的验收中，安全重读得到的目录与最近一次由事件触发的读取**规范化后从未不同**。规范化去掉随读取时间连续变化的字段：`heartbeatAgeSeconds`、`idleAgeMs`、`blockedAgeMs`，以及 `status` 文本中由这些年龄拼出的部分（改为比较不含年龄的状态类别），其余字段逐一比较。GUI 在测试构建中记录规范化后的差异，作为删除依据写入验收证据。满足后另开 PR 删除。删除前目录最长陈旧 60 s，删除后以事件延迟为准。
-- **与主 Agent 线（#1534）的顺序：**生成的契约文件必然冲突。本切片在 #1534 合入后从 dev 重新生成。`agent.reset` 跨六个写入口（停止运行、移除 harness、清模型绑定、cell 更新、注册表保存、工作区），因此在 reset 处理完成处再显式通知一次，位置在 #1534 合入后与该线核对。主 Agent 标记随注册表保存发出。
+- **与主 Agent 线（#1534）的顺序：**生成的契约文件必然冲突。本切片在 #1534 合入后从 dev 重新生成。`agent.reset` 跨六个写入口（停止运行、移除 harness、清模型绑定、cell 更新、注册表保存、工作区），因此按上一条用批次合并为一帧。主 Agent 标记随注册表保存发出。
 
 ### A.4 GUI Agent 目录（#1544）
 
@@ -116,16 +121,18 @@
 - **跳过探测的条件：**流健康，即 45 s 内收到过帧或心跳，最后一帧的 `(epoch, phase)` 与当前视图一致，而且没有结束。否则下一个请求照旧探测并在需要时重取目录。
 - **就绪由推送送达：**同一 epoch、同一阶段内的就绪变化（如 Lark 客户端接入、onboarding host 注册）由就绪的拥有方经注入的回调端口调用 `SubscriptionHub.readiness_changed()`，与 `agents_changed()` 同一种端口。hub 只在收到推送后重读一次 `catalogReadiness`，与当前值比较，变化时发终止性 `catalog` 帧。帧字段不变。不在 hub 每次唤醒（约 0.1 s）时重读就绪，以免再加一个短超时空闲循环。
 - `observe_catalog` 发现不一致时直接把视图标为过期，而不是只返回布尔值。
-- **重启竞态：**请求可能在 host 得知 EOF 之前用旧视图发出，窗口从约 1 ms 变为流延迟（≤0.5 s）。daemon 已按自身状态回答 `DAEMON_UNAVAILABLE` 或 `DAEMON_RESTORING`，两者都是 `not-dispatched`。只有在 `not-dispatched` 时，host 才强制刷新并**重试一次**。`unknown` 结果和已派发的写入从不重试，这与[目录刷新设计](gui-catalog-2026-12-18.md) §3 一致。另一种做法是让 IPC 信封携带 `expectedEpoch`、daemon 用新错误码拒绝。那需要改 kernel 信封并登记错误码，本设计不采用。
+- **重启竞态：**请求可能在 host 得知 EOF 之前用旧视图发出，窗口从约 1 ms 变为流延迟（≤0.5 s）。daemon 已按自身状态回答 `DAEMON_UNAVAILABLE` 或 `DAEMON_RESTORING`，两者都是 `not-dispatched`。只有在请求尚未发出（连接即失败）或 daemon 回答 `DAEMON_RESTORING` 时，host 才强制刷新并**重试一次**（2026-12-21 收窄：daemon 已回答的 `DAEMON_UNAVAILABLE` 可能发生在副作用之后，不重发）。`unknown` 结果和已派发的写入从不重试，这与[目录刷新设计](gui-catalog-2026-12-18.md) §3 一致。另一种做法是让 IPC 信封携带 `expectedEpoch`、daemon 用新错误码拒绝。那需要改 kernel 信封并登记错误码，本设计不采用。
 - **owner 核对改由什么承担：**
   - 探测里的 `onboarding.status` 用来发现 owner 变化。owner 只在登录、登出、重新登录时变化，这些都会先 `seal()` 全部订阅（`onboarding/__init__.py:189`），host 的内部流随即结束，下一个请求回到探测。
   - principal watcher 在流结束时立即醒来核对 owner。流健康时不再每 0.5 s ping。daemon 不可达时仍按 0.5 s 探测，直到流重新建立。
-  - 窗口上界是「`seal()` 到 host 读到流 EOF」，同机 IPC 内为毫秒级。业务请求的逐次授权仍由 daemon 按 host 注入的身份核验，不依赖这条流。
+  - 窗口上界是「`seal()` 到 host 读到流 EOF」，同机 IPC 内为毫秒级。带 owner 选择器的方法，逐次授权仍由 daemon 按 host 注入的身份核验，不依赖这条流。
+  - **无身份绑定的方法保留逐次 owner 核对（2026-12-21 修订）：**`agent.list`、`notifications.status`、`org.list`、`targets` 等 144 个方法在 daemon 侧不核对 owner。流健康时 host 对它们只省去 `ping`，每次请求仍调用一次 `onboarding.status` 核对 owner，否则在 `seal()` 到 EOF 的窗口内旧绑定可能读到新账号的数据。改由 daemon 逐次核对后才能省去，见 #1597。
+  - **流以另一视图恢复（#1621）：**流只在最后一帧的 `(epoch, phase)` 等于已安装视图时算健康。重连后首帧显示另一 epoch 或阶段时，像 EOF 一样唤醒 watcher 核对 owner 并换绑。
 - **流能证明什么，不能证明什么（验收条件）：**
   - 能：同一绑定下 daemon 的 epoch、阶段与就绪自流打开以来没有变化，所以静态目录仍然有效。
   - 不能：调用授权、主体身份、契约 pin。这些仍由逐次授权、响应头与 pin 核对承担。
   - 失效上界：流健康判定最长 45 s 无帧即失效；daemon 侧变化到 host 视图过期之间，只差一次帧送达。
-- **验收：**空闲 100 个请求不产生 `ping` 或 `onboarding.status` 调用，今天是 200 次 IPC。流 EOF 后的下一个请求会探测。同一 epoch 内就绪变化会引发目录重取。重启后 `not-dispatched` 重试一次成功，`unknown` 写入不重试。
+- **验收：**空闲 100 个请求不产生 `ping` 调用；带 owner 选择器的方法也不产生 `onboarding.status`，无身份绑定的方法每请求一次。原来是 200 次 IPC。流 EOF 后的下一个请求会探测。同一 epoch 内就绪变化会引发目录重取。重启后 `not-dispatched` 重试一次成功，`unknown` 写入不重试。
 
 ### A.6 决策变更
 
@@ -216,8 +223,12 @@
 3. **G2 快照读不排队（#1547）：**每次提交后发布不可变的 `(version, text)` 文档快照，与现有向量表的做法相同。`read_text_snapshot`、`stat`、已提交文档的 `read_text` 与回读改从快照回答，不再取 `_space_lock`。这去掉剩余的读取队列和写者饥饿。
 4. **会话锁（#1546，B.4）：**前三步去掉读压力之后才有收益。可以并行开发，但只在 #1547 合入后、交错复测不劣于基线时合入。
 5. **G1 批量提交（#1550）：**space actor 一次取空邮箱中的全部写命令，各自做 Doc 操作，然后只提交**一次** `StateStore` 批次：一个 `batch.pending`。k 条消息的 fsync 级步骤从约 5k 次降到约 k+4 次。fsync 类工作约占 worker 忙时的 50–55%，所以 G1 最多省下约一半服务时间。批次失败时其中每条写入都失败，由各自调用方按现有规则处理；失败恢复按批次进行，`StateStoreBroken` 仍丢弃该 space 的 Doc。
+   - **远端更新不进批次（2026-12-21 修订）：**批次只收本机 `write_text`。`apply_remote` 提交失败时要转为待补依赖，存储损坏时要在该命令自己的路径上重开；合并提交无法保持这两种语义，所以远端更新在批次之间单独提交。
+   - **批次内的失败隔离：**在改动 Doc 之前失败的命令（守卫、版本、校验）单独答复，不进批次。Doc 操作中途失败时，尚未提交任何内容：丢弃并重载该 Doc，把这一组命令逐条重跑一次，只有再次失败的命令得到错误。
+   - **每批只做一次：**向量表更新、发布和压缩在持久提交之后每批执行一次。合并多条增量用 `pycrdt.merge_updates`，不能把缺少基线的增量应用到空 Doc。
 6. **G3 少一次往返，保留持久回读（#1550）：**
    - space actor 在持久提交之后，从 `StateStore` 重新载入（或等价的物化读取）该文档，逐键核对本次写入的值，核对通过才答复命令。答复带回核对过的已存内容。
+   - 该能力在 domain 依赖的公开存储端口中声明，由门面实现。没有声明该能力的实现，以及替换或覆盖了 `write_text` 的包装与子类，走原来的持久回读路径。
    - 调用方因此省去一次门面读取往返，但回读校验不省。「只有读回的确切内容才能放行投递正文」的规则不变。
    - 进程在持久提交后、答复前退出时，调用方得到 `unknown`。重试用同一批条目 ID 幂等重写：已存在的键不覆盖，只核对。
 7. **不采用 G4：**按文档拆 `batch.pending`，或让内容写入不取 space 锁。只有这样不同文件的提交才能在同一 space 内真正并行，但它改变 OrgFS 设计 §2.4，需要负责人另行决定。先测 G0–G3 的效果。
@@ -287,7 +298,7 @@
 | 不同会话从不共用锁 | 无 | 构造哈希相同或相近的会话 ID，持有一个时另一个照常写入；写完后锁表为空 |
 | 成员准入原子 | 无 | 子对话追加与 `associate` 各一条：检查与提交之间插入根群成员移除，结果不写入 |
 | 目录修订号 | 无 | A.3 表中每种输入一条：变更后恰好一帧 `agents` |
-| 跨副本收敛 | `orgfs/contracts/multinode/test_convergence.py` 等 | G1：一次批量提交包含多个文件和一条远端更新，重开后收敛 |
+| 跨副本收敛 | `orgfs/contracts/multinode/test_convergence.py` 等 | G1：一次批量提交包含多个文件，同一 space 的远端更新在同一队列中单独提交，运行中与重开后两端都收敛 |
 | G0 归属缓存不过期 | 无 | 本地与远端成员变更后，下一次写入按新成员表选择 space；缓存命中时不调用 `space_meta`、`members` |
 | G5 单次持锁 | 无 | 一条写命令在 lane worker 上只取一次 `_space_lock` |
 | G2 快照一致 | 无 | 提交后快照的版本与 `stat` 一致；并发读不进入 `model.py:287` |
@@ -312,7 +323,7 @@
 - **空闲 90 s 可见页面：**
   - `session/status` 0 次；
   - `agent.list` 不超过 2 次（安全重读）；
-  - host 侧 `ping` 与 `onboarding.status` 0 次；
+  - host 侧 `ping` 0 次；`onboarding.status` 不超过无身份绑定方法的请求数；
   - 发帖与入站延迟不劣于复测基线。
 - **真实 daemon 场景：**重启、登录、登出、Agent 启停与离线都能在 DOM 中看到变化，逐项报告 PASS/FAIL。
 - **(F) 复测：**每一步合入前后在同机交错运行（A-B-A-B），带调用方帧采样，记录 load，比较等待占比、worker 等锁占比与 makespan/N。各步通过线：
