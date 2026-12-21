@@ -235,6 +235,41 @@ fn overflow_reporting_does_not_wait_for_the_event_sink() {
 }
 
 #[test]
+fn streaming_handler_replies_before_it_finishes_and_reports_a_later_panic() {
+    let mut session = open_session();
+    let (finish, waiting) = channel::<()>();
+    let waiting = Mutex::new(waiting);
+    let _registration = session
+        .declare_streaming_query_handler(
+            "stream",
+            Box::new(move |key, _, reply| {
+                reply(key.to_owned(), b"first".to_vec())?;
+                let _ = waiting.lock().unwrap().recv_timeout(WAIT);
+                panic!("handler panicked after first reply");
+            }),
+            0,
+        )
+        .unwrap();
+    let replies = session
+        .session
+        .get("stream")
+        .allowed_destination(Locality::SessionLocal)
+        .consolidation(zenoh::query::ConsolidationMode::None)
+        .timeout(WAIT)
+        .wait()
+        .unwrap();
+
+    let first = replies
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap()
+        .expect("first reply must arrive while the handler is still running");
+    assert_eq!(first.into_result().unwrap().payload().to_bytes().as_ref(), b"first");
+    drop(finish);
+    expect_handler_failure(replies);
+    session.close(Some(WAIT)).unwrap();
+}
+
+#[test]
 fn error_and_panic_return_handler_places_and_leave_workers_available() {
     let mut session = open_session();
     let _single = session

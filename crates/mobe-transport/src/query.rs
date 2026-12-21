@@ -6,20 +6,21 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::session::{Registration, Session, ZenohSession};
-use crate::{QueryHandler, QueryableHandler, TransportError, TransportResult, TransportSample};
+use crate::{
+    QueryHandler, QueryableHandler, StreamingQueryHandler, TransportError, TransportResult,
+    TransportSample,
+};
 
 const QUERY_WORKER_COUNT: usize = 4;
 const QUERY_QUEUE_CAPACITY: usize = 512;
 const QUERY_HANDLER_CAPACITY: usize = 256;
 
 type SingleHandler = Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
-type MultiHandler =
-    Arc<dyn Fn(&str, Option<&[u8]>) -> TransportResult<Vec<(String, Vec<u8>)>> + Send + Sync>;
 
 #[derive(Clone)]
 enum Handler {
     Single(SingleHandler),
-    Multi(MultiHandler),
+    Multi(Arc<StreamingQueryHandler>),
 }
 
 struct HandlerPlace(Arc<AtomicUsize>);
@@ -262,7 +263,8 @@ fn process_single(
 
     let mut guard = QueryGuard::new(query, events);
     let reply_key = guard.query().key_expr().as_str().to_owned();
-    match catch_unwind(AssertUnwindSafe(|| handler(&reply_key))) {
+    let selector = guard.query().selector().to_string();
+    match catch_unwind(AssertUnwindSafe(|| handler(&selector))) {
         Ok(Ok(Some(payload))) => {
             if guard
                 .query()
@@ -283,48 +285,33 @@ fn process_single(
 
 fn process_multi(
     query: zenoh::query::Query,
-    handler: MultiHandler,
+    handler: Arc<StreamingQueryHandler>,
     events: crate::events::EventRecorder,
 ) {
     use zenoh::Wait;
 
     let mut guard = QueryGuard::new(query, events);
-    let query_key = guard.query().key_expr().as_str().to_owned();
-    let payload = guard
-        .query()
-        .payload()
-        .map(|value| value.to_bytes().to_vec());
-    let replies = match catch_unwind(AssertUnwindSafe(|| handler(&query_key, payload.as_deref()))) {
-        Ok(Ok(replies)) => replies,
-        Ok(Err(_)) | Err(_) => {
-            fail_query(&mut guard);
-            return;
-        }
-    };
-    for (reply_key, reply_payload) in replies {
-        let reply_expr = match zenoh::key_expr::KeyExpr::new(reply_key.as_str()) {
-            Ok(reply_expr) => reply_expr,
-            Err(_) => {
-                fail_query(&mut guard);
-                return;
+    let query = guard.query();
+    let selector = query.selector().to_string();
+    let payload = query.payload().map(|value| value.to_bytes());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        handler(&selector, payload.as_deref(), &mut |key, bytes| {
+            let reply_expr = zenoh::key_expr::KeyExpr::new(key.as_str())
+                .map_err(|_| TransportError::KeyRejected)?;
+            if !query.key_expr().intersects(&reply_expr) {
+                return Err(TransportError::KeyRejected);
             }
-        };
-        if !guard.query().key_expr().intersects(&reply_expr) {
-            fail_query(&mut guard);
-            return;
-        }
-        if guard
-            .query()
-            .reply(reply_key, reply_payload)
-            .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
-            .wait()
-            .is_err()
-        {
-            fail_query(&mut guard);
-            return;
-        }
+            query
+                .reply(reply_expr, bytes)
+                .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+                .wait()
+                .map_err(|error| TransportError::Native(error.to_string()))
+        })
+    }));
+    match result {
+        Ok(Ok(())) => guard.finish(),
+        Ok(Err(_)) | Err(_) => fail_query(&mut guard),
     }
-    guard.finish();
 }
 
 impl Session for ZenohSession {
@@ -460,6 +447,24 @@ impl Session for ZenohSession {
         &mut self,
         key_expr: &str,
         handler: QueryHandler,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        self.declare_streaming_query_handler(
+            key_expr,
+            Box::new(move |selector, payload, reply| {
+                for (key, bytes) in handler(selector, payload)? {
+                    reply(key, bytes)?;
+                }
+                Ok(())
+            }),
+            generation,
+        )
+    }
+
+    fn declare_streaming_query_handler(
+        &mut self,
+        key_expr: &str,
+        handler: Box<StreamingQueryHandler>,
         _generation: u64,
     ) -> TransportResult<Registration> {
         declare_handler(self, key_expr, Handler::Multi(handler.into()))

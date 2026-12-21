@@ -91,6 +91,17 @@ pub trait Session: Send {
         ))
     }
 
+    fn declare_streaming_query_handler(
+        &mut self,
+        _key_expr: &str,
+        _handler: Box<crate::StreamingQueryHandler>,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        Err(TransportError::Native(
+            "session operation unavailable".to_owned(),
+        ))
+    }
+
     fn get_liveliness(
         &mut self,
         _key_expr: &str,
