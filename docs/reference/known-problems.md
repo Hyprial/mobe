@@ -315,7 +315,7 @@
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
 | KP-483 | 网页启动时网络变化，侧栏暂时没有组织入口 | 待测，可在用户设置手动刷新账号状态，2026-12-21 |
 | KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
-| KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
+| KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 已修复（健康 offer 的期限改为 1 秒，原裁定已变更）；核实 2026-12-22 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序）；核实 2026-12-14 |
@@ -4017,16 +4017,18 @@
 
 ## KP-287 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳
 
-- 决定：待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14
-- 核实依据：`tests/daemon/dispatch/offers/test_dispatch_offers_actor.py:152-159` 仍对健康 worker 传入 `timeout_ms=20`，而 `src/mobe/core/domain/messaging/dispatch/runtime/offers.py` 将同一 20 ms 预算用于 `_submit` 准入等待，CI 高负载下健康 offer 仍可能因准入超时触发 `DispatchAgentTimeout`。
+- 决定：已修复（健康 offer 的期限由 20 ms 改为 1 秒；t1rd 2026-12-22 改变原裁定）；核实 2026-12-22
+- 修复前的核实依据：`tests/daemon/dispatch/offers/test_dispatch_offers_actor.py:152-159` 仍对健康 worker 传入 `timeout_ms=20`，而 `src/mobe/core/domain/messaging/dispatch/runtime/offers.py` 将同一 20 ms 预算用于 `_submit` 准入等待，CI 高负载下健康 offer 仍可能因准入超时触发 `DispatchAgentTimeout`。
 
 - 现象：`tests/daemon/dispatch/offers/test_dispatch_offers_actor.py::test_four_hung_dispatches_do_not_starve_a_healthy_worker` 在第 152 行给健康 worker 的 `owner.offer_sync(..., timeout_ms=20)` 抛 `DispatchAgentTimeout: dispatch offer dispatch-offer-admission timed out after 20ms`（`src/mobe/core/domain/messaging/dispatch/runtime/offers.py:226`）。前面 4 个挂住的 offer 各自按预期在 20 ms 后超时。CI 上见于 #414 的 gate run 47915483472 attempt 1，pytest (2)，job 146964058338：`2 failed, 9131 passed, 20 skipped, 1 xfailed, 10 warnings in 1121.47s (0:18:41)`；同一作业的另一条失败属 KP-240，KP-240 条目已有这次的出现记录。PR head `c22ce36861`，GitHub 托管 runner；attempt 2 全绿；dev 在 `722e6df11c` 与 `b38074b904` 的 push gate 也绿。
 - 已知事实：`offer_sync` 把同一个 `timeout` 既作为 `_submit` 的准入等待（`wait_seconds=timeout`），也作为整个 offer 的期限；`_submit` 返回 None 且已过 `timeout_ms` 时抛 `dispatch-offer-admission`。所以失败点是健康 offer 在 20 ms 内没有被 actor host 接纳，而不是健康 worker 的 dispatch 本身变慢。
 - 本机对照（t2gq，2026-12-07，Linux 本机）：PR head 与冻结基线 `0c5f13c830` 上各串行跑 10 次，不加 `-n`，两边都 10/10 通过；单进程墙钟约 0.3 s；两边测试文件逐字节相同，#414 改动的函数在这几次运行里调用 0 次。
 - 推断（t2gq，未实测）：结果取决于几个约 20 ms 期限之间的先后；负载下健康 offer 的准入等待也被吃掉。机理 UNKNOWN。
+- 同文件另一用例（2026-12-22，#1845）：`test_base_exception_completion_releases_the_active_slot` 以同一方式在 30 ms 期限内未被接纳（gate run 50876887120，job 157038010542）。人为让 offer actor 每次延迟 60 ms 可稳定复现同一报错。该用例验证的是释放占用，与期限无关，期限已改为 2 秒。
 - 影响：只影响这条测试的读数；CI 上偶发卡住合并队列一轮。
 - 规避：CI 上重跑失败的作业。
 - 原决定：先登记（t1rd 2026-12-08：墙钟断言，机理在 KP-286 之后看）。不放宽断言、不跳过。
+- 裁定变更（t1rd 2026-12-22）：健康 offer 可以用 1 秒期限。4 个挂住的派发仍各阻塞 2 秒，健康 worker 若要等它们就会超过 1 秒，用例仍能证明没有饿死。实测：offer actor 每次延迟 60 ms 时旧期限失败、新期限通过；让所有 worker 共用一条通道时新期限仍失败。
 - 依据：`offers.py` 的 `offer_sync` 与 `_submit`；上面 job 日志里的 traceback 与汇总行。
 - 负责人：调度线 / CI 稳定性线。登记人：t26d（2026-12-08，t1rd 指派）。
 

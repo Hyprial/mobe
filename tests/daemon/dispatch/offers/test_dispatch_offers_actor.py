@@ -250,7 +250,7 @@ def test_four_hung_dispatches_do_not_starve_a_healthy_worker(actor_host) -> None
             original=message,
             retry=False,
             notice=False,
-            timeout_ms=20,
+            timeout_ms=1_000,
         )
         assert healthy.wait(0.5)
     finally:
@@ -272,7 +272,7 @@ def test_base_exception_completion_releases_the_active_slot(actor_host) -> None:
             original=message,
             retry=False,
             notice=False,
-            timeout_ms=30,
+            timeout_ms=2_000,
         ) is False
         assert owner._effects.snapshot().outstanding == 0
         assert owner.active("one") is None
