@@ -227,7 +227,6 @@ class _World:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch, request):
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", "reference-abi")
     monkeypatch.setattr(grant_service, "_now_ms", lambda: 100)
     host = create_actor_host()
     try:
