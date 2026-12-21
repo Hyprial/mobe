@@ -11,7 +11,8 @@ from ..invitations import AccountInvitation, MAX_AGE_MS, register_invitation
 from ..invitations.polling import accepts_invitations
 from ..policy import (
     RequestPolicyPlan, _lookup_recovered, _require_live_mailbox_authority, _require_ports,
-    _resolve_deployed_issuer, authority_server_public, notify_request_policy_enabled, policy_operation_lock,
+    _resolve_deployed_issuer, authority_server_public, create_request_mailbox,
+    notify_request_policy_enabled, policy_operation_lock,
 )
 from ..store import mailbox_space_lock
 from ..worker import _app_account_generation, _is_authenticated_generation
@@ -30,7 +31,7 @@ def _private_address(service: Any, plan: RequestPolicyPlan) -> OrgAddressV2:
     local_id = "invite:" + plan.space_id
     mailbox_id = _lookup_recovered(ports, local_id, issuer)
     if mailbox_id is None:
-        created = ports.mailbox.create_mailbox(local_id)
+        created = create_request_mailbox(ports, local_id)
         if validate_issuer(created.issuer) != issuer:
             raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "Mailbox issuer changed.")
         mailbox_id = validate_mailbox_id(created.mailbox_id)

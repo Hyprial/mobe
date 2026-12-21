@@ -36,7 +36,9 @@ from mobe.core.runtime.ports import Scope
 from mobe.identity import (
     ACTION_INVITE,
     ACTION_READ,
+    MailboxConflict,
     MailboxNotLoggedIn,
+    MailboxRateLimited,
     ORG_META_DOC,
     RESOURCE_DIRECTORY_ALL,
     RESOURCE_ORG_MEMBERS,
@@ -53,7 +55,7 @@ from .address import (
     validate_org_id,
     validate_org_name,
 )
-from .ports import RequestMailboxPorts
+from .ports import MailboxCreated, RequestMailboxPorts
 from .store import (
     MailboxStoreError,
     mailbox_space_lock,
@@ -383,6 +385,26 @@ def prepare_request_policy_set(service: Any, org: str, accept: bool) -> RequestP
     )
 
 
+def create_request_mailbox(ports: RequestMailboxPorts, local_id: str) -> MailboxCreated:
+    """Translate definite creation refusals for both private and public mailboxes."""
+    from ..service import OrgNetworkError
+
+    try:
+        return ports.mailbox.create_mailbox(local_id)
+    except MailboxConflict as error:
+        if error.status_code != 409 or error.remote_error != "mailbox_limit_reached":
+            raise
+        raise OrgNetworkError(
+            ipc_errors.ORG_MAILBOX_LIMIT_REACHED,
+            "Account limit reached for open invitation and request mailboxes. Free a slot before retrying.",
+        ) from None
+    except MailboxRateLimited as error:
+        delay = error.retry_after_ms or 5000
+        raise OrgNetworkError(
+            ipc_errors.RATE_LIMITED, "Mailbox creation rate limited. Try again later.", {"retryAfterMs": delay},
+        ) from None
+
+
 def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, str]:
     """Check live authority, recover or create mailbox, and record binding outside actor turns."""
 
@@ -416,7 +438,7 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
             and private["issuer"] == issuer
         ):
             return issuer, private["mailboxId"]
-        created = ports.mailbox.create_mailbox(plan.space_id)
+        created = create_request_mailbox(ports, plan.space_id)
         created_issuer = validate_issuer(created.issuer)
         mailbox_id = validate_mailbox_id(created.mailbox_id)
         if created_issuer != issuer:

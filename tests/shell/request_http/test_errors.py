@@ -142,6 +142,24 @@ def test_invite_readiness_preserves_dispatch(failure, code, status, dispatch) ->
     assert (envelope.status, envelope.payload["code"], envelope.payload["dispatch"]) == (status, code, dispatch)
 
 
+@pytest.mark.parametrize("method", ["org.request_policy.set", "org.invite"])
+def test_mailbox_limit_is_a_definite_refusal_not_an_unknown_operation(method: str) -> None:
+    server, _ = _server()
+    route = server._view.routes[method]
+    envelope = server._daemon_failure(
+        RequestPortError("ORG_MAILBOX_LIMIT_REACHED", "private details"), route, "http-1", method,
+    )
+    assert (envelope.status, envelope.payload["code"], envelope.payload["dispatch"]) == (
+        409, "ORG_MAILBOX_LIMIT_REACHED", "dispatched",
+    )
+    assert "private details" not in envelope.payload["message"]
+    assert not retryable("ORG_MAILBOX_LIMIT_REACHED")
+    rate = server._daemon_failure(
+        RequestPortError("RATE_LIMITED", "private details", {"retryAfterMs": 12810}), route, "http-1", method,
+    )
+    assert rate.payload["code"] == "RATE_LIMITED" and rate.payload["data"] == {"retryAfterMs": 12810}
+
+
 @pytest.mark.parametrize("method", ["org.join", "org.invite"])
 def test_org_actor_timeout_preserves_data_and_reports_unknown_operation_outcome(method: str) -> None:
     server, _ = _server()

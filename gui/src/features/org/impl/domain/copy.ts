@@ -96,6 +96,9 @@ export const ORG_COPY = {
   generateInvite: '生成邀请',
   generatingInvite: '正在生成邀请链接…',
   inviteFailed: (reason: string, code?: string) => {
+    if (code === 'ORG_MAILBOX_LIMIT_REACHED') {
+      return `邀请链接未生成：${reason}释放名额后再点「生成邀请链接」。`;
+    }
     if (code === 'MEMBERSHIP_NOT_INITIALIZED') {
       return '邀请链接未生成：组织网络尚未就绪。请检查本机网络连接，确认管理设备在线。网络恢复后再点「生成邀请链接」。';
     }
@@ -240,6 +243,7 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
   IDENTITY_CONFLICT: '当前部署的账号来源或本机身份不一致，请核对登录状态。',
   IDENTITY_UNBOUND: '当前账号未绑定到该部署，请先登录对应部署账号。',
   SERVICE_UNAVAILABLE: '申请服务暂时离线，请稍后再试。',
+  ORG_MAILBOX_LIMIT_REACHED: '当前账号的邀请和申请信箱已达上限。请在管理设备上核对不再使用的信箱。',
   ORG_REQUESTS_CLOSED: '该组织已关闭加入申请，请先在组织设置中开启「接受申请」。',
   RATE_LIMITED: '操作过于频繁，请稍后再试。',
 };

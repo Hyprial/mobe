@@ -6,6 +6,7 @@ import base64
 from datetime import UTC, datetime
 import json
 from pathlib import Path
+from unittest.mock import Mock
 import threading
 from typing import Any
 
@@ -532,6 +533,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
 
         from mobe.core.domain.cells.kinds.org.network.request.invitations import open_invitation
         from mobe.core.domain.cells.kinds.org.network.request.operations.account_invite import issue_for_account
+        from mobe.identity import MailboxConflict, MailboxRateLimited
 
         with pytest.raises(DaemonRequestError) as unauthenticated:
             issue_for_account(owner_app, ORG)
@@ -539,6 +541,30 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         owner_app.user_id = "test-owner-uid"
         generation = [1]
         monkeypatch.setattr("mobe.identity.read_login_generation", lambda _: generation[0])
+
+        for failure, code, details in (
+            (MailboxConflict("mailbox-limit-reached", status_code=409, remote_error="mailbox_limit_reached"),
+             "ORG_MAILBOX_LIMIT_REACHED", None),
+            (MailboxRateLimited(retry_after_ms=12810, remote_error="rate_limited"),
+             "RATE_LIMITED", {"retryAfterMs": 12810}),
+            (MailboxConflict("request-not-pending", status_code=409, remote_error="request_not_pending"),
+             None, None),
+        ):
+            with monkeypatch.context() as patch:
+                refuse = Mock(side_effect=failure)
+                patch.setattr(mailbox_port, "create_mailbox", refuse)
+                with pytest.raises(DaemonRequestError) as denied:
+                    issue_for_account(owner_app, ORG)
+                assert denied.value.code == (code or "SERVICE_UNAVAILABLE")
+                assert denied.value.data == details
+                assert refuse.call_count == 1
+                with pytest.raises(DaemonRequestError) as blocked:
+                    ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True})
+                assert blocked.value.code == (code or "AUTHORITY_UNREACHABLE")
+                assert blocked.value.data == details
+                assert refuse.call_count == 2
+                assert not read_accept_requests(owner_rt.facade, space_id)
+                assert read_private_mailbox(owner_home, space_id) == closed_priv
 
         original = owner_rt.facade.read_text(space_id, ORG_META_DOC)[0]
         owner_rt.facade.write_text(space_id, ORG_META_DOC, "broken")
