@@ -1,6 +1,6 @@
 # native 成为唯一的 actor 后端
 
-当前状态：部分实现（#1677 的 CI 作业与环境说明；未实现：#1678、#1679）
+当前状态：部分实现（#1677 的 CI 作业与环境说明，#1678 的使用者迁移；未实现：#1679）
 
 2026-12-21 · #1676（父议题 #1540）· 实现：#1677、#1678、#1679 · [决策](../reference/decisions.md#d-native-only-backend) · [实测记录](../notes/native-only-backend-2026-12-21/README.md)
 
@@ -256,6 +256,6 @@ rustup run 1.93.1 cargo fetch --locked --manifest-path crates/Cargo.toml
 ## 10. 未测与限制
 
 - Linux 上的 native conformance：PASS，423 passed，端口测试 83 passed、0 skipped（#1742 的 `native-conformance`，一次）。
-- 完整 GUI 验收在 native 上的结果：UNKNOWN，由切片 2 给出。
-- 两个容器镜像的端到端运行：BLOCKED（网络）。
+- 完整 GUI 验收在 native 上：没有发现只在 native 上稳定失败的文件。23 个文件首次通过；5 个在两种后端和 dev 上以相同错误失败（#1806）；`lark-unbind` 失败一次后重跑 4/4 通过，原因 UNKNOWN。见[记录](../notes/native-gui-acceptance-1678-2026-12-21/README.md)。
+- 两个 GUI 容器镜像：在 macOS arm64 的 Docker 上构建并启动，GUI 健康检查返回 200，容器内能导入引擎（切片 2，各一次）。
 - 本机测量时主机负载高，只用于判断通过与否及量级，不用于比较两个后端的快慢。交替运行也未得到稳定的快慢结论。
