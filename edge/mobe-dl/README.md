@@ -21,6 +21,9 @@
 /install.ps1 · /install.ps1.sha256
 /release/stable.json         ← 当前稳定版及桌面安装包清单
 /release/changelog.json      ← 稳定版发布历史
+/release/internal.json · /release/nightly.json  ← 轨道指针：该轨道当前的五端发布
+/release/<internal|nightly>/<version>/release-manifest.json  ← 五端发布清单
+/desktop/<internal|nightly|stable>/<version>/<file>  ← 分轨道桌面包，SHA256SUMS 同目录
 ```
 
 ### 根安装脚本（2026-10-26）
@@ -33,6 +36,14 @@
 
 Worker 只按字面量放行 `/release/stable.json` 和 `/release/changelog.json`，分别读取同名 R2 key。
 两份清单随稳定版发布更新，与根安装脚本共用 `public, max-age=60, must-revalidate`。
+
+### 分轨道发布路径（2026-12-21，#1605）
+
+`<version>` 必须是完整版本号：internal、nightly 为 `0.5.6.3+g<sha7>`（URL 中写 `%2B`），stable 为 `0.5.6`。
+其他轨道、缺 `+g<sha7>`、多一段或少一段都是 404。两个指针用短缓存，清单与桌面文件不可变。
+
+指针和五端清单在桶里不存在时答 **404**，不是 503：发布编排器在每个新版本发布前先读这两个地址，
+以 404 判定“尚未发布”。R2 抛错仍是 503。
 
 ### ⚠️ 为什么 SUMS 必须与资产同目录（2026-10-23 实测）
 `install.sh:198-202` 与 `install.ps1:241` 都按**SHA256SUMS 所在目录**推导资产 URL：
@@ -54,12 +65,12 @@ $dlBase = ([uri]$SumsUrl).AbsoluteUri -replace '/[^/]*$', ''
 | 项 | 约定 |
 |---|---|
 | 方法 | 只允许 `GET` / `HEAD`，其余 `405` + `Allow` |
-| 未知路径 | **`404` 纯文本**，不触达 R2（不泄露某个对象是否存在），且不带服务器指纹。⚠️ **404 只表示「白名单未命中」**；白名单命中但 R2 返回 null 一律 `503` + `retry-after`（2026-10-28T10:28–10:30Z 两件 manylinux 的瞬态 404 就是这个形状：该路径不经边缘缓存，只能是 `get()` 当时返回了 null；而 404 会让安装器**静默回落源码安装**，用户侧只表现为“迁完还是慢”） |
+| 未知路径 | **`404` 纯文本**，不触达 R2（不泄露某个对象是否存在），且不带服务器指纹。⚠️ **404 只表示「白名单未命中」**（例外：轨道指针与五端清单未发布时也答 404）；其余白名单命中但 R2 返回 null 一律 `503` + `retry-after`（2026-10-28T10:28–10:30Z 两件 manylinux 的瞬态 404 就是这个形状：该路径不经边缘缓存，只能是 `get()` 当时返回了 null；而 404 会让安装器**静默回落源码安装**，用户侧只表现为“迁完还是慢”） |
 | 缓存 | 不可变路径 `public, max-age=31536000, immutable`；安装脚本、`SHA256SUMS` 和稳定版清单 `public, max-age=60, must-revalidate` |
 | 目录/列表 | ⇢ 不存在。路径必须"知道 tag 就能构造" |
 | 前导斜杠 | 只接受单个 `/`；`//wheel/…` 与 `/wheel/…` 不会同时可达（一对象两 URL 会让缓存与审计分叉） |
 | `..` / `.` / 空段 | 一律 `404` |
-| 段数 | `/wheel/<tag>/<file>` 和 `/desktop/<tag>/<file>` 恰好三段。安装脚本和两份稳定版清单按上方字面量白名单匹配。 |
+| 段数 | `/wheel/<tag>/<file>` 和 `/desktop/<tag>/<file>` 恰好三段；分轨道的清单与桌面文件恰好四段。安装脚本和两份稳定版清单按上方字面量白名单匹配。 |
 | Range | 四种情形分开答（222MB 的 dmg 要按 `content-range` 归位）：**①** 范围**由 `head()` 取到的对象大小本地判定**：不可满足 ⇒ `416` + `content-range: bytes */<size>`，且**不向 R2 取对象**；**②** 范围可满足且 R2 给了片段 ⇒ `206` + `content-range` + 片段 `content-length`；**③** R2 忽略了 range（返回对象但不带 `.range`）⇒ `200` + 整份、⛔ 不带 `content-range`（「206 配整份」会让续传**静默错位**）；**④** 其余存储故障（含 `head()` 自身抛、含白名单命中但对象为 null）⇒ `503` + `retry-after: 1`、⛔ 416（416 只表示「范围不存在」）、⛔ 回显内部错误（旧版曾把不可满足 range 的 R2 异常直接漏出去 ⇒ CF 1101 / HTTP 500，2026-10-27 线上实测）。畸形/多段 `Range`（`bytes=abc`、`bytes=0-1,4-5`、`items=…`）按 RFC 9110 **忽略**、回 `200` 整份 |
 | `r2.dev` | **禁用**。公开读只经 `dl.hyprial.com` |
 | `/sums/…` | **不存在**（不是 302、不是镜像）：安装器按**配置里那个 URL 字符串**推目录，第二份 SUMS URL 会推成 `/sums/<tag>/<whl>` ⇒ 404 ⇒ 静默回落源码 |
