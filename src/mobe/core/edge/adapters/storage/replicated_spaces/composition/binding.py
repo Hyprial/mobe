@@ -9,7 +9,8 @@
 #   send settles its count; a failed one is retried by the timer.  A peer that
 #   comes online gets two successful announces, one window apart, because the
 #   first can reach it before its subscription.  A timer that cannot start
-#   counts as refused: the next request sends.
+#   counts as refused: the next request sends.  Then the two go out back to
+#   back, and a peer that subscribes late can miss both.
 # - Changes, peers, retries and the end of binding all go through this one
 #   window: one timer, at most one send in progress, always the current list.
 #   Known limit: a put that outlives the transport's wait still runs and can
