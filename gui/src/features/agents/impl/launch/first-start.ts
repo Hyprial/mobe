@@ -89,7 +89,7 @@ export function useFirstStart(input: AgentEditControllerInput, state: Editing, a
       if (row.runState.runtime === 'online') {
         setPending(undefined);
         shell.toast('模型设置已保存，' + row.displayName + ' 已在线。');
-        shell.navigate({ page: 'chat', targetUri: row.uri });
+        shell.navigate(input.chatAfterStart?.(row.uri) ?? { page: 'chat', targetUri: row.uri });
         return null;
       }
       return row;

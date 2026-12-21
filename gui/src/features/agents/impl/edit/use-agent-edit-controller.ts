@@ -116,6 +116,8 @@ export interface AgentEditAvatar {
 }
 
 export interface AgentEditControllerInput {
+  readonly sessionIdentity?: string | null;
+  readonly chatAfterStart?: (targetUri: string) => Extract<GuiRoute, { page: 'chat' }>;
   readonly editAvailable?: boolean;
   readonly mode: AgentEditMode;
   readonly ports: AgentEditPorts | undefined;
@@ -306,7 +308,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   const agentId = mode.kind === 'edit' ? mode.agentId : null;
   const modeTab = mode.kind === 'edit' ? mode.tab : undefined;
   const creating = mode.kind === 'create';
-  const key = draftKey(agentId);
+  const key = draftKey(agentId, input.sessionIdentity);
   const { dialog: directoryDialog, approve } = useDirectoryApproval(key);
   const [state, setState] = useState<EditState>(() => initialState(mode, drafts, Boolean(ports?.create)));
   const stateRef = useRef(state);
@@ -350,7 +352,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     }
     if (seq !== loadSeq.current) return;
     const row = directoryRow(rows, agentId);
-    const stored = inputRef.current.drafts?.get(key);
+    const stored = inputRef.current.drafts?.get(draftKey(agentId, inputRef.current.sessionIdentity));
     const rebased = stored && stored.base?.revision !== got.cell.revision
       ? rebaseDraft(stored.base ?? EMPTY_CELL, stored.draft, got.cell)
       : null;
@@ -378,7 +380,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       runState: runStateOf(row),
       tab: s.base === null ? modeTab ?? stored?.tab ?? s.tab : s.tab,
     }));
-  }, [agentId, key, modeTab, patch]);
+  }, [agentId, modeTab, patch]);
 
   useEffect(() => {
     active.current = true;
@@ -729,7 +731,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         return;
       }
       current.drafts?.clear('create');
-      const createdKey = draftKey(created.agentId);
+      const createdKey = draftKey(created.agentId, current.sessionIdentity);
       const failures: string[] = [];
       let base: CellDocument | null = null;
       let draft = s.draft;

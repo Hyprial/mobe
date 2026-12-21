@@ -37,8 +37,9 @@ export interface AgentDraftStore {
 }
 
 /** The store key of one edit page. */
-export function draftKey(agentId: string | null): DraftKey {
-  return agentId === null ? 'create' : `agent:${agentId}`;
+export function draftKey(agentId: string | null, owner?: string | null): DraftKey {
+  if (agentId === null) return 'create';
+  return owner ? `agent:${JSON.stringify([owner, agentId])}` : `agent:${agentId}`;
 }
 
 /** A fresh, empty draft store. */

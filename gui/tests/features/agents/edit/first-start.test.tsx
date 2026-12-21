@@ -1,5 +1,11 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { createConnectedGuiCapabilities } from '../../../../src/app/capabilities';
+import { agentsModule } from '../../../../src/app/routes/agents';
+import { NotificationsProvider } from '../../../../src/components/notifications';
+import { connectContractMock } from '../../../../src/dev/contract-mock';
+import { useSharedConnectedChat } from '../../../../src/features/chat';
+import type { ChatRoute } from '../../../../src/state/routes';
 import type { AgentCellGetResult } from '../../../../src/client/generated/types';
 import type { AgentDirectoryRow } from '../../../../src/features/agents/impl/api';
 import { AgentRequestError, type AgentStartOutcome } from '../../../../src/features/agents/impl/api/agent-writes';
@@ -14,7 +20,7 @@ const unbound: AgentModelStatus = {
   agentId, member: uri, binding: null, operation: null, cleanupPending: false, cell: { revision: 4, intentMatches: null },
 };
 
-async function setup(overrides: Partial<AgentDirectoryRow> = {}, harness = 'codex') {
+function fixture(overrides: Partial<AgentDirectoryRow> = {}, harness = 'codex') {
   const row: AgentDirectoryRow = {
     actor: 'desk', displayName: '我的助手', agentId, uri, main: true, owner: 'alice', host: 'node', preferredHarness: null,
     harness: null, model: null, provider: null, capabilities: [], cwd: '/work', runState: { runtime: 'unknown' },
@@ -52,7 +58,12 @@ async function setup(overrides: Partial<AgentDirectoryRow> = {}, harness = 'code
     modelPorts: { readMember, configureMember }, drafts: createAgentDraftStore(),
     ownerName: 'alice', avatar: { look: null, image: null }, shell,
   };
-  const view = renderHook(useAgentEditController, { initialProps: input });
+  return { input, row, online, list, cellGet, configureMember, readMember, start, shell };
+}
+
+async function setup(overrides: Partial<AgentDirectoryRow> = {}, harness = 'codex') {
+  const world = fixture(overrides, harness);
+  const view = renderHook(useAgentEditController, { initialProps: world.input });
   const { result } = view;
   await waitFor(() => expect(result.current.model.status).toBe('ready'));
   act(() => result.current.actions.onOpenMember?.(uri));
@@ -68,8 +79,108 @@ async function setup(overrides: Partial<AgentDirectoryRow> = {}, harness = 'code
     expect(submit).toBeDefined();
     await act(async () => { submit?.(); submit?.(); });
   };
-  return { ...view, input, row, online, list, cellGet, configureMember, readMember, start, shell, launch };
+  return { ...view, ...world, launch };
 }
+
+async function editRoute(harness: 'codex' | 'pi' = 'codex') {
+  window.HTMLElement.prototype.scrollIntoView ??= () => {};
+  const world = fixture({}, harness);
+  const { connection } = await connectContractMock({ scenario: 'success' });
+  const capabilities = createConnectedGuiCapabilities(connection);
+  const chat = renderHook(() => useSharedConnectedChat(capabilities)).result.current!;
+  const ports = { agents: {
+    edit: world.input.ports, drafts: world.input.drafts, panel: {},
+    model: { ...world.input.modelPorts, readModelChoices: async () => ({
+      models: [{ kind: 'model', id: 'group/one', name: 'one', provider: 'group', label: 'Group' }],
+    }) },
+  } };
+  const edit = agentsModule.pages!['agent-edit']!;
+  const lastChat: ChatRoute = { page: 'chat', targetUri: uri, draftId: chat.tabDrafts.create(uri) };
+  const dispatch = vi.fn();
+  const page = (identity: string, previous = lastChat) => (
+    <NotificationsProvider dispatch={dispatch}>
+      {edit({
+        route: { page: 'agent-edit', agentId, tab: 'run' },
+        state: { sessionIdentity: identity }, capabilities, ports, authenticated: true, canCall: () => true,
+        shell: { ...world.shell, lastChat: previous }, dispatch,
+      } as unknown as Parameters<typeof edit>[0])}
+    </NotificationsProvider>
+  );
+  const view = render(page('alice'));
+  fireEvent.click(await screen.findByRole('button', { name: /默认 harness.*入口/ }));
+  fireEvent.click(await screen.findByText('选择 harness'));
+  fireEvent.click(await screen.findByText(harness === 'pi' ? 'Pi' : 'Codex'));
+  fireEvent.click(screen.getByRole('button', { name: '选择模型' }));
+  fireEvent.click(await screen.findByText('group/one'));
+  fireEvent.click(screen.getByRole('button', { name: '完成' }));
+  fireEvent.click(screen.getByRole('button', { name: '检查并发布' }));
+  const save = () => fireEvent.click(screen.getByRole('button', { name: '保存并启动' }));
+  return { ...world, ...view, save, page, lastChat, chat };
+}
+
+describe('主 Agent 的原会话', () => {
+  it('opens the original unsent tab instead of the default conversation', async () => {
+    const { save, lastChat, shell } = await editRoute();
+    save();
+    await waitFor(() => expect(shell.navigate).toHaveBeenCalledExactlyOnceWith(lastChat));
+  });
+
+  it.each([uri, 'agent:alice:node:other'])('restores a known conversation only if it belongs to this Agent (%s)', async peer => {
+    const { save, chat, page, rerender, shell } = await editRoute();
+    const session = { documentId: 'c.history', conversationId: 'dc.send', lastMessageAtMs: 7, peer };
+    vi.spyOn(chat, 'getSnapshot').mockReturnValue({ ...chat.getSnapshot(), sessions: [session] });
+    rerender(page('alice', { page: 'chat', conversationId: session.documentId, focusMessageId: 'm.old' }));
+    save();
+    const expected = peer === uri ? { page: 'chat', conversationId: session.documentId } : { page: 'chat', targetUri: uri };
+    await waitFor(() => expect(shell.navigate).toHaveBeenCalledExactlyOnceWith(expected));
+  });
+
+  it('does not carry a draft to another peer', async () => {
+    const { save, lastChat, page, rerender, shell } = await editRoute();
+    rerender(page('alice', { ...lastChat, targetUri: 'agent:alice:node:other' }));
+    save();
+    await waitFor(() => expect(shell.navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', targetUri: uri }));
+  });
+
+  it('invalidates the open Pi approval after an account change with the same client and agent ID', async () => {
+    const { save, rerender, page, start, shell } = await editRoute('pi');
+    save();
+    const approve = await screen.findByRole('button', { name: '允许并启动' });
+    rerender(page('bob'));
+    await act(async () => { fireEvent.click(approve); });
+    expect(screen.queryByRole('button', { name: '允许并启动' })).toBeNull();
+    expect(start).not.toHaveBeenCalled();
+    expect(shell.navigate).not.toHaveBeenCalled();
+  });
+
+  it('does not offer another account the previous pending model write', async () => {
+    const { save, rerender, page, configureMember, start, shell, cellGet } = await editRoute();
+    let finish!: (value: AgentModelStatus) => void;
+    configureMember.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    save();
+    await waitFor(() => expect(configureMember).toHaveBeenCalledTimes(1));
+    rerender(page('bob'));
+    await waitFor(() => expect(cellGet).toHaveBeenCalledTimes(2));
+    await act(async () => { finish(unbound); });
+    expect(screen.queryByText('发布结果未知')).toBeNull();
+    expect(screen.getByRole('button', { name: '检查并发布' })).toBeEnabled();
+    expect(start).not.toHaveBeenCalled();
+    expect(shell.notify).not.toHaveBeenCalled();
+  });
+
+  it('ignores late startup confirmation for the previous account', async () => {
+    const { save, rerender, page, start, shell, list, online } = await editRoute();
+    let finish!: (outcome: AgentStartOutcome) => void;
+    start.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    save();
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    rerender(page('bob'));
+    list.mockResolvedValue([online]);
+    await act(async () => { finish({ accepted: true, running: true, warnings: [] }); });
+    expect(shell.toast).not.toHaveBeenCalled();
+    expect(shell.navigate).not.toHaveBeenCalled();
+  });
+});
 
 describe('主 Agent 首次保存并启动', () => {
   it('offers a choice, saves once, starts once and returns to the same chat after readback', async () => {
