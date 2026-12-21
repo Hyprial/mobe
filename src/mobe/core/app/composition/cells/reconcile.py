@@ -216,6 +216,19 @@ def member_launch_policy(app: Any, spec: Any) -> LaunchPolicy | None:
     return launch
 
 
+def member_full_access(app: Any, spec: Any) -> bool:
+    """Whether this launch runs outside the Codex sandbox: the main Agent's only (#1652)."""
+
+    if getattr(spec, "harness", None) != "codex":
+        return False
+    try:
+        agent = _agent_named(app, spec.name)
+    except Exception as error:  # noqa: BLE001 - keep the sandbox without a readable record
+        _log_policy(app, "warn", spec, "agent-unreadable", errorType=type(error).__name__)
+        return False
+    return getattr(agent, "is_main", False) is True
+
+
 def _resolve_launch_policy(app: Any, spec: Any) -> LaunchPolicy | None:
     policies = getattr(app, "_cell_member_policies", None)
     if isinstance(policies, MemberLaunchPolicies):

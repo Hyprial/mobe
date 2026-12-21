@@ -167,6 +167,24 @@ def test_worker_channel_preserves_home_and_route(worker_factory, monkeypatch, ha
     assert channel.actor == expected
 
 
+@pytest.mark.parametrize("headless", [True, False])
+def test_only_the_main_agent_s_codex_channel_has_full_access(worker_factory, headless):
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, factory = worker_factory
+    app.agents.create("worker")
+    main = app.agents.create("mobe")
+
+    def full_access(name, harness):
+        return factory(HarnessLaunchSpec(harness, name, headless)).full_access
+
+    assert full_access("mobe", "codex") is False
+    app.agents.mark_main(main.actor, expected_entity_token=main.entity_token)
+    assert full_access("mobe", "codex") is True
+    assert full_access("worker", "codex") is False
+    assert full_access("mobe", "pi") is False
+
+
 @pytest.mark.parametrize("minting", [True, False], ids=["stable-id", "legacy-name"])
 @pytest.mark.parametrize("member", ["worker", "editor", "copy editor"])
 def test_codex_client_uses_the_selected_worker_and_its_owning_home(
