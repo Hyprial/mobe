@@ -18,6 +18,7 @@ from .runtime.agents import (
     is_user_agent_cell, owned_harness_members, refuse_external_launch,
     refuse_foreign_owner_launch, require_agent_cell,
 )
+from .runtime.layout import cell_filename, kind_directory
 from .user_agent.admin import refuse_user_agent_method
 from .user_agent.local_target import canonical_user_end
 from .user_agent.naming import (
@@ -40,10 +41,12 @@ __all__ = [
     "agent_adapter_bindings_or_unknown",
     "canonical_user_end",
     "cell_cache_identity_conflict",
+    "cell_filename",
     "cell_observation",
     "committed_user_storage",
     "is_user_agent_address",
     "is_user_agent_cell",
+    "kind_directory",
     "open_identity_cache",
     "owned_harness_members",
     "refuse_external_launch",
