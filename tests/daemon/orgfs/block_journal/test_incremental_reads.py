@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+import threading
 from typing import Any, Iterator
 
 import pytest
@@ -198,3 +200,49 @@ def test_content_that_has_not_arrived_is_pending_and_keeps_the_cursor(node: Park
         assert (read.pending, read.full, dict(read.blocks)) == (False, False, {"b": "2"})
     finally:
         peer.close()
+
+
+def test_an_overflow_forgets_each_document_once_and_leaves_the_quiet_ones(
+    node: ParkedNode, space_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(journal, "KEYS_PER_SPACE", 4)
+    quiet = [group(f"quiet{index}") for index in range(20)]
+    for path in quiet:
+        create(node.fs, space_id, path, a="1")
+    logs = node.fs._registry(space_id).journal
+    logs.clear()
+    cursors = {path: _since(node.fs, space_id, None, path).cursor for path in quiet}
+    forgotten: list[Any] = []
+    forget = journal.KeyLog.forget
+
+    def counted(log: Any) -> None:
+        if log.keys or getattr(log, "sequence", 0):
+            forgotten.append(log)
+        forget(log)
+
+    monkeypatch.setattr(journal.KeyLog, "forget", counted)
+    for index in range(8):
+        create(node.fs, space_id, group(f"busy{index}"), a="1")
+        update(node.fs, space_id, group(f"busy{index}"), a="1", b="2", c="3")
+        assert logs.size == sum(len(log.keys) for log in logs.logs.values()) <= 4
+    assert len(forgotten) == len(set(map(id, forgotten))) == 6
+    assert not any(_since(node.fs, space_id, cursors[path], path).full for path in quiet)
+
+
+def test_the_read_takes_its_arguments_by_name(node: ParkedNode, space_id: str) -> None:
+    create(node.fs, space_id, G1, a="1")
+    first = node.fs.read_blocks_since(space_id=space_id, path=G1)
+    probe = SpaceLockProbe(node.fs, space_id)
+    update(node.fs, space_id, G1, a="2")
+    probe.reset()
+    read = node.fs.read_blocks_since(path=G1, cursor=first.cursor, space_id=space_id)
+    assert (read.full, dict(read.blocks)) == (False, {"a": "2"})
+    assert probe.count(threading.get_ident()) == 1
+
+
+def test_a_cursor_ahead_of_the_log_is_not_known(node: ParkedNode, space_id: str) -> None:
+    create(node.fs, space_id, G1, a="1")
+    ahead = replace(_since(node.fs, space_id, None).cursor, sequence=100)
+    update(node.fs, space_id, G1, a="2")
+    read = _since(node.fs, space_id, ahead)
+    assert read.full and dict(read.blocks) == {"a": "2"}

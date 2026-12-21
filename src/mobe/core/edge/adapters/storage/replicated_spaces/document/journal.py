@@ -47,7 +47,9 @@
 #   journal and starts a new ledger generation; readers take the same lock.
 # - A document past ``KEYS_PER_DOCUMENT`` loses its oldest names, which ends
 #   only the cursors older than those; past ``KEYS_PER_SPACE`` the documents
-#   used longest ago lose their whole log.
+#   used longest ago lose their whole log.  ``filled`` holds only the logs with
+#   names, so an overflow touches each victim once and no document that has not
+#   changed since it was read.
 # - Text and atomic JSON documents have no block log: every read is full.
 """Which documents and blocks a space's commits changed, and who wants to know."""
 
@@ -88,8 +90,9 @@ def described(error: BaseException) -> str:
 class KeyLog:
     """The changed keys of one block document, each with its latest sequence."""
 
-    def __init__(self, journal: "BlockJournal") -> None:
+    def __init__(self, journal: "BlockJournal", doc_id: str) -> None:
         self._journal = journal
+        self._doc_id = doc_id
         self.keys: OrderedDict[str, int] = OrderedDict()
         self.sequence = 0
         self.forget()
@@ -98,6 +101,7 @@ class KeyLog:
         """Drop every name; cursors taken before are no longer known."""
 
         self._journal.size -= len(self.keys)
+        self._journal.filled.pop(self._doc_id, None)
         self.keys.clear()
         self.epoch = object()
         self.start = self.sequence
@@ -111,6 +115,9 @@ class KeyLog:
         while len(self.keys) > KEYS_PER_DOCUMENT:
             _key, self.start = self.keys.popitem(last=False)
         self._journal.size += len(self.keys) - before
+        if self.keys:
+            self._journal.filled[self._doc_id] = self
+            self._journal.filled.move_to_end(self._doc_id)
 
     def record(self, event: Any) -> None:
         try:
@@ -124,7 +131,8 @@ class BlockJournal:
 
     def __init__(self) -> None:
         self.size = 0
-        self.logs: OrderedDict[str, KeyLog] = OrderedDict()
+        self.logs: dict[str, KeyLog] = {}
+        self.filled: OrderedDict[str, KeyLog] = OrderedDict()
 
     @contextmanager
     def recording(self, doc_id: str, doc: Doc) -> Iterator[None]:
@@ -162,20 +170,17 @@ class BlockJournal:
         self._trim()
 
     def _trim(self) -> None:
-        if self.size <= KEYS_PER_SPACE:
-            return
-        for log in tuple(self.logs.values()):
-            log.forget()
-            if self.size <= KEYS_PER_SPACE:
-                return
+        while self.size > KEYS_PER_SPACE and self.filled:
+            next(iter(self.filled.values())).forget()
 
     def log(self, doc_id: str) -> KeyLog:
         """The log of ``doc_id``, now the most recently used one."""
 
         log = self.logs.get(doc_id)
         if log is None:
-            log = self.logs[doc_id] = KeyLog(self)
-        self.logs.move_to_end(doc_id)
+            log = self.logs[doc_id] = KeyLog(self, doc_id)
+        if doc_id in self.filled:
+            self.filled.move_to_end(doc_id)
         return log
 
     def drop(self, doc_id: str) -> None:
@@ -186,6 +191,7 @@ class BlockJournal:
     def clear(self) -> None:
         self.size = 0
         self.logs.clear()
+        self.filled.clear()
 
 
 class ChangeLedger:
@@ -270,8 +276,11 @@ class FacadeChanges(DocumentChanges):
     def watch_documents(self, prefix: str, sink: DocumentSink) -> DocumentWatch:
         return self._document_feed.add(prefix, sink)
 
-    @_facade_locked
     def read_blocks_since(self, space_id: str, path: str, cursor: object | None = None) -> BlockRead:
+        return self._locked_blocks_since(space_id, path, cursor)
+
+    @_facade_locked
+    def _locked_blocks_since(self, space_id: str, path: str, cursor: object | None) -> BlockRead:
         space = self._space(space_id)
         node = self._one(space, path)
         if node.kind != "doc" or self._content_doc(space, node.doc_id, None) is None:
@@ -289,7 +298,7 @@ class FacadeChanges(DocumentChanges):
         known = (
             isinstance(cursor, _Cursor)
             and replace(cursor, sequence=log.sequence) == now
-            and log.start <= cursor.sequence
+            and log.start <= cursor.sequence <= log.sequence
         )
         if not known:
             return BlockRead(cursor=now, full=True, blocks=blocks.to_py(), removed=frozenset(), pending=False)
