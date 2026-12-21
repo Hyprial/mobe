@@ -25,9 +25,17 @@ def test_ten_creations_in_one_window_announce_twice_and_the_last_names_all(tmp_p
     node = Node(tmp_path)
     try:
         node.bind()
+        request, requested = node.runtime._request_announce, threading.Semaphore(0)  # noqa: SLF001 - a space is bound first
+
+        def counted(**options: bool) -> None:
+            request(**options)
+            requested.release()
+
+        node.runtime._request_announce = counted  # noqa: SLF001
         spaces = [node.create(f"space-{index}") for index in range(10)]
         for space_id in spaces:
             assert node.runtime._mesh(space_id) is not None  # noqa: SLF001 - what the first use does
+        assert all(requested.acquire(timeout=10) for _ in spaces)
         assert len(node.native.announces) == 1
         node.timers.fire()
         assert len(node.native.announces) == 2
