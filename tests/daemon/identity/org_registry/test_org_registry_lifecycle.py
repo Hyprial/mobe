@@ -18,8 +18,10 @@ def record(org_id=ORG_ID, *, default=False, address=None, uid=UID):
 
 
 def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID):
-    from mobe.core.app.daemon_wiring.onboarding import org_registry
+    from mobe.core.app.daemon_wiring.onboarding import org_registry, org_reregistration
 
+    monkeypatch.setattr(org_reregistration, "owned_organizations", lambda _: {})
+    monkeypatch.setattr(org_reregistration, "left_organization_ids", lambda _: set(left))
     monkeypatch.setattr(org_registry, "local_organizations", lambda _: local or {})
     monkeypatch.setattr(org_registry, "left_organization_ids", lambda _: set(left))
     monkeypatch.setattr(org_registry, "default_create_intent", lambda *_: intent)
@@ -454,7 +456,7 @@ def test_discovery_reports_outage_before_touching_local_state(monkeypatch):
     assert calls == []
 
 
-@pytest.mark.parametrize("outage", [None, "ordinary-join", "login"])
+@pytest.mark.parametrize("outage", [None, "missing-row", "ordinary-join", "login"])
 def test_ordinary_join_commits_before_index_and_preserves_state_on_failure(monkeypatch, outage):
     from contextlib import contextmanager
 
@@ -495,9 +497,9 @@ def test_ordinary_join_commits_before_index_and_preserves_state_on_failure(monke
         assert not actors.in_turn
         assert org_id in committed
         calls.append(("upsert", org_id))
-        if outage == "ordinary-join":
+        if outage == "missing-row":
             raise OrgRegistryUnavailable("organization-not-registered", remote_error="org_not_found")
-        if outage == "login":
+        if outage in {"ordinary-join", "login"}:
             raise OrgRegistryUnavailable("server-error")
 
     registry.upsert_self = upsert
@@ -508,8 +510,8 @@ def test_ordinary_join_commits_before_index_and_preserves_state_on_failure(monke
         with pytest.raises(DaemonRequestError) as raised:
             lifecycle.discover()
         assert raised.value.code == "ORG_REGISTRY_UNAVAILABLE"
-    elif outage:
-        with pytest.raises(DaemonRequestError, match="organization-not-registered") as raised:
+    elif outage == "ordinary-join":
+        with pytest.raises(DaemonRequestError, match="server-error") as raised:
             ipc.ipc_org_join(app, {"link": "ordinary-test-invite"})
         assert raised.value.code == "DAEMON_ERROR"
         assert raised.value.data is None
