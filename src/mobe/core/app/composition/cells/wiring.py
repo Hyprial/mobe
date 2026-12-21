@@ -83,6 +83,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from mobe.core.app.composition.cells.org_documents import OrgCellDocuments
 from mobe.core.domain.cells.actor import CellActorRegistry
 from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.model import is_authority
@@ -237,6 +238,7 @@ def _compose(app: Any) -> CellRuntime:
             identity=identity,
             writer_bindings=_no_writer_bindings,
             logger=getattr(app, "_log", None),
+            org_documents=OrgCellDocuments(fs, writer),
         )
         runtime.start()
     except BaseException:

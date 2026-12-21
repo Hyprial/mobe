@@ -6,7 +6,7 @@
 
 ## 准入与方法
 
-四个方法都是 daemon 的单次请求。IPC 和经会话 host 转发的 HTTP 请求遵循同一 `local-operator` 准入。沿用服务商管理的本机 IPC 来源和对端检查，拒绝 Agent、交互身份和请求自报的 `actor`、`sessionRef`，返回 `CALLER_NOT_AUTHORIZED`。调用进程不属于本机操作者拓扑（daemon 管理的进程或其后代）时返回 `LOCAL_OPERATOR_REQUIRED`，见 [本机操作者拓扑](../daemon-request/README.md#local-operator-topology)。回执编号不能代替准入。参数仅限下表列出的必填字段，不接受 URL、路径、命令、摘要或额外字段。参数不合法返回 `INVALID_ARGUMENT`，不启动安装。
+四个方法都是 daemon 的单次请求。IPC 和经会话 host 转发的 HTTP 请求遵循同一 `local-operator` 准入。沿用服务商管理的本机 IPC 来源检查：同一系统用户的本机进程都可调用，Agent 会话也可以；其他来源返回 `LOCAL_OPERATOR_REQUIRED`，见 [本机操作者](../daemon-request/README.md#local-operator-topology)。回执编号不能代替准入。参数仅限下表列出的必填字段，不接受 URL、路径、命令、摘要或额外字段。参数不合法返回 `INVALID_ARGUMENT`，不启动安装。
 
 | 方法 | 请求参数 | 返回值与重试 |
 | --- | --- | --- |

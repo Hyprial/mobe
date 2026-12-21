@@ -116,30 +116,33 @@ def test_default_command_reads_and_clears(
 
 
 @pytest.mark.parametrize(
-    "arguments",
+    "arguments,method,target",
     [
-        ("login", "claude", "--default", "--json"),
-        ("login", "claude", "--actor", "worker", "--default", "--json"),
-        ("default", "--clear", "--json"),
+        (("login", "claude", "--default", "--json"), "agent.provider.login", "agent:owner:node:self"),
+        (("login", "claude", "--actor", "worker", "--default", "--json"), "agent.provider.login", "worker"),
+        (("default", "--clear", "--json"), "agent.provider.default", None),
     ],
+    ids=["own", "named", "clear"],
 )
-def test_a_worker_shell_cannot_change_the_machine_default(
+def test_an_agent_session_changes_the_machine_default(
     operator_home: Path,
     capture: _Captured,
     monkeypatch: pytest.MonkeyPatch,
     arguments: tuple[str, ...],
+    method: str,
+    target: str | None,
 ) -> None:
     _seed_host_login(operator_home)
     monkeypatch.setenv("MOBE_WORKER_ACTOR", "agent:owner:node:self")
 
     result = _invoke(*arguments)
 
-    assert result.exit_code == 1, result.output
-    assert json.loads(result.stdout)["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-    assert capture.calls == []
+    assert result.exit_code == 0, result.output
+    assert [called for called, _ in capture.calls] == [method]
+    assert capture.calls[0][1].get("actor") == target
 
 
-def test_a_worker_shell_may_still_read_the_default(
+def test_an_agent_session_reads_the_default(
     operator_home: Path, capture: _Captured, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MOBE_WORKER_ACTOR", "agent:owner:node:self")

@@ -162,10 +162,11 @@ def _resolve_attach(app, params):
 def _check_operator_peer(app, peer_pid):
     """Refuse a viewer whose peer process is a terminal this daemon manages.
 
-    This is a process topology guard, not authorization: it keeps a managed
-    member terminal from attaching to itself and forming a loop.  R29 removed
-    caller classification by identity binding; this check stays (coordinator
-    2026-12-09).  The refusal carries LOCAL_OPERATOR_REQUIRED (#1582, KP-308).
+    This is a loop guard, not admission: a managed member terminal that
+    attached to itself would feed its own output back.  Owner methods admit
+    every local caller (#1637); this check stays because the loop is a
+    functional fault whoever the caller is.  It reads only the terminals the
+    connector holds.  The refusal carries LOCAL_OPERATOR_REQUIRED (KP-308).
     """
     connector = getattr(app, "_member_terminal_connector", None)
     if connector is not None and peer_pid is not None and connector.owns_peer(peer_pid):

@@ -4,9 +4,8 @@
 # - Treat daemon.proxy.test as an effect with write protections (mutates=True,
 #   retry="never"), accepting only expectedRevision and enforcing closed leg
 #   and verdict invariants in its result schema.
-# - Preauthorize via app._is_local_operator(params, trusted_message_origin)
-#   before parameter schema validation and fail closed when the origin is not
-#   ipc or the operator check is absent, returns false, or raises.
+# - Preauthorize before parameter schema validation: any local IPC caller is
+#   the operator, any other origin gets LOCAL_OPERATOR_REQUIRED (#1637).
 # - Keep edge free of core.app imports and class-name matching. The app.daemon_proxy port
 #   supplies the DaemonProxyRequests adapter which maps typed domain errors to
 #   DaemonRequestError, while unexpected exceptions fold to DAEMON_ERROR.
@@ -224,7 +223,7 @@ GET_SPEC = MethodSpec(
     result_schema=PROXY_RESULT,
     errors=(
         MethodError(
-            ipc_errors.CALLER_NOT_AUTHORIZED,
+            ipc_errors.LOCAL_OPERATOR_REQUIRED,
             description="Only an admitted local operator may read daemon proxy settings.",
         ),
         MethodError(
@@ -257,7 +256,7 @@ SET_SPEC = MethodSpec(
     result_schema=PROXY_RESULT,
     errors=(
         MethodError(
-            ipc_errors.CALLER_NOT_AUTHORIZED,
+            ipc_errors.LOCAL_OPERATOR_REQUIRED,
             description="Only an admitted local operator may change daemon proxy settings.",
         ),
         MethodError(
@@ -299,7 +298,7 @@ TEST_SPEC = MethodSpec(
     result_schema=TEST_RESULT,
     errors=(
         MethodError(
-            ipc_errors.CALLER_NOT_AUTHORIZED,
+            ipc_errors.LOCAL_OPERATOR_REQUIRED,
             description="Only an admitted local operator may test daemon proxy settings.",
         ),
         MethodError(
@@ -339,19 +338,9 @@ def preauthorize(
     *,
     trusted_message_origin: str | None = None,
 ) -> None:
-    """Require an admitted local operator before parameter schema validation."""
-    check = getattr(app, "_is_local_operator", None)
-    admitted = False
-    if callable(check):
-        try:
-            admitted = bool(check(params, trusted_message_origin))
-        except Exception:
-            admitted = False
-    if trusted_message_origin != "ipc" or not admitted:
-        raise DaemonRequestError(
-            ipc_errors.CALLER_NOT_AUTHORIZED,
-            "Daemon proxy methods require an admitted local operator.",
-        )
+    """Require the local IPC origin before parameter schema validation."""
+    del app, params
+    ipc_errors.require_local_operator(trusted_message_origin, "Daemon proxy methods require an admitted local operator.")
 
 
 def _port_method(app: Any, attr: str) -> Any:

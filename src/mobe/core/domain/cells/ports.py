@@ -59,6 +59,7 @@ from mobe.core.domain.cells.model import (
 )
 
 SpaceRole = Literal["org", "owner-home"]
+OrgDocumentState = Literal["present", "missing", "unknown"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,6 +234,16 @@ class SpaceRef:
     org: str | None = None
 
 
+class OrgDocumentsPort(Protocol):
+    """The owner's checks of the org cell document in its directory space."""
+
+    def deleted(self, space_id: str) -> bool | None: ...
+
+    def retirement(self, space_id: str, version: str) -> bool | None: ...
+
+    def tend(self, space_id: str, cell_id: str) -> OrgDocumentState: ...
+
+
 class CellSpacesPort(Protocol):
     def document_replica(self, space_id: str, node_id: str, version: str, content: str) -> str | None: ...
 
@@ -253,6 +264,8 @@ __all__ = [
     "CellSpec",
     "HealthHook",
     "IndexHook",
+    "OrgDocumentState",
+    "OrgDocumentsPort",
     "MemberTurnSet",
     "SpaceRef",
     "SpaceRole",

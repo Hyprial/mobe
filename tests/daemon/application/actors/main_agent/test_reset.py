@@ -7,7 +7,6 @@ import pytest
 from mobe.kernel import DaemonRequestError
 from tests.daemon.acceptance.acceptance_support import boot_like_services
 from tests.daemon.agent_directory.support import directory
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 

@@ -115,9 +115,18 @@ def _is_atomic_json(org: Org, user: str, path: str) -> bool:
     return block_map.is_atomic_json(doc)
 
 
-def test_concurrent_device_row_updates_keep_timestamp_valid(org: Org) -> None:
+def _write_atomic_row(org: Org, row: DirectoryDevice) -> str:
+    """A row as builds between #1323 and #1675 wrote it."""
+
+    path = directory_device_path(ALICE, row.device_id)
+    org.fs(ALICE).mkdir(org.space_id, f"directory/devices/{ALICE}")
+    org.fs(ALICE).write_text(org.space_id, path, record_text(row), create_only=True, atomic_json=True)
+    return path
+
+
+def test_concurrent_atomic_device_row_updates_keep_timestamp_valid(org: Org) -> None:
     row = device(ALICE, "shared-device", address="tcp://10.0.0.7:7447#base")
-    org.directory(ALICE).put_device(ORG, row)
+    _write_atomic_row(org, row)
     org.deliver()
     replica = clone_node(org[ALICE], org.space_id, principal(ALICE), "node-alice-clone")
     try:
@@ -159,7 +168,21 @@ def test_concurrent_device_row_updates_keep_timestamp_valid(org: Org) -> None:
         replica.close()
 
 
-def test_put_device_migrates_legacy_plain_json_row(org: Org) -> None:
+def test_put_device_keeps_an_atomic_row_atomic(org: Org) -> None:
+    row = device(ALICE, "atomic-device", address="tcp://10.0.0.7:7447#atomic")
+    path = _write_atomic_row(org, row)
+    org.deliver()
+
+    updated = replace(row, address="tcp://10.0.0.7:7447#updated")
+    org.directory(ALICE).put_device(ORG, updated)
+    org.deliver()
+
+    for user in (OWNER, ALICE, BOB):
+        assert json.loads(org.fs(user).read_text(org.space_id, path)[0]) == updated.as_record()
+        assert _is_atomic_json(org, user, path)
+
+
+def test_put_device_keeps_a_plain_json_row_plain(org: Org) -> None:
     row = device(ALICE, "legacy-device", address="tcp://10.0.0.7:7447#legacy")
     space_id = org.space_id
     path = directory_device_path(ALICE, row.device_id)
@@ -173,7 +196,7 @@ def test_put_device_migrates_legacy_plain_json_row(org: Org) -> None:
 
     for user in (OWNER, ALICE, BOB):
         assert json.loads(org.fs(user).read_text(space_id, path)[0]) == updated.as_record()
-        assert _is_atomic_json(org, user, path)
+        assert not _is_atomic_json(org, user, path)
 
 
 class _OwnerApp:
