@@ -155,13 +155,14 @@ class OrgRequestAdmission:
             verified_default_org_id=verified_default_org_id,
         )
 
-    def request(self, address, *, deadline_seconds, bound_principal=None):
-        return self._requester(deadline_seconds, bound_principal).request(address)
+    def request(self, address, *, deadline_seconds, bound_principal=None, declared_errors=()):
+        return self._requester(deadline_seconds, bound_principal, declared_errors).request(address)
 
-    def accept_invitation(self, link, *, deadline_seconds):
-        return self._requester(deadline_seconds).accept_invitation(link, wait=self.app.stop_event.wait)
+    def accept_invitation(self, link, *, deadline_seconds, declared_errors=()):
+        requester = self._requester(deadline_seconds, declared_errors=declared_errors)
+        return requester.accept_invitation(link, wait=self.app.stop_event.wait)
 
-    def _requester(self, deadline_seconds, bound_principal=None):
+    def _requester(self, deadline_seconds, bound_principal=None, declared_errors=()):
         entered = time.monotonic()
         if self.app.stop_event.is_set():
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "the daemon is stopping")
@@ -189,7 +190,7 @@ class OrgRequestAdmission:
             home=self.app.mobe_home, mailbox=mailbox, principal=current,
             derive_key=supervisor.derive_client_key,
             open_reply=supervisor.mailbox_open,
-            join=lambda link: join_approved_request(self.app, link),
+            join=lambda link: join_approved_request(self.app, link, declared_errors=declared_errors),
             budget=budget, log=self.app._log, replica_app=self.app,
         )
 

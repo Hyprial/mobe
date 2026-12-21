@@ -452,7 +452,9 @@ def ipc_org_join(
         port = getattr(app, "org_request_admission", None)
         if port is None or deadline_seconds is None:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Invitation service unavailable.")
-        return port.accept_invitation(link, deadline_seconds=deadline_seconds)
+        return port.accept_invitation(
+            link, deadline_seconds=deadline_seconds, declared_errors=declared_errors,
+        )
     try:
         return _join_and_settle(app, link)
     except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
