@@ -335,7 +335,7 @@ def test_pairing_cli_transports_public_records_and_explicit_fingerprints(owner_a
 
     for var in OWNER_KEY_WORKER_ENV:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(owner_app, "_owner_pairing", pairing, raising=False)
+    monkeypatch.setattr(owner_app, "owner_device_pairing", pairing)
     monkeypatch.setattr(type(get_services().runtime), "request", lambda _, method, params:
                         owner_app.handle(method, params, _trusted_message_origin="ipc"))
     runner = CliRunner()
@@ -402,7 +402,7 @@ def test_receiver_cli_passes_the_exact_vote_for_one_route_and_revision(owner_app
 
     for name in OWNER_KEY_WORKER_ENV:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(owner_app, "_owner_receiver", receiver, raising=False)
+    monkeypatch.setattr(owner_app, "owner_device_receiver", receiver)
     monkeypatch.setattr(type(get_services().runtime), "request", lambda _, method, params:
                         owner_app.handle(method, params, _trusted_message_origin="ipc"))
     runner = CliRunner()

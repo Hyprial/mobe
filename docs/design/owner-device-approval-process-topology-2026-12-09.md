@@ -9,7 +9,7 @@
 daemon 有两类本机请求只接受运维者本人发起，不接受受管 agent 发起：
 
 - 成员投递恢复：投递重试，以及 `memberDeliveries` 的投影（`src/mobe/core/app/application/messaging/inbox_surface/recovery.py`）。
-- owner 设备审批：`user.device.approve` 等设备成员关系操作（`src/mobe/core/app/application/wiring/services.py` 的 `_admit_owner_device`）。批准一台设备，就是让它获得 owner 的接收身份，所以这是本文最在意的资产。
+- owner 设备审批：`user.device.approve` 等设备成员关系操作（`src/mobe/core/app/application/wiring/services.py` 的 `admit_owner_device`）。批准一台设备，就是让它获得 owner 的接收身份，所以这是本文最在意的资产。
 
 两者共用 `src/mobe/core/edge/api/ipc/router.py` 的 `_is_local_operator`。成员终端 attach 的自环保护（`core/app/terminals/members.py` 的 `_check_operator_peer`）只用 connector 判定，不在本文范围。
 

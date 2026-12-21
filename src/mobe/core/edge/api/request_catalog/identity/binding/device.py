@@ -1,7 +1,12 @@
 """Local operator IPC admission for an exact signed owner device event."""
 
-from functools import partial
+from __future__ import annotations
 
+from collections.abc import Mapping
+from functools import partial
+from typing import Any
+
+from mobe.core.edge.api.ports import IdentityPort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 
@@ -58,8 +63,14 @@ _PROPOSAL = {"record": _object(_ORIGIN), "fingerprint": _FINGERPRINT}
 _CONFIRMED = {"record": _object({**_ORIGIN, "confirmation": _PROOF}), "fingerprint": _FINGERPRINT}
 
 
-def _pair(action, app, params, *, trusted_message_origin=None):
-    return app._owner_pairing(action, params)
+def _pair(
+    action: str,
+    app: IdentityPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    return app.owner_device_pairing(action, params)
 
 
 PAIRING_BINDINGS = tuple(
@@ -80,8 +91,14 @@ _CHOICE = {"adapter": _NAME, "route": _NAME, "expectRevision": _GENERATION,
 _APPROVALS = {"type": "object", "propertyNames": _DEVICE, "additionalProperties": _PROOF}
 
 
-def _receiver(action, app, params, *, trusted_message_origin=None):
-    return app._owner_receiver(action, params)
+def _receiver(
+    action: str,
+    app: IdentityPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    return app.owner_device_receiver(action, params)
 
 
 RECEIVER_BINDINGS = (
@@ -92,9 +109,20 @@ RECEIVER_BINDINGS = (
 )
 
 
-def admit(app, params, *, trusted_message_origin=None):
-    app._admit_owner_device(params, trusted_message_origin)
+def admit(
+    app: IdentityPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> None:
+    app.admit_owner_device(params, trusted_message_origin)
 
 
-def handle(app, params, *, mutates, trusted_message_origin=None):
-    return app._local_owner_device_state(params, refresh_after_write=mutates)
+def handle(
+    app: IdentityPort,
+    params: Mapping[str, Any],
+    *,
+    mutates: bool,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    return app.local_owner_device_state(params, refresh_after_write=mutates)

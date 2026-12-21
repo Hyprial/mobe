@@ -168,10 +168,10 @@ class _WiringServicesMixin:
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Owner profile requires local operator IPC.")
         return owner_profile(self, params)
 
-    def _admit_owner_device(self, params, origin):
+    def admit_owner_device(self, params, origin):
         self._require_local_operator(params, origin, "Device membership requires local operator IPC.")
 
-    def _local_owner_device_state(self, params, *, refresh_after_write):
+    def local_owner_device_state(self, params, *, refresh_after_write):
         from mobe.core.app.composition.cell_delivery.approval import local_device_state
 
         result = local_device_state(self, params)
@@ -198,7 +198,7 @@ class _WiringServicesMixin:
         endpoint = getattr(self, "_owner_device_endpoint", None)
         return endpoint.submit(request) if endpoint else None
 
-    def _owner_pairing(self, action, params):
+    def owner_device_pairing(self, action, params):
         from mobe.core.app.composition.cell_delivery.approval import owner_pairing
 
         result = owner_pairing(self, action, params)
@@ -206,7 +206,7 @@ class _WiringServicesMixin:
             endpoint.restore_feed()
         return result
 
-    def _owner_receiver(self, action, params):
+    def owner_device_receiver(self, action, params):
         from mobe.core.app.composition.cell_delivery.receiver.selection import owner_receiver
 
         result = owner_receiver(self, action, params)
