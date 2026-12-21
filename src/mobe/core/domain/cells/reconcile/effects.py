@@ -105,6 +105,7 @@ class LocalMemberLaunchFacts:
     model_binding: Mapping[str, object] | None = None
     binding_error: str | None = None
     headless: bool = True
+    waived_deny: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "command", tuple(self.command))
@@ -245,7 +246,10 @@ def resolve_member_desired_spec(
     if not facts.command:
         return None, f"missing-local-facts:{doc_member.name}:command"
     model = doc_member.model if doc_member.model is not None else facts.model
-    policy = resolve_member_policy(harness, doc_member.allow, doc_member.deny, headless=facts.headless)
+    policy = resolve_member_policy(
+        harness, doc_member.allow, doc_member.deny,
+        headless=facts.headless, waived_deny=facts.waived_deny,
+    )
     if policy is not None and not supports_policy(harness):
         return None, f"{REASON_POLICY_UNSUPPORTED}:{doc_member.name}:{harness}"
     launch = {

@@ -32,13 +32,10 @@ class StartupModels:
             return False
         binding = self.bindings.get(key)
         if spec.model_binding is None:
-            return binding is None and spec.model == agent.model and spec.model_provider == agent.provider
-        if binding is None or spec.model_binding != snapshot(binding):
+            return binding is None
+        if binding is None or spec.headless != (binding.configuration.mode == "headless"):
             return False
-        config = binding.configuration
-        if (spec.harness != config.harness or spec.model != config.model
-                or spec.headless != (config.mode == "headless")
-                or spec.model_provider != connection_provider(config)):
+        if spec != _with_binding(spec, binding):
             return False
         try:
             validate_cell(app, agent, member, binding)
@@ -103,6 +100,12 @@ def launch_row(app, agent, member, row):
             command=() if binary is None else (binary,),
             member=agent.actor if member == agent.uri else member,
         )
+    return _with_binding(row, binding)
+
+
+def _with_binding(row: HarnessLaunchSpec, binding) -> HarnessLaunchSpec:
+    """Project the selected member onto both launch rows and failed-start comparisons."""
+    config = binding.configuration
     return replace(
         row,
         harness=config.harness,
