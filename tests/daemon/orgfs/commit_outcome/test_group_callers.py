@@ -16,15 +16,22 @@
 # - ``conversations.read.mark`` is not in the read-after-save cases: it writes
 #   through ``PersonalState``, which #1672 changes.  A repeated mark sets the
 #   same position again.
+# - The late-content cases use a second node opened on a copy of the saved home.
+#   Its tree update arrives before its content, so the read after the save ends
+#   with ``pending`` and no error.  An answer built from the group's state is
+#   then unknown; ``message.send`` answers from its own entry and stays a success.
 """An undecidable commit reaches the caller of every group-message method."""
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 
+from mobe.core.domain.messaging.conversations.groups import GroupLog
+from mobe.core.domain.messaging.conversations.record.blocks import append_blocks
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import unknown_outcome
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
@@ -156,6 +163,81 @@ def test_a_failed_read_after_the_save_is_a_saved_write(golden_daemon, monkeypatc
 
     assert fired, "the fault was never reached"
     assert (raised.value.code, raised.value.data) == (UNKNOWN, {"commitState": "saved"})
+
+
+def _peer_writes_after_the_save(booted: Any, runtime: Any, tmp_path: Any, monkeypatch: Any) -> dict[str, Any]:
+    """A peer adds to the group just after the next append; ``docs`` lists what has arrived when it is read."""
+
+    seen: dict[str, Any] = {"docs": ()}
+    real = GroupLog.append
+
+    def append(log: Any, group: str, entries: Any, **kwargs: Any) -> Any:
+        result = real(log, group, entries, **kwargs)
+        if "sync" in seen:
+            return result
+        fs = booted.fs.inner
+        space, = (row.space_id for row in fs.spaces())
+        shutil.copytree(tmp_path / "home", tmp_path / "peer")
+        peer = runtime(tmp_path / "peer", node="node-peer", author=OWNER).facade
+        entry, = (row for row in entries[:1])
+        append_blocks(peer, space, group, {"peer-entry": entry.to_line().rstrip()})
+        source, target = peer.sync_host(space), fs.sync_host(space)
+        file, = (row for row in peer.listdir(space, "conversations") if group in row.name)
+
+        def sync(doc: str) -> None:
+            since = target.read_vectors((doc,)).get(doc, b"\x00")
+            update, vector = source.read_update(doc, since)
+            target.apply_remote(doc, update, vector, "node-peer")
+
+        seen.update(sync=sync, group=group, content=file.doc_id, saved=[row.entry_id for row in entries])
+        for doc in seen["docs"]:
+            sync(seen["content"] if doc == "content" else doc)
+        seen["pending"] = log.read_status(group).pending
+        return result
+
+    monkeypatch.setattr(GroupLog, "append", append)
+    return seen
+
+
+@pytest.mark.parametrize("late", [True, False], ids=["tree-only", "content-too"])
+@pytest.mark.parametrize("method", [
+    "conversations.create", "conversations.members.add", "conversations.members.remove", "message.send",
+])
+def test_an_answer_from_the_state_needs_the_whole_document(
+    golden_daemon, monkeypatch, runtime, tmp_path, method, late,
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    booted.fs.inner = runtime(tmp_path / "home", node="node-home", author=OWNER).facade
+    seeded = _seed(booted)
+    seen = _peer_writes_after_the_save(booted, runtime, tmp_path, monkeypatch)
+    seen["docs"] = ("tree",) if late else ("content", "tree")
+    before = {member["memberId"] for member in handle(
+        booted, "conversations.get", conversationId=seeded["group"])["members"]}
+
+    answer = error = None
+    try:
+        answer = CALLS[method](booted, seeded)
+    except DaemonRequestError as raised:
+        error = raised
+
+    assert seen["pending"] is late
+    if late and method != "message.send":
+        assert error is not None, answer
+        assert (error.code, error.data) == (UNKNOWN, {"commitState": "saved"})
+    else:
+        assert error is None and answer["ok"]
+    if method == "message.send":
+        assert answer["deliveries"][0]["messageId"] == seen["saved"][0]
+    if late:
+        seen["sync"](seen["content"])
+    members = {member["memberId"] for member in handle(
+        booted, "conversations.get", conversationId=seen["group"])["members"]}
+    assert members == {
+        "conversations.create": {OWNER, booted.agent_id("alpha")},
+        "conversations.members.add": before | {booted.agent_id("gamma")},
+        "conversations.members.remove": before - {booted.agent_id("beta")},
+        "message.send": before,
+    }[method]
 
 
 def test_a_saved_directory_does_not_make_the_conversation_saved(golden_daemon, monkeypatch) -> None:
