@@ -124,7 +124,7 @@ lifecycle 端口的两组线程（harness 与 agent）共用一处代码，所�
 
 ## 验收
 
-在安静主机上按 A-B-B-A 顺序比较，两种 actor 后端都跑，0 与 20 个 Agent，无 harness。macOS 与 Linux 各跑一次。
+在安静主机上按 A-B-B-A 顺序比较，只跑 native 后端（`reference-abi` 将[删除](native-only-actor-backend-2026-12-21.md)），0 与 20 个 Agent，无 harness。macOS 与 Linux 各跑一次。
 
 | 指标 | 通过线 |
 |---|---|
@@ -148,7 +148,7 @@ lifecycle 端口的两组线程（harness 与 agent）共用一处代码，所�
 
 ## 不在本文内
 
-- **effect 池合并与 actor M:N 调度：**后续各一个设计 PR。已定边界：线程按需增长，上限为今天的线程数；reference-abi 保持一个 actor 一条线程，线程数验收只看 native。
+- **effect 池合并与 actor M:N 调度：**后续各一个设计 PR。已定边界：线程按需增长，上限为今天的线程数；只针对 native，在 `reference-abi` [删除](native-only-actor-backend-2026-12-21.md)之后开始 M:N 调度。
 - free-threaded Python 实验排在 zenoh-rust N3 之后。
 
 ## UNKNOWN
