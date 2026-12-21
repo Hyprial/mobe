@@ -117,7 +117,7 @@ test("根安装脚本：可缓存但⛔ 不得 immutable（重跑 install-script
   }
 });
 
-for (const path of ["/release/stable.json", "/release/changelog.json"]) {
+for (const path of ["/release/stable.json", "/release/changelog.json", "/release/internal.json", "/release/nightly.json"]) {
   test(`${path} serves the current JSON with a short TTL on GET and HEAD`, async () => {
     const key = path.slice(1);
     const payload = '{"track":"stable"}';
@@ -134,7 +134,7 @@ for (const path of ["/release/stable.json", "/release/changelog.json"]) {
   });
 }
 
-test("release manifests accept only the two literal paths", async () => {
+test("release files directly under /release accept only the literal paths", async () => {
   const s = stubR2({});
   for (const path of [
     "/release", "/release/", "/release/other.json", "/release/internal/stable.json",
@@ -404,4 +404,94 @@ test("残余②：head() 也抛时 ⛔ 变成 Worker 崩溃（1101）⇒ 必须 
   const text = await r.text();
   assert.equal(text, "storage unavailable");
   assert.ok(!/token=leaky|head blew up/.test(text), `不得回显内部错误：${text}`);
+});
+
+const TRACK_MANIFEST_KEY = "release/internal/0.5.6.3+g0da9af5/release-manifest.json";
+const TRACK_MANIFEST_PATH = "/release/internal/0.5.6.3%2Bg0da9af5/release-manifest.json";
+
+test("track release manifests resolve with %2B or + and are served as immutable JSON", async () => {
+  const s = stubR2({ [TRACK_MANIFEST_KEY]: { bytes: bytes("{}"), etag: "m" } });
+  for (const path of [TRACK_MANIFEST_PATH, `/${TRACK_MANIFEST_KEY}`]) {
+    const response = await worker.fetch(new Request(`https://example.test${path}`), s as any);
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("content-type"), "application/json; charset=utf-8");
+    assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    assert.equal(await response.text(), "{}");
+  }
+  assert.deepEqual(s.calls, [TRACK_MANIFEST_KEY, TRACK_MANIFEST_KEY]);
+  assert.equal(
+    resolveKey("/release/nightly/0.5.5.5%2Bg96caf7d/release-manifest.json"),
+    "release/nightly/0.5.5.5+g96caf7d/release-manifest.json",
+  );
+});
+
+test("an unpublished track release answers 404, which the release orchestrator reads as not released", async () => {
+  for (const path of ["/release/internal.json", "/release/nightly.json", TRACK_MANIFEST_PATH]) {
+    for (const init of [{}, { method: "HEAD" }, { headers: { range: "bytes=0-15" } }]) {
+      const response = await worker.fetch(new Request(`https://example.test${path}`, init), stubR2({}) as any);
+      assert.equal(response.status, 404, path);
+      assert.equal(response.headers.get("cache-control"), null);
+    }
+  }
+});
+
+test("a storage failure on a track release path stays 503, never 404", async () => {
+  const RELEASES = { async get() { throw new Error("down"); }, async head() { throw new Error("down"); } };
+  for (const init of [{}, { headers: { range: "bytes=0-15" } }]) {
+    const response = await worker.fetch(new Request(`https://example.test${TRACK_MANIFEST_PATH}`, init), { RELEASES } as any);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("retry-after"), "1");
+  }
+});
+
+test("a missing stable manifest, wheel or desktop file still answers 503", async () => {
+  for (const path of ["/release/stable.json", "/release/changelog.json", "/wheel/internal/SHA256SUMS",
+                      "/desktop/internal/0.5.6.3%2Bg0da9af5/SHA256SUMS"]) {
+    const response = await worker.fetch(new Request(`https://example.test${path}`), stubR2({}) as any);
+    assert.equal(response.status, 503, path);
+  }
+});
+
+test("versioned desktop files resolve per track; SHA256SUMS keeps the short cache", async () => {
+  for (const [path, key] of [
+    ["/desktop/internal/0.5.6.3%2Bg0da9af5/a.dmg", "desktop/internal/0.5.6.3+g0da9af5/a.dmg"],
+    ["/desktop/nightly/0.5.5.5+g96caf7d/a.exe", "desktop/nightly/0.5.5.5+g96caf7d/a.exe"],
+    ["/desktop/stable/0.5.6/SHA256SUMS", "desktop/stable/0.5.6/SHA256SUMS"],
+  ]) {
+    assert.equal(resolveKey(path), key);
+    const response = await worker.fetch(new Request(`https://example.test${path}`), stubR2({ [key]: { bytes: bytes("x"), etag: "d" } }) as any);
+    assert.equal(response.status, 200, path);
+    assert.equal(
+      response.headers.get("cache-control"),
+      key.endsWith("SHA256SUMS") ? "public, max-age=60, must-revalidate" : "public, max-age=31536000, immutable",
+    );
+  }
+});
+
+test("every other shape under the new prefixes is 404 and never reaches R2", async () => {
+  const s = stubR2({});
+  for (const path of [
+    "/release/stable/0.5.6/release-manifest.json",
+    "/release/internal/0.5.6.3/release-manifest.json",
+    "/release/internal/0.5.6.3%2Bg0da9af/release-manifest.json",
+    "/release/internal/0.5.6.3%2Bg0DA9AF5/release-manifest.json",
+    "/release/internal/latest/release-manifest.json",
+    "/release/internal/0.5.6.3%2Bg0da9af5/other.json",
+    "/release/internal/0.5.6.3%2Bg0da9af5/release-manifest.json/",
+    "/release/internal/0.5.6.3%2Bg0da9af5/x/release-manifest.json",
+    "/release/internal/0.5.6.3%252Bg0da9af5/release-manifest.json",
+    "/release/internal/0.5.6.3%2Bg0da9af5/release-manifest%2Ejson",
+    "/release/internal%2F0.5.6.3%2Bg0da9af5/release-manifest.json",
+    "/release/internal%2Ejson",
+    "/desktop/beta/0.5.6/a.dmg",
+    "/desktop/internal/0.5.6.3/a.dmg",
+    "/desktop/stable/0.5.6%2Bg0da9af5/a.dmg",
+    "/desktop/internal/0.5.6.3%2Bg0da9af5/sub/a.dmg",
+    "/desktop/internal/0.5.6.3%2Bg0da9af5/",
+    "/wheel/internal/0.5.6.3%2Bg0da9af5/a.whl",
+  ]) {
+    const response = await worker.fetch(new Request(`https://example.test${path}`), s as any);
+    assert.equal(response.status, 404, path);
+  }
+  assert.deepEqual(s.calls, []);
 });
