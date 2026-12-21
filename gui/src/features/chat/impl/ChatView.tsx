@@ -60,7 +60,7 @@ function Outgoing({ model, actions, onAbandon }: ChatViewProps & { readonly onAb
   );
 }
 
-function Body({ model, actions }: { readonly model: ChatViewModel; readonly actions: ChatActions }) {
+function Body({ model, actions, mainAgent }: ChatViewProps) {
   switch (model.status) {
     case 'landing':
       return <EmptyState title="选择一个对话" description="从最近对话里打开一个，或从通讯录选择对象。" />;
@@ -70,6 +70,15 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
       return <ErrorState title="消息读取失败" message={model.error ?? '对话暂时读不到。'}
         retryable={actions.onRetryRead !== undefined} onRetry={actions.onRetryRead} />;
     case 'empty':
+      if (mainAgent?.harness && model.subject) {
+        return (
+          <div className="chat-starters">
+            <Avatar subject={model.subject.avatar} size={72} decorative />
+            <EmptyState title={mainAgent.harness.title}
+              description="选择 AI 程序和模型，启动后再提问。" />
+          </div>
+        );
+      }
       if (model.suggestions.length && model.subject) {
         return (
           <div className="chat-starters">
@@ -224,7 +233,7 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
         </div>
       )}
       <div className="chat-view__body">
-        <Body model={model} actions={actions} />
+        <Body model={model} actions={actions} mainAgent={mainAgent} />
       </div>
       <Outgoing model={model} actions={actions} onAbandon={abandon} />
       {closed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY}</p>}
