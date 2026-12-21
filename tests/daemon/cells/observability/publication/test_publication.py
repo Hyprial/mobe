@@ -71,8 +71,8 @@ def test_agent_status_uses_shared_run_projection_and_keeps_existing_fields(compo
 
     monkeypatch.setattr(harness.projection, "read_run_facts", counted)
     with app._worker_status_snapshot() as snapshot:
-        row = app._agent_status_json(app.agents.get("worker"))
-        again = app._agent_status_json(app.agents.get("worker"))
+        row = app.agent_status_json(app.agents.get("worker"))
+        again = app.agent_status_json(app.agents.get("worker"))
         assert row["runState"] == again["runState"] == snapshot.run_states[spec.actor]
         assert row["runState"]["state"] == "idle"
         assert row["uri"] == spec.actor

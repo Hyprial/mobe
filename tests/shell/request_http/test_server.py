@@ -422,7 +422,7 @@ def test_agent_start_conflict_preserves_declared_data_on_http(tmp_path, shape):
 
     def request_once(method, params, **kwargs):
         if method == "agent.start":
-            return METHOD_REGISTRY.invoke(SimpleNamespace(_ipc_agent_start=refuse), method, params)
+            return METHOD_REGISTRY.invoke(SimpleNamespace(start_agent=refuse), method, params)
         return fixtures(method, params, **kwargs)
 
     server = RequestHttpServer(_config(tmp_path), request_once=request_once)

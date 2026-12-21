@@ -241,6 +241,7 @@ class _GenerationOpsMixin:
         else:
             agent = self.registry.get(str(actor))
         version = self.version.bump() if provenance.changed else self.version.read()
+        affected = self.projection.affected(payload)
         _refresh_projection(self.projection, self.registry, self.liveness, version)
         base = AgentMutationCompleted(
             correlation_id=request.correlation_id,
@@ -254,6 +255,7 @@ class _GenerationOpsMixin:
                 else _agent_projection(agent, version, self.registry)
             ),
             binding=None if binding is None else _binding_projection(binding),
+            affected=affected if agent is None else (agent.actor,),
         )
         self._publish(
             LifecycleMutationCompleted(
@@ -616,7 +618,10 @@ class _GenerationOpsMixin:
         agent: Agent | None = None,
         binding: AgentBinding | None = None,
         refresh_projection: bool = True,
+        affected: tuple[str, ...] | None = None,
     ) -> None:
+        if affected is None:
+            affected = self.projection.affected(command) if agent is None else (agent.actor,)
         if refresh_projection:
             _refresh_projection(
                 self.projection,
@@ -637,6 +642,7 @@ class _GenerationOpsMixin:
                     else _agent_projection(agent, version, self.registry)
                 ),
                 binding=(None if binding is None else _binding_projection(binding)),
+                affected=affected,
             )
         )
     def _destroy_settled(

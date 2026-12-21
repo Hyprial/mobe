@@ -188,7 +188,7 @@ class LegacyApp:
         self.agents = agents
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def _handle_agent(self, method: str, params: dict[str, Any]) -> Any:
+    def agent_request(self, method: str, params: dict[str, Any]) -> Any:
         self.calls.append((method, params))
         if self.error is not None:
             raise self.error

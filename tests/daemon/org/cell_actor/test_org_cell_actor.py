@@ -110,7 +110,7 @@ class _OrgApp:
         )
         self._forwarding_supervisor.endpoints = lambda: None
         self._actor_hosts = ActorHostRegistry()
-        self.agents = SimpleNamespace(list=lambda: ())
+        self.agents = SimpleNamespace(list=lambda: (), agent_set_revision=lambda: 0)
         self.events: list[tuple[str, str, dict[str, Any]]] = []
         write_device_record(
             self.mobe_home,
