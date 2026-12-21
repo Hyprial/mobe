@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_ordered, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
-    ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, read_blocks, update_blocks,
+    ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, block_path, read_blocks, update_blocks,
 )
 from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable, after_save, record_failure
 from mobe.core.domain.messaging.conversations.record.kinds import (
@@ -33,6 +33,9 @@ class GroupPlacement(Protocol):
     def read_fs(self) -> Any: ...
 
     def read_spaces(self, fs: Any) -> Sequence[str]: ...
+
+    @property
+    def group_index(self) -> Any: ...
 
 
 def _require_group(group_id: str) -> None:
@@ -201,9 +204,19 @@ class GroupLog:
 
         try:
             fs = self._placement.read_fs()
+            return self.listed(fs, self._placement.read_spaces(fs))
+        except (RecordUnavailable, AssertionError):
+            raise
+        except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
+            raise record_failure(error) from error
+
+    def listed(self, fs: Any, spaces: Sequence[str]) -> tuple[str, ...]:
+        """Every group id that one of *spaces* has a file for."""
+
+        try:
             found = {
                 str(node.name).removesuffix(SUFFIX)
-                for space in self._placement.read_spaces(fs)
+                for space in spaces
                 for node in self._listing(fs, space, GROUPS_ROOT, recursive=False)
                 if node.kind == "doc" and node.name.endswith(SUFFIX)
                 and is_group_id_segment(node.name.removesuffix(SUFFIX))
@@ -213,6 +226,37 @@ class GroupLog:
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise record_failure(error) from error
         return tuple(sorted(found))
+
+    def holds(self, group_id: str) -> bool:
+        """Whether a readable home has a file for this one group."""
+
+        try:
+            fs = self._placement.read_fs()
+            return any(self._has_file(fs, space, group_id) for space in self._placement.read_spaces(fs))
+        except (RecordUnavailable, AssertionError):
+            raise
+        except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
+            raise record_failure(error) from error
+
+    @staticmethod
+    def _has_file(fs: Any, space: str, group_id: str) -> bool:
+        try:
+            return bool(fs.stat(space, block_path(group_id)).kind == "doc")
+        except StorageError as error:
+            if error.code == "unknown-doc":
+                return False
+            raise
+
+    def indexed(self) -> Any:
+        """The shared index over the spaces that are readable now."""
+
+        try:
+            fs = self._placement.read_fs()
+            return self._placement.group_index.view(self, fs, tuple(self._placement.read_spaces(fs)))
+        except (RecordUnavailable, AssertionError):
+            raise
+        except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
+            raise record_failure(error) from error
 
     def append(
         self, group_id: str, entries: Sequence[GroupEntry], *, feed_block_id: str | None = None,

@@ -1,3 +1,14 @@
+# Decisions (slice #1667, design group-share-incremental §2.3, §2.5):
+# - A wake reads the groups that the shared index reports as changed, and
+#   projects a group for a route only when its record or the route changed, or
+#   the resend is due.  ``settled`` holds that pair for each group and device;
+#   a refused or failed send leaves it unset, so the next wake tries again.
+# - The pin leaves out the authority device and the owners, so ``_identity``
+#   adds everything else a projection takes from a route.
+# - A group whose read failed stays in ``due`` and is not sent in that wake,
+#   like before; its cursor did not move.
+# - The check every ``CHECK_SECONDS`` reads whole documents.  A commit that
+#   lands during it moves the counter, and the group waits for the next one.
 """Serve only live group grants. Peers keep short-lived projections, never a second authority."""
 
 from __future__ import annotations
@@ -9,13 +20,17 @@ import threading
 import time
 
 from mobe.core.domain.messaging.interface import (
-    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER, RecordUnavailable, fold_group, ordered,
+    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER, RecordUnavailable, fold_group,
+    has_seat, ordered,
 )
 from mobe.kernel import canonical_user_uri, parse_agent_uri
 
 from ....subscription import notify_history
 from . import seats
 from .channel import FAILURES, GroupChannel
+
+RESEND_SECONDS = 20
+CHECK_SECONDS = 300
 
 
 def _owner(app):
@@ -72,6 +87,15 @@ def _project(read, route):
     return lines
 
 
+def _identity(route):
+    """Everything a projection takes from a route."""
+
+    return (
+        route.pin, seats.scope(route), seats.binding(route), route.view.get("authorityDeviceId"),
+        *(row[key] for row in (route.local, route.peer) for key in ("owner", "deviceId")),
+    )
+
+
 def _snapshot(app, route, cid, lines):
     if not isinstance(lines, list) or not lines or not seats.owns(app, route, route.peer["owner"]):
         return None
@@ -124,6 +148,12 @@ class GroupExchange:
         self.lock = threading.RLock()
         self.views = {}
         self.sent = {}
+        self.settled = {}
+        self.mark = None
+        self.due = set()
+        self.shared = {}
+        self.good = {}
+        self.started = self.checked = time.monotonic()
         self.worker = threading.Thread(target=self._run, name="mobe-group-share", daemon=True)
 
     def close(self):
@@ -165,18 +195,12 @@ class GroupExchange:
 
     def sync(self):
         self._prune_views()
-        log = self.local()
-        groups = []
-        for cid in log.groups():
-            if self.stop.is_set():
-                return
-            try:
-                read = log.read_status(cid)
-                if any(row.system and row.system.seat for row in read.entries):
-                    groups.append((cid, read))
-            except FAILURES as error:
-                self._delayed(type(error).__name__)
-        if not groups:
+        view = self.local().indexed()
+        failed = self._refresh(view)
+        if view.incremental and time.monotonic() - self.checked >= CHECK_SECONDS:
+            self._check(view)
+        groups = [(cid, read) for cid, read in sorted(self.shared.items()) if cid not in failed]
+        if self.stop.is_set() or not groups:
             return
         active = set()
         for route in seats.routes_for(self.app):
@@ -187,6 +211,7 @@ class GroupExchange:
                 active.add(pin)
                 if not seats.owns(self.app, route, self.app.owner):
                     continue
+                identity = _identity(route)
             except FAILURES as error:
                 self._delayed(type(error).__name__)
                 continue
@@ -194,29 +219,86 @@ class GroupExchange:
                 if self.stop.is_set():
                     return
                 try:
-                    self._sync_group(route, pin, cid, read)
+                    self._sync_group(route, pin, identity, cid, read)
                 except FAILURES as error:
                     self._delayed(type(error).__name__)
         self.sent = {key: data for key, data in self.sent.items() if key[1] in active}
+        self.settled = {key: done for key, done in self.settled.items()
+                        if key[1] in active and key[0] in self.shared}
 
-    def _sync_group(self, route, pin, cid, read):
+    def _refresh(self, view):
+        """Read the groups that changed since the last wake; the ids whose read failed."""
+
+        mark, changed = view.changed(self.mark)
+        if changed is None:
+            changed = view.groups()
+            self.shared = {cid: read for cid, read in self.shared.items() if cid in set(changed)}
+            self.due.intersection_update(changed)
+        self.due.update(changed)
+        self.mark = mark
+        for cid in sorted(self.due):
+            if self.stop.is_set():
+                break
+            try:
+                self._keep(cid, view.read(cid))
+                self.due.discard(cid)
+            except FAILURES as error:
+                self._delayed(type(error).__name__)
+        return frozenset(self.due)
+
+    def _keep(self, cid, record):
+        if record.shared:
+            self.shared[cid] = record.read
+        else:
+            self.shared.pop(cid, None)
+
+    def _check(self, view):
+        """Compare every record with a full read that uses no cursor and no key log."""
+
+        self.checked = time.monotonic()
+        groups = view.groups()
+        self.good = {cid: at for cid, at in self.good.items() if cid in set(groups)}
+        for cid in groups:
+            if self.stop.is_set():
+                return
+            try:
+                record = view.read(cid)
+                read = self.local().read_status(cid)
+                if view.is_current(cid, record) and (read if has_seat(read) else None) != record.read:
+                    self._keep(cid, view.rebuild(cid))
+                    self.app._log("warn", "conversations", "group.share_missed_change", groupId=cid)
+                self.good[cid] = time.monotonic()
+            except FAILURES as error:
+                self.app._log("warn", "conversations", "group.share_check_failed", groupId=cid,
+                              errorType=type(error).__name__,
+                              sinceGoodCheckSeconds=int(time.monotonic() - self.good.get(cid, self.started)))
+
+    def _sync_group(self, route, pin, identity, cid, read):
         key = (cid, pin)
+        previous, stamp = self.sent.get(key, (None, 0))
+        settled = self.settled.get(key)
+        if settled is not None and settled[0] is read and settled[1] == identity and (
+            previous is None or time.monotonic() - stamp < RESEND_SECONDS
+        ):
+            return
         data = _project(read, route)
         if not data:
-            if key in self.sent and not read.pending:
-                if self.channel.send(route, cid, "withdraw", []):
-                    del self.sent[key]
-                else:
+            if key in self.sent:
+                if read.pending:
+                    return
+                if not self.channel.send(route, cid, "withdraw", []):
                     self._delayed("WithdrawUnconfirmed")
+                    return
+                del self.sent[key]
+            self.settled[key] = read, identity
             return
         signature = hashlib.sha256("".join(data).encode()).digest()
-        previous, stamp = self.sent.get(key, (None, 0))
-        if previous == signature and time.monotonic() - stamp < 20:
-            return
-        if self.channel.send(route, cid, "snapshot", data):
+        if previous != signature or time.monotonic() - stamp >= RESEND_SECONDS:
+            if not self.channel.send(route, cid, "snapshot", data):
+                self._delayed("SnapshotUnconfirmed")
+                return
             self.sent[key] = signature, time.monotonic()
-        else:
-            self._delayed("SnapshotUnconfirmed")
+        self.settled[key] = read, identity
 
     def current(self):
         with self.lock:
@@ -250,7 +332,7 @@ class GroupExchange:
                 del self.views[cid]
             notify_history(self.app, cid, reset=True, membership=True)
             return True
-        if action != "snapshot" or cid in self.local().groups():
+        if action != "snapshot" or self.local().holds(cid):
             return False
         read = _snapshot(self.app, route, cid, data)
         if read is None:

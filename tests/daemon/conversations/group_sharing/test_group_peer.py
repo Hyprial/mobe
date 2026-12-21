@@ -9,12 +9,15 @@ import pytest
 from mobe.core.app.application.messaging.direct_users import peer
 from mobe.core.app.application.messaging.inbox_surface.groups import group_read_state, requests
 from mobe.core.app.composition.conversations import OwnerHomePlacement
+from mobe.core.domain.messaging.conversations.groups import GroupIndex, GroupLog
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.transport.transport import KeySpace
 from tests.daemon.conversations.group_messages.group_message_support import send
 from tests.daemon.conversations.group_sharing.test_remote_members import ADD, ADDRESS, BOT, _routes, _setup
 from tests.daemon.transport.inbox.test_direct_peer import Box, Bus
 from tests.support.golden.app import golden_daemon as golden_daemon
+
+NO_HOMES = SimpleNamespace(read_fs=lambda: None, read_spaces=lambda fs: (), group_index=GroupIndex())
 
 
 def _pair(boot, patch):
@@ -41,7 +44,7 @@ def _pair(boot, patch):
     guest._require_orgfs_runtime = lambda: SimpleNamespace(facade=SimpleNamespace(spaces=lambda: [directory]))
     owner_log = requests.group_log(boot.app)
     def local():
-        return SimpleNamespace(groups=lambda: ())
+        return GroupLog(placement=NO_HOMES)
 
     first = exchange.GroupExchange(peer.DirectMessages(boot.app, bus, KeySpace()), lambda: owner_log)
     second = exchange.GroupExchange(peer.DirectMessages(guest, bus, KeySpace()), local)

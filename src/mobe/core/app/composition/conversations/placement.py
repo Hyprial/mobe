@@ -36,6 +36,11 @@ Decision notes (slice GC1):
 - ``OwnerHomeGroupPlacement`` is the one ``GroupPlacement`` of the group
   log: a group of one owner lives in that owner's home, read as the union
   of homes and written to the lowest id, by the same rules as above.
+
+Decision notes (slice #1667):
+
+- The placement holds the daemon's one ``GroupIndex``, because it has the
+  same lifetime and the same facade: ``close`` ends the index with it.
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ from typing import Any
 
 from mobe.core.app.composition.cells import CellSpaces, local_author
 from mobe.core.domain.messaging.conversations import RecordUnavailable
+from mobe.core.domain.messaging.interface import GroupIndex
 
 
 class OwnerHomePlacement:
@@ -56,6 +62,12 @@ class OwnerHomePlacement:
         self._lock = threading.Lock()
         self._spaces: tuple[Any, CellSpaces] | None = None
         self._closed = False
+        self.group_index = GroupIndex(self._report)
+
+    def _report(self, level: str, event: str, **fields: Any) -> None:
+        log = getattr(self._app, "_log", None)
+        if callable(log):
+            log(level, "conversations", event, **fields)
 
     @property
     def closed(self) -> bool:
@@ -65,6 +77,7 @@ class OwnerHomePlacement:
         """Refuse every later OrgFS use; idempotent."""
 
         self._closed = True
+        self.group_index.close()
 
     def fs(self) -> Any:
         if self._closed:
@@ -147,6 +160,10 @@ class OwnerHomeGroupPlacement:
         self._participants = (authority,) if participants is None else tuple(sorted(set(participants)))
         if authority not in self._participants:
             raise ValueError("group authority must be a participant")
+
+    @property
+    def group_index(self) -> GroupIndex:
+        return self._homes.group_index
 
     def fs(self) -> Any:
         return self._homes.fs()

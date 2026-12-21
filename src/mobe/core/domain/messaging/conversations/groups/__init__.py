@@ -4,6 +4,7 @@ A pure model and its storage; nothing calls it yet.  The request methods,
 the send branch and delivery come in later slices.
 """
 
+from mobe.core.domain.messaging.conversations.groups.index import GroupIndex, has_seat
 from mobe.core.domain.messaging.conversations.groups.log import (
     GROUPS_ROOT,
     GroupLog,
@@ -45,6 +46,7 @@ __all__ = [
     "MEMBER_USER",
     "SYSTEM_EVENTS",
     "GroupEntry",
+    "GroupIndex",
     "GroupLog",
     "GroupMember",
     "GroupPlacement",
@@ -53,6 +55,7 @@ __all__ = [
     "ReplyTo",
     "SystemEvent",
     "fold_group",
+    "has_seat",
     "member_id_for",
     "ordered",
     "wake_members",
