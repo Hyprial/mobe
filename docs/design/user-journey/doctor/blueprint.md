@@ -13,7 +13,7 @@
 | 日志 | `mobe log` 在本机直接读结构化日志文件，不经 daemon，可按组件、级别、时间、Agent、对话、关联编号、事件筛选；GUI 经 `log.page` 读取，只有 `cursor`、`limit` | `src/mobe/cli/commands/log/`；`contract/daemon-request/openapi.json` |
 | Agent 排障 | `mobe agent list`、`mobe agent top`、`mobe agent unblock`、`mobe agent readiness`（要求 `--role developer\|pac`）、`mobe agent cell show`、`mobe agent tui attach`；其中 `agent.unblock`、`agent.readiness`、`top.inspect`、`ps` 是本机 IPC 方法，不在 GUI 契约里 | `mobe agent --help`；`src/mobe/core/edge/api/request_catalog/` |
 | skill | `skills/mobe/references/setup.md`「Diagnose without changing state」：先 `mobe version`、`mobe daemon status --json`、`mobe doctor --json`，再 `mobe log`；`--fix`、重启、升级、服务登记都要用户批准 | 同文件 |
-| 主 Agent | mobe 作为主 Agent 的对话与「以用户身份执行命令并先确认」尚未实现 | [AC 主 Agent](../agent-config/blueprint.md#主-agentmobe)；S6 #1530 |
+| 主 Agent | 主 Agent 默认带公开 skill（#1613），skill 要求改动前先在对话里问；以用户身份执行全部 `mobe` 命令尚未实现（#1637、#1652） | [AC 主 Agent](../agent-config/blueprint.md#主-agentmobe)；S6 #1530 |
 
 ## 用词
 
@@ -42,7 +42,7 @@
 
 ## mobe 的执行方式
 
-「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/`](../../../../skills/mobe/SKILL.md) 以登录用户的身份调用 `mobe` 命令（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)）。只读的检查（`doctor`、`daemon status`、`log`、`agent list`、`provider list`）不需要确认；`doctor --fix`、`daemon restart`、`daemon start`、`agent unblock`、`agent start`、服务登记和对外发送都先发确认请求，未经确认不加 `--yes`。
+「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/`](../../../../skills/mobe/SKILL.md) 以登录用户的身份调用 `mobe` 命令（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)）。只读的检查（`doctor`、`daemon status`、`log`、`agent list`、`provider list`）不需要确认；`doctor --fix`、`daemon restart`、`daemon start`、`agent unblock`、`agent start`、服务登记和对外发送都先在对话里问，用户同意后才执行，不擅自加 `--yes`。
 
 ### mobe 不能诊断自己的情况
 
@@ -88,8 +88,8 @@ mobe 收消息、思考、执行命令分别依赖 daemon、它自己的 harness
 - mobe：skill `skills/mobe/references/setup.md`「Diagnose without changing state」第 3 条；命令 `mobe doctor --fix`、`mobe daemon restart [--yes]`、`mobe daemon service install --yes`；服务文件无法认定归属时只转述手工命令，不替用户执行
 - 确认：逐项列出要做的事；重启 daemon 时列出会被中断的 Agent 回合，并说明 mobe 自己的回合也会中断
 - daemon：`upgrade.steps.run`（本机 IPC，不在 GUI 契约）；服务文件由 CLI 进程重写，不经 daemon；`daemon.restart` 在契约里只声明形状（`DECLARED_ONLY`）
-- 错误：有活动回合且未带 `--yes` 时，交互终端先问 yes/no，拒绝得 `RESTART_DECLINED`；`--json` 或非交互得 `RESTART_WOULD_INTERRUPT`（mobe 应先确认，再带 `--yes` 重跑）；修复中途断开以重新体检的结果为准，不重复执行
-- GUI：可修复的行带「修复」按钮，点击前显示同一张确认卡片；重启期间显示「正在重启」，恢复后自动重新体检
+- 错误：有活动回合且未带 `--yes` 时，交互终端先问 yes/no，拒绝得 `RESTART_DECLINED`；`--json` 或非交互得 `RESTART_WOULD_INTERRUPT`（mobe 应先在对话里问，用户同意后再带 `--yes` 重跑）；修复中途断开以重新体检的结果为准，不重复执行
+- GUI：可修复的行带「修复」按钮，点击后由 GUI 自己的确认对话框列出要做的事和影响；重启期间显示「正在重启」，恢复后自动重新体检
 - CLI：`mobe doctor --fix`；不能自动修复时给出手工命令（如服务文件无法认定归属时的 `launchctl bootout …` 与 `mobe daemon service install --yes`）
 - 手机：不适用
 - 缺口：DR-G3（GUI 没有修复入口）、DR-G11（重启 daemon 后结果回不到 mobe 的对话）
@@ -175,7 +175,7 @@ mobe 收消息、思考、执行命令分别依赖 daemon、它自己的 harness
 | DR-G5 | daemon | 模型目录读取失败不区分原因（见 [AC](../agent-config/journey.md) AC-3） | 与 `user.provider.models` 的错误码对齐 |
 | DR-G6 | CLI、GUI | 没有一键汇总的诊断信息 | `mobe doctor --report`（名字待定），GUI「复制诊断信息」读同一份 |
 | DR-G7 | CLI、skill | doctor 的 `daemon` 行下一步写 `mobe init`，本旅程和 `mobe daemon --help` 用 `mobe daemon start`；skill 只写「先问再启动」，没有给命令 | 统一为一条命令 |
-| DR-G8 | daemon、契约、GUI | GUI 不能解除 Agent 阻塞（`agent.unblock` 不在 GUI 契约） | 向本机 GUI 开放并走确认卡片 |
+| DR-G8 | daemon、契约、GUI | GUI 不能解除 Agent 阻塞（`agent.unblock` 不在 GUI 契约） | 向本机 GUI 开放，GUI 用自己的确认对话框说明影响 |
 | DR-G9 | CLI | `mobe agent readiness` 要求 `--role developer\|pac`，不能回答「为什么不回复」 | 无 `--role` 时只做通用检查，或由 `agent list` 给出原因 |
 | DR-G10 | daemon、契约、GUI | `log.page` 只有 `cursor`、`limit`；daemon 不可达时 GUI 读不到日志 | 增加级别、时间、Agent、对话筛选；不可达时宿主说明并给终端命令 |
 | DR-G11 | 主 Agent、GUI | mobe 发起 daemon 重启后，自己的回合被中断，结果回不到对话 | GUI 在 daemon 恢复后自动重新体检并在 mobe 的对话里显示结果 |
