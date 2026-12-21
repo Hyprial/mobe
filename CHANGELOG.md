@@ -44,6 +44,7 @@ All notable changes to mobe are documented here.
 - 模型网关未开放启停时，禁用服务商和密钥开关，并提示已验证的网关版本（#1248）。
 - 「重新读取成员身份」显示进度，并说明名册核验失败的原因（#1256）。
 - 本机 Agent 会话可以代用户执行原先仅限用户终端的操作（服务商与模型设置、用户密钥、设备批准、daemon 代理、删除与重置 Agent 等），对应的 `mobe` 命令不再拒绝 Agent 会话。来自其他设备或成员的请求仍会被拒绝，并返回 `LOCAL_OPERATOR_REQUIRED`（#1637）。
+- Agent 会话执行 `mobe message inbox` 时也能看到成员投递记录（`memberDeliveries`）。Windows 引导期不再核对 daemon 代理请求是否来自桌面应用，同一系统用户的本机进程都可以调用；该项尚未在 Windows 真机验证（#1637）。
 - CLI 给离线 Agent 发消息时提醒消息可能在等待，加入组织后提示等组织变为 `active` 再切换（#1227）。
 
 ### Fixed

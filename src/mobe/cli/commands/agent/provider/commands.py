@@ -148,15 +148,6 @@ def _pi_agent_dir(provider: str) -> Path | None:
     return Path(configured) if configured else None
 
 
-def _refuse_in_worker_shell(services: Any) -> None:
-    if _addressed_actor_or_none() is not None:
-        raise services.CliError(
-            codes.CALLER_NOT_AUTHORIZED,
-            "an agent shell may not change the machine's provider default; "
-            "run this from the operator's own shell",
-        )
-
-
 def _addressed_actor_or_none() -> str | None:
     return os.environ.get(_WORKER_ACTOR_ENV, "").strip() or None
 
@@ -279,8 +270,6 @@ def agent_provider_login(
 
     def operation() -> Any:
         services = get_services()
-        if make_default:
-            _refuse_in_worker_shell(services)
         target = actor or _addressed_actor_or_none()
         if target is None and not make_default:
             target = _addressed_actor(services)
@@ -390,8 +379,6 @@ def agent_provider_default(
 
     def operation() -> Any:
         services = get_services()
-        if clear:
-            _refuse_in_worker_shell(services)
         result = services.runtime.request(
             "agent.provider.default", {"clear": True} if clear else {}
         )
