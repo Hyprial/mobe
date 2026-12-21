@@ -1,6 +1,6 @@
 # native 成为唯一的 actor 后端
 
-当前状态：部分实现（#1677 的 CI 作业与环境说明，#1678 的使用者迁移；未实现：#1679）
+当前状态：已实现（#1677、#1678、#1679）
 
 2026-12-21 · #1676（父议题 #1540）· 实现：#1677、#1678、#1679 · [决策](../reference/decisions.md#d-native-only-backend) · [实测记录](../notes/native-only-backend-2026-12-21/README.md)
 

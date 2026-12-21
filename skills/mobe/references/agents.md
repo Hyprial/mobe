@@ -24,7 +24,7 @@ mobe agent create --name NAME --preferred-harness HARNESS --json
 
 Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. `--preferred-harness` sets the agent's default harness, which `mobe agent start` uses when no other is named. `create` also accepts `--provider` and `--model`, but those only record a preference; the model the agent actually uses is the one saved with `mobe agent model configure`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
 
-The product design makes one agent per device the **main agent**, shown as mobe at the top of the sidebar: created after sign-in without a harness, renamable, and never deleted (only stopped or reset). Until `mobe agent list --json` reports which agent is the main one, do not pick it by name alone; ask the user.
+Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`) or teleported to another device (`MAIN_AGENT_NOT_MOVABLE`).
 
 ## Choose the model
 
@@ -61,14 +61,21 @@ mobe agent stop NAME --json
 
 Run `stop` only when asked; it is not part of verifying a start. There is no restart command: after changing the harness or model, stop the agent and start it again, with the user's approval. Check `mobe agent start --help` before starting with a different configuration. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
 
-## Rename or delete
+## Rename, reset or delete
 
 ```text
 mobe agent rename NAME NEW_DISPLAY_NAME --json
+mobe agent reset NAME
 mobe agent destroy NAME --yes --json
 ```
 
-`rename` changes only the display name; the agent's ID, address and history stay. `destroy` permanently deletes the agent and cannot be undone: describe what will be lost and get the user's explicit confirmation for that agent first. Do not delete the main agent; stop it instead. A reset command for the main agent is designed but not available yet.
+`rename` changes only the display name; the agent's ID, address and history stay.
+
+`reset` returns an agent to the state of a freshly created main agent: it stops the agent and clears its harness choices, model bindings, launch settings, harness arguments and working directory. Its address, name, avatar, memory, conversations, groups and main-agent marker stay; pick a harness again afterwards. It works on every agent and is how the main agent, which cannot be deleted, goes back to no harness. The command shows what is cleared and kept and asks before it acts; a non-interactive run needs `--yes`, which you pass only after the user has confirmed that agent.
+
+`destroy` permanently deletes the agent and cannot be undone: describe what will be lost and get the user's explicit confirmation for that agent first. The main agent refuses with `MAIN_AGENT_UNDELETABLE`; reset or stop it instead.
+
+An agent session on the same host may run `reset` and `destroy` too, but only after telling the user exactly what will run and getting their yes in the conversation. The main agent can then run them itself. An ordinary member agent often cannot: its managed Claude session denies `mobe agent destroy`, and its Codex sandbox blocks the daemon connection. When a command is denied, give the user the exact command to run in their own terminal, or point them to the matching place in the mobe app.
 
 ## Reattach to an interactive session
 

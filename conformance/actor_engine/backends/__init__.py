@@ -4,29 +4,23 @@
 #   module is absent (raise, never skip).
 # - Native handler injection follows CL-2: the native module registers the
 #   conformance factories through the Rust-side register_native_factory when it
-#   is built with the test-only `conformance-handlers` feature; the Python
-#   backends register the same trampoline through their own twin channel.
+#   is built with the test-only `conformance-handlers` feature.
 # - conformance.env_panic_factory builds a trampoline, but panics at build()
 #   while the environment variable MOBE_CONFORMANCE_BUILD_PANIC is "1". It
 #   lets one case observe a native FACTORY panic at first start (SUP-10) and at
 #   restart (SUP-06, E-9) without process-global build counters.
-# - The Python trampoline's "panic" raises the backend's PanicException twin.
-#   The native module exports no such type, so a suite-local
-#   PanicException(BaseException) stands in whenever no twin was installed;
-#   py-handler cases on the native backend then still raise a BaseException
-#   named PanicException, never an IndexError.
-# - P8 removed the pykka adapter along with the shipped engine: the remaining
-#   adapters are the packaged reference module and the native extension, so no
-#   backend loads any mobe.kernel module (import-closure case).
+# - The Python trampoline serves the py-handler cases. The native module exports
+#   no panic type, so its "panic" raises the suite-local
+#   PanicException(BaseException), named like the one PyO3 raises.
+# - The backend loads no mobe.kernel module (import-closure case).
 """Backend selection for the actor engine conformance suite."""
 
 from __future__ import annotations
 
 import importlib
-import os
 from types import ModuleType
 
-BACKENDS = ("reference-abi", "native")
+BACKENDS = ("native",)
 NATIVE_MODULE = "mobe._core.actors"
 TRAMPOLINE = "conformance.trampoline"
 ENV_PANIC_FACTORY = "conformance.env_panic_factory"
@@ -40,7 +34,6 @@ REQUIRED_EXPORTS = (
     "ActorFailedError",
     "ActorSpawnError",
 )
-_MODULES = {"reference-abi": "backends.reference_abi"}
 
 
 class BackendLoadError(RuntimeError):
@@ -61,49 +54,21 @@ def check_abi(module: ModuleType) -> ModuleType:
 def load(name: str) -> ModuleType:
     if name not in BACKENDS:
         raise BackendLoadError(f"unknown backend {name!r}; choose one of {', '.join(BACKENDS)}")
-    target = NATIVE_MODULE if name == "native" else _MODULES[name]
     try:
-        module = importlib.import_module(target)
+        module = importlib.import_module(NATIVE_MODULE)
     except ImportError as exc:
-        raise BackendLoadError(f"backend {name!r}: cannot import {target} ({exc}); fail closed") from exc
-    check_abi(module)
-    if name != "native":
-        install_python_trampoline(module)
-    return module
+        raise BackendLoadError(f"backend {name!r}: cannot import {NATIVE_MODULE} ({exc}); fail closed") from exc
+    return check_abi(module)
 
 
 def trampoline(command: object) -> object:
     """Shared handler body: ``"panic"`` panics, callables run, data echoes."""
     if isinstance(command, str) and command == "panic":
-        raise _panic_type()("conformance panic")
+        raise PanicException("conformance panic")
     if callable(command):
         return command()
     return command
 
 
 class PanicException(BaseException):
-    """Suite-local panic stand-in used when the backend installs no twin."""
-
-
-_PANIC: list[type] = []
-
-
-def _panic_type() -> type:
-    return _PANIC[0] if _PANIC else PanicException
-
-
-def env_panic_build() -> object:
-    """Python twin of conformance.env_panic_factory's build()."""
-    if os.environ.get(BUILD_PANIC_ENV) == "1":
-        raise _panic_type()("conformance factory panic")
-    return trampoline
-
-
-def install_python_trampoline(module: ModuleType) -> None:
-    if not _PANIC:
-        _PANIC.append(module.PanicException)
-    for name, build in ((TRAMPOLINE, lambda: trampoline), (ENV_PANIC_FACTORY, env_panic_build)):
-        try:
-            module.register_native_factory(name, build)
-        except RuntimeError:
-            pass
+    """Suite-local panic raised by the Python trampoline."""

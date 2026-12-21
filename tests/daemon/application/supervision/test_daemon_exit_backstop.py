@@ -16,6 +16,11 @@ today and would have passed throughout the outage -- `_close()` always
 returned.  The defect lives strictly after it, so the test has to inject a
 thread that cannot be joined and then look at the *process*, not at any value
 the code returns.
+
+``_CHILD_LIMIT`` includes starting Python and importing the application, which
+took up to 13 s on a crowded CPU (#1837).  A backstop that does not fire never
+ends the child, and one armed with the default budget outlasts the limit, so
+the length of the limit does not weaken the tests.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import pytest
 # short enough to keep the negative control cheap.
 _BACKSTOP = 3.0
 _EXIT_CODE_STUCK = 75
+_CHILD_LIMIT = 60.0
 
 
 def _program(
@@ -322,6 +328,7 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
         from types import SimpleNamespace
         from mobe.core.app.application.startup import _StartupMixin
         from mobe.core.app.application.shutdown import _ShutdownMixin
+        import mobe.core.app.application.shutdown as shutdown
         import mobe.core.app.application.startup as startup
         from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
         from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
@@ -329,6 +336,7 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
 
         stage = CLOSE_STAGE
         startup.TEARDOWN_BUDGETED_SECONDS = 0.2 if stage == "generic" else 6.0
+        shutdown._EXIT_BACKSTOP_SECONDS = 600.0
 
         def blocked_join(timeout):
             if stage == "harness-drain":
@@ -383,7 +391,7 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
     ).replace("CLOSE_STAGE", repr(close_stage))
     try:
         result = subprocess.run(
-            [sys.executable, "-c", program], capture_output=True, text=True, timeout=14,
+            [sys.executable, "-c", program], capture_output=True, text=True, timeout=_CHILD_LIMIT,
         )
     except subprocess.TimeoutExpired as error:
         pytest.fail(f"run() left the blocked close without an exit backstop: {error.stderr!r}")
@@ -415,7 +423,7 @@ def test_rearm_supersedes_old_timer_and_new_timer_still_fires() -> None:
         """
     )
     result = subprocess.run(
-        [sys.executable, "-c", program], capture_output=True, text=True, timeout=8,
+        [sys.executable, "-c", program], capture_output=True, text=True, timeout=_CHILD_LIMIT,
     )
     assert result.returncode == _EXIT_CODE_STUCK, result.stderr
     assert "OLD_DEADLINE_PASSED" in result.stdout

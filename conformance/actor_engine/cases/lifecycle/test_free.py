@@ -16,29 +16,18 @@
 #     names a free-threaded interpreter. A subprocess of it puts env
 #     MOBE_CONFORMANCE_FT_PATH (optional) FIRST on sys.path, then the suite
 #     dir (never the repo `src/`, whose abi3 module cannot load there),
-#     imports the backend module (native: mobe._core.actors; reference:
-#     backends.reference_abi) and asserts sys._is_gil_enabled() is False
+#     imports mobe._core.actors and asserts sys._is_gil_enabled() is False
 #     before and after the import. The gating report covers ONLY the import
 #     (12: import must not crash nor re-enable the GIL); behaviour on
 #     free-threaded builds is not required to pass in v1 (12, D12), so this
 #     probe never builds an Engine. A non-free-threaded interpreter given as
 #     the option fails the case.
-#   * Without the option, reference-abi runs the import probe plus an
-#     Engine / ask / shutdown check on the current interpreter (a GIL build,
-#     where behaviour is required anyway) and asserts the import leaves the
-#     GIL state unchanged.
-#   * The subject of the free-threaded probe is the native module; P8 removed
-#     the pykka backend, so only reference-abi takes the current-interpreter
-#     probe.
-#   * Without the option, native is BLOCKED (HQ review): the native module's
+#   * Without the option, the case is BLOCKED (HQ review): the native module's
 #     free-threaded claim cannot be proven on a GIL build, so the case is
 #     reported explicitly unavailable: `pytest.skip("BLOCKED: ...")` with
 #     support.verdict.BLOCKED_PREFIX. The session verdict (conftest) turns
 #     that into CONFORMANCE VERDICT: BLOCKED with exit status 7 - never PASS,
 #     never a silent skip (any other skip makes the verdict FAIL).
-#   The current-interpreter probe never receives MOBE_CONFORMANCE_FT_PATH:
-#   that stage directory holds a bare `mobe` package (only `_core`) and
-#   would shadow the real one.
 #   PYTHON_GIL is removed from the child environment so it cannot mask the
 #   module's own declaration.
 """FREE: no GIL reliance under stress, no cross-actor serialization, free-threaded import."""
@@ -49,7 +38,6 @@ import json
 import os
 import random
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -234,56 +222,30 @@ print(json.dumps({"ft_build": ft_build, "before": before, "after_import": after_
                   "python": sys.version}), flush=True)
 """
 
-USE_PROBE = IMPORT_PROBE + r"""
-engine = module.Engine(policies={"fast": (3, 60.0, 0.02, 0.2, 0.0)}, jitter_seed=0,
-                       event_sink=lambda event: None, expected_error_type=LookupError)
-actor_id = engine.spawn("free-03", lambda: (lambda command: command() if callable(command) else command),
-                        4, "fast")
-value = engine.ask(actor_id, "free-03", lambda: 41 + 1, 5.0)
-stopped = engine.shutdown(5.0)
-print(json.dumps({"after": gil(), "value": value, "shutdown": stopped}), flush=True)
-"""
 
-TARGETS = {"native": backends.NATIVE_MODULE, "reference-abi": "backends.reference_abi"}
-
-
-def _probe(interpreter: str, backend_name: str, use: bool) -> dict:
-    """Run the import probe (plus the Engine use check when ``use``) in a fresh interpreter."""
-    probe = USE_PROBE if use else IMPORT_PROBE
-    code = probe.replace("SUITE", repr(str(SUITE))).replace("TARGET", repr(TARGETS[backend_name]))
+def _probe(interpreter: str) -> dict:
+    """Run the import probe in a fresh interpreter."""
+    code = IMPORT_PROBE.replace("SUITE", repr(str(SUITE))).replace("TARGET", repr(backends.NATIVE_MODULE))
     env = {key: value for key, value in os.environ.items() if key not in ("PYTHON_GIL", "PYTHONPATH")}
-    if use:
-        env.pop("MOBE_CONFORMANCE_FT_PATH", None)
     completed = subprocess.run([interpreter, "-c", code], cwd=str(SUITE), env=env, capture_output=True,
                                text=True, timeout=60)
     assert completed.returncode == 0, (f"FREE-03 probe failed under {interpreter} (rc={completed.returncode})\n"
                                        f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
-    lines = completed.stdout.strip().splitlines()
-    report = json.loads(lines[0])
+    report = json.loads(completed.stdout.strip().splitlines()[0])
     assert report["abi"] == 1
-    if use:
-        used = json.loads(lines[-1])
-        assert used["value"] == 42
-        assert used["shutdown"] is True
-        report.update(used)
     return report
 
 
 @case("FREE-03")
-def test_free_03_module_import_keeps_gil_disabled(pytestconfig: pytest.Config, backend_name: str) -> None:
+def test_free_03_module_import_keeps_gil_disabled(pytestconfig: pytest.Config) -> None:
     """Free-threaded interpreter: importing the module leaves the GIL disabled (fail closed)."""
     interpreter = pytestconfig.getoption("--free-threaded-python")
     if not interpreter:
-        if backend_name == "native":
-            pytest.skip(f"{BLOCKED_PREFIX} FREE-03 needs a free-threaded interpreter for the native "
-                        "backend and none was given: pass --free-threaded-python=PATH (or set "
-                        "MOBE_CONFORMANCE_FT_PYTHON, plus MOBE_CONFORMANCE_FT_PATH for a staged "
-                        "cp3xxt module); the free-threaded import claim is UNPROVEN on this run, not passed")
-        report = _probe(sys.executable, backend_name, use=True)
-        assert report["after_import"] == report["before"]
-        assert report["after"] == report["before"]
-        return
-    report = _probe(interpreter, backend_name, use=False)
+        pytest.skip(f"{BLOCKED_PREFIX} FREE-03 needs a free-threaded interpreter for the native "
+                    "backend and none was given: pass --free-threaded-python=PATH (or set "
+                    "MOBE_CONFORMANCE_FT_PYTHON, plus MOBE_CONFORMANCE_FT_PATH for a staged "
+                    "cp3xxt module); the free-threaded import claim is UNPROVEN on this run, not passed")
+    report = _probe(interpreter)
     assert report["ft_build"] is True, f"{interpreter} is not a free-threaded build: {report['python']}"
     assert report["before"] is False, report
     assert report["after_import"] is False, report

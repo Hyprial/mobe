@@ -337,6 +337,16 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   stderr-only stream errors retain the public contract in the contract documents.
 
 ### agent / worker / 消息
+- **主 Agent**：每台已登录设备一个（默认名 `mobe`），登录后由 daemon 创建、不带 harness。`mobe agent list --json` 中带 `"main": true`
+  的那一行就是它，`mobe agent list --main --json` 只列这一行。可改名、停止和 `mobe agent reset`，不能删除（`MAIN_AGENT_UNDELETABLE`），
+  不能 teleport（`MAIN_AGENT_NOT_MOVABLE`）。reset 适用于任何 agent，清掉 harness、模型绑定、启动设置、harness 参数与工作目录，
+  保留地址、名称、头像、记忆、会话、群组与主 Agent 标记。用法见公开 skill `skills/mobe/references/agents.md`「Rename, reset or delete」。
+- **Agent 会话以用户身份行事**：本机同一系统用户的调用方（含 agent 会话）都视为本机运维者，可直接运行设备、用户密钥、本机模型账号、
+  `mobe agent model`、`mobe agent reset`、`mobe agent destroy`、`mobe adapter remove`、`mobe message retry-member-delivery`、
+  `mobe daemon proxy` 等命令。不是从本机 IPC 来的请求（手机、组织对端与转发）以 `LOCAL_OPERATOR_REQUIRED` 拒绝。daemon 不检查用户是否同意：
+  删除、重置或改动账号前，先在对话里说明将执行什么并等用户同意，不擅自加 `--yes`。普通成员 agent 的受管 Claude 会话仍拒绝
+  `mobe agent destroy`、`mobe daemon`、`mobe init` 与 `mobe org fs`，受管 Codex 会话的沙箱会拦住 daemon 连接；
+  主 Agent 没有这两项限制（它在 Codex 下的命令不受沙箱限制，用户在启动参数里指定沙箱除外）。被拒时不要绕过，把完整命令交给用户运行。
 - Codex `skills/list` 的技能加载错误只产生提醒，不阻止 agent 启动；有错误的技能不会加载。
   查看启动结果的 `warnings` 或 daemon 日志的 `codex.skills.load_warning`，按脱敏后的错误原因修复。
   Squire 缺少 YAML frontmatter 时，没有自动修复命令。由用户手工补齐 frontmatter；自定义技能也须手工修复。
@@ -450,7 +460,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
     Codex/Pi 的 `agent create` 仍从本机登录复制，结果 `providerSeed.state` 为
     seeded/refused/not-configured，后两者在 stderr 给出修法。
     `mobe agent provider default [--clear]` 查/清默认。
-    ⛔ 不回溯已有 agent;`--preferred-harness` 与默认不同 ⇒ skipped;只有 operator shell 能改默认;
+    ⛔ 不回溯已有 agent;`--preferred-harness` 与默认不同 ⇒ skipped;只有本机调用方（含 agent 会话）能改默认;
     不给非本机 owner 的 agent 种入。
 - `mobe agent start claude|codex|pi|jev --name ... [--headless] --cwd ... -- <harness args>`
   Jev 使用打包的 headless worker。先 `mobe agent create --name NAME`，再运行

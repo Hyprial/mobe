@@ -1,9 +1,7 @@
 # Decision record (file header; no inline comments by repository rule):
-# - One adapter serves both ABI v1 modules: the packaged pure-Python
-#   reference_abi module and the PyO3 mobe._core.actors extension. It is
-#   the only ActorEngine implementation after P8 removed the shipped Python
-#   engine, so create_engine can choose a backend without changing the
-#   business-facing contract.
+# - This adapter serves the PyO3 mobe._core.actors extension through ABI v1.
+#   It is the only ActorEngine implementation; business code sees the port
+#   contract, never the ABI module.
 # - The ABI module owns mailboxes, threads, generations, timers, pools and
 #   supervision. This adapter owns only value translation and record lookup:
 #   policies become five-tuples, native event tuples become ActorEvent,
