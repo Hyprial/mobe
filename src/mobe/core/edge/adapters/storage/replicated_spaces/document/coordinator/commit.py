@@ -38,6 +38,38 @@
 #   (``_note_node``) instead of dropping the index, and a tree commit no
 #   longer drops it: every local tree change passes through ``_record_row``,
 #   and a failed commit rematerializes, which drops it (F3 profile).
+# Decision record (#1550 G1, design gui-polls-and-write-locks §B.5 item 5):
+# - ``BatchStore`` stands in for a space's ``StateStore`` while the lane
+#   worker runs a drained batch of write commands.  Each command's own
+#   ``commit`` is buffered, ``load`` answers disk plus the buffered updates of
+#   that document, and compaction waits until the merged batch is durable.
+#   ``merged`` folds the buffered batches into one ``Batch``: one update per
+#   document in first-touch order, deletes in order.  Updates are combined
+#   with ``pycrdt.merge_updates``, never by applying them to an empty ``Doc``:
+#   a batch holds diffs whose structs depend on earlier state, an empty Doc
+#   keeps those pending and ``get_update`` drops them (found by the reopen
+#   check of the multi-node batch test: tree rows lost after restart).
+# - A failure inside a buffered commit (``_recover_after_failure`` under a
+#   ``BatchStore``) only marks the batch poisoned and remembers the failing
+#   command's documents (they hold its partial change but no buffered update);
+#   the batch runner restores the real store, reloads every touched and
+#   remembered document and reruns the drained
+#   commands one at a time, so the reload never mixes disk with buffered state.
+#   An append to a document the same batch already deleted would reorder the
+#   merged batch, so it poisons the batch the same way.
+# - Per batch, not per command (lead, 2026-12-21: keep in-batch work
+#   minimal): ``_after_local_commit`` under a ``BatchStore`` keeps only the
+#   in-memory steps later commands of the batch read (staged meta/tree,
+#   coverage marks, dropped documents, member refresh) and records the local
+#   updates; the vector table, the publication and compaction happen once in
+#   ``_flush_batch`` after the merged batch is durable.  Only local updates
+#   are published (merged per document), so a remote update applied in the
+#   same batch is never echoed back to peers.
+# - ``_flush_batch`` commits the merged batch once; on failure it recovers
+#   every touched document like a failed single commit and returns the mapped
+#   error for every caller of the batch.  ``_stored_text`` (G3, §B.5 item 6)
+#   rebuilds a written document from the store alone after the durable commit
+#   and returns its text only when it equals the live document.
 """Local commit path of the state host (design §2.5, §3.3)."""
 
 from __future__ import annotations
@@ -48,6 +80,7 @@ from typing import Any, Callable, Iterable, Mapping
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import (
+    _ContentDocument,
     _FacadeEffectResult,
     _Node,
     _Space,
@@ -66,12 +99,79 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     tree_row_wire,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch
+from pycrdt import merge_updates
 
 
 @dataclass(frozen=True, slots=True)
 class _Publish:
     space_id: str
     items: tuple[tuple[str, bytes, bytes], ...]
+
+
+class BatchStore:
+    """A space's ``StateStore`` while one drained batch of commands runs."""
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+        self.space_id = store.space_id
+        self.recovered_batch = store.recovered_batch
+        self.poisoned = False
+        self._failed: list[str] = []
+        self._updates: dict[str, list[bytes]] = {}
+        self._deletes: list[str] = []
+        self.local: dict[str, list[bytes]] = {}
+
+    @property
+    def touched(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((*self._updates, *self._deletes, *self._failed)))
+
+    def poison(self, doc_ids: tuple[str, ...]) -> None:
+        self.poisoned = True
+        self._failed.extend(doc_ids)
+
+    def load(self, doc_id: str) -> bytes | None:
+        if doc_id in self._deletes:
+            return None
+        base = self.store.load(doc_id)
+        parts = ([base] if base else []) + self._updates.get(doc_id, [])
+        return merge_updates(*parts) if parts else None
+
+    def commit(self, batch: Batch) -> None:
+        if any(doc_id in self._deletes for doc_id, _update in batch.appends):
+            self.poisoned = True
+            raise RuntimeError("a batched command wrote a document the batch deleted")
+        for doc_id, update in batch.appends:
+            self._updates.setdefault(doc_id, []).append(update)
+        for doc_id in batch.deletes:
+            self._updates.pop(doc_id, None)
+            if doc_id not in self._deletes:
+                self._deletes.append(doc_id)
+
+    def needs_compaction(self, doc_id: str) -> bool:
+        return False
+
+    def compact(self, doc_id: str, state: bytes | None = None) -> None:
+        raise RuntimeError("compaction waits for the batch to be durable")
+
+    def close(self) -> None:
+        raise RuntimeError("a batching store is never closed")
+
+    def note_local(self, appends: tuple[tuple[str, bytes], ...]) -> None:
+        for doc_id, update in appends:
+            self.local.setdefault(doc_id, []).append(update)
+
+    def local_appends(self) -> tuple[tuple[str, bytes], ...]:
+        return tuple(
+            (doc_id, merge_updates(*parts))
+            for doc_id, parts in self.local.items()
+            if doc_id not in self._deletes and parts
+        )
+
+    def merged(self) -> Batch:
+        appends = tuple(
+            (doc_id, merge_updates(*parts)) for doc_id, parts in self._updates.items() if parts
+        )
+        return Batch(appends=appends, deletes=tuple(self._deletes))
 
 
 def row_value(node: _Node, batch: str | None) -> dict[str, Any]:
@@ -241,9 +341,53 @@ class StateCommit:
         self._commit(space, "tree", apply)
         self._finish(space, affected, changed, old_paths=old_paths)
 
+    def _open_batch_store(self, space_id: str) -> tuple[DocRegistry, BatchStore] | None:
+        with self._lock:
+            registry = self._registries.get(space_id)
+        if registry is None or registry.broken or isinstance(registry.store, BatchStore):
+            return None
+        buffer = BatchStore(registry.store)
+        registry.store = buffer
+        return registry, buffer
+
+    def _close_batch_store(self, registry: DocRegistry, buffer: BatchStore) -> None:
+        if registry.store is buffer:
+            registry.store = buffer.store
+
+    def _flush_batch(
+        self, space: _Space, registry: DocRegistry, buffer: BatchStore
+    ) -> OrgFsError | None:
+        batch = buffer.merged()
+        try:
+            if batch.appends or batch.deletes:
+                registry.store.commit(batch)
+        except Exception as exc:
+            registry.stamps.clear()
+            self._recover_after_failure(space, registry, buffer.touched)
+            return self._commit_error(exc)
+        doc_ids = [doc_id for doc_id, _update in batch.appends]
+        registry.refresh_vectors(doc_ids)
+        registry.forget_vectors(list(batch.deletes))
+        self._defer_publication(space, registry, buffer.local_appends())
+        self._maybe_compact(registry, doc_ids)
+        return None
+
+    def _stored_text(self, registry: DocRegistry, doc_id: str) -> str | None:
+        try:
+            stored = _ContentDocument(
+                client_id=registry.client_id, update=registry.store.load(doc_id)
+            ).value()
+            live = registry.content(doc_id).value()
+        except Exception:
+            return None
+        return stored if stored == live else None
+
     def _recover_after_failure(
         self, space: _Space, registry: DocRegistry, doc_ids: tuple[str, ...]
     ) -> None:
+        if isinstance(registry.store, BatchStore):
+            registry.store.poison(doc_ids)
+            return
         try:
             registry.reload(doc_ids)
         except Exception:
@@ -282,6 +426,7 @@ class StateCommit:
         appends: tuple[tuple[str, bytes], ...],
         deletes: tuple[str, ...],
     ) -> None:
+        batching = registry.store if isinstance(registry.store, BatchStore) else None
         registry.generation += 1
         doc_ids = [doc_id for doc_id, _update in appends]
         for doc_id, update in appends:
@@ -289,18 +434,24 @@ class StateCommit:
                 registry.staged_meta.apply(update)
             elif doc_id == "tree":
                 registry.staged_tree.apply(update)
-        registry.refresh_vectors(doc_ids)
+        if batching is None:
+            registry.refresh_vectors(doc_ids)
         for doc_id in deletes:
             registry.drop(doc_id)
-        registry.forget_vectors(list(deletes))
+        if batching is None:
+            registry.forget_vectors(list(deletes))
         content = [doc_id for doc_id in doc_ids if doc_id not in ("meta", "tree")]
         if content:
             self._recheck(space, registry, content)
-        self._defer_publication(space, registry, appends)
+        if batching is None:
+            self._defer_publication(space, registry, appends)
+        else:
+            batching.note_local(appends)
         if "meta" in doc_ids:
             self._refresh_members(space)
             self._notify_meta_watchers(space)
-        self._maybe_compact(registry, doc_ids)
+        if batching is None:
+            self._maybe_compact(registry, doc_ids)
 
     def _defer_publication(
         self, space: _Space, registry: DocRegistry, appends: tuple[tuple[str, bytes], ...]
@@ -425,4 +576,4 @@ class StateCommit:
         return closed
 
 
-__all__ = ["StateCommit", "_Publish", "row_value"]
+__all__ = ["BatchStore", "StateCommit", "_Publish", "row_value"]

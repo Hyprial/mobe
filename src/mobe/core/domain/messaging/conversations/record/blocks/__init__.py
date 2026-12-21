@@ -45,6 +45,13 @@
 #   of jitter) within ADMISSION_DEADLINE_SECONDS of holding the slot, stopped
 #   at once on _effect_closed; after the budget the last resource-exhausted is
 #   raised unchanged.
+# Stored-value reply (#1550 G3, design §B.5 item 6): when the facade offers
+# ``write_text_stored`` the write's reply carries the text the space actor
+# rebuilt from the durable store after the commit, so the caller checks its
+# written keys against that text and skips its own read round trip.  A reply
+# without text, or a facade without the method (test fakes, wrappers), falls
+# back to the real durable read through ``read_blocks``; only exactly stored
+# content ever passes the read-back check.
 """One OrgFS content CRDT per conversation, shared by direct and group writes.
 
 Values are individually serialized so a concurrent change to a different
@@ -343,11 +350,15 @@ def _commit_blocks(
             if error.code != "invalid-argument":
                 raise
     guards = {"guards": tuple(scope.versions.items())} if scope.versions else {}
-    fs.write_text(
-        space, path, json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
-        blocks=True, expect_version=version, create_only=version is None, **guards,
-    )
-    stored = read_blocks(fs, space, conversation_id)
+    body = json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    options = {"blocks": True, "expect_version": version, "create_only": version is None, **guards}
+    write_stored = getattr(fs, "write_text_stored", None)
+    if callable(write_stored):
+        text = getattr(write_stored(space, path, body, **options), "text", None)
+    else:
+        fs.write_text(space, path, body, **options)
+        text = None
+    stored = read_blocks(fs, space, conversation_id) if text is None else decode_blocks(text)
     if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
         raise RecordUnavailable("block-read-back-mismatch")
     return stored
