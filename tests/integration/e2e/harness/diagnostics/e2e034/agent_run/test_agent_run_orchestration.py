@@ -213,7 +213,6 @@ def test_scrubbed_gui_and_browser_environments_exclude_secrets_and_owner_overrid
         "MOBE_OWNER": "forbidden-owner",
         "MOBE_USER_ID": "ou_forbidden",
         "MOBE_NODE_ID": "d.forbidden",
-        "MOBE_ACTOR_BACKEND": "reference-abi",
         "MOBE_BROWSER_EXECUTABLE": "/opt/chromium",
         "PLAYWRIGHT_BROWSERS_PATH": "/opt/ms-playwright",
         "HTTPS_PROXY": "http://proxy.invalid:8080",
@@ -231,14 +230,13 @@ def test_scrubbed_gui_and_browser_environments_exclude_secrets_and_owner_overrid
     assert gui_env["HARNESS_STATE_DIR"] == str(tmp_path / "d-home" / "state")
     assert gui_env["MOBE_SERVICE_AUTOINSTALL"] == "0"
     assert gui_env["MOBE_DAEMON_AUTOSTART"] == "0"
-    assert gui_env["MOBE_ACTOR_BACKEND"] == "reference-abi"
 
     b_root = tmp_path / "browser-root"
     browser_env = agent_mod["build_browser_child_env"](b_root, base_env=host_env)
     for forbidden in (
         "MOBE_OWNER", "MOBE_USER_ID", "MOBE_NODE_ID", "MOBE_HOME",
         "MOBE_STAGING_ACCOUNTS_JSON", "MOBE_STAGING_IMAP_JSON", "MOBE_STAGING_ISSUER",
-        "MOBE_PROD_ISSUER", "MOBE_ACTOR_BACKEND", "HTTPS_PROXY", "HARNESS_SECRET",
+        "MOBE_PROD_ISSUER", "HTTPS_PROXY", "HARNESS_SECRET",
     ):
         assert forbidden not in browser_env
     assert browser_env["MOBE_BROWSER_EXECUTABLE"] == "/opt/chromium"

@@ -102,7 +102,7 @@
 | <a id="d-pac-model"></a>普通 workflow 和 routine 编译时拦截不兼容模型 | 2026-12-05 合入 | [现行契约](../../contract/cli/README.md) | 已退役 | PAC 编译和启动 | 保留形状校验、扩展准入和 tier 上限 |
 | <a id="d-pac-owner"></a>以短名指派 PAC owner | 2026-09-14 | [设计记录](../design/design-pac-owner-full-uri.md) | 已退役 | PAC 编排 | 使用完整 URI |
 | <a id="d-pac"></a>声明式 workflow 统一编译到 PAC 图 | 2026-09-23 | [设计记录](../design/spec-pac-workflow-unification.md) | 生效中 | workflow、routine | 旧概念稿只追溯原意 |
-| <a id="d-cli-version-config-get"></a>`mobe --version`（及 `-V`）就是 `mobe version`；`mobe config get [<key>]` 读回 `config set` 能写的全部键，经 daemon 的 `config.get`（只读、仅本机操作者经 IPC、不对 HTTP 暴露），由 `MaintenancePort.config_get` 实现 | 2026-12-20 | owner 裁定「mobe config get 按道理应该有，--version 也指向 mobe version」，#1452 | 生效中 | `mobe` 根组、`mobe config get`、`config.get`、`core/edge/api/ports/maintenance.py` | 只改写首个参数；读不出的键值为 null 并列入 `invalid`；`updateTrack` 在 init 前与 `config set` 一样只读安装回执 |
+| <a id="d-cli-version-config-get"></a>`mobe --version`（及 `-V`）就是 `mobe version`；`mobe config get [<key>]` 读回 `config set` 能写的全部键，经 daemon 的 `config.get`（只读、仅本机操作者经 IPC、不对 HTTP 暴露），由 `MaintenancePort.config_get` 实现 | 2026-12-20 | owner 裁定「mobe config get 按道理应该有，--version 也指向 mobe version」，#1452 | 生效中 | `mobe` 根组、`mobe config get`、`config.get`、`core/edge/api/ports/node/maintenance.py` | 只改写首个参数；读不出的键值为 null 并列入 `invalid`；`updateTrack` 在 init 前与 `config set` 一样只读安装回执 |
 
 ## GUI、发布与运行环境
 
@@ -164,6 +164,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-device-record-format"></a>设备记录能读纯文本与整值 JSON 两种文档，新记录和已有的纯文本记录写纯文本，已是整值的记录保持整值；等能读两种文档的版本成为最低支持稳定版后，才恢复写整值 | 2026-12-21 | 协调者裁定（#1675），暂缓 #1323、#1500 的写入部分 | 生效中 | `core/domain/cells/kinds/org/network/directory.py` 的 `put_device` | v0.5.6.2 在同步准入时拒绝整值文档，其设备会看不到写入方；`84802b5` 起的 internal 构建已写过整值，这些记录在 v0.5.6.2 上仍不可见。代价见 KP-481，恢复见 #1735 |
 | <a id="d-conversation-write-lock"></a>会话块写入按会话加锁，去掉全局 `_FILE_LOCK`；space 仍是唯一写者；先减少排在提交后的读取（缓存归属解析、单次持锁、无锁快照读），再换会话锁，最后批量提交，不按文档拆提交日志 | 2026-12-20 | 负责人 2026-12-20 提问「两把锁能否按 CRDT 去掉」· [设计 §B](../design/gui-polls-and-write-locks-2026-12-20.md#b-两把写锁) · #1540 | #1547、#1546 已实现；#1550 实现中 | `record/blocks`、`groups/log.py`、OrgFS space actor 与状态存储 | 会话锁按会话一把、引用计数回收；最多同时持有两把，且只能是子对话加其根群，按 ID 顺序获取；成员准入改为提交时核对根群版本；N=20 的 p50 超过 N=1 的 3 倍时 G4 交负责人。按文档拆 `batch.pending` 改变 OrgFS 设计 §2.4，需另行裁定 |
 | <a id="d-commit-outcome"></a>OrgFS 提交的结果由状态存储按到达的步骤报告，不比较文档内容：成功即已落盘，普通失败即已证明未写入，其余一律为 `SUBMIT_OUTCOME_UNKNOWN`。异常离开 `commit` 后存储停用，重放完成前不再写入 | 2026-12-21 | 协调者裁定（#1550、#1633 评审）· [设计 §B.5.1](../design/gui-polls-and-write-locks-2026-12-20.md#b51-提交结果规则15502026-12-21-修订) | 设计已定，随 #1550 实现 | OrgFS 状态存储、space actor、`apply_remote` | 只有已证明未提交的命令才能重跑；#1633 现有的内容比较（`_contains`）由实现 PR 删除；每次重开对 space 目录 fsync 一次，失败则重开失败；其余写 space 的方法由 #1672 声明 `SUBMIT_OUTCOME_UNKNOWN`，并停止把它转成别的错误码，此前它们答复 `DAEMON_ERROR` 或让人重试的错误码；#1633 可以先于 #1672 发布，因为 dev 对这些方法的存储错误本来就这样答复，#1672 紧随其后；磁盘格式与公开错误码不变 |
 | <a id="d-group-share-incremental"></a>群共享只处理提交通知点名的群；群索引每个 daemon 一份，各读者共用；没有席位的群在解析前跳过；`observe` 只记变化的键 | 2026-12-21 | 负责人 2026-12-21 要求（协调者转达）· [设计](../design/group-share-incremental-2026-12-21.md) · #1540、#1666 | 方向已定，待实现：#1667（不改线路） | `groups/remote/`、`conversations/groups/`、OrgFS 状态存储与存储端口 | 快照交换、60 s 视图过期、撤回、pin 与归属检查在被取代前不变 |
@@ -188,6 +189,7 @@
 | <a id="d-mailbox-purpose"></a>创建信箱必须说明用途；邀请信箱 7 天无活动后由签发服务过期，公开申请信箱不过期；切换时一次性关闭全部已有信箱，不兼容旧客户端 | 2026-12-21 | 负责人裁定（协调者转达） · [设计](../design/invite-mailbox-release-2026-12-21.md#配合签发服务的信箱过期) · #1763 | 已批准，待两端实现 | 签发服务、账号核验邀请、组织地址 | 客户端复用信箱前须确认它仍打开。公开申请信箱重建后，此前分享的组织地址失效。 |
 | <a id="d-org-authorities"></a>根组织共用授权设备列表，模板决定初始策略 | 2026-12-17 | [组织授权契约](../../contract/org-network/README.md#root-authority-policy) · #866 | 分层实施 | OrgFS、组织网络、Tailcat | 保留普通组织模型、单一 v2 加入地址与成员租期上限。任职不转移组织所有权 |
 | <a id="d-ordinary-org"></a>默认个人组织采用普通组织模型 | 2026-12-14 | [设计记录](../design/tailnet-module-unification-2026-12-12.md) | 生效中 | 组织登记、不可变目录 UUID | 方案生效不代表线上切换已验收 |
+| <a id="d-org-reregistration"></a>组织登记缺失时，由所有者的设备按原 UUID 补登记；组织副本保存「是否为账号的个人组织」标记，缺少标记且无法推断时不新建个人组织 | 2026-12-21 | 负责人裁定（协调者转达）：登记是可从组织副本重建的索引，个人组织与普通组织规则相同 · [设计](../design/org-registry-reregistration-2026-12-21.md) · #1777 | 已批准，待实现 | 组织登记、登录、加入地址发布 | 改变 2026-12-14「类型只由登记服务保存」和「已完成的组织不自动登记」的决定。标记只决定登记类型，不带来其他行为。成员的设备不代为登记。 |
 | <a id="d-legacy-org-selection"></a>旧组织保留目录状态，列表和选择失败时提示迁移 | 2026-12-21 | #911、#1160、[选择契约](../../contract/org-network/membership.md) | 生效中 | 组织选择仍要求目录键与 UUID 一致，旧键不加入候选 | 保留原环境，迁移前按[指南](../guides/migration-org-identity.md#rebuild-an-existing-home)核对所有组织的授权设备角色 |
 | <a id="d-proxy-v2"></a>撤销仅记录 PROXY v2 缺口的旧安排，批准实施 | 2026-10-30 | [设计记录](../design/sidecar-proxy-v2-unix-gap-2026-10-18.md) | 生效中 | Tailcat 校验 | 原报告的暂缓决定失效 |
 | <a id="d-windows-mobile-host"></a>手机经 Tailcat 到 PC，三平台移动入口共用本用户私有 `local:<nonce>` | 2026-12-18 | [三平台移动接入设计](../design/windows-mobile-host-2026-12-18.md) · #1285、#1290 | 生效中 | 移动监听、转发边车 | 每次监听换名，首字节前核对父 daemon 的 PID；Windows 用命名管道，Linux 和 macOS 用私有 Unix socket。旧边车不降级，监听能力与路径预算分开，不回退 TCP。 |

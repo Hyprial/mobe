@@ -44,7 +44,7 @@ def test_real_history_status_producer_control_full_cutover_and_terminal_archive(
     assert app._workflow_service is None
     seed_full_legacy_archive(app.state_dir)
 
-    active = app._ipc_workflow_status_group(
+    active = app.workflow_status_group(
         "workflow.history.status",
         {"actor": OWNER_USER, "runId": "legacy-active"},
     )
@@ -72,11 +72,11 @@ def test_real_history_status_producer_control_full_cutover_and_terminal_archive(
         }
     ]
 
-    owner_done = app._ipc_workflow_status_group(
+    owner_done = app.workflow_status_group(
         "workflow.history.status",
         {"actor": OWNER_USER, "runId": "legacy-done"},
     )
-    alpha_done = app._ipc_workflow_status_group(
+    alpha_done = app.workflow_status_group(
         "workflow.history.status",
         {**caller_claims("alpha"), "runId": "legacy-done"},
     )
@@ -97,7 +97,7 @@ def test_real_history_status_producer_control_full_cutover_and_terminal_archive(
         {**caller_claims("beta"), "runId": "legacy-done"},
     ):
         with pytest.raises(DaemonRequestError) as denied:
-            app._ipc_workflow_status_group(
+            app.workflow_status_group(
                 "workflow.history.status", dict(foreign_params)
             )
         assert denied.value.code == "WORKFLOW_NOT_FOUND"
@@ -117,7 +117,7 @@ def test_real_history_status_registered_matches_producer_for_cutover_and_minimal
         {"actor": OWNER_USER, "runId": "legacy-done"},
         {**caller_claims("alpha"), "runId": "legacy-done"},
     ):
-        expected = app._ipc_workflow_status_group(
+        expected = app.workflow_status_group(
             "workflow.history.status", dict(params)
         )
         assert (
@@ -139,7 +139,7 @@ def test_real_history_status_minimal_and_dynamic_sqlite_scalars_registered(
         ],
     )
     params = {"actor": OWNER_USER, "runId": "dyn"}
-    expected = app._ipc_workflow_status_group(
+    expected = app.workflow_status_group(
         "workflow.history.status", dict(params)
     )
     assert expected["name"] is None
@@ -167,7 +167,7 @@ def test_real_history_status_archive_errors_and_error_data_control_and_registere
 
     missing_params = {"actor": OWNER_USER, "runId": "absent"}
     with pytest.raises(DaemonRequestError) as absent_producer:
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.history.status", dict(missing_params)
         )
     assert absent_producer.value.code == "WORKFLOW_NOT_FOUND"
@@ -183,7 +183,7 @@ def test_real_history_status_archive_errors_and_error_data_control_and_registere
         db.execute("CREATE TABLE unrelated(id INTEGER PRIMARY KEY)")
 
     with pytest.raises(DaemonRequestError) as empty_producer:
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.history.status", dict(missing_params)
         )
     assert empty_producer.value.code == "WORKFLOW_NOT_FOUND"
@@ -262,7 +262,7 @@ def test_already_registered_history_list_compatibility_control(
 
     seed_full_legacy_archive(app.state_dir)
     owner_params = {"actor": OWNER_USER}
-    expected_owner = app._ipc_workflow_status_group(
+    expected_owner = app.workflow_status_group(
         "workflow.history.list", dict(owner_params)
     )
     registered_owner = METHOD_REGISTRY.invoke(

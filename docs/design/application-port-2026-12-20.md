@@ -54,7 +54,7 @@
   - 原私有方法在改名 PR 中整体改名，不保留私有别名。
   - 组合根放一个模块级类型断言：`_check: AgentPort = cast_app`，形式由第一个实现 PR 选定，静态检查可见。
   - 另有一个测试按 `runtime_checkable` 逐端口断言 `DaemonApplication` 实例满足端口。
-- **测试替身**：`tests/support/application_port/<领域>.py` 为每个端口提供带类型的替身基类，未覆盖的方法抛 `NotImplementedError` 并写明方法名。
+- **测试替身**：`tests/support/application_port/{node,pac}/<领域>.py` 为每个端口提供带类型的替身基类，未覆盖的方法抛 `NotImplementedError` 并写明方法名。
   - 端口新增方法时，替身基类在同一 PR 补上，各测试的替身不再各自补属性。
   - 改到某领域时，该领域的 `SimpleNamespace` app 替身迁到基类。
 
