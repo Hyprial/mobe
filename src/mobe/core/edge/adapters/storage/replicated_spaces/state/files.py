@@ -22,6 +22,15 @@
 #   ``StateStoreBroken`` for every call until it is reopened, because its view of
 #   the files is no longer known to match the disk.  The caller treats the batch
 #   as unconfirmed either way (section 2.5).
+# - #1550 (design gui-polls-and-write-locks §B.5.1): ``commit`` disables the
+#   store before anything that can touch the disk, torn-tail repair included,
+#   and enables it again only for a normal return and for ``CommitNotWritten``.
+#   A rename whose effect is not known counts as done.  Rollback and the
+#   temp-file check also run for an interrupt and a native panic.
+# - The redo compacts every document it wrote and fsyncs the docs directory
+#   before ``batch.pending`` goes: an append whose file already existed never
+#   fsynced that directory.  Every open fsyncs the space directory, so an old
+#   ``batch.pending`` cannot come back over later writes after a power cut.
 # - Recovery at open redoes a ``batch.pending`` whose checksum is right and
 #   deletes one whose checksum is wrong (torn before its rename), logging
 #   ``orgfs.state.batch-discarded``.  The layout check (section 2.7) runs before
@@ -55,6 +64,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import (
     MAGIC_BYTES,
     CorruptStateFile,
     DeltaScan,
+    batch_digest,
     decode_batch,
     decode_state,
     encode_batch,
@@ -70,6 +80,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import (
     COMPACTION_BYTES,
     COMPACTION_RECORDS,
     Batch,
+    CommitNotWritten,
+    Interrupted,
     StateStoreBroken,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
@@ -141,6 +153,8 @@ class FileStateStore:
     def __init__(self, space_dir: Path, ops: FileOps, logger: _Logger | None) -> None:
         self.space_id = space_dir.name
         self.recovered_batch = False
+        self.recovered_digest: str | None = None
+        self.interrupted: Interrupted | None = None
         self._dir = space_dir
         self._ops = ops
         self._logger = logger
@@ -193,20 +207,32 @@ class FileStateStore:
 
     def commit(self, batch: Batch) -> None:
         self._check_usable()
-        validate_batch(batch)
+        try:
+            validate_batch(batch)
+            raw = encode_batch(batch)
+        except Exception as exc:
+            raise CommitNotWritten(str(exc)) from exc
         if not batch.appends and not batch.deletes:
             return
-        if len(batch.appends) == 1 and not batch.deletes:
-            doc_id, update = batch.appends[0]
-            self._append_or_rollback(doc_id, update)
-            return
-        self._write_pending(batch)
+        digest = batch_digest(raw)
+        self.interrupted = Interrupted(digest, applied=False)
+        self._broken = "a commit did not finish"
         try:
-            self._apply(batch)
-            self._remove_pending()
-        except Exception as exc:
-            self._broken = f"batch failed after it became durable: {exc}"
+            if len(batch.appends) == 1 and not batch.deletes:
+                self._append_or_rollback(*batch.appends[0])
+            else:
+                self._write_pending(raw)
+                self._apply(batch)
+                self.interrupted = Interrupted(digest, applied=True)
+                self._remove_pending()
+        except CommitNotWritten:
+            self._enable()
             raise
+        self._enable()
+
+    def _enable(self) -> None:
+        self.interrupted = None
+        self._broken = None
 
     def needs_compaction(self, doc_id: str) -> bool:
         self._check_usable()
@@ -364,18 +390,18 @@ class FileStateStore:
         return delta_path, previous, created
 
     def _append_or_rollback(self, doc_id: str, update: bytes) -> None:
-        scan = self._scan(doc_id)
+        try:
+            scan = self._scan(doc_id)
+        except BaseException as exc:
+            raise CommitNotWritten(str(exc)) from exc
         _state_path, delta_path = document_paths(self._dir, doc_id)
         previous = 0 if scan is None else scan.valid_bytes
         try:
             self._append(doc_id, update)
-        except Exception:
+        except BaseException as exc:
             self._scans.pop(doc_id, None)
-            try:
-                self._rollback(delta_path, previous, created=scan is None)
-            except Exception as rollback:
-                self._broken = f"rollback of a failed append failed: {rollback}"
-            raise
+            self._rollback(delta_path, previous, created=scan is None)
+            raise CommitNotWritten(str(exc)) from exc
 
     def _rollback(self, delta_path: Path, previous: int, *, created: bool) -> None:
         if created:
@@ -403,29 +429,28 @@ class FileStateStore:
         for doc_id in batch.deletes:
             self._delete(doc_id)
 
-    def _write_pending(self, batch: Batch) -> None:
+    def _write_pending(self, raw: bytes) -> None:
         pending = self._dir / PENDING_FILE
         temp = temp_path(pending)
-        renamed = False
+        renaming = False
         try:
             fd = os.open(temp, _WRITE_FLAGS, 0o600)
             try:
-                self._ops.write(fd, encode_batch(batch), "pending.write")
+                self._ops.write(fd, raw, "pending.write")
                 self._ops.fsync(fd, "pending.fsync")
             finally:
                 os.close(fd)
+            renaming = True
             self._ops.rename(temp, pending, "pending.rename")
-            renamed = True
             self._ops.fsync_dir(self._dir, "pending.fsync-dir")
-        except Exception as exc:
-            if renamed:
-                self._broken = f"batch failed after it became durable: {exc}"
+        except BaseException as exc:
+            if renaming and not self._ops.exists(temp, "pending.check"):
                 raise
             try:
                 self._ops.unlink(temp, "pending.discard")
             except Exception:
                 pass
-            raise
+            raise CommitNotWritten(str(exc)) from exc
 
     def _remove_pending(self) -> None:
         self._ops.unlink(self._dir / PENDING_FILE, "pending.unlink")
@@ -438,6 +463,7 @@ class FileStateStore:
         try:
             raw = pending.read_bytes()
         except FileNotFoundError:
+            self._ops.fsync_dir(self._dir, "space.open-fsync-dir")
             return
         try:
             batch = decode_batch(raw)
@@ -448,8 +474,13 @@ class FileStateStore:
             self._remove_pending()
             return
         self._apply(batch)
+        for doc_id, _update in batch.appends:
+            if doc_id not in batch.deletes:
+                self.compact(doc_id)
+        self._ops.fsync_dir(self._dir / DOCS_DIR, "docs.fsync-dir")
         self._remove_pending()
         self.recovered_batch = True
+        self.recovered_digest = batch_digest(raw)
         self._log(
             "info",
             "orgfs.state.batch-recovered",

@@ -216,6 +216,14 @@ class _GatedStore:
     def recovered_batch(self) -> bool:
         return self._store.recovered_batch
 
+    @property
+    def recovered_digest(self) -> str | None:
+        return self._store.recovered_digest
+
+    @property
+    def interrupted(self) -> Any:
+        return self._store.interrupted
+
     def load(self, doc_id: str) -> bytes | None:
         return self._store.load(doc_id)
 

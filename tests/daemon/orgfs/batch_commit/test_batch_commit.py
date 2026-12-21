@@ -150,6 +150,8 @@ def test_buffered_diffs_merge_without_losing_dependent_structs() -> None:
     class _Disk:
         space_id = "space"
         recovered_batch = False
+        recovered_digest = None
+        interrupted = None
 
         def load(self, doc_id):
             return base

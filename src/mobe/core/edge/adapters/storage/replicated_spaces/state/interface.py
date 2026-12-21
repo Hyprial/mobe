@@ -10,6 +10,15 @@
 # - ``StateStoreBroken`` is not a wire error: it says a commit failed after its
 #   batch became durable (or a rollback failed), so the in-process view of the
 #   files can no longer be trusted until the store is reopened and recovery runs.
+# Decision record (#1550, design gui-polls-and-write-locks §B.5.1):
+# - ``commit`` leaves in three ways.  A normal return: saved.
+#   ``CommitNotWritten``: proven that nothing of the batch was left behind, the
+#   store stays usable; ``__cause__`` is the failure.  Anything else: the store
+#   is disabled and must be reopened.
+# - ``interrupted`` is what a disabled store knows of the batch it was given;
+#   ``recovered_digest`` names the batch a reopened store redid.  A batch is
+#   saved when it was fully applied or when it is the one that was redone.  No
+#   redo does not prove that nothing was saved.
 """Public types of the OrgFS state store (design section 2.6)."""
 
 from __future__ import annotations
@@ -38,6 +47,18 @@ class Batch:
     deletes: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class Interrupted:
+    """The batch a disabled store was given, and whether all of it was applied."""
+
+    digest: str
+    applied: bool
+
+
+class CommitNotWritten(Exception):
+    """Nothing of the batch was written; the failure is ``__cause__``."""
+
+
 class StateStoreBroken(RuntimeError):
     """The store must be reopened before it can be used again."""
 
@@ -48,6 +69,8 @@ class StateStore(Protocol):
 
     space_id: str
     recovered_batch: bool
+    recovered_digest: str | None
+    interrupted: Interrupted | None
 
     def load(self, doc_id: str) -> bytes | None: ...
 

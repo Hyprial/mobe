@@ -177,6 +177,38 @@ def test_a_remote_change_that_survived_a_failed_commit_reaches_the_history_once(
     assert _rows(facade, space, cursor) == wanted
 
 
+
+def test_a_file_born_by_an_unknown_tree_update_is_created_once_its_content_is_here(
+    tmp_path, runtime, monkeypatch,
+) -> None:
+    origin = runtime(tmp_path / "origin", node="node-origin").facade
+    space = origin.create_space("birth").space_id
+    shutil.copytree(tmp_path / "origin", tmp_path / "home")
+    facade = runtime(tmp_path / "home", node="node-peer").facade
+    source, target = origin.sync_host(space), facade.sync_host(space)
+    origin.write_text(space, "new.md", "new\n")
+    cursor = facade.change_cursor(space)
+    steps, fired = ("delta.fsync", "delta.rollback-truncate"), []
+
+    def fail(_ops, current):
+        if current in steps and current not in fired:
+            fired.append(current)
+            raise OSError(f"injected at {current}")
+
+    monkeypatch.setattr(FileOps, "before", fail)
+
+    def pull(doc_id):
+        update, vector = source.read_update(doc_id, target.read_vectors((doc_id,))[doc_id])
+        return target.apply_remote(doc_id, update, vector, "node-origin")
+
+    pull("tree")
+    assert tuple(fired) == steps
+    pull("tree")
+    assert _rows(facade, space, cursor) == []
+    assert isinstance(pull(origin.stat(space, "new.md").doc_id), Accepted)
+    assert _rows(facade, space, cursor) == [("created", "new.md")]
+
+
 ALICE = "user:alice"
 
 
