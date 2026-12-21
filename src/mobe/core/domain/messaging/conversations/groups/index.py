@@ -17,8 +17,10 @@
 #   the key another way is found by the full check, which builds the record.
 # - ``_build`` is the only place that makes parsed entries from whole
 #   documents.  It reuses whole texts already in hand and reads the others.
-# - A space without the document gives an empty delta, not a whole read: with
-#   several homes that is the usual case and must not build on every message.
+# - Whether a space holds the document is kept apart from its cursor: a plain
+#   text document has no cursor.  A space that never held it costs nothing,
+#   which with several homes is the usual case; one that held it and lost it
+#   drops its part, seats and entries included.
 # - A facade without ``DocumentChanges`` gets the full read on every call.
 """One incrementally refreshed record per group, shared by every reader."""
 
@@ -49,7 +51,6 @@ from mobe.kernel import is_group_id_segment
 
 _LINK = "group"
 _SEAT = '"seat"'
-_ABSENT = BlockRead(cursor=None, full=False, blocks={}, removed=frozenset(), pending=False)
 _OVERLAY_PREFIXES = (EDIT_KEY_PREFIX, PUBLISH_KEY_PREFIX, PUBLISH_RIGHT_KEY_PREFIX)
 _Stamp = tuple[int, ...]
 
@@ -59,6 +60,7 @@ class _Part:
     """What one space holds of a group; ``entries`` only for a shared group."""
 
     cursor: object | None = None
+    present: bool = False
     seats: frozenset[str] = frozenset()
     linked: bool = False
     pending: bool = False
@@ -197,10 +199,13 @@ class GroupIndex:
         reads = [
             _blocks(feed.fs, space, group_id, part.cursor) for space, part in zip(spaces, before, strict=True)
         ]
-        whole = {space: read for space, read in zip(spaces, reads, strict=True) if read.full}
+        whole = {space: read for space, read in zip(spaces, reads, strict=True) if read is not None and read.full}
         parsed = old is not None and old.read is not None
         if parsed and whole:
-            lapsed = any(part.cursor is not None and read.full for part, read in zip(before, reads, strict=True))
+            lapsed = any(
+                part.cursor is not None and read is not None and read.full
+                for part, read in zip(before, reads, strict=True)
+            )
             record = self._build(feed, spaces, group_id, stamp, "cursor" if lapsed else "document", whole)
             return self._publish(feed, group_id, record)
         parts = tuple(
@@ -212,7 +217,8 @@ class GroupIndex:
             )
             return self._publish(feed, group_id, record)
         same = old is not None and old.spaces == spaces and not any(
-            read.blocks or read.removed or part.pending != then.pending
+            part.present != then.present or part.pending != then.pending
+            or (read is not None and bool(read.blocks or read.removed))
             for read, part, then in zip(reads, parts, before, strict=True)
         )
         read = old.read if same and old is not None else _merged(parts, None if old is None else old.read)
@@ -302,14 +308,16 @@ def _current(feed: _Feed, record: GroupRecord, spaces: tuple[str, ...], group_id
     return record.spaces == spaces and record.stamp == feed.stamp(spaces, group_id)
 
 
-def _blocks(fs: Any, space: str, group_id: str, cursor: object | None) -> BlockRead:
+def _blocks(fs: Any, space: str, group_id: str, cursor: object | None) -> BlockRead | None:
+    """What changed in *space* since *cursor*; None when it does not hold the document."""
+
     try:
         read: BlockRead = fs.read_blocks_since(space, block_path(group_id), cursor)
         return read
     except StorageError as error:
         if error.code != "unknown-doc":
             raise
-    return _ABSENT if cursor is None else replace(_ABSENT, full=True)
+    return None
 
 
 def _entry(group_id: str, key: str, line: str) -> GroupEntry | None:
@@ -319,11 +327,13 @@ def _entry(group_id: str, key: str, line: str) -> GroupEntry | None:
     return entry
 
 
-def _applied(part: _Part, read: BlockRead, group_id: str, *, parse: bool) -> _Part:
+def _applied(part: _Part, read: BlockRead | None, group_id: str, *, parse: bool) -> _Part:
     """*part* after *read*; it parses every block read, or only those that may be a seat."""
 
+    if read is None:
+        return _Part()
     if read.pending:
-        return replace(part, pending=True)
+        return replace(part, present=True, pending=True)
     base = _Part() if read.full else part
     gone = read.removed | read.blocks.keys()
     found = {
@@ -337,7 +347,7 @@ def _applied(part: _Part, read: BlockRead, group_id: str, *, parse: bool) -> _Pa
         entries = {**{key: entry for key, entry in kept.items() if key not in gone}, **found} if gone else kept
         overlays = _overlaid(base.overlays, read)
     return _Part(
-        cursor=read.cursor, seats=(base.seats - gone) | seats,
+        cursor=read.cursor, present=True, seats=(base.seats - gone) | seats,
         linked=_LINK in read.blocks or (base.linked and _LINK not in read.removed),
         entries=entries, overlays=overlays,
     )
