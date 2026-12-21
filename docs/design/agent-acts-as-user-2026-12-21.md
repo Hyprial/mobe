@@ -17,6 +17,7 @@
 - **CLI**：`require_operator_shell` 全部去掉，包括 `mobe user device` 与 `mobe daemon proxy`。
 - **手机配对**：[d-pairing-allow-on-computer](../reference/decisions.md#d-pairing-allow-on-computer) 的含义是「在电脑上，不在手机上」。电脑上的 Agent 满足它。
 - **对话里先问**：mobe 删除东西或改动账号前，仍先在对话里问用户，不擅自加 `--yes`。这是 `skills/mobe/` 的行为约定，daemon 不把关。
+- **受管 Claude 模板**：普通成员 Agent 的模板不改，仍拒绝 `mobe agent destroy`、`mobe daemon`、`mobe init` 与 `mobe org fs`；主 Agent 已去掉这些拒绝规则（#1652，负责人「先做功能，权限以后再管」）。按注册表的 main 标记在每次解析启动策略时派生，不存状态、不改写 cell 文档；用户自己加的拒绝规则仍生效。
 
 ## 撤销的内容
 
