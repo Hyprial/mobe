@@ -13876,7 +13876,7 @@
             "application/json": {
               "examples": {
                 "foreign-caller": {
-                  "description": "Worker denied before reads.",
+                  "description": "A remote caller is denied before reads.",
                   "summary": "foreign-caller",
                   "value": {
                     "expectedBindingRevision": 0,
@@ -14734,9 +14734,9 @@
             "params": {}
           },
           {
-            "description": "Worker denied before reads.",
+            "description": "A remote caller is denied before reads.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Local operator required."
             },
             "kind": "domain-error",
@@ -14786,7 +14786,7 @@
             "application/json": {
               "examples": {
                 "foreign-caller": {
-                  "description": "Worker denied before reads.",
+                  "description": "A remote caller is denied before reads.",
                   "summary": "foreign-caller",
                   "value": {
                     "configuration": {
@@ -16057,9 +16057,9 @@
             "params": {}
           },
           {
-            "description": "Worker denied before reads.",
+            "description": "A remote caller is denied before reads.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Local operator required."
             },
             "kind": "domain-error",
@@ -16134,7 +16134,7 @@
                   }
                 },
                 "foreign-caller": {
-                  "description": "Worker denied before reads.",
+                  "description": "A remote caller is denied before reads.",
                   "summary": "foreign-caller",
                   "value": {
                     "name": "worker"
@@ -17073,9 +17073,9 @@
             "params": {}
           },
           {
-            "description": "Worker denied before reads.",
+            "description": "A remote caller is denied before reads.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Local operator required."
             },
             "kind": "domain-error",
@@ -31201,7 +31201,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -45790,7 +45790,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -45921,7 +45921,7 @@
           {
             "description": "Reject callers other than an admitted local operator.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Daemon proxy methods require an admitted local operator."
             },
             "kind": "domain-error",
@@ -46277,7 +46277,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -46490,7 +46490,7 @@
           {
             "description": "Reject callers other than an admitted local operator.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Daemon proxy methods require an admitted local operator."
             },
             "kind": "domain-error",
@@ -47133,7 +47133,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -47415,7 +47415,7 @@
           {
             "description": "Reject callers other than an admitted local operator.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Daemon proxy methods require an admitted local operator."
             },
             "kind": "domain-error",
@@ -48576,22 +48576,6 @@
                       "properties": {
                         "code": {
                           "const": "INVALID_ARGUMENT"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
                         },
                         "message": {
                           "type": "string"
@@ -109409,6 +109393,22 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -109637,6 +109637,22 @@
                       "properties": {
                         "code": {
                           "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -110352,22 +110368,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_ERROR"
                         },
                         "message": {
@@ -110660,7 +110660,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -110974,22 +110974,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_ERROR"
                         },
                         "message": {
@@ -111225,7 +111209,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -111521,22 +111505,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_ERROR"
                         },
                         "message": {
@@ -111800,7 +111768,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -111991,22 +111959,6 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
                     {
                       "additionalProperties": false,
                       "properties": {
@@ -112243,7 +112195,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -112359,22 +112311,6 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
                     {
                       "additionalProperties": false,
                       "properties": {
@@ -112609,7 +112545,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -112740,22 +112676,6 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
                     {
                       "additionalProperties": false,
                       "properties": {
@@ -112992,7 +112912,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -113186,22 +113106,6 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
                     {
                       "additionalProperties": false,
                       "properties": {
@@ -113468,7 +113372,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -113721,22 +113625,6 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
                     {
                       "additionalProperties": false,
                       "properties": {
@@ -114009,7 +113897,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -114347,22 +114235,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_ERROR"
                         },
                         "message": {
@@ -114643,7 +114515,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -114901,22 +114773,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_ERROR"
                         },
                         "message": {
@@ -115150,7 +115006,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -115316,22 +115172,6 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
                     {
                       "additionalProperties": false,
                       "properties": {
@@ -115571,7 +115411,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -115725,22 +115565,6 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
                     {
                       "additionalProperties": false,
                       "properties": {
@@ -115980,7 +115804,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -116126,22 +115950,6 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
                     {
                       "additionalProperties": false,
                       "properties": {
@@ -116379,7 +116187,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -116884,22 +116692,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_ERROR"
                         },
                         "message": {
@@ -117195,7 +116987,7 @@
           {
             "description": "Only an admitted local operator may access accounts.",
             "error": {
-              "code": "CALLER_NOT_AUTHORIZED",
+              "code": "LOCAL_OPERATOR_REQUIRED",
               "message": "Operator required."
             },
             "kind": "domain-error",
@@ -133107,9 +132899,9 @@
           "params": {}
         },
         {
-          "description": "Worker denied before reads.",
+          "description": "A remote caller is denied before reads.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Local operator required."
           },
           "kind": "domain-error",
@@ -134026,9 +133818,9 @@
           "params": {}
         },
         {
-          "description": "Worker denied before reads.",
+          "description": "A remote caller is denied before reads.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Local operator required."
           },
           "kind": "domain-error",
@@ -134720,9 +134512,9 @@
           "params": {}
         },
         {
-          "description": "Worker denied before reads.",
+          "description": "A remote caller is denied before reads.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Local operator required."
           },
           "kind": "domain-error",
@@ -138192,7 +137984,7 @@
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         }
       ],
       "httpBinding": {
@@ -144785,7 +144577,7 @@
           "description": ""
         },
         {
-          "code": "CALLER_NOT_AUTHORIZED",
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": ""
         },
@@ -147442,7 +147234,7 @@
           "description": "No data payload."
         },
         {
-          "code": "CALLER_NOT_AUTHORIZED",
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": "No data payload."
         },
@@ -147640,7 +147432,7 @@
         {
           "description": "Only a local operator over IPC reads it.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "A local operator is required."
           },
           "kind": "domain-error",
@@ -154854,7 +154646,7 @@
       "confirmation": "none",
       "errors": [
         {
-          "code": "CALLER_NOT_AUTHORIZED",
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": "Only an admitted local operator may read daemon proxy settings."
         },
@@ -155058,7 +154850,7 @@
         {
           "description": "Reject callers other than an admitted local operator.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Daemon proxy methods require an admitted local operator."
           },
           "kind": "domain-error",
@@ -155084,7 +154876,7 @@
       "confirmation": "none",
       "errors": [
         {
-          "code": "CALLER_NOT_AUTHORIZED",
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": "Only an admitted local operator may change daemon proxy settings."
         },
@@ -155409,7 +155201,7 @@
         {
           "description": "Reject callers other than an admitted local operator.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Daemon proxy methods require an admitted local operator."
           },
           "kind": "domain-error",
@@ -155457,7 +155249,7 @@
       "confirmation": "none",
       "errors": [
         {
-          "code": "CALLER_NOT_AUTHORIZED",
+          "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
           "description": "Only an admitted local operator may test daemon proxy settings."
         },
@@ -156064,7 +155856,7 @@
         {
           "description": "Reject callers other than an admitted local operator.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Daemon proxy methods require an admitted local operator."
           },
           "kind": "domain-error",
@@ -156893,11 +156685,6 @@
       "errors": [
         {
           "code": "INVALID_ARGUMENT",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": ""
         },
@@ -164057,11 +163844,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
@@ -209567,12 +209349,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "A local owner operator with a current bound login is required."
+          "description": "A current bound owner login is required."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -209993,12 +209775,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "A local owner operator with a current bound login is required."
+          "description": "A current bound owner login is required."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -210339,12 +210121,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "A local owner operator with a current bound login is required."
+          "description": "A current bound owner login is required."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -210711,12 +210493,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "A local owner operator with a current bound login is required."
+          "description": "A current bound owner login is required."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -210913,12 +210695,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "A local owner operator with a current bound login is required."
+          "description": "A current bound owner login is required."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -211072,12 +210854,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "A local owner operator with a current bound login is required."
+          "description": "A current bound owner login is required."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -211225,12 +211007,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "A local owner operator with a current bound login is required."
+          "description": "A current bound owner login is required."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -211400,12 +211182,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "A local owner operator with a current bound login is required."
+          "description": "A current bound owner login is required."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "INVALID_ARGUMENT",
@@ -211534,6 +211316,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "A bound owner login is required."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The request did not arrive over this home's local IPC socket."
         }
       ],
       "httpBinding": {
@@ -211674,6 +211461,11 @@
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "A bound owner login is required."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "PROFILE_REVISION_CONFLICT",
@@ -211817,11 +211609,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -212373,7 +212160,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -212518,11 +212305,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -212749,7 +212531,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -212774,11 +212556,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -213082,7 +212859,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -213144,11 +212921,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -213339,7 +213111,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -213357,11 +213129,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -213525,7 +213292,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -213542,11 +213309,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -213733,7 +213495,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -213750,11 +213512,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -213986,7 +213743,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -214033,11 +213790,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -214291,7 +214043,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -214320,11 +214072,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -214597,7 +214344,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -214723,11 +214470,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -214921,7 +214663,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -214938,11 +214680,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -215157,7 +214894,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -215174,11 +214911,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -215377,7 +215109,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -215395,11 +215127,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -215593,7 +215320,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -215610,11 +215337,6 @@
       ],
       "confirmation": "none",
       "errors": [
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": ""
-        },
         {
           "code": "DAEMON_ERROR",
           "dataSchema": null,
@@ -216096,7 +215818,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -216166,12 +215888,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "Known agent or non-operator caller refused."
+          "description": "The purpose or lifecycle operation is not open to this caller."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "USER_KEY_ABSENT",
@@ -216254,12 +215976,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "Known agent or non-operator caller refused."
+          "description": "The purpose or lifecycle operation is not open to this caller."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "USER_KEY_ABSENT",
@@ -216350,12 +216072,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "Known agent or non-operator caller refused."
+          "description": "The purpose or lifecycle operation is not open to this caller."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "USER_KEY_ABSENT",
@@ -216438,12 +216160,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "Known agent or non-operator caller refused."
+          "description": "The purpose or lifecycle operation is not open to this caller."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "USER_KEY_ABSENT",
@@ -216543,12 +216265,12 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
-          "description": "Known agent or non-operator caller refused."
+          "description": "The purpose or lifecycle operation is not open to this caller."
         },
         {
           "code": "LOCAL_OPERATOR_REQUIRED",
           "dataSchema": null,
-          "description": "The calling process is not the local operator topology."
+          "description": "The request did not arrive over this home's local IPC socket."
         },
         {
           "code": "USER_KEY_ABSENT",

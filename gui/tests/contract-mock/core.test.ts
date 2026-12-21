@@ -553,7 +553,7 @@ describe('real projection', () => {
     const denied = createContractMock(table, { scenario: 'error', cases: { [method]: 'denied' } });
     const reply = denied.handle(method, denied.selectedCase(method)!.params);
     expect(reply.status).toBe(403);
-    expect(reply.payload).toMatchObject({ ok: false, code: 'CALLER_NOT_AUTHORIZED' });
+    expect(reply.payload).toMatchObject({ ok: false, code: 'LOCAL_OPERATOR_REQUIRED' });
   });
 
   it('returns the current profile and HTTP 409 on a stale revision', () => {

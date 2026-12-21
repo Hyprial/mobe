@@ -145,7 +145,7 @@ def examples(action, params, result):
             "Only an admitted local operator may access accounts.",
             params,
             error=MethodExampleError(
-                ipc_errors.CALLER_NOT_AUTHORIZED, "Operator required."
+                ipc_errors.LOCAL_OPERATOR_REQUIRED, "Operator required."
             ),
         )
     )

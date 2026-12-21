@@ -24,8 +24,7 @@ from tests.support.upgrade_channel import script_installation, wheel_name
 
 
 class _App(_IpcDispatchMixin, _OperatorSettingsMixin):
-    def _is_local_operator(self, params, origin, **_):
-        return origin == "ipc"
+    pass
 
 
 @pytest.fixture

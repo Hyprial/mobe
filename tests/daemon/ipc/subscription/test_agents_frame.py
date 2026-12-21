@@ -97,7 +97,6 @@ def _ipc_frames(app, params):
 
 def test_local_ipc_honours_the_opt_in_and_never_sends_agents_unasked(golden_daemon, monkeypatch):
     app = group_daemon(golden_daemon, monkeypatch).app
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     with serving(app):
         asked = _ipc_frames(app, {"from": MEMBER, "agents": True})
         silent = _ipc_frames(app, {"from": MEMBER})
@@ -112,6 +111,5 @@ def test_local_ipc_honours_the_opt_in_and_never_sends_agents_unasked(golden_daem
 
 def test_an_in_process_open_cannot_opt_in_without_the_transport(golden_daemon, monkeypatch):
     app = group_daemon(golden_daemon, monkeypatch).app
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     with app.open_subscription({"from": MEMBER, "agents": True}, authorize=lambda: True) as subscription:
         assert subscription.agents is False

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from mobe.core.app.plugins import claude_plan, load_manifest, operator_skill_dir, selects_operator_skill
 from tests.daemon.application.actors.main_agent.test_reset import app as app, call, reset
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 

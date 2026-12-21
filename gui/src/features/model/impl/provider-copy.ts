@@ -130,6 +130,7 @@ const WRITE_ACTIONS: ReadonlySet<ProviderAction> = new Set(['import-key', 'begin
 const BY_CODE: Readonly<Record<string, string>> = {
   SERVICE_UNAVAILABLE: PAGE_COPY.serviceError,
   CALLER_NOT_AUTHORIZED: PAGE_COPY.forbidden,
+  LOCAL_OPERATOR_REQUIRED: PAGE_COPY.forbidden,
   MODEL_AUTH_UNAVAILABLE: '请在模型网关里开启订阅账号发现后再登录。',
   INVALID_ARGUMENT: PAGE_COPY.badKey,
   MODEL_UPSTREAM_ERROR: '模型服务拒绝了这个请求。请核对后重试。',

@@ -92,6 +92,17 @@ describe('orgPillModel', () => {
 });
 
 describe('orgSwitcherRows', () => {
+  it('keeps confirmed ownership when the local authority has no sync estimate', () => {
+    const snapshot = ready({ orgs: [{
+      ...org('group-acme', 'owner'),
+      authority: {
+        policy: 'owner-grant', authorities: ['node-1'], eligibleDevices: ['node-1'],
+        syncState: 'unknown', localRole: null, leaseRemainingSeconds: null,
+      },
+    }] });
+    expect(orgSwitcherRows(snapshot, null)[0]).toMatchObject({ manageable: true, roleLabel: '所有者 · OrgFS 空间' });
+  });
+
   it('lists the tree with role subtitles, the viewed row and owner-only manage', () => {
     expect(orgSwitcherRows(ready(), 'group-acme-design')).toEqual([
       { id: 'group-acme', name: 'acme', depth: 0, roleLabel: '所有者 · OrgFS 空间', current: false, manageable: true },

@@ -1,7 +1,7 @@
 """Shared wire operations for daemon IPC hosts."""
 
 from mobe.core.edge.api.ipc.subscription import METHOD as _STREAM_METHOD
-from .ipc.subscription import ipc_request_metadata, local_operator, peer_pid, serve_subscription
+from .ipc.subscription import ipc_request_metadata, same_user_peer, serve_subscription
 from .ports import AdapterPort, AdapterRemoval, IdentityPort, MaintenancePort, NetworkPort, RoutinePort, WorkflowPort
 from .request_catalog.onboarding import (
     admitted_onboarding_context,
@@ -27,7 +27,6 @@ __all__ = [
     "daemon_catalog",
     "daemon_openapi",
     "ipc_request_metadata",
-    "local_operator",
-    "peer_pid",
+    "same_user_peer",
     "serve_subscription",
 ]

@@ -58,7 +58,6 @@ from tests.identity.agents.registry.entity.support import (
     application,
     enable_routines,
 )
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 ROOT = Path(__file__).resolve().parents[4]
 CODE = "USER_AGENT_IMMUTABLE"
@@ -419,7 +418,7 @@ def test_every_refused_method_answers_the_dedicated_code(tmp_path: Path, by: str
     assert app.desired_state.load().harnesses == ()
 
 
-_AUTHORIZATION = {ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.TARGET_NOT_AUTHORIZED}
+_AUTHORIZATION = {ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.TARGET_NOT_AUTHORIZED, ipc_errors.LOCAL_OPERATOR_REQUIRED}
 
 
 def _unauthorized_attempts(target: str) -> list[tuple[str, dict[str, object], str | None]]:
@@ -460,7 +459,7 @@ def test_an_unauthorized_caller_keeps_its_authorization_refusal(tmp_path: Path) 
 def test_the_destroy_preview_orders_authorization_first(tmp_path: Path) -> None:
     app, agent = _ensured(tmp_path)
 
-    for origin, expected in (("worker", ipc_errors.CALLER_NOT_AUTHORIZED), ("ipc", CODE)):
+    for origin, expected in (("worker", ipc_errors.LOCAL_OPERATOR_REQUIRED), ("ipc", CODE)):
         with pytest.raises(DaemonRequestError) as raised:
             app.handle("agent.destroy.preview", {"name": agent.uri},
                        _trusted_message_origin=origin)

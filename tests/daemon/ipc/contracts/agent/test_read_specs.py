@@ -380,17 +380,20 @@ def test_an_unmigrated_agent_method_still_routes_through_the_legacy_branch(
 def test_start_failure_projection_is_fenced_and_does_not_echo_worker_output():
     from dataclasses import replace
     from types import SimpleNamespace
-    from mobe.core.app.application.messaging.status.snapshots import _WorkerSnapshotMixin
+    from mobe.core.app.application.messaging.status.snapshots import _WorkerSnapshotMixin, _WorkerStatusSnapshot
     from mobe.core.app.lifecycle_manager import LifecycleOperation
+    from mobe.core.runtime.agent.desired_state import DesiredState
     from tests.daemon.lifecycle.process.manager.support import _spec
 
     target = _spec("worker")
     operation = replace(LifecycleOperation.create("failed", target),
                         observed_entity_token="incarnation")
-    snapshot = SimpleNamespace(start_failures={target.actor: (operation,
-        "configured Pi model is unavailable; secret=do-not-display", 42)})
+    snapshot = _WorkerStatusSnapshot(
+        statuses=(), running_by_actor={}, session_ref_by_actor={}, desired=DesiredState(),
+        start_failures={target.actor: (operation, "configured Pi model is unavailable; secret=do-not-display", 42)},
+    )
     app = SimpleNamespace(_current_worker_snapshot=lambda: snapshot)
-    agent = SimpleNamespace(uri=target.actor, entity_token="incarnation", model=None,
+    agent = SimpleNamespace(uri=target.actor, agent_id="a.fixture", entity_token="incarnation", model=None,
                             provider=None, cwd=None, preferred_harness="codex", last_harness=None)
     def read():
         return _WorkerSnapshotMixin._startup_failure_field(app, agent)
