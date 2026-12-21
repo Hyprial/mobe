@@ -309,6 +309,36 @@ describe('organisation overview page', () => {
     expect(harnessRoute()).toEqual({ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' });
   });
 
+  it.each(['overview', 'members'] as const)('waits for the roster refresh before opening a member chat from %s', async (tab) => {
+    let pending: Promise<typeof ORGS> | undefined;
+    let release!: (value: typeof ORGS) => void;
+    const uidRef = 'u.00000000-0000-4000-8000-000000000002';
+    const port = backend({
+      'org.list': () => pending ?? ORGS,
+      'orgfs.members': (_, params) => ({
+        members: [{ space_id: params.spaceId, user: 'user:bob', uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
+      }),
+    });
+    await openOrg(port, { page: 'org', orgId: 'group-acme', tab });
+    const action = () => screen.getByRole('button', { name: '给 bob 发消息' });
+    await waitFor(() => expect(action()).toBeEnabled());
+    pending = new Promise(resolve => { release = resolve; });
+    let finished!: ReturnType<typeof refreshOrgList>;
+    act(() => { finished = refreshOrgList(); });
+    const before = port.calls.length;
+    expect(action()).toBeDisabled();
+    expect(action()).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(action());
+    expect(port.calls).toHaveLength(before);
+    expect(harnessRoute()?.page).toBe('org');
+    await act(async () => { release(ORGS); await finished; });
+    await waitFor(() => expect(action()).toBeEnabled());
+    expect(harnessRoute()?.page).toBe('org');
+    fireEvent.click(action());
+    expect(harnessRoute()).toEqual({ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' });
+    expect(port.calls.some(call => call.method === 'message.send')).toBe(false);
+  });
+
   it('shows one pending read, explains the roster failure and permits a fresh retry', async () => {
     let release: (() => void) | undefined;
     let pause = false;
