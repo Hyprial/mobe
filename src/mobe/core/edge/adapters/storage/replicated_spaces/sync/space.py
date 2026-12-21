@@ -4,8 +4,7 @@
 #   on a separate single-thread executor (mesh.py:184-232, ingress.py:107-160).
 #   This package keeps the same shape with plain primitives for testability:
 #   a bounded credit counter (capacity 128) in front of a single-thread ingress
-#   executor, and a single-thread worker executor for rounds and rebuild
-#   re-declaration.  Overflow drops the broadcast and counts it; the next pull
+#   executor, and a single-thread worker executor for rounds.  Overflow drops the broadcast and counts it; the next pull
 #   recovers it.  Swapping in the actor cell / effect lane is a phase D choice.
 # - SupplierSyncMixin (network/supplier_health.py) is inherited unchanged, so
 #   schedule_sync_from's coalescing, queue limit (32), shared/local holds and
@@ -21,9 +20,15 @@
 #   accepted worker jobs, all against one deadline, raising TimeoutError when
 #   it passes.  Rounds check the closed flag before every host call, so once
 #   close returns without raising, nothing calls the SyncHost again.
-# - Rebuild: when the session offers on_rebuild_complete, the hook only queues
-#   a re-declaration on the worker (the hook must not block); the worker closes
-#   the old registrations and declares new ones.
+# - O2a (#1833, design orgfs-space-cost-2026-12-21 §2): a space declares only
+#   its update subscription.  The two query handlers belong to the node
+#   (``composition/node_queries``), which finds the space and calls
+#   ``serve_sync`` or ``serve_blob`` here.  Both check the requester first and
+#   without the space lock, then take one of two places of the space; a third
+#   request, or any new one while an earlier one has run for more than 0.5 s,
+#   is refused as ``busy``, so one slow space cannot hold the shared query
+#   workers.  After a rebuild the transport authority replays every
+#   declaration itself; a second declaration by the space is gone.
 # - Candidate peers for read-first requests, maintain() and request_blob are
 #   holder_discovery() (optional, §4.7 revision) followed by peers this
 #   instance has synced with or received an admitted broadcast from (bounded,
@@ -68,10 +73,11 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import Condition, Event, Lock
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.network.supplier_health import (
@@ -79,7 +85,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.network.supplier_health i
     SupplierSyncMixin,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import BlobStore
-from mobe.core.edge.adapters.storage.replicated_spaces.sync.blobs import SyncBlobMixin, blob_wildcard
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.blobs import SyncBlobMixin
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import (
     UpdateFrame,
     decode_update,
@@ -92,10 +98,13 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     SYNC_ENVELOPE_BYTES,
     SYNC_INGRESS_CAPACITY,
     SYNC_PROTOCOL,
+    SYNC_SPACE_QUERY_LIMIT,
+    SYNC_SPACE_QUERY_SLOW_SECONDS,
     AnnouncementSource,
     HolderDiscovery,
     PeerObservation,
     PresenceGate,
+    SyncError,
     SyncHost,
     SyncLogger,
     outcome_kind,
@@ -190,13 +199,10 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._rejected_updates = 0
         self._ingress_closing = False
         self._handlers_active = 0
-        self._registrations: list[Registration] = []
-        self._stop_rebuild: Callable[[], None] | None = None
+        self._queries_started: dict[object, float] = {}
+        self._registration: Registration | None = None
         try:
-            self._registrations = self._declare()
-            hook = getattr(session, "on_rebuild_complete", None)
-            if callable(hook):
-                self._stop_rebuild = hook(self._rebuild_completed)
+            self._registration = session.subscribe(keys.orgfs3_update(space_id), self._admit_update)
         except BaseException:
             self.close()
             raise
@@ -234,66 +240,38 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         if self._logger is not None:
             self._logger(level, event, **fields)
 
-    def _declare(self) -> list[Registration]:
-        registrations: list[Registration] = []
-        try:
-            registrations.append(
-                self.session.subscribe(self._keys.orgfs3_update(self.space_id), self._admit_update)
-            )
-            registrations.append(
-                self.session.declare_query_handler(
-                    self._keys.orgfs3_sync(self.space_id, self.node_id), self._handle_sync
-                )
-            )
-            if self.blob_store is not None:
-                registrations.append(
-                    self.session.declare_query_handler(blob_wildcard(self._keys), self._handle_blob)
-                )
-        except BaseException:
-            for registration in reversed(registrations):
-                registration.close()
-            raise
-        return registrations
+    @contextmanager
+    def _serving(self) -> Iterator[None]:
+        """Count one request in, so that close waits for it; refuse it once closing."""
 
-    def _rebuild_completed(self) -> None:
-        self._submit_worker(lambda _key: self._redeclare(), "rebuild")
-
-    def _redeclare(self) -> None:
-        with self._worker_lock:
-            if self._closed:
-                return
-            old, self._registrations = self._registrations, []
-        for registration in reversed(old):
-            try:
-                registration.close()
-            except Exception:  # noqa: BLE001 - a lost registration may already be gone
-                pass
-        try:
-            fresh = self._declare()
-        except Exception as exc:  # noqa: BLE001 - the next rebuild retries
-            self._log("warn", "orgfs.sync.redeclare-failed", spaceId=self.space_id, detail=str(exc))
-            return
-        with self._worker_lock:
-            closed = self._closed
-            if not closed:
-                self._registrations = fresh
-        if closed:
-            for registration in reversed(fresh):
-                registration.close()
-        else:
-            self._log("info", "orgfs.sync.redeclared", spaceId=self.space_id)
-
-    def _enter_handler(self) -> bool:
         with self._ingress_guard:
-            if self._ingress_closing:
-                return False
+            if self._ingress_closing or self._closed:
+                raise SyncError("unavailable", "the space is closing")
             self._handlers_active += 1
-            return True
+        try:
+            yield
+        finally:
+            with self._ingress_guard:
+                self._handlers_active -= 1
+                self._ingress_guard.notify_all()
 
-    def _leave_handler(self) -> None:
+    @contextmanager
+    def _query_place(self) -> Iterator[None]:
+        """Hold one of the few places for requests of this space, or refuse as busy."""
+
+        place = object()
         with self._ingress_guard:
-            self._handlers_active -= 1
-            self._ingress_guard.notify_all()
+            now = time.monotonic()
+            if len(self._queries_started) >= SYNC_SPACE_QUERY_LIMIT or any(
+                now - started > SYNC_SPACE_QUERY_SLOW_SECONDS for started in self._queries_started.values()
+            ):
+                raise SyncError("busy", "the space is answering other requests")
+            self._queries_started[place] = now
+        try:
+            yield
+        finally:
+            with self._ingress_guard:
+                self._queries_started.pop(place)
 
     def _supplier_allowed(self, supplier: str) -> bool:
         try:
@@ -511,14 +489,8 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         deadline = time.monotonic() + max(0.0, timeout)
         with self._worker_lock:
             self._closed = True
-            registrations, self._registrations = self._registrations, []
-        if self._stop_rebuild is not None:
-            try:
-                self._stop_rebuild()
-            except Exception:  # noqa: BLE001 - the session may already be closed
-                pass
-            self._stop_rebuild = None
-        for registration in reversed(registrations):
+            registration, self._registration = self._registration, None
+        if registration is not None:
             registration.close()
         with self._ingress_guard:
             self._ingress_closing = True

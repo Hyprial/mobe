@@ -483,6 +483,7 @@ class StateLifecycle:
     def _start_missing_syncs(self) -> None:
         """Start the resident sync of a listed space that has none (F8c item 3)."""
 
+        self._open_node_queries()
         with self._resource_lock:
             if self._closing or self._session is None:
                 return
@@ -950,6 +951,8 @@ class StateLifecycle:
         if not self._supplier_online(holder):
             return self._supplier_offline_error(space_id, holder, message)
         values = {str(key): value for key, value in dict(details or {}).items()}
+        if code == "busy":
+            code = "unavailable"
         return OrgFsError(code, {**values, "spaceId": space_id, "supplier": holder, "message": message})
 
     @staticmethod

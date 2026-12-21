@@ -54,6 +54,8 @@ SYNC_DEPENDENCY_RETRY_LIMIT: Final[int] = 2
 SYNC_BLOB_FETCH_QUEUE_LIMIT: Final[int] = 32
 SYNC_BLOB_FETCH_TIMEOUT_SECONDS: Final[float] = 10.0
 SYNC_FETCHED_BLOB_REASON: Final[str] = "replica"
+SYNC_SPACE_QUERY_LIMIT: Final[int] = 2
+SYNC_SPACE_QUERY_SLOW_SECONDS: Final[float] = 0.5
 CATALOG_DOC_IDS: Final[tuple[str, str]] = ("meta", "tree")
 EMPTY_VECTOR: Final[bytes] = b"\x00"
 
@@ -161,6 +163,8 @@ __all__ = [
     "SYNC_MIN_PAGE_BYTES",
     "SYNC_PROTOCOL",
     "SYNC_SCHEMA_VERSION",
+    "SYNC_SPACE_QUERY_LIMIT",
+    "SYNC_SPACE_QUERY_SLOW_SECONDS",
     "SpaceSync",
     "SyncError",
     "SyncHost",

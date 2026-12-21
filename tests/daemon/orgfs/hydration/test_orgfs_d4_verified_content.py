@@ -101,22 +101,21 @@ def _pair(tmp_path):
     return owner, peer, owner_transport, peer_transport, space
 
 
-def _stop_blob_handler(runtime: OrgFsRuntime, space_id: str) -> None:
-    runtime._meshes[space_id]._registrations[-1].close()
+def _stop_blob_handler(runtime: OrgFsRuntime) -> None:
+    runtime._node_queries._registrations.pop().close()
 
 
-def _start_blob_handler(runtime: OrgFsRuntime, space_id: str) -> None:
-    mesh = runtime._meshes[space_id]
-    registration = mesh.session.declare_query_handler(
-        f"{KeySpace().prefix}/org/fs/blob/*", mesh._handle_blob
-    )
-    mesh._registrations.append(registration)
+def _start_blob_handler(runtime: OrgFsRuntime) -> None:
+    queries = runtime._node_queries
+    queries._registrations.append(runtime._session.declare_query_handler(
+        KeySpace().orgfs_blob_any(), queries._handler(queries._attempt, queries._answer_blob)
+    ))
 
 
 def test_blob_pending_reports_expected_size_and_typed_daemon_error(tmp_path) -> None:
     owner, peer, owner_transport, peer_transport, space = _pair(tmp_path)
     try:
-        _stop_blob_handler(owner, space.space_id)
+        _stop_blob_handler(owner)
         content = b"expected" * (ORGFS_BLOB_CHUNK_BYTES // 2)
         node = owner.facade.write_bytes(space.space_id, "archive.bin", content)
         info = _eventually(
@@ -155,7 +154,7 @@ def test_blob_wait_actively_fetches_when_bytes_arrive(tmp_path) -> None:
     owner, peer, owner_transport, peer_transport, space = _pair(tmp_path)
     timer: threading.Timer | None = None
     try:
-        _stop_blob_handler(owner, space.space_id)
+        _stop_blob_handler(owner)
         content = b"active-fetch" * 100_000
         node = owner.facade.write_bytes(space.space_id, "later.bin", content)
         _eventually(
@@ -165,7 +164,7 @@ def test_blob_wait_actively_fetches_when_bytes_arrive(tmp_path) -> None:
             )
         )
         timer = threading.Timer(
-            0.4, _start_blob_handler, args=(owner, space.space_id)
+            0.4, _start_blob_handler, args=(owner,)
         )
         timer.start()
         result = _daemon_for(peer)._handle_orgfs(

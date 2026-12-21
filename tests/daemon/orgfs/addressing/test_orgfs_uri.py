@@ -248,6 +248,8 @@ _SCANNED_ERRORS = ("OrgFsError", "SyncError", "StoreError")
 
 _RELAYS = {
     ("composition/lifecycle.py", "OrgFsError", "error.code"),
+    ("composition/node_queries/__init__.py", "SyncError", "error.code"),
+    ("composition/node_queries/__init__.py", "SyncError", "found"),
     ("composition/state/sync.py", "OrgFsError", "code"),
     ("document/coordinator/commit.py", "OrgFsError", "str(code)"),
     ("document/coordinator/spaces.py", "OrgFsError", "refused[0]"),

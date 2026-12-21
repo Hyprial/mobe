@@ -588,6 +588,7 @@ class RuntimeDirectory:
                     lambda sample: self._admit_directory_sample("liveliness", sample),
                     history=True,
                 )
+            self._open_node_queries()
             self._bind_spaces(() if bind_first is None else bind_first())
         finally:
             self._announce_window.release_announces()

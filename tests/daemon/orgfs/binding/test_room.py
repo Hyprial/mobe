@@ -11,12 +11,13 @@ from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from .support import Node, seed, wait_until
 
 
-@pytest.mark.parametrize(("declarations", "stored"), [(1024, 241), (80, 6), (70, 6), (84, 3)])
+@pytest.mark.parametrize(("declarations", "stored"), [(1024, 448), (80, 12), (70, 6), (84, 3)])
 def test_sixty_four_more_declarations_succeed_after_binding(tmp_path: Path, declarations: int, stored: int) -> None:
     seed(tmp_path, stored)
     node = Node(tmp_path, declarations=declarations)
     try:
         node.bind()
+        assert len(node.runtime._meshes) == min(stored, declarations - 64 - 5, 512 - 64 - 2)  # noqa: SLF001
         for index in range(64):
             node.transport.subscribe(f"other/{index}", lambda _sample: None)
     finally:
@@ -30,8 +31,8 @@ def test_one_space_more_is_bound_as_soon_as_it_leaves_sixty_four(tmp_path: Path)
         node.bind()
         first, second = sorted(info.space_id for info in node.runtime.facade.spaces())
         assert {first, second} == set(node.runtime._meshes)  # noqa: SLF001
-        for room, allowed in (((69, 500), True), ((68, 500), False), ((900, 65), True), ((900, 64), False)):
-            node.runtime._registration_room = lambda room=room: (room[0] + 2, room[1])  # noqa: SLF001
+        for room, allowed in (((66, 500), True), ((65, 500), False), ((900, 65), True), ((900, 64), False)):
+            node.runtime._registration_room = lambda room=room: room  # noqa: SLF001
             node.runtime._unbound.clear()  # noqa: SLF001
             assert node.runtime._may_bind("another") is allowed, room  # noqa: SLF001
     finally:

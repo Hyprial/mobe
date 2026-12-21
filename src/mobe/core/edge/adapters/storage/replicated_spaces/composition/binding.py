@@ -20,9 +20,12 @@
 # - The transport has a fixed number of registrations.  Create and join are
 #   refused, and startup leaves spaces unbound, when fewer than
 #   ``REGISTRATION_RESERVE`` would be left: the rest of the daemon needs them.
+#   A space takes one, its update subscription (#1833, O2a).
+# - No space is bound while the node's query handlers are not declared
+#   (``node_queries``): a peer would pull a space that cannot answer.
 # - ``registration_room`` reports declarations and callback registrations.  It
-#   does not see rebuild hooks, which the transport also counts; each bound
-#   space and the directory hold one, so they are subtracted here.
+#   does not see rebuild hooks, which the transport also counts; the
+#   directory holds one, so it is subtracted here.
 #   Declarations in progress and hooks of other owners are covered by the
 #   reserve.
 # - Checking and declaring are two steps.  A created or joining space keeps its
@@ -44,7 +47,7 @@ from mobe.kernel import ipc_errors
 ANNOUNCE_WINDOW_SECONDS = 1.0
 ANNOUNCE_RETRY_LIMIT_SECONDS = 10.0
 REGISTRATION_RESERVE = 64
-REGISTRATIONS_PER_SPACE = 4
+REGISTRATIONS_PER_SPACE = 1
 DIRECTORY_HOOKS = 1
 REGISTRATIONS_FULL = "registrations-full"
 BIND_FAILED = "bind-failed"
@@ -212,8 +215,8 @@ class RuntimeBinding:
             bound = set(self._meshes)
         spaces = len(self._room_reserved - bound - {space_id}) + 1
         return (
-            declarations - len(bound) - DIRECTORY_HOOKS - spaces * REGISTRATIONS_PER_SPACE >= REGISTRATION_RESERVE
-            and callbacks - spaces >= REGISTRATION_RESERVE
+            declarations - DIRECTORY_HOOKS - spaces * REGISTRATIONS_PER_SPACE >= REGISTRATION_RESERVE
+            and callbacks - spaces * REGISTRATIONS_PER_SPACE >= REGISTRATION_RESERVE
         )
 
     def reserve_space_room(self, space_id: str) -> None:
@@ -236,6 +239,9 @@ class RuntimeBinding:
             self._room_reserved.discard(space_id)
 
     def _may_bind(self, space_id: str) -> bool:
+        if not self._node_queries.ready:
+            self._note_unbound(space_id, BIND_FAILED)
+            return False
         with self._room_lock:
             if self._has_room(space_id):
                 return True

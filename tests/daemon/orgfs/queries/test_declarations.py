@@ -1,0 +1,151 @@
+"""Two query handlers for the node, one update subscription for each space (#1833, O2a)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ..binding.support import seed
+from .support import BOB, KEYS, Held, Serving, background, wait_until
+
+UPDATE = "/org/fs3/update/"
+QUERIES = ("/org/fs3/sync/", "/org/fs/blob/")
+
+
+def _registrations(serving: Serving) -> int:
+    assert serving.node.transport is not None
+    return serving.node.transport.projection().registrations
+
+
+def _served(serving: Serving, space: str) -> bool:
+    return type(serving.pull(space, "user:owner")).__name__ == "SyncReply"
+
+
+def _maintain(serving: Serving) -> None:
+    serving.runtime._maintain_spaces(0.0)  # noqa: SLF001 - one tick of the maintenance timer
+
+
+@pytest.mark.parametrize("count", [1, 100, 300])
+def test_each_space_takes_one_registration(tmp_path: Path, count: int) -> None:
+    empty = Serving(tmp_path / "empty").bind()
+    base = _registrations(empty)
+    empty.close()
+    spaces = seed((tmp_path / "full").resolve(), count)
+    full = Serving(tmp_path / "full").bind()
+    try:
+        assert set(full.runtime._meshes) == set(spaces)  # noqa: SLF001 - all of them are bound
+        assert _registrations(full) - base == count
+        assert len(full.wire.handlers) == 2
+        assert full.node.transport.projection().callbacks_complete
+    finally:
+        full.close()
+
+
+@pytest.mark.parametrize("refused", QUERIES)
+def test_no_space_is_bound_or_announced_before_both_queries_are_declared(tmp_path: Path, refused: str) -> None:
+    spaces = seed(tmp_path.resolve(), 3)
+    serving = Serving(tmp_path)
+    serving.wire.refuse = lambda key: refused in key
+    serving.bind()
+    try:
+        assert serving.wire.handlers == []
+        assert serving.runtime._meshes == {}  # noqa: SLF001
+        assert all(announced == [] for announced in serving.wire.announces)
+        assert {info.space_id for info in serving.runtime.facade.spaces()} == set(spaces)
+        serving.runtime.facade.write_text(spaces[0], "local.md", "written without a sync")
+        assert {serving.runtime.status(space).sync_blocked for space in spaces} == {"bind-failed"}
+
+        logged = len(serving.node.log)
+        _maintain(serving)
+        assert [event for event, _fields in serving.node.log[logged:]] == []
+        assert serving.runtime._meshes == {}  # noqa: SLF001
+
+        serving.wire.refuse = lambda _key: False
+        _maintain(serving)
+        serving.node.timers.fire()
+        assert all(_served(serving, space) for space in spaces)
+        assert len(serving.wire.handlers) == 2
+        assert serving.wire.announces[-1] == sorted(spaces)
+        assert {serving.runtime.status(space).sync_blocked for space in spaces} == {None}
+    finally:
+        serving.close()
+
+
+def test_orgfs_retires_its_queries_before_the_session_closes(tmp_path: Path) -> None:
+    serving = Serving(tmp_path).bind()
+    try:
+        space = serving.space("team", BOB)
+        held, host = Held(), serving.runtime._meshes[space].host  # noqa: SLF001 - the space that is slow
+        host.read_vectors = held.wrap(host.read_vectors)
+        with background(lambda: serving.pull(space)) as answers:
+            held.wait_entered()
+            with background(serving.runtime.close) as closed:
+                wait_until(lambda: serving.runtime._node_queries._closing)  # noqa: SLF001
+                assert serving.pull(space).code == "unavailable"
+                assert not serving.runtime._closed  # noqa: SLF001 - it waits for the request in progress
+                held.open.set()
+        assert closed == [None]
+        assert type(answers[0]).__name__ == "SyncReply"
+        assert serving.wire.subscribers == serving.wire.handlers == []
+        serving.node.transport.subscribe("still/open", lambda _sample: None)
+    finally:
+        serving.close()
+
+
+def _count_updates(serving: Serving, spaces: list[str]) -> dict[str, int]:
+    seen = dict.fromkeys(spaces, 0)
+    for space in spaces:
+        sync = serving.runtime._meshes[space]  # noqa: SLF001 - what each space takes in
+
+        def received(_payload: bytes, space: str = space) -> None:
+            seen[space] += 1
+
+        sync._receive_update = received
+    return seen
+
+
+def test_every_update_arrives_once_before_and_after_a_rebuild(tmp_path: Path) -> None:
+    spaces = seed(tmp_path.resolve(), 20)
+    serving = Serving(tmp_path).bind()
+    try:
+        seen = _count_updates(serving, spaces)
+        for expected in (1, 2, 3):
+            for space in spaces:
+                assert serving.wire.send(KEYS.orgfs3_update(space), b"{}") == 1
+            wait_until(lambda expected=expected: set(seen.values()) == {expected})
+            serving.node.transport.reconfigure_connect(("tcp/127.0.0.1:1",))
+            assert all(_served(serving, space) for space in spaces)
+            assert len(serving.wire.handlers) == 2
+        assert set(seen.values()) == {3}
+    finally:
+        serving.close()
+
+
+@pytest.mark.parametrize("refused", [*QUERIES, UPDATE])
+def test_a_rebuild_that_fails_once_leaves_every_announced_space_served(tmp_path: Path, refused: str) -> None:
+    spaces = seed(tmp_path.resolve(), 20)
+    serving = Serving(tmp_path).bind()
+    failures: list[str] = []
+
+    def once(key: str) -> bool:
+        if failures or refused not in key:
+            return False
+        failures.append(key)
+        return True
+
+    try:
+        serving.node.timers.fire()
+        serving.wire.refuse = once
+        with pytest.raises(OSError, match="declaration refused"):
+            serving.node.transport.reconfigure_connect(("tcp/127.0.0.1:1",))
+        assert len(failures) == 1
+        wait_until(lambda: len(serving.wire.subscribers) >= 21 and len(serving.wire.handlers) == 2, 20.0)
+        wait_until(lambda: serving.node.transport.projection().callbacks_complete, 20.0)
+        assert all(_served(serving, space) for space in serving.wire.announces[-1])
+        seen = _count_updates(serving, spaces)
+        for space in spaces:
+            assert serving.wire.send(KEYS.orgfs3_update(space), b"{}") == 1
+        wait_until(lambda: set(seen.values()) == {1})
+    finally:
+        serving.close()
