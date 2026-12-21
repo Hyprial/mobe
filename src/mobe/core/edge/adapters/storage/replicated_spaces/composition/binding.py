@@ -122,18 +122,18 @@ class AnnounceWindow:
 
     def _run(self) -> None:
         while True:
-            sent = False
             try:
                 sent = self._send()
-            finally:
-                with self._state:
-                    self._sending = False
-                    if sent:
-                        self._sent = self._target
-                    self._failures = 0 if sent else self._failures + 1
-                    delay = ANNOUNCE_WINDOW_SECONDS * 2 ** min(self._failures, 4)
-                    closed = self._closed
-                    self._state.notify_all()
+            except Exception:  # noqa: BLE001 - a send that raises is a failed send
+                sent = False
+            with self._state:
+                self._sending = False
+                if sent:
+                    self._sent = self._target
+                self._failures = 0 if sent else self._failures + 1
+                delay = ANNOUNCE_WINDOW_SECONDS * 2 ** min(max(0, self._failures - 1), 4)
+                closed = self._closed
+                self._state.notify_all()
             if not closed and self._timer is not None and self._timer.schedule(
                 _TIMER_KEY, 0, min(delay, ANNOUNCE_RETRY_LIMIT_SECONDS), self._expired
             ):

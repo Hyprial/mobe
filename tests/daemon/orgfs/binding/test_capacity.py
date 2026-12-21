@@ -8,7 +8,10 @@ import threading
 import pytest
 
 from mobe.core.app.application.messaging import orgfs_binding
+from mobe.core.domain.cells.kinds.org.network.ipc import _translate
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import spaces_full
 from mobe.core.edge.adapters.transport.transport import session_actor
+from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.kernel import ipc_errors
@@ -187,3 +190,12 @@ def test_the_limits_are_those_of_the_transport_authority() -> None:
         orgfs_binding.TRANSPORT_CALLBACK_REGISTRATIONS
         == session_actor.DEFAULT_CALLBACK_REGISTRATION_CAPACITY
     )
+
+
+@pytest.mark.parametrize("method", ["org.create", "org.join", "org.repair", "orgfs.create", "orgfs.join"])
+def test_every_request_that_makes_a_space_declares_the_refusal(method: str) -> None:
+    binding = METHOD_REGISTRY.get(method)
+    assert binding is not None
+    refusal = _translate(spaces_full("11111111-1111-4111-8111-111111111111"))
+    assert refusal.code == "ORGFS_SPACES_FULL"
+    METHOD_REGISTRY._check_declared_error(binding, refusal)  # noqa: SLF001 - what invoke checks

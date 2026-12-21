@@ -574,20 +574,20 @@ class RuntimeDirectory:
         if holder_candidates is not None:
             self._holder_candidates = holder_candidates
         self._sync_after_presence = observe_supplier_online is not None
-        self._start_directory_ingress()
-        self._announce_registration = session.subscribe(
-            f"{KeySpace().prefix}/org/fs/announce/*",
-            lambda sample: self._admit_directory_sample("announce", sample),
-        )
-        observe_liveliness = getattr(session, "observe_liveliness", None)
-        if callable(observe_liveliness):
-            self._liveliness_registration = observe_liveliness(
-                f"{KeySpace().prefix}/liveliness/actor/*",
-                lambda sample: self._admit_directory_sample("liveliness", sample),
-                history=True,
-            )
         self._announce_window.hold()
         try:
+            self._start_directory_ingress()
+            self._announce_registration = session.subscribe(
+                f"{KeySpace().prefix}/org/fs/announce/*",
+                lambda sample: self._admit_directory_sample("announce", sample),
+            )
+            observe_liveliness = getattr(session, "observe_liveliness", None)
+            if callable(observe_liveliness):
+                self._liveliness_registration = observe_liveliness(
+                    f"{KeySpace().prefix}/liveliness/actor/*",
+                    lambda sample: self._admit_directory_sample("liveliness", sample),
+                    history=True,
+                )
             self._bind_spaces(() if bind_first is None else bind_first())
         finally:
             self._announce_window.release()

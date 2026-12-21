@@ -6,7 +6,6 @@ from pathlib import Path
 import threading
 
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import AnnounceWindow
-
 from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
 
 from .support import ManualTimers, Node, seed
@@ -119,7 +118,7 @@ def test_a_failed_send_is_retried_with_growing_delay_until_it_succeeds() -> None
     while timers.armed:
         delays.append(next(iter(timers.armed.values()))[1])
         timers.fire()
-    assert delays == [2.0, 4.0, 8.0, 10.0, 10.0, 1.0]
+    assert delays == [1.0, 2.0, 4.0, 8.0, 10.0, 1.0]
     assert next(results, None) is None
 
 
@@ -172,3 +171,71 @@ def test_a_failed_put_is_logged_once_and_sent_later(tmp_path: Path) -> None:
         assert node.native.announces == [spaces]
     finally:
         node.close()
+
+
+def test_a_send_that_raises_counts_as_failed_and_is_retried() -> None:
+    timers = ManualTimers()
+    calls: list[int] = []
+
+    def send() -> bool:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("no session")
+        return True
+
+    window = AnnounceWindow(send, timers)
+    window.request()
+    timers.fire()
+    assert len(calls) == 2
+    timers.fire()
+    window.request()
+    assert len(calls) == 3
+
+
+def test_a_peer_seen_while_subscribing_does_not_get_an_empty_list(tmp_path: Path) -> None:
+    spaces = seed(tmp_path, 2)
+    node = Node(tmp_path)
+
+    start = node.runtime._start_directory_ingress  # noqa: SLF001
+
+    def start_and_replay() -> None:
+        start()
+        node.runtime._process_peer_liveliness(  # noqa: SLF001 - the replayed history
+            TransportSample(KeySpace().actor_liveliness("node-b"), b"")
+        )
+
+    node.runtime._start_directory_ingress = start_and_replay  # noqa: SLF001
+    try:
+        node.bind()
+        node.timers.fire()
+        assert node.native.announces == [sorted(spaces), sorted(spaces)]
+    finally:
+        node.close()
+
+
+def test_the_withdrawal_follows_an_announce_in_flight(tmp_path: Path) -> None:
+    spaces = seed(tmp_path, 1)
+    node = Node(tmp_path)
+    node.bind()
+    node.timers.fire()
+    entered, release = threading.Event(), threading.Event()
+    put = node.native.put
+
+    def slow_put(key: str, payload: bytes) -> None:
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+        put(key, payload)
+
+    node.native.put = slow_put
+    sender = threading.Thread(target=node.runtime._request_announce)  # noqa: SLF001
+    sender.start()
+    assert entered.wait(5)
+    closer = threading.Thread(target=node.close)
+    closer.start()
+    closer.join(0.2)
+    assert closer.is_alive()
+    release.set()
+    sender.join(5)
+    closer.join(10)
+    assert node.native.announces[-2:] == [spaces, []]
