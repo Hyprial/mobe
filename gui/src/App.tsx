@@ -39,6 +39,7 @@
 import { useEffect, useMemo, useReducer } from 'react';
 import { MotionProvider } from './components/motion';
 import { AppShell } from './app/AppShell';
+import type { LoginLanding } from './features/account';
 import { BackendProvider, type BackendState } from './app/backend';
 import { createConnectedGuiCapabilities, GuiCapabilitiesProvider, type GuiCapabilities } from './app/capabilities';
 import { appReducer, applyStateSeed, createEmptyState, createStateFromBaseline, type StateBaseline } from './state/appReducer';
@@ -47,6 +48,7 @@ import type { AgentSeed } from './state/agent-selectors';
 import { landingRoute, type GuiPage, type GuiRoute } from './state/routes';
 
 export interface AppProps {
+  readonly loginLanding?: LoginLanding;
   readonly backend?: BackendState;
   readonly capabilities?: GuiCapabilities;
   readonly chatDrafts?: GuiCapabilities['chatDrafts'];
@@ -77,6 +79,7 @@ export function App({
   backend,
   capabilities,
   chatDrafts,
+  loginLanding,
   initialPage,
   onPageChange,
   initialRoute,
@@ -124,7 +127,7 @@ export function App({
   return (
     <BackendProvider value={backendState}>
       <MotionProvider>
-        <GuiCapabilitiesProvider value={effectiveCapabilities}>
+        <GuiCapabilitiesProvider value={effectiveCapabilities} landing={loginLanding}>
           <AppShell
             state={effectiveState}
             dispatch={dispatch}

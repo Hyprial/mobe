@@ -49,6 +49,7 @@ export interface PersonRow {
   readonly subtitle: string;
   readonly isMe: boolean;
   readonly target: string | null | undefined;
+  readonly chatPending?: boolean;
 }
 
 export interface AgentRow {
@@ -285,7 +286,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     tabs,
     tab,
     stats,
-    people: detail.people?.map(personRow) ?? null,
+    people: detail.people?.map(person => ({ ...personRow(person), chatPending: snapshot.status === 'loading' })) ?? null,
     agents: directory?.map(agentRow) ?? null,
     subOrgs: subOrgRows(snapshot, children),
     machines,

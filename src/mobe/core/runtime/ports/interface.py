@@ -295,6 +295,8 @@ from .storage import (
     SpaceMember,
     SpaceMembersSnapshot,
     StorageError,
+    StoredWrite,
+    StoredWrites,
     SpaceProtectedDocument,
     SpaceProtectedSection,
 )
@@ -538,6 +540,8 @@ __all__ = [
     "SpaceMember",
     "SpaceMembersSnapshot",
     "StorageError",
+    "StoredWrite",
+    "StoredWrites",
     "SpaceProtectedDocument",
     "SpaceProtectedSection",
     "AllLocal",

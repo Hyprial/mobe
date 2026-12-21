@@ -39,6 +39,7 @@ def build_worker_channel(
     runtime_context: AgentRuntimeContext | None = None,
     authority: WorkerAuthorityPolicy | None = None,
     template_name: str = "managed-worker",
+    full_access: bool = False,
 ) -> WorkerChannel:
     """Compose the worker's mobe stdio server pinned to this daemon."""
 
@@ -70,4 +71,5 @@ def build_worker_channel(
             else ()
         ),
         authority=authority,
+        full_access=full_access,
     )

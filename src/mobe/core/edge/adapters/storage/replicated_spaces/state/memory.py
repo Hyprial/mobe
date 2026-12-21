@@ -9,7 +9,9 @@
 #   ``commit.after`` applies the batch and then raises, the shape of a failure
 #   after ``batch.pending`` became durable, so the store raises
 #   ``StateStoreBroken`` until reopened and the next store reports
-#   ``recovered_batch``; ``compact``, ``compact.after`` and ``load`` behave alike.
+#   ``recovered_batch`` and the batch's digest (the phase between the rename
+#   and the last apply, so ``interrupted.applied`` stays False; #1550);
+#   ``commit`` raises ``CommitNotWritten`` from the injected error; ``compact``, ``compact.after`` and ``load`` behave alike.
 #   The default error is ``OSError(EIO)``.
 # - Merging and the compaction thresholds are those of the file store; the delta
 #   size counts each record as 8 header bytes plus the update, like the file.
@@ -20,11 +22,20 @@ from __future__ import annotations
 import errno
 from dataclasses import dataclass, field
 
-from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import HEADER_BYTES, merge, require_doc_id, validate_batch
+from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import (
+    HEADER_BYTES,
+    batch_digest,
+    encode_batch,
+    merge,
+    require_doc_id,
+    validate_batch,
+)
 from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import (
     COMPACTION_BYTES,
     COMPACTION_RECORDS,
     Batch,
+    CommitNotWritten,
+    Interrupted,
     StateStoreBroken,
 )
 
@@ -45,7 +56,7 @@ class MemoryBacking:
 
     space_id: str
     documents: dict[str, _Document] = field(default_factory=dict)
-    redo_pending: bool = False
+    redo_pending: str | None = None
     commits: int = 0
     loads: int = 0
     compactions: int = 0
@@ -62,8 +73,10 @@ class MemoryStateStore:
             raise ValueError(f"backing belongs to space {backing.space_id}, not {space_id}")
         self.space_id = space_id
         self.backing = backing
-        self.recovered_batch = backing.redo_pending
-        backing.redo_pending = False
+        self.recovered_digest = backing.redo_pending
+        self.recovered_batch = backing.redo_pending is not None
+        self.interrupted: Interrupted | None = None
+        backing.redo_pending = None
         self._failures: dict[str, BaseException] = {}
         self._closed = False
         self._broken = False
@@ -98,10 +111,13 @@ class MemoryStateStore:
 
     def commit(self, batch: Batch) -> None:
         self._check_usable()
-        validate_batch(batch)
-        if not batch.appends and not batch.deletes:
-            return
-        self._fire("commit")
+        try:
+            validate_batch(batch)
+            if not batch.appends and not batch.deletes:
+                return
+            self._fire("commit")
+        except BaseException as exc:
+            raise CommitNotWritten(str(exc)) from exc
         for doc_id, update in batch.appends:
             self.backing.documents.setdefault(doc_id, _Document()).delta.append(bytes(update))
         for doc_id in batch.deletes:
@@ -109,7 +125,8 @@ class MemoryStateStore:
         self.backing.commits += 1
         if "commit.after" in self._failures:
             self._broken = True
-            self.backing.redo_pending = True
+            self.backing.redo_pending = batch_digest(encode_batch(batch))
+            self.interrupted = Interrupted(self.backing.redo_pending, applied=False)
             self._fire("commit.after")
 
     def needs_compaction(self, doc_id: str) -> bool:

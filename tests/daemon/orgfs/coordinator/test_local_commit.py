@@ -23,6 +23,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator impo
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import BaseTexts
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, decode_vector, vector_advanced
 from mobe.core.edge.adapters.storage.replicated_spaces.state import COMPACTION_RECORDS
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 from .support import EMPTY, OWNER, Node, RecordingSync, clone_node, eventually
 
@@ -147,8 +148,7 @@ def test_a_broken_store_is_reopened_and_the_space_rebuilt_from_disk() -> None:
         old_store = registry.store
         registry.store.fail_next("commit.after")
 
-        with pytest.raises(OrgFsError):
-            node.fs.write_text(space_id, "folder/a.md", "applied before the failure")
+        node.fs.write_text(space_id, "folder/a.md", "applied before the failure")
 
         assert registry.store is not old_store
         assert registry.store.recovered_batch is True
@@ -173,8 +173,9 @@ def test_a_store_that_cannot_be_reopened_makes_the_space_unavailable(monkeypatch
             raise OSError("disk gone")
 
         monkeypatch.setattr(node.fs, "_store_factory", refuse)
-        with pytest.raises(OrgFsError):
+        with pytest.raises(OrgFsError) as unknown:
             node.fs.mkdir(space_id, "x")
+        assert unknown.value.code == SUBMIT_OUTCOME_UNKNOWN
         with pytest.raises(OrgFsError) as error:
             node.fs.mkdir(space_id, "y")
         assert error.value.code == "unavailable"

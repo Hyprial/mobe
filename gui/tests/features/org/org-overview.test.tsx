@@ -309,6 +309,36 @@ describe('organisation overview page', () => {
     expect(harnessRoute()).toEqual({ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' });
   });
 
+  it.each(['overview', 'members'] as const)('waits for the roster refresh before opening a member chat from %s', async (tab) => {
+    let pending: Promise<typeof ORGS> | undefined;
+    let release!: (value: typeof ORGS) => void;
+    const uidRef = 'u.00000000-0000-4000-8000-000000000002';
+    const port = backend({
+      'org.list': () => pending ?? ORGS,
+      'orgfs.members': (_, params) => ({
+        members: [{ space_id: params.spaceId, user: 'user:bob', uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
+      }),
+    });
+    await openOrg(port, { page: 'org', orgId: 'group-acme', tab });
+    const action = () => screen.getByRole('button', { name: '给 bob 发消息' });
+    await waitFor(() => expect(action()).toBeEnabled());
+    pending = new Promise(resolve => { release = resolve; });
+    let finished!: ReturnType<typeof refreshOrgList>;
+    act(() => { finished = refreshOrgList(); });
+    const before = port.calls.length;
+    expect(action()).toBeDisabled();
+    expect(action()).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(action());
+    expect(port.calls).toHaveLength(before);
+    expect(harnessRoute()?.page).toBe('org');
+    await act(async () => { release(ORGS); await finished; });
+    await waitFor(() => expect(action()).toBeEnabled());
+    expect(harnessRoute()?.page).toBe('org');
+    fireEvent.click(action());
+    expect(harnessRoute()).toEqual({ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' });
+    expect(port.calls.some(call => call.method === 'message.send')).toBe(false);
+  });
+
   it('shows one pending read, explains the roster failure and permits a fresh retry', async () => {
     let release: (() => void) | undefined;
     let pause = false;
@@ -505,6 +535,7 @@ describe('organisation overview page', () => {
 
   it.each([
     ['MEMBERSHIP_NOT_INITIALIZED', 'dispatched', 500, '组织网络尚未就绪', '请检查本机网络连接，确认管理设备在线'],
+    ['ORG_MAILBOX_LIMIT_REACHED', 'dispatched', 409, '账号的邀请和申请信箱已达上限', '关闭「接受申请」'],
     ['DAEMON_RESTORING', 'not-dispatched', 503, '本机服务正在恢复', '请等待恢复完成'],
     ['DAEMON_UNAVAILABLE', 'not-dispatched', 503, '无法连接本机服务', '请确认 mobe 正在运行'],
     ['HTTP_NOT_READY', 'not-dispatched', 503, '邀请功能尚未就绪', '请确认已登录'],
@@ -524,6 +555,11 @@ describe('organisation overview page', () => {
     expect(alert).toHaveTextContent(reason);
     expect(alert).toHaveTextContent(check);
     expect(alert).toHaveTextContent('再点「生成邀请链接」');
+    if (code === 'ORG_MAILBOX_LIMIT_REACHED') {
+      expect(alert).toHaveTextContent('不会撤销邀请链接');
+      expect(alert).toHaveTextContent('释放名额后');
+      expect(port.calls.filter(call => call.method === 'org.request_policy.set')).toHaveLength(0);
+    }
     expect(screen.queryByText(link)).toBeNull();
     expect(submit).toBeEnabled();
     const invite = { method: 'org.invite', params: { org: 'group-acme', verifyAccount: true } };
@@ -539,6 +575,7 @@ describe('organisation overview page', () => {
   it.each([
     ['IPC_TIMEOUT', 'unknown', 504, '结果未知', false],
     ['ORG_ACTOR_TIMEOUT', 'dispatched', 504, '结果未知', false],
+    ['MEMBERSHIP_SIDECAR_TIMEOUT', 'dispatched', 500, '结果未知', false],
     ['AUTHORITY_REQUIRED', 'dispatched', 500, '只有组织的管理设备能生成邀请', true],
   ] as const)('withholds network invite recovery for %s with %s dispatch', async (code, dispatch, status, message, retry) => {
     const port = backend({ 'org.invite': () => { throw inviteFailure(code, dispatch, status); } });

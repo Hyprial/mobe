@@ -7,7 +7,8 @@ membership request that could not complete as ``SERVICE_UNAVAILABLE`` with
 is declared here because the registry turns undeclared data on a declared
 code into ``DAEMON_ERROR``, which is how the real cause used to disappear.
 ``org.address`` and ``org.request_policy.set`` keep the bare
-``SERVICE_UNAVAILABLE``: they make no external step.
+``SERVICE_UNAVAILABLE``. The two mailbox creation paths distinguish
+the account's open mailbox limit from a temporary rate limit.
 """
 
 from __future__ import annotations
@@ -51,6 +52,9 @@ _REQUEST_FAILED = MethodError(
     "means a configured step limit is unusable and nothing was sent",
 )
 _LIMIT = MethodError(ipc_errors.RATE_LIMITED, _record(retryAfterMs=_DELAY), "retry after the indicated delay")
+_MAILBOX_LIMIT = MethodError(
+    ipc_errors.ORG_MAILBOX_LIMIT_REACHED, description="the account has reached its open mailbox limit",
+)
 ORG_REQUEST_ERRORS = (
     _CLOSED, _CHANGED, _IDENTITY, _REQUEST_FAILED, _LIMIT,
     MethodError(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED,
@@ -64,7 +68,7 @@ ORG_REQUEST_ERRORS = (
 )
 
 ACCOUNT_INVITE_ERRORS = (
-    _IDENTITY, _UNAVAILABLE, _CHANGED,
+    _IDENTITY, _UNAVAILABLE, _CHANGED, _MAILBOX_LIMIT, _LIMIT,
     MethodError(ipc_errors.IDENTITY_CONFLICT, description="the invitation issuer or local identity changed"),
     MethodError("AUTHORITY_UNREACHABLE", description="the organization authority is unavailable"),
 )
@@ -125,7 +129,7 @@ def org_authority_configure(app: Any, params: Mapping[str, Any], *, trusted_mess
 
 ORG_REQUEST_POLICY_SPEC = MethodSpec(
     name="org.request_policy.set", owner="daemon.org", params_schema=_POLICY, result_schema=_POLICY,
-    errors=(*_ACCESS_ERRORS, _LIMIT), mode="unary", mutates=True, retry="never", audience=("local-operator",),
+    errors=(*_ACCESS_ERRORS, _LIMIT, _MAILBOX_LIMIT), mode="unary", mutates=True, retry="never", audience=("local-operator",),
     http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")), confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="org-request-policy"),
 )

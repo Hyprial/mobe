@@ -11,6 +11,7 @@
  * - A person's pill comes from the loaded `detail.people` of each listed organisation; an agent's from the agent
  *   directory. An agent whose directory lists no organisation still listed here is offered join or create.
  */
+import { membershipNotice } from '../domain/membership';
 import { orgTree, resolveViewedOrgId, sameUser } from '../domain/selectors';
 import type { OrgDomainSnapshot, OrgSummary } from '../domain/types';
 import type { ObjectPanelSubject } from '../../../../state/routes';
@@ -73,9 +74,9 @@ export function orgSwitcherRows(snapshot: OrgDomainSnapshot, viewedId: string | 
     id: org.id,
     name: org.name,
     depth,
-    roleLabel: org.role === null ? ROLE_UNKNOWN : `${roleName(org)} · OrgFS 空间`,
+    roleLabel: membershipNotice(org) ?? (org.role === null ? ROLE_UNKNOWN : `${roleName(org)} · OrgFS 空间`),
     current: org.id === current,
-    manageable: org.role === 'owner',
+    manageable: org.role === 'owner' && !membershipNotice(org),
   }));
 }
 

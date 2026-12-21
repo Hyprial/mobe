@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.state import (
+    CommitNotWritten,
     COMPACTION_BYTES,
     COMPACTION_RECORDS,
     Batch,
@@ -100,11 +101,15 @@ def test_an_empty_batch_is_a_no_op(factory: StoreFactory) -> None:
     assert store.load("meta") is None
 
 
+def _is_a_value_error(error: CommitNotWritten) -> bool:
+    return isinstance(error.__cause__, ValueError)
+
+
 @pytest.mark.parametrize("doc_id", ["meta", "tree", ""])
 def test_directory_documents_cannot_be_deleted(factory: StoreFactory, doc_id: str) -> None:
     kept = content_doc_id()
     store = factory.open()
-    with pytest.raises(ValueError):
+    with pytest.raises(CommitNotWritten, check=_is_a_value_error):
         store.commit(Batch(appends=((kept, Writer(1).put("a", 1)),), deletes=(doc_id,)))
     assert store.load(kept) is None
 
@@ -113,9 +118,9 @@ def test_invalid_append_arguments_are_rejected_before_anything_is_written(
     factory: StoreFactory,
 ) -> None:
     store = factory.open()
-    with pytest.raises(ValueError):
+    with pytest.raises(CommitNotWritten, check=_is_a_value_error):
         store.commit(Batch(appends=(("meta", Writer(1).put("a", 1)), ("", b"\x00\x00"))))
-    with pytest.raises(ValueError):
+    with pytest.raises(CommitNotWritten, check=_is_a_value_error):
         store.commit(Batch(appends=(("meta", b""),)))
     assert store.load("meta") is None
 

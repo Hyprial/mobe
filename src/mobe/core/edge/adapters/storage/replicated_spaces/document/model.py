@@ -37,6 +37,7 @@ from mobe.kernel import (
     canonical_orgfs_uri,
     parse_user_uri)
 
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     ChangeEvent,
     MemberInfo,
@@ -372,6 +373,31 @@ class _Node:
 #: A version layer that drops a node present in the layer below it.
 #: Layers stacked before a version is flattened back to one full map.  Bounds
 #: lookup depth; flattening copies pointers only, never content.
+
+
+class _EffectContext(threading.local):
+    """The command running on this thread: its deferred effects and its commits."""
+
+    committed: bool = False
+    doubt: Any = None
+
+
+def unknown_outcome(state: str, message: str, **details: object) -> OrgFsError:
+    """A write that is ``saved`` without a reply, or whose fate is ``unknown``."""
+
+    return OrgFsError(SUBMIT_OUTCOME_UNKNOWN, {**details, "commitState": state, "message": message})
+
+
+@dataclass(frozen=True, slots=True)
+class _StagedChange:
+    """A history row that is written once its commit is saved (#1550)."""
+
+    space: _Space
+    node: _Node
+    changed: str
+    old_path: str | None
+    before: str
+    event: ChangeEvent | None = None
 
 
 @dataclass
