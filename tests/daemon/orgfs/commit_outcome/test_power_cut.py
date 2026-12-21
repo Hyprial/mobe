@@ -5,8 +5,9 @@
 # - ``restore`` is the single-document command that answers a repeated request
 #   without a commit, so a success may rest on a record nobody synced.  The
 #   case holds for the first answer as well as for the repeated one.
-# - ``rename`` and ``unlink`` are wrapped here, because ``FileOps.before`` can
-#   only fail a step that has not happened yet.
+# - ``FileOps.after`` fails a rename or unlink that did take effect.  Whether
+#   the rename happened is then read from the disk; when that check fails too,
+#   the rename counts as done.
 """What an answer may rest on when the machine stops right after it."""
 
 from __future__ import annotations
@@ -58,25 +59,28 @@ def test_a_repeated_request_never_succeeds_on_an_unsynced_record(
     assert facade.read_text(space, "a.md")[0] == "old"
 
 
-@pytest.mark.parametrize("step", ["pending.rename", "pending.unlink"])
+@pytest.mark.parametrize(("step", "check_fails"), [
+    ("pending.rename", False), ("pending.rename", True), ("pending.unlink", False),
+])
 def test_a_step_that_took_effect_before_it_raised_is_a_saved_write(
-    tmp_path, runtime, monkeypatch, step,
+    tmp_path, runtime, monkeypatch, step, check_fails,
 ) -> None:
     facade = runtime(tmp_path / "home").facade
     space = facade.create_space("effect").space_id
     facade.write_text(space, "a.md", "old")
     fired = []
-    name = step.partition(".")[2]
-    real = getattr(FileOps, name)
 
-    def late(ops, *args):
-        result = real(ops, *args)
-        if args[-1] == step and not fired:
+    def after(_ops, current):
+        if current == step and not fired:
             fired.append(step)
             raise OSError(f"injected after {step}")
-        return result
 
-    monkeypatch.setattr(FileOps, name, late)
+    def before(_ops, current):
+        if check_fails and current == "pending.check":
+            raise OSError("injected in the check")
+
+    monkeypatch.setattr(FileOps, "after", after)
+    monkeypatch.setattr(FileOps, "before", before)
     facade.write_text(space, "a.md", "A")
     assert fired == [step]
     assert facade.read_text(space, "a.md")[0] == "A"
