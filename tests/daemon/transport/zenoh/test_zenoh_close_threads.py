@@ -1,4 +1,4 @@
-"""``ZenohTransport.close`` ends the thread that logs zenoh's events."""
+"""``ZenohTransport.close`` waits for the threads it told to stop."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import time
 import pytest
 
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
+from mobe.core.edge.adapters.transport.transport.zenoh.dispatchers import join_stopped
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
 
 
@@ -51,8 +52,35 @@ def test_a_stuck_event_thread_does_not_hold_close(
     _hold_logger(transport, release.wait)
     try:
         started = time.monotonic()
-        transport._stop_diagnostic_logger(0.05)
+        join_stopped((transport._diagnostic_thread,), started + 0.05)
         assert time.monotonic() - started < 2.0
-        assert "zenoh.diagnostic.still_running" in caplog.text
+        assert "zenoh.thread.still_running name=mobe-zenoh-events" in caplog.text
     finally:
         release.set()
+
+
+def test_close_returns_after_the_callback_threads_ended(transport: ZenohTransport) -> None:
+    entered = threading.Event()
+
+    def slow(_sample: object) -> None:
+        entered.set()
+        time.sleep(0.3)
+
+    transport.subscribe("probe/close", slow)
+    transport.put("probe/close", b"x")
+    assert entered.wait(5.0)
+    [worker] = [thread for thread in transport._dispatcher._threads if thread is not None]
+    transport.close()
+    assert not worker.is_alive()
+
+
+def test_a_callback_may_close_its_own_transport(transport: ZenohTransport) -> None:
+    closed = threading.Event()
+
+    def close(_sample: object) -> None:
+        transport.close()
+        closed.set()
+
+    transport.subscribe("probe/self-close", close)
+    transport.put("probe/self-close", b"x")
+    assert closed.wait(5.0)

@@ -31,6 +31,7 @@ from mobe.core.edge.adapters.transport.transport.zenoh.dispatchers import (
     _CallbackDispatcher,
     _QueryDispatcher,
     _sample,
+    join_stopped,
 )
 from mobe.core.edge.adapters.transport.transport.zenoh.link_diagnostics import (
     ZenohLinkDiagnosticsMixin,
@@ -602,8 +603,8 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         except queue.Full:
             self._diagnostic_dropped += 1
 
-    def _stop_diagnostic_logger(self, timeout: float) -> None:
-        """End the drain thread within ``timeout``; its marker gets in even when the queue is full."""
+    def _stop_diagnostic_logger(self) -> None:
+        """Stop the drain thread; the marker gets in even when the queue is full."""
 
         while True:
             try:
@@ -612,9 +613,6 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
             except queue.Full:
                 with suppress(queue.Empty):
                     self._diagnostic_events.get_nowait()
-        self._diagnostic_thread.join(timeout)
-        if self._diagnostic_thread.is_alive():
-            logger.warning("zenoh.diagnostic.still_running after %.1fs", timeout)
 
     def _log_diagnostic_events(self) -> None:
         while True:
@@ -991,7 +989,8 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
                 self._session_state = "closed"
                 self._native_closed = True
             self._dispatcher.stop()
-        self._stop_diagnostic_logger(max(0.0, deadline - time.monotonic()))
+        self._stop_diagnostic_logger()
+        join_stopped((*self._dispatcher.workers(), self._diagnostic_thread), deadline)
 
     def __enter__(self) -> Self:
         return self
