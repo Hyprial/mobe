@@ -93,6 +93,7 @@ def test_stalled_presence_evidence_ages_from_online_to_stale_then_unknown(
     app = application(tmp_path)
     app._status_refresh.close()
     app._status_refresh = CoalescedRefreshAuthority(
+        actor_host=app._actor_hosts.host_for("status-refresh"),
         stale_after_ms=1_000,
         expire_after_ms=2_000,
         clock_ms=lambda: now_ms[0],
@@ -184,10 +185,11 @@ def test_refresh_settlement_publishes_new_endpoint_evidence(tmp_path) -> None:
     }
 
 
-def test_later_refresh_does_not_hide_earlier_operation_settlement() -> None:
+def test_later_refresh_does_not_hide_earlier_operation_settlement(actor_host) -> None:
     now_ms = [10_000]
     generations = iter((1, 2, 3))
     authority = CoalescedRefreshAuthority(
+        actor_host=actor_host,
         workers=1,
         settlement_limit=2,
         settlement_retention_ms=1_000,
