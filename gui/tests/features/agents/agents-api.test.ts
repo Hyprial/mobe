@@ -228,6 +228,14 @@ describe('agents read api mapping', () => {
     expect(grantRowsToProviderGrants([])).toEqual([]);
   });
 
+  it('distinguishes an explicitly empty last harness from a missing or invalid field', async () => {
+    const { port } = portWith([
+      { actor: 'first', lastHarness: null }, { actor: 'old' },
+      { actor: 'invalid', lastHarness: false }, { actor: 'used', lastHarness: 'codex' },
+    ]);
+    expect((await createAgentsApi(port).list()).map(row => row.lastHarness)).toStrictEqual([null, undefined, undefined, 'codex']);
+  });
+
   it('does not turn arbitrary capability object keys into product badges', async () => {
     const { port } = portWith([
       {

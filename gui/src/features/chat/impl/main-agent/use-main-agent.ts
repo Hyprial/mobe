@@ -7,8 +7,8 @@
  * - A new subscriber (for example the main Agent's conversation opening after its 运行 settings changed) reads
  *   again; while anything is subscribed the list is re-read every ten seconds when the page is visible.
  * - For a main Agent without a preferred harness the same refresh reads its cell (`agent.cell.get` by agent id) to
- *   decide the harness prompt; a failed cell read only withholds the prompt.
- * - A failed first read is an error the slot can retry. A failed later read keeps the last good answer.
+ *   decide the harness prompt. During setup a failed read offers a retry without guessing the configuration.
+ * - A failed first read is an error the slot can retry. A failed later read keeps the last known identity.
  * - Without the `agent.list` port, or without a trusted session, the state is `unavailable`.
  */
 import { useEffect, useSyncExternalStore } from 'react';
@@ -44,7 +44,7 @@ class MainAgentStore {
     const cell = !row.preferredHarness && row.agentId && this.api.cellGet
       ? await this.api.cellGet(row.agentId).then(result => result.cell, () => null)
       : null;
-    const agent = mainAgentOf(rows, cell);
+    const agent = mainAgentOf(rows, cell, this.state.status === 'ready' ? this.state.agent : undefined);
     return agent ? { status: 'ready', agent } : { status: 'missing' };
   }
 
@@ -63,7 +63,10 @@ class MainAgentStore {
     clearTimeout(this.timer);
     this.reading = this.read().then(next => this.set(next), () => {
       if (this.state.status !== 'ready') this.set({ status: 'error' });
-      else if (this.state.agent.stopped) this.set({ status: 'ready', agent: { ...this.state.agent, stopped: null } });
+      else if (this.state.agent.stopped || this.state.agent.setup) {
+        const agent = this.state.agent;
+        this.set({ status: 'ready', agent: { ...agent, stopped: null, setup: agent.setup ? 'check' : null } });
+      }
     }).finally(() => {
       this.reading = null;
       this.schedule();
