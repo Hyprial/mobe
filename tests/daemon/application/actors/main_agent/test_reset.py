@@ -161,11 +161,14 @@ def test_one_reset_sends_exactly_one_agents_frame_and_a_replay_none(app, monkeyp
 
 def test_a_reset_that_fails_midway_sends_exactly_one_agents_frame(app, monkeypatch):
     configured(app, "helper")
+    agents = app.agents
+    save = agents.save
 
-    def fail(_actor):
-        raise OSError("workspace unavailable")
+    def save_then_fail(agent):
+        save(agent)
+        raise OSError("registry unavailable")
 
-    monkeypatch.setattr(app._agent_session_domains.agent, "prepare_workspace", fail)
+    monkeypatch.setattr(agents, "save", save_then_fail)
     with directory(app) as frames:
         preview = call(app, "agent.reset.preview", {"name": "helper"})
         assert frames.count() == 0
@@ -173,5 +176,5 @@ def test_a_reset_that_fails_midway_sends_exactly_one_agents_frame(app, monkeypat
         with pytest.raises(Exception):
             call(app, "agent.reset", {"operationId": preview["operationId"]})
         assert app.agents.require("helper").model is None
-        assert set(during) == {start} and len(during) == 4
+        assert set(during) == {start} and len(during) == 3
         assert frames.count() == 1

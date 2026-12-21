@@ -16,13 +16,20 @@
 # - #1731 (2026-12-21): preview and result carry ``displayName`` with the
 #   meaning it has in ``agent.list`` (null when the owner set none), and list
 #   ``main`` as kept only for the main Agent.
+# - #1741 (2026-12-21): execute first checks what a later step would fail on
+#   and can be known up front: the cell update (organization source, structure)
+#   and the Agent's private workspace, which is prepared here instead of last.
+#   A refusal states the reason, changes no setting and comes before the
+#   operationId is claimed, so the same confirmation works once it is fixed.
 """``agent.reset.preview`` / ``agent.reset`` on the daemon application."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from mobe.core.app.application.actors.cell_admin import check_agent_cell_update
 from mobe.core.app.application.messaging.subscription import agent_directory_batch
+from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 CLEARED = ("harness", "modelBindings", "launchSpecs", "harnessArgs", "cwd",
@@ -37,6 +44,19 @@ SUMMARY = (
 
 def _kept(agent: Any) -> list[str]:
     return [item for item in KEPT if item != "main" or agent.is_main]
+
+
+def _refused(code: str, reason: str) -> DaemonRequestError:
+    return DaemonRequestError(code, f"Agent reset was refused and nothing was changed: {reason}")
+
+
+def _workspace_remedy(reason: str, workspace: str) -> str:
+    if "workspace-git" in reason:
+        return f"{workspace} must be able to hold its own Git repository; check its .git entry, then reset again"
+    return (
+        f"{workspace} and the Agent's other home directories must be real directories that only "
+        "this account can access (mode 0700); fix that, then reset again"
+    )
 
 
 class _Completed(Exception):
@@ -90,6 +110,7 @@ class _AgentResetMixin:
             current = self.agents.current(record.params["name"])
             if current is None or current.entity_token != record.resource_version:
                 raise DaemonRequestError(ipc_errors.PREVIEW_STALE, "Agent incarnation changed; preview again")
+            self._refuse_unready_reset(current)
             receipt = registry.claim(spec, params, caller=caller, session=session,
                                      resource_version=current.entity_token,
                                      expected_digest=record.params_digest)
@@ -110,6 +131,22 @@ class _AgentResetMixin:
                 })
             raise
 
+    def _refuse_unready_reset(self, agent: Any) -> None:
+        """Raise the reason a later step would fail, before any setting changes."""
+
+        update = self._cell_reset(agent)
+        if update is not None:
+            try:
+                check_agent_cell_update(self, update)
+            except DaemonRequestError as error:
+                raise _refused(error.code, str(error)) from error
+        domain = self._agent_session_domains.agent
+        try:
+            domain.prepare_workspace(agent.actor)
+        except AgentError as error:
+            remedy = _workspace_remedy(str(error), str(domain.resolve_workspace_path(agent.actor)))
+            raise _refused(error.code, f"{error}. {remedy}") from error
+
     def _reset_agent(self, agent: Any) -> dict[str, Any]:
         """One batch: the directory revision bumps at most once, also when a step fails."""
         with agent_directory_batch(self):
@@ -124,24 +161,28 @@ class _AgentResetMixin:
         self.agents.save(current.harness_cleared(
             str(domain.resolve_workspace_path(current.actor))
         ))
-        domain.prepare_workspace(current.actor)
         self._log("info", "agents", "agent.reset", actor=agent.uri, stopped=stopped)
         return {"ok": True, "reset": True, "actor": agent.uri, "agent": agent.actor,
                 "displayName": agent.display_name, "main": agent.is_main, "stopped": stopped,
                 "cleared": list(CLEARED), "kept": _kept(agent)}
 
     def _reset_agent_cell(self, agent: Any) -> None:
+        update = self._cell_reset(agent)
+        if update is not None:
+            self.agent_cell_update(update, trusted_message_origin="ipc")
+
+    def _cell_reset(self, agent: Any) -> dict[str, Any] | None:
+        """The update that gives the cell its fresh shape; None when it already has it."""
+
         from mobe.core.app.composition.cells import cell_runtime
 
         if cell_runtime(self) is None:
-            return
+            return None
         cell = self.agent_cell_get({"name": agent.actor}, trusted_message_origin="ipc")["cell"]
         params = {key: value for key, value in cell["params"].items()
                   if key not in ("cell.entry", "cell.members")}
         members = [{"ref": agent.uri, "role": "harness"}]
         if cell["members"] == members and params == cell["params"]:
-            return
-        self.agent_cell_update({
-            "name": agent.actor, "expectedRevision": cell["revision"],
-            "members": members, "params": params,
-        }, trusted_message_origin="ipc")
+            return None
+        return {"name": agent.actor, "expectedRevision": cell["revision"],
+                "members": members, "params": params}
