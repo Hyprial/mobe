@@ -38,6 +38,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { browserDrafts } from './app/browser-drafts';
 import { BootstrapUnavailable } from './app/BootstrapUnavailable';
+import { nativeRelaunch } from './platform/auth';
 import { LoadingState } from './components/primitives';
 import brandMark from './assets/brand/mobe-mark.svg';
 import {
@@ -145,7 +146,7 @@ async function renderApp(): Promise<void> {
     if (error instanceof BrowserBootstrapError && (error.status === 401 || error.status === 403
       || error.code === 'SESSION_VIEW_MISMATCH' || error.code === 'SESSION_REQUIRED')) drafts?.clear();
     application.render(<StrictMode>
-      <BootstrapUnavailable error={error} canReload={canResumeSession(error)} onReload={() => window.location.reload()} />
+      <BootstrapUnavailable error={error} canReload={canResumeSession(error)} onReload={() => window.location.reload()} onReopen={nativeRelaunch()} />
     </StrictMode>);
   };
   try {
