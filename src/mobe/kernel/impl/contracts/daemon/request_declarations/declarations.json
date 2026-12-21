@@ -83320,6 +83320,40 @@
          "refreshState"
         ],
         "type": "object"
+       },
+       "transport": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "description": "Selected Zenoh transport implementation and runtime metadata.",
+        "properties": {
+         "impl": {
+          "type": "string"
+         },
+         "runtime": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "source": {
+          "type": "string"
+         },
+         "zenohVersion": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "type": "object"
        }
       },
       "required": [
@@ -83327,7 +83361,8 @@
        "connect",
        "session",
        "isolated",
-       "isolation"
+       "isolation",
+       "transport"
       ],
       "type": "object"
      }

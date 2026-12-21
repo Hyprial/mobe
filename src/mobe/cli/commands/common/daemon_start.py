@@ -77,6 +77,9 @@ _SAFE_DAEMON_STARTUP_EVENTS = frozenset(
         "zenoh.forwarding.start_failed",
         "zenoh.listen.derived_unavailable",
         "zenoh.endpoints.unset",
+        "zenoh.endpoints.invalid",
+        "zenoh.transport.impl_invalid",
+        "zenoh.transport.impl_unavailable",
         "workflow.remote_unavailable",
         # Degraded workflow startup (#708): the daemon stays up with the
         # workflow/routine capabilities disabled, and these name why.  Without
@@ -642,10 +645,14 @@ def _launch_daemon_process_locked(
             # used to be their only route to the daemon, so removing
             # persistence alone turns them into a no-op that still prints a
             # reassuring note.
+            environment.pop("MOBE_ZENOH_LISTEN_SOURCE", None)
+            environment.pop("MOBE_ZENOH_CONNECT_SOURCE", None)
             if listen is not None:
                 environment["MOBE_ZENOH_LISTEN"] = listen
+                environment["MOBE_ZENOH_LISTEN_SOURCE"] = "flag"
             if connect is not None:
                 environment["MOBE_ZENOH_CONNECT"] = connect
+                environment["MOBE_ZENOH_CONNECT_SOURCE"] = "flag"
             try:
                 forwarding_environment = daemon_forwarding_environment(
                     services._mobe_home(),

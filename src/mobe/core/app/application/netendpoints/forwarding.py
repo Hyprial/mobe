@@ -50,6 +50,10 @@ from mobe.core.app.application.netendpoints.reconcile_requests import (
     ForwardingReconcileRequests,
     ReconcileWaiter,
 )
+from mobe.core.app.application.netendpoints.endpoints import (
+    prepare_withdrawal_zenoh_connect,
+    validate_runtime_zenoh_endpoints,
+)
 from mobe.core.app.bootstrap.discovery  import (
     ForwardingEndpoints,
     merge_endpoints,
@@ -540,6 +544,8 @@ class _ForwardingOpsMixin:
             reconcile_slot_bindings(self, reason="tick")
         previous = self._forwarding_effective
         current = backend.list_reachable_endpoints()
+        if not validate_runtime_zenoh_endpoints(self, current):
+            return
         self._forwarding_effective = current
         poll = getattr(backend, "last_poll", None)
         peers = poll.get("peers") if isinstance(poll, dict) else None
@@ -609,9 +615,10 @@ class _ForwardingOpsMixin:
                 remaining_forwarding = backend.list_reachable_endpoints()
             else:
                 remaining_forwarding = backend.list_reachable_endpoints()
-        configured = getattr(self, "_connect_configured", ())
-        discovered = getattr(self, "_connect_discovered", ())
-        connect = merge_endpoints(configured, remaining_forwarding, discovered)
+        withdrawal = prepare_withdrawal_zenoh_connect(self, remaining_forwarding)
+        if withdrawal is None:
+            return
+        remaining_forwarding, connect = withdrawal
         transport = getattr(self, "_transport", None)
         if transport is None:
             self._forwarding_effective = remaining_forwarding
@@ -735,6 +742,8 @@ class _ForwardingOpsMixin:
             return
         transport = self._transport
         if transport is None or current == self._forwarding_redial_attempted:
+            return
+        if not validate_runtime_zenoh_endpoints(self, current):
             return
         self._forwarding_redial_attempted = current
         connect = merge_endpoints(

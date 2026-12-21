@@ -16,12 +16,12 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
+from mobe.core.runtime.ports import TransportSample
 from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import EffectCompleted, EffectRequest
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, GenerationScheduler
-from mobe.core.edge.adapters.transport.transport.api  import TransportSample
 from mobe.core.edge.adapters.transport.transport.session_recovery import SessionRecoveryMixin
 
 
@@ -78,7 +78,7 @@ class RecoverCallbacks:
 
 @dataclass(frozen=True, slots=True)
 class CloseSession:
-    pass
+    deadline: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -369,6 +369,8 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         ) < 1:
             raise ValueError("transport capacities must be positive")
         self._native = session
+        self._native_accepts_generation = self._supports_generation(session)
+        self._native_accepts_deadline = self._supports_deadline(session)
         self._config = session.config
         self._capacity = capacity
         self._callback_capacity = callback_capacity
@@ -701,76 +703,6 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             self._generation_rejected = True
         self._schedule_recovery()
 
-    def _declare_native(self, payload, generation):
-        token, key = payload.token, payload.key
-        if payload.kind in {"subscribe", "liveliness"}:
-
-            def observed(sample):
-                if self._current_callback(token, generation) is None:
-                    return
-                result = self._callback_pool.admit(
-                    token,
-                    CallbackObserved(
-                        generation,
-                        TransportSample(
-                            str(sample.key),
-                            bytes(sample.payload),
-                            str(sample.kind),
-                            generation,
-                        ),
-                    ),
-                )
-                if result is not AdmissionResult.ACCEPTED:
-                    with self._guard:
-                        # Retire/close can fence the pool after the first
-                        # current-callback check. That late native invocation
-                        # never transferred custody and needs no replay.
-                        if (
-                            self._closing
-                            or self._closed
-                            or generation != self._generation
-                            or token not in self._callbacks
-                        ):
-                            return
-                        self._rejected += 1
-                        self._callbacks_complete = False
-                        self._generation_rejected = True
-                    self._schedule_recovery()
-
-            if payload.kind == "subscribe":
-                return self._native.subscribe(key, observed)
-            return self._native.observe_liveliness(
-                key, observed, history=payload.history
-            )
-        if payload.kind == "queryable":
-
-            def answer(selector):
-                callback = self._current_callback(token, generation)
-                if callback is None:
-                    return None
-                result = callback(selector)
-                return (
-                    result
-                    if self._current_callback(token, generation) is not None
-                    else None
-                )
-
-            return self._native.declare_queryable(key, answer)
-        if payload.kind == "query_handler":
-
-            def answer_many(selector, value):
-                callback = self._current_callback(token, generation)
-                if callback is not None:
-                    for item in callback(selector, value):
-                        if self._current_callback(token, generation) is None:
-                            return
-                        yield item
-
-            return self._native.declare_query_handler(key, answer_many)
-        if payload.kind == "token":
-            return self._native.declare_liveliness(key)
-        raise TypeError("unsupported declaration kind")
-
     def _execute(self, effect):
         try:
             return self._operate(effect)
@@ -838,7 +770,12 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             if error is not None:
                 raise error
         elif isinstance(payload, CloseSession):
-            self._native.close()
+            remaining = (
+                None
+                if payload.deadline is None
+                else max(0.0, payload.deadline - time.monotonic())
+            )
+            self._close_native(self._native, remaining)
         else:
             raise TypeError("unsupported transport effect")
 
@@ -978,7 +915,9 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                 and existing[1].error is not None
             )
             if existing is None or failed_close:
-                command = SessionCommand(uuid4().hex, CloseSession())
+                command = SessionCommand(
+                    uuid4().hex, CloseSession(deadline=deadline)
+                )
                 # Failed native close retains resource custody and can retry;
                 # an in-flight close keeps its original completion cell.
                 reply = self._admit(command, close_retry=True)

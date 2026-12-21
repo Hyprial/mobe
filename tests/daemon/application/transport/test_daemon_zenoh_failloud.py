@@ -228,6 +228,12 @@ def test_configured_daemon_has_no_endpoint_warning_and_passes_zenoh_check() -> N
                     "state": "unavailable",
                     "reason": "capability-absent",
                 },
+                "transport": {
+                    "impl": "python",
+                    "source": "default",
+                    "zenohVersion": None,
+                    "runtime": "python",
+                },
             }
         finally:
             try:

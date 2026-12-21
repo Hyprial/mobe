@@ -31,7 +31,10 @@ from tests.daemon.forwarding.launch_home import direct_sidecar_home
 
 FIXTURE = Path(__file__).resolve().parents[4] / 'tests/fixtures/network/fake_forwarding_sidecar.py'
 
-SLOTS = ("unixsock-stream/s/slot-00", "unixsock-stream/s/slot-01")
+SLOTS = (
+    "unixsock-stream//tmp/mobe-test-slots/slot-00",
+    "unixsock-stream//tmp/mobe-test-slots/slot-01",
+)
 
 
 def _up(tmp_path: Path) -> dict[str, object]:

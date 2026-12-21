@@ -518,6 +518,19 @@ class _WiringStub:
         return lambda *args, **kwargs: ()
 
 
+def test_ps_transport_metadata_survives_without_an_open_session(monkeypatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+    app = object.__new__(DaemonApplication)
+    app._transport = None
+
+    assert app._zenoh_transport_info() == {
+        "impl": "python",
+        "source": "default",
+        "zenohVersion": None,
+        "runtime": None,
+    }
+
+
 @pytest.mark.parametrize("method", ["ping", "ps"])
 def test_ipc_handlers_carry_the_forwarding_block(
     tmp_path, monkeypatch, method, forwarding_slots
