@@ -1,0 +1,146 @@
+# Decisions (slice #1550, design gui-polls-and-write-locks §B.5.1):
+# - A power cut is modelled, not performed.  A record counts as durable only
+#   after a file sync of it returned, and an unlinked ``batch.pending`` stays
+#   gone only after a sync of the space directory returned.
+# - ``restore`` is the single-document command that answers a repeated request
+#   without a commit, so a success may rest on a record nobody synced.  The
+#   case holds for the first answer as well as for the repeated one.
+# - ``rename`` and ``unlink`` are wrapped here, because ``FileOps.before`` can
+#   only fail a step that has not happened yet.
+"""What an answer may rest on when the machine stops right after it."""
+
+from __future__ import annotations
+
+import shutil
+
+import pytest
+from pycrdt import Doc, Text
+
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore
+from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
+
+SPACE_ID = "00000000-0000-4000-8000-000000000001"
+
+
+@pytest.mark.parametrize("faults", [
+    ("delta.fsync",), ("delta.fsync", "delta.rollback-truncate"),
+], ids=["append", "append and rollback"])
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt], ids=["error", "interrupt"])
+def test_a_repeated_request_never_succeeds_on_an_unsynced_record(
+    tmp_path, runtime, monkeypatch, faults, error,
+) -> None:
+    facade = runtime(tmp_path / "home").facade
+    space = facade.create_space("repeat").space_id
+    facade.write_text(space, "a.md", "old")
+    facade.remove(space, "a.md")
+    node = "id:" + facade.trash(space)[0].node_id
+    fired, synced = [], []
+    real = FileOps.fsync
+
+    def before(_ops, step):
+        if step in faults and step not in fired:
+            fired.append(step)
+            raise error(f"injected at {step}")
+
+    def fsync(ops, fd, step):
+        real(ops, fd, step)
+        synced.append(step)
+
+    monkeypatch.setattr(FileOps, "before", before)
+    monkeypatch.setattr(FileOps, "fsync", fsync)
+    try:
+        facade.restore(space, node)
+    except OrgFsError:
+        facade.restore(space, node)
+    assert tuple(fired) == faults
+    assert {"delta.fsync", "state.fsync"} & set(synced), synced
+    assert facade.read_text(space, "a.md")[0] == "old"
+
+
+@pytest.mark.parametrize("step", ["pending.rename", "pending.unlink"])
+def test_a_step_that_took_effect_before_it_raised_is_a_saved_write(
+    tmp_path, runtime, monkeypatch, step,
+) -> None:
+    facade = runtime(tmp_path / "home").facade
+    space = facade.create_space("effect").space_id
+    facade.write_text(space, "a.md", "old")
+    fired = []
+    name = step.partition(".")[2]
+    real = getattr(FileOps, name)
+
+    def late(ops, *args):
+        result = real(ops, *args)
+        if args[-1] == step and not fired:
+            fired.append(step)
+            raise OSError(f"injected after {step}")
+        return result
+
+    monkeypatch.setattr(FileOps, name, late)
+    facade.write_text(space, "a.md", "A")
+    assert fired == [step]
+    assert facade.read_text(space, "a.md")[0] == "A"
+    shutil.copytree(tmp_path / "home", tmp_path / "copy")
+    assert runtime(tmp_path / "copy", node="node-check").facade.read_text(space, "a.md")[0] == "A"
+
+
+def _text(value: str) -> bytes:
+    source = Doc()
+    source.get("text", type=Text).insert(0, value)
+    return source.get_update()
+
+
+def _read(state: bytes | None) -> str:
+    target = Doc()
+    text = target.get("text", type=Text)
+    if state:
+        target.apply_update(state)
+    return str(text)
+
+
+def test_an_old_delete_does_not_return_over_a_document_written_again(tmp_path, monkeypatch) -> None:
+    home, kept = tmp_path / SPACE_ID, tmp_path / "kept"
+    store = FileStateStore.open(home, create=True)
+    store.commit(Batch(appends=(("doc-a", _text("first")), ("tree", _text("t1")))))
+    fired = []
+    real = FileOps.fsync_dir
+
+    def fsync_dir(ops, path, step):
+        if step == "pending.unlink-fsync-dir" and not fired:
+            fired.append(step)
+            raise OSError(f"injected at {step}")
+        real(ops, path, step)
+        if path == home:
+            kept.unlink(missing_ok=True)
+
+    def before(_ops, step):
+        if step == "pending.unlink":
+            shutil.copy(home / "batch.pending", kept)
+
+    monkeypatch.setattr(FileOps, "fsync_dir", fsync_dir)
+    monkeypatch.setattr(FileOps, "before", before)
+    with pytest.raises(OSError):
+        store.commit(Batch(appends=(("tree", _text("t2")),), deletes=("doc-a",)))
+    assert fired
+    store.close()
+    store = FileStateStore.open(home)
+    store.commit(Batch(appends=(("doc-a", _text("again")),)))
+    store.close()
+    if kept.exists():
+        shutil.copy(kept, home / "batch.pending")
+    assert _read(FileStateStore.open(home).load("doc-a")) == "again"
+
+
+def test_a_reopen_whose_directory_sync_fails_is_not_usable(tmp_path, monkeypatch) -> None:
+    home = tmp_path / SPACE_ID
+    FileStateStore.open(home, create=True).close()
+    real = FileOps.fsync_dir
+
+    def fsync_dir(ops, path, step):
+        if path == home:
+            raise OSError(f"injected at {step}")
+        real(ops, path, step)
+
+    monkeypatch.setattr(FileOps, "fsync_dir", fsync_dir)
+    with pytest.raises(OSError):
+        FileStateStore.open(home)
