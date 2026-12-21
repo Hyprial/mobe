@@ -26,6 +26,7 @@ from mobe.kernel import IdempotencySpec, MethodSpec, ipc_errors
 
 from ...daemon.declared import (
     AT_MS,
+    OUTCOME_UNKNOWN_ERROR,
     STRING,
     UNAVAILABLE_ERROR,
     domain_error,
@@ -73,7 +74,7 @@ def _spec(name: str, params: dict, result: dict, errors: tuple = (), *, mutates:
         owner=OWNER,
         params_schema=params,
         result_schema=result,
-        errors=(*_COMMON, *errors),
+        errors=(*_COMMON, *((OUTCOME_UNKNOWN_ERROR,) if mutates else ()), *errors),
         mode="unary",
         mutates=mutates,
         retry="never" if mutates else "safe",

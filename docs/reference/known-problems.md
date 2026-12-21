@@ -288,7 +288,7 @@
 | KP-454 | 一批 PR 清理合入后未收到对应头提交的架构评审结论 | 重复（见 KP-450） |
 | KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 已修复（只改测试，unreleased (dev)）；两次 CI 失败的归因为推断，产品影响 UNKNOWN，2026-12-21 |
 | KP-456 | 退役 `INVALID_SESSION_SOURCE` 后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值 | 已修复（unreleased (dev)，#850） |
-| KP-457 | mount 只读不变式用例第二次观测到额外 SQLite WAL/SHM 文件 | 待查；保留原断言 |
+| KP-457 | mount 只读不变式用例两次列目录之间 SQLite WAL/SHM 文件消失 | 待修测试（#1834；原因已复现，保留其余断言） |
 | KP-458 | relogin 集成用例收到公共身份快照不可用 | 已登记为偶发 CI 失败；保留原断言 |
 | KP-459 | Tailnet 远程待处理设备丢弃用例的暂存材料集合不稳定 | 已登记为偶发 CI 失败；保留原断言 |
 | KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已修复（测试，unreleased (dev)） |
@@ -4839,6 +4839,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 - 现象：X `7254ef294f` 的 dev push gate run `48523575324` attempt 1 的 pytest (1)（job `149072339038`）中，`tests/daemon/application/actors/harness_args_lifecycle/test_restart_keeps_intent.py::test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent` 在第 143 行 `shutil.copytree(app.state_dir, home, ...)` 抛出 `shutil.Error`：复制 `lifecycle-operations.sqlite3-wal` 时 `[Errno 2] No such file or directory`；该分片结果为 `1 failed, 9427 passed, 5 skipped, 1 xpassed`。用例在 daemon 仍运行、启动被阻塞时复制状态目录，模拟 stop 与 start 之间 daemon 被杀。（2026-12-10）
 - 影响：目前只见于测试；该失败使 dev push gate 的 pytest (1) 作业失败，进而影响 internal 轨道按 dev push gate 推进。未发现产品行为问题。
+- 相关（2026-12-22）：KP-457 是同一类现象，已复现的机制是连接关闭时 SQLite 删除 `-wal` 与 `-shm`；本用例尚未按该机制单独复现。
 - 原因：未查明。`copytree` 列目录时该 WAL 文件存在，复制时已不存在；SQLite 在最后一个连接关闭或 checkpoint 后可能删除 WAL 文件，是否是运行中的 daemon 在复制期间关闭了该库的连接，尚未验证。
 - 规避：重跑失败作业（2026-12-10 已重跑，attempt 2 通过）。
 - 原决定：暂不改测试，也不改产品代码；若在后续任一次重跑中复现，再评估修测试（2026-12-10）。
@@ -5172,9 +5173,14 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据与对照。两项生成对象的差异均来自获准退役的 `INVALID_SESSION_SOURCE`。合入前生成对象重新计算的摘要与原测试常量一致，合入后重新计算的摘要与 CI 报告值一致。已通过的断言覆盖所列请求结构，实际产品与鉴权行为未在本条复验。
 - 原规避与决定。夹具修复由 #850 覆盖，只更新两项摘要，保留请求结构及 HTTP 行为断言。原 dev `818037bbc28ff34c2f4b89876a4e7d8161271b01` 单跑失败用例复现摘要不符；按现行生成器重算并更新后，#850 的 `01e815acf9d9099a756010e0e9461bfc883ff57d` 上该测试文件 3 项均通过。
 
-## KP-457 mount 只读不变式用例第二次观测到额外 SQLite WAL/SHM 文件
+## KP-457 mount 只读不变式用例两次列目录之间 SQLite WAL/SHM 文件消失
 
-- 决定：待查；保留原断言
+- 决定：待修测试（#1834；2026-12-22）；保留其余断言。原决定「待查」及原记录保留于下方。
+- 更正（2026-12-22）：下方原记录写「第二次观测看到额外的」两个文件，方向相反。原作业 `151188949024` 的日志是 `Extra items in the right set`，右侧是第一次列出的 `before_files`：两个文件第一次在，第二次已消失。因此与 KP-413 是同一类现象。
+- 再次出现（2026-12-22）：#1825 的 gate `50859803884` attempt 1，pytest (4) 作业 `156978316595`，1 项失败、10,735 项通过，断言输出与原作业相同。
+- 原因（已在本机复现）：`StateDatabase` 每个事务或读取各开一个连接，最后一个连接关闭时 SQLite 删除 `-wal` 与 `-shm`。只在第一次列目录时保持一个 `state_db.read()` 打开，3 次运行均以相同输出失败；同时运行的未改动用例 3 次均通过。CI 中当时打开连接的是哪个后台访问：UNKNOWN。
+- 影响：测试竞争；没有观察到只读 mount 写入或删除产品数据。
+- 修复方向：两次列目录都不计 `-wal` 与 `-shm`，或只在没有数据库访问时列目录。
 
 - 现象与影响。2026-12-14，#852 合入 `dev` 提交 `6e808e37236bf0cfc89b639abfad3c70cd61ebb6` 后的 dev gate 运行 `49146504655` 中，pytest (1) 作业 `151188949024`（`Run the shard`）有 1 项失败、9,963 项通过、50 项跳过、1 项 XFAIL、10 条告警（646.75 s），composite gate 作业 `151194871940` 随之失败（static、actor audit 与 pytest 2–4 通过）。失败用例 `tests/daemon/cells/observability/mount/test_invariants.py::test_mount_reads_preserve_pending_message_sender_grants_and_home` 在第二次观测 home 文件集合时，看到额外的 `state/lifecycle-operations.sqlite3-shm` 与 `state/lifecycle-operations.sqlite3-wal` 两项。该现象与 KP-413（`test_restart_keeps_intent.py` 在 `shutil.copytree` 期间 WAL 文件消失）不同。实际产品影响与触发原因 UNKNOWN。
 - 依据与对照。证据为 dev gate `49146504655` 的 pytest (1) 作业 `151188949024` 失败记录。对照：#852 仅含 N12 验收文档更新（PR 头 `3aa53d24152b2332b8c552c2923cd6ba2a5e52e2`），同一改动的 PR gate `49146184439` 全部四个 pytest 分片及 composite gate 均通过；该失败不在 #852 与 Tailnet 实现范围内。

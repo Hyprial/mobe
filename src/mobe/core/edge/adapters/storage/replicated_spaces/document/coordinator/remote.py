@@ -11,8 +11,15 @@
 # - An accepted update is applied to the authoritative instance and what it
 #   actually integrated (``get_update`` against the vector from before) is
 #   committed, so structs left in the in-memory pending set never reach disk.
-#   An update that integrates nothing is not committed.  A failed commit
-#   reloads the document from disk and answers ``Pending("dependency")``.
+#   An update that integrates nothing is not committed.
+# - #1550 (design gui-polls-and-write-locks §B.5.1): the update goes through
+#   ``_commit_batch`` like a local write.  Saved is ``Accepted``; not written
+#   and unknown are ``Pending("dependency")``, and the next pull brings the
+#   data again.  It cannot bring the history back, so after an unknown outcome
+#   the same projection runs on the rebuilt space against ``_Before``; what did
+#   not survive differs in nothing and writes no row, and a file born that way
+#   still waits in ``birth_pending`` for its content.  A projection that fails
+#   runs once more after a rebuild.  A failed frontier repair is only logged.
 # - Design §6: deleting content files is triggered only by an observed
 #   transition, a tree row present before and absent after an accepted tree
 #   update; those content documents go into the same batch's ``deletes`` and
@@ -50,7 +57,8 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from pycrdt import Map
 
@@ -72,6 +80,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import RemoteCandidate, RemoteWriterVerifier
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 
 def union_vector(left: bytes, right: bytes) -> bytes:
@@ -81,6 +90,19 @@ def union_vector(left: bytes, right: bytes) -> bytes:
     for client, clock in decode_vector(right).items():
         merged[client] = max(clock, merged.get(client, 0))
     return encode_vector(merged)
+
+
+@dataclass(slots=True)
+class _Before:
+    """What a remote update is compared with, read before it is applied."""
+
+    births: dict[str, tuple[str, str | None]]
+    loaded: tuple[str, ...]
+    nodes: dict[str, _Node] = field(default_factory=dict)
+    fields: dict[str, tuple] = field(default_factory=dict)
+    paths: dict[str, str | None] = field(default_factory=dict)
+    rows: dict[str, dict] = field(default_factory=dict)
+    documents: dict[str, str] = field(default_factory=dict)
 
 
 class StateRemote:
@@ -200,76 +222,97 @@ class StateRemote:
         document = registry.document(doc_id)
         before = document.get_state()
         before_probe = document.get_update(before)
-        previous: dict[str, tuple] = {}
-        old_paths: dict[str, str | None] = {}
-        rows_before: dict[str, dict] = {}
+        was = _Before(dict(space.birth_pending), tuple(registry.contents))
         if kind == "tree":
-            previous = {
+            was.nodes = dict(space.nodes)
+            was.fields = {
                 node_id: (node.parent, node.name, node.kind, node.blob_hash, node.deleted)
                 for node_id, node in space.nodes.items()
             }
-            old_paths = {node_id: self._path(space, node_id) for node_id in space.nodes}
-            rows_before = space.tree.rows()
-        document.apply_update(update)
-        integrated = document.get_update(before)
-        if integrated == before_probe:
-            return Accepted()
-        deletes: tuple[str, ...] = ()
-        if kind == "tree":
-            rows_after = space.tree.nodes.to_py() or {}
-            deletes = tuple(
-                sorted(
-                    {
-                        str(row.get("doc_id"))
-                        for node_id, row in rows_before.items()
-                        if node_id not in rows_after
-                        and row.get("kind") == "doc"
-                        and isinstance(row.get("doc_id"), str)
-                        and row.get("doc_id") not in ("meta", "tree", "")
-                    }
-                )
-            )
+            was.paths = {node_id: self._path(space, node_id) for node_id in space.nodes}
+            was.rows = space.tree.rows()
+            if self._remote_document_observer(space) is not None:
+                was.documents = {
+                    node_id: path for node_id, path in was.paths.items()
+                    if path and space.nodes[node_id].kind == "doc" and not space.nodes[node_id].deleted
+                    and not self._remote_birth_content_pending(space, space.nodes[node_id])
+                }
         try:
-            registry.store.commit(Batch(appends=((doc_id, integrated),), deletes=deletes))
-        except Exception as exc:
-            self._log(
-                "warn",
-                "orgfs.update.commit-failed",
-                spaceId=space.info.space_id,
-                docId=doc_id,
-                error=str(exc),
-            )
-            self._recover_after_failure(space, registry, (doc_id,))
-            return Pending("dependency")
+            document.apply_update(update)
+            integrated = document.get_update(before)
+            if integrated == before_probe:
+                return Accepted()
+            deletes: tuple[str, ...] = ()
+            if kind == "tree":
+                rows_after = space.tree.nodes.to_py() or {}
+                deletes = tuple(sorted({
+                    str(row.get("doc_id"))
+                    for node_id, row in was.rows.items()
+                    if node_id not in rows_after
+                    and row.get("kind") == "doc"
+                    and isinstance(row.get("doc_id"), str)
+                    and row.get("doc_id") not in ("meta", "tree", "")
+                }))
+        except BaseException:
+            registry.suspect = True
+            raise
+        generation = registry.generation
+        failure = self._commit_batch(space, registry, Batch(appends=((doc_id, integrated),), deletes=deletes))
+        if failure is not None:
+            rebuilt = self._rebuild(space, registry)
+            if not rebuilt or failure.code != SUBMIT_OUTCOME_UNKNOWN:
+                return Pending("dependency")
+            if not deletes and decode_vector(registry.document(doc_id).get_state()) == decode_vector(before):
+                return Pending("dependency")
+        for last in (False, True):
+            staged = len(self._effect_context.pending)
+            try:
+                if registry.generation != generation:
+                    self._restore_before(space, registry, doc_id, was)
+                self._project_remote(space, registry, doc_id, deletes, was)
+                break
+            except BaseException as exc:
+                del self._effect_context.pending[staged:]
+                if last:
+                    raise
+                self._log_after_commit(space, "projection", exc)
+                self._require_rebuild(space, registry)
+        return Accepted() if failure is None else Pending("dependency")
+
+    def _restore_before(self, space: _Space, registry: DocRegistry, doc_id: str, was: _Before) -> None:
+        """After a rebuild, give the projection the state it compares with."""
+
+        for node_id, node in was.nodes.items():
+            if space.nodes.setdefault(node_id, node) is node:
+                node.deleted = was.fields[node_id][4]
+        registry.doc_index = None
+        space.birth_pending.clear()
+        space.birth_pending.update(was.births)
+        for loaded in dict.fromkeys((*was.loaded, doc_id)):
+            if self._doc_node(space, loaded) is not None:
+                registry.content(loaded)
+
+    def _project_remote(
+        self, space: _Space, registry: DocRegistry, doc_id: str, deletes: tuple[str, ...], was: _Before,
+    ) -> None:
         registry.refresh_vectors([doc_id])
         for deleted in deletes:
             registry.drop(deleted)
         registry.forget_vectors(list(deletes))
+        kind = doc_kind(doc_id)
         if kind == "meta":
             self._refresh_members(space)
             self._adopt_space_root(space)
             self._notify_meta_watchers(space)
         elif kind == "tree":
-            self._project_remote_tree(space, registry, previous, old_paths, rows_before)
+            self._project_remote_tree(space, registry, was)
         else:
             self._project_remote_content(space, registry, doc_id)
         self._maybe_compact(registry, [doc_id])
-        return Accepted()
 
-    def _project_remote_tree(
-        self,
-        space: _Space,
-        registry: DocRegistry,
-        previous: Mapping[str, tuple],
-        old_paths: Mapping[str, str | None],
-        rows_before: Mapping[str, dict],
-    ) -> None:
+    def _project_remote_tree(self, space: _Space, registry: DocRegistry, was: _Before) -> None:
+        old_paths, rows_before = was.paths, was.rows
         observer = self._remote_document_observer(space)
-        previous_documents = {
-            node_id: path for node_id, path in old_paths.items()
-            if path and previous[node_id][2] == "doc" and not previous[node_id][4]
-            and not self._remote_birth_content_pending(space, space.nodes[node_id])
-        } if observer is not None else {}
         _added, vanished = self._sync_nodes(space, registry)
         digests = {space.nodes[node_id].blob_hash for node_id in vanished}
         live = [node_id for node_id in vanished if not space.nodes[node_id].deleted]
@@ -281,7 +324,7 @@ class StateRemote:
             space.nodes.pop(node_id, None)
             space.birth_pending.pop(node_id, None)
         registry.doc_index = None
-        self._tree_change_events(space, previous, old_paths, ("", None))
+        self._tree_change_events(space, was.fields, old_paths, ("", None))
         rows_after = space.tree.rows()
         changed = [
             node_id
@@ -301,7 +344,7 @@ class StateRemote:
         repairs = self._recheck(space, registry, [doc_id for doc_id in frontier_docs if doc_id])
         self._repair_frontiers(space, registry, repairs)
         if observer is not None:
-            self._notify_remote_tree_documents(space, observer, previous_documents, set(changed))
+            self._notify_remote_tree_documents(space, observer, was.documents, set(changed))
 
     def _notify_remote_tree_documents(
         self, space: _Space, observer: Callable[[str], None], previous: dict[str, str], changed: set[str],
@@ -438,6 +481,9 @@ class StateRemote:
             self._log(
                 "warn", "orgfs.frontier.repair-failed", spaceId=space.info.space_id, code=exc.code
             )
+            self._require_rebuild(space, registry)
+            for doc_id in doc_ids:
+                registry.content(doc_id)
             return
         registry.frontier_repairs += 1
         node_ids = [node.node_id for node, _document, _value, _local in targets]

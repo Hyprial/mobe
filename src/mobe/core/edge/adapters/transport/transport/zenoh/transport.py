@@ -6,7 +6,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Self
 
@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from mobe.kernel import ActorHost
 
 import zenoh
-
 
 from mobe.core.edge.adapters.transport.transport.api  import TransportSample
 from mobe.core.edge.adapters.transport.transport.query_actor  import QueryIoOwner
@@ -32,6 +31,7 @@ from mobe.core.edge.adapters.transport.transport.zenoh.dispatchers import (
     _CallbackDispatcher,
     _QueryDispatcher,
     _sample,
+    join_stopped,
 )
 from mobe.core.edge.adapters.transport.transport.zenoh.link_diagnostics import (
     ZenohLinkDiagnosticsMixin,
@@ -549,13 +549,14 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         try:
             listeners.append(
                 info.declare_transport_events_listener(
-                    self._queue_transport_event, history=True
+                    zenoh.handlers.Callback(self._queue_transport_event, indirect=False), history=True
                 )
             )
             self._diagnostic_session_contexts[id(session)] = context
             listeners.append(
                 info.declare_link_events_listener(
-                    lambda event: self._queue_link_event(event, context), history=True
+                    zenoh.handlers.Callback(lambda event: self._queue_link_event(event, context), indirect=False),
+                    history=True,
                 )
             )
         except Exception as error:  # noqa: BLE001 - diagnostics must not disable transport
@@ -611,10 +612,8 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
                 self._diagnostic_events.put_nowait(None)
                 break
             except queue.Full:
-                try:
+                with suppress(queue.Empty):
                     self._diagnostic_events.get_nowait()
-                except queue.Empty:
-                    pass
 
     def _log_diagnostic_events(self) -> None:
         while True:
@@ -992,6 +991,7 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
                 self._native_closed = True
             self._dispatcher.stop()
         self._stop_diagnostic_logger()
+        join_stopped((*self._dispatcher.workers(), self._diagnostic_thread), deadline)
 
     def __enter__(self) -> Self:
         return self

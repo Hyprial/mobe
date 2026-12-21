@@ -17,6 +17,8 @@ Decision notes (group chat design draft §3.1-§3.3, owner decisions §10,
   anyone else is ``CONVERSATION_NOT_MEMBER``; an unknown ``g.`` id is
   ``CONVERSATION_NOT_FOUND``.  A document that cannot be read or written
   now is ``DAEMON_UNAVAILABLE``: retry with the same key.
+  A write whose commit cannot be decided is ``SUBMIT_OUTCOME_UNKNOWN``;
+  ``conversations.admission`` writes no group document and does not declare it.
 - Mutations take an ``idempotencyKey``: ``create`` derives the group id
   from it, and an add or remove derives its entry id from it, so a replay
   answers the same group or the current member list and writes nothing.
@@ -76,6 +78,7 @@ from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ..daemon.declared import OUTCOME_UNKNOWN_ERROR
 from . import _HTTP, _IDENTITY, CALLER_ERRORS
 from .blocks import BLOCK_NOT_FOUND_ERROR
 from .group_schema import GROUP_ID, GROUP_PROPERTIES, GROUP_REQUIRED, MEMBERS, ROOT_GROUP_ID, TAGS
@@ -279,7 +282,7 @@ def _spec(name: str, params: JsonObject, result: JsonObject, errors: tuple[Metho
 
 CONVERSATIONS_CREATE_SPEC = _spec(
     "conversations.create", _CREATE_PARAMS, _GROUP_RESULT,
-    (_NOT_AUTHORIZED, _AGENT_NOT_FOUND, _UNSUPPORTED, _UNAVAILABLE), mutates=True,
+    (_NOT_AUTHORIZED, _AGENT_NOT_FOUND, _UNSUPPORTED, _UNAVAILABLE, OUTCOME_UNKNOWN_ERROR), mutates=True,
 )
 CONVERSATIONS_GET_SPEC = _spec(
     "conversations.get", _GET_PARAMS, _GET_RESULT,
@@ -287,19 +290,21 @@ CONVERSATIONS_GET_SPEC = _spec(
 )
 CONVERSATIONS_MEMBERS_ADD_SPEC = _spec(
     "conversations.members.add", _ADD_PARAMS, _MEMBERS_RESULT,
-    (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _AGENT_NOT_FOUND, _UNSUPPORTED, _UNAVAILABLE),
+    (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _AGENT_NOT_FOUND, _UNSUPPORTED, _UNAVAILABLE,
+     OUTCOME_UNKNOWN_ERROR),
     mutates=True,
 )
 CONVERSATIONS_MEMBERS_REMOVE_SPEC = _spec(
     "conversations.members.remove", _REMOVE_PARAMS, _MEMBERS_RESULT,
-    (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _UNAVAILABLE), mutates=True,
+    (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _UNAVAILABLE, OUTCOME_UNKNOWN_ERROR), mutates=True,
 )
 CONVERSATIONS_POST_SPEC = MethodSpec(
     name="conversations.post",
     owner="daemon.conversations",
     params_schema=_POST_PARAMS,
     result_schema=_POST_RESULT,
-    errors=(*CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, _UNAVAILABLE),
+    errors=(*CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, _UNAVAILABLE,
+            OUTCOME_UNKNOWN_ERROR),
     mode="unary",
     mutates=True,
     retry="never",
@@ -362,7 +367,7 @@ CONVERSATIONS_GROUP_CREATE_SPEC = _spec(
     _params(["groupId", "title", "idempotencyKey"], groupId=ROOT_GROUP_ID,
             title={**_STRING, "maxLength": 200},
             idempotencyKey={**_KEY, "description": "Scoped to groupId. Reuse with a different title is invalid."}),
-    _GROUP_RESULT, (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _UNAVAILABLE), mutates=True,
+    _GROUP_RESULT, (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _UNAVAILABLE, OUTCOME_UNKNOWN_ERROR), mutates=True,
 )
 CONVERSATIONS_GROUP_LIST_SPEC = _spec(
     "conversations.group.list", _params(["groupId"], groupId=ROOT_GROUP_ID),

@@ -204,6 +204,7 @@ describe('group panel title edit', () => {
 
   it.each([
     ['domain dispatch unknown', new DomainError('SUBMIT_OUTCOME_UNKNOWN', 'unknown', null, DIAGNOSTICS)],
+    ['answered undecidable commit', new DomainError('SUBMIT_OUTCOME_UNKNOWN', 'unknown', { commitState: 'unknown' }, { ...DIAGNOSTICS, dispatch: 'dispatched' })],
     ['daemon unavailable', new DomainError('DAEMON_UNAVAILABLE', 'unavailable', null, { ...DIAGNOSTICS, dispatch: 'dispatched' })],
     ['transport disconnect', new TransportError('network', 'DAEMON_UNAVAILABLE', 'dropped', DIAGNOSTICS)],
   ])('reconfirms %s with the same title and key', async (_label, failure) => {

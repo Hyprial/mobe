@@ -27,7 +27,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     NodeKind,
     NodeRef,
     OrgFsError)
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _MetaWatchNotification, _Node, _Space, _WatchNotification, _encode_content_frontier, _facade_locked, _raise_invalid
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _MetaWatchNotification, _Node, _Space, _StagedChange, _WatchNotification, _encode_content_frontier, _facade_locked, _raise_invalid
 
 
 
@@ -283,23 +283,36 @@ class FacadeProjection:
         attributed_author = self.author if author is None else author
         attributed_actor = self.actor if author is None else actor
         unique = list(dict.fromkeys(affected))
+        before = {node_id: space.nodes[node_id].version for node_id in unique}
         self._stamp_versions(
             space, unique, changed, attributed_author, attributed_actor
         )
+        staged = []
         for node_id in unique:
-            info = self._node_info(space, node_id)
+            node = space.nodes[node_id]
+            old_path = (old_paths or {}).get(node_id)
             kind = "modified" if changed in {"content", "both", "position"} else changed
-            event = ChangeEvent(
-                space.info.space_id, kind, info, (old_paths or {}).get(node_id)
-            )
+            event = ChangeEvent(space.info.space_id, kind, self._node_info(space, node_id), old_path)
+            staged.append(_StagedChange(space, node, changed, old_path, before[node_id], event))
+        for change in staged:
+            self._defer_effect(change)
+
+    def _write_history(self, effects: Iterable[object]) -> tuple[object, ...]:
+        """Write the staged rows of a saved command; the notifications take their place."""
+
+        written: list[object] = []
+        for effect in effects:
+            if not isinstance(effect, _StagedChange):
+                written.append(effect)
+                continue
+            event = effect.event
             with self._lock:
-                events = self._events.setdefault(space.info.space_id, [])
-            events.append(event)
-            for watcher in tuple(space.watches):
-                if watcher.closed or not fnmatch.fnmatch(info.path, watcher.glob):
-                    continue
-                watcher.events.append(event)
-                self._defer_effect(_WatchNotification(watcher.watch_id, event))
+                self._events.setdefault(event.space_id, []).append(event)
+            for watcher in tuple(effect.space.watches):
+                if not watcher.closed and fnmatch.fnmatch(event.node.path, watcher.glob):
+                    watcher.events.append(event)
+                    written.append(_WatchNotification(watcher.watch_id, event))
+        return tuple(written)
 
     def _parent_for_new(self, space: _Space, path: str) -> tuple[_Node, str]:
         if path.startswith("id:"):

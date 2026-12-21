@@ -39,7 +39,10 @@ with the same receipt identity data (``target``/``messageId``) as the other
 receiver refusals.  A receiver answer whose outcome is unknown must keep
 its code on the wire; ``DaemonMethodRegistry`` replaces an undeclared handler
 code with ``DAEMON_ERROR``, erasing the one code clients use to distinguish a
-possibly-delivered message from a plain internal failure.
+possibly-delivered message from a plain internal failure.  Slice #1550
+(2026-12-21): a send to a group answers the same code when its document
+commit cannot be decided.  A spec declares a code once, so the one entry
+carries both shapes: ``target`` and ``messageId``, or ``commitState``.
 
 Decision (2026-11-17, conversation plan slice C1): a send without a
 ``conversationId`` belongs to the default conversation of its sender and each
@@ -136,6 +139,7 @@ from mobe.kernel import (
 
 from ...address_errors import AGENT_ADDRESS_RETIRED_ERROR, TARGET_UNRESOLVED_ERROR
 from ...conversations.group_schema import TAGS
+from ...daemon.declared import COMMIT_STATE
 
 _STRING = {"type": "string"}
 _NONEMPTY_STRING = {"type": "string", "minLength": 1}
@@ -185,6 +189,20 @@ _USER_DELIVERY_DATA = _data({
     "target": _STRING, "messageId": _STRING,
 }, ("target", "messageId"))
 _GROUP_DATA = _data({"conversationId": _STRING}, ("conversationId",))
+_OUTCOME_UNKNOWN_SEND_ERROR = MethodError(
+    ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+    {
+        **_data({"target": _STRING, "messageId": _STRING, "commitState": COMMIT_STATE}),
+        "oneOf": [
+            _USER_DELIVERY_DATA,
+            _data({"commitState": COMMIT_STATE}, ("commitState",)),
+        ],
+    },
+    description=(
+        "The message may or may not be stored.  A user delivery names target and "
+        "messageId; a send to a group carries commitState."
+    ),
+)
 # Re-sync with release after #2547: message.send reaches TARGET_UNRESOLVED
 # both from UUID address admission (release: {target}) and from the
 # user-delivery receiver (cell model S10: {target, messageId}).  A spec
@@ -316,7 +334,7 @@ MESSAGE_SEND_SPEC = MethodSpec(
         MethodError(ipc_errors.USER_DELIVERY_UNAVAILABLE, _USER_DELIVERY_DATA),
         MethodError(ipc_errors.USER_DELIVERY_FAILED, _USER_DELIVERY_DATA),
         MethodError(ipc_errors.USER_DELIVERY_TIMEOUT, _USER_DELIVERY_DATA),
-        MethodError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, _USER_DELIVERY_DATA),
+        _OUTCOME_UNKNOWN_SEND_ERROR,
         MethodError("USER_DELIVERY_OVERLOADED", _USER_DELIVERY_DATA),
         MethodError(ipc_errors.ATTACHMENT_PATH_REFUSED, _RESOURCE_DATA),
         MethodError("INVALID_RESOURCE_PATHS"),

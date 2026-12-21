@@ -23,6 +23,7 @@ import base64
 import binascii
 import json
 from pathlib import Path
+import shutil
 import struct
 import uuid
 
@@ -173,17 +174,18 @@ def test_a_commit_that_died_after_its_batch_became_durable_is_redone_at_start(tm
     store = runtime.stores.get(space_id)
     assert store is not None
 
-    def crash(batch: object) -> None:
-        store._write_pending(batch)  # noqa: SLF001 - the crash point under test
-        raise OSError("simulated crash after batch.pending became durable")
+    crashed = tmp_path / "crashed"
+    apply = store._apply  # noqa: SLF001 - the crash point under test
 
-    store.commit = crash
-    with pytest.raises(OrgFsError):
-        runtime.facade.write_text(space_id, "b.md", "beta")
-    with pytest.raises(OrgFsError):
-        runtime.facade.stat(space_id, "b.md")
-    assert (_space_dir(state_dir, space_id) / "batch.pending").exists()
+    def copy_then_apply(batch: object) -> None:
+        shutil.copytree(state_dir, crashed)
+        apply(batch)
+
+    store._apply = copy_then_apply  # noqa: SLF001
+    runtime.facade.write_text(space_id, "b.md", "beta")
     runtime.close()
+    state_dir = crashed
+    assert (_space_dir(state_dir, space_id) / "batch.pending").exists()
 
     events = Events()
     runtime = _runtime(state_dir, events)

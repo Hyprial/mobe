@@ -22,10 +22,17 @@ from mobe.kernel import fsync_directory
 
 
 class FileOps:
-    """Filesystem steps of ``FileStateStore``; subclass ``before`` to inject faults."""
+    """Filesystem steps of ``FileStateStore``; subclass ``before``/``after`` to inject faults."""
 
     def before(self, step: str) -> None:
         """Hook called before each named step; the default does nothing."""
+
+    def after(self, step: str) -> None:
+        """Hook called once a rename or unlink took effect; the default does nothing."""
+
+    def exists(self, path: Path, step: str) -> bool:
+        self.before(step)
+        return path.exists()
 
     def write(self, fd: int, data: bytes, step: str) -> None:
         self.before(step)
@@ -45,6 +52,7 @@ class FileOps:
     def rename(self, source: Path, target: Path, step: str) -> None:
         self.before(step)
         os.replace(source, target)
+        self.after(step)
 
     def unlink(self, path: Path, step: str) -> bool:
         self.before(step)
@@ -52,6 +60,7 @@ class FileOps:
             path.unlink()
         except FileNotFoundError:
             return False
+        self.after(step)
         return True
 
     def truncate(self, fd: int, size: int, step: str) -> None:

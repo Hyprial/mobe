@@ -6,7 +6,7 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +21,25 @@ from mobe.core.edge.adapters.transport.transport.zenoh.config import (
 )
 
 logger = logging.getLogger(__name__)
+_JOIN_SECONDS = 1.0
+
+def join_stopped(threads: Iterable[threading.Thread], deadline: float) -> None:
+    """Wait until threads that were told to stop have ended.
+
+    All of them share one second, or what is left until ``deadline``. A thread
+    still busy then is logged, not raised: the session is closed already, and
+    the caller's own close limit must not run out here. The calling thread is
+    skipped, a callback may close its transport.
+    """
+
+    deadline = min(deadline, time.monotonic() + _JOIN_SECONDS)
+    for thread in threads:
+        if thread is threading.current_thread():
+            continue
+        thread.join(max(0.0, deadline - time.monotonic()))
+        if thread.is_alive():
+            logger.warning("zenoh.thread.still_running name=%s", thread.name)
+
 
 class _CallbackDispatcher:
     """Runs subscriber callbacks off the thread zenoh delivers on.
@@ -102,6 +121,10 @@ class _CallbackDispatcher:
                 self._capacity,
                 extra={"event": "zenoh.subscriber.overflow"},
             )
+
+    def workers(self) -> tuple[threading.Thread, ...]:
+        with self._guard:
+            return tuple(thread for thread in self._threads if thread is not None)
 
     def stop(self) -> None:
         self._stopped = True
