@@ -145,7 +145,7 @@ uv run --locked --no-sync pytest tests/kernel/actors/port -q -rs \
 
 归因需要两个后端都在，所以这一步必须先于切片 3。
 
-**试跑：**只运行了 `chat/chat-daemon.acceptance.mjs`，4 项测试中，两种后端都是 2 项通过、同样的 2 项失败。daemon 重启一项随后单独交替重跑，native 4/4 通过，reference-abi 2/4 通过，且后者复现了 native 首次失败的同一断言（重启后 `targets` 返回 503），因此不是 native 特有的问题。另一项（1:1 主流程）两边断言不同，尚未归因，由切片 2 按上述规则处理。
+**试跑：**只运行了 `chat/chat-daemon.acceptance.mjs`，4 项测试中，两种后端都是 2 项通过、同样的 2 项失败。daemon 重启一项随后单独交替重跑，native 4/4 通过，reference-abi 2/4 通过，且后者复现了 native 首次失败的同一断言（重启后 `targets` 返回 503），因此不是 native 特有的问题。另一项（1:1 主流程）两边断言不同，尚未归因。两项失败登记在 #1695，切片 2 按上述规则处理。
 
 `MOBE_ACCEPTANCE_ACTOR_BACKEND` 在切片 2 保留、默认值改为 native，供归因使用；切片 3 将它删除。验收 README 中引用已删除的 `gate-gui.yml` 的段落在切片 2 改写。
 
