@@ -140,6 +140,98 @@ def test_codex_0171_layout_after_one_turn_passes_the_relaunch_prepare(tmp_path: 
     _prepare(projection, native, sessions, codex)
 
 
+CODEX_0178_TURN_METADATA = (
+    "turn_metadata_1.sqlite",
+    "turn_metadata_1.sqlite-shm",
+    "turn_metadata_1.sqlite-wal",
+)
+
+
+def test_codex_0178_turn_metadata_passes_the_relaunch_prepare(tmp_path: Path) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    _prepare(projection, native, sessions, codex)
+    for relative in (*CODEX_0171_AFTER_ONE_TURN, *CODEX_0178_TURN_METADATA):
+        item = native / relative
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.touch(mode=0o600)
+    _prepare(projection, native, sessions, codex)
+
+
+def test_codex_0178_macos_arg0_leftover_passes_the_relaunch_prepare(tmp_path: Path) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    _prepare(projection, native, sessions, codex)
+    arg0 = native / "tmp" / "arg0-macos" / "codex-arg0XvTQXf"
+    arg0.mkdir(parents=True)
+    (arg0 / ".lock").touch()
+    for alias in ("apply_patch", "applypatch"):
+        (arg0 / alias).symlink_to(codex)
+    _prepare(projection, native, sessions, codex)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "turn_metadata.sqlite",
+        "turn_metadata_1.sqlite.bak",
+        "turn_metadata_1.sqlite-journal",
+        "turn_metadata_1.json",
+        "archive/turn_metadata_1.sqlite",
+        "turn_notes_1.sqlite",
+        "tmp/arg0-macos/codex-arg0XvTQXf/HOST_PERSONALITY_BAIT.md",
+        "tmp/arg0-macos/codex-arg0XvTQXf/apply_patch",
+        "tmp/arg0-macos/codex-arg0XvTQXf/nested/.lock",
+        "tmp/arg0-windows/codex-arg0XvTQXf/.lock",
+    ],
+)
+def test_codex_0178_allowlist_is_exact(tmp_path: Path, relative: str) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    candidate = native / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.touch()
+    with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
+        _prepare(projection, native, sessions, codex)
+
+
+def test_turn_metadata_directory_is_refused(tmp_path: Path) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    (native / "turn_metadata_1.sqlite").mkdir()
+    with pytest.raises(CodexAgentHomeError, match="is not a regular file"):
+        _prepare(projection, native, sessions, codex)
+
+
+@pytest.mark.parametrize(
+    ("relative", "foreign"),
+    [
+        ("tmp/arg0-macos/codex-arg0XvTQXf/applypatch", True),
+        ("tmp/arg0-macos/codex-arg0XvTQXf/not-an-alias", False),
+        ("tmp/arg0-macos/codex-arg0XvTQX/applypatch", False),
+        ("tmp/arg0-macos/codex-arg0XvTQXfg/applypatch", False),
+        ("tmp/arg0-macos/other-XvTQXf/applypatch", False),
+        ("tmp/arg0-windows/codex-arg0XvTQXf/applypatch", False),
+        ("turn_metadata_1.sqlite", False),
+    ],
+)
+def test_unverified_macos_arg0_links_are_refused(
+    tmp_path: Path, relative: str, foreign: bool
+) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    target = codex
+    if foreign:
+        target = tmp_path / "evil"
+        target.write_text("#!/bin/sh\n", encoding="utf-8")
+        target.chmod(0o755)
+    link = native / relative
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
+    with pytest.raises(CodexAgentHomeError, match="unauthorized"):
+        _prepare(projection, native, sessions, codex)
+
+
 @pytest.mark.parametrize(
     "relative",
     ["session_index.jsonl.bak", "session_index.json", "archive/session_index.jsonl"],
