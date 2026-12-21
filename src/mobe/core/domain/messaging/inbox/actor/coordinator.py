@@ -13,6 +13,7 @@
 # - stopping (ABI v1 5.4) is terminal for the port: a stopping actor never
 #   accepts again, so CLOSED in that state latches the port closed.
 from __future__ import annotations
+import logging
 import threading
 import time
 import sqlite3
@@ -67,6 +68,9 @@ from .internal import (
 )
 from .worker import DeliveryIoWorker
 from mobe.kernel import ipc_errors
+
+_LOG = logging.getLogger(__name__)
+_RETRY_KINDS = frozenset({"retry", "custody_retry"})
 
 class DeliveryCustodyCoordinator(InboxProjectionPort):
     """Bounded, event-only command admission for the delivery authority."""
@@ -375,6 +379,8 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 request.kind is DispatchIoKind.DELIVERY
                 and request.completion_kind != "submit"
             ):
+                if self._settle_superseded_retry(request, event):
+                    return AdmissionResult.ACCEPTED
                 return AdmissionResult.CLOSED
             command: object = ReassociateIoCompletion(
                 correlation_id=event.correlation_id,
@@ -410,6 +416,39 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             return AdmissionResult.CLOSED
         return AdmissionResult.OVERLOADED
 
+    def _settle_superseded_retry(
+        self,
+        request: DispatchIoRequested,
+        completion: DispatchIoCompleted | DispatchIoFailed,
+    ) -> bool:
+        """Settle a retry result that no later generation can apply.
+
+        A message that still has its row is sent again; one without a row was
+        decided. Keeping the result would only hold its worker, so it needs no
+        more than a readable database. Its receipt must settle too: a pending
+        one would fill the bounded receipt table.
+        """
+
+        if request.completion_kind not in _RETRY_KINDS:
+            return False
+        table = "custody" if request.completion_kind == "custody_retry" else "outbox"
+        message_ids = tuple(item.message.message_id for item in request.items)
+        held = self._held_message_ids(table, message_ids)
+        if held is None:
+            return False
+        missing = [message_id for message_id in message_ids if message_id not in held]
+        if missing:
+            _LOG.warning(
+                "inbox.old_result.rows_missing table=%s generation=%s messageIds=%s: "
+                "settled without its rows, the actor restarted during the send",
+                table,
+                request.generation,
+                missing,
+            )
+        self._receipts.acknowledge(request.receipt_token, CompletionReceiptState.SETTLED)
+        self._publish_handoff(completion, "retry-superseded-by-restart")
+        return True
+
     def _record_durable_handoff(
         self,
         request: DispatchIoRequested,
@@ -428,12 +467,24 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             for item in request.items
             if item.custody_retry
         )
-        if not self._held_or_terminal("outbox", outbox_ids):
+        if not self._table_holds_all("outbox", outbox_ids):
             return False
-        if not self._held_or_terminal("custody", custody_ids):
+        if not self._table_holds_all("custody", custody_ids):
             return False
         if not self._handoffs.record(request.correlation_id, request.receipt_token):
             return False
+        self._publish_handoff(completion, reason)
+        with self._lifecycle_lock:
+            closing = self._closing
+        if closing:
+            self._cell.tell(ReconcileIoHandoffs(request.correlation_id))
+        return True
+
+    def _publish_handoff(
+        self,
+        completion: DispatchIoCompleted | DispatchIoFailed,
+        reason: str,
+    ) -> None:
         try:
             self._events.publish(
                 DispatchIoFailed(
@@ -446,22 +497,18 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             )
         except Exception:
             pass
-        with self._lifecycle_lock:
-            closing = self._closing
-        if closing:
-            self._cell.tell(ReconcileIoHandoffs(request.correlation_id))
-        return True
 
-    def _held_or_terminal(self, table: str, message_ids: tuple[str, ...]) -> bool:
-        """Whether every message still has its row or has a terminal record.
-
-        The owner writes that record in the transaction that removes the row, and
-        one statement reads both, so a row that moves meanwhile is never missed.
-        A missing row alone proves nothing.
-        """
-
+    def _table_holds_all(self, table: str, message_ids: tuple[str, ...]) -> bool:
         if not message_ids:
             return True
+        held = self._held_message_ids(table, message_ids)
+        return held is not None and held.issuperset(message_ids)
+
+    def _held_message_ids(
+        self, table: str, message_ids: tuple[str, ...]
+    ) -> frozenset[str] | None:
+        """The given messages that still have a row, or None when unreadable."""
+
         if table not in {"outbox", "custody"}:
             raise ValueError(f"unsupported durable handoff table: {table}")
         try:
@@ -474,17 +521,14 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 placeholders = ",".join("?" for _ in message_ids)
                 rows = connection.execute(
                     f"SELECT message_id FROM {table} "
-                    f"WHERE message_id IN ({placeholders}) "
-                    "UNION SELECT message_id FROM delivery_status "
                     f"WHERE message_id IN ({placeholders})",
-                    message_ids * 2,
+                    message_ids,
                 ).fetchall()
             finally:
                 connection.close()
         except sqlite3.Error:
-            return False
-        proven = {str(row[0]) for row in rows}
-        return all(message_id in proven for message_id in message_ids)
+            return None
+        return frozenset(str(row[0]) for row in rows)
 
     def _publish_admission_rejection(
         self,
