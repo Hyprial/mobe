@@ -144,6 +144,14 @@ SEED_WAIT_S = 2.0
 HarnessOf = Callable[[Any, str], "str | None"]
 
 
+def waived_deny_rules(agent: Any) -> tuple[str, ...]:
+    """The seeded deny rules that do not apply to *agent*: all of them for the main Agent."""
+
+    if getattr(agent, "is_main", False) is not True:
+        return ()
+    return load_worker_channel_template(SEED_TEMPLATE).disallowed_tools
+
+
 class AgentCellRegistrar:
     """Keep the agent cell of each local agent in step with its record."""
 

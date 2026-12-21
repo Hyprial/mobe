@@ -26,6 +26,10 @@ Decision notes (cell model slice I6-5a, PLAN-I5 §I6-5, ruling §13.1.5):
   the cell document itself (``document_launch_policy``).  A document with
   structure problems, no such member, no declaration or a harness without a
   mapping yields no policy; the caller launches with channel wiring only.
+- ``waived_deny`` (#1652) names deny rules the caller does not apply to this
+  Agent.  They are dropped here, before the options and the digest are made,
+  so a launch and a reconcile of one member agree.  The document is not
+  rewritten, and every other deny rule in it still applies.
 """
 
 from __future__ import annotations
@@ -94,13 +98,14 @@ def resolve_member_policy(
     deny: tuple[str, ...] | None,
     *,
     headless: bool = True,
+    waived_deny: tuple[str, ...] = (),
 ) -> MemberPolicy | None:
     """The member's policy, or None when the document declares none."""
 
     if allow is None and deny is None:
         return None
     allow_rules = tuple(allow or ())
-    deny_rules = tuple(deny or ())
+    deny_rules = tuple(rule for rule in deny or () if rule not in waived_deny)
     return MemberPolicy(
         harness=harness,
         allow=allow_rules,
@@ -147,7 +152,8 @@ REASON_POLICY_NO_MEMBER = "policy-no-member"
 
 
 def document_launch_policy(
-    cell: Cell, member: str, harness: str, *, headless: bool = True
+    cell: Cell, member: str, harness: str, *, headless: bool = True,
+    waived_deny: tuple[str, ...] = (),
 ) -> tuple[LaunchPolicy | None, str | None]:
     """The launch policy *cell* declares for *member*, and why there is none.
 
@@ -161,7 +167,9 @@ def document_launch_policy(
     declared = next((item for item in structure.members if item.name == member), None)
     if declared is None:
         return None, REASON_POLICY_NO_MEMBER
-    policy = resolve_member_policy(harness, declared.allow, declared.deny, headless=headless)
+    policy = resolve_member_policy(
+        harness, declared.allow, declared.deny, headless=headless, waived_deny=waived_deny
+    )
     if policy is None:
         return None, None
     if not supports_policy(harness):
