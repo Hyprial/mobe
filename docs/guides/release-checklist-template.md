@@ -87,8 +87,6 @@ candidate-owned temporary root. Do not let ambient `MOBE_BIN`, `MOBE_PYTHON`, or
   dependency set.
 - [ ] `uv run --locked --python 3.12 --extra test pytest tests/ -q` passes with no
   exclusions that differ from the pytest job in `.github/workflows/gate.yml`.
-- [ ] The CI-equivalent Linux container command documented in
-  `.github/workflows/README.md` passes.
 - [ ] `env -u MOBE_BIN -u MOBE_PYTHON -u VIRTUAL_ENV ./contract/run-all.sh --isolated-only`
   passes.
 - [ ] `uv run --locked --python 3.12 python contract/e2e/validate.py` reports
@@ -108,15 +106,17 @@ For every command, record the SHA, command, result counts, duration, platform,
 tool versions, and evidence-log location. Separate measured results from
 inference and unverified environmental explanations.
 
-## 3. Require real Forgejo CI evidence
+## 3. Require real GitHub Actions evidence
 
-- [ ] An authorized `ubuntu-latest` runner and, when required, a `macos-host`
-  runner are online with the labels used by the repository workflows.
+- [ ] When the macOS E2E run is required, the self-hosted `macos-e2e` runner is
+  online ([operator guide](e2e-macos-runner.md)).
 - [ ] `.github/workflows/gate.yml` checks out and passes the exact candidate
   SHA. `waiting`, `running`, skipped, cancelled, or a run from another SHA is
   not a pass.
-- [ ] The manually triggered or scheduled `.github/workflows/e2e-macos-isolated.yml` run
-  checks out the exact candidate SHA and passes its full isolated macOS set.
+- [ ] The manually dispatched `.github/workflows/e2e-macos-isolated.yml` run
+  checks out the exact candidate SHA and passes E2E-007 and E2E-011, the only
+  scenarios it runs. It has no schedule. Other scenarios need their own
+  evidence (section 4).
 - [ ] Job logs retain the candidate SHA, environment diagnostics, commands,
   result counts, and failure output. This repository does not treat a missing
   artifact as success; the workflow job log is the unit-test record.
@@ -190,7 +190,7 @@ real-environment paths; `BLOCKED` is a disclosed release risk, not `PASS`.
 - [ ] Backups and rollback commands were tested on disposable paths and have
   explicit, validated targets. No cleanup command relies on an unresolved glob
   or broad home/workspace path.
-- [ ] The proposed annotated tag and Forgejo release object will point to the
+- [ ] The proposed annotated tag and GitHub release will point to the
   same reviewed commit. With tag-only upgrades, creating that tag is the
   publication decision.
 
@@ -202,7 +202,7 @@ explicit approval for that action:
 
 - [ ] merge the release-preparation PR;
 - [ ] create the release tag;
-- [ ] create the Forgejo release object;
+- [ ] create the GitHub release;
 - [ ] run `mobe daemon upgrade` on a shared or production machine (it may automatically
   restart a running daemon unless `--no-restart` is explicitly selected);
 - [ ] restart a shared daemon, adapter, or harness outside the approved upgrade;
@@ -214,7 +214,7 @@ Approval for one action does not authorize the later actions in this list.
 ## 8. Verify publication and rollout
 
 - [ ] Verify the remote tag and its peeled commit independently after creation.
-- [ ] Verify the Forgejo release object points to the same tag and commit.
+- [ ] Verify the GitHub release points to the same tag and commit.
 - [ ] Run `uv run python scripts/ci/check-release-tracks.py <version>` from the
   source checkout. Retain all three remote track commits and the exit code.
   Require stable == the v* commit and nightly == that commit or a descendant.
