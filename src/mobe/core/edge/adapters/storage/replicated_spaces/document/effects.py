@@ -416,6 +416,8 @@ class FacadeEffects:
                 self._space_state_owners.pop(space_id, None)
                 self._events.pop(space_id, None)
                 self._space_locks.pop(space_id, None)
+            if space is not None:
+                self._deliver_all(space_id)
         return True
 
 

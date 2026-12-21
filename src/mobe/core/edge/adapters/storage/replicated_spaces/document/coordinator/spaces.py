@@ -424,6 +424,7 @@ class StateSpaces:
             finally:
                 with self._lock:
                     self._completing_joins.discard(space_id)
+            self._deliver_all(space_id)
             return space.info
 
     def abandon_join(self, space_id: str, timeout: float = 5.0) -> bool:

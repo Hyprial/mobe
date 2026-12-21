@@ -16,6 +16,9 @@
 #   space that is abandoned leaves nothing behind in the watch.
 # - Delivery runs on the space worker inside the space lock, after the text
 #   snapshots are published.  A sink only counts and sets an event.
+# - A space enters the listing when its join is confirmed and leaves it when it
+#   is detached, without a commit; both report "all" (``_deliver_all``).
+#   ``detach_space`` does so while the registry is still registered.
 # Decisions (slice #1667, design group-share-incremental §2.2):
 # - ``BlockJournal`` keeps, per block document, the names of its changed keys.
 #   It belongs to the registry and not to a ``Doc``: evicting a document or
@@ -349,6 +352,15 @@ class FacadeChanges(DocumentChanges):
     def _record_failed(self, space: _Space, ledger: ChangeLedger, error: Exception) -> None:
         ledger.renew()
         self._log("warn", "orgfs.changes.record-failed", spaceId=space.info.space_id, error=str(error))
+
+    def _deliver_all(self, space_id: str) -> None:
+        """Report a space that has just entered the listing or left it."""
+
+        with self._lock:
+            registry = self._registries.get(space_id)
+        if registry is not None:
+            registry.changes.add_all()
+            self._deliver_changes(space_id)
 
     def _deliver_changes(self, space_id: str) -> None:
         """Tell every watch what changed since the last delivery; never raises."""
