@@ -98,6 +98,7 @@ export interface AgentRunStateFacts {
   readonly runtime: AgentRuntimeState;
   readonly runtimeDetail?: string;
   readonly summaryState?: 'normal' | 'abnormal';
+  readonly starting?: true;
 }
 
 /** One directory row from `agent.list`, in this feature's view vocabulary. */
@@ -372,15 +373,17 @@ function runStateFactsOf(
   if (!mapped) {
     return { runtime: 'unknown' };
   }
+  const observed = shape.certainty === 'observed' && shape.observationHealth === 'current';
   if (mapped.runtime === 'unknown') {
-    return { runtime: 'unknown', runtimeDetail: mapped.detail };
+    return { runtime: 'unknown', runtimeDetail: mapped.detail,
+      ...(observed && shape.state === 'starting' ? { starting: true as const } : {}) };
   }
   const detail =
     shape.certainty === 'inferred' && mapped.detail
       ? `${mapped.detail}（推断）`
       : mapped.detail;
   return { runtime: mapped.runtime, runtimeDetail: detail,
-    ...(shape.certainty === 'observed' && shape.observationHealth === 'current' ? {
+    ...(observed ? {
       summaryState: shape.state === 'idle' || shape.state === 'in-turn' ? 'normal' as const : 'abnormal' as const,
     } : {}) };
 }
