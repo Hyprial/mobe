@@ -106,6 +106,23 @@ def test_close_passes_remaining_seconds_to_native_once():
     assert 1.0 < close_calls[0][1] <= 2.0
 
 
+def test_missing_native_close_fails_loudly_at_close_time():
+    native = SimpleNamespace(config=Native.config)
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+
+    with pytest.raises(AttributeError, match="close"):
+        owner.close()
+
+    calls = []
+    native.close = lambda: calls.append("close")
+    owner.close()
+    assert calls == ["close"]
+
+
 def test_liveliness_query_uses_the_data_lane_and_keeps_late_custody():
     native = Native()
     entered, release = threading.Event(), threading.Event()

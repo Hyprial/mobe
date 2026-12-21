@@ -4,11 +4,12 @@ Kept out of ``session_actor.py`` so that module stays under the structural
 line gate; these are pure functions over the native transport.
 
 ``SessionRecoveryMixin`` also carries the generation-aware declaration and
-close calls to the native transport. Its signature-based compatibility shim
-(``_supports_generation`` / ``_supports_deadline``) exists only until S6
-updates the transport fakes under ``tests/daemon/transport/**``; S6 removes
-that shim. The capability check runs once when the authority is constructed
-and never requires the native to define ``close``.
+close calls to the native transport. S6 removes the signature-based
+compatibility shim (``_supports_generation`` / ``_supports_deadline``) and
+the defaults in ``transport_info``, ``set_endpoint_peers``,
+``link_diagnostic_counters`` and ``session_health`` together after updating
+the minimal test doubles that need them. The capability check runs once at
+construction without requiring ``close``; teardown still requires it.
 """
 
 from __future__ import annotations
@@ -219,12 +220,9 @@ class SessionRecoveryMixin:
         return method(*args, **values)
 
     def _close_native(self, native, remaining_seconds):
-        close = getattr(native, "close", None)
-        if close is None:
-            return None
         if self._native_accepts_deadline:
-            return close(remaining_seconds)
-        return close()
+            return native.close(remaining_seconds)
+        return native.close()
 
     def _declare_native(self, payload, generation):
         from mobe.core.edge.adapters.transport.transport.session_actor import CallbackObserved

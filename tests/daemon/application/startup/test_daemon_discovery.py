@@ -350,6 +350,17 @@ def test_non_ascii_digit_is_not_a_tcp_port() -> None:
     assert caught.value.invalid[0]["reason"] == "invalid_address"
 
 
+@pytest.mark.parametrize(
+    "address",
+    ["host:٧", "host:65536", "host:", "host:7447/path", "user@host:7447", "[not-ip]:7447"],
+)
+def test_invalid_tcp_address_is_rejected(address: str) -> None:
+    with pytest.raises(InvalidZenohEndpoints) as caught:
+        validate_zenoh_endpoints((("env", f"tcp/{address}"),))
+
+    assert caught.value.invalid[0]["reason"] == "invalid_address"
+
+
 def test_unix_endpoint_is_rejected_as_unsupported_on_windows(monkeypatch) -> None:
     from mobe.core.app.application.netendpoints import endpoints
 

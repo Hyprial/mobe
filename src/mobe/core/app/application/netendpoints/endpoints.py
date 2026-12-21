@@ -88,26 +88,18 @@ def _endpoint_without_options(endpoint: str) -> str:
 
 def _valid_tcp_endpoint(endpoint: str) -> bool:
     address = endpoint.removeprefix("tcp/")
-    if not address or "/" in address or any(char.isspace() for char in address):
+    if not address or any(char.isspace() for char in address):
         return False
-    if address.startswith("["):
-        closing = address.find("]")
-        if closing <= 1 or closing + 1 >= len(address) or address[closing + 1] != ":":
-            return False
-        host = address[1:closing]
-        port = address[closing + 2 :]
-    else:
-        if address.count(":") != 1:
-            return False
-        host, separator, port = address.rpartition(":")
-        if not separator:
-            return False
-    return bool(
-        host
-        and port.isascii()
-        and port.isdigit()
-        and 0 <= int(port) <= 65535
-    )
+    try:
+        parsed = urlsplit("tcp://" + address)
+        return bool(
+            parsed.hostname
+            and parsed.username is None
+            and not parsed.path
+            and parsed.port is not None
+        )
+    except ValueError:
+        return False
 
 
 def _zenoh_endpoint_reason(endpoint: str) -> str | None:
