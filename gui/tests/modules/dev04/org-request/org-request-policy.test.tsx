@@ -53,6 +53,8 @@ describe('org request mailbox: accept requests policy switch', () => {
     await user.click(toggle);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('账号的邀请和申请信箱已达上限');
+    expect(alert).toHaveTextContent('确认没有待处理申请后关闭「接受申请」');
+    expect(alert).toHaveTextContent('不会撤销邀请链接');
     expect(alert).not.toHaveTextContent(/离线|无法连接|private details/);
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     expect(callsFor(port, 'org.request_policy.set')).toHaveLength(1);

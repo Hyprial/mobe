@@ -19,6 +19,37 @@ def test_daemon_installs_authority_mailbox_ports(tmp_path, own_daemon_applicatio
     assert callable(ports.precheck.precheck_admission)
 
 
+def test_only_definite_create_failures_are_translated_at_the_authority_port(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import pytest
+
+    from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
+    from mobe.core.domain.cells.kinds.org.interface import MailboxCapacityReached, MailboxCreationThrottled
+    from mobe.core.domain.cells.kinds.user.interface import MailboxConflict, MailboxRateLimited
+
+    mailbox = Mock()
+    ports = OrgRequestAdmission(SimpleNamespace(mobe_home=tmp_path), lambda *_: mailbox, None).authority_ports
+    mailbox.create_mailbox.side_effect = MailboxConflict(status_code=409, remote_error="mailbox_limit_reached")
+    with pytest.raises(MailboxCapacityReached):
+        ports.mailbox.create_mailbox("invite:space", timeout=2)
+    mailbox.create_mailbox.assert_called_once_with("invite:space", timeout=2)
+    for milliseconds, expected in ((None, 5000), (0, 5000), (2001, 2001)):
+        mailbox.create_mailbox.side_effect = MailboxRateLimited(retry_after_ms=milliseconds)
+        with pytest.raises(MailboxCreationThrottled) as limited:
+            ports.mailbox.create_mailbox("space")
+        assert limited.value.retry_after_ms == expected
+    for status, code in ((409, "request_not_pending"), (400, "mailbox_limit_reached"), (409, None)):
+        error = MailboxConflict(status_code=status, remote_error=code)
+        mailbox.create_mailbox.side_effect = error
+        with pytest.raises(MailboxConflict) as other:
+            ports.mailbox.create_mailbox("space")
+        assert other.value is error
+    assert mailbox.create_mailbox.call_count == 7
+    mailbox.close_mailbox.assert_not_called()
+
+
 def test_authority_refuses_unrepresentable_owner_before_membership_access():
     from mobe.core.app.application.netendpoints.org_admission import precheck_org_member_admission
 

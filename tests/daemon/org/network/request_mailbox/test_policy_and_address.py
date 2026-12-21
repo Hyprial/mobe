@@ -285,13 +285,18 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         notify_in_turn.append(in_actor_turn["active"])
         policy_events.append((org_name, sid, accept))
 
+    from types import SimpleNamespace
+
+    from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
+
     mailbox_port = _FakeMailboxPort(
         on_create=lambda: port_in_turn.append(in_actor_turn["active"]),
         on_close=lambda: port_in_turn.append(in_actor_turn["active"]),
         on_lookup=lambda: lookup_in_turn.append(in_actor_turn["active"]),
     )
+    admission = OrgRequestAdmission(SimpleNamespace(mobe_home=tmp_path), lambda *_: mailbox_port, None)
     ports = RequestMailboxPorts(
-        mailbox=mailbox_port,
+        mailbox=admission.authority_ports.mailbox,
         verifier=_UnusedPort(),
         issuer=_UnusedPort(),
         deployed_issuer=lambda: ISSUER,
@@ -421,7 +426,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
 
         from mobe.identity import MailboxNotLoggedIn
 
-        def expired_session(_space_id):
+        def expired_session(_space_id, *, timeout=None):
             raise MailboxNotLoggedIn("relogin-required")
 
         with monkeypatch.context() as patch:
@@ -533,7 +538,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
 
         from mobe.core.domain.cells.kinds.org.network.request.invitations import open_invitation
         from mobe.core.domain.cells.kinds.org.network.request.operations.account_invite import issue_for_account
-        from mobe.identity import MailboxConflict, MailboxRateLimited
+        from mobe.core.domain.cells.kinds.user.interface import MailboxConflict, MailboxRateLimited
 
         with pytest.raises(DaemonRequestError) as unauthenticated:
             issue_for_account(owner_app, ORG)

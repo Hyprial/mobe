@@ -29,7 +29,8 @@ not written down in the requester.
 
 from mobe.core.app.identity.org_join import current_principal, serving_principal
 from mobe.core.domain.cells.kinds.org.interface import (
-    CallBudget, MailboxRequester, NotLoggedIn, PrincipalMismatch, RequestMailboxPorts,
+    CallBudget, MailboxCapacityReached, MailboxCreationThrottled,
+    MailboxRequester, NotLoggedIn, PrincipalMismatch, RequestMailboxPorts,
     call_budget_seconds, step_caps,
 )
 from mobe.core.domain.cells.kinds.org.network.request.operations import (
@@ -40,12 +41,46 @@ from mobe.core.domain.cells.kinds.org.network.request.operations import (
     join_approved_request,
     org_credential_issuer_for_app,
 )
-from mobe.identity import MailboxPrincipal
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxConflict, MailboxPrincipal, MailboxRateLimited, OrgRequestMailboxPort,
+)
 from mobe.kernel import DaemonRequestError, ipc_errors
 from threading import Lock
 import time
 
 from .org_registry import OrgRegistryLifecycle
+
+
+class _AuthorityMailbox:
+    """Translate only definite create refusals at the issuer boundary."""
+
+    def __init__(self, mailbox: OrgRequestMailboxPort) -> None:
+        self._mailbox = mailbox
+
+    def create_mailbox(self, org_id: str, *, timeout: float | None = None):
+        try:
+            return self._mailbox.create_mailbox(org_id, timeout=timeout)
+        except MailboxConflict as error:
+            if error.status_code != 409 or error.remote_error != "mailbox_limit_reached":
+                raise
+            raise MailboxCapacityReached() from None
+        except MailboxRateLimited as error:
+            raise MailboxCreationThrottled(error.retry_after_ms or 5000) from None
+
+    def lookup_mailbox_for_org(self, org_id):
+        return self._mailbox.lookup_mailbox_for_org(org_id)
+
+    def list_requests(self, mailbox_id, **options):
+        return self._mailbox.list_requests(mailbox_id, **options)
+
+    def post_request(self, mailbox_id, **options):
+        return self._mailbox.post_request(mailbox_id, **options)
+
+    def reply_request(self, mailbox_id, request_id, **options):
+        return self._mailbox.reply_request(mailbox_id, request_id, **options)
+
+    def close_mailbox(self, mailbox_id, **options):
+        return self._mailbox.close_mailbox(mailbox_id, **options)
 
 
 class OrgRequestAdmission:
@@ -58,7 +93,7 @@ class OrgRequestAdmission:
         self._request_mailboxes: dict[tuple, object] = {}
         self._registry_claims: dict[tuple, object] = {}
         self.authority_ports = RequestMailboxPorts(
-            mailbox=mailbox_factory(app.mobe_home, self.principal),
+            mailbox=_AuthorityMailbox(mailbox_factory(app.mobe_home, self.principal)),
             verifier=verifier, issuer=org_credential_issuer_for_app(app, seat_version=self.seat_version), precheck=self,
             deployed_issuer=lambda: app.user_issuer,
         )

@@ -243,7 +243,7 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
   IDENTITY_CONFLICT: '当前部署的账号来源或本机身份不一致，请核对登录状态。',
   IDENTITY_UNBOUND: '当前账号未绑定到该部署，请先登录对应部署账号。',
   SERVICE_UNAVAILABLE: '申请服务暂时离线，请稍后再试。',
-  ORG_MAILBOX_LIMIT_REACHED: '当前账号的邀请和申请信箱已达上限。请在管理设备上核对不再使用的信箱。',
+  ORG_MAILBOX_LIMIT_REACHED: '当前账号的邀请和申请信箱已达上限。若有组织不再接收申请，可在其管理设备上进入组织管理，确认没有待处理申请后关闭「接受申请」。这会停止接收新申请，不会撤销邀请链接。',
   ORG_REQUESTS_CLOSED: '该组织已关闭加入申请，请先在组织设置中开启「接受申请」。',
   RATE_LIMITED: '操作过于频繁，请稍后再试。',
 };

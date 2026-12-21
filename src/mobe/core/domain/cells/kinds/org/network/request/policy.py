@@ -36,9 +36,7 @@ from mobe.core.runtime.ports import Scope
 from mobe.identity import (
     ACTION_INVITE,
     ACTION_READ,
-    MailboxConflict,
     MailboxNotLoggedIn,
-    MailboxRateLimited,
     ORG_META_DOC,
     RESOURCE_DIRECTORY_ALL,
     RESOURCE_ORG_MEMBERS,
@@ -55,7 +53,7 @@ from .address import (
     validate_org_id,
     validate_org_name,
 )
-from .ports import MailboxCreated, RequestMailboxPorts
+from .ports import MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts
 from .store import (
     MailboxStoreError,
     mailbox_space_lock,
@@ -391,17 +389,17 @@ def create_request_mailbox(ports: RequestMailboxPorts, local_id: str) -> Mailbox
 
     try:
         return ports.mailbox.create_mailbox(local_id)
-    except MailboxConflict as error:
-        if error.status_code != 409 or error.remote_error != "mailbox_limit_reached":
-            raise
+    except MailboxCapacityReached:
         raise OrgNetworkError(
             ipc_errors.ORG_MAILBOX_LIMIT_REACHED,
-            "Account limit reached for open invitation and request mailboxes. Free a slot before retrying.",
+            "Account limit reached for open invitation and request mailboxes. "
+            "If an organization no longer needs applications and none are pending, its authority device can run "
+            "'mobe org request-policy set <org> --closed'. This stops applications without revoking invite links.",
         ) from None
-    except MailboxRateLimited as error:
-        delay = error.retry_after_ms or 5000
+    except MailboxCreationThrottled as error:
         raise OrgNetworkError(
-            ipc_errors.RATE_LIMITED, "Mailbox creation rate limited. Try again later.", {"retryAfterMs": delay},
+            ipc_errors.RATE_LIMITED, "Mailbox creation rate limited. Try again later.",
+            {"retryAfterMs": error.retry_after_ms},
         ) from None
 
 
