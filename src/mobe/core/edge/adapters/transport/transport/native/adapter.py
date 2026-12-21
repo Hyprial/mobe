@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from typing import Any
 
@@ -38,12 +39,13 @@ class RustTransport:
 
     implementation = "rust"
     implementation_source = "env"
-    zenoh_version = None
 
     def __init__(self, config, *, event_sink=None, actor_host=None, module=None):
         del actor_host
         self._config = config
         self._module = load_rust_transport() if module is None else module
+        self.zenoh_version = self._module.ZENOH_VERSION
+        self.zenoh_runtime = os.environ.get("ZENOH_RUNTIME")
         self._native = self._call(
             self._module.Transport,
             listen=list(config.listen),

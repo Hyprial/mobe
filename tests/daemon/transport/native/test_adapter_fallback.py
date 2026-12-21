@@ -101,6 +101,7 @@ class RustBinding:
 
 class RustModule:
     TRANSPORT_ABI_VERSION = 1
+    ZENOH_VERSION = "compiled-zenoh-version"
     Transport = RustBinding
 
     class TransportClosed(RuntimeError):

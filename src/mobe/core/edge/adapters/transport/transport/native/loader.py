@@ -10,6 +10,7 @@ NATIVE_MODULE = "mobe._core.actors"
 TRANSPORT_ABI_VERSION = 1
 _REQUIRED_EXPORTS = (
     "TRANSPORT_ABI_VERSION",
+    "ZENOH_VERSION",
     "Transport",
     "TransportClosed",
     "TransportTimeout",
@@ -43,4 +44,7 @@ def load_rust_transport() -> ModuleType:
         raise RustBindingUnavailable(
             f"transport ABI version {version!r} does not match {TRANSPORT_ABI_VERSION}"
         )
+    zenoh_version = getattr(module, "ZENOH_VERSION")
+    if not isinstance(zenoh_version, str) or not zenoh_version.strip():
+        raise RustBindingUnavailable("transport ZENOH_VERSION must be a non-empty string")
     return module

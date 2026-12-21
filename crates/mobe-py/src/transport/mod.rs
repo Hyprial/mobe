@@ -20,6 +20,7 @@ create_exception!(transport, TransportNativeError, PyRuntimeError);
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("TRANSPORT_ABI_VERSION", 1u32)?;
+    module.add("ZENOH_VERSION", mobe_transport::zenoh_version())?;
     module.add("TransportClosed", module.py().get_type::<TransportClosed>())?;
     module.add(
         "TransportTimeout",

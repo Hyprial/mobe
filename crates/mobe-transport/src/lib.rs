@@ -17,6 +17,15 @@ pub use session::{Registration, Session, SessionFactory};
 
 pub type TransportResult<T> = Result<T, TransportError>;
 
+/// The locked Zenoh release version, without the Git build suffix.
+pub fn zenoh_version() -> &'static str {
+    zenoh::GIT_VERSION
+        .strip_prefix('v')
+        .and_then(|build| build.split_once('-'))
+        .map(|(version, _)| version)
+        .expect("Zenoh GIT_VERSION must contain a release version and build suffix")
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransportConfig {
     pub listen: Vec<String>,
