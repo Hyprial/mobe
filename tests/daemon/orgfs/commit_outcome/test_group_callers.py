@@ -10,6 +10,9 @@
 #   undeclared code would be folded.
 # - ``conversations.title.set`` is declared only (no handler yet) and
 #   ``conversations.admission`` writes no document, so neither is in ``CALLS``.
+# - The other methods that write a space do not declare the code yet (#1672
+#   does).  Until then their caller gets the folded DAEMON_ERROR; ``FOLDED``
+#   pins that this answer carries no hint to send the call again.
 """An undecidable commit reaches the caller of every group-message method."""
 
 from __future__ import annotations
@@ -117,3 +120,38 @@ def test_a_definite_failure_stays_unavailable(golden_daemon, monkeypatch) -> Non
     with pytest.raises(DaemonRequestError) as raised:
         send(booted, group, "refused", OWNER, key="definite")
     assert raised.value.code == ipc_errors.DAEMON_UNAVAILABLE
+
+
+FOLDED = (
+    "feed.blocks.publish", "org.authority.configure", "org.create", "org.delete", "org.invite",
+    "org.join", "org.leave", "org.remove", "org.rename", "orgfs.create", "orgfs.import",
+    "orgfs.invite", "orgfs.mkdir", "orgfs.move", "orgfs.remove", "orgfs.remove_member",
+    "orgfs.restore", "orgfs.write",
+)
+
+
+def _is_the_folded_answer(error: DaemonRequestError, method: str) -> None:
+    assert (error.code, str(error), error.data) == (
+        ipc_errors.DAEMON_ERROR, f"{method} handler raised an undeclared error code", None)
+    assert not isinstance(error, ipc_errors.TransientDaemonError)
+
+
+@pytest.mark.parametrize("method", FOLDED)
+def test_until_it_is_declared_an_unknown_outcome_never_invites_a_retry(method) -> None:
+    binding = METHOD_REGISTRY.get(method)
+    assert binding.spec.retry == "never"
+    with pytest.raises(DaemonRequestError) as raised:
+        METHOD_REGISTRY._check_declared_error(
+            binding, DaemonRequestError(UNKNOWN, "unknown", {"commitState": "unknown"}))
+    _is_the_folded_answer(raised.value, method)
+
+
+def test_an_undecidable_space_write_is_folded_on_the_real_path(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    _seed(booted)
+    space = next(iter(booted.fs.inner.spaces())).space_id
+    fired = _break_the_store(booted, monkeypatch)
+    with pytest.raises(DaemonRequestError) as raised:
+        handle(booted, "orgfs.mkdir", spaceId=space, path="folder")
+    assert fired, "the fault was never reached"
+    _is_the_folded_answer(raised.value, "orgfs.mkdir")
