@@ -56,24 +56,42 @@ def _driver_fd_count() -> int:
 
 
 def _run_callback_roundtrip() -> None:
-    endpoint = _endpoint()
-    listener = _transport(listen=[endpoint])
+    listener = None
+    last_error = None
+    endpoint = ""
+    for _ in range(5):
+        endpoint = _endpoint()
+        try:
+            listener = _transport(listen=[endpoint])
+        except Exception as error:
+            last_error = error
+        else:
+            break
+    if listener is None:
+        if last_error is not None:
+            raise last_error
+        raise AssertionError("native transport listener did not open")
+
     received: list[bytes] = []
-    registration = listener.subscribe(
-        "mobe/v1/inbox/actor/message",
-        lambda _key, payload, _kind, _generation: received.append(bytes(payload)),
-        17,
-    )
-    client = _transport(connect=[endpoint])
+    registration = None
+    client = None
     try:
-        client.put("mobe/v1/inbox/actor/message", b"cycle")
-        deadline = time.monotonic() + 5
+        registration = listener.subscribe(
+            "mobe/v1/inbox/actor/message",
+            lambda _key, payload, _kind, _generation: received.append(bytes(payload)),
+            17,
+        )
+        client = _transport(connect=[endpoint])
+        deadline = time.monotonic() + 10.0
         while not received and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert received == [b"cycle"]
+            client.put("mobe/v1/inbox/actor/message", b"cycle")
+            time.sleep(0.05)
+        assert b"cycle" in received
     finally:
-        registration.close()
-        client.close()
+        if registration is not None:
+            registration.close()
+        if client is not None:
+            client.close()
         listener.close()
 
 

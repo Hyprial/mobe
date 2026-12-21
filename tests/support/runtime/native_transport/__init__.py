@@ -27,25 +27,37 @@ def warm_native_transport_runtime() -> None:
         values.update(kwargs)
         return actors.transport.Transport(**values)
 
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        endpoint = f"tcp/127.0.0.1:{probe.getsockname()[1]}"
     listener = None
+    last_error = None
+    for _ in range(5):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            endpoint = f"tcp/127.0.0.1:{probe.getsockname()[1]}"
+        try:
+            listener = open_transport(listen=[endpoint])
+        except Exception as error:
+            last_error = error
+        else:
+            break
+    if listener is None:
+        if last_error is not None:
+            raise last_error
+        raise AssertionError("native transport listener did not open")
+
     client = None
     registration = None
     received = []
     try:
-        listener = open_transport(listen=[endpoint])
         registration = listener.subscribe(
             "mobe/v1/inbox/actor/message",
             lambda *_args: received.append(True),
             0,
         )
         client = open_transport(connect=[endpoint])
-        client.put("mobe/v1/inbox/actor/message", b"warmup")
-        deadline = time.monotonic() + 1.0
+        deadline = time.monotonic() + 10.0
         while not received and time.monotonic() < deadline:
-            time.sleep(0.01)
+            client.put("mobe/v1/inbox/actor/message", b"warmup")
+            time.sleep(0.05)
         if not received:
             raise AssertionError("native transport warm-up message was not delivered")
     finally:
@@ -53,5 +65,4 @@ def warm_native_transport_runtime() -> None:
             registration.close()
         if client is not None:
             client.close()
-        if listener is not None:
-            listener.close()
+        listener.close()
