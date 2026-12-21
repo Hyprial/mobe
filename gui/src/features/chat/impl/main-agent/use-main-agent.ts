@@ -8,9 +8,9 @@
  *   notices; this store has no timer. Without notices it asks for the ten-second poll it always had.
  * - A new subscriber (for example the main Agent's conversation opening after its 运行 settings changed) reads again.
  * - For a main Agent without a preferred harness each directory answer also reads its cell (`agent.cell.get` by agent
- *   id) to decide the harness prompt; a failed cell read only withholds the prompt. An answer that arrives during a
- *   cell read is taken up after it, so the last answer always wins.
- * - A failed first read is an error the slot can retry. A failed later read keeps the last good answer.
+ *   id) to decide the harness prompt. A newer directory answer supersedes an outstanding cell read.
+ * - A failed first read is an error the slot can retry. Later failures retain the identity, withdraw stale
+ *   stop guidance and keep a setup visit behind a retry until a successful start is observed.
  * - Without the `agent.list` port, or without a trusted session, the state is `unavailable`.
  */
 import { useEffect, useSyncExternalStore } from 'react';
@@ -69,13 +69,18 @@ class MainAgentStore {
         if (answer.status === 'loading') continue;
         if (answer.error !== undefined) {
           if (this.state.status !== 'ready') this.set({ status: 'error' });
+          else if (this.state.agent.stopped || this.state.agent.setup) {
+            const agent = this.state.agent;
+            this.set({ status: 'ready', agent: { ...agent, stopped: null, setup: agent.setup ? 'check' : null } });
+          }
           continue;
         }
         const row = mainRowOf(answer.rows);
         const cell = row && !row.preferredHarness && row.agentId && this.api.cellGet
           ? await this.api.cellGet(row.agentId).then(result => result.cell, () => null)
           : null;
-        const agent = mainAgentOf(answer.rows, cell);
+        if (answer !== this.directory.getSnapshot()) continue;
+        const agent = mainAgentOf(answer.rows, cell, this.state.status === 'ready' ? this.state.agent : undefined);
         this.set(agent ? { status: 'ready', agent } : { status: 'missing' });
       }
     } finally {

@@ -114,6 +114,7 @@ function useSharedInput(ctx: Ctx, ref: { readonly current: ShellApi }) {
     ports: ctx.ports?.agents.edit,
     modelPorts: ctx.ports?.agents.model,
     drafts: ctx.ports?.agents.drafts,
+    sessionIdentity: ctx.state.sessionIdentity,
     ownerName: useOwnerName(ctx),
     ...(deviceShown ? { onOpenDevice: () => ref.current.navigate({ page: 'device', section: 'provider-keys' }) } : {}),
   } satisfies Partial<AgentEditControllerInput>;
@@ -135,6 +136,16 @@ function useAgentSetup(ctx: Ctx, model: AgentEditViewModel) {
       <LocalModelAccounts api={api} />
     </Dialog>,
   };
+}
+
+function AgentEditSession({ ctx, route }: { readonly ctx: Ctx; readonly route: AgentEditRoute }) {
+  const identity = ctx.state.sessionIdentity;
+  const [session, setSession] = useState({ identity, epoch: 0 });
+  if (identity !== session.identity) {
+    const firstRead = session.identity === undefined || session.identity === '';
+    setSession({ identity, epoch: firstRead ? session.epoch : session.epoch + 1 });
+  }
+  return <AgentEditPage key={session.epoch} ctx={ctx} route={route} />;
 }
 
 function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: AgentEditRoute }) {
@@ -220,9 +231,22 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
   const previewDestroy = ctx.ports?.agents.panel.previewDestroy;
   const destroy = ctx.ports?.agents.panel.destroy;
   const loadPreview = useMemo(() => (previewDestroy ? () => previewDestroy(agentId) : null), [previewDestroy, agentId]);
-  const { model, actions } = useAgentEditController({
+  const { model, actions, directoryDialog } = useAgentEditController({
     ...shared,
     mode: { kind: 'edit', agentId, ...(route.tab ? { tab: route.tab } : {}) },
+    chatAfterStart: targetUri => {
+      const last = ref.current.lastChat;
+      if (last?.conversationId) {
+        const matches = chat?.getSnapshot().sessions.filter(row =>
+          row.documentId === last.conversationId || row.conversationId === last.conversationId);
+        if (matches?.length === 1 && matches[0].peer === targetUri) {
+          return { page: 'chat', conversationId: matches[0].documentId };
+        }
+      } else if (last?.targetUri === targetUri && last.draftId && chat?.tabDrafts.ids(targetUri).includes(last.draftId)) {
+        return { page: 'chat', targetUri, draftId: last.draftId };
+      }
+      return { page: 'chat', targetUri };
+    },
     shell: facade,
     avatar: { look: avatar.look, image: avatar.image },
     ...(avatarShown ? {
@@ -253,6 +277,7 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
     <>
       <AgentEditView model={model} actions={{ ...actions, ...setup.action, onTryChat: tryChat, openingTrial }}
         entry={entry} focusTitle={route.focusTitle === true} />
+      {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
       {setup.dialog}
       {deleting && loadPreview && destroy ? (
         <DeleteAgentDialog
@@ -416,7 +441,7 @@ export const agentsModule = defineRouteModule<AgentsModulePorts>({
   }),
   pages: {
     'agent-create': (ctx) => <AgentCreatePage key={ctx.state.sessionIdentity} ctx={ctx} />,
-    'agent-edit': (ctx) => <AgentEditPage key={JSON.stringify([ctx.route.focusTitle && ctx.state.sessionIdentity, ctx.route.agentId])}
+    'agent-edit': (ctx) => <AgentEditSession key={JSON.stringify([ctx.capabilities.chatSession?.generation, ctx.route.agentId])}
       ctx={ctx} route={ctx.route} />,
     avatar: (ctx) => <AvatarPage key={avatarPageKey(ctx.route.subject)} ctx={ctx} subject={ctx.route.subject} />,
   },

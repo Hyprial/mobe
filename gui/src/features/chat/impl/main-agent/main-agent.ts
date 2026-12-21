@@ -9,6 +9,10 @@
  *   `kind` for the entry member (without `cell.entry`, for any harness member). Setting a member kind changes no
  *   row field, so the row alone cannot say a harness was chosen. Without a cell read the prompt is not claimed.
  *   The field names live here only.
+ * - #1304: choosing a harness or binding one during startup does not confirm a successful first start. Keep
+ *   the setup visit until a current observation shows the same Agent idle or in a turn. After a reload,
+ *   a matching released program and observed stop distinguish a previous deactivation from an early bind.
+ *   A failed launch, retained binding or uncertain observation cannot establish a completed first start.
  * - Recents hide the main Agent's direct rows by address or agent id; its unread count moves to the pinned slot.
  */
 import type { AgentDirectoryRow, AgentsApi } from '../../../agents';
@@ -21,7 +25,8 @@ export interface MainAgent {
   readonly uri: string;
   readonly actor: string;
   readonly name: string;
-  readonly needsHarness: boolean;
+  readonly setup: 'choose' | 'start' | 'check' | null;
+  readonly stopped: 'stopped' | 'failed' | null;
 }
 
 export function mainRowOf(rows: readonly AgentDirectoryRow[]): AgentDirectoryRow | null {
@@ -47,15 +52,32 @@ export function needsHarness(row: AgentDirectoryRow, cell: MainAgentCell | null)
   return !cell.members.some(member => member.role === 'harness' && kindOf(member.ref));
 }
 
-export function mainAgentOf(rows: readonly AgentDirectoryRow[], cell: MainAgentCell | null = null): MainAgent | null {
+function setupOf(row: AgentDirectoryRow, configured: boolean, continuing: boolean, stopped: MainAgent['stopped']): MainAgent['setup'] {
+  const run = row.runState;
+  if (run.runtime === 'online' && run.summaryState === 'normal') return null;
+  if (configured && (run.starting || stopped === 'failed')) return 'start';
+  if (!continuing && row.lastHarness === undefined) return null;
+  if (!configured) return 'check';
+  if (!continuing && stopped === 'stopped' && !row.harness && row.lastHarness && row.lastHarness === row.preferredHarness) return null;
+  return row.lastHarness === null || stopped ? 'start' : 'check';
+}
+
+export function mainAgentOf(rows: readonly AgentDirectoryRow[], cell: MainAgentCell | null = null, previous?: MainAgent): MainAgent | null {
   const row = mainRowOf(rows);
   if (!row?.agentId) return null;
+  const missing = needsHarness(row, cell);
+  const configured = Boolean(row.preferredHarness) || (cell !== null && !missing);
+  const failed = configured && row.startupFailure && row.runState.runtime !== 'online' && !row.runState.starting;
+  const offline = configured && row.runState.runtime === 'offline' && row.runState.summaryState === 'abnormal';
+  const stopped = failed ? 'failed' : offline ? 'stopped' : null;
+  const continuing = previous?.agentId === row.agentId && previous.uri === row.uri && previous.setup !== null;
   return {
     agentId: row.agentId,
     uri: row.uri,
     actor: row.actor,
     name: row.displayName || row.actor,
-    needsHarness: needsHarness(row, cell),
+    setup: missing ? 'choose' : setupOf(row, configured, continuing, stopped),
+    stopped,
   };
 }
 
@@ -82,7 +104,7 @@ export function mainAgentRecents(rows: readonly RecentRow[], main: MainAgent | n
 
 const LATIN_EDGE = /^[\x21-\x7e]|[\x21-\x7e]$/u;
 
-export function harnessPrompt(name: string): string {
+export function harnessPrompt(name: string) {
   const spaced = LATIN_EDGE.test(name) ? ` ${name} ` : name;
-  return `给${spaced}选一个 harness`;
+  return { title: `为${spaced}接入 AI`, label: `给${spaced}选一个 harness` };
 }
