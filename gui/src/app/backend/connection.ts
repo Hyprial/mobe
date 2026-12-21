@@ -27,11 +27,16 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * catalog frame that arrives before supervision is checked when it starts.
  * Supervision is looked up by the connection's own watchHistory, so the
  * connection object keeps its fail-closed shape (mobile GUI boundary guard).
- * The first agent directory consumer makes the stream ask for agents frames
- * for the rest of the connection (#1544). A daemon that predates the parameter
- * refuses it: until one stream with it has opened, a refusal is retried in
- * place without it, and if that opens the parameter is never sent again. Chat
- * history then streams as before and the directory hears nothing, so it polls.
+ * The browser bootstrap calls askForAgentFrames before the first stream opens,
+ * so a page load opens one stream, which already asks for agents frames when
+ * the catalog allows agent.list (#1544). A connection made elsewhere starts
+ * asking when its first directory consumer appears. The request then holds for
+ * the rest of the connection. A daemon that predates the parameter refuses it.
+ * Until a stream with it has opened, the reopen after a refusal leaves it out,
+ * under the same status check and backoff as any other; if that one opens, the
+ * parameter is never sent again, chat history streams as before and the
+ * directory hears nothing, so it polls. If that one is refused too, the
+ * parameter was not the reason and the next reopen asks again.
  */
 type StreamCheck = () => Promise<boolean>;
 /** changed: a reset or agents frame, so reread now; lost: no frame can arrive until the next changed. */
@@ -39,12 +44,21 @@ export type AgentChangeWatch = (notify: (kind: 'changed' | 'lost') => void) => (
 interface StreamControls {
   readonly supervise: (check: StreamCheck) => () => void;
   readonly watchAgents: AgentChangeWatch;
+  readonly askForAgents: () => void;
 }
 const streamControls = new WeakMap<object, StreamControls>();
 
 /** The connection's agents notices; undefined means no stream, so the directory polls. */
 export function agentChanges(connection: Pick<ManagedBackendConnection, 'watchHistory'>): AgentChangeWatch | undefined {
   return connection.watchHistory && streamControls.get(connection.watchHistory)?.watchAgents;
+}
+
+/** Call in the turn that created the connection: the first stream opens in the next microtask. */
+export function askForAgentFrames<T extends Pick<ManagedBackendConnection, 'watchHistory' | 'methodAccess'>>(connection: T): T {
+  if (connection.watchHistory && connection.methodAccess('agent.list').available) {
+    streamControls.get(connection.watchHistory)?.askForAgents();
+  }
+  return connection;
 }
 
 /** Install the session check on a live stream; undefined means no stream to supervise. */
@@ -241,6 +255,7 @@ function createHistoryWatcher(
   let orphaned = false;
   const agentListeners = new Set<Parameters<AgentChangeWatch>[0]>();
   let agentsParameter: 'unasked' | 'asked' | 'supported' | 'unsupported' = 'unasked';
+  let agentsOmitted = false;
   let agentsLive = false;
   const visible = () => typeof document !== 'undefined' && document.visibilityState !== 'hidden';
   function recheck() {
@@ -276,15 +291,12 @@ function createHistoryWatcher(
         async open(signal, receive) {
           const params = scope?.directPeer ? { directPeer: scope.directPeer }
             : scope?.documentId ? { conversationId: scope.documentId } : {};
-          withAgents = agentsParameter === 'asked' || agentsParameter === 'supported';
-          let end = await subscribe(withAgents ? { ...params, agents: true } : params, signal, receive);
-          if (end === 'refused' && withAgents && agentsParameter === 'asked' && !signal.aborted) {
-            withAgents = false;
-            end = await subscribe(params, signal, bytes => {
-              agentsParameter = 'unsupported';
-              receive(bytes);
-            });
-          }
+          withAgents = agentsParameter === 'supported' || (agentsParameter === 'asked' && !agentsOmitted);
+          const end = await subscribe(withAgents ? { ...params, agents: true } : params, signal, bytes => {
+            if (agentsParameter === 'asked' && !withAgents) agentsParameter = 'unsupported';
+            receive(bytes);
+          });
+          if (end === 'refused' && !signal.aborted) agentsOmitted = withAgents;
           if (current === revision) agentsNotice('lost');
           const supervise = check;
           if (signal.aborted) return end;
@@ -345,17 +357,20 @@ function createHistoryWatcher(
     }
     return () => { if (check === next) check = undefined; };
   };
+  const askForAgents = () => {
+    if (agentsParameter !== 'unasked') return;
+    agentsParameter = 'asked';
+    update();
+  };
   const watchAgents: AgentChangeWatch = notify => {
     agentListeners.add(notify);
-    if (agentsParameter === 'unasked') {
-      agentsParameter = 'asked';
-      update();
-    } else if (agentsLive) notify('changed');
+    if (agentsParameter === 'unasked') askForAgents();
+    else if (agentsLive) notify('changed');
     return () => { agentListeners.delete(notify); };
   };
   const supervised = typeof document !== 'undefined' && enabled;
   if (supervised) {
-    streamControls.set(watchHistory, { supervise, watchAgents });
+    streamControls.set(watchHistory, { supervise, watchAgents, askForAgents });
     document.addEventListener('visibilitychange', returned);
     update();
   }

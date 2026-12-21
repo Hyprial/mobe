@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // Agent directory driven by the agents frame (#1544, design §A.3 and §A.4).
 // Real connection, capabilities and hooks over a fake transport: counts are
-// agent.list requests that reached the transport. Fake timers, no daemon.
+// agent.list requests that reached the transport. The session check always
+// answers current, as the session watcher does. Fake timers, no daemon.
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createBackendConnection } from '../../src/app/backend/connection';
+import { createBackendConnection, superviseStream } from '../../src/app/backend/connection';
 import { createConnectedGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { useAgentDirectory } from '../../src/features/agents';
 import { useMainAgent } from '../../src/features/chat/impl/main-agent/use-main-agent';
@@ -64,6 +65,7 @@ function daemon(input: {
     methods: [...(input.list === false ? [] : [LIST]), ...(input.stream === false ? [] : [SUBSCRIBE])],
   });
   connections.push(connection);
+  superviseStream(connection, async () => true);
   return { world, reads, streams, connection, capabilities: createConnectedGuiCapabilities(connection), last: () => streams.at(-1)! };
 }
 
@@ -219,6 +221,28 @@ it('polls every 2 s while the stream stays down and stops once it is back', asyn
   expect(d.reads).toHaveLength(0);
 });
 
+it('reads at once and polls every 2 s for a directory view opened after the main Agent slot', async () => {
+  const d = daemon({ stream: false });
+  renderHook(() => useMainAgent(d.capabilities));
+  await pass(3000);
+  d.reads.length = 0;
+  directory(d.capabilities);
+  await pass(0);
+  expect(d.reads).toHaveLength(1);
+  await pass(4100);
+  expect(d.reads).toHaveLength(3);
+});
+
+it('reads nothing more for a view opened while the stream is live', async () => {
+  const d = daemon();
+  renderHook(() => useMainAgent(d.capabilities));
+  await pass(3000);
+  const { result } = directory(d.capabilities);
+  await pass(3000);
+  expect(result.current.rows).toHaveLength(1);
+  expect(d.reads).toHaveLength(1);
+});
+
 it('reopens once without the parameter on a daemon that refuses it, keeps chat frames and polls', async () => {
   const d = daemon({ refuse: params => 'agents' in params ? 'refused' : undefined });
   const chat = vi.fn();
@@ -237,6 +261,14 @@ it('reopens once without the parameter on a daemon that refuses it, keeps chat f
   d.reads.length = 0;
   await pass(6100);
   expect(d.reads.length).toBeGreaterThanOrEqual(3);
+});
+
+it('asks again when the reopen without the parameter is refused too', async () => {
+  const d = daemon({ refuse: (_params, count) => count < 3 ? 'refused' : undefined });
+  directory(d.capabilities);
+  await pass(5000);
+  expect(d.streams.map(s => 'agents' in s.params)).toEqual([true, false, true, false]);
+  expect(d.last().signal.aborted).toBe(false);
 });
 
 it('keeps asking for frames after a refusal that is not about the parameter', async () => {
@@ -268,6 +300,26 @@ it('polls every 2 s after a failed read and stops once a read succeeds', async (
   expect(result.current.error).toBeUndefined();
   await pass(30_000);
   expect(d.reads).toHaveLength(4);
+});
+
+it('does not call a change missed when the read its frame caused failed and was retried', async () => {
+  const seen: unknown[] = [];
+  const listen = (event: Event) => seen.push((event as CustomEvent).detail);
+  window.addEventListener('mobe:agent-directory-check', listen);
+  try {
+    const d = daemon();
+    directory(d.capabilities);
+    await pass(1000);
+    d.world.rows = [agent({ displayName: 'Framed' })];
+    d.world.fail = true;
+    d.last().emit('agents');
+    await pass(1000);
+    d.world.fail = false;
+    await pass(66_000);
+    expect(seen).toEqual([{ changed: [] }]);
+  } finally {
+    window.removeEventListener('mobe:agent-directory-check', listen);
+  }
 });
 
 it('never asks for frames when the catalog does not serve agent.list', async () => {

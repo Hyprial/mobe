@@ -5,13 +5,13 @@
  *   share it, and any number of them during a read cause exactly one more, because that read may predate the change.
  * - The opening `reset` is itself such a notice, so the first read waits for it, at most 250 ms, instead of reading twice.
  * - Without a watch, while the stream is lost, or after a failed read, the list is polled at the shortest interval its
- *   consumers ask for. A read that succeeds while the stream is live ends the poll.
+ *   consumers ask for, and a consumer that joins reads at once. A read that succeeds while the stream is live ends it.
  * - While the stream is live and the page visible, a safety reread runs 60 s after the last read. It is temporary: a
  *   later change removes it once the acceptance run shows it never finds anything. Nothing is read while hidden.
  * - Each safety reread is compared with the last read a notice caused, and the page event `mobe:agent-directory-check`
  *   carries the URIs that differ (empty when none), so an acceptance run can record both checks and misses. The
  *   comparison is over the rows this page shows, without `homeMtimeMs`, which changes outside the daemon. A difference
- *   is announced only if no notice explains it within two seconds.
+ *   is announced only if no notice explains it within two seconds. A retry of a failed notice read counts as that read.
  * - A failed read keeps the last rows; it is an error state only when nothing has been read yet.
  */
 import type { AgentDirectoryRow, AgentsApi } from '../index';
@@ -49,6 +49,7 @@ export class AgentDirectoryStore {
   private failed = false;
   private opening = false;
   private noticed = false;
+  private owed = false;
   private again = false;
   private run = 0;
   private reading: Promise<void> | undefined;
@@ -63,6 +64,7 @@ export class AgentDirectoryStore {
   subscribe = (listener: () => void, pollMs: number) => {
     this.consumers.set(listener, pollMs);
     if (this.consumers.size === 1) this.start();
+    else if (!this.live || this.failed) void this.refresh();
     return () => {
       if (this.consumers.delete(listener) && !this.consumers.size) this.stop();
     };
@@ -81,7 +83,7 @@ export class AgentDirectoryStore {
   private start() {
     this.run += 1;
     this.snapshot = LOADING;
-    this.noticed = this.again = this.failed = false;
+    this.noticed = this.owed = this.again = this.failed = false;
     this.opening = this.watch !== undefined;
     this.reading = undefined;
     document.addEventListener('visibilitychange', this.schedule);
@@ -120,16 +122,17 @@ export class AgentDirectoryStore {
   private read(cause: Cause): Promise<void> {
     clearTimeout(this.timer);
     const run = this.run;
-    const because: Cause = this.noticed ? 'notice' : cause;
+    const because: Cause = this.noticed || this.owed ? 'notice' : cause;
     this.noticed = this.again = this.opening = false;
     const reading = this.list().then(rows => {
       if (run !== this.run) return;
-      this.failed = false;
+      this.failed = this.owed = false;
       this.compare(because, rows);
       this.set({ status: 'ready', rows });
     }, (error: unknown) => {
       if (run !== this.run) return;
       this.failed = true;
+      this.owed = because === 'notice';
       this.set({
         status: this.snapshot.status === 'ready' ? 'ready' : 'error', rows: this.snapshot.rows,
         error: error instanceof Error ? error.message : String(error),
