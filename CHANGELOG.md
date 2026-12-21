@@ -31,6 +31,7 @@ All notable changes to mobe are documented here.
 
 ### Changed
 
+- 主 Agent 在受管 Claude 下可以运行全部 `mobe` 命令，包括删除 Agent 以及 `mobe daemon`、`mobe init`、`mobe org fs`；普通成员 Agent 的限制不变。已在运行的主 Agent 下次启动后生效（#1652）。
 - 网页界面空闲时不再每秒查询登录会话状态，只在实时连接断开或页面回到前台时查询一次；被拒绝的实时连接在会话仍有效时按退避重连（#1542）。
 - 网页界面的 Agent 列表改为在有变化时更新，不再每两秒查询一次；页面可见时仍每 60 秒核对一次，实时连接不可用时回到定时查询（#1544）。
 - GUI 后台跟随 daemon 自身的变更流：页面空闲时不再为每次请求 ping daemon，带账号选择器的请求不再逐次查询账号，也不再每 0.5 秒检查账号；流断开时回到原来的探测（#1545）。
