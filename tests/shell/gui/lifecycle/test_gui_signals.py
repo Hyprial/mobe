@@ -1,5 +1,9 @@
 # Decision (2026-12-03): Keep the pre-startup signal exit deadline at 20 s.
 # Capture stderr in a file and snapshot the live process before timeout cleanup.
+# Decision (2026-12-21, KP-455): A child that waits for a signal sleeps in short steps.
+# CPython runs a Python handler only between bytecodes, so a signal caught after the last
+# check and before time.sleep blocks does not wake that sleep. The lands_before_sleep cases
+# force this order: the kill and the sleep run from one C loop with no bytecode in between.
 """Foreground SIGTERM cleanup for the source-mode GUI command."""
 
 from __future__ import annotations
@@ -396,7 +400,9 @@ def test_cli_signal_during_blocking_opener_reclaims_children(
                 ),
                 flush=True,
             )
-            time.sleep(60)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                time.sleep(0.05)
 
         def start_session(plan, **kwargs):
             return real_start_session(
@@ -632,23 +638,42 @@ def test_signal_timeout_reports_stderr_and_process_state(tmp_path: Path) -> None
 
 
 @POSIX
+@pytest.mark.parametrize("lands_before_sleep", [False, True])
 @pytest.mark.parametrize(
     ("signal_number", "expected_code"),
     [(signal.SIGTERM, 143), (signal.SIGINT, 130)],
 )
 def test_cli_signal_before_startup_json_exits_143_or_130(
-    tmp_path: Path, signal_number: signal.Signals, expected_code: int
+    tmp_path: Path,
+    signal_number: signal.Signals,
+    expected_code: int,
+    lands_before_sleep: bool,
 ) -> None:
     """Discovery/auto-worktree startup is covered by the termination guard."""
     worktree = Path(__file__).resolve().parents[4]
     stderr_path = tmp_path / "pre-startup.stderr"
     script = textwrap.dedent(
         """
+        import collections
+        import ctypes
+        import functools
+        import operator
+        import os
+        import sys
         import time
         import typer
 
         from mobe.cli.commands.gui import commands
         from mobe.gui import launcher
+
+        SLEEP_STEP_SECONDS = 0.05
+
+        def signal_self_then_sleep(signal_number):
+            send = functools.partial(
+                ctypes.CDLL(None).kill, os.getpid(), signal_number
+            )
+            sleep = functools.partial(time.sleep, SLEEP_STEP_SECONDS)
+            collections.deque(map(operator.call, (send, sleep)), maxlen=0)
 
         class _Runtime:
             @staticmethod
@@ -660,7 +685,11 @@ def test_cli_signal_before_startup_json_exits_143_or_130(
 
         def blocking_build_plan(*args, **kwargs):
             print("PRE_STARTUP_BUILD_PLAN", flush=True)
-            time.sleep(60)
+            if len(sys.argv) > 1:
+                signal_self_then_sleep(int(sys.argv[1]))
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                time.sleep(SLEEP_STEP_SECONDS)
             return object()
 
         commands.get_services = lambda: Services()
@@ -679,9 +708,10 @@ def test_cli_signal_before_startup_json_exits_143_or_130(
             raise SystemExit(error.exit_code)
         """
     )
+    self_signal = [str(int(signal_number))] if lands_before_sleep else []
     with stderr_path.open("wb") as output:
         process = subprocess.Popen(
-            [sys.executable, "-c", script],
+            [sys.executable, "-c", script, *self_signal],
             cwd=str(worktree),
             stdout=subprocess.PIPE,
             stderr=output,
@@ -702,7 +732,8 @@ def test_cli_signal_before_startup_json_exits_143_or_130(
             f"expected pre-startup marker, got {line!r}; poll={process.poll()}; stderr=\n"
             + stderr_path.read_text(encoding="utf-8", errors="replace")
         )
-        process.send_signal(signal_number)
+        if not lands_before_sleep:
+            process.send_signal(signal_number)
         stderr = _wait_for_signal_exit(process, signal_number, stderr_path)
     finally:
         if process.poll() is None:
