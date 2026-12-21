@@ -250,7 +250,7 @@ _RELAYS = {
     ("composition/lifecycle.py", "OrgFsError", "error.code"),
     ("composition/node_queries/__init__.py", "SyncError", "error.code"),
     ("composition/node_queries/__init__.py", "SyncError", "found"),
-    ("composition/state/sync.py", "OrgFsError", "code"),
+    ("composition/state/sync.py", "OrgFsError", "join_error_code(code)"),
     ("document/coordinator/commit.py", "OrgFsError", "str(code)"),
     ("document/coordinator/spaces.py", "OrgFsError", "refused[0]"),
     ("document/coordinator/spaces.py", "OrgFsError", "refusal"),

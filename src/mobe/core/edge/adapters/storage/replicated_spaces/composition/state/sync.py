@@ -196,6 +196,12 @@ from typing import Any, Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import REGISTRATIONS_FULL, spaces_full, transport_full
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import (
+    JOIN_ROUND_TIMEOUT_SECONDS,
+    HolderRounds,
+    join_error_code,
+    join_error_rank,
+)
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _SpaceResourceHandle
 from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name, space_directory_kind
@@ -208,7 +214,6 @@ from mobe.identity import directory_owner_principal, is_org_directory_space
 from mobe.kernel import atomic_json_write, fsync_directory
 
 VERIFY_BATCH = 256
-JOIN_ROUND_TIMEOUT_SECONDS = 10.0
 JOIN_LOCK_TIMEOUT_SECONDS = JOIN_ROUND_TIMEOUT_SECONDS
 CATALOG_RETRY_BASE_SECONDS = 60.0
 CATALOG_RETRY_MAX_SECONDS = 960.0
@@ -244,19 +249,6 @@ def _catalog_vectors(vectors: Any, catalog: tuple[str, ...]) -> tuple[bytes, ...
 def _observed_vectors(item: Any, catalog: tuple[str, ...]) -> tuple[bytes, ...]:
     values = {"meta": item.meta_vector, "tree": item.tree_vector}
     return tuple(values[doc_id] for doc_id in catalog)
-
-
-def _join_error_rank(error: OrgFsError) -> int:
-    """V defect 4: how informative a failed holder's error is for the caller."""
-
-    reason = error.details.get("reason") if isinstance(error.details, dict) else None
-    if error.code == "no-holder-online":
-        return 0
-    if reason == "supplier-not-online":
-        return 1
-    if error.code == "not-a-member":
-        return 3
-    return 2
 
 
 class StateLifecycle:
@@ -907,16 +899,19 @@ class StateLifecycle:
             "no-holder-online", {"spaceId": space_id, "message": "no holder of the space is online"}
         )
 
+        asking = HolderRounds(holders, lambda seconds: self._closed_event.wait(seconds))
+
         def keep(error: OrgFsError) -> None:
             nonlocal best
-            if _join_error_rank(error) > _join_error_rank(best):
+            asking.failed(holder, error)
+            if join_error_rank(error) > join_error_rank(best):
                 best = error
 
         try:
             gate = self._node_gate(space_id)
-            for holder in holders:
+            for holder, timeout in asking:
                 try:
-                    temporary.sync_from(holder, timeout=JOIN_ROUND_TIMEOUT_SECONDS)
+                    temporary.sync_from(holder, timeout=timeout)
                 except SyncError as exc:
                     keep(self._join_error(space_id, holder, exc.code, exc.details, str(exc)))
                     continue
@@ -951,9 +946,7 @@ class StateLifecycle:
         if not self._supplier_online(holder):
             return self._supplier_offline_error(space_id, holder, message)
         values = {str(key): value for key, value in dict(details or {}).items()}
-        if code == "busy":
-            code = "unavailable"
-        return OrgFsError(code, {**values, "spaceId": space_id, "supplier": holder, "message": message})
+        return OrgFsError(join_error_code(code), {**values, "spaceId": space_id, "supplier": holder, "message": message})
 
     @staticmethod
     def _supplier_offline_error(space_id: str, holder: str, message: str) -> OrgFsError:

@@ -5,12 +5,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 import json
 from pathlib import Path
+import re
 import threading
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import BLOB_REFUSALS, SYNC_REFUSALS
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import space as space_sync
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import SyncFailure, SyncReply
 
@@ -260,6 +262,18 @@ def test_a_purge_waits_for_the_request_in_progress_while_others_are_refused(
     assert purge[0]["purged"] is True
     assert [getattr(answer, "code", answer) for answer in answers] == ["unavailable", "unavailable"]
     assert serving.codes(space, digest) == ("unknown-space", "unknown-space")
+
+
+def test_the_contract_lists_every_code_that_is_sent() -> None:
+    root = Path(__file__).resolve().parents[4]
+    text = (root / "contract/wire/orgfs-sync.md").read_text("utf-8")
+    listed = {}
+    for kind in ("sync-error", "orgfs-error"):
+        sentence = text.split(f"The codes of `{kind}` are ")[1].split("\n\n")[0]
+        listed[kind] = {code for code in re.findall(r"`([a-z-]+)`", sentence) if "-error" not in code}
+    listed["orgfs-error"] -= {"offset", "length"}
+    assert listed["sync-error"] == SYNC_REFUSALS
+    assert listed["sync-error"] | listed["orgfs-error"] == BLOB_REFUSALS
 
 
 def test_a_failure_inside_an_answer_is_unavailable_and_says_nothing_about_this_device(
