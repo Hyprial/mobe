@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.app.application.netendpoints import forwarding
 from mobe.core.app.application.netendpoints.reconciliation import signing_keys
 from mobe.core.domain.cells.kinds.user.device.store import device_record_path
-from mobe.core.edge.services.forwarding import ForwardingSidecarError
+from mobe.core.edge.services.forwarding import (
+    ForwardingSidecarError, ForwardingSidecarSupervisor,
+)
+from mobe.core.edge.services.tailnet.sidecar.rpc import SidecarRpc
 from mobe.identity import IdentityTransactionLock, UserKey
 from mobe.kernel import atomic_json_write
 
@@ -28,6 +33,44 @@ def _cycles(daemon, count, start=0.0):
 def _handed(daemon):
     record = daemon.record()
     return [("signing-key-set", {"deviceUid": UID, "publicKey": record["publicKey"]})]
+
+
+def _no_answer(*_args, **_kwargs):
+    raise ForwardingSidecarError("no answer", code="MEMBERSHIP_SIDECAR_TIMEOUT")
+
+
+def _supervised(daemon, monkeypatch, *, capable=lambda: True, before=None):
+    """The real supervisor over recorded sidecars; ``sent`` holds (sidecar number, command)."""
+    from tests.daemon.forwarding.membership.budgets.test_timeouts import fake_wire
+
+    from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
+    from mobe.core.engine.scheduler import GenerationScheduler
+
+    sent, numbers = [], itertools.count(1)
+
+    def controller(_env, _on_exit):
+        client, number = fake_wire(monkeypatch, []), next(numbers)
+        write = client._send
+
+        def send(request):
+            sent.append((number, request["op"]))
+            write(request)
+
+        client._send, client._signing_key_capable = send, capable()
+        client._process, client._admission_source = SimpleNamespace(pid=1000 + number), None
+        client.start = client.close = lambda *_a, **_k: None
+        client.status = lambda *_a, **_k: ((), {})
+        return client
+
+    supervisor = ForwardingSidecarSupervisor(
+        {}, event_log=lambda *_a, **_k: None, controller_factory=controller,
+        scheduler=GenerationScheduler(timer_factory=lambda *_a, **_k: SimpleNamespace(start=lambda: None, cancel=lambda: None)),
+        actor_host=daemon.app._actor_hosts.host_for("forwarding-supervisor"), own_io=True,
+        endpoints_factory=ForwardingEndpoints, on_installed=lambda *_a, **_k: daemon.app._sidecar_installed(),
+    )
+    daemon.app._tailnet_service._rpc = SidecarRpc(get_supervisor=lambda: supervisor)
+    supervisor.ensure_started()
+    return sent, supervisor
 
 
 def test_start_restart_and_login_hand_over_once_each(daemon, monkeypatch):
@@ -249,6 +292,24 @@ def test_the_wire_refuses_the_command_without_the_capability(monkeypatch):
     client._signing_key_capable = True
     for command in commands:
         assert client.membership_request(*command) == {"ok": True}
+
+
+@pytest.mark.parametrize("capable", [False, True])
+def test_a_command_this_sidecar_does_not_have_keeps_the_last_health_answer(daemon, monkeypatch, capable):
+    sent, supervisor = _supervised(daemon, monkeypatch, capable=lambda: capable)
+    try:
+        supervisor.membership_request("membership-status", {})
+        healthy = dict(supervisor.last_membership_observation)
+        assert healthy["sidecarPid"] == supervisor.current_pid is not None
+        _cycles(daemon, 1)
+        assert [op for _, op in sent] == ["membership-status"] + ["signing-key-set"] * capable
+        assert supervisor.last_membership_observation == healthy
+        supervisor.endpoints().controller._controller._await_response = _no_answer
+        with pytest.raises(ForwardingSidecarError):
+            supervisor.membership_request("membership-status", {})
+        assert supervisor.last_membership_observation["code"] == "MEMBERSHIP_SIDECAR_TIMEOUT"
+    finally:
+        supervisor.close()
 
 
 def test_a_stop_during_the_request_drains_and_starts_no_new_one(daemon):

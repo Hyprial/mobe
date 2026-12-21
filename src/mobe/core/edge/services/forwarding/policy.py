@@ -368,6 +368,14 @@ class ForwardingSidecarError(TailnetError):
         super().__init__(message, code=code, details=details)
 
 
+class SidecarCapabilityMissing(ForwardingSidecarError):
+    """Refused before sending: this sidecar did not declare the command's capability.
+
+    Nothing was asked of the sidecar, so the refusal says nothing about its health
+    and does not replace the supervisor's last membership observation.
+    """
+
+
 REQUEST_MEMBERSHIP_WAIT_SECONDS = MEMBERSHIP_BUDGETS["membership-status"].seconds
 
 
