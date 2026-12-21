@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { UserProviderToolsInspectResult } from '../../../src/client/generated/types';
-import { LocalModelAccounts, ProviderRequestError, type ProviderAccountsApi } from '../../../src/features/model';
+import { ServicesView } from '../../../src/features/settings';
+import { EngineSetup, LocalModelAccounts, ProviderRequestError, type ProviderAccountsApi } from '../../../src/features/model';
 import { renderWithNotifications } from '../../support/notify-harness';
 
 function inspection(service: UserProviderToolsInspectResult['service']): UserProviderToolsInspectResult {
@@ -167,5 +168,76 @@ describe('model account reads that can register or start Magpie', () => {
     expect(a.catalog).not.toHaveBeenCalled();
     expect(b.list).not.toHaveBeenCalled();
     expect(b.catalog).not.toHaveBeenCalled();
+  });
+});
+
+describe('account reads on other surfaces', () => {
+  it.each(['unregistered', 'stopped'] as const)('waits before loading the services summary when %s', async service => {
+    const api = accounts(service);
+    const user = userEvent.setup();
+    renderWithNotifications(<ServicesView currentOrgId={null} providers={api} />);
+    await act(async () => {});
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.catalog).not.toHaveBeenCalled();
+    expect(await approval()).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: '共享给我' }));
+    expect(screen.queryByRole('button', { name: '允许并读取服务商' })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: '本机服务' }));
+    expect(await approval()).toBeVisible();
+    expect(api.list).not.toHaveBeenCalled();
+    await user.click(await approval());
+    expect(await screen.findByText(/已配置 0 个服务商/)).toBeVisible();
+    expect(api.list).toHaveBeenCalledTimes(1);
+    expect(api.catalog).toHaveBeenCalledTimes(1);
+    expect(api.importKey).not.toHaveBeenCalled();
+  });
+
+  it('keeps installation on the account and dependency pages, outside the services summary', async () => {
+    const api = accounts('unknown');
+    api.tools.inspect.mockResolvedValue({ ...inspection('unknown'), state: 'missing', automatic: true, version: '' });
+    const tools = { ...api.tools, install: vi.fn(), operation: vi.fn(), cancel: vi.fn() };
+    renderWithNotifications(<ServicesView currentOrgId={null} providers={{ ...api, tools }} />);
+    expect(await approval()).toBeVisible();
+    expect(screen.queryByRole('button', { name: '自动安装' })).toBeNull();
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.catalog).not.toHaveBeenCalled();
+    expect(tools.install).not.toHaveBeenCalled();
+  });
+
+  it('asks again before retrying a failed service operation on the engine setup page', async () => {
+    const api = accounts('unregistered');
+    const inspect = vi.fn().mockImplementation(async ({ tool }) => ({
+      ...inspection(tool === 'magpie' ? 'unregistered' : 'on-demand'), tool,
+    }));
+    api.list.mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'not-dispatched'));
+    const user = userEvent.setup();
+    renderWithNotifications(<EngineSetup api={{ ...api, tools: { inspect } }} />);
+    expect(await approval()).toBeVisible();
+    expect(screen.getByText(/可先选择服务商/)).toBeVisible();
+    expect(api.list).not.toHaveBeenCalled();
+    await user.click(await approval());
+    const retry = await screen.findByRole('button', { name: '重新读取' });
+    expect(api.list).toHaveBeenCalledTimes(1);
+    await user.click(retry);
+    expect(api.list).toHaveBeenCalledTimes(1);
+    expect(api.catalog).not.toHaveBeenCalled();
+    expect(await approval()).toBeVisible();
+    await user.click(await approval());
+    expect(await screen.findByText(/目录中没有匹配的服务商/)).toBeVisible();
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(api.catalog).toHaveBeenCalledTimes(1);
+    expect(api.importKey).not.toHaveBeenCalled();
+  });
+
+  it('offers an installation guide before reading accounts if Magpie is missing', async () => {
+    const api = accounts('running');
+    api.tools.inspect.mockResolvedValue({ ...inspection('unknown'), state: 'missing', version: '' });
+    const user = userEvent.setup();
+    renderWithNotifications(<LocalModelAccounts api={api} />);
+    expect(await approval()).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '查看安装指引' }));
+    expect(screen.getByText(/按当前系统安装命令行工具/)).toBeVisible();
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.catalog).not.toHaveBeenCalled();
   });
 });

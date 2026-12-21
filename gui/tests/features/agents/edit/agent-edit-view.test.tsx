@@ -300,6 +300,45 @@ describe('AgentEditView', () => {
     expect(onPublish).not.toHaveBeenCalled();
   });
 
+  it('drops pending consent when the harness changes and refuses an unverified gateway on retry', async () => {
+    const inspect = vi.fn().mockImplementation(async ({ tool }) => ({
+      tool, service: tool === 'magpie' ? 'stopped' : 'on-demand',
+      state: tool === 'codex' ? 'missing' : 'installed', version: '0.1.6569', compatibility: 'unknown',
+    }));
+    const read = vi.fn().mockRejectedValue(new DomainError('SERVICE_UNAVAILABLE', 'private',
+      { reason: 'gateway-identity' }, diagnostics));
+    const onSetModel = vi.fn();
+    const controls = actions({ onSetModel, providerTools: { inspect }, readModelChoices: read });
+    const mount = (harness: 'codex' | 'pi') =>
+      <ShellLayoutContext.Provider value={{ compact: false, back: () => undefined, backLabel: '返回对话' }}>
+        <AgentEditView model={model({
+          tab: 'members', editor: { kind: 'member', ref: 'lead' },
+          modelEditor: { selection: { harness, mode: 'headless', model: '' }, active: null, saveBlocked: null },
+        })} actions={controls} />
+      </ShellLayoutContext.Provider>;
+    const { rerender } = render(mount('codex'));
+    const open = () => fireEvent.click(screen.getByRole('button', { name: '选择模型' }));
+    const approve = () => screen.findByRole('button', { name: '允许并读取模型' });
+    open();
+    expect(await screen.findByText('Codex 未安装')).toBeVisible();
+    const stale = await approve();
+    rerender(mount('pi'));
+    expect(stale).not.toBeInTheDocument();
+    fireEvent.click(stale);
+    open();
+    expect(await screen.findByText('Pi 0.1.6569')).toBeVisible();
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(await approve());
+    expect(await screen.findByText(/本机模型网关的身份核对失败/)).toBeVisible();
+    expect(screen.queryByText(/private/)).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls[0][0]).toBe('pi');
+    fireEvent.click(screen.getByText('重试'));
+    expect(await approve()).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(onSetModel).not.toHaveBeenCalled();
+  });
+
   it('keeps stale models out of the chooser when the new connection needs permission', async () => {
     const view = model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },

@@ -32,7 +32,7 @@ export {
   type ProviderKeysActions,
 } from './impl/use-provider-keys-controller';
 export { ProviderKeysView, type ProviderKeysViewProps } from './impl/views/ProviderKeysView';
-export { LocalModelAccounts } from './impl/views/LocalModelAccounts';
+export { CheckedProviderAccounts, LocalModelAccounts } from './impl/views/LocalModelAccounts';
 export { engines } from './impl/views/SetupChoices';
 export { EngineSetup } from './impl/views/EngineSetup';
 export { GatewayConsent, useGatewayConsent } from './impl/views/GatewayConsent';

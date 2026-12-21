@@ -1,15 +1,23 @@
 import { useEffect, useId, useRef } from 'react';
 import { Button, Field } from '../../../../components/primitives';
 import type { ProviderAccountsApi } from '../provider-accounts-api';
-import { useProviderKeysController } from '../use-provider-keys-controller';
+import { CheckedProviderAccounts } from './LocalModelAccounts';
+import type { ProviderKeysViewProps } from './ProviderKeysView';
 import { SubscriptionLoginDialog } from './SubscriptionLoginDialog';
 import { canChooseTarget } from './provider-screen/provider-capabilities';
-import { SetupChoice, preferences, providerId, type Engine, type Method } from './SetupChoices';
+import { ProviderIntent, SetupChoice, preferences, providerId, type Engine, type Method } from './SetupChoices';
 
-export function ProviderSetup({ api, engine, method, ready, chosen, choose, compact }: {
-  api: ProviderAccountsApi; engine: Engine; method: Method; ready: boolean; chosen: string; choose: (provider: string) => void; compact: boolean;
-}) {
-  const { model, actions } = useProviderKeysController(api);
+interface SetupProps {
+  engine: Engine; method: Method; ready: boolean; chosen: string; choose: (provider: string) => void; compact: boolean;
+}
+
+export function ProviderSetup({ api, ...props }: SetupProps & { api: ProviderAccountsApi }) {
+  return <CheckedProviderAccounts api={api} intent={<ProviderIntent {...props} />}>
+    {controller => <SetupForm {...props} {...controller} />}
+  </CheckedProviderAccounts>;
+}
+
+function SetupForm({ engine, method, ready, chosen, choose, compact, model, actions }: SetupProps & ProviderKeysViewProps) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const { catalog, dialog, providers } = model;

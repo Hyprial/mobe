@@ -8,7 +8,7 @@ import { useCallback, useState } from 'react';
 import type { UserProviderToolsInspectResult as Inspection } from '../../../../client/generated/types';
 import { Button } from '../../../../components/primitives';
 import type { ProviderAccountsApi } from '../provider-accounts-api';
-import { ToolRow } from './DeviceTools';
+import { ToolRow } from './ToolRow';
 import { engines, type Engine } from './SetupChoices';
 
 type Tools = ProviderAccountsApi['tools'];
@@ -56,12 +56,17 @@ export function useGatewayConsent(tools: Tools, harness?: Harness) {
   return { check, pending };
 }
 
-export function GatewayConsent({ pending, onRecheck }: { pending: Pending; onRecheck: () => void }) {
+export function GatewayConsent({ pending, onRecheck, showTool = true }: {
+  pending: Pending;
+  onRecheck: () => void;
+  showTool?: boolean;
+}) {
   const { tools, gateway, harness, engine } = pending;
   return <div className="device-tools">
-    {tools ? <div className="device-tools__group">
+    {!tools && <p>当前连接无法检测本机 Magpie 的运行状态。</p>}
+    {tools && showTool && <div className="device-tools__group">
       <ToolRow tool="magpie" port={tools} row={gateway} checking={false} recheck={onRecheck} />
-    </div> : <p>当前连接无法检测本机 Magpie 的运行状态。</p>}
+    </div>}
     {tools && harness && harness !== 'jev' && <p>{engines[harness]} {engine?.state === 'installed'
       ? engine.version || '已安装' : engine?.state === 'missing' ? '未安装' : '检测失败'}</p>}
     {gateway?.state === 'missing' && <p>请安装 Magpie 后重新检查。若已有运行中的网关，也可直接尝试读取。</p>}

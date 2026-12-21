@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Dialog, Field, Icon, Select, Tabs } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
-import { useProviderKeysController, type ProviderAccountsApi } from '../../../model';
+import { CheckedProviderAccounts, type ProviderAccountsApi, type ProviderKeysViewProps } from '../../../model';
 import { useOrgDomain, useViewedOrgDetail } from '../../../org';
 import './services.css';
 
@@ -18,8 +18,7 @@ export function canOpenServices(canCall: (method: string) => boolean): boolean {
   return canCall('user.provider.list') || canCall('org.list') || canCall('service.grants') || canCall('network.exposures');
 }
 
-function GatewaySummary({ api }: { api: ProviderAccountsApi }) {
-  const { model, actions } = useProviderKeysController(api);
+function GatewaySummary({ model, actions }: ProviderKeysViewProps) {
   if (model.gateway === 'loading') return <p role="status">正在读取本机模型账号…</p>;
   if (model.gateway !== 'running') return <p role="status">本机模型账号状态未确认。
     <Button size="compact" variant="text" onClick={actions.onRefresh}>重新读取</Button></p>;
@@ -122,7 +121,10 @@ export function ServicesView({ currentOrgId, providers, onBack, model, actions =
         <div className="services-row services-gateway">
           <Icon name="sparkle" size="lg" />
           <div><strong>模型网关 (model-gateway)</strong>
-            {providers && <GatewaySummary api={providers} />}
+            {providers && <CheckedProviderAccounts api={providers}
+              intent={<p>允许后显示本机账号的服务商数量。共享网关需另行确认。</p>}>
+              {controller => <GatewaySummary {...controller} />}
+            </CheckedProviderAccounts>}
             <p>{!gateway ? '网关端口待确认' : !gateway.ready ? '网关尚未就绪' : gateway.exposurePort
               ? `已开放端口 ${gateway.exposurePort}` : '共享前需开放本机网关'}。密钥留在本机。</p>
           </div>
