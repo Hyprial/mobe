@@ -34,7 +34,7 @@ export interface MainAgentContactDraft {
 
 export interface MainAgentChat {
   readonly name: string;
-  readonly harness: { readonly label: string; readonly onOpen?: () => void } | null;
+  readonly harness: { readonly title: string; readonly label: string; readonly onOpen?: () => void } | null;
   readonly contactHint: boolean;
   readonly contact: MainAgentContactDraft | null;
   readonly onContact?: () => void;
@@ -54,7 +54,7 @@ const noSnapshot = () => null;
 
 function harnessOf(agent: MainAgent, navigate?: (route: GuiRoute) => void): MainAgentChat['harness'] {
   return agent.needsHarness ? {
-    label: harnessPrompt(agent.name),
+    ...harnessPrompt(agent.name),
     onOpen: navigate ? () => navigate({ page: 'agent-edit', agentId: agent.agentId, tab: 'run' }) : undefined,
   } : null;
 }

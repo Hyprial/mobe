@@ -82,7 +82,7 @@ export function mainAgentRecents(rows: readonly RecentRow[], main: MainAgent | n
 
 const LATIN_EDGE = /^[\x21-\x7e]|[\x21-\x7e]$/u;
 
-export function harnessPrompt(name: string): string {
+export function harnessPrompt(name: string) {
   const spaced = LATIN_EDGE.test(name) ? ` ${name} ` : name;
-  return `给${spaced}选一个 harness`;
+  return { title: `为${spaced}接入 AI`, label: `给${spaced}选一个 harness` };
 }

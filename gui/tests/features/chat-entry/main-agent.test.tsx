@@ -183,6 +183,7 @@ describe('main Agent conversation', () => {
     const { capabilities, send } = setup(async () => [mainRow({ displayName: '小助手' })]);
     const navigate = renderChat(capabilities, { conversationId: DOC_MAIN });
     const prompt = await screen.findByRole('button', { name: '给小助手选一个 harness' });
+    expect(screen.queryByText('为小助手接入 AI')).toBeNull();
     const input = screen.getByRole('textbox', { name: '发消息' });
     fireEvent.change(input, { target: { value: '先存着' } });
     fireEvent.click(prompt);
@@ -238,6 +239,7 @@ describe('main Agent conversation', () => {
     await screen.findByRole('heading', { name: 'Worker' });
     await waitFor(() => expect(document.querySelector('[data-page="chat"]')).toHaveAttribute('data-chat-status', 'ready'));
     expect(screen.queryByText(/选一个 harness/)).toBeNull();
+    expect(screen.queryByText(/接入 AI/)).toBeNull();
     expect(screen.queryByRole('button', { name: '给联系人发消息' })).toBeNull();
     fireEvent.change(input, { target: { value: '告诉小林：明天十点见' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -261,6 +263,28 @@ describe('main Agent conversation', () => {
 });
 
 describe('main Agent conversation on first use (journey A1)', () => {
+  it.each([
+    ['mobe', '为 mobe 接入 AI', '给 mobe 选一个 harness'],
+    ['小助手', '为小助手接入 AI', '给小助手选一个 harness'],
+  ])('guides setup for %s before suggesting tasks even with another Agent on the device', async (displayName, title, label) => {
+    const { capabilities, send } = setup(async () => [workerRow, mainRow({ displayName })], { deliverable: true });
+    const navigate = renderChat(capabilities, { targetUri: MAIN });
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(screen.queryByText('帮我整理今天的待办')).toBeNull();
+    expect(screen.getByRole('button', { name: '新建群聊' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: MAIN_ID, tab: 'run' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps suggestions for a configured main Agent in a new conversation', async () => {
+    const { capabilities } = setup(async () => [mainRow({ preferredHarness: 'codex' })], { deliverable: true });
+    renderChat(capabilities, { targetUri: MAIN });
+    await screen.findByRole('button', { name: '新建群聊' });
+    expect(await screen.findByRole('button', { name: '帮我整理今天的待办' })).toBeVisible();
+    expect(screen.queryByText(/接入 AI/)).toBeNull();
+  });
+
   it('opens a fresh main Agent by address with the harness prompt and the local contact action', async () => {
     const { capabilities, send } = setup(async () => [mainRow()], { deliverable: true });
     const navigate = renderChat(capabilities, { targetUri: MAIN });
@@ -309,5 +333,6 @@ describe('main Agent harness rule (contract README, Main Agent and Agent reset)'
     renderChat(capabilities, { conversationId: DOC_MAIN });
     expect(await screen.findByRole('button', { name: '新建群聊' })).toBeVisible();
     expect(screen.queryByText(/选一个 harness/)).toBeNull();
+    expect(screen.queryByText(/接入 AI/)).toBeNull();
   });
 });
