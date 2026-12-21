@@ -77,7 +77,8 @@
   - **端口：**`core/runtime/ports` 中的 `AgentDirectoryNotice`，一个带可选 actor 参数的回调。各层只依赖这个端口，由 `core/app` 组合根注入；`core/domain` 与 `core/runtime` 不导入 `core/app`。
   - **重算不在 actor 回合内：**通知常在 actor 回合内到达，此时只置脏并唤醒，由拥有方在回合外合并重算，最多排队一次；重算随 daemon 关闭而停止，等待都有上界。重算与 `agent.list` 共用同一段行合成代码，但不触发任何写入。
   - **收到通知后：**拥有方只重算受影响 Agent 的规范化行（不带 actor 时重算全部），摘要变化才把修订号加一，并调用 `SubscriptionHub.agents_changed()`。
-  - **心跳刷新不会刷屏：**心跳刷新、`changed=False` 的变更、只改连续字段的读取，都不产生帧。
+  - **先上报，再唤醒等待方（2026-12-21 补入）：**写入方必须在答复或唤醒调用方之前上报。否则 `agent.reset` 可能在最后一条通知到达前关闭批次，多发一帧。
+  - **心跳刷新不会刷屏：**心跳刷新、`changed=False` 的变更、只改连续字段的读取，都不产生帧。例外：此前心跳已过期或不存在时，`touch` 或相同绑定的重新 bind 使 Agent 从离线变为在线，即使写入以 `changed=False` 完成也须上报，恰好一帧。
   - **规范化行：**去掉随读取时间变化的字段，即 runState 的 `revision`、`observedAtMs`、`turnAgeMs`，以及 `heartbeatAgeSeconds`、`blockedAgeMs`、`idleAgeMs`，还有 `status` 文本中的年龄（`agents_registry.py:730-776`）。`status` 只保留类别，其余字段原样参与。
 
 | 输入 | 写入点（上报位置） |
@@ -85,10 +86,10 @@
 | Agent actor 的全部变更：创建、改名、配置、cell 能力、owner、阻断与解除、恢复处置、活动时间、心跳 bind/touch/release、共享凭据配置 | 已有钩子 `AgentSessionDomains.on_agent_mutation`（`core/app/composition/domains.py:119`）经 `AgentDirectoryFacade.on_mutation`（`views.py:188`）。注册表写入都经 `_generation_dispatch.py:120` 的 `_dispatch` 与 `_generation_ops.py:596` 的 `_completed` |
 | 删除完成 `AgentDestroySettled` | 同一 `agent_event`（`domains.py:96-99`），今天不通知，补上 |
 | cell 运行状态：cell actor 快照 | `CellActorSnapshotStore.publish`（`core/domain/cells/actor/snapshot.py:251`）。Agent cell 成员更新（`cell_admin/service.py:396`）与模型绑定改 cell（`model_binding/configure/cell.py:47`、`teleport.py:36`）也经这里生效 |
-| cell 运行状态：headless 运行事实 | `ProcessOwner._settle`（`core/app/processes/process_owner.py:350`）；turn 运行时 `_start`、`_complete`、`_io_failed`、`_on_actor_event`（`core/runtime/harness/turn_delivery/turn/turn_runtime.py:425,447,585,935`） |
+| cell 运行状态：headless 运行事实 | `ProcessOwner._settle`（`core/app/processes/process_owner.py:350`）；turn 运行时 `_start`、`_complete`、`_io_failed`、`_on_actor_event` 都只改 `in_flight`，在共享的 turn 投影上用一个钩子上报（`core/runtime/harness/turn_delivery/turn/turn_runtime.py:425,447,585,935`） |
 | cell 运行状态：交互终端台账 | `RunLedger.record`、`confirm_completed`、`refresh`（`core/domain/cells/observability/projection.py:56,69,79`） |
 | worker 是否在运行、进程表 | `HarnessProjection.publish`（`core/runtime/harness/actor/contracts.py:362`） |
-| 启动失败与已完成的停止 | `LifecycleCoordinator` 每次 `_deliver` 之后（`core/app/lifecycle/lifecycle_coordinator.py:816`） |
+| 启动失败与已完成的停止 | `LifecycleCoordinator` 的邮箱**应用**完成结果之处，不是 `_deliver` 之后：`_deliver` 只入队，此时重读可能早于变更（`core/app/lifecycle/lifecycle_coordinator.py:816`） |
 | 恢复活动未知集合 | `_classify_activity_restore_specs` 修改集合之后（`core/app/application/restore.py:305,333,407`） |
 | routine 绑定（`agent.list` 的 `agentsWithoutRoutine`，2026-12-21 补入） | routine 服务的绑定、解绑与删除写入 |
 | 恢复阈值策略 | `RestorePolicyAuthority._receive`（`core/domain/cells/kinds/agent/state/worker_state.py:217`） |
@@ -98,7 +99,7 @@
   - **daemon 外的变化**不由事件保证：共享凭据的链接与目标文件、Agent home 的修改时间（`activityHints.agentHomeMtimeMs`）。它们由操作者在文件系统中改动。GUI 在任何事件触发的读取、回到前台和显式刷新时得到新值，安全重读删除条件中的规范化比较也不包括这两项。
   - **一次 `agent.reset` 只发一帧：**reset 处理开始时在拥有方打开一个批次，期间的通知只记录受影响的 Agent，处理结束（含失败）时合并重算，最多加一次修订号、发一帧。位置是 `agents_admin/main_agent/reset.py` 的 `_reset_agent` 整个函数体（2026-12-21 与主 Agent 线核对）。批次可嵌套，只有最外层结束时发帧；重放的 reset 与预览过期的早退不改状态，不发帧。
   - **测试：**上表每一行一条测试，执行该写入后恰好一帧 `agents`；`changed=False` 与心跳刷新不发帧；一次 reset 只发一帧。实现时发现表外的输入，补进表和测试，不靠安全重读兜底。
-- **心跳过期定时器：**交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有阈值中最早的一个：各 Agent 的 `last_seen + ttl`、turn 超预算、权限等待过长、5 s 无进程联系，以及恢复投影的下一个时间阈值。每次 `touch` 时按需重排，不按 Agent 开线程。到期命令投递给持有心跳表的 actor，在其回合内比较并上报，不做阻塞等待，符合 KP-213 与 actor-turn-audit。实现时在 PR 中写明接收命令的是哪个 actor。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，提前重排时不发。
+- **心跳过期定时器：**交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有阈值中最早的一个：各 Agent 的 `last_seen + ttl`、turn 超预算、权限等待过长、5 s 无进程联系，以及恢复投影的下一个时间阈值。不按 Agent 开线程。定时器由持有心跳表的 `AgentActor` 拥有；turn、权限等待与进程联系的阈值由回合外的重算交给它。`touch` 只会推迟截止时间，所以不逐次重排，到期时按最新截止时间重新设定；出现比已设定时间更早的截止时间时立即提前重排。到期命令投递给该 actor，在其回合内比较并上报，不做阻塞等待，符合 KP-213 与 actor-turn-audit。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，到期前已被 `touch` 推迟时不发，出现更早的截止时间时按新时间发出。
 - **安全重读是临时的：**GUI 在页面可见时保留 60 s 一次的安全重读，作为验收前的保险。删除条件：每种输入的测试都通过，并且真实 daemon 上按表逐项触发全部变更、持续 30 分钟的验收中，安全重读得到的目录与最近一次由事件触发的读取**规范化后从未不同**。规范化去掉随读取时间连续变化的字段：`heartbeatAgeSeconds`、`idleAgeMs`、`blockedAgeMs`，以及 `status` 文本中由这些年龄拼出的部分（改为比较不含年龄的状态类别），其余字段逐一比较。GUI 在测试构建中记录规范化后的差异，作为删除依据写入验收证据。满足后另开 PR 删除。删除前目录最长陈旧 60 s，删除后以事件延迟为准。
 - **与主 Agent 线（#1534）的顺序：**生成的契约文件必然冲突。本切片在 #1534 合入后从 dev 重新生成。`agent.reset` 跨六个写入口（停止运行、移除 harness、清模型绑定、cell 更新、注册表保存、工作区），因此按上一条用批次合并为一帧。主 Agent 标记随注册表保存发出。
 
