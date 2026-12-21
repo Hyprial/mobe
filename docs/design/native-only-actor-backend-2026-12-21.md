@@ -79,8 +79,9 @@ uv run --locked --no-sync pytest tests/kernel/actors/port -q -rs \
 |---|---|---|---|
 | 旧的托管作业，ubuntu-latest，2026-12-04，一次 | 39 s（两份扩展） | 60 s | 115 s |
 | 本机 macOS，三次，load1 约 70–77 | — | 64–67 s | — |
+| 新作业 `native-conformance`，ubuntu-latest，#1742，一次 | 46 s（两份扩展） | 56 s，另加端口测试 17 s | 137 s |
 
-`tests/kernel/actors/port` 另需约 16 秒（本机）。据此**估计**新作业约 2.5 分钟，与 pytest 分片并行；`gui-unit` 单独一项已是 641–784 秒，所以预计不延长 `gate` 总时长。切片 1 的 PR 用实际运行替换这段估计。
+新作业实测 2 分 17 秒，与 pytest 分片并行。同一次运行中 `gui-unit` 为 14 分 39 秒，其中 native 构建步骤 31 秒，最长的 pytest 分片为 23 分 7 秒，所以新作业不延长 `gate` 的运行时间；排队时间不计入。
 
 `mobe-transport` 将与引擎编进同一个扩展，`crates/Cargo.lock` 也会明显变大，届时构建时间会上升，上表与第 2 节的「约 30 秒」都不再适用。该绑定合入 dev 后重测一次；若 `gui-unit` 的 native 步骤超过 90 秒，重新讨论缓存。
 
@@ -254,7 +255,7 @@ rustup run 1.93.1 cargo fetch --locked --manifest-path crates/Cargo.toml
 
 ## 10. 未测与限制
 
-- 当前 dev 在 Linux 上的 native conformance：UNKNOWN，由切片 1 给出。
+- Linux 上的 native conformance：PASS，423 passed，端口测试 83 passed、0 skipped（#1742 的 `native-conformance`，一次）。
 - 完整 GUI 验收在 native 上的结果：UNKNOWN，由切片 2 给出。
 - 两个容器镜像的端到端运行：BLOCKED（网络）。
 - 本机测量时主机负载高，只用于判断通过与否及量级，不用于比较两个后端的快慢。交替运行也未得到稳定的快慢结论。

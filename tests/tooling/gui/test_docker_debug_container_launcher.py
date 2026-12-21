@@ -45,6 +45,8 @@ def test_host_launcher_builds_self_contained_image_without_host_daemon_or_mounts
     (caller / "src/mobe/__init__.py").write_text("")
     (caller / "gui").mkdir()
     (caller / "gui/package-lock.json").write_text("local committed GUI\n")
+    (caller / "crates").mkdir()
+    (caller / "crates/Cargo.toml").write_text("[workspace]\n")
     sidecar = caller / "sidecar/mobe-tailcat"
     sidecar.mkdir(parents=True)
     (sidecar / "go.mod").write_text("module example.invalid/tailcat\n")
@@ -73,7 +75,7 @@ def test_host_launcher_builds_self_contained_image_without_host_daemon_or_mounts
         "printf '%s\\n' \"$*\" >> \"$FAKE_DOCKER_CALLS\"\n"
         "case \"$1\" in\n"
         "  version) exit 0 ;;\n"
-        "  build) context=\"${@: -1}\"; test -f \"$context/src/mobe/__init__.py\"; test -f \"$context/gui/package-lock.json\"; test -f \"$context/scripts/build/docker/gui-debug-container-entrypoint.sh\"; test ! -e \"$context/gui/node_modules\"; if [ \"$FAKE_SOURCE\" = acceptance ]; then test -f \"$context/sidecar/mobe-tailcat/go.mod\"; test \"$(cat \"$context/gui/package-lock.json\")\" = 'local committed GUI'; else test \"$(cat \"$context/gui/package-lock.json\")\" = '{\"name\":\"gui\"}'; fi; exit 0 ;;\n"
+        "  build) context=\"${@: -1}\"; test -f \"$context/src/mobe/__init__.py\"; test -f \"$context/gui/package-lock.json\"; test -f \"$context/crates/Cargo.toml\"; test -f \"$context/scripts/build/docker/gui-debug-container-entrypoint.sh\"; test ! -e \"$context/gui/node_modules\"; if [ \"$FAKE_SOURCE\" = acceptance ]; then test -f \"$context/sidecar/mobe-tailcat/go.mod\"; test \"$(cat \"$context/gui/package-lock.json\")\" = 'local committed GUI'; else test \"$(cat \"$context/gui/package-lock.json\")\" = '{\"name\":\"gui\"}'; fi; exit 0 ;;\n"
         "  run) echo fake-container; exit 0 ;;\n"
         "  logs) echo \"GUI_CONTAINER_READY mode=$FAKE_MODE\"; exit 0 ;;\n"
         "  cp) echo 'tmpfs files are unavailable to docker cp' >&2; exit 1 ;;\n"
@@ -130,3 +132,14 @@ def test_host_launcher_builds_self_contained_image_without_host_daemon_or_mounts
     assert any(line.startswith("exec fake-container cat /runtime/public-launch.url") for line in calls)
     assert not any(line.startswith("cp ") for line in calls)
     assert any(line.startswith("rm ") for line in calls)
+
+
+@pytest.mark.parametrize("name", ["Dockerfile.gui-acceptance", "Dockerfile.gui-live"])
+def test_the_image_installs_and_imports_a_native_engine_it_built(name: str) -> None:
+    text = (DOCKER_FILES / name).read_text(encoding="utf-8")
+    assert "MOBE_BUILD_SKIP_NATIVE" not in text
+    build = text.index("native_editable.py build")
+    staged = text.index("COPY --from=native")
+    installed = text.index("uv sync --frozen")
+    imported = text.index("import mobe._core.actors")
+    assert text.index("FROM rust:1.93.1-bookworm AS native") < build < staged < installed < imported
