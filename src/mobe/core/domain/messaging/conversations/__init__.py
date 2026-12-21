@@ -100,6 +100,8 @@ from mobe.core.domain.messaging.conversations.record import (
     entry_key,
     no_redaction,
     retry_delay_s,
+    after_save,
+    unknown_commit_state,
 )
 
 __all__ = [
@@ -179,5 +181,7 @@ __all__ = [
     "row_conversation",
     "row_thread",
     "thread_filtered",
+    "after_save",
+    "unknown_commit_state",
     "visible_messages",
 ]

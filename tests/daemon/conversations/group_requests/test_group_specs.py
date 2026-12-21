@@ -41,27 +41,29 @@ def test_group_methods_and_their_errors() -> None:
         },
         "conversations.group.create": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED", "DAEMON_UNAVAILABLE",
+            "SUBMIT_OUTCOME_UNKNOWN",
         },
         "conversations.group.list": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "DAEMON_UNAVAILABLE",
         },
         "conversations.create": {
             "CALLER_NOT_AUTHORIZED", "AGENT_NOT_FOUND", "UNSUPPORTED_TARGET", "DAEMON_UNAVAILABLE",
+            "SUBMIT_OUTCOME_UNKNOWN",
         },
         "conversations.get": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "DAEMON_UNAVAILABLE",
         },
         "conversations.members.add": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED",
-            "AGENT_NOT_FOUND", "UNSUPPORTED_TARGET", "DAEMON_UNAVAILABLE",
+            "AGENT_NOT_FOUND", "UNSUPPORTED_TARGET", "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
         },
         "conversations.members.remove": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED",
-            "DAEMON_UNAVAILABLE",
+            "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
         },
         "conversations.post": {
             "SUMMARY_REQUIRED", "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "BLOCK_NOT_FOUND",
-            "DAEMON_UNAVAILABLE",
+            "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
         },
     }
     for spec in SPECS.values():

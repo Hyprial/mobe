@@ -32,6 +32,13 @@ Decision notes (GUI rework C-methods, confirmed 2026-12-08):
   HTTP entry admits.
 - Times are integer milliseconds named ``…AtMs``.  A page is ``cursor`` and
   ``limit`` (1-100) in, ``nextCursor`` (null on the last page) out.
+
+Decision notes (slice #1550, 2026-12-21): ``OUTCOME_UNKNOWN_ERROR`` is the
+answer when a document write can be proved neither saved nor absent.  It is
+declared by every method that writes a conversation document, because an
+undeclared handler code reaches the caller as ``DAEMON_ERROR``.  It is no
+permit to send again: ``commitState`` is ``unknown``, or ``saved`` when the
+write is on disk and only its follow-up work was cut short.
 """
 
 from __future__ import annotations
@@ -149,6 +156,16 @@ UNAVAILABLE_ERROR = MethodError(
     description="the stored state cannot be read or written now; retry the same call",
 )
 
+COMMIT_STATE: JsonObject = {
+    "enum": ["unknown", "saved"],
+    "description": "saved: the write is stored and only its follow-up work was cut short.",
+}
+OUTCOME_UNKNOWN_ERROR = MethodError(
+    ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+    obj(commitState=COMMIT_STATE),
+    description="the write may or may not be saved; read the conversation before writing again",
+)
+
 
 def domain_error(code: str, description: str, **data: Any) -> MethodError:
     return MethodError(code, obj(**data) if data else None, description=description)
@@ -260,6 +277,7 @@ def refused(
 
 __all__ = [
     "AT_MS",
+    "COMMIT_STATE",
     "COUNT",
     "CURSOR",
     "DECLARED_ONLY_REASON",
@@ -269,6 +287,7 @@ __all__ = [
     "LIMIT",
     "NOT_IMPLEMENTED_ERROR",
     "OPERATION_ID",
+    "OUTCOME_UNKNOWN_ERROR",
     "PARTY",
     "REPLAYED",
     "REVISION",

@@ -2,6 +2,7 @@
 
 from mobe.core.edge.adapters.storage.replicated_spaces.state.files import FileStateStore as FileStateStore
 from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps as FileOps
+from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import CommitNotWritten as CommitNotWritten
 from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import COMPACTION_BYTES as COMPACTION_BYTES
 from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import COMPACTION_RECORDS as COMPACTION_RECORDS
 from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import DIRECTORY_DOC_IDS as DIRECTORY_DOC_IDS

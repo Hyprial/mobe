@@ -1,5 +1,12 @@
-"""Local, per-space storage admission contracts; not a wire or freshness proof."""
+# Stored writes (#1550 G3): ``StoredWrites`` is the declared, optional
+# capability of a document store whose write reply carries the durable text.
+# It is a nominal base class, so a wrapper that only forwards unknown
+# attributes does not have it.  An implementation whose ``write_text`` is
+# replaced or overridden must answer False from ``stored_writes_available``;
+# callers then use ``write_text`` and a real durable read.
+"""Local, per-space storage contracts; not a wire or freshness proof."""
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -20,6 +27,38 @@ class StorageError(Exception):
 
 
 AccessMode = Literal["ro", "rw"]
+
+
+@dataclass(frozen=True, slots=True)
+class StoredWrite:
+    """A committed write's version and verified durable text, or None if unverified."""
+
+    version: str
+    text: str | None
+
+
+class StoredWrites(ABC):
+    """Optional capability: a text write that answers what is durably stored."""
+
+    @abstractmethod
+    def stored_writes_available(self) -> bool:
+        """Whether ``write_text_stored`` is equivalent to this object's ``write_text``."""
+
+    @abstractmethod
+    def write_text_stored(
+        self,
+        space_id: str,
+        node: str,
+        content: str,
+        *,
+        base_version: str | None = None,
+        expect_version: str | None = None,
+        create_only: bool = False,
+        blocks: bool = False,
+        atomic_json: bool = False,
+        guards: tuple[tuple[str, str | None], ...] | None = (),
+    ) -> StoredWrite:
+        """Write like ``write_text`` and answer the text rebuilt from the durable store."""
 
 
 @dataclass(frozen=True, slots=True)

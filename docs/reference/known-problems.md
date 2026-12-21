@@ -288,7 +288,7 @@
 | KP-454 | 一批 PR 清理合入后未收到对应头提交的架构评审结论 | 重复（见 KP-450） |
 | KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 已修复（只改测试，unreleased (dev)）；两次 CI 失败的归因为推断，产品影响 UNKNOWN，2026-12-21 |
 | KP-456 | 退役 `INVALID_SESSION_SOURCE` 后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值 | 已修复（unreleased (dev)，#850） |
-| KP-457 | mount 只读不变式用例第二次观测到额外 SQLite WAL/SHM 文件 | 待查；保留原断言 |
+| KP-457 | mount 只读不变式用例两次列目录之间 SQLite WAL/SHM 文件消失 | 待修测试（#1834；原因已复现，保留其余断言） |
 | KP-458 | relogin 集成用例收到公共身份快照不可用 | 已登记为偶发 CI 失败；保留原断言 |
 | KP-459 | Tailnet 远程待处理设备丢弃用例的暂存材料集合不稳定 | 已登记为偶发 CI 失败；保留原断言 |
 | KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已修复（测试，unreleased (dev)） |
@@ -309,6 +309,7 @@
 | KP-476 | 自由线程 Python（3.14t）上 daemon 导入 eclipse-zenoh 后重新开启 GIL，actor handler 仍然串行 | 暂不排期，zenoh 发布 cp314t 后重启，2026-12-20 |
 | KP-477 | E2E-001 本地诊断重启时丢失启动端点 | 待修夹具，保留单次启动语义，2026-12-21 |
 | KP-478 | API key 认证的 Claude 成员不加载 Channel，收件箱消息唤醒不了它 | 待测（真实 OAuth 下的主 Agent 唤醒未测），2026-12-21 |
+| KP-479 | 成员通道重放测试 `test_replay_after_process_reconstruction_preserves_completed_receipts` 在 CI 偶发 `DaemonUnavailableError`（Member report refused）；macOS 本机 xdist 下该文件四个测试稳定失败 | 暂不修，待查；CI 重跑，2026-12-21 |
 | KP-481 | 同一设备的两份副本（如复制的 home）同时更新纯文本设备记录时，内容可能拼接 | 暂不修，等能读两种文档的版本成为最低支持稳定版后恢复写整值（#1735），2026-12-21 |
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
@@ -1133,7 +1134,7 @@
 - 现象：2026-11-14，在当前 4 核 / 16 GiB 云工作机上，daemon request 的四个独立候选全量 `pytest tests/` 诊断运行并发且均在完成前中断。固定候选 `60a37624e`（service）记录 3926 PASS / 9 FAIL / 1 ERROR / 5 SKIP；`a30e98556`（identity）3988 PASS / 4 FAIL / 5 SKIP；`d5d27cad0`（network）1931 PASS / 3 FAIL / 1 ERROR / 3 SKIP；`c1c9812ab`（routine）896 PASS / 5 FAIL / 1 ERROR / 3 SKIP。这些是中断时的部分计数，均非完整套件结论。Service/identity 中的 `tests/daemon/contract_mock/error_data/test_catalog.py` 参数化失败和 `test_mock_contract.py::test_the_real_registered_method_projection_loads_and_serves_success` 与新增声明未同步 mock 测试有关；共用测试修复已由 #2780 合入，基线与修复候选各 555 PASS，独立 service+routine 组合 562 PASS、identity 组合 560 PASS。network/routine 的历史全量在该段之前中断，不能将焦点通过写成那些全量通过。
 - 固定基线对照：在未改产品的 `2a494edccdee0135b0a4dbb6fd7f7cf755b803f0` 独立 checkout，使用已安装锁定依赖，仅对四轮中其余去重的 11 个失败 nodeid 做一次 `uv run --frozen pytest -q`，得到 5 PASS / 6 FAIL / 1 teardown ERROR（88.70 秒）。同一 nodeid 且同类症状的六项如下；它们在此控制中不能归因于上述新增 MethodSpec：
   - `tests/daemon/adapters/qq/test_token.py::test_token_stop_cancels_and_joins_background_task`：后台任务未全部完成，继发 `store.sqlite`/wal/shm 三个 fd 泄漏 teardown ERROR。
-  - `tests/daemon/application/supervision/test_daemon_exit_backstop.py::test_rearm_supersedes_old_timer_and_new_timer_still_fires`：8 秒子进程 TimeoutExpired。
+  - `tests/daemon/application/supervision/test_daemon_exit_backstop.py::test_rearm_supersedes_old_timer_and_new_timer_still_fires`：8 秒子进程 TimeoutExpired。（2026-12-22，#1837：上限改为 60 秒。390 次实测中兜底都按时触发，子进程启动最长 12.8 秒；当时那次失败的启动时间没有记录，原因为推断。）
   - `tests/daemon/channels/adapters/test_review_e1c.py::test_pi_unsupported_cache_expires_on_new_daemon_epoch`：测试明确报 `Pi protocol rig unavailable; report BLOCKED, not PASS`。
   - `tests/daemon/application/composition/application/test_daemon_application_test_cleanup.py::test_assertion_failure_still_closes_owned_daemon_application`：30 秒子进程 TimeoutExpired。
   - `tests/daemon/adapters/lark/identity/authorization/test_process.py::test_host_crash_stops_a_worker_blocked_in_sdk_io[bound]` 与 `[disabled-control]`：8 秒内未观察到 stand-in 的 hung 事件。
@@ -4839,6 +4840,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 - 现象：X `7254ef294f` 的 dev push gate run `48523575324` attempt 1 的 pytest (1)（job `149072339038`）中，`tests/daemon/application/actors/harness_args_lifecycle/test_restart_keeps_intent.py::test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent` 在第 143 行 `shutil.copytree(app.state_dir, home, ...)` 抛出 `shutil.Error`：复制 `lifecycle-operations.sqlite3-wal` 时 `[Errno 2] No such file or directory`；该分片结果为 `1 failed, 9427 passed, 5 skipped, 1 xpassed`。用例在 daemon 仍运行、启动被阻塞时复制状态目录，模拟 stop 与 start 之间 daemon 被杀。（2026-12-10）
 - 影响：目前只见于测试；该失败使 dev push gate 的 pytest (1) 作业失败，进而影响 internal 轨道按 dev push gate 推进。未发现产品行为问题。
+- 相关（2026-12-22）：KP-457 是同一类现象，已复现的机制是连接关闭时 SQLite 删除 `-wal` 与 `-shm`；本用例尚未按该机制单独复现。
 - 原因：未查明。`copytree` 列目录时该 WAL 文件存在，复制时已不存在；SQLite 在最后一个连接关闭或 checkpoint 后可能删除 WAL 文件，是否是运行中的 daemon 在复制期间关闭了该库的连接，尚未验证。
 - 规避：重跑失败作业（2026-12-10 已重跑，attempt 2 通过）。
 - 原决定：暂不改测试，也不改产品代码；若在后续任一次重跑中复现，再评估修测试（2026-12-10）。
@@ -5172,9 +5174,14 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据与对照。两项生成对象的差异均来自获准退役的 `INVALID_SESSION_SOURCE`。合入前生成对象重新计算的摘要与原测试常量一致，合入后重新计算的摘要与 CI 报告值一致。已通过的断言覆盖所列请求结构，实际产品与鉴权行为未在本条复验。
 - 原规避与决定。夹具修复由 #850 覆盖，只更新两项摘要，保留请求结构及 HTTP 行为断言。原 dev `818037bbc28ff34c2f4b89876a4e7d8161271b01` 单跑失败用例复现摘要不符；按现行生成器重算并更新后，#850 的 `01e815acf9d9099a756010e0e9461bfc883ff57d` 上该测试文件 3 项均通过。
 
-## KP-457 mount 只读不变式用例第二次观测到额外 SQLite WAL/SHM 文件
+## KP-457 mount 只读不变式用例两次列目录之间 SQLite WAL/SHM 文件消失
 
-- 决定：待查；保留原断言
+- 决定：待修测试（#1834；2026-12-22）；保留其余断言。原决定「待查」及原记录保留于下方。
+- 更正（2026-12-22）：下方原记录写「第二次观测看到额外的」两个文件，方向相反。原作业 `151188949024` 的日志是 `Extra items in the right set`，右侧是第一次列出的 `before_files`：两个文件第一次在，第二次已消失。因此与 KP-413 是同一类现象。
+- 再次出现（2026-12-22）：#1825 的 gate `50859803884` attempt 1，pytest (4) 作业 `156978316595`，1 项失败、10,735 项通过，断言输出与原作业相同。
+- 原因（已在本机复现）：`StateDatabase` 每个事务或读取各开一个连接，最后一个连接关闭时 SQLite 删除 `-wal` 与 `-shm`。只在第一次列目录时保持一个 `state_db.read()` 打开，3 次运行均以相同输出失败；同时运行的未改动用例 3 次均通过。CI 中当时打开连接的是哪个后台访问：UNKNOWN。
+- 影响：测试竞争；没有观察到只读 mount 写入或删除产品数据。
+- 修复方向：两次列目录都不计 `-wal` 与 `-shm`，或只在没有数据库访问时列目录。
 
 - 现象与影响。2026-12-14，#852 合入 `dev` 提交 `6e808e37236bf0cfc89b639abfad3c70cd61ebb6` 后的 dev gate 运行 `49146504655` 中，pytest (1) 作业 `151188949024`（`Run the shard`）有 1 项失败、9,963 项通过、50 项跳过、1 项 XFAIL、10 条告警（646.75 s），composite gate 作业 `151194871940` 随之失败（static、actor audit 与 pytest 2–4 通过）。失败用例 `tests/daemon/cells/observability/mount/test_invariants.py::test_mount_reads_preserve_pending_message_sender_grants_and_home` 在第二次观测 home 文件集合时，看到额外的 `state/lifecycle-operations.sqlite3-shm` 与 `state/lifecycle-operations.sqlite3-wal` 两项。该现象与 KP-413（`test_restart_keeps_intent.py` 在 `shutil.copytree` 期间 WAL 文件消失）不同。实际产品影响与触发原因 UNKNOWN。
 - 依据与对照。证据为 dev gate `49146504655` 的 pytest (1) 作业 `151188949024` 失败记录。对照：#852 仅含 N12 验收文档更新（PR 头 `3aa53d24152b2332b8c552c2923cd6ba2a5e52e2`），同一改动的 PR gate `49146184439` 全部四个 pytest 分片及 composite gate 均通过；该失败不在 #852 与 Tailnet 实现范围内。
@@ -5382,6 +5389,21 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待测。主 Agent 在真实 OAuth 登录下经消息唤醒并执行 mobe 命令的路径尚未实测（#1530 的 E2E 只覆盖受控假模型 + TUI 输入）。
 - 依据。2026-12-21 在隔离 home（`MOBE_NETWORK_ISOLATED=1`）中，以本地假 Anthropic Messages 端点与假 key 启动主 Agent 的 Claude 成员：TUI 出现上述两行；`mobe message send --from user:u.… --to mobe` 投递成功后 40 s 内假端点未收到任何回合请求；在 TUI 输入后假端点立即收到回合请求，成员执行 `mobe version --json` 与 `mobe agent list --json` 并把结果送回会话。
 - 负责人。main-agent 线（#1530）。
+
+## KP-479 成员通道重放测试在 CI 偶发 Member report refused，macOS 本机 xdist 下稳定失败
+
+- 现象。`tests/daemon/harnesses/interactive/member_channel/test_end_replay.py::test_replay_after_process_reconstruction_preserves_completed_receipts` 在 CI 偶发失败，报 `DaemonUnavailableError`，消息为 `Member report refused`；同一提交重跑通过。另有一个本机现象，是否同源未定：macOS（arm64，Python 3.12.13）上用 `pytest -n 1` 或更多 worker 跑该文件时，四个测试（本测试与 `test_one_handler_request_and_one_consumer_record_across_recovery` 的三个参数）都在 `_generation` 的 `parent.recv()` 处报 `EOFError`：`spawn` 子进程在送回 epoch 前退出，且其 stderr 未出现在 pytest 输出里；不加 `-n` 串行跑全部通过。
+- 影响。只影响测试结果：CI 的 pytest 分片偶发变红，需要重跑；本机按 xdist 跑 `tests/daemon/harnesses/interactive` 时这四个测试必然失败，容易被误判为改动引入的回归。没有观察到产品行为变化。
+- 规避。CI 失败时重跑该分片；本机核对该文件时不加 `-n` 单独运行（`uv run pytest tests/daemon/harnesses/interactive/member_channel/test_end_replay.py`）。
+- 决定。暂不修，待查。先确定 CI 中 `Member report refused` 的拒绝来源（哪条准入判定拒了重建后的成员报告），以及 macOS xdist 下 spawn 子进程为何在启动阶段退出。
+- 依据。
+  - CI：#1536 的 run 50662295699 第 1 次尝试，pytest (3) 分片失败于本测试，报 `DaemonUnavailableError`（Member report refused）；第 2 次尝试四个 pytest 分片全部通过（main-agent 线 2026-12-20 记录）。
+  - 本机，2026-12-20：#1530 的焦点集合（`tests/daemon/harnesses/codex`、`tests/daemon/harnesses/interactive` 等，`-n 4`）中本测试失败，未带该改动的基线上同样失败。当时未保存错误文本，也未清空 `CLAUDE_*` 环境变量。
+  - 本机复跑，2026-12-21，`dev` `dc350f9c404d`，已清空 `CLAUDE_*`/`ANTHROPIC_*`/`MOBE_*`/`HARNESS_*` 与代理变量：
+    - 不加 `-n` 单独跑该文件 5 次：每次 4 passed；`member_channel` 目录：45 passed。
+    - `-n 4` 跑 `member_channel` 目录：4 failed，41 passed；`-n 1` 跑该文件：4 failed，`EOFError`。
+    - 未复现 `Member report refused`。
+- 负责人。待 HQ 指派；main-agent 线（#1522）登记。
 
 ## KP-481 同一设备的两份副本同时更新纯文本设备记录时，内容可能拼接
 

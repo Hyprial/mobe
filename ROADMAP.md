@@ -164,7 +164,8 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 4. 合入后固定最终 dev 版本及测试/workflow/依赖/runner配置，在 GitHub Actions 对该冻结ref
    显式触发全量 `nightly-full.yml`(`gh workflow run nightly-full.yml --ref <ref>`)，核对plan为full、全部checks/unit及四个pytest
    shards有终态；同时执行适用的GUI/契约/原生引擎门并保存清单。原计划在内部 CI 的原生一致性
-   workflow 上核对reference-abi及各原生平台三次CONFORMANCE PASS；该 workflow 已退役（KP-078），现无对应 workflow；
+   workflow 上核对各原生平台三次CONFORMANCE PASS；该 workflow 已退役（KP-078），现由 `gate` 的 `native-conformance`
+   与 `nightly-full.yml` 在 linux/amd64 上核对；
    3.15t按既有非阻断探针单列结果。重复完整周期五次，任何代码/测试/workflow/依赖/runner配置变化
    后重新建立可比窗口，不用retry覆盖失败，不以branch protection的最小contexts代替全矩阵。
 5. 如五次全绿不能取得，按 [known-problems](docs/reference/known-problems.md) 文件头的格式逐项登记，
@@ -246,7 +247,8 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 - 触发：负责人启动 Auto 机制时；日期待定。每次发版过本文件时核对是否已启动。
 - 执行：先按 [CONTRIBUTING「设计先行」](CONTRIBUTING.md#设计先行)开父议题与设计子议题，查现状用 `gh issue list --search "Auto 权限" --state all`；实现步骤与命令待定。
-- 输入：受管 harness 的权限模板（如受管 Claude 的拒绝规则）是这项设计的输入，本次不改。
+- 输入：受管 harness 的权限模板（如受管 Claude 的拒绝规则）是这项设计的输入。普通成员不改；主 Agent 已去掉 Claude 拒绝规则与 Codex 沙箱（#1652）。
+- 输入（想法，未验证，现在不做原型）：保留 Codex 沙箱，由 mobe 作为 app-server 客户端按命令批准在沙箱外执行。
 - 通过判据：待定，由设计写明。
 - 红线：设计定稿前，不另加区分本机 Agent 与用户的准入检查；不放宽对远程来源的拒绝；mobe 删除或改动账号前仍先在对话里问用户。
 - 实测记录：无。

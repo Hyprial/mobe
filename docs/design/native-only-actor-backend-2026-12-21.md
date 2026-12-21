@@ -1,6 +1,6 @@
 # native 成为唯一的 actor 后端
 
-当前状态：部分实现（#1677 的 CI 作业与环境说明，#1678 的使用者迁移；未实现：#1679）
+当前状态：已实现（#1677、#1678、#1679）
 
 2026-12-21 · #1676（父议题 #1540）· 实现：#1677、#1678、#1679 · [决策](../reference/decisions.md#d-native-only-backend) · [实测记录](../notes/native-only-backend-2026-12-21/README.md)
 
@@ -9,7 +9,7 @@ daemon 现在有两个 actor 后端：Rust 的 `native`（`mobe._core.actors`，
 ## 1. 为什么删除，为什么现在可以
 
 - 产品只交付 native。`reference-abi` 只在显式设置 `MOBE_ACTOR_BACKEND` 时使用，现存使用者全部是测试、验收和脚本。
-- 两个后端的线程模型不同：`reference-abi` 每个 actor 占一个线程，native 用固定的工作线程。并发与空闲优化（#1591）若要同时照顾两者，每项都要做两次、测两次。
+- 两个后端的线程实现不同：两者都是每个 actor 占一条系统线程（native 见 `crates/mobe-py/src/pump.rs:10-16`），但 `reference-abi` 用的是 Python 线程，native 用的是 Rust 线程，另有固定的 Tokio 线程。并发与空闲优化（#1591）若要同时照顾两者，每项都要做两次、测两次。
 - Rust 传输（[zenoh 设计](zenoh-rust-transport-2026-12-20.md)）落地后，没有编译扩展的 daemon 本来就无法通信，纯 Python 后端不再能提供「免编译运行」。
 - 实测没有发现只能由 `reference-abi` 覆盖的行为：
 
