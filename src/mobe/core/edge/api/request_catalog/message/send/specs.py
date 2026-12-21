@@ -191,7 +191,13 @@ _USER_DELIVERY_DATA = _data({
 _GROUP_DATA = _data({"conversationId": _STRING}, ("conversationId",))
 _OUTCOME_UNKNOWN_SEND_ERROR = MethodError(
     ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
-    _data({"target": _STRING, "messageId": _STRING, "commitState": COMMIT_STATE}),
+    {
+        **_data({"target": _STRING, "messageId": _STRING, "commitState": COMMIT_STATE}),
+        "oneOf": [
+            {"type": "object", "required": ["target", "messageId"]},
+            {"type": "object", "required": ["commitState"]},
+        ],
+    },
     description=(
         "The message may or may not be stored.  A user delivery names target and "
         "messageId; a send to a group carries commitState."
