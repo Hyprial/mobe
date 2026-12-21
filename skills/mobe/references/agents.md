@@ -75,7 +75,7 @@ mobe agent destroy NAME --yes --json
 
 `destroy` permanently deletes the agent and cannot be undone: describe what will be lost and get the user's explicit confirmation for that agent first. The main agent refuses with `MAIN_AGENT_UNDELETABLE`; reset or stop it instead.
 
-An agent session on the same host may run `reset` and `destroy` too, but only after telling the user exactly what will run and getting their yes in the conversation. An ordinary member agent's managed Claude session denies `mobe agent destroy` (the main agent's does not); when a command is denied, give the user the exact command to run in their own terminal, or point them to the matching place in the mobe app.
+An agent session on the same host may run `reset` and `destroy` too, but only after telling the user exactly what will run and getting their yes in the conversation. The main agent can then run them itself. An ordinary member agent often cannot: its managed Claude session denies `mobe agent destroy`, and its Codex sandbox blocks the daemon connection. When a command is denied, give the user the exact command to run in their own terminal, or point them to the matching place in the mobe app.
 
 ## Reattach to an interactive session
 
