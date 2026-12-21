@@ -26,9 +26,9 @@ HISTORY_KEY = "release/changelog.json"
 VERSION_HEADING = re.compile(r"##[ \t]+(?:\[(\d+(?:\.\d+)+)\]|(\d+(?:\.\d+)+))(?=[ \t\r\n]|$)")
 H2_OR_FENCE = re.compile(r"^ {0,3}(?:(`{3,}|~{3,})([^\r\n]*)|##(?:[ \t]|\r?$))", re.MULTILINE)
 CONTENT_TYPES = {
-    ".json": "application/json",
+    ".json": "application/json; charset=utf-8",
     ".dmg": "application/x-apple-diskimage",
-    ".exe": "application/octet-stream",
+    ".exe": "application/vnd.microsoft.portable-executable",
     ".AppImage": "application/octet-stream",
     ".deb": "application/vnd.debian.binary-package",
 }
@@ -114,7 +114,7 @@ def _desktop_rows(prefix: str, combined: dict) -> list[dict]:
 
 
 def _json_object(key: str, data: dict) -> Object:
-    return Object(key, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), "application/json")
+    return Object(key, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), "application/json; charset=utf-8")
 
 
 def publish(tracks: Tracks, bucket: R2, tag: str, sha: str, macos_signing: str) -> None:
@@ -140,7 +140,7 @@ def publish(tracks: Tracks, bucket: R2, tag: str, sha: str, macos_signing: str) 
     history = _changelogs(_read_changelog(tracks, sha), _released_tags(), tag)
     prefix = f"desktop/{tag}/"
     objects = [Object(
-        f"{prefix}{name}", body, CONTENT_TYPES.get(os.path.splitext(name)[1], "text/plain"),
+        f"{prefix}{name}", body, CONTENT_TYPES.get(os.path.splitext(name)[1], "text/plain; charset=utf-8"),
     ) for name, body in bodies.items()]
     history_obj = _json_object(HISTORY_KEY, {"schema": "mobe-changelog@1", "track": "stable", "releases": history})
     stable_obj = _json_object(STABLE_KEY, {

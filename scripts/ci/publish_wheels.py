@@ -75,14 +75,14 @@ def wheel_objects(directory: Path, track: str, source_sha: str) -> list[Object]:
                 raise ValueError("wheel is not a ZIP archive") from error
             except _SOURCE_REMOTE["SourceRemoteError"] as error:
                 raise RuntimeError(f"Refusing to publish: {error}") from error
-            objects.append(Object(f"wheel/{track}/{name}", body, "application/octet-stream"))
+            objects.append(Object(f"wheel/{track}/{name}", body, "application/zip"))
         if names != {p.name for p in directory.glob("*.whl")} or any(directory.glob("*.tar.gz")):
             raise ValueError("distribution includes files outside the manifest")
         if platforms != PLATFORMS or len(versions) != 1 or len(abis) != 1:
             raise ValueError("incomplete set or mixed versions/ABIs")
     except (OSError, UnicodeError, ValueError) as error:
         raise RuntimeError("Invalid wheel set: five same-version platform wheels with valid SHA256SUMS required") from error
-    objects.append(Object(f"wheel/{track}/SHA256SUMS", manifest, "text/plain"))
+    objects.append(Object(f"wheel/{track}/SHA256SUMS", manifest, "text/plain; charset=utf-8"))
     return objects
 
 
