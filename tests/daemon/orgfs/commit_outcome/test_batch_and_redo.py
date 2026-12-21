@@ -4,6 +4,7 @@
 #   that is gone.  ``pending.rename`` stands for "not written".
 # - The old ``batch.pending`` is put back by hand on a copy of the home.  Only
 #   single-document writes follow it, since any later batch replaces it.
+# - No command commits twice today, so the guard case makes ``mkdir`` do it.
 """Members of a failed batch, and what a redo must do to the disk."""
 
 from __future__ import annotations
@@ -13,8 +14,10 @@ import shutil
 import pytest
 from pycrdt import Doc, Map
 
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore
 from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 from tests.daemon.orgfs.batch_commit.support import Gate, Steps
 
 SPACE_ID = "00000000-0000-4000-8000-000000000001"
@@ -159,3 +162,32 @@ def _tree(facade, space):
         (node.path, node.version, "" if node.kind == "dir" else facade.read_text(space, node.path)[0])
         for node in nodes
     )
+
+
+@pytest.mark.parametrize("second", ["disk error", "refused"])
+def test_a_second_commit_that_fails_is_never_an_ordinary_failure(opened, monkeypatch, second) -> None:
+    facade, space = opened
+    steps = Steps(monkeypatch)
+    real = type(facade)._write_tree
+    calls = []
+
+    def twice(self, target, operation, affected, changed, **options):
+        real(self, target, operation, affected, changed, **options)
+        calls.append("saved")
+
+        def again():
+            if second == "refused":
+                raise OrgFsError("protected-path")
+
+        if second == "disk error":
+            steps.fail("delta.write")
+        real(self, target, again, affected, changed)
+        calls.append("saved")
+
+    monkeypatch.setattr(type(facade), "_write_tree", twice)
+    with pytest.raises(OrgFsError) as raised:
+        facade.mkdir(space, "dir")
+    assert calls == ["saved"]
+    assert raised.value.code == SUBMIT_OUTCOME_UNKNOWN
+    assert raised.value.details["commitState"] == "unknown"
+    assert "dir" in {node.name for node in facade.listdir(space, "")}
