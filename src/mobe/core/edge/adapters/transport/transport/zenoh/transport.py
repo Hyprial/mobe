@@ -549,13 +549,14 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         try:
             listeners.append(
                 info.declare_transport_events_listener(
-                    self._queue_transport_event, history=True
+                    zenoh.handlers.Callback(self._queue_transport_event, indirect=False), history=True
                 )
             )
             self._diagnostic_session_contexts[id(session)] = context
             listeners.append(
                 info.declare_link_events_listener(
-                    lambda event: self._queue_link_event(event, context), history=True
+                    zenoh.handlers.Callback(lambda event: self._queue_link_event(event, context), indirect=False),
+                    history=True,
                 )
             )
         except Exception as error:  # noqa: BLE001 - diagnostics must not disable transport

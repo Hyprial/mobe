@@ -8,17 +8,28 @@ import time
 
 import pytest
 
+from mobe.core.app.application.netendpoints.endpoints import _open_transport
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh.dispatchers import join_stopped
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
 
 
-@pytest.fixture
-def transport():  # type: ignore[no-untyped-def]
+def _endpoint() -> str:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
-        endpoint = f"tcp/127.0.0.1:{probe.getsockname()[1]}"
-    transport = ZenohTransport(ZenohConfig(listen=(endpoint,), connect=()))
+        return f"tcp/127.0.0.1:{probe.getsockname()[1]}"
+
+
+def _python_threads() -> set[threading.Thread]:
+    """Threads that Python started; native threads calling in are not ours to end."""
+
+    dummy = threading._DummyThread  # type: ignore[attr-defined]
+    return {thread for thread in threading.enumerate() if not isinstance(thread, dummy)}
+
+
+@pytest.fixture
+def transport():  # type: ignore[no-untyped-def]
+    transport = ZenohTransport(ZenohConfig(listen=(_endpoint(),), connect=()))
     yield transport
     transport.close()
 
@@ -84,3 +95,46 @@ def test_a_callback_may_close_its_own_transport(transport: ZenohTransport) -> No
     transport.subscribe("probe/self-close", close)
     transport.put("probe/self-close", b"x")
     assert closed.wait(5.0)
+
+
+def test_a_blocked_callback_costs_close_a_second_and_a_warning(
+    transport: ZenohTransport, caplog: pytest.LogCaptureFixture
+) -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked(_sample: object) -> None:
+        entered.set()
+        release.wait(10.0)
+
+    transport.subscribe("probe/blocked", blocked)
+    transport.put("probe/blocked", b"x")
+    assert entered.wait(5.0)
+    try:
+        started = time.monotonic()
+        transport.close()
+        assert time.monotonic() - started < 3.0
+        assert "zenoh.thread.still_running name=mobe-zenoh-callback-0" in caplog.text
+    finally:
+        release.set()
+
+
+def test_the_production_opener_leaves_no_python_thread_after_close() -> None:
+    """Uses the public surface only, so it holds for every transport implementation."""
+
+    before = _python_threads()
+    listen = _endpoint()
+    first, _, _ = _open_transport(ZenohConfig(listen=(listen,), connect=()), ())
+    second, _, _ = _open_transport(ZenohConfig(listen=(), connect=(listen,)), ())
+    received = threading.Event()
+    try:
+        first.subscribe("probe/threads", lambda _sample: received.set())
+        deadline = time.monotonic() + 10.0
+        while not received.wait(0.05) and time.monotonic() < deadline:
+            second.put("probe/threads", b"x")
+        assert received.is_set()
+        opened = {thread.name for thread in _python_threads() - before}
+        assert not [name for name in opened if "pyo3-closure" in name]
+    finally:
+        second.close()
+        first.close()
+    assert {thread.name for thread in _python_threads() - before} == set()

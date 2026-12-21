@@ -21,14 +21,18 @@ from mobe.core.edge.adapters.transport.transport.zenoh.config import (
 )
 
 logger = logging.getLogger(__name__)
+_JOIN_SECONDS = 1.0
 
 def join_stopped(threads: Iterable[threading.Thread], deadline: float) -> None:
-    """Wait until threads that were told to stop have ended, at most to ``deadline``.
+    """Wait until threads that were told to stop have ended.
 
-    A thread still busy then is logged, not raised: the session is closed
-    already. The calling thread is skipped, a callback may close its transport.
+    All of them share one second, or what is left until ``deadline``. A thread
+    still busy then is logged, not raised: the session is closed already, and
+    the caller's own close limit must not run out here. The calling thread is
+    skipped, a callback may close its transport.
     """
 
+    deadline = min(deadline, time.monotonic() + _JOIN_SECONDS)
     for thread in threads:
         if thread is threading.current_thread():
             continue
