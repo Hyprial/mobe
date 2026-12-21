@@ -28,7 +28,6 @@ import threading
 from collections.abc import Callable, Iterator
 
 import pytest
-import zenoh
 
 from mobe.core.runtime.ports import KeySpace, TransportKeyRejected
 
@@ -734,5 +733,6 @@ def test_an_empty_key_is_refused_by_both_transports(listener, impl: str) -> None
         with pytest.raises(TransportKeyRejected):
             listener.query("", b"", timeout=0.3)
     else:
-        with pytest.raises(zenoh.ZError):
+        with pytest.raises(Exception) as refused:
             listener.query("", b"", timeout=0.3)
+        assert type(refused.value).__name__ == "ZError"

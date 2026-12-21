@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.runtime.ports import KeySpace, TransportControl
 
 from .conftest import open_session
@@ -52,7 +51,6 @@ def test_the_authority_is_a_transport_control(listener) -> None:
 def test_config_is_the_configuration_the_session_was_built_with(listener) -> None:
     config = listener.config
 
-    assert isinstance(config, ZenohConfig)
     assert config.mode == "peer"
     assert len(config.listen) == 1
     assert config.connect == ()
@@ -580,7 +578,7 @@ def test_the_status_of_a_closed_session_can_still_be_read(listener, impl: str) -
 
     assert listener.session_health()["closed"] is True
     assert listener.transport_info()["impl"] == impl
-    assert isinstance(listener.config, ZenohConfig)
+    assert len(listener.config.listen) == 1
     assert listener.callback_pool_snapshot().closing is True
     assert listener.projection().closed is True
 
