@@ -101,7 +101,7 @@ F1–F3、F9–F11 记在 #1453，其余记在 #1454。F4、F5 未在这两个�
 - mobe：不适用（起步）
 - 确认：无。原生壳每次启动运行 `mobe init --service --json`，会登记开机启动而不询问（IN-Q2）
 - daemon：原生壳不直接调用 daemon 方法；`mobe init` 拉起 daemon，GUI 打开后读 `onboarding.status`
-- 错误：原生壳的固定阶段码与错误码（不是 daemon 错误码）：`RETRY_INSTALL`、`RETRY_INIT`、`SERVICE_INSTALL_FAILED`（可「Start once without registering autostart」，即 `init --no-service --json`）、`GUI_RUNTIME_BUSY`、`BOOTSTRAP_REPAIR`、`BOOTSTRAP_LOCK`、`NO_HOME`、`APP_HOME_INVALID`、`LOG_PATH_UNAVAILABLE`、`GUI_SPAWN_FAILED`、`GUI_START_FAILED`；`onboarding.status` 的错误码 `INVALID_ARGUMENT`、`CALLER_NOT_AUTHORIZED`、`STALE_DAEMON_GENERATION`、`DAEMON_NOT_READY`、`DAEMON_RESTORING`、`DAEMON_ERROR`
+- 错误：原生壳的固定阶段码与错误码（不是 daemon 错误码）：`RETRY_INSTALL`、`RETRY_INIT`、`SERVICE_INSTALL_FAILED`（可「Start once without registering autostart」，即 `init --no-service --json`）、`GUI_RUNTIME_BUSY`、`BOOTSTRAP_REPAIR`、`BOOTSTRAP_LOCK`、`NO_HOME`、`APP_HOME_INVALID`、`LOG_PATH_UNAVAILABLE`、`GUI_SPAWN_FAILED`、`GUI_START_FAILED`、`GUI_SESSION_ENDED`、`GUI_SESSION_FAILED`，以及 launcher 自己报告的公开码（#1683）；`onboarding.status` 的错误码 `INVALID_ARGUMENT`、`CALLER_NOT_AUTHORIZED`、`STALE_DAEMON_GENERATION`、`DAEMON_NOT_READY`、`DAEMON_RESTORING`、`DAEMON_ERROR`
 - GUI：原生壳状态页 `Installing mobe…` → `Initializing the mobe service…` → `Starting GUI…`（英文，IN-G7）；之后是 GUI 欢迎页「立即加入」。`BOOTSTRAP_REPAIR` 只显示需要修复和日志位置，没有修复入口（IN-G8）
 - CLI：等价于 `mobe login` 后 `mobe gui`（服务登记见 IN-8）
 - 手机：不适用
