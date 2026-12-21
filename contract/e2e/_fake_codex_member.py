@@ -3,8 +3,8 @@
 #   MOBE_WORKER_SESSION_REF) gets it the way production does: the daemon
 #   starts the agent as a headless member and mints the pair.  The retired
 #   ``session.register`` is not a replacement surface.
-# - The member is the deterministic fake Codex app server in plain
-#   ``complete`` mode.  It settles no inbox row, so the runner's own CLI turn
+# - The deterministic fake Codex normally completes immediately. A runner
+#   may keep a turn open until the CLI acts. The runner's own CLI turn
 #   under the minted pair is what reads, replies and acknowledges.
 # - The pair is read from a recording wrapper the daemon launches as
 #   ``codex``; nothing reads the daemon's private session store.
@@ -23,7 +23,9 @@ FAKE_CODEX = Path(__file__).resolve().parents[2] / "tests/fixtures/harnesses/fak
 MEMBER_START_TIMEOUT = 90.0
 
 
-def install_fake_codex(root: Path, environment: MutableMapping[str, str]) -> Path:
+def install_fake_codex(
+    root: Path, environment: MutableMapping[str, str], *, member_turns: Path | None = None,
+) -> Path:
     """Put a recording fake ``codex`` first on *environment*'s PATH; return the personality.
 
     Call before the daemon starts, because it launches members with its own
@@ -39,9 +41,14 @@ def install_fake_codex(root: Path, environment: MutableMapping[str, str]) -> Pat
     records = root / "worker-sessions"
     records.mkdir(mode=0o700)
     wrapper = binary / "codex"
+    settings = ""
+    if member_turns is not None:
+        member_turns.mkdir(mode=0o700)
+        settings = f"export FAKE_CODEX_MODE=member-commands FAKE_CODEX_RELEASE={shlex.quote(str(member_turns))}\n"
     wrapper.write_text(
         "#!/bin/sh\n"
-        "printf '%s %s\\n' \"$MOBE_WORKER_ACTOR\" \"$MOBE_WORKER_SESSION_REF\" > "
+        + settings
+        + "printf '%s %s\\n' \"$MOBE_WORKER_ACTOR\" \"$MOBE_WORKER_SESSION_REF\" > "
         + shlex.quote(str(records)) + "/$$\n"
         "exec " + shlex.quote(sys.executable) + " " + shlex.quote(str(FAKE_CODEX))
         + ' "$@"\n'

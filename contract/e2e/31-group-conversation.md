@@ -28,9 +28,12 @@ except when that author is human, the replier itself, or no longer a member;
   `$HOME/.mobe` and never touches the production daemon.
 - Agents A, B and C are daemon-started headless members: `agent start codex
   --headless` launches the deterministic fake Codex app server
-  (`tests/fixtures/harnesses/fake_codex_app_server.py`, `complete` mode, which
-  settles no row) through a recording wrapper on the daemon's `PATH`, and the
-  daemon mints each member's session. An agent's turn is what its harness
+  (`tests/fixtures/harnesses/fake_codex_app_server.py`, `member-commands` mode)
+  through a recording wrapper on the daemon's `PATH`. The daemon mints each
+  member's session. The fixture signals receipt of the exact inbox row in
+  that session and holds the turn open for up to 45 s. The runner waits up
+  to 12 s for this signal before each reply or acknowledgement and releases
+  it when the CLI returns. The fixture settles no row. An agent's turn is what its harness
   would run from its shell: the public CLI under the pair the daemon minted
   (`MOBE_WORKER_ACTOR` / `MOBE_WORKER_SESSION_REF`). `agent attach` does not
   fit here: an attached agent writes only through the operator form, which
@@ -90,16 +93,19 @@ except when that author is human, the replier itself, or no longer a member;
   C answers M3 using `message reply --mention A` (human owner M3 has no default
   `@`, so `--mention A` alone lands in `mentions`), waking A (and settling C's
   M3 row), and A acknowledges C's reply.
-- **GC-08 restart between send and turn**: owner sends M4 with `--mention A
-  --mention C`; A and C hold one row each and nobody fetches them.
-  `daemon stop`, `init`, take the fresh pair the daemon minted when it resumed
-  each member, wait for the restart pass to log
-  `conversation.group_catch_up_done` again.
+- **GC-08 restart between send and turn**: stop the A and C workers with
+  `agent stop` while keeping both group memberships. The owner sends M4 with
+  `--mention A --mention C`. Each recipient holds one unconsumed row with
+  `fetched_at_ms` still null. Run `daemon stop` and `init`, then wait for the
+  restart pass to log `conversation.group_catch_up_done` again. B resumes
+  automatically. Start A and C explicitly and verify fresh daemon-minted
+  sessions for all three members.
   The durable rows for M4 are the same single row per member (same ids), each
   listed once. A then takes its turn: history holds exactly one reply to M4. C
-  acknowledges. The whole set of durable row ids of the group is the same
-  before the stop and after the restart pass, so no acknowledged entry is
-  delivered again either.
+  acknowledges. Restart again with all three workers running. All three
+  resume automatically under fresh sessions. A and C have no pending group
+  rows. Across each restart the full set of durable row ids must stay the
+  same, including all previously acknowledged entries.
 - **GC-09 1:1 stays separate**: the owner sends A a direct message (`--to A`);
   A's row carries a non-group conversation id. `message conversation list`
   (owner, and A under its session) lists no `g.` conversation and the owner's
@@ -142,7 +148,7 @@ except when that author is human, the replier itself, or no longer a member;
 | GC-05 | A reply to an agent's entry mentions and wakes that author by default; `--no-mention` omits the default mention and wakes nobody. | yes | agent-session CLI (`message reply`, `message reply --no-mention`) |
 | GC-06 | A member that is never mentioned gets no row. | yes | pending list and durable rows |
 | GC-07 | A removed member gets no row for later messages and can no longer read the group; `message reply --mention A` wakes A. | yes | operator CLI; agent-session CLI (`message reply --mention`) |
-| GC-08 | A daemon restart between a send and the turn creates no second row, and the turn after it writes one reply. | yes (graceful stop) | `daemon stop` / `init`; restart-pass log line |
+| GC-08 | The first restart preserves the unfetched rows. A replies once and C acknowledges. After the second restart all three workers resume with fresh sessions and no duplicate rows. | yes (two graceful stops) | `agent stop` / `agent start`, `daemon stop` / `init`, restart logs, sessions and durable rows |
 | GC-09 | The group never appears in 1:1 conversation lists, and group rows never enter a 1:1 history. | yes | operator and agent-session CLI |
 | GC-10 | Group history lists every entry once, in order. | yes | operator CLI |
 | GC-11 | A woken real harness takes a model turn and its `harness_reply` lands in the group as the reply. | yes, with `--harness pi` (the mock-model-harness-e2e `hosted` job); the isolated gate does not pass the flag | real headless Pi + mock model |
