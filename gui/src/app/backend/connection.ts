@@ -27,9 +27,25 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * catalog frame that arrives before supervision is checked when it starts.
  * Supervision is looked up by the connection's own watchHistory, so the
  * connection object keeps its fail-closed shape (mobile GUI boundary guard).
+ * The first agent directory consumer makes the stream ask for agents frames
+ * for the rest of the connection (#1544). A daemon that predates the parameter
+ * refuses it: until one stream with it has opened, a refusal is retried in
+ * place without it, and if that opens the parameter is never sent again. Chat
+ * history then streams as before and the directory hears nothing, so it polls.
  */
 type StreamCheck = () => Promise<boolean>;
-const streamSupervisors = new WeakMap<object, (check: StreamCheck) => () => void>();
+/** changed: a reset or agents frame, so reread now; lost: no frame can arrive until the next changed. */
+export type AgentChangeWatch = (notify: (kind: 'changed' | 'lost') => void) => () => void;
+interface StreamControls {
+  readonly supervise: (check: StreamCheck) => () => void;
+  readonly watchAgents: AgentChangeWatch;
+}
+const streamControls = new WeakMap<object, StreamControls>();
+
+/** The connection's agents notices; undefined means no stream, so the directory polls. */
+export function agentChanges(connection: Pick<ManagedBackendConnection, 'watchHistory'>): AgentChangeWatch | undefined {
+  return connection.watchHistory && streamControls.get(connection.watchHistory)?.watchAgents;
+}
 
 /** Install the session check on a live stream; undefined means no stream to supervise. */
 export function superviseStream(
@@ -37,7 +53,7 @@ export function superviseStream(
   check: StreamCheck,
 ): (() => void) | undefined {
   const watch = connection.watchHistory;
-  return watch ? streamSupervisors.get(watch)?.(check) : undefined;
+  return watch ? streamControls.get(watch)?.supervise(check) : undefined;
 }
 
 export function createBackendConnection(
@@ -223,6 +239,9 @@ function createHistoryWatcher(
   let revision = 0;
   let check: StreamCheck | undefined;
   let orphaned = false;
+  const agentListeners = new Set<Parameters<AgentChangeWatch>[0]>();
+  let agentsParameter: 'unasked' | 'asked' | 'supported' | 'unsupported' = 'unasked';
+  let agentsLive = false;
   const visible = () => typeof document !== 'undefined' && document.visibilityState !== 'hidden';
   function recheck() {
     const supervise = check;
@@ -232,8 +251,14 @@ function createHistoryWatcher(
     }
     void supervise().then(live => { if (live && !retired) update(); });
   }
+  function agentsNotice(kind: 'changed' | 'lost') {
+    if (kind === 'lost' && !agentsLive) return;
+    agentsLive = kind === 'changed';
+    for (const notify of [...agentListeners]) notify(kind);
+  }
   function update() {
     orphaned = false;
+    agentsNotice('lost');
     close?.();
     close = undefined;
     const current = ++revision;
@@ -245,13 +270,22 @@ function createHistoryWatcher(
         scope?.notify('interrupted');
         return;
       }
+      let withAgents = false;
       const stop = watchSubscription({
         conversationId: scope?.documentId,
         async open(signal, receive) {
-          const end = await subscribe(
-            scope?.directPeer ? { directPeer: scope.directPeer } : scope?.documentId ? { conversationId: scope.documentId } : {},
-            signal, receive,
-          );
+          const params = scope?.directPeer ? { directPeer: scope.directPeer }
+            : scope?.documentId ? { conversationId: scope.documentId } : {};
+          withAgents = agentsParameter === 'asked' || agentsParameter === 'supported';
+          let end = await subscribe(withAgents ? { ...params, agents: true } : params, signal, receive);
+          if (end === 'refused' && withAgents && agentsParameter === 'asked' && !signal.aborted) {
+            withAgents = false;
+            end = await subscribe(params, signal, bytes => {
+              agentsParameter = 'unsupported';
+              receive(bytes);
+            });
+          }
+          if (current === revision) agentsNotice('lost');
           const supervise = check;
           if (signal.aborted) return end;
           if (!supervise) {
@@ -268,11 +302,16 @@ function createHistoryWatcher(
             if (current === revision) {
               revision++;
               close?.();
+              agentsNotice('lost');
             }
             recheck();
             return;
           }
           if (event.type !== 'agents') scope?.notify(event.type);
+          if (withAgents && event.type !== 'history') {
+            agentsParameter = 'supported';
+            agentsNotice('changed');
+          }
         },
         interrupted() {
           if (current === revision && !retired) scope?.notify('interrupted');
@@ -306,9 +345,17 @@ function createHistoryWatcher(
     }
     return () => { if (check === next) check = undefined; };
   };
+  const watchAgents: AgentChangeWatch = notify => {
+    agentListeners.add(notify);
+    if (agentsParameter === 'unasked') {
+      agentsParameter = 'asked';
+      update();
+    } else if (agentsLive) notify('changed');
+    return () => { agentListeners.delete(notify); };
+  };
   const supervised = typeof document !== 'undefined' && enabled;
   if (supervised) {
-    streamSupervisors.set(watchHistory, supervise);
+    streamControls.set(watchHistory, { supervise, watchAgents });
     document.addEventListener('visibilitychange', returned);
     update();
   }
@@ -319,6 +366,7 @@ function createHistoryWatcher(
       revision++;
       selection = undefined;
       check = undefined;
+      agentListeners.clear();
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', returned);
       close?.();
     },
