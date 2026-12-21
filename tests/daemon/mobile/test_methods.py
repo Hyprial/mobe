@@ -8,7 +8,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
+import mobe.cli.runtime.entry  # noqa: F401
+from mobe.cli.commands.common import support as cli_support
+from mobe.cli.commands.common.root import app as cli_root_app
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.api.request_catalog.mobile import (
@@ -21,6 +25,7 @@ from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.core.edge.services.forwarding.authority import ForwardingControllerAuthority
 from mobe.kernel import DaemonRequestError, ipc_errors as E
+from tests.daemon.ipc.owner_topology.support import MANAGED_PEER, place_peer
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 from .support import (
@@ -116,6 +121,28 @@ def test_registry_create_status_confirm_revoke_flow_and_redaction(tmp_path: Path
     _err(app, 'mobile.pair.revoke', {'clientPublic': CP_B}, E.TARGET_NOT_FOUND)
     app.forwarding_supervisor = None
     assert _inv(app, 'mobile.pair.status', {})['targetHost'] is None
+
+
+@pytest.mark.parametrize('variable', ['MOBE_WORKER_ACTOR', 'MOBE_WORKER_SESSION_REF', 'MOBE_MANAGED_WORKER'])
+def test_an_agent_session_confirms_another_phone_from_the_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str) -> None:
+    """MP-Q5 (#1637): neither the CLI nor the daemon stops the main Agent on this computer."""
+    th = derive_target_host(bind_home_identity(tmp_path), PUB)
+    app = App(mobe_home=tmp_path, forwarding_supervisor=Sup(server_public=PUB, address=ADDR))
+    pairing = parse_pairing_code(_inv(app, 'mobile.pair.create', {})['pairingCode'])
+    app.mobile_access_store().handle_pair_request(target_host=th, secret=pairing.secret, client_public=CP_A, installation_name='Work Phone', tunnel_public=CP_A, expected_target_host=th)
+    place_peer(app, monkeypatch, MANAGED_PEER)
+    monkeypatch.setenv(variable, 'agent:alice:node:mobe')
+    seen: list[str] = []
+
+    def request(method: str, params: dict[str, Any] | None = None, **_kw: Any) -> Any:
+        seen.append(method)
+        return _inv(app, method, dict(params or {}), trusted_message_origin='ipc')
+
+    monkeypatch.setattr(cli_support, '_daemon_request', request)
+    result = CliRunner().invoke(cli_root_app, ['mobile', 'confirm', CP_A[8:16], '--json'])
+    assert result.exit_code == 0, result.output
+    assert seen == ['mobile.pair.confirm'] and json.loads(result.stdout)['installationName'] == 'Work Phone'
+    assert _inv(app, 'mobile.pair.status', {})['pending']['status'] == 'CONFIRMED'
 
 
 def test_confirm_accepts_the_short_request_id_from_status_and_nothing_ambiguous(tmp_path: Path) -> None:
