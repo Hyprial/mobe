@@ -12,7 +12,7 @@ from mobe.kernel import HarnessLaunchSpec, PrivateAccessUnsupported, link_direct
 from tests.support.windows_suite.private_paths import make_nonprivate
 
 
-def prepare(root, *, resume=None, args=(), channel=None):
+def prepare(root, *, resume=None, args=(), channel=None, **options):
     roots = SimpleNamespace(native_root=root / 'native', projection_root=root / 'projection',
                             session_root=root / 'sessions', tool_home=root / 'home')
     for directory in vars(roots).values():
@@ -23,7 +23,7 @@ def prepare(root, *, resume=None, args=(), channel=None):
         HarnessLaunchSpec('codex', 'alice', False, args=args), context=context,
         command=('/bin/codex',), cwd=root, generation_dir=root,
         environment={'CODEX_HOME': str(roots.native_root), 'HOME': str(roots.tool_home), 'MOBE_WORKER_SESSION_REF': 'stale'},
-        session_ref=resume, interactive_channel=channel,
+        session_ref=resume, interactive_channel=channel, **options,
     )
 
 

@@ -293,7 +293,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             with custody:
                 prepared = prepare_codex_terminals(
                     spec, context=context, command=spec.command or spec.resolved_command(('codex',)), cwd=cwd,
-                    generation_dir=directory, environment=environment, session_ref=session,
+                    generation_dir=directory, full_access=channel.full_access, environment=environment, session_ref=session,
                     config_args=plan.config_args,
                     extra_skill_roots=(materialize_codex_skill_root(plan.skill_dirs, directory / 'skills'),)
                     if plan.skill_dirs else (),

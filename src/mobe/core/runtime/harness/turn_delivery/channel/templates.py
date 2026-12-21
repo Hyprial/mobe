@@ -7,6 +7,8 @@ Decision notes (I6-5a, ruling §13.1.5):
   (``member_rules``).  The launch reads the cell document only; the template
   is never a launch-time default.  ``harness_tools`` stays channel wiring:
   the bridge tool names a worker channel always registers.
+- The deny rules do not apply to the main Agent (#1652); the launch waives
+  them (``waived_deny_rules`` in ``app/composition/cells/agents.py``).
 """
 
 from __future__ import annotations
