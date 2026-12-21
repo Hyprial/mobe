@@ -15,6 +15,7 @@ impl SessionOwner {
                 return Ok(());
             }
             inner.state = SessionState::Closing;
+            inner.finish_foreground_rebuild(Err(TransportError::Closed));
         }
         self.shared.recovery.cancel_and_join(end)?;
         let session = {
@@ -41,7 +42,7 @@ impl SessionOwner {
     }
 }
 
-fn remaining(end: Instant) -> TransportResult<Duration> {
+pub(super) fn remaining(end: Instant) -> TransportResult<Duration> {
     end.checked_duration_since(Instant::now())
         .filter(|duration| !duration.is_zero())
         .ok_or(TransportError::Timeout)

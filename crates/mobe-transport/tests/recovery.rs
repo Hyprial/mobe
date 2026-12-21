@@ -3,3 +3,6 @@ mod failure_injection;
 
 #[path = "recovery/install_race.rs"]
 mod install_race;
+
+#[path = "recovery/reopen_window.rs"]
+mod reopen_window;

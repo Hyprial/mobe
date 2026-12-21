@@ -9,9 +9,11 @@ use crate::{
 };
 
 mod close;
+mod data;
 mod replay;
 
 use close::lock_before;
+use data::ForegroundRebuild;
 
 const INITIAL_SESSION_GENERATION: u64 = 1;
 
@@ -111,6 +113,8 @@ struct Inner {
     generation: u64,
     recovery_attempts: u32,
     recovery_last_error: Option<String>,
+    foreground_rebuild: Option<Arc<ForegroundRebuild>>,
+    reopen_error: Option<TransportError>,
     active_queries: usize,
     declarations: Vec<Declaration>,
     events: Vec<TransportEvent>,
@@ -126,7 +130,6 @@ struct Inner {
 struct Shared {
     inner: Mutex<Inner>,
     closing: Mutex<()>,
-    put_reopen: Mutex<()>,
     query_changed: Condvar,
     recovery: Arc<RecoveryControl>,
 }
@@ -170,6 +173,8 @@ impl SessionOwner {
                     generation: INITIAL_SESSION_GENERATION,
                     recovery_attempts: 0,
                     recovery_last_error: None,
+                    foreground_rebuild: None,
+                    reopen_error: None,
                     active_queries: 0,
                     declarations: Vec::new(),
                     events: vec![TransportEvent::SessionOpened],
@@ -182,7 +187,6 @@ impl SessionOwner {
                     next_declaration_id: 1,
                 }),
                 closing: Mutex::new(()),
-                put_reopen: Mutex::new(()),
                 query_changed: Condvar::new(),
                 recovery: Arc::new(RecoveryControl::new(clock)),
             }),
@@ -461,67 +465,11 @@ impl SessionOwner {
         Ok(())
     }
 
-    fn current_session(&self) -> TransportResult<(Arc<dyn Session>, u64)> {
-        let inner = lock_poison(&self.shared.inner);
-        ensure_accepting(&inner)?;
-        let session = inner.session.as_ref().ok_or(TransportError::Closed)?;
-        Ok((Arc::clone(session), inner.generation))
-    }
-
-    pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
-        let (session, generation) = self.current_session()?;
-        match session.put(key, payload) {
-            Err(error) if is_session_closed(&error) => {
-                let reopened = self.reopen_for_put(generation);
-                self.start_recovery_worker();
-                reopened?;
-                let (current, _) = self.current_session()?;
-                current.put(key, payload)
-            }
-            result => result,
-        }
-    }
-
-    pub fn get(
-        &self,
-        key: &str,
-        timeout: Duration,
-        errors: Option<&mut Vec<String>>,
-        all_replies: bool,
-    ) -> TransportResult<Vec<TransportSample>> {
-        let (session, generation) = self.current_session()?;
-        let samples = session.get(key, timeout, all_replies, errors)?;
-        Ok(tag_samples(samples, generation))
-    }
-
-    pub fn query(
-        &self,
-        key: &str,
-        payload: &[u8],
-        timeout: Duration,
-        errors: Option<&mut Vec<String>>,
-        all_replies: bool,
-    ) -> TransportResult<Vec<TransportSample>> {
-        let (session, generation) = self.current_session()?;
-        let samples = session.query(key, payload, timeout, all_replies, errors)?;
-        Ok(tag_samples(samples, generation))
-    }
-
-    pub fn get_liveliness(
-        &self,
-        key: &str,
-        timeout: Duration,
-    ) -> TransportResult<Vec<TransportSample>> {
-        let (session, generation) = self.current_session()?;
-        let samples = session.get_liveliness(key, timeout)?;
-        Ok(tag_samples(samples, generation))
-    }
-
     pub fn reconfigure(&self, config: TransportConfig) -> TransportResult<()> {
         let (factory, old_config, old_session, generation) = {
             let mut inner = lock_poison(&self.shared.inner);
             ensure_accepting(&inner)?;
-            inner.state = SessionState::Rebuilding;
+            inner.begin_foreground_rebuild();
             (
                 Arc::clone(&inner.factory),
                 inner.config.clone(),
@@ -562,6 +510,7 @@ impl SessionOwner {
                 inner.state = SessionState::Degraded;
                 inner.recovery_attempts = 0;
                 inner.recovery_last_error = Some(short_error(&fallback_error));
+                inner.finish_foreground_rebuild(Err(unavailable()));
                 drop(inner);
                 self.start_recovery_worker();
             }
@@ -603,9 +552,11 @@ impl SessionOwner {
             Err(error) => {
                 let mut inner = lock_poison(&self.shared.inner);
                 validate_rebuild(&inner, generation)?;
-                inner.state = SessionState::Degraded;
-                inner.recovery_attempts = inner.recovery_attempts.saturating_add(1);
-                inner.recovery_last_error = Some(short_error(&error));
+                if inner.foreground_rebuild.is_none() {
+                    inner.state = SessionState::Degraded;
+                    inner.recovery_attempts = inner.recovery_attempts.saturating_add(1);
+                    inner.recovery_last_error = Some(short_error(&error));
+                }
                 return Err(error);
             }
         };
@@ -813,21 +764,12 @@ fn ensure_accepting(inner: &Inner) -> TransportResult<()> {
     match inner.state {
         SessionState::Open => Ok(()),
         SessionState::Closing | SessionState::Closed => Err(TransportError::Closed),
-        SessionState::Rebuilding | SessionState::Degraded => {
-            Err(TransportError::Native("transport unavailable".to_owned()))
-        }
+        SessionState::Rebuilding | SessionState::Degraded => Err(unavailable()),
     }
 }
 
-fn tag_samples(mut samples: Vec<TransportSample>, generation: u64) -> Vec<TransportSample> {
-    for sample in &mut samples {
-        sample.generation = generation;
-    }
-    samples
-}
-
-fn is_session_closed(error: &TransportError) -> bool {
-    matches!(error, TransportError::Native(message) if message.contains("session closed"))
+fn unavailable() -> TransportError {
+    TransportError::Native("transport unavailable".to_owned())
 }
 
 fn short_error(error: &TransportError) -> String {
