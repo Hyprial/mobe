@@ -188,6 +188,17 @@ class MembershipWireMixin:
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
+        return self._start_membership(op, params, timeout)()
+
+    def start_roster_read(
+        self, params: Mapping[str, Any], *, deadline: float
+    ) -> Callable[[], dict[str, Any]]:
+        """Write on the wire owner and let the requesting thread await its own read."""
+        return self._start_membership("dm-roster", params, None, deadline=deadline)
+
+    def _start_membership(
+        self, op: str, params: Mapping[str, Any], timeout: float | None, *, deadline: float | None = None
+    ) -> Callable[[], dict[str, Any]]:
         if op in PREVIEW_OPERATIONS and not self.invite_preview_capable:
             raise ForwardingSidecarError("Invitation check unavailable.", code=ipc_errors.SERVICE_UNAVAILABLE)
         if op not in OPERATIONS or not isinstance(params, Mapping):
@@ -199,8 +210,20 @@ class MembershipWireMixin:
             raise ForwardingSidecarError("Membership frame is too large.", code="MEMBERSHIP_LIMIT_EXCEEDED")
         wait = membership_wait_seconds(op, timeout)
         with self._write_lock:
+            if deadline is not None:
+                wait = min(wait, deadline - time.monotonic())
+                if wait <= 0:
+                    raise ForwardingSidecarError(
+                        "Roster request timed out before dispatch.",
+                        code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
+                    )
             self._send(request)
-        deadline = time.monotonic() + wait
+        end = time.monotonic() + wait if deadline is None else deadline
+        return lambda: self._membership_response(op, request_id, wait, end)
+
+    def _membership_response(
+        self, op: str, request_id: str, wait: float, deadline: float,
+    ) -> dict[str, Any]:
         try:
             event = self._await_response(
                 lambda candidate: candidate.get("requestId") == request_id,

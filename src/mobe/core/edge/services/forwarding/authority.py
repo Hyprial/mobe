@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from .mailbox import (
     _MailboxOpenSidecar,
     _MailboxSealSidecar,
 )
+from .membership import MembershipWireMixin
 from .policy import ADMISSION_KEYS, ForwardingSidecarError, membership_wait_seconds
 from .services import (
     ServiceControlError,
@@ -99,6 +100,11 @@ class _MembershipSidecar:
 
 
 @dataclass(frozen=True, slots=True)
+class _RosterRead:
+    wait: Callable[[], dict[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
 class _DeriveClientKeySidecar:
     operation_id: str
     server_public: str
@@ -118,6 +124,7 @@ class _SidecarReply:
         self.value: object | None = None
         self.error: BaseException | None = None
         self.leg = "sidecar-queue"
+        self.abandoned = False
 
 
 class ExposureControl:
@@ -321,7 +328,27 @@ class ForwardingControllerAuthority:
             wait_timeout = max(0.0, command.deadline - time.monotonic()) + MEMBERSHIP_REPLY_MARGIN_SECONDS
         elif mailbox_cmd and command.deadline is not None:
             wait_timeout = max(0.0, command.deadline - time.monotonic()) + MEMBERSHIP_REPLY_MARGIN_SECONDS
-        ready = reply.ready.wait(wait_timeout)
+        try:
+            ready = reply.ready.wait(wait_timeout)
+            if ready and isinstance(command, _MembershipSidecar) and isinstance(reply.value, _RosterRead):
+                value = reply.value.wait()
+                with self._guard:
+                    if self._close_reply is not None:
+                        raise ForwardingSidecarError("Roster read interrupted by sidecar shutdown.")
+                    if time.monotonic() >= command.deadline:
+                        raise ForwardingSidecarError(
+                            "Roster response arrived after its deadline.",
+                            code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
+                            details={"operation": command.op, "leg": command.op, "budgetSeconds": command.timeout},
+                        )
+                return value
+        finally:
+            if membership and command.op == "dm-roster":
+                with self._guard:
+                    if isinstance(reply.value, _RosterRead):
+                        self._pending.pop(operation_id, None)
+                    else:
+                        reply.abandoned = True
         if not ready and closing:
             interrupt = getattr(self._controller, "interrupt_for_close", None)
             if callable(interrupt):
@@ -396,9 +423,12 @@ class ForwardingControllerAuthority:
                     reply = self._pending.get(command.operation_id)
                     if reply is not None:
                         reply.leg = command.op
-                value = self._controller.membership_request(
-                    command.op, command.params, timeout=remaining
-                )
+                if command.op == "dm-roster" and isinstance(self._controller, MembershipWireMixin):
+                    value = _RosterRead(self._controller.start_roster_read(command.params, deadline=command.deadline))
+                else:
+                    value = self._controller.membership_request(
+                        command.op, command.params, timeout=remaining
+                    )
             elif isinstance(command, _DeriveClientKeySidecar):
                 if command.cancel is not None and command.cancel.is_set():
                     raise ForwardingSidecarError(
@@ -489,8 +519,10 @@ class ForwardingControllerAuthority:
             value = None
             error = safe_service_error(caught) if isinstance(command, _SERVICE_COMMANDS) else caught
         with self._guard:
-            reply = self._pending.pop(command.operation_id, None)  # type: ignore[attr-defined]
+            reply = self._pending.get(command.operation_id)
             if reply is not None:
+                if not isinstance(value, _RosterRead) or reply.abandoned:
+                    del self._pending[command.operation_id]
                 if isinstance(command, _StatusSidecar) and self._tail_status is reply:
                     self._tail_status = None
                 reply.value = value
