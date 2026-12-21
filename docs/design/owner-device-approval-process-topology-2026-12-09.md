@@ -1,5 +1,7 @@
 # owner 设备审批与投递重试的本机运维者判定：从 identity binding 改为本 home 受管进程拓扑
 
+当前状态：已由 #511 实现；本机拓扑判定被 [d-agent-acts-as-user](../reference/decisions.md#d-agent-acts-as-user) 取代，只按来源区分，由 #1637 移除
+
 2026-12-09 · 已裁定（协调者 2026-12-09，#511 语义冲突 1 的两次裁定；#511 architecture review 后补本决议）· 负责人：hc 终端后端线（hc-terminal-backend）
 
 本文记录一条安全相关的判定规则为什么改、改成什么、防什么不防什么。术语见 [GLOSSARY](../../GLOSSARY.md) 的「本机运维者判定」「私有 core」「connector」「成员终端」。错误码与文案的后续修正见 [KP-308](../reference/known-problems.md)。
