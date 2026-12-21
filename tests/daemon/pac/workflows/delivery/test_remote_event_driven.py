@@ -154,6 +154,47 @@ def test_close_is_bounded_and_answers_effects_that_never_ran(pair, monkeypatch):
 
 
 @pytest.mark.usefixtures("writer")
+def test_a_queued_effect_waits_for_a_worker_while_the_service_closes(pair, monkeypatch):
+    """With both workers busy, the caller keeps its own limit of four seconds."""
+
+    origin = pair[0].remote
+    _graph, grant = dispatch(pair)
+    release, running, ran, answers = threading.Event(), threading.Semaphore(0), [], []
+
+    def held(method, _data):
+        ran.append(method)
+        running.release()
+        assert release.wait(_WATCHDOG_SECONDS)
+
+    def call():
+        with pytest.raises(PacError) as error:
+            origin.handle("outcome", {"grant": grant, "action": "complete", "reasonRef": "x"})
+        answers.append(str(error.value))
+
+    monkeypatch.setattr(origin, "_handle_direct", held)
+    callers = [threading.Thread(target=call) for _ in range(3)]
+    try:
+        for caller in callers[:2]:
+            caller.start()
+            assert running.acquire(timeout=_WATCHDOG_SECONDS)
+        started = time.monotonic()
+        callers[2].start()
+        eventually(lambda: origin.state_stats()["effectQueued"] == 3)
+        origin.close_registrations()
+        assert not origin.shutdown(0.05)
+        callers[2].join(_WATCHDOG_SECONDS)
+        assert 3.5 < time.monotonic() - started < 10
+    finally:
+        release.set()
+    for caller in callers:
+        caller.join(_WATCHDOG_SECONDS)
+    assert answers == ["remote state operation remains pending"] * 3
+    assert origin.shutdown(_WATCHDOG_SECONDS)
+    assert ran == ["outcome", "outcome"]
+    assert origin.state_stats()["effectQueued"] == 0
+
+
+@pytest.mark.usefixtures("writer")
 def test_an_effect_that_outlives_its_authority_still_frees_its_worker(pair, monkeypatch):
     origin = pair[0].remote
     _graph, grant = dispatch(pair)

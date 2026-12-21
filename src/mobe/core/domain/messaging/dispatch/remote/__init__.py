@@ -8,6 +8,7 @@ This is not a general remote IPC proxy or a second graph executor.
 
 from __future__ import annotations
 
+from contextlib import suppress
 import hashlib
 import hmac
 import json
@@ -101,28 +102,36 @@ class RemoteWorkflow:
                 workers=_EFFECT_WORKERS,
             )
             self.wire = RemoteWire(transport, self.authority, self.handle)
-            self.pump = threading.Thread(
+            pump = threading.Thread(
                 target=self._pump, name="pac-remote-outcomes", daemon=True
             )
-            self.pump.start()
+            pump.start()
+            self.pump = pump
         except Exception:
-            self.stopping.set()
-            if self.wire is not None:
-                try:
-                    self.wire.stop()
-                    self.wire.drain(1.0)
-                except Exception:
-                    pass
-            if self.pump is not None:
-                self.pump.join(1.0)
-            if self._effects is not None:
-                self._effects.close(1.0)
-            if self._state_handle is not None:
-                self._state_handle.drain(1.0)
+            self._abandon_construction()
             raise
         finally:
             if store is not None:
                 store.close()
+
+    def _abandon_construction(self):
+        """Release what was built; one failing step never skips the next.
+
+        The pump starts last, so a failed construction has no pump to join.
+        """
+
+        self.stopping.set()
+        if self.wire is not None:
+            with suppress(Exception):
+                self.wire.stop()
+            with suppress(Exception):
+                self.wire.drain(1.0)
+        if self._effects is not None:
+            with suppress(Exception):
+                self._effects.close(1.0)
+        if self._state_handle is not None:
+            with suppress(Exception):
+                self._state_handle.drain(1.0)
 
     def close_registrations(self):
         self.stopping.set()
