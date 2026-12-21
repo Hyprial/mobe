@@ -42,7 +42,7 @@ observable behaviour of the retired TypeScript mobe; see
 | `tailcat-admission/` | README、redeem-proof | 历史 v7 准入契约；redeem-proof 仍适用于 v8 |
 | `tailnet-credentials/` | golden、README | tailnet 凭据引导与准备 |
 | `mobile-bridge/` | README | 原生移动壳桥接错误 |
-| `release/` | changelog.schema.json、stable.schema.json | 发布元数据 |
+| `release/` | changelog.schema.json、stable.schema.json、track-release.schema.json、track-pointer.schema.json | 发布元数据 |
 | `rename/` | contract-align-report.md | 产品改名时的名称对账报告（历史） |
 | `e2e/` | 可执行端到端流程与证据闸门（E2E-001…，ROADMAP.md G1 的载体） | 全链路（跨模块验收） |
 

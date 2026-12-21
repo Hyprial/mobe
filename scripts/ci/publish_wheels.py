@@ -14,8 +14,10 @@ import sys
 import zipfile
 
 if __package__:
+    from .internal_lag import admitted as internal_lag_admitted
     from .r2_upload import Object, PUBLIC_BASE, R2, publish_objects
 else:
+    from internal_lag import admitted as internal_lag_admitted
     from r2_upload import Object, PUBLIC_BASE, R2, publish_objects
 
 _SOURCE_REMOTE = runpy.run_path(str(Path(__file__).with_name("wheel_source_remote.py")))
@@ -109,6 +111,10 @@ def require_current_track(track: str, source_sha: str) -> None:
             raise RuntimeError(f"Cannot resolve source-remote track: {track} (invalid response)")
         refs[fields[1]] = fields[0].lower()
     current = refs.get(ref + "^{}", refs.get(ref, "missing"))
+    if ref in refs and current != source_sha.lower() and internal_lag_admitted(
+            track, source_sha.lower(), current, os.environ.get("GITHUB_REPOSITORY", "")):
+        print(f"{track} names {current}; {source_sha} admitted as a green ancestor (GAP 3)")
+        return
     if ref not in refs or current != source_sha.lower():
         raise RuntimeError(f"stale run: {track} now at {current}")
 
