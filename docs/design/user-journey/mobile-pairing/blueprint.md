@@ -8,7 +8,7 @@
 2. 手机扫码后由电脑端按手机名称允许，用户不接触 `clientPublic`。
 3. 不改变配对码、短码、5 分钟有效期（`PAIRING_TTL_MS = 300_000`）与最多 5 次尝试（`MAX_PAIR_ATTEMPTS = 5`），两者都在 `src/mobe/core/edge/api/request_catalog/mobile/codec.py`。粘贴 JSON 保留为手机上的「手动配对」。
 4. 手机离不开电脑，所有读写都经已配对电脑上的 daemon（[d-phone-needs-computer](../../../reference/decisions.md#d-phone-needs-computer)）。
-5. **允许只在电脑上做，不在手机上做**（[d-pairing-allow-on-computer](../../../reference/decisions.md#d-pairing-allow-on-computer)，负责人 2026-12-21 裁定，#1636）：用户本人或电脑上的 Agent 都可以允许。本机 Agent 以用户身份行事，不需要委托（[d-agent-acts-as-user](../../../reference/decisions.md#d-agent-acts-as-user)，#1581）。mobe 先在对话里说明是哪台手机并问用户，用户同意后才执行 `mobe mobile confirm <id>`。手机通道等远程来源由 daemon 按来源拒绝，返回 `LOCAL_OPERATOR_REQUIRED`，待 #1637 实现。
+5. **允许只在电脑上做，不在手机上做**（[d-pairing-allow-on-computer](../../../reference/decisions.md#d-pairing-allow-on-computer)，负责人 2026-12-21 裁定，#1636）：用户本人或电脑上的 Agent 都可以允许。本机 Agent 以用户身份行事，不需要委托（[d-agent-acts-as-user](../../../reference/decisions.md#d-agent-acts-as-user)，#1581）。mobe 先在对话里说明是哪台手机并问用户，用户同意后才执行 `mobe mobile confirm <id>`。用户用已配对的手机回答 mobe 也算同意，执行允许的仍是电脑上的 mobe（MP-Q5，已定 2026-12-21）。手机通道等远程来源直接请求允许时，由 daemon 按来源拒绝，返回 `LOCAL_OPERATOR_REQUIRED`，待 #1637 实现。
 6. 主路径是「告诉 mobe」（[d-mobe-first](../../../reference/decisions.md#d-mobe-first)）；扫码、允许、拒绝、手机连新电脑以 GUI 为先，允许也可以告诉 mobe，理由写在产品旅程各步。
 7. **二维码与备用路径**（MP-Q1、MP-Q2，已定 2026-12-21，[d-pairing-qr-link](../../../reference/decisions.md#d-pairing-qr-link)）：二维码现在装 `mobe://pair?…`；目标是 `https://` 页面，配对数据放在 `#` 片段，已装 App 时由通用链接打开，未装时显示安装说明。扫码失败时，电脑端「复制配对链接」，经隔空投送或聊天发到手机、在手机上打开。手输短码不再是面向用户的备用路径。
 8. **Android 下载地址**（MP-Q4，已定 2026-12-21，[d-android-download-url](../../../reference/decisions.md#d-android-download-url)）：Android APK 有一个固定下载地址，具体地址随实现确定。
@@ -102,13 +102,13 @@
 
 ### MP-5 在电脑上允许（旧 H4）
 - mobe：skill `setup.md`「Pair a phone」：先用 `mobe mobile confirm --json`（只读）列出等待的手机名称、过期时间和短编号，在对话里告诉用户并询问，用户核对同意后执行 `mobe mobile confirm <id> --json`。skill 今天已写「用户核对后才运行」，与已定事项 5 一致
-- 确认：GUI 中是电脑「连接手机」窗口里的「允许手机连接？」提示（名称、剩余时间、「允许」「稍后决定」），只出现在电脑上；经 mobe 时在对话里先问。从手机上回答 mobe 算不算同意，见 MP-Q5
+- 确认：GUI 中是电脑「连接手机」窗口里的「允许手机连接？」提示（名称、剩余时间、「允许」「稍后决定」），只出现在电脑上；经 mobe 时在对话里先问。用户在电脑上回答，或用已配对的手机回答，都算同意（MP-Q5，已定 2026-12-21）
 - daemon：`mobile.pair.status`（`pending` 带 `installationName`、`clientPublic`、`requestId`），`mobile.pair.confirm`（`clientPublic` 或 `requestId` 二选一）
 - 错误：`PREVIEW_EXPIRED`（没有等待或已过期）、`TARGET_NOT_FOUND`（还没有手机或编号不匹配）、`AMBIGUOUS_TARGET`（短编号匹配多台，`request-id-ambiguous`）、`INVALID_ARGUMENT`、`TARGET_UNRESOLVED`、`DAEMON_RESTORING`、`DAEMON_ERROR`；结果不明时 GUI 报告为不明并重新读取，不重发
 - GUI：`MobilePairingDialog.tsx` 的「允许手机连接？」，用 `pending.clientPublic` 调 `confirm`；提示只在窗口打开时出现，没有通知中心提醒（MP-G4、MP-Q3）
 - CLI：`mobe mobile confirm` 列出等待项；`mobe mobile confirm <id>` 允许，没有 y/N 提问也没有 `--yes`，由用户或电脑上的 Agent 运行
 - 手机：显示「等待目标电脑确认」和设备名称；不能在手机上允许（方法不在手机白名单；按来源拒绝并返回 `LOCAL_OPERATOR_REQUIRED` 待 #1637 实现）
-- 缺口：MP-G4、MP-G12、MP-Q3、MP-Q5
+- 缺口：MP-G4、MP-G12、MP-Q3
 
 ### MP-6 拒绝不认识的手机（旧 H4b）
 - mobe：没有拒绝命令（MP-G2、MP-G6）；用户说不是自己的手机时，mobe 不执行 `confirm`，请用户在电脑上处理
@@ -191,7 +191,6 @@
 | 编号 | 问题 | 候选 | 现状 |
 | --- | --- | --- | --- |
 | MP-Q3（旧 P3） | 允许提示的位置 | 只在「连接手机」窗口里，还是在任何页面都提醒（窗口关掉后才收到请求时） | 今天只在窗口里 |
-| MP-Q5 | 用户用已配对的手机与电脑上的 mobe 对话时，在手机上回答「允许」算不算同意 | (a) 算，执行允许的仍是电脑上的 mobe；(b) 不算，mobe 请用户到电脑上回答或点「允许」 | 新增。#1581 只写明电脑上的 Agent 可以允许、手机通道的请求被拒绝，没有写这种情况；mobe 能否看出回答来自手机：UNKNOWN |
 
 已定（负责人 2026-12-21，#1636）：
 
@@ -200,7 +199,8 @@
 | MP-Q1（旧 P1，即 MP-P1） | 不能扫码时怎样配对 | 电脑端「复制配对链接」，经隔空投送或聊天发到手机、在手机上打开；不再手输短码（MP-4，[d-pairing-qr-link](../../../reference/decisions.md#d-pairing-qr-link)） |
 | MP-Q2（旧 P2） | 二维码内容 | 现在用 (a) `mobe://pair?…`；目标是 (b) `https://` 页面，配对数据放在 `#` 片段，已装 App 时由通用链接打开，未装时显示安装说明（[d-pairing-qr-link](../../../reference/decisions.md#d-pairing-qr-link)） |
 | MP-Q4（旧 P4） | Android 分发 | 给用户一个固定下载地址，具体地址随实现确定（[d-android-download-url](../../../reference/decisions.md#d-android-download-url)；签名见 [d-android-persistent-key](../../../reference/decisions.md#d-android-persistent-key)） |
+| MP-Q5 | 用已配对的手机回答 mobe「允许」算不算同意 | 算；随后由电脑上的 mobe 执行允许，手机自己不能直接允许（[d-pairing-allow-on-computer](../../../reference/decisions.md#d-pairing-allow-on-computer)） |
 
 ## 验收记录
 
-沿用 #1265：记录 internal 版本、电脑和手机的系统、初态（S0–S3）。每一步分别记录 mobe、电脑端 GUI、手机端和 CLI 的实际操作与结果（通过 / 有条件通过 / 不通过 / 受阻 / 未测 / 不适用），并核对 GUI 与 CLI 落到同一个 `mobile.pair.*` 方法、得到同样的结果和错误码。iOS 与 Android 各测一次。产品旅程各步「恢复」里的情况逐条实测（码过期、尝试次数用完、拒绝、网络不通、引介码与电脑不匹配、已撤销、电脑未登录或恢复中、版本不兼容），不能用单元测试代替。MP-5 另记一条：让 mobe 处理等待的手机，核对它先在对话里说出名称并询问，用户同意后才执行允许；用户说不是时不执行。再从手机通道请求允许，核对被拒绝。
+沿用 #1265：记录 internal 版本、电脑和手机的系统、初态（S0–S3）。每一步分别记录 mobe、电脑端 GUI、手机端和 CLI 的实际操作与结果（通过 / 有条件通过 / 不通过 / 受阻 / 未测 / 不适用），并核对 GUI 与 CLI 落到同一个 `mobile.pair.*` 方法、得到同样的结果和错误码。iOS 与 Android 各测一次。产品旅程各步「恢复」里的情况逐条实测（码过期、尝试次数用完、拒绝、网络不通、引介码与电脑不匹配、已撤销、电脑未登录或恢复中、版本不兼容），不能用单元测试代替。MP-5 另记一条：让 mobe 处理等待的手机，核对它先在对话里说出名称并询问，用户同意后才执行允许；用户说不是时不执行；在电脑上回答和用已配对的手机回答各测一次。再从手机通道直接请求允许，核对被拒绝。

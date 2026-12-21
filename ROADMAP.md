@@ -242,7 +242,7 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 ## G8 · Auto 权限控制
 
-**待设计，自 2026-12-21 起。** 负责人裁定本机同用户的 Agent 以用户身份行事，系统不区分两者（[d-agent-acts-as-user](docs/reference/decisions.md#d-agent-acts-as-user)）。限制 Agent 能做什么，由以后的 Auto 机制负责；设计与议题编号待定。
+**待设计，自 2026-12-21 起。** 负责人裁定本机同用户的 Agent 以用户身份行事，系统不区分两者（[d-agent-acts-as-user](docs/reference/decisions.md#d-agent-acts-as-user)）。限制 Agent 能做什么，由以后的 Auto 机制负责，原则是先做功能、后加控制（[d-feature-before-control](docs/reference/decisions.md#d-feature-before-control)）；设计与议题编号待定。
 
 - 触发：负责人启动 Auto 机制时；日期待定。每次发版过本文件时核对是否已启动。
 - 执行：先按 [CONTRIBUTING「设计先行」](CONTRIBUTING.md#设计先行)开父议题与设计子议题，查现状用 `gh issue list --search "Auto 权限" --state all`；实现步骤与命令待定。
