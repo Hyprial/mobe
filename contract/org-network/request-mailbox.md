@@ -1,7 +1,7 @@
 # Request mailbox lifecycle with the issuer
 
-The issuer is the BetterAuth service in the internal Forgejo repository
-`Infrastructure/hyprial-betterauth`. Its side of this contract is issue 40 and
+The issuer is the BetterAuth service. Its internal Forgejo repository is in the
+`Infrastructure` group and its name ends in `-betterauth`. Its side of this contract is issue 40 and
 PR 41 there. This file records what the daemon relies on.
 
 ## Create
