@@ -31,7 +31,11 @@ session the daemon minted for it, and no retired registration or heartbeat
 entry is used. A rejected, forged or stale binding remains a failed assertion.
 The routine status retains its declarative `produces` spelling.
 
-Managed graph owners retain their logical roster spelling. The native-failure
+Managed graph owners retain their logical roster spelling. Local managed
+requests go to the official agent URI proven by the current registry entry,
+the worker receipt and the graph roster. Missing or stale proof must prevent
+delivery to a name alias. The same identity check applies to native outcomes
+and expiry of the queued request. The native-failure
 assertion instead selects the official actor from that worker's environment
 receipt, ties its worker log to the failed graph, and still requires exactly
 one native protocol attempt. Missing, foreign or malformed receipts fail.

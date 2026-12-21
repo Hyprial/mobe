@@ -22,12 +22,16 @@
 #   fcntl.flock teardown (_daemon_runner.py:743-785), and polls labrelay stdout
 #   with select.select (run-tailcat-org-invite-join.py:292). The three teardown
 #   regressions remain unmarked and portable.
+# Decision record (2026-12-21, #1627):
+# - A successful two-way probe can precede the next daemon membership snapshot.
+#   Restrict any follow-up read to the positive control and the same expected peer.
 """Personal Tailnet P0: isolated same-uid baseline and reachability positive control."""
 
 from __future__ import annotations
 
 import io
 from pathlib import Path
+from time import monotonic, sleep
 from types import SimpleNamespace
 from typing import Any
 
@@ -126,6 +130,73 @@ def test_same_uid_bootstrapped_devices_start_isolated_with_no_roster_or_reachabi
         assert probe_ba["cleanAnswers"] >= 3
 
 
+def _joined_control(auth: Any, node: real_sidecar_mod.BootstrappedNode, **peer: Any) -> dict[str, Any]:
+    deadline = monotonic() + 2.0
+    while True:
+        snapshot = node.daemon.ps()
+        try:
+            return auth.assert_joined_membership_control(node.home, snapshot, **peer)
+        except auth.PrerequisiteUnavailable as error:
+            if error.item != "probe-control.memberReady":
+                raise
+            match snapshot:
+                case {"forwarding": {"readiness": {"member": False}}}:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise
+                    sleep(min(0.25, remaining))
+                    if monotonic() >= deadline:
+                        raise
+                case _:
+                    raise
+
+
+@pytest.mark.parametrize(
+    ("field", "snapshots", "expected_reads", "succeeds"),
+    [
+        ("memberReady", [True], 1, True),
+        ("memberReady", [False, True], 2, True),
+        ("memberReady", [False] * 8 + [True], 8, False),
+        ("memberReady", [None, True], 1, False),
+        ("memberReady", [True, True], 1, False),
+        ("tailnetCount", [False, True], 1, False),
+        ("rosterPresent", [False, True], 1, False),
+        ("registeredPeerAdmitted", [True, True], 1, False),
+    ],
+)
+def test_positive_control_membership_projection(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str, snapshots: list[bool | None],
+    expected_reads: int, succeeds: bool,
+) -> None:
+    class Refused(RuntimeError):
+        item = f"probe-control.{field}"
+
+    rows = iter(snapshots)
+    calls: list[bool | None] = []
+    waits: list[float] = []
+    peer = dict(space_id="space", registered_peer_device_id="other", registered_peer_derived_keys=("key",))
+
+    def check(home: Path, snapshot: dict, **criteria: Any) -> dict:
+        assert home == tmp_path and criteria == peer
+        calls.append(snapshot["forwarding"]["readiness"]["member"])
+        if not calls[-1] or not succeeds:
+            raise Refused()
+        return {"memberReady": True, "registeredPeerAdmitted": True}
+
+    monkeypatch.setattr(f"{__name__}.monotonic", lambda: sum(waits))
+    monkeypatch.setattr(f"{__name__}.sleep", waits.append)
+    auth = SimpleNamespace(PrerequisiteUnavailable=Refused, assert_joined_membership_control=check)
+    daemon = SimpleNamespace(ps=lambda: {"forwarding": {"readiness": {"member": next(rows)}}})
+    node = SimpleNamespace(home=tmp_path, daemon=daemon)
+    if succeeds:
+        assert _joined_control(auth, node, **peer) == {"memberReady": True, "registeredPeerAdmitted": True}
+    else:
+        with pytest.raises(Refused):
+            _joined_control(auth, node, **peer)
+    assert calls == snapshots[:expected_reads]
+    assert sum(waits) == (2.0 if expected_reads == 8 else 0.25 * (expected_reads - 1))
+
+
 @pytest.mark.posix_only("AF_UNIX-path")
 def test_different_uid_org_join_reaches_both_ways_positive_control(
     sidecar_binaries: tuple[str, str],
@@ -209,16 +280,16 @@ def test_different_uid_org_join_reaches_both_ways_positive_control(
         keys_b = auth.extract_peer_derived_keys(
             node_a.home, space_id, node_b.device.device_id
         )
-        control_a = auth.assert_joined_membership_control(
-            node_a.home,
-            node_a.daemon.ps(),
+        control_a = _joined_control(
+            auth,
+            node_a,
             space_id=space_id,
             registered_peer_device_id=node_b.device.device_id,
             registered_peer_derived_keys=keys_b,
         )
-        control_b = auth.assert_joined_membership_control(
-            node_b.home,
-            node_b.daemon.ps(),
+        control_b = _joined_control(
+            auth,
+            node_b,
             space_id=space_id,
             registered_peer_device_id=node_a.device.device_id,
             registered_peer_derived_keys=keys_a,

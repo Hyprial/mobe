@@ -189,8 +189,50 @@ def public_flag_events(daemon: IsolatedDaemon, graph_id: str) -> list[dict[str, 
 
 
 def pending_for(daemon: IsolatedDaemon, actor: str) -> list[dict[str, Any]]:
-    messages = daemon.request("message.pending.list", {"actor": actor}).get("messages")
-    return [item for item in messages if isinstance(item, dict)] if isinstance(messages, list) else []
+    result = daemon.request("message.pending.list", {"actor": actor})
+    messages = result.get("messages")
+    fields = ("messageId", "conversationId", "intent")
+    assert result.get("ok") is True and isinstance(messages, list) and all(
+        isinstance(item, dict) and all(isinstance(item.get(key), str) for key in fields)
+        and "summary" in item and isinstance(item["summary"], (str, type(None))) for item in messages
+    ), f"invalid message.pending.list result for actor={actor}"
+    return messages
+
+
+def settle_notices(
+    daemon: IsolatedDaemon, graph_id: str, node: str, actor: str, env: dict[str, str],
+) -> None:
+    """Acknowledge pending workflow notices after the owner completes the node."""
+
+    marker = re.compile(rf"#{re.escape(node)}(\s|\)|$)")
+    acknowledged: set[str] = set()
+    deadline = time.monotonic() + 10
+    quiet_passes = 0
+    while time.monotonic() < deadline and quiet_passes < 2:
+        found = False
+        for item in pending_for(daemon, actor):
+            if item.get("intent") != "request" or item.get("conversationId") != f"pac-{graph_id}":
+                continue
+            if not marker.search(str(item.get("summary", ""))):
+                continue
+            found = True
+            message_id = item["messageId"]
+            if message_id in acknowledged:
+                continue
+            code, payload, diagnostic = run_cli_as(
+                daemon, env, "message", "ack", message_id, "--from", actor, "--json",
+            )
+            assert (
+                code == 0 and payload and payload.get("ok") is True
+                and payload.get("acknowledged") is True and payload.get("messageId") == message_id
+            ), (
+                f"ack notice node={node} actor={actor} message={message_id} "
+                f"code={code} payload={payload} diagnostic={diagnostic}"
+            )
+            acknowledged.add(message_id)
+        quiet_passes = 0 if found else quiet_passes + 1
+        time.sleep(0.5)
+    assert quiet_passes == 2, f"workflow notices still pending node={node} actor={actor}"
 
 
 class Cast:
@@ -549,49 +591,8 @@ def main() -> int:
                     f"code={code} payload={payload} diagnostic={diagnostic}"
                 )
                 if action == "set":
-                    settle_notices(node, actor)
+                    settle_notices(daemon, graph_id, node, principal_uri(actor, agents), actor_env(actor))
                 return payload
-
-            def settle_notices(node: str, actor: str) -> None:
-                """Answer every dispatch notice a completed node left pending.
-
-                Hard cut (design §2, §4): an unanswered request holds one W
-                seat on each side until a reply closes it.  A real owner answers
-                the 「轮到你」 notice after acting on it; with W=2 a cast member
-                that never answers blocks its own later handoffs.  Notices are
-                delivered asynchronously, so keep sweeping until a quiet pass.
-                """
-
-                marker = re.compile(rf"#{re.escape(node)}(\s|\)|$)")
-                actor_uri = principal_uri(actor, agents)
-                answered: set[str] = set()
-                deadline = time.monotonic() + 10
-                quiet_passes = 0
-                while time.monotonic() < deadline and quiet_passes < 2:
-                    found = False
-                    for item in pending_for(daemon, actor_uri):
-                        message_id = str(item.get("messageId"))
-                        if item.get("intent") != "request" or message_id in answered:
-                            continue
-                        if not marker.search(str(item.get("summary", ""))):
-                            continue
-                        found = True
-                        # A reply (not an ack) closes the request on both
-                        # ledgers: the sender's outbound W seat is released
-                        # only by a reply.
-                        code, payload, diagnostic = run_cli_as(
-                            daemon, actor_env(actor), "message", "reply", message_id,
-                            f"completed {node}", "--from", actor_uri,
-                            "--summary", f"completed {node}", "--json",
-                        )
-                        assert code == 0 and payload and payload.get("ok"), (
-                            f"reply notice node={node} actor={actor} "
-                            f"message={message_id} code={code} "
-                            f"payload={payload} diagnostic={diagnostic}"
-                        )
-                        answered.add(message_id)
-                    quiet_passes = 0 if found else quiet_passes + 1
-                    time.sleep(0.5)
 
             feat_uri = principal_uri("feat-bot", agents)
             first_request = wait_for_node(
