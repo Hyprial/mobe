@@ -360,6 +360,8 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/composition/cells/own_member/effects.py": ("resident", ("new-module: own cell member effects split from reconcile (cell model I6-5)",)),
     "daemon/impl/composition/cells/member_rows/__init__.py": ("resident", ("new-module: member reconcile rows, live digest and startup barrier split from reconcile (cell model I6-5 merge)",)),
     "daemon/impl/composition/cells/member_rows/rows.py": ("resident", ("new-module: member reconcile rows, live digest and startup barrier split from reconcile (cell model I6-5 merge)",)),
+    "daemon/impl/composition/cells/org_documents/__init__.py": ("resident", ("new-module: owner checks of the org cell document in its directory space (#1747)",)),
+    "daemon/impl/composition/cells/org_documents/documents.py": ("resident", ("new-module: owner checks of the org cell document in its directory space (#1747)",)),
     "daemon/impl/cells/adapter_routing/__init__.py": ("resident", ("new-module: read-only adapter routing reverse index (cell model I6-3)",)),
     "daemon/impl/cells/adapter_routing/index.py": ("resident", ("new-module: read-only adapter routing reverse index (cell model I6-3)",)),
     "daemon/impl/cells/reconcile/core.py": ("resident", ("new-module: per-cell reconcile state machine split from the actor (cell model I6-5a)",)),

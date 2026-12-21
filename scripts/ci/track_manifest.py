@@ -279,8 +279,8 @@ def publish(body: bytes, env: dict[str, str]) -> None:
     document = json.loads(body)
     track, sha = document["track"], document["sourceCommit"]
     objects = [
-        Object(manifest_key(track, document["version"]), body, "application/json"),
-        Object(pointer_key(track), encode(pointer(document, body)), "application/json"),
+        Object(manifest_key(track, document["version"]), body, "application/json; charset=utf-8"),
+        Object(pointer_key(track), encode(pointer(document, body)), "application/json; charset=utf-8"),
     ]
     keys = frozenset(obj.key for obj in objects)
     publish_objects(R2(env), objects, keys.__contains__, verify_each=True,

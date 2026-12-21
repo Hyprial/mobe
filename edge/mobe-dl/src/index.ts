@@ -11,6 +11,14 @@
 //   /install.sh · /install.sh.sha256 · /install.ps1 · /install.ps1.sha256
 //                               ← 安装脚本，**逐条精确**放行（桶根 key，2026-10-26 公开地址已写进用户指南）
 //   /release/stable.json · /release/changelog.json ← 稳定版清单，使用安装脚本的短缓存策略
+//   /release/internal.json · /release/nightly.json ← 轨道指针（可变，短缓存；#1605，2026-12-21）
+//   /release/<internal|nightly>/<version>/release-manifest.json ← 五端发布清单（不可变）
+//   /desktop/<internal|nightly|stable>/<version>/<file> ← 分轨道桌面包与同目录 SHA256SUMS（#1474）
+//   <version>：internal、nightly 为 0.5.6.3+g<sha7>，stable 为 0.5.6；'+' 同样只接受裸写或 %2B
+//
+// 轨道指针与五端清单在桶里不存在时答 404，与其他白名单路径的 503 不同：发布编排器
+// （scripts/ci/track_release.py）在每个新版本发布前先读这两个地址，以 404 判定“尚未发布”，
+// 答 503 会让每次新发布都失败。get()/head() 抛错仍是 503。
 //
 // ⚠️ 为什么 SUMS 必须与资产同目录（2026-10-23 实测 install.sh:198-202 / install.ps1:241）：
 //   两者都按「SUMS 的目录」推导资产 URL（`_BASE_URL` / `$dlBase`）。SUMS 与资产分开目录
@@ -29,7 +37,14 @@ const MUTABLE_FILES: readonly string[] = [
   "/install.ps1.sha256",
   "/release/stable.json",
   "/release/changelog.json",
+  "/release/internal.json",
+  "/release/nightly.json",
 ];
+
+const TRACK_MANIFEST = /^release\/(?:internal|nightly)\/[0-9]+(?:\.[0-9]+)+\+g[0-9a-f]{7}\/release-manifest\.json$/;
+const TRACK_DESKTOP =
+  /^desktop\/(?:(?:internal|nightly)\/[0-9]+(?:\.[0-9]+)+\+g[0-9a-f]{7}|stable\/[0-9]+(?:\.[0-9]+)+)\/[^/]+$/;
+const TRACK_POINTERS: readonly string[] = ["release/internal.json", "release/nightly.json"];
 
 // ⚠️ <tag> 是**移动别名**（internal / stable 会被重发）⇒ tag 目录下的 SHA256SUMS 不能 immutable，
 //    否则边缘会把上一版的 SUMS 继续发出去，用户"装到上一版"而看不出来。
@@ -80,17 +95,24 @@ export function resolveKey(pathname: string): string | null {
   }
   if (key.endsWith("/")) return null;
   const segs = key.split("/");
+  const versioned = TRACK_MANIFEST.test(key) || TRACK_DESKTOP.test(key);
   // ⚠️ **恰好三段** `/<prefix>/<tag>/<file>`：只有下界会让 `/wheel/a/b/c.whl` 也可达，
   //    而“白名单”这个词就不成立了（键空间无界）。目录语义不存在 ⇒ 深一层就是另一个东西。
-  if (segs.length !== 3) return null;
+  if (segs.length !== 3 && !versioned) return null;
   for (const s of segs) {
     if (s === "" || s === "." || s === "..") return null;
     // 控制字符 / NUL 不进对象键
     if (/[\u0000-\u001f\u007f]/.test(s)) return null;
   }
+  if (versioned) return key;
   const prefix = `${segs[0]}/`;
   if (!(IMMUTABLE_PREFIXES as readonly string[]).includes(prefix)) return null;
   return key;
+}
+
+/** 白名单命中、但桶里没有该对象时的应答：轨道发布文件答 404（尚未发布），其余答 503。 */
+function missing(key: string): Response {
+  return TRACK_POINTERS.includes(key) || TRACK_MANIFEST.test(key) ? plain(404, "not found") : unavailable();
 }
 
 /** 单个 `bytes=` 范围的判定。⛔ 不解析多段（multipart/byteranges 本 Worker 不支持）。 */
@@ -156,7 +178,7 @@ export default {
       try {
         const meta = await env.RELEASES.head(key);
         // 同上：白名单已命中的键，head() 返回 null 不是"不存在"，而是读侧异常 ⇒ 503
-        if (meta === null) return unavailable();
+        if (meta === null) return missing(key);
         size = meta.size;
       } catch {
         // head() 自己抛 ⇒ ⛔ 让它变成 Worker 异常（CF 1101）：回一个明确的 5xx，可重试。
@@ -184,7 +206,7 @@ export default {
       // ⛔ 猜成 416，也⛔ 回显内部错误文本。
       return unavailable();
     }
-    if (obj === null) return unavailable();
+    if (obj === null) return missing(key);
 
     const headers = new Headers();
     headers.set("content-type", contentType(key));

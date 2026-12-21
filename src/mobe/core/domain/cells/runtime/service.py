@@ -53,6 +53,13 @@ Decision notes (phase A, S3):
   unadoptable document where a clean held cell has another copy version
   marks the cell dirty locally (the local dirty flag only), which is what
   writes it back after the document is moved.
+- The org cell is the exception (#1747).  Its document belongs to the space
+  owner, so ``org_documents`` clears what other members wrote at its path and
+  the runtime writes the held cell back, also when the document is missing or
+  older than the held cell.  A remote copy marked retired is adopted only when
+  the owner recorded the org's deletion; when that stays disproved the held cell
+  is written over it at a higher revision, and while it is unknown nothing is
+  adopted or written.
 - (space, cell) versions that were read and not adopted are remembered in
   memory, so an unchanged foreign or untrusted document is not re-read on
   every scan.
@@ -87,6 +94,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
@@ -107,6 +115,7 @@ from mobe.core.domain.cells.ports import (
     HealthHook,
     CellsChangedHook,
     IndexHook,
+    OrgDocumentsPort,
     SpaceRef,
     UserCellStorageStatus,
     WriterBindings,
@@ -151,7 +160,9 @@ class CellRuntime:
         clock_ms: Callable[[], int] = _wall_ms,
         logger: Callable[..., None] | None = None,
         interval_s: float = DEFAULT_INTERVAL_S,
+        org_documents: OrgDocumentsPort | None = None,
     ) -> None:
+        self._org_documents = org_documents
         self._spaces = spaces
         self._cache = cache
         self._identity = identity
@@ -387,6 +398,7 @@ class CellRuntime:
             changed = False
             try:
                 writer_of = self._pass_writer_of()
+                self._tend_org_documents()
                 self._flush(writer_of)
                 changed = self._refresh(writer_of)
                 self._observe_user_replica()
@@ -506,6 +518,8 @@ class CellRuntime:
                 except Exception as read_error:  # noqa: BLE001 - unreadable means retry later
                     return self._write_failed(space, cell, f"read:{type(read_error).__name__}")
                 if isinstance(found, RemoteCopy) and found.cell.authority == cell.authority:
+                    if found.cell.revision >= cell.revision and not self._retirement_counts(found, cell):
+                        return False
                     self._cache.set_copy(cell.cell_id, space.space_id, found.node_id, found.version)
                     if found.cell.revision >= cell.revision:
                         self._adopt_over_intent(found, cell)
@@ -593,7 +607,61 @@ class CellRuntime:
         if isinstance(found, Rejection):
             self._untrusted_at(found.space_id, found.cell_id, found)
             return False
+        with self._lock:
+            held = self._cells.get(found.cell.cell_id)
+        if not self._retirement_counts(found, held):
+            return False
         return self._merge(found)
+
+    def _tend_org_documents(self) -> None:
+        """Write back this owner's org cells whose document is gone or not the owner's."""
+
+        documents = self._org_documents
+        if documents is None:
+            return
+        with self._lock:
+            held = [
+                cell for cell in self._index.of_kind("org") if cell.authority == self._authority
+            ]
+        for cell in held:
+            space_id = cell.param("org.directorySpace")
+            if space_id not in self._cache.copies(cell.cell_id):
+                continue
+            if documents.tend(space_id, cell.cell_id) != "missing" or documents.deleted(space_id):
+                continue
+            with self._lock:
+                if self._cells.get(cell.cell_id) is not cell:
+                    continue
+                self._cache.drop_copy(cell.cell_id, space_id)
+                self._cache.put(cell, dirty=True)
+                self._dirty.add(cell.cell_id)
+            self._log("warn", "cell.org_document_restored", cell=cell.cell_id, space=space_id)
+
+    def _retirement_counts(self, copy: RemoteCopy, held: Cell | None) -> bool:
+        """False when *copy* retires a live org cell without the owner's record of deletion."""
+
+        documents = self._org_documents
+        cell = copy.cell
+        if (
+            documents is None or cell.kind != "org" or not cell.retired
+            or cell.authority != self._authority or (held is not None and held.retired)
+        ):
+            return True
+        genuine = documents.retirement(copy.space_id, copy.version)
+        if genuine:
+            return True
+        if genuine is False and held is not None:
+            with self._lock:
+                if self._cells.get(held.cell_id) is held:
+                    self._cache.set_copy(held.cell_id, copy.space_id, copy.node_id, copy.version)
+                    self._commit_local(replace(
+                        held, revision=max(held.revision, cell.revision) + 1,
+                        updated_at_ms=self._clock(),
+                    ))
+                    self._log("warn", "cell.org_retirement_refused", cell=held.cell_id,
+                              space=copy.space_id, observedRevision=cell.revision)
+            self.kick()
+        return False
 
     def _untrusted_at(self, space_id: str, cell_id: str, found: ReadResult) -> None:
         """A document at *cell_id*'s path in *space_id* that readers will not adopt."""
@@ -641,6 +709,10 @@ class CellRuntime:
                 return self._install(copy, dropped=None)
             dirty = cell.cell_id in self._dirty
             if cell.revision < held.revision:
+                if local and cell.kind == "org" and self._org_documents is not None and not dirty:
+                    self._cache.put(held, dirty=True)
+                    self._dirty.add(cell.cell_id)
+                    self.kick()
                 return False
             if cell.revision == held.revision and (dirty or not self._outranks(cell, held)):
                 return False
