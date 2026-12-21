@@ -19,9 +19,9 @@
 | 端 | 构建 | 签名 | 发布到 | 谁触发 |
 | --- | --- | --- | --- | --- |
 | CLI wheel（五个） | `wheel-release.yml` stage | 无 | R2 `wheel/<track>/` + GitHub Release | internal：`internal-publish.yml` 每日 UTC 15:50；nightly：`release-nightly-promote.yml`；stable：人工 |
-| macOS DMG | `package-clients.yml` | `signing=candidate` 为 ad-hoc；`signing=formal` 用 Developer ID 签名、公证，在需审批的 `release-signing` 环境中 | `clients-<track>-<sha7>` 预发布 Release；stable 由 `release-desktop.yml` 附到 `v<VERSION>` 并镜像到 `dl.hyprial.com/desktop/v<VERSION>/` | 人工 |
+| macOS DMG | `package-clients.yml` | `signing=candidate` 为 ad-hoc；`signing=formal` 用 Developer ID 签名、公证，在需审批的 `release-signing` 环境中 | `clients-<track>-<sha7>` 预发布 Release（candidate 为 `clients-<track>-<sha7>-candidate`）；stable 由 `release-desktop.yml` 附到 `v<VERSION>` 并镜像到 `dl.hyprial.com/desktop/v<VERSION>/` | 人工 |
 | Windows / Linux 桌面包 | `package-clients.yml` | 不签名（仓库没有 Windows 代码签名证书，五端设计的 S4b 待证书） | 同上 | 人工 |
-| Android APK | `package-clients.yml::mobile-android` | 持久密钥，在不设审批的 `android-candidate` 环境中签名 | `clients-<track>-<sha7>` 预发布 Release | 人工 |
+| Android APK | `package-clients.yml::mobile-android` | 持久密钥，在不设审批的 `android-candidate` 环境中签名 | `clients-<track>-<sha7>` 预发布 Release（candidate 为 `-candidate` 后缀） | 人工 |
 | iOS | `package-clients.yml::mobile-ios` 只出 ad-hoc 包；TestFlight 上传由独立的 `testflight.yml` 完成 | `testflight.yml::upload` 在 `release-signing` 环境中 | TestFlight「mobe 内测」群组自动分发 | 人工 |
 
 ### 1.3 与 #1473、#1474 相关的事实
@@ -82,7 +82,7 @@
 ### 失败与只重跑一端
 
 - 编排器的输入允许 `resume=<version>`。它读取 R2 上该版本的 `incomplete` 清单，已成功的端保留原 run、attempt、artifact ID，不重新派发。
-- 失败端优先在原 run 上 `gh run rerun <RUN_ID> --failed`，attempt 加一，清单记录新 attempt。若失败在签名或上传之前，也可以只为该端重新派发一次（`platforms=windows` 之类）。
+- 失败端只在原 run 上 `gh run rerun <RUN_ID> --failed`，attempt 加一，清单记录新 attempt。不为单个端重新派发（2026-12-21 裁定）：`package-clients` 的预发布不可改写，单端 run 的 `SHA256SUMS` 与 `clients-manifest.json` 会与已发布的不同而被拒绝；有端失败的 run 不发布预发布（`manifest` 作业被跳过），所以在原 run 上重跑总是可行。
 - 重跑会改变的东西：artifact 名、iOS 构建号、Android versionCode。这三者本来就要求严格递增，重跑不破坏升级。TestFlight 的上传是 `upload` 作业的最后一步；若上传成功而之后的记录步骤失败，重跑会再上传一个更高的构建，清单记录最后一次。
 - artifact 保留 14 天。超过期限的 `incomplete` 版本不再续跑，等下一个 SHA。
 

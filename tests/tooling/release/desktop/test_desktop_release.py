@@ -26,6 +26,7 @@ SHA = "a" * 40
 VERSION = "0.5.6.1"
 TAG = f"v{VERSION}"
 SOURCE_TAG = f"clients-stable-{SHA[:7]}"
+CANDIDATE_SOURCE_TAG = f"{SOURCE_TAG}-candidate"
 WINDOWS_EXE = f"mobe_{VERSION}_x64-unsigned-setup.exe"
 LINUX_APPIMAGE = f"mobe_{VERSION}_amd64.AppImage"
 LINUX_DEB = f"mobe_{VERSION}_amd64.deb"
@@ -94,6 +95,7 @@ class GitHub:
         self.on_upload = None
         self.dmg = b"signed and notarized DMG bytes"
         self.dmg_name = f"mobe_{VERSION}_aarch64-signed.dmg"
+        self.source_tag = SOURCE_TAG
         self.combined: dict = {}
         self.platform: dict = {}
         self.unsigned_platforms: dict = {}
@@ -236,6 +238,8 @@ class GitHub:
         self.installers[CANDIDATE_EXE] = self.installers.pop(WINDOWS_EXE)
         self.runs[self.next_id]["display_title"] = self.runs[self.next_id]["display_title"].replace("signing=formal", "signing=candidate")
         self.releases[TAG]["body"] = f"Existing release notes.\n\n- {MACOS_NOTICE}"
+        self.releases.pop(self.source_tag, None)
+        self.source_tag = CANDIDATE_SOURCE_TAG
         self.refresh_source()
 
     def refresh_source(self, *, artifact: bool = True) -> None:
@@ -251,11 +255,11 @@ class GitHub:
         sums = "".join(f"{digest(bodies[name])}  {name}\n" for name in sorted(bodies)).encode("ascii")
         bodies["SHA256SUMS"] = sums
         assets = [self.asset(name, body) for name, body in bodies.items()]
-        if SOURCE_TAG in self.releases:
-            release = self.releases[SOURCE_TAG]
+        if self.source_tag in self.releases:
+            release = self.releases[self.source_tag]
             release["assets"] = assets
         else:
-            self.add_release(SOURCE_TAG, assets, prerelease=True)
+            self.add_release(self.source_tag, assets, prerelease=True)
         if artifact and self.runs:
             self.refresh_artifact()
 
@@ -265,7 +269,7 @@ class GitHub:
         name = f"mobe-clients-stable-{SHA[:7]}-{run['run_attempt']}"
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as bundle:
-            for asset in sorted(self.releases[SOURCE_TAG]["assets"], key=lambda row: row["name"]):
+            for asset in sorted(self.releases[self.source_tag]["assets"], key=lambda row: row["name"]):
                 bundle.writestr(asset["name"], asset["_body"])
         self.artifacts[run_id] = [{
             "id": 9000 + run_id,
@@ -278,7 +282,7 @@ class GitHub:
     def copy_source_assets_to_target(self) -> None:
         self.releases[TAG]["assets"] = [
             self.asset(item["name"], item["_body"], asset_digest=item["digest"])
-            for item in self.releases[SOURCE_TAG]["assets"]
+            for item in self.releases[self.source_tag]["assets"]
         ]
 
     def find_asset(self, asset_id: int) -> dict:
@@ -525,7 +529,7 @@ def test_valid_publish_uploads_all_nine_assets_and_reports(hub) -> None:
         f"mobe_{VERSION}_aarch64-signed.dmg", *INSTALLERS,
     }
     assert {name for name, _body in github.uploads} == expected
-    assert dict(github.uploads) == {asset["name"]: asset["_body"] for asset in github.releases[SOURCE_TAG]["assets"]}
+    assert dict(github.uploads) == {asset["name"]: asset["_body"] for asset in github.releases[github.source_tag]["assets"]}
     assert "attached=9" in output_of(files)
     assert f"run={github.next_id}" in files["summary"].read_text(encoding="utf-8")
 
@@ -606,7 +610,7 @@ def test_publish_accepts_the_bundle_emitted_by_package_clients(hub, monkeypatch,
         (directory / "manifest.json").write_bytes(json_bytes({**wheel, "file": {"filename": filename, "sha256": digest(body)}}))
     bundle = tmp_path / "bundle"
     assert package(["combine", str(artifacts), str(bundle)]) == 0
-    github.releases[SOURCE_TAG]["assets"] = [github.asset(path.name, path.read_bytes()) for path in bundle.iterdir()]
+    github.releases[github.source_tag]["assets"] = [github.asset(path.name, path.read_bytes()) for path in bundle.iterdir()]
     github.refresh_artifact()
     if mode == "candidate":
         assert module.admit(tracks, TAG, dry_run=True, macos_signing=mode) == 0
@@ -688,11 +692,11 @@ def test_publish_rejects_an_unsuccessful_run(hub, conclusion) -> None:
 def test_publish_rejects_an_invalid_prerelease(hub, mutation) -> None:
     module, github, _tracks, _files, _state = hub
     if mutation == "missing":
-        del github.releases[SOURCE_TAG]
+        del github.releases[github.source_tag]
     elif mutation == "draft":
-        github.releases[SOURCE_TAG]["draft"] = True
+        github.releases[github.source_tag]["draft"] = True
     else:
-        github.releases[SOURCE_TAG]["target_commitish"] = "b" * 40
+        github.releases[github.source_tag]["target_commitish"] = "b" * 40
     with pytest.raises(module.PublishError):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
@@ -701,7 +705,7 @@ def test_publish_rejects_an_invalid_prerelease(hub, mutation) -> None:
 @pytest.mark.parametrize("mutation", ["extra", "missing", "renamed"])
 def test_publish_requires_exactly_the_nine_prerelease_assets(hub, mutation) -> None:
     module, github, _tracks, _files, _state = hub
-    assets = github.releases[SOURCE_TAG]["assets"]
+    assets = github.releases[github.source_tag]["assets"]
     if mutation == "extra":
         assets.append(github.asset("unexpected.txt", b"extra"))
     elif mutation == "missing":
@@ -812,7 +816,7 @@ def test_publish_rejects_a_platform_manifest_that_disagrees(hub, field) -> None:
 
 def test_publish_rejects_a_wrong_signed_dmg_digest_or_checksum_line(hub) -> None:
     module, github, _tracks, _files, _state = hub
-    source = github.releases[SOURCE_TAG]
+    source = github.releases[github.source_tag]
     dmg = next(item for item in source["assets"] if item["name"].endswith(".dmg"))
     dmg["digest"] = "sha256:" + "0" * 64
     with pytest.raises(module.PublishError):
@@ -822,7 +826,7 @@ def test_publish_rejects_a_wrong_signed_dmg_digest_or_checksum_line(hub) -> None
 
 def test_publish_falls_back_to_dmg_bytes_when_api_digest_is_null(hub) -> None:
     module, github, _tracks, _files, _state = hub
-    source = github.releases[SOURCE_TAG]
+    source = github.releases[github.source_tag]
     dmg = next(item for item in source["assets"] if item["name"].endswith(".dmg"))
     dmg["digest"] = None
     dmg["_body"] = bytes([github.dmg[0] ^ 1]) + github.dmg[1:]
@@ -833,7 +837,7 @@ def test_publish_falls_back_to_dmg_bytes_when_api_digest_is_null(hub) -> None:
 
 def test_publish_accepts_a_null_api_digest_when_the_dmg_bytes_match(hub) -> None:
     module, github, _tracks, _files, _state = hub
-    source = github.releases[SOURCE_TAG]
+    source = github.releases[github.source_tag]
     dmg = next(item for item in source["assets"] if item["name"].endswith(".dmg"))
     dmg["digest"] = None
     assert module.publish(TAG, SHA, github.next_id) == 0
@@ -842,7 +846,7 @@ def test_publish_accepts_a_null_api_digest_when_the_dmg_bytes_match(hub) -> None
 
 def test_publish_rejects_a_checksum_manifest_that_names_other_bytes(hub) -> None:
     module, github, _tracks, _files, _state = hub
-    source = github.releases[SOURCE_TAG]
+    source = github.releases[github.source_tag]
     sums = next(item for item in source["assets"] if item["name"] == "SHA256SUMS")
     sums["_body"] = sums["_body"].replace(digest(github.dmg).encode(), b"0" * 64)
     with pytest.raises(module.PublishError):
@@ -964,3 +968,16 @@ def test_script_has_no_forbidden_release_or_ref_mutation_surface() -> None:
     upload = source.index("def upload_missing")
     first_target_read = source.index("_release(tag)", upload)
     assert first_target_read < source.index("def _upload_one", upload)
+
+
+@pytest.mark.parametrize("mode", ["formal", "candidate"])
+def test_each_signing_mode_reads_only_its_own_prerelease(hub, mode) -> None:
+    module, github, _tracks, _files, _state = hub
+    if mode == "candidate":
+        github.select_candidate()
+    other = SOURCE_TAG if mode == "candidate" else CANDIDATE_SOURCE_TAG
+    github.releases[other] = github.releases.pop(github.source_tag)
+    with pytest.raises(module.PublishError):
+        module.publish(TAG, SHA, github.next_id, macos_signing=mode)
+    assert not github.uploads
+
