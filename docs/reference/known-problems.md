@@ -286,7 +286,7 @@
 | KP-452 | Discord gateway 旧连接代次关闭用例中，当前 WebSocket 提前关闭 | 待核实 |
 | KP-453 | #842 的 Zenoh 发送方重启测试再次出现已确认消息仍排队 | 重复（见 KP-443） |
 | KP-454 | 一批 PR 清理合入后未收到对应头提交的架构评审结论 | 重复（见 KP-450） |
-| KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 待核实 |
+| KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 已修复（只改测试，unreleased (dev)）；两次 CI 失败的归因为推断，产品影响 UNKNOWN，2026-12-21 |
 | KP-456 | 退役 `INVALID_SESSION_SOURCE` 后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值 | 已修复（unreleased (dev)，#850） |
 | KP-457 | mount 只读不变式用例第二次观测到额外 SQLite WAL/SHM 文件 | 待查；保留原断言 |
 | KP-458 | relogin 集成用例收到公共身份快照不可用 | 已登记为偶发 CI 失败；保留原断言 |
@@ -309,6 +309,7 @@
 | KP-476 | 自由线程 Python（3.14t）上 daemon 导入 eclipse-zenoh 后重新开启 GIL，actor handler 仍然串行 | 暂不排期，zenoh 发布 cp314t 后重启，2026-12-20 |
 | KP-477 | E2E-001 本地诊断重启时丢失启动端点 | 待修夹具，保留单次启动语义，2026-12-21 |
 | KP-478 | API key 认证的 Claude 成员不加载 Channel，收件箱消息唤醒不了它 | 待测（真实 OAuth 下的主 Agent 唤醒未测），2026-12-21 |
+| KP-481 | 同一设备的两份副本（如复制的 home）同时更新纯文本设备记录时，内容可能拼接 | 暂不修，等能读两种文档的版本成为最低支持稳定版后恢复写整值（#1735），2026-12-21 |
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
 | KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
@@ -324,7 +325,7 @@
 | KP-305 | Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：2 秒等待改用本文件的 `WATCHDOG`，断言含义不变）；遇到先重跑失败作业；核实 2026-12-14 |
 | KP-306 | headless carrier 测试 `test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI 分片负载下 `IndexError`：30 毫秒 offer 超时内假 harness 还没被调用，`dispatched` 为空 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：读 `dispatched[0]` 前有界等待假 harness 被调用，30 毫秒超时不变；未实测）；遇到先重跑失败作业；核实 2026-12-14 |
 | KP-307 | 成员载体与 daemon 版本不一致只有载体自己知道（`hello` 应答 `ready: false`、工具调用得到 `MCP_CHANNEL_STALE`）；成员视图与 `mobe doctor` 没有信号 | 发版后排期（方向：在成员视图 `agent.member` 状态里给出 channel 失配原因，不恢复 `interactiveSessions`）；规避：按迁移指南重启该成员；核实 2026-12-14 |
-| KP-308 | 成员终端 attach、成员投递重试与 owner 设备审批的进程拓扑检查（peer 是本 home 受管进程或其后代）拒绝时返回授权类码 `CALLER_NOT_AUTHORIZED`，但它不是授权判定 | 已修复（unreleased (dev)，#1593）：这三处改返回 `LOCAL_OPERATOR_REQUIRED`；`daemon.proxy.*`、`autoupdate.configure`、`user.profile.*`、`daemon.subscribe` 的拓扑拒绝仍为旧码，待后续 |
+| KP-308 | 成员终端 attach、成员投递重试与 owner 设备审批的进程拓扑检查（peer 是本 home 受管进程或其后代）拒绝时返回授权类码 `CALLER_NOT_AUTHORIZED`，但它不是授权判定 | 已修复（unreleased (dev)，#1593、#1637）：#1637 取消了投递重试与设备审批的拓扑检查，本机同用户调用一律放行，其他来源返回 `LOCAL_OPERATOR_REQUIRED`；成员终端 attach 只保留自环保护，用同一个码 |
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（v0.5.5.6，#500） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（v0.5.5.6，#503） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明）；核实 2026-12-14 |
@@ -4197,6 +4198,7 @@
 
 ## KP-308 成员终端 attach、投递重试与设备审批的进程拓扑检查以 `CALLER_NOT_AUTHORIZED` 拒绝
 
+- 现状（#1637）：进程拓扑不再决定准入。同一系统用户经本机 IPC 的调用一律视为本机操作者，Agent 会话也在内；其他来源返回 `LOCAL_OPERATOR_REQUIRED`，范围见[契约](../../contract/daemon-request/README.md#local-operator-topology)。打开 `daemon.subscribe` 被拒时仍返回 `SENDER_NOT_AUTHENTICATED`。成员终端 attach 仍拒绝从成员终端内部发起，只为避免终端接到自身形成回环。下面两条是 #1637 之前的记录。
 - 决定：已修复（unreleased (dev)，#1593）。成员终端 attach、投递重试与设备审批（含配对与接收设备投票）的拓扑拒绝改为 `LOCAL_OPERATOR_REQUIRED`（契约同步）；来源不是 `ipc` 或带 `actor`/`sessionRef`/`onBehalfOf` 时仍返回 `CALLER_NOT_AUTHORIZED`。同一检查与新码也用于仅限 owner 的服务商、模型、`userKey.*` 方法和经预览确认的删除（见[决策 d-local-operator-topology](decisions.md#d-local-operator-topology)）。待后续：`daemon.proxy.*`、`autoupdate.configure`、`user.profile.*` 与打开 `daemon.subscribe` 的拓扑拒绝仍返回 `CALLER_NOT_AUTHORIZED`，本次不动（协调者 2026-12-21）。
 - 原决定：发版后改为如实的错误码（契约同步）；本层只在 docstring 写明是拓扑保护；核实 2026-12-14
 - 核实依据：登记为发版后修改。`src/mobe/core/app/terminals/members.py:168-172`、`src/mobe/core/edge/api/ipc/router.py:195`、`src/mobe/core/app/application/messaging/inbox_surface/recovery.py:33` 与 `src/mobe/core/app/application/wiring/services.py:33` 对成员终端 attach、投递重试与设备审批的进程拓扑拒绝仍返回授权类错误码 `CALLER_NOT_AUTHORIZED` 与“local operator”文案。
@@ -5148,12 +5150,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-455 GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出
 
-- 决定：待核实
-- 核实依据：仅在 CI 出现过一次失败：`tests/shell/gui/lifecycle/test_gui_signals.py:639-716` 的 `[2-130]` 用例在发出 SIGINT 后 20 秒内未退出，测试与 launcher 未改且尚无同 CI runner 复现记录。缺少启动标记、SIGINT 投递与子进程卡滞调用栈证据，需在同 CI runner 上对照复跑并采集信号处理时序核实。
+- 决定：已修复（只改测试，unreleased (dev)）；两次 CI 失败的归因为推断，产品影响 UNKNOWN
+- 核实依据（2026-12-21 之前）：仅在 CI 出现过一次失败：`tests/shell/gui/lifecycle/test_gui_signals.py:639-716` 的 `[2-130]` 用例在发出 SIGINT 后 20 秒内未退出，测试与 launcher 未改且尚无同 CI runner 复现记录。缺少启动标记、SIGINT 投递与子进程卡滞调用栈证据，需在同 CI runner 上对照复跑并采集信号处理时序核实。
 
 - 现象与影响。2026-12-13，#847 最终头 `121010c499ae62975b90d22739b89482da0e6674` 的 pytest (2) 有 1 项失败、9,663 项通过、14 项跳过、2 项 XFAIL、1 项 XPASS。`tests/shell/gui/lifecycle/test_gui_signals.py::test_cli_signal_before_startup_json_exits_143_or_130[2-130]` 在发出 SIGINT 后等待子进程退出，20 秒超时，未取得预期退出码 130。实际产品影响 UNKNOWN。证据为 gate `49138464781` 的 pytest (2)，作业 `151157606175`。
 - 依据与对照。作业日志确认超时。#847 的合入差异仅删去一个 daemon 私有迁移回调，GUI launcher 和该用例均无改动。同 runner 尚无独立复现记录，触发条件及与 #847 的因果为 UNKNOWN。
 - 原规避与决定。待查。由 GUI launcher 维护者在同一 CI runner 上对照复跑 #847 精确头与其 dev 父提交，先单跑该参数用例，再复跑失败分片。保留现有断言，记录启动标记、SIGINT 投递与子进程退出时序。
+- 再次出现（2026-12-21）。#1610 头 `cfe4ec1fb1bee80c89b91c71b5f42684db49aee9` 的 gate `50811570280`，pytest (1) 作业 `156818731277`，同一 `[2-130]` 用例失败，1 项失败、9,962 项通过。超时快照显示子进程只有一个线程、没有待处理信号、已安装 SIGINT 处理函数，正停在 `hrtimer_nanosleep`。
+- 机理。CPython 只在字节码之间运行 Python 信号处理函数。信号若在最后一次检查之后、`time.sleep` 进入阻塞之前到达，只会置标志，不会唤醒这次睡眠。测试子进程打印标记后只睡一次 60 秒，父进程见到标记就发信号，信号可能落入这段空隙，处理函数要等睡满才运行，超过 20 秒期限。Linux、CPython 3.12.16 上的独立计时脚本在 591,139 次尝试中有 12 次出现信号已到但仍睡满。
+- 复现与修复。用例新增 `lands_before_sleep` 参数，由同一个 C 循环先后调用 `kill` 和 `time.sleep`，中间没有字节码，每次都落入空隙。macOS arm64 上，单次睡 60 秒时 SIGTERM 与 SIGINT 两例均在 20 秒超时；改为 0.05 秒一段、总长仍为 60 秒后通过。同文件的阻塞 opener 用例写法相同，一并修改。退出码断言与 20 秒期限不变。
+- 仍为 UNKNOWN。两次 CI 失败当时未记录信号到达时刻，归因于该空隙是推断。`mobe gui` 自身的长阻塞调用是否受同一空隙影响未核实。
 
 ## KP-456 #848 退役错误码后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值
 
@@ -5374,6 +5380,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待测。主 Agent 在真实 OAuth 登录下经消息唤醒并执行 mobe 命令的路径尚未实测（#1530 的 E2E 只覆盖受控假模型 + TUI 输入）。
 - 依据。2026-12-21 在隔离 home（`MOBE_NETWORK_ISOLATED=1`）中，以本地假 Anthropic Messages 端点与假 key 启动主 Agent 的 Claude 成员：TUI 出现上述两行；`mobe message send --from user:u.… --to mobe` 投递成功后 40 s 内假端点未收到任何回合请求；在 TUI 输入后假端点立即收到回合请求，成员执行 `mobe version --json` 与 `mobe agent list --json` 并把结果送回会话。
 - 负责人。main-agent 线（#1530）。
+
+## KP-481 同一设备的两份副本同时更新纯文本设备记录时，内容可能拼接
+
+- 现象与影响。两份副本（例如复制的 home）以同一设备编号同时改写自己的设备记录时，按字符合并的结果可能不是任何一方写入的内容，时间戳可能无效，记录会被标为 `invalid-device-record`，或者能解析但字段混合。不同设备写各自的记录，不受影响。
+- 依据。[两台设备上的复现](../notes/orgfs-device-race-2026-12-20/README.md#两台设备上的复现)在 `29d1a1116`（写纯文本）上两轮均为 FAIL。
+- 决定。暂不修。#1323、#1500 改写整值 JSON 可以避免，但 v0.5.6.2 会拒绝这种文档，看不到写入方设备（#1675）。能读两种文档的版本成为最低支持稳定版后恢复写整值，见 [d-device-record-format](decisions.md#d-device-record-format)。已是整值的记录继续受保护。
+- 负责人。组织与 OrgFS 线（恢复写整值见 #1735）。
 
 ## KP-480 Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动
 

@@ -5,6 +5,14 @@
 # names, ``code`` values, messages and ``data`` are unchanged.  ``mobe.error``
 # keeps only wire code vocabulary, and ``kernel/impl/contracts/daemon`` already
 # holds seven direct files, so a separate module was not added.
+#
+# Decision (#1637, owner 2026-12-21, d-agent-acts-as-user): an Agent may act as
+# the user, so an owner method admits every caller on this home's local IPC
+# socket and refuses every other origin with LOCAL_OPERATOR_REQUIRED.
+# ``require_local_operator`` is that one rule.  It reads the origin the
+# transport supplies, never the peer's process topology and never request
+# params: ``actor``, ``sessionRef`` and ``onBehalfOf`` do not change the answer.
+# It lives here because both ``core/app`` and the edge adapters apply it.
 """Daemon IPC exception types and the transient-code registry.
 
 The wire error-code constants and ``ALL_CODES`` live in
@@ -242,6 +250,12 @@ class DaemonRequestError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.data = data
+
+
+def require_local_operator(origin: str | None, message: str) -> None:
+    """Admit a request from this home's local IPC socket; refuse any other origin."""
+    if origin != "ipc":
+        raise DaemonRequestError(LOCAL_OPERATOR_REQUIRED, message)
 
 
 class SubmitOutcomeUnknownError(DaemonRequestError):

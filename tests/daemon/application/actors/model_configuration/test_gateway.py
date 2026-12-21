@@ -8,7 +8,6 @@ from mobe.core.runtime.ports import ModelExecution, ModelProviderError
 from mobe.kernel import DaemonRequestError
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import rig as rig
 from .test_coordinator import setup as setup
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 class Provider:

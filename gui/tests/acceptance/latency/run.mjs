@@ -17,7 +17,6 @@ const smoke = options.includes('--smoke');
 const count = smoke ? 1 : 14;
 const extra = smoke || options.includes('--replay') ? 0 : 100;
 const idleMs = smoke ? 4500 : 60000;
-process.env.MOBE_ACCEPTANCE_ACTOR_BACKEND = 'reference-abi';
 
 await withRoot('sse-', async root => {
   let daemon, gui, browser;
@@ -149,7 +148,7 @@ await withRoot('sse-', async root => {
     const trace = await readFile(join(directory, 'spans.jsonl'), 'utf8');
     try {
       const data = report(rows, trace, idle, intervals);
-      console.log(JSON.stringify({ polling, smoke, extra, backend: 'reference-abi', ...data }));
+      console.log(JSON.stringify({ polling, smoke, extra, ...data }));
     } catch (error) {
       console.log(JSON.stringify({ failed: true, rows, trace, idle, intervals }));
       throw error;

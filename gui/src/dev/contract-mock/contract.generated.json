@@ -40,6 +40,7 @@
       "IPC_RESPONSE_TOO_LARGE": 502,
       "DAEMON_ERROR": 500,
       "CALLER_NOT_AUTHORIZED": 403,
+      "LOCAL_OPERATOR_REQUIRED": 403,
       "SENDER_NOT_AUTHENTICATED": 403,
       "SENDER_UNRESOLVED": 403,
       "TARGET_NOT_AUTHORIZED": 403,
@@ -3557,9 +3558,9 @@
           "params": {}
         },
         {
-          "description": "Worker denied before reads.",
+          "description": "A remote caller is denied before reads.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Local operator required."
           },
           "kind": "domain-error",
@@ -3912,9 +3913,9 @@
           "params": {}
         },
         {
-          "description": "Worker denied before reads.",
+          "description": "A remote caller is denied before reads.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Local operator required."
           },
           "kind": "domain-error",
@@ -4089,9 +4090,9 @@
           "params": {}
         },
         {
-          "description": "Worker denied before reads.",
+          "description": "A remote caller is denied before reads.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Local operator required."
           },
           "kind": "domain-error",
@@ -10389,7 +10390,7 @@
         {
           "description": "Reject callers other than an admitted local operator.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Daemon proxy methods require an admitted local operator."
           },
           "kind": "domain-error",
@@ -10618,7 +10619,7 @@
         {
           "description": "Reject callers other than an admitted local operator.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Daemon proxy methods require an admitted local operator."
           },
           "kind": "domain-error",
@@ -10884,7 +10885,7 @@
         {
           "description": "Reject callers other than an admitted local operator.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Daemon proxy methods require an admitted local operator."
           },
           "kind": "domain-error",
@@ -22498,7 +22499,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -22713,7 +22714,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -22886,7 +22887,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -23035,7 +23036,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -23124,7 +23125,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -23214,7 +23215,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -23342,7 +23343,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -23507,7 +23508,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -23703,7 +23704,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -23903,7 +23904,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -24001,7 +24002,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -24098,7 +24099,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -24190,7 +24191,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",
@@ -24620,7 +24621,7 @@
         {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
-            "code": "CALLER_NOT_AUTHORIZED",
+            "code": "LOCAL_OPERATOR_REQUIRED",
             "message": "Operator required."
           },
           "kind": "domain-error",

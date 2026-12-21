@@ -63,7 +63,7 @@ _GET_EXAMPLES = MethodExampleSet(
             "Reject callers other than an admitted local operator.",
             {},
             error=MethodExampleError(
-                ipc_errors.CALLER_NOT_AUTHORIZED,
+                ipc_errors.LOCAL_OPERATOR_REQUIRED,
                 "Daemon proxy methods require an admitted local operator.",
             ),
         ),
@@ -172,7 +172,7 @@ _SET_EXAMPLES = MethodExampleSet(
                 "noProxy": [],
             },
             error=MethodExampleError(
-                ipc_errors.CALLER_NOT_AUTHORIZED,
+                ipc_errors.LOCAL_OPERATOR_REQUIRED,
                 "Daemon proxy methods require an admitted local operator.",
             ),
         ),
@@ -320,7 +320,7 @@ _TEST_EXAMPLES = MethodExampleSet(
             "Reject callers other than an admitted local operator.",
             {"expectedRevision": 3},
             error=MethodExampleError(
-                ipc_errors.CALLER_NOT_AUTHORIZED,
+                ipc_errors.LOCAL_OPERATOR_REQUIRED,
                 "Daemon proxy methods require an admitted local operator.",
             ),
         ),

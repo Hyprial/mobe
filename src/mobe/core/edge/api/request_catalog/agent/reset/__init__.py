@@ -1,9 +1,8 @@
 """``agent.reset.preview`` / ``agent.reset`` handlers.
 
 The confirmation caller and session binding are the destroy pair's
-(:func:`..preview.confirmation_caller`), so only the local operator process
-topology is admitted (#1582): a process the daemon manages is refused with
-``LOCAL_OPERATOR_REQUIRED``.  The daemon application owns the
+(:func:`..preview.confirmation_caller`), so every local IPC caller is admitted
+and any other origin is refused with ``LOCAL_OPERATOR_REQUIRED`` (#1637).  The daemon application owns the
 preview registry, the runtime stop and every cleared store.  A code outside
 the declared set leaves as ``DAEMON_ERROR``.
 """
@@ -20,7 +19,7 @@ _DECLARED = frozenset((*ERROR_CODES, ipc_errors.USER_AGENT_IMMUTABLE))
 
 
 def admit(app, params, *, trusted_message_origin=None):
-    _caller(app, params, trusted_message_origin)
+    _caller(app, trusted_message_origin)
 
 
 def _declared(error):
@@ -33,7 +32,7 @@ def _declared(error):
 def preview(app, params, *, trusted_message_origin=None):
     from mobe.core.domain.cells.interface import refuse_user_agent_target
 
-    caller, session = _caller(app, params, trusted_message_origin)
+    caller, session = _caller(app, trusted_message_origin)
     refuse_user_agent_target(app.agents, params["name"], "reset")
     try:
         with translated_agent_errors():
@@ -43,7 +42,7 @@ def preview(app, params, *, trusted_message_origin=None):
 
 
 def execute(app, params, *, trusted_message_origin=None):
-    caller, session = _caller(app, params, trusted_message_origin)
+    caller, session = _caller(app, trusted_message_origin)
     try:
         with translated_agent_errors():
             return app.agent_reset(EXECUTE, params, caller=caller, session=session)

@@ -48,27 +48,19 @@ The nightly-auto.yml orchestrator (owner 2026-12-15) may dispatch the
 full suite, both dev-only E2Es and the nightly promoter. It shares the
 scheduled job constraints below. Only the promoter holds the release App.
 
-The other exception is the publish job of internal-publish.yml (owner 2026-12-07,
-KP-256 step 2): the internal wheels are published once a day from a schedule,
-and nothing can start that by hand every day. It is a whole-shape exception
-rather than a row in the grants table because the danger it answers is not the
-permission itself but what could reach it: so the file, the job, the two
-triggers, the dev guard and the absence of any secret are each required, and
-the job may only dispatch wheel-release for the internal track. The secret
-context is matched as a whole word wherever a string of the file carries it:
-`secrets.NAME` is only one spelling, and `secrets['NAME']`,
-`secrets[format(...)]` and `toJSON(secrets)` read the same values. What
-writes R2 and the GitHub Release is still wheel-release's publish job and
-its gates.
-
-The dispatch-only five-platform orchestrator, track-release.yml (coordinator
-2026-12-21, #1605), holds actions: write in its build and commit jobs to
-dispatch, wait for and rerun wheel-release, package-clients and testflight. The
-exception is again the whole shape: this file, these two jobs with their exact
-guards, workflow_dispatch as the only trigger, contents: read at the top level
-and no secret anywhere. Adding a schedule takes this shape away until the owner
-approves the new one. R2, the Releases and the signing secrets stay with the
-dispatched workflows.
+Two publication dispatchers hold actions: write (owner 2026-12-21, #1605):
+the build and commit jobs of track-release.yml, which release internal on all
+five platforms once a day from a schedule and nightly when the promoter
+dispatches it, and the publish job of internal-publish.yml, which is manual
+only since that schedule moved. They dispatch, wait for and rerun workflows.
+Each is a whole-shape exception rather than a row in the grants table because
+the danger is not the permission itself but what could reach it: the file, the
+job, the exact triggers, the exact guard, contents: read at the top level and
+the absence of any secret are each required. The secret context is matched as
+a whole word wherever a string of the file carries it: `secrets.NAME` is only
+one spelling, and `secrets['NAME']`, `secrets[format(...)]` and
+`toJSON(secrets)` read the same values. R2, the Releases and the signing
+secrets stay with the dispatched workflows and their gates.
 
 contributing-rules.yml is held to the same whole-word match (KP-256 step 2
 review): it must reference no secret in any spelling, because the check
@@ -422,7 +414,7 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
         ("package-clients.yml", "admit"): {("contents", "read"), ("actions", "read")},
         ("testflight.yml", "admit"): {("contents", "read"), ("actions", "read")},
         ("release-nightly-promote.yml", "admit"): {("actions", "read")},
-        ("release-nightly-promote.yml", "publish"): {("actions", "read"), ("actions", "write"), ("checks", "read")},
+        ("release-nightly-promote.yml", "publish"): {("actions", "write")},
         ("release-desktop.yml", "admit"): {("contents", "read"), ("actions", "read")},
         ("release-desktop.yml", "dispatch"): {("contents", "read"), ("actions", "write")},
         ("release-desktop.yml", "publish"): {("contents", "write"), ("actions", "read")},
@@ -443,7 +435,6 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
 
 
 SCHEDULED_PUBLICATION_JOBS = {
-    ("internal-publish.yml", "publish"),
     ("nightly-auto.yml", "orchestrate"),
 }
 SCHEDULED_PUBLICATION_GRANTS = frozenset({("actions", "write"), ("actions", "read")})
@@ -464,22 +455,24 @@ def scheduled_publication_grant_allowed(document: dict[str, Any], name: str, job
     )
 
 
-DISPATCH_ORCHESTRATOR_JOBS = {
-    ("track-release.yml", "build"): "github.ref == 'refs/heads/dev'",
+DISPATCHER_SHAPES = {
+    ("track-release.yml", "build"): ({"schedule", "workflow_dispatch"}, "github.ref == 'refs/heads/dev'"),
     ("track-release.yml", "commit"): (
-        "github.ref == 'refs/heads/dev' && !inputs.dry_run && needs.build.outputs.status == 'complete'"
+        {"schedule", "workflow_dispatch"},
+        "github.ref == 'refs/heads/dev' && !inputs.dry_run && needs.build.outputs.status == 'complete'",
     ),
+    ("internal-publish.yml", "publish"): ({"workflow_dispatch"}, "github.ref == 'refs/heads/dev'"),
 }
 
 
-def dispatch_orchestrator_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
-    """Return whether actions: write belongs to the registered dispatch-only orchestrator."""
+def dispatcher_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
+    """Return whether actions: write belongs to a registered publication dispatcher in its exact shape."""
 
-    guard = DISPATCH_ORCHESTRATOR_JOBS.get((name, job_name))
+    triggers_required, guard = DISPATCHER_SHAPES.get((name, job_name), (None, None))
     if guard is None or (scope, level) != ("actions", "write"):
         return False
     return (
-        trigger_names(document) == {"workflow_dispatch"}
+        trigger_names(document) == triggers_required
         and job.get("if") == guard
         and document.get("permissions") == {"contents": "read"}
         and not any(SECRET_CONTEXT.search(text) for text in strings_of(document))
@@ -585,7 +578,7 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
                 continue
             if scheduled_publication_grant_allowed(document, name, job_name, job, scope, level):
                 continue
-            if dispatch_orchestrator_grant_allowed(document, name, job_name, job, scope, level):
+            if dispatcher_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if issue_rollup_grant_allowed(document, name, job_name, job, scope, level):
                 continue

@@ -5,7 +5,7 @@ End to end (real daemon subprocess, real Unix socket, real Uvicorn shell):
   provider-key preauthorize (the request-http process is a non-interactive peer);
 - a plain IPC frame for user.provider.list passes preauthorize and stops at the
   closed default gate with PROVIDER_STORE_UNAVAILABLE;
-- an IPC frame carrying actor is refused with CALLER_NOT_AUTHORIZED;
+- an IPC frame carrying actor passes admission and answers the closed schema with INVALID_ARGUMENT;
 - worker.channel.request cannot relay any provider-key method: the worker-channel
   relay allowlist answers METHOD_NOT_FOUND before any provider-key code runs;
 - the seven methods are HTTP-routed; a forwarded request reaches the daemon with
@@ -66,7 +66,8 @@ _SITECUSTOMIZE = textwrap.dedent(
             "required": ["origin"],
             "additionalProperties": False,
         },
-        errors=(MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, description="refused"),),
+        errors=(MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED, description="refused"),
+                MethodError(ipc_errors.INVALID_ARGUMENT, description="invalid")),
         mode="unary",
         mutates=False,
         retry="safe",
@@ -124,8 +125,8 @@ def test_http_forwarded_requests_arrive_as_ipc_and_workers_cannot_reach_provider
             ipc_errors.SERVICE_UNAVAILABLE
         for key in ("actor", "sessionRef"):
             assert _code(isolation.socket_path, api.USER_PROVIDER_LIST, {key: ACTOR}) == \
-                ipc_errors.CALLER_NOT_AUTHORIZED
-            assert _code(isolation.socket_path, PROBE, {key: ACTOR}) == ipc_errors.CALLER_NOT_AUTHORIZED
+                ipc_errors.INVALID_ARGUMENT
+            assert _code(isolation.socket_path, PROBE, {key: ACTOR}) == ipc_errors.INVALID_ARGUMENT
         assert _code(isolation.socket_path, "user.provider.import", {}) == ipc_errors.METHOD_NOT_FOUND
 
         for inner in (api.USER_PROVIDER_LIST, PROBE):
