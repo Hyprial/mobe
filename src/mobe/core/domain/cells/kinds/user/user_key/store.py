@@ -10,6 +10,12 @@
 # - Only the wait is bounded.  Everything inside the lock (the fence checks,
 #   the read, the write) is unchanged, and a lock that is obtained still
 #   serialises readers and writers exactly as before.
+#
+# Decision record (signer without an account, 2026-12-22, #1854):
+# - A record is quarantined only when a complete identity differs from it. A
+#   store that was built without a subject, device uid or fingerprint knows
+#   nothing about the record: it refuses with ``AccountUnavailable`` and
+#   writes nothing. Before this, one such read made a valid key unusable.
 """Fenced daemon-state key storage; login is the only generation operation."""
 from __future__ import annotations
 
@@ -35,7 +41,7 @@ from mobe.kernel import (
     write_private_file_atomic,
 )
 from .crypto import decode, generate, key_id
-from .models import Error, Record
+from .models import AccountUnavailable, Error, Record
 
 
 def _write_key_record(path: Path, document: dict) -> None:
@@ -170,6 +176,8 @@ class Store:
         if (record.machine_fingerprint != self.fingerprint
                 or record.device_uid != self.device_uid or record.subject != self.subject):
             if record.state != "quarantined":
+                if not (self.fingerprint and self.device_uid and self.subject):
+                    raise AccountUnavailable
                 record = replace(record, state="quarantined")
                 self._write(record)
         return record

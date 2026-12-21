@@ -23,6 +23,14 @@ class Error(DaemonRequestError):
         super().__init__(code, messages.get(code, "user key operation refused"))
 
 
+class AccountUnavailable(Error):
+    """This device's account or device record could not be read; nothing is known about the key."""
+
+    def __init__(self) -> None:
+        super().__init__(ipc_errors.USER_KEY_UNBOUND)
+        self.args = ("user key signing unavailable: this device's account record cannot be read now; try again",)
+
+
 @dataclass(frozen=True)
 class Record:
     owner: str

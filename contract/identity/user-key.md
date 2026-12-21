@@ -73,7 +73,10 @@ the first 32 lowercase hex characters of SHA-256(public key bytes).
 States: `unbound`, `bound`, `quarantined`, `retired`. A bound flag on disk is **not**
 a trust anchor. U1's production signer always remains disabled.
 
-Fingerprint, deviceUid or sub mismatch quarantines the record. Login scrubs its
+Fingerprint, deviceUid or sub mismatch quarantines the record. While the local
+account or device record cannot be read, there is nothing to compare: signing is
+refused with `USER_KEY_UNBOUND`, the record stays unchanged, and a later call
+works once the records are readable. Login scrubs its
 private field before archiving the public record under `quarantine/<keyId>.json`
 and generating a new key. A crash after scrubbing cannot leave an archived private
 key; rerunning login resumes from the public quarantined record. Owner-slug

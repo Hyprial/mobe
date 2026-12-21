@@ -4,6 +4,10 @@ Decision (#1637, owner 2026-12-21, d-agent-acts-as-user): every ``ipc`` caller
 is the operator, Agent sessions included, and identity params do not change
 that.  The daemon's own calls (``daemon`` or no origin) stay internal; any
 other origin is refused with LOCAL_OPERATOR_REQUIRED before the signer sees it.
+
+Decision (#1854, 2026-12-22): a signer is kept only when the account and the
+device uid were read. Otherwise it serves one call, which refuses to sign, and
+the next call reads the records again; no daemon restart is needed.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ METHODS = frozenset({"userKey.sign", "userKey.status", "userKey.rotate", "userKe
 
 
 def compose(app) -> Signer:
+    """Build this device's signer; keep it on ``app`` only with a complete account."""
     sub = uid = ""
     try:
         identity, _, subject = read_onboarding_identity(Path(app.mobe_home))
@@ -30,8 +35,10 @@ def compose(app) -> Signer:
                           device_uid=uid, fingerprint=machine_fingerprint())
     # Local verification does not activate production. No settings/IPC field
     # can inject an issuer, trust source or signing activation.
-    app._user_key_signer = Signer(store)
-    return app._user_key_signer
+    signer = Signer(store)
+    if sub:
+        app._user_key_signer = signer
+    return signer
 
 
 def signer_for(app) -> Signer:
