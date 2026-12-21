@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import binascii
 import json
 import struct
@@ -124,6 +125,12 @@ def encode_batch(batch: Batch) -> bytes:
         separators=(",", ":"),
     ).encode("utf-8")
     return BATCH_MAGIC + _HEADER.pack(len(body), zlib.crc32(body)) + body
+
+
+def batch_digest(raw: bytes) -> str:
+    """The identity of an encoded batch."""
+
+    return hashlib.sha256(raw).hexdigest()
 
 
 def decode_batch(raw: bytes) -> Batch | None:

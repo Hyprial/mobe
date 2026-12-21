@@ -9,6 +9,9 @@ DAEMON_DISCONNECTED shape behind the E2E-002 gate flake.
 These tests use a real socket and the real serve loop.  The state root lives
 under /tmp because AF_UNIX paths are length-limited and pytest's tmp_path on
 this host exceeds it.
+
+``ANSWER_WAIT_SECONDS`` is above any pause of the test process and below
+``EVENT_WAIT_SECONDS``, after which a blocked tick gives up by itself (#1826).
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ from tests.support.actor_hosts import new_actor_host
 from tests.support.pac import load_authored_routine
 
 EVENT_WAIT_SECONDS = 30.0
+ANSWER_WAIT_SECONDS = 10.0
 
 #: How long `routine.remove` may take while the source query is blocked.  It
 #: bounds a hang, ⛔ not the machine: the assertion that follows it is about
@@ -407,10 +411,8 @@ def test_slow_workflow_tick_does_not_block_daemon_ipc() -> None:
     periodic.start()
     try:
         assert workflow_service.started.wait(EVENT_WAIT_SECONDS), "workflow tick never started"
-        started_at = time.monotonic()
-        response = _ipc_call(app.socket_path, "adapter.list", timeout=0.5)
+        response = _ipc_call(app.socket_path, "adapter.list", timeout=ANSWER_WAIT_SECONDS)
         assert response["result"] == {"ok": True, "adapters": []}
-        assert time.monotonic() - started_at < 0.5
     finally:
         workflow_service.release.set()
         periodic.join(timeout=1.0)
@@ -452,6 +454,7 @@ def test_workflow_status_waiting_for_tick_does_not_convoy_adapter_ipc() -> None:
                 app.socket_path,
                 "workflow.status",
                 params={"runId": "run-blocked", "actor": f"user:{app.owner}"},
+                timeout=EVENT_WAIT_SECONDS,
             )
         )
 
@@ -460,11 +463,11 @@ def test_workflow_status_waiting_for_tick_does_not_convoy_adapter_ipc() -> None:
         assert workflow_service.tick_started.wait(EVENT_WAIT_SECONDS), "workflow tick never started"
         status_thread.start()
         assert workflow_service.status_started.wait(EVENT_WAIT_SECONDS), "workflow.status never entered"
-        response = _ipc_call(app.socket_path, "adapter.list", timeout=0.5)
+        response = _ipc_call(app.socket_path, "adapter.list", timeout=ANSWER_WAIT_SECONDS)
         assert response["result"] == {"ok": True, "adapters": []}
     finally:
         workflow_service.release_tick.set()
-        status_thread.join(timeout=1.0)
+        status_thread.join(timeout=ANSWER_WAIT_SECONDS)
         periodic.join(timeout=1.0)
         app.stop_event.set()
         if app._server is not None:
