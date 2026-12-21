@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""How product code outside the OrgFS adapter may use CRDT-backed documents (#1682).
-
-    check_crdt_access.py [--base-ref <full SHA>]
-    check_crdt_access.py --write-pruned-baseline --base-ref <full SHA>
-"""
 # Rules, all by AST over src/mobe, outside ADAPTER:
 # - R1 (blocks, no ledger): pycrdt is not imported, by statement or by a string argument of a call.
 # - R2 (ledger): an OrgFS write_text states its document kind, `blocks` or `atomic_json`. Without one the
@@ -22,6 +17,11 @@
 #
 # The ledger counts R2 and R3 per file. It only shrinks against the PR base, and stale rows fail. Each
 # run first checks its own controls. Exit codes: 0 pass, 1 violation, 2 bad input, 3 control failure.
+"""How product code outside the OrgFS adapter may use CRDT-backed documents (#1682).
+
+    check_crdt_access.py [--base-ref <full SHA>]
+    check_crdt_access.py --write-pruned-baseline --base-ref <full SHA>
+"""
 
 from __future__ import annotations
 
