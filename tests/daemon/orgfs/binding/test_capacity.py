@@ -7,6 +7,8 @@ import threading
 
 import pytest
 
+from mobe.core.app.application.messaging import orgfs_binding
+from mobe.core.edge.adapters.transport.transport import session_actor
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.kernel import ipc_errors
@@ -177,3 +179,11 @@ def test_a_declaration_that_finds_the_transport_full_is_reported_as_full(tmp_pat
         assert {info.space_id for info in node.runtime.facade.spaces()} == set(spaces)
     finally:
         node.close()
+
+
+def test_the_limits_are_those_of_the_transport_authority() -> None:
+    assert orgfs_binding.TRANSPORT_DECLARATIONS == session_actor.DEFAULT_DECLARATION_CAPACITY
+    assert (
+        orgfs_binding.TRANSPORT_CALLBACK_REGISTRATIONS
+        == session_actor.DEFAULT_CALLBACK_REGISTRATION_CAPACITY
+    )

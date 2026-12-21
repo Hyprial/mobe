@@ -31,7 +31,7 @@ from typing import Any, Protocol
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import announce_payload
-from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.runtime.ports import KeySpace
 from mobe.kernel import ipc_errors
 
 ANNOUNCE_WINDOW_SECONDS = 1.0

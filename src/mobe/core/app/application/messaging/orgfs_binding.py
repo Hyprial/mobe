@@ -1,3 +1,7 @@
+# Decision record (#1808, O1):
+# - The two limits are those of the transport authority.  It offers no public
+#   face for them, so they are named here and
+#   ``tests/daemon/orgfs/binding/test_capacity.py`` keeps them equal.
 """What the daemon tells OrgFS before it binds its spaces (#1808, O1)."""
 
 from __future__ import annotations
@@ -6,15 +10,14 @@ from collections.abc import Callable
 from typing import Any
 
 from mobe.core.app.composition.cells import CellSpaces
-from mobe.core.domain.cells.kinds.org.org_directory import is_org_acl_space, is_org_directory_space
-from mobe.core.edge.adapters.transport.transport.session_actor import (
-    DEFAULT_CALLBACK_REGISTRATION_CAPACITY,
-    DEFAULT_DECLARATION_CAPACITY,
-)
+from mobe.identity import is_org_acl_space, is_org_directory_space
+
+TRANSPORT_DECLARATIONS = 1024
+TRANSPORT_CALLBACK_REGISTRATIONS = 512
 
 
 def registration_room(
-    transport: Any, *, declarations: int = DEFAULT_DECLARATION_CAPACITY,
+    transport: Any, *, declarations: int = TRANSPORT_DECLARATIONS,
 ) -> Callable[[], tuple[int, int]] | None:
     """Free declarations and callback registrations; None for a transport without limits.
 
@@ -31,7 +34,7 @@ def registration_room(
         pool = callbacks()
         return (
             declarations - projection().registrations - pool.retired,
-            DEFAULT_CALLBACK_REGISTRATION_CAPACITY - pool.registrations,
+            TRANSPORT_CALLBACK_REGISTRATIONS - pool.registrations,
         )
 
     return room
@@ -52,4 +55,4 @@ def spaces_bound_first(fs: Any) -> tuple[str, ...]:
     return homes + orgs
 
 
-__all__ = ["registration_room", "spaces_bound_first"]
+__all__ = ["TRANSPORT_CALLBACK_REGISTRATIONS", "TRANSPORT_DECLARATIONS", "registration_room", "spaces_bound_first"]
