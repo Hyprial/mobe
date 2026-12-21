@@ -350,6 +350,38 @@ v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 - 启用 `membership` 时仍可独立运行。对每条入站连接，先通过 `inboundPeerKey` 获取经 Tailcat 认证的非零对端公钥，再对已连接的本机端点读取内核提供的服务端 PID（POSIX 同时核对 UID）。它必须是仍然存活、由操作系统在启动时确定的父 daemon；校验失败关闭，发出零字节。校验通过后才完整写入带有对端 `nodekey:` 的 PROXY v2 `0xE0` TLV 并双向转发，配对与 Bearer 鉴权仍由 daemon 移动准入层执行。
 - `mobile-unexpose`、`down` 和父控制通道关闭取消拨号、关闭监听和连接（包括正在写头的连接）并回收转发任务；失效的暴露不交付迟到的流。
 
+## 设备签名公钥
+
+边车在 `hello.capabilities` 宣告 `member-signing-key-v1`。设备把自己的签名公钥交给每台授权设备，
+授权设备只在带 `signingKeys` 的 [dm-roster](dm-roster.md#signing-keys) 中发布。没有这项声明时 daemon 不调用以下操作。
+
+```json
+{"v":8,"op":"signing-key-set","requestId":"k1","params":{"deviceUid":"<32 位小写十六进制>","publicKey":"<44 字符 base64>"}}
+{"v":2,"op":"member-signing-key","requestId":"k2","params":{"tailnetId":"root","deviceUid":"…","publicKey":"…"},"sender":{}}
+```
+
+- `signing-key-set` 只能从本机 stdio 调用，结果回显 `deviceUid` 和 `publicKey`。边车只把公钥放在内存里，不读密钥文件。重启后由 daemon 再交一次。
+- `member-signing-key` 是边车之间的控制操作，不能从 stdio 调用，结果回显 `deviceId`、`deviceUid`、`publicKey`。准入与远端 `dm-roster` 的成员检查相同：发送设备有效，两把节点公钥一致，实际连接的对端公钥等于成员行中已登记的那一把。不查邀请记录。没有成员行时返回 `MEMBER_UNKNOWN`，已撤销时返回 `MEMBER_REVOKED`。
+- 两种值都只接受一种写法：`deviceUid` 为 32 位小写十六进制，`publicKey` 为 32 字节的规范带填充 base64。
+
+授权设备把公钥存入 `<membershipStore>.signing-keys`，权限 0600，原子替换，内容相同时不写。提交不改变成员表和网络修订号，也不发出 `membership-changed`：
+
+```json
+{"schemaVersion":1,"tailnets":{"root":{"<deviceId>":{"deviceUid":"…","publicKey":"…"}}}}
+```
+
+- 每台设备一条，新的取代旧的。授权设备自己的公钥由本机边车直接写入。
+- 另一台有效设备已用同一个 `deviceUid` 或公钥时，比较两者成员行的 `owner`：相同则新提交接管并删除旧的那条，不同则返回 `MEMBER_CONFLICT` 并保留原有的。`owner` 不用于其他地方。
+- 文件缺失当作空。文件损坏也当作空，并在 stderr 记一行，边车照常启动。遗忘的网络和已撤销的设备在下次写文件时去掉。
+
+提交附在已有的名册刷新之后，没有新的定时器：
+
+- 从未提交、公钥变了，或距上次已满 60 次成功的刷新（约 1 小时）时提交。任何答复都算一次，包括拒绝。
+- 连不上时隔 1、2、4……次刷新再试，最多隔 60 次。每个网络的一轮提交最多 10 秒，各授权设备平分。
+- 公钥刚交到边车时，由已有的每秒检查立即提交。带参数的名册缺少本机当前的公钥，而该授权设备上次接受的正是这一把时，也立即重交，每次刷新最多一次。
+- 遗忘或离开网络时，清除该网络的提交记录。
+- 拒绝不记为该网络的错误，不影响私聊名册。旧授权设备返回 `BAD_REQUEST`，升级后在 1 小时内自动补上。
+
 ## 首次副本同步
 
 本地 `replica-allow {tailnetId, owner, peer}` 绑定核验申请中的账号与派生公钥，返回本机授权设备描述。

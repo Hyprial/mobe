@@ -35,3 +35,5 @@
 {"v":8,"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"org-space","spaceId":"org-space","inviteId":"invite-1","owner":"bob","deviceId":"laptop","peer":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
 {"v":7,"event":"exited"}
 {"v":8,"event":"membership-result","requestId":"expired","op":"invite-decisions","data":{"decisions":[{"inviteId":"expired-1","generation":"generation-1","tailnetId":"org-space","spaceId":"sub","state":"expired","owner":"","deviceId":"unexpected","peer":"","masterPublic":"","serverPublic":""}],"next":""}}
+{"v":8,"event":"membership-result","requestId":"k1","op":"signing-key-set","data":{"deviceUid":"0123456789abcdef0123456789abcdef","publicKey":""}}
+{"v":8,"event":"membership-result","requestId":"k1","op":"signing-key-set","data":{"deviceUid":"0123456789abcdef0123456789abcdef","publicKey":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=","deviceId":"d"}}

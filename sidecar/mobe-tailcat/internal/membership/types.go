@@ -1,4 +1,9 @@
 // Package membership owns durable tailnet membership. It never reads OrgFS.
+//
+// Signing keys: submitSigningKey calls exchange directly, because Execute would
+// record a refusal as an error of the network and stop direct messages.
+// Error.Remote marks a refusal the peer itself sent; only such a BAD_REQUEST means
+// an authority without signing keys, since the request was checked here first.
 package membership
 
 import (
@@ -11,9 +16,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"tailscale.com/types/key"
@@ -32,6 +39,7 @@ const Timeout = 30 * time.Second
 type Error struct {
 	Value  string
 	Detail *outbound.Detail
+	Remote bool
 }
 
 func (e *Error) Error() string { return e.Value }
@@ -118,6 +126,9 @@ type DMRoster struct {
 	ScopeRevision     string     `json:"scopeRevision"`
 	Revision          string     `json:"revision"`
 	Members           []dmMember `json:"members"`
+
+	SigningRevision string        `json:"signingRevision,omitempty"`
+	SigningKeys     *[]SigningKey `json:"signingKeys,omitempty"`
 }
 
 type AdmissionFetchParams struct {
@@ -457,6 +468,11 @@ type Manager struct {
 	admissionDescription AdmissionDescriptionProvider
 	proofKeys            redemptionKeys
 	suspended            map[string]bool
+	signingKey           *signingkeys.Key
+	keysPending          bool
+	keySchedule          signingkeys.Schedule
+	keyFile              *signingkeys.File
+	keyFileErr           error
 }
 
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
@@ -660,4 +676,228 @@ func (m *DecisionStore) checkInvite(conn net.Conn, r Request, peer string, serve
 	}
 	row.Confirmed = &Confirmation{row.Projection.Revision, p.Digest, row.Projection.ACL, row.ExpiresAtMs}
 	return m.consumeLocked(row, p.redeem(), s, peer, derive)
+}
+
+const (
+	signingKeySetOp    = "signing-key-set"
+	memberSigningKeyOp = "member-signing-key"
+	signingKeyBudget   = 10 * time.Second
+)
+
+type DMRosterParams struct {
+	TailnetID   string `json:"tailnetId"`
+	SpaceID     string `json:"spaceId"`
+	SigningKeys bool   `json:"signingKeys,omitempty"`
+}
+
+type SigningKeyParams struct {
+	TailnetID string `json:"tailnetId"`
+	DeviceUID string `json:"deviceUid"`
+	PublicKey string `json:"publicKey"`
+}
+
+func (p SigningKeyParams) key() signingkeys.Key {
+	return signingkeys.Key{DeviceUID: p.DeviceUID, PublicKey: p.PublicKey}
+}
+
+type SigningKey struct {
+	DeviceID  string `json:"deviceId"`
+	DeviceUID string `json:"deviceUid"`
+	PublicKey string `json:"publicKey"`
+}
+
+func (k SigningKey) key() signingkeys.Key {
+	return signingkeys.Key{DeviceUID: k.DeviceUID, PublicKey: k.PublicKey}
+}
+
+func (m *Manager) SigningKeyFileError() error { return m.keyFileErr }
+
+func (m *Manager) setSigningKey(r Request) (json.RawMessage, error) {
+	var key signingkeys.Key
+	_ = json.Unmarshal(r.Params, &key)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.poisoned {
+		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	if m.signingKey == nil || *m.signingKey != key {
+		m.signingKey, m.keysPending = &key, true
+	}
+	return bounded(key)
+}
+
+func (m *Manager) putSigningKeyLocked(tailnetID, deviceID string, key signingkeys.Key) error {
+	err := m.keyFile.Put(tailnetID, deviceID, key, func(tailnet, device string) (string, bool) {
+		tn := m.store.Tailnets[tailnet]
+		if tn == nil || tn.Closed || tn.Members[device].State != "active" {
+			return "", false
+		}
+		return tn.Members[device].Owner, true
+	})
+	switch err {
+	case nil:
+		return nil
+	case signingkeys.ErrConflict:
+		return fail("MEMBER_CONFLICT")
+	}
+	return fail("MEMBERSHIP_STORE_INVALID")
+}
+
+func (m *Manager) acceptSigningKey(r Request, peer string) (json.RawMessage, error) {
+	var p SigningKeyParams
+	_ = json.Unmarshal(r.Params, &p)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, err := m.localLocked(r, *r.Sender, peer, true); err != nil {
+		return nil, err
+	}
+	if err := m.putSigningKeyLocked(p.TailnetID, r.Sender.DeviceID, p.key()); err != nil {
+		return nil, err
+	}
+	return bounded(SigningKey{r.Sender.DeviceID, p.DeviceUID, p.PublicKey})
+}
+
+func signingRevision(tailnetID, spaceID string, keys []SigningKey) string {
+	digest := sha256.Sum256(marshal([]any{tailnetID, spaceID, keys}))
+	return hex.EncodeToString(digest[:])
+}
+
+func (m *Manager) addSigningKeysLocked(out *DMRoster) {
+	keys := []SigningKey{}
+	for _, row := range out.Members {
+		if key, ok := m.keyFile.Get(out.TailnetID, row.DeviceID); ok {
+			keys = append(keys, SigningKey{row.DeviceID, key.DeviceUID, key.PublicKey})
+		}
+	}
+	out.SigningKeys, out.SigningRevision = &keys, signingRevision(out.TailnetID, out.SpaceID, keys)
+	m.noteOwnKeyLocked(*out)
+}
+
+func (out DMRoster) checkSigningKeys() error {
+	if out.SigningKeys == nil {
+		if out.SigningRevision != "" {
+			return fail("BAD_REQUEST")
+		}
+		return nil
+	}
+	last, members := "", map[string]bool{}
+	for _, row := range out.Members {
+		members[row.DeviceID] = true
+	}
+	for _, key := range *out.SigningKeys {
+		if key.DeviceID <= last || !members[key.DeviceID] || !key.key().Valid() {
+			return fail("BAD_REQUEST")
+		}
+		last = key.DeviceID
+	}
+	if out.SigningRevision != signingRevision(out.TailnetID, out.SpaceID, *out.SigningKeys) {
+		return fail("BAD_REQUEST")
+	}
+	return nil
+}
+
+func (m *Manager) noteOwnKeyLocked(out DMRoster) {
+	if out.SigningKeys == nil || m.signingKey == nil {
+		return
+	}
+	want := SigningKey{m.self.DeviceID, m.signingKey.DeviceUID, m.signingKey.PublicKey}
+	if !slices.Contains(*out.SigningKeys, want) && m.keySchedule.Missing(out.TailnetID, out.AuthorityDeviceID, *m.signingKey) {
+		m.keysPending = true
+	}
+}
+
+func (m *Manager) keyedReadError(p DMRosterParams, pin Authority, err error) error {
+	var e *Error
+	if !p.SigningKeys || !errors.As(err, &e) || !e.Remote || e.Value != "BAD_REQUEST" {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.keySchedule.RefusesKeys(p.TailnetID, pin.DeviceID)
+	return fail("PEER_UPGRADE_REQUIRED")
+}
+
+func (m *Manager) takeKeysPending() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pending := m.keysPending
+	m.keysPending = false
+	return pending
+}
+
+func (m *Manager) submitPendingKeys(ctx context.Context) {
+	m.refreshMu.Lock()
+	defer m.refreshMu.Unlock()
+	m.mu.Lock()
+	ids := []string{}
+	for id := range m.store.Tailnets {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	for _, id := range ids {
+		workers.Add(1)
+		go func() { defer workers.Done(); m.submitSigningKey(ctx, id, false) }()
+	}
+}
+
+func (m *Manager) submitSigningKey(ctx context.Context, id string, refreshed bool) {
+	m.mu.Lock()
+	tn := m.store.Tailnets[id]
+	if tn == nil || tn.Closed || !m.valid(tn, time.Now()) {
+		m.mu.Unlock()
+		return
+	}
+	if refreshed {
+		m.keySchedule.Refreshed(id)
+	}
+	if m.signingKey == nil {
+		m.mu.Unlock()
+		return
+	}
+	key, self := *m.signingKey, m.self
+	due := []Authority{}
+	for _, pin := range tn.pins() {
+		if !m.keySchedule.Due(id, pin.DeviceID, key) {
+			continue
+		}
+		if isAuthority(pin, self) {
+			outcome := keyOutcome(m.putSigningKeyLocked(id, self.DeviceID, key))
+			m.keySchedule.Done(id, pin.DeviceID, key, outcome)
+			continue
+		}
+		due = append(due, pin)
+	}
+	m.mu.Unlock()
+
+	deadline := time.Now().Add(signingKeyBudget)
+	want := SigningKey{self.DeviceID, key.DeviceUID, key.PublicKey}
+	for i, pin := range due {
+		attempt, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(due)-i))
+		data, err := m.exchange(attempt, pin, Request{Op: memberSigningKeyOp, RequestID: randomToken(),
+			Params: marshal(SigningKeyParams{id, key.DeviceUID, key.PublicKey})}, self)
+		stop()
+		if ctx.Err() != nil {
+			return
+		}
+		var stored SigningKey
+		if err == nil && (json.Unmarshal(data, &stored) != nil || stored != want) {
+			err = fail("BAD_REQUEST")
+		}
+		m.mu.Lock()
+		m.keySchedule.Done(id, pin.DeviceID, key, keyOutcome(err))
+		m.mu.Unlock()
+	}
+}
+
+func keyOutcome(err error) signingkeys.Outcome {
+	var e *Error
+	switch {
+	case err == nil:
+		return signingkeys.Accepted
+	case errors.As(err, &e) && !e.Remote && (e.Value == "AUTHORITY_UNREACHABLE" || e.Value == "MEMBERSHIP_STORE_INVALID"):
+		return signingkeys.Unreached
+	}
+	return signingkeys.Refused
 }
