@@ -41,10 +41,10 @@ field is independent of this optional stage. Human output warns that the key is
 not active; JSON progress/warnings use stderr, never a second stdout object.
 
 > **Decided on 2026-12-21, not implemented yet** ([design](../../docs/design/roster-signing-keys-2026-12-21.md),
-> #1768). At start, the daemon will create this key only if no key exists at
-> all for a committed account with a provisioned device. A key in any state,
-> including `quarantined` and `retired`, will be left unchanged, and no login
-> credential will be read. Until this is implemented, only login and first
+> #1768). When its sidecar starts, the daemon will create this key only if no
+> key exists at all for a committed account with a provisioned device. A key in
+> any state, including `quarantined` and `retired`, will be left unchanged, and
+> no login credential will be read. Until this is implemented, only login and first
 > device provisioning create the key.
 
 User-key storage requires POSIX uid, no-follow/nonblocking file flags and flock.
