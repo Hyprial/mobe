@@ -52,8 +52,6 @@ def retry_member_delivery(
     def operation() -> Any:
         if not accept_possible_duplicate:
             raise services.CliError(codes.INVALID_ARGUMENT, "Native injection may happen twice; pass --accept-possible-duplicate to authorize.")
-        if services.runtime.worker_session_binding() is not None:
-            raise services.CliError(codes.CALLER_NOT_AUTHORIZED, "Delivery retry requires a local operator.")
         return services.runtime.request("message.member_delivery.retry", {
             "recipient": recipient, "member": member, "deliveryId": delivery_id,
             "expectedAttempt": expected_attempt, "acceptPossibleDuplicate": True,

@@ -43,6 +43,7 @@ const NO_PROXY_AT_ERR = '已清除包含凭据的排除地址，排除地址不�
 const MODE_LABELS: Readonly<Record<DaemonProxyMode, string>> = { auto: '自动', off: '关闭', custom: '自定义' };
 const READ_ERRORS: Readonly<Record<string, string>> = {
   CALLER_NOT_AUTHORIZED: '当前会话没有读取本机代理设置的权限，请在本机操作入口重试。',
+  LOCAL_OPERATOR_REQUIRED: '当前会话没有读取本机代理设置的权限，请在本机操作入口重试。',
   SERVICE_UNAVAILABLE: '代理配置存储当前无法读取，请检查本机服务状态后重新读取。',
   DAEMON_PROXY_RESULT_INVALID: '代理设置返回格式异常，请稍后重新读取。',
 };
@@ -52,6 +53,7 @@ const SOURCE_HINTS: Readonly<Record<string, string>> = {
   custom: '当前来源：自定义 HTTP 代理。',
   unavailable: '当前来源：未生效（检测到无效代理，不会回退直连）。',
 };
+const isRefused = (code: string) => code === 'CALLER_NOT_AUTHORIZED' || code === 'LOCAL_OPERATOR_REQUIRED';
 const hasAt = (v: string) => v.includes('@');
 const parseNoProxy = (raw: string) => raw.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean);
 const sourceHintFor = (s: DaemonProxySettings) =>
@@ -72,15 +74,16 @@ function writeErrorFeedback(error: unknown, action: 'save' | 'reset', mode: Daem
   }
   const msg = err.code === 'INVALID_ARGUMENT'
     ? (mode === 'custom' ? '代理设置格式不符合要求，请检查代理地址与排除地址后重试。' : '排除地址格式不符合要求，请检查后重试。')
-    : err.code === 'CALLER_NOT_AUTHORIZED' ? '当前会话没有修改本机代理设置的权限，请在本机操作入口重试。'
+    : isRefused(err.code) ? '当前会话没有修改本机代理设置的权限，请在本机操作入口重试。'
     : err.code === 'SERVICE_UNAVAILABLE' ? '代理配置存储当前无法写入，原有配置已保留，请检查本机服务状态后重新读取。'
     : `${verb}代理设置失败，当前草稿已保留，请稍后重试。`;
-  return { kind: 'write-error', tone: 'danger', message: msg, offerReload: canReload && err.code !== 'INVALID_ARGUMENT' && err.code !== 'CALLER_NOT_AUTHORIZED' };
+  return { kind: 'write-error', tone: 'danger', message: msg, offerReload: canReload && err.code !== 'INVALID_ARGUMENT' && !isRefused(err.code) };
 }
 
 const TEST_ERRORS: Readonly<Record<string, string>> = {
   DAEMON_PROXY_RESULT_INVALID: '连接测试返回结果异常或与当前已保存修订不一致，请重新读取设置后再试。',
   CALLER_NOT_AUTHORIZED: '当前会话没有测试本机代理连接的权限，请在本机操作入口重试。',
+  LOCAL_OPERATOR_REQUIRED: '当前会话没有测试本机代理连接的权限，请在本机操作入口重试。',
   SERVICE_UNAVAILABLE: '当前无法执行连接测试（可能处于网络隔离、策略未生效或本机已有测试正在进行），请稍后重试。',
   INVALID_ARGUMENT: '连接测试请求参数无效，请重新读取设置后再试。',
 };

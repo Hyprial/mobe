@@ -16,7 +16,6 @@ from tests.support.identity.cell_runtime import registry_cell_runtime
 from tests.identity.agents.home.roots.lifecycle.support import (
     _application, _isolated_environment as _isolated_environment,
 )
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 @pytest.fixture
@@ -114,7 +113,7 @@ def test_direct_name_and_worker_identity_cannot_execute(app):
     assert refused.value.code == "INVALID_ARGUMENT"
     with pytest.raises(DaemonRequestError) as refused:
         app.handle("management.adapter.remove.preview", {"name": "app"}, _trusted_message_origin="worker")
-    assert refused.value.code == "CALLER_NOT_AUTHORIZED"
+    assert refused.value.code == "LOCAL_OPERATOR_REQUIRED"
     assert app._harnesses.events == []
 
 

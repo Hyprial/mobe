@@ -7,8 +7,10 @@ use an isolated synthetic owner and empty container-only home/state; neither
 mode mounts or reads the host's mobe home, daemon socket, or credentials.
 
 Requirements: Docker, Git, Make, `tar`, access to the repository's `origin`, and
-network access for the image's locked Python/npm dependencies on first build.
-The host does not need Node, npm, uv, or a running mobe daemon.
+network access for the image's locked Python/npm/Cargo dependencies on first
+build. The host does not need Node, npm, uv, Rust, or a running mobe daemon.
+The image compiles the native actor engine from the committed `crates/` with
+Rust 1.93.1, because the daemon does not start without it.
 
 ```sh
 cd /home/lenovo/doer/repos/mobe-gui-docker-20261109

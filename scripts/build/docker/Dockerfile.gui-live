@@ -1,5 +1,13 @@
 FROM ghcr.io/astral-sh/uv:0.8.15 AS uv
 
+FROM rust:1.93.1-bookworm AS native
+COPY --from=uv /uv /usr/local/bin/
+WORKDIR /src
+COPY pyproject.toml ./
+COPY crates ./crates
+COPY src/mobe/cli/packaging ./src/mobe/cli/packaging
+RUN uv run --no-project --python 3.12 python src/mobe/cli/packaging/native_editable.py build
+
 FROM node:24-bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -19,7 +27,9 @@ RUN git init -q \
     && git config user.name 'GUI debug' \
     && git add . \
     && git commit -qm 'isolated GUI debug source'
-RUN MOBE_BUILD_SKIP_NATIVE=1 uv sync --frozen --no-dev --python 3.12
+COPY --from=native --chown=10001:10001 /src/src/mobe/_core/ /opt/mobe/source/src/mobe/_core/
+RUN uv sync --frozen --no-dev --python 3.12
+RUN .venv/bin/python -c 'import mobe._core.actors as engine; print("native engine ABI", engine.ENGINE_ABI_VERSION)'
 RUN npm --prefix gui ci --ignore-scripts
 
 EXPOSE 4174

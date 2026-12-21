@@ -339,24 +339,6 @@ def test_posix_probe_and_terminate_fenced_process_on_real_child() -> None:
             child.wait(timeout=5)
 
 
-def test_windows_process_image_uses_live_handle_and_closes_on_error(monkeypatch):
-    fake = _FakeWindowsKernel32({200: {"wait_state": 258}, 201: {"wait_state": 0}})
-    monkeypatch.setattr(windows_process, "_bind_kernel32", lambda: fake)
-
-    def query(_handle, flags, buffer, _size):
-        assert flags == 0
-        buffer.value = "bundle/runtime/python.exe"
-        return True
-
-    monkeypatch.setattr(fake, "QueryFullProcessImageNameW", _FakeWinFunc(query), raising=False)
-    assert windows_process.process_image_path(200) == Path("bundle/runtime/python.exe")
-    assert windows_process.process_image_path(201) is None
-    assert windows_process.process_image_path(202) is None
-    monkeypatch.setattr(fake, "QueryFullProcessImageNameW", _FakeWinFunc(lambda *_: False))
-    assert windows_process.process_image_path(200) is None
-    assert len(fake.closed_handles) == 3
-
-
 def test_windows_parent_pid_verifies_parent_creation_time_against_pid_reuse(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import typer
 
-from mobe.cli.commands.common.support import require_operator_shell
-
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.output import CliResult
@@ -19,7 +17,6 @@ def _run(method: str, params: dict, json_output: bool) -> None:
     services = get_services()
 
     def operation() -> CliResult:
-        require_operator_shell(services, "user key")
         result = services.runtime.request(method, params)
         return CliResult(
             {"ok": True, **result},

@@ -24,7 +24,6 @@ import typer
 from mobe.cli.commands.agent.provider.commands import (
     OWNER_SECRET_CAP_BYTES,
     read_owner_secret,
-    refuse_owner_key_in_worker_shell,
     run_owner_key_request,
 )
 from mobe.cli.commands.common.groups import group
@@ -120,7 +119,6 @@ def login(
     services = get_services()
 
     def operation() -> Any:
-        refuse_owner_key_in_worker_shell(services)
         if from_stdin:
             raise services.CliError(
                 codes.INVALID_ARGUMENT, "--subscription signs in on a web page; --stdin is for API keys"
