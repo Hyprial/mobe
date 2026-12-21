@@ -37,6 +37,7 @@ from mobe.kernel import (
     DAEMON_EXIT_BACKSTOP_SECONDS,
     TURN_HOOK_CLOSE_TIMEOUT_SECONDS,
 )
+from mobe.core.app.application.messaging.subscription import close_agent_directory
 from mobe.core.app.configuration.identity import (
     classify_target_identity,
 )
@@ -520,12 +521,11 @@ class _ShutdownMixin:
             if not self._member_turn_cadence.close(5.0):
                 raise RuntimeError("member turn recovery did not drain before inbox teardown")
             self._member_turn_cadence = None
+        attempt(lambda: close_agent_directory(self, timeout=dict(_CLOSE_STEP_BUDGETS)["agent-directory-revision"]), "agent-directory-revision")
         if self._dispatch_cadence is not None:
             cadence = self._dispatch_cadence
             if not cadence.close(5.0):
-                raise RuntimeError(
-                    "dispatch runtime did not drain; refusing unsafe domain teardown"
-                )
+                raise RuntimeError("dispatch runtime did not drain; refusing unsafe domain teardown")
             self._dispatch_cadence = None
         org_maintenance = getattr(self, "_org_maintenance_cadence", None)
         if org_maintenance is not None:

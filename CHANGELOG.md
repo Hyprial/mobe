@@ -27,6 +27,7 @@ All notable changes to mobe are documented here.
 - 已进入个人 Agent 对话的用户可以从会话中直接新建群聊（#1215、#1269）。
 - 手机可以连接 Windows 电脑（#1294）。
 - 新增 `mobe --version`（同 `mobe version`）和 `mobe config get`，可读回 `mobe config set` 写入的设置（#1470）。
+- `daemon.subscribe` 新增可选参数 `agents`。打开后，Agent 目录有变化时会收到一条提示，不必定时重读 `agent.list`；不带此参数的客户端和手机端不受影响（#1543）。
 
 ### Changed
 

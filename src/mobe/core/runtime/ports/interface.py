@@ -113,9 +113,11 @@ from .inbox_watch import (
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .observation import (
+    AgentDirectoryNotice,
     LifecycleObservationOwner,
     LifecycleObservationProjection,
     LifecycleObservationReader,
+    ignore_agent_directory_notice,
 )
 from .platform.values import (
     AdapterInstanceRef,
@@ -469,6 +471,7 @@ __all__ = [
     "HarnessLifecycleTerminalized",
     "LifecycleKind",
     "LifecycleMutationFailed",
+    "AgentDirectoryNotice",
     "LifecycleObservationOwner",
     "LifecycleObservationProjection",
     "LifecycleObservationReader",
@@ -773,4 +776,5 @@ __all__ = [
     "pi_effective_model_selection", "pi_model_args", "pi_model_definitions",
     "pi_provider_environment", "require_deepseek_key", "split_effort_args",
     "validate_endpoint", "validate_key", "validate_model_selection", "with_reasoning_effort",
+    "ignore_agent_directory_notice",
 ]

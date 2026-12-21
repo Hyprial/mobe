@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol, Self
 
@@ -62,6 +62,8 @@ class RunFacts:
     known: bool = False
     running: bool = False
     contact_current: bool = True
+    contact_left_ms: int | None = field(default=None, compare=False, kw_only=True)
+    contact_source: str | None = field(default=None, compare=False, kw_only=True)
     conflict: bool = False
     resync_required: bool = False
     scope: RunScope = "whole-session"

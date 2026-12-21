@@ -138,3 +138,47 @@ def test_stream_first_frame_heartbeat_and_disconnect(server, monkeypatch, params
     assert peer.sent[0]["params"] == {"from": ACTOR, **params} and peer.sent[0]["serverStream"] is True
     assert set(peer.sent[0]) == {"version", "id", "method", "params", "serverStream"}
     assert peer.closed.is_set()
+
+
+def test_an_agents_hint_passes_frame_validation_and_the_opt_in_is_relayed(server, monkeypatch):
+    from mobe.gui.request.request_http import streams
+
+    class AgentsPeer(Peer):
+        def sendall(self, data):
+            request = json.loads(data)
+            self.sent.append(request)
+            head = {"version": 1, "id": request["id"]}
+            state = {"epoch": "daemon-epoch-1", "phase": "serving"}
+            for frame in ({"type": "reset", "reason": "open", "seq": 1, **state}, {"type": "agents", "seq": 2, **state}):
+                self.frames.append(json.dumps({**head, "result": frame}).encode() + b"\n")
+            self.frames.append(json.dumps({**head, "heartbeat": True}).encode() + b"\n")
+
+    peer = AgentsPeer()
+    monkeypatch.setattr(streams, "connect_local_ipc", lambda *args, **kw: peer)
+    messages = []
+
+    async def drive():
+        queue = asyncio.Queue()
+        body = json.dumps({"agents": True}).encode()
+        await queue.put({"type": "http.request", "body": body})
+        headers = {"host": "localhost", "authorization": "Bearer " + server.token, "content-length": str(len(body)),
+                   "accept": "text/event-stream", "content-type": "application/json",
+                   "x-mobe-catalog-digest": server.current_view().http_contract_digest}
+        scope = {"type": "http", "http_version": "1.1", "path": PATH, "query_string": b"", "method": "POST",
+                 "scheme": "http", "headers": [(key.encode(), value.encode()) for key, value in headers.items()]}
+
+        async def send(message):
+            messages.append(message)
+            if message.get("body") == b": ping\n\n":
+                await queue.put({"type": "http.disconnect"})
+
+        await asyncio.wait_for(server.asgi_app()(scope, queue.get, send), 2)
+
+    asyncio.run(drive())
+    assert messages[0]["status"] == 200
+    assert messages[2]["body"].startswith(b"event: agents\ndata: ")
+    assert json.loads(messages[2]["body"].split(b"data: ", 1)[1]) == {
+        "type": "agents", "seq": 2, "epoch": "daemon-epoch-1", "phase": "serving",
+    }
+    assert peer.sent[0]["params"] == {"from": ACTOR, "agents": True}
+    assert set(peer.sent[0]) == {"version", "id", "method", "params", "serverStream"}

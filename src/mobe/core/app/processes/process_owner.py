@@ -15,6 +15,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass, field, replace
+from functools import partial
 from uuid import uuid4
 
 from mobe.kernel import ActorSpec, AdmissionResult, ipc_errors
@@ -24,6 +25,7 @@ from mobe.core.runtime.ports import (
     HarnessDelivery,
     ProcessFactsObserved as ProcessFactsObserved,
     StreamingHarnessProcess,
+    ignore_agent_directory_notice,
     )
 from mobe.kernel  import (
     ProcessLivenessProbeError,
@@ -94,6 +96,9 @@ class WorkerChannelFacts:
     session_ref: str | None
 
 
+_CONTACT_MS = 5000
+
+
 @dataclass(frozen=True, slots=True)
 class ProcessFacts:
     running: bool
@@ -152,12 +157,13 @@ class _ProcessOwnerClosed(RuntimeError):
 class ProcessOwner:
     def __init__(
         self, process, *, capacity=32, timeout=65.0, poll_interval=0.5, observer=None,
-        actor_host=None,
+        actor_host=None, directory_notice=None,
     ):
         if actor_host is None:
             raise ValueError("process owner requires an actor host")
         self.process_token = uuid4().hex
         self._observer = observer
+        self._directory_notice = directory_notice or ignore_agent_directory_notice
         self._process = process  # private to bootstrap and the I/O executor
         self._facts = self._read_facts()
         self._guard = threading.Lock()
@@ -353,6 +359,7 @@ class ProcessOwner:
             if pending is None:
                 return
             command, reply = pending
+            changed = outcome is not None and _directory_change(self._facts, outcome.facts)
             if outcome is not None:
                 self._facts = outcome.facts
                 reply.value = outcome.value
@@ -360,6 +367,8 @@ class ProcessOwner:
             reply.error = self._errors.pop(operation_id, error)
             if isinstance(command, PollFacts):
                 self._poll_pending = False
+            if changed:
+                self._directory_notice()
             reply.ready.set()
         if outcome is not None and self._observer is not None:
             try:
@@ -453,9 +462,14 @@ class ProcessOwner:
 
     def read_run_facts(self):
         facts = self.facts()
-        if time.monotonic_ns() // 1_000_000 - facts.run_observed_monotonic_ms > 5000:
+        left = _contact_left_ms(facts)
+        if left <= 0:
             return replace(facts.run_facts, known=False, contact_current=False)
-        return facts.run_facts
+        return replace(facts.run_facts, contact_left_ms=left)
+
+    def contact_left_ms(self):
+        """Milliseconds until contact lapses without another poll; zero once it has (#1543)."""
+        return max(0, _contact_left_ms(self.facts()))
 
     @property
     def running(self):
@@ -556,6 +570,8 @@ class StreamingProcessOwner(ProcessOwner):
     def __init__(self, process, **options):
         self._read_turn_ids = getattr(process, "active_delivery_ids", None)
         super().__init__(process, **options)
+        if callable(bind := getattr(process, "bind_directory_notice", None)):
+            bind(self._directory_notice)
 
     def active_delivery_ids(self) -> tuple[str, ...]:
         """Use the live turn projection without queuing I/O or polling cached status."""
@@ -583,7 +599,28 @@ class StreamingProcessOwner(ProcessOwner):
         return self._call(SteerTurn(delivery_id, timeout), timeout + 1.0)
 
 
-def own_process(process, *, observer=None, actor_host=None):
+def _contact_left_ms(facts):
+    return facts.run_observed_monotonic_ms + _CONTACT_MS + 1 - time.monotonic_ns() // 1_000_000
+
+
+def _directory_change(before, after):
+    """Whether a poll can change an ``agent.list`` row (#1543).
+
+    Every poll restamps its observation time and a streaming turn advances its last
+    activity; neither alone is a change.  A first activity is one, and so is contact
+    resuming after it lapsed.
+    """
+    if after.run_observed_monotonic_ms - before.run_observed_monotonic_ms > _CONTACT_MS:
+        return True
+    before, after = (
+        replace(facts, run_observed_monotonic_ms=0, run_facts=replace(
+            facts.run_facts, last_activity_at_ms=None if facts.run_facts.last_activity_at_ms is None else 0))
+        for facts in (before, after)
+    )
+    return before != after
+
+
+def own_process(process, *, observer=None, actor_host=None, actor=None, directory_notice=None):
     if isinstance(process, ProcessOwner):
         return process
     cls = (
@@ -591,4 +628,12 @@ def own_process(process, *, observer=None, actor_host=None):
         if isinstance(process, StreamingHarnessProcess)
         else ProcessOwner
     )
-    return cls(process, observer=observer, actor_host=actor_host)
+    notice = None if directory_notice is None else partial(directory_notice, actor)
+    return cls(process, observer=observer, actor_host=actor_host, directory_notice=notice)
+
+
+def reporting_own_process(app):
+    """``own_process`` whose process facts and turns report to the app's agent directory (#1543)."""
+    from mobe.core.app.application.messaging.subscription import notify_agent_directory
+
+    return partial(own_process, directory_notice=partial(notify_agent_directory, app))

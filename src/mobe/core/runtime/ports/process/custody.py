@@ -81,6 +81,7 @@ class ProcessOwnerFactory(Protocol):
         *,
         observer: Callable[[str, object], object] | None = None,
         actor_host: object = None,
+        actor: str | None = None,
     ) -> object: ...
 
 

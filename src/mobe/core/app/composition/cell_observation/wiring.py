@@ -36,12 +36,17 @@ class CellObservationView:
         self._lock = threading.RLock()
         self._closed = False
         self._runs = RunProjection(capacity)
+        self.row_deadlines: dict[str, tuple[int | None, tuple[str, int] | None]] = {}
         self._policies = policies or RunPolicies.from_payload({})
 
     def attach_harnesses(self, projection) -> None:
         """Composition-only wiring, not a consumer operation or custody transfer."""
         with self._lock:
             self._harnesses = projection
+
+    def contact_left_ms(self, source: str) -> int | None:
+        harnesses = self._harnesses
+        return None if harnesses is None else harnesses.contact_left_ms(source)
 
     def attach_coordinator(self, coordinator) -> None:
         with self._lock:

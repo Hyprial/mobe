@@ -47925,6 +47925,13 @@
           "content": {
             "application/json": {
               "examples": {
+                "agents": {
+                  "description": "Reread the agent directory",
+                  "summary": "agents",
+                  "value": {
+                    "agents": true
+                  }
+                },
                 "catalog": {
                   "description": "Check the pinned catalog",
                   "summary": "catalog",
@@ -47958,6 +47965,9 @@
                     "conversationId": "c.conversationoneaaaaaaaaaaa"
                   },
                   {
+                    "agents": true
+                  },
+                  {
                     "conversationId": "c.conversationoneaaaaaaaaaaa"
                   },
                   {}
@@ -47970,6 +47980,10 @@
                   "type": "object"
                 },
                 "properties": {
+                  "agents": {
+                    "default": false,
+                    "type": "boolean"
+                  },
                   "conversationId": {
                     "pattern": "^[cg]\\.[a-z2-7]{26}$",
                     "type": "string"
@@ -48007,6 +48021,12 @@
                       "seq": 2,
                       "type": "history",
                       "version": "v2"
+                    },
+                    {
+                      "epoch": "example-epoch",
+                      "phase": "serving",
+                      "seq": 2,
+                      "type": "agents"
                     },
                     {
                       "epoch": "example-epoch",
@@ -48138,6 +48158,40 @@
                         "version"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "epoch": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "phase": {
+                          "enum": [
+                            "bootstrap",
+                            "restoring",
+                            "serving",
+                            "reconciled"
+                          ],
+                          "type": "string"
+                        },
+                        "seq": {
+                          "maximum": 9007199254740991,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "type": {
+                          "const": "agents",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "seq",
+                        "epoch",
+                        "phase"
+                      ],
+                      "type": "object"
                     }
                   ],
                   "properties": {
@@ -48177,7 +48231,8 @@
                       "enum": [
                         "reset",
                         "catalog",
-                        "history"
+                        "history",
+                        "agents"
                       ],
                       "type": "string"
                     },
@@ -48339,6 +48394,20 @@
               "seq": 2,
               "type": "history",
               "version": "v2"
+            }
+          },
+          {
+            "description": "Reread the agent directory",
+            "kind": "success",
+            "name": "agents",
+            "params": {
+              "agents": true
+            },
+            "result": {
+              "epoch": "example-epoch",
+              "phase": "serving",
+              "seq": 2,
+              "type": "agents"
             }
           },
           {
@@ -156365,6 +156434,10 @@
           "type": "object"
         },
         "properties": {
+          "agents": {
+            "default": false,
+            "type": "boolean"
+          },
           "conversationId": {
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
             "type": "string"
@@ -156507,6 +156580,40 @@
               "version"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "epoch": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "phase": {
+                "enum": [
+                  "bootstrap",
+                  "restoring",
+                  "serving",
+                  "reconciled"
+                ],
+                "type": "string"
+              },
+              "seq": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "const": "agents",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "epoch",
+              "phase"
+            ],
+            "type": "object"
           }
         ],
         "properties": {
@@ -156546,7 +156653,8 @@
             "enum": [
               "reset",
               "catalog",
-              "history"
+              "history",
+              "agents"
             ],
             "type": "string"
           },
@@ -156589,6 +156697,20 @@
             "seq": 2,
             "type": "history",
             "version": "v2"
+          }
+        },
+        {
+          "description": "Reread the agent directory",
+          "kind": "success",
+          "name": "agents",
+          "params": {
+            "agents": true
+          },
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "seq": 2,
+            "type": "agents"
           }
         },
         {
