@@ -7,11 +7,10 @@ Decision notes (phase A final integration, acceptance open issue for S3):
   by ``cell_runtime(app)`` right after a runtime is published; it never
   composes the runtime itself, so a daemon boot still performs no cell write
   until a consumer asks for a cell.
-- Three triggers, one reconcile: the attach itself (every agent existing at
-  composition), the agent directory's ``on_mutation`` port (an agent created
-  later, on the agent actor thread after its projection moved), and the
-  runtime's ``on_index`` hook (a catch-all for a registry change that did not
-  pass through the agent actor, such as a transfer landing row).
+- Three triggers: the attach itself (every agent existing at composition), the
+  agent directory's ``on_mutation`` port (the agents an event names, on the
+  agent actor thread after its projection moved), and the runtime's
+  ``on_cells_changed`` hook (the agents whose cell was replaced).
 - The reconcile reads only the in-memory agent projection
   (``app.agents.list()``) and calls ``CellRuntime.ensure``, which commits to
   the local cell cache and kicks the runtime thread; OrgFS is reached only
@@ -90,25 +89,41 @@ Decision notes (KP-235, t1rd 2026-12-07):
   at 8 members and 534 ms at 64, about 8 mutations per ``agent start``, so
   at 64 members 4.8 s of the 4.0 s CLI start and its create went to it, and
   86 s of the 120 s spent in 64 starts.
-- A mutation that names no agent still runs the full pass, and so does any
-  mutation while a retry is pending: an earlier pass left agents behind, and
-  the next trigger has always been what catches them up.  Attach, the
-  cell runtime's ``on_index`` hook and the retry timer keep the full pass:
-  they are the catch-alls for changes that did not come through the agent
-  actor, and none of them runs on the agent actor thread.
-- A named agent that is gone is left alone: nothing is registered for it,
-  and the full passes still see the directory as it is.
-- A deferred outcome schedules the retry as before; a success does not reset
-  the retry backoff, because other agents may still be pending.
+- A named agent that is gone is left alone: nothing is registered for it.
+
+Decision notes (#1665, docs/design/group-share-incremental-2026-12-21.md §4):
+
+- ``reconcile_changed`` receives every actor an event affects and whether it
+  changed anything.  Unchanged events are ignored here, at the registrar's own
+  subscription: other readers of the same events still need them.
+- A full pass runs only at attach, when the directory's agent set moved and no
+  event named the agents (a migration landing), when a changed event names
+  nobody (a defect of that event), and to repay a failed directory read.  The
+  directory counts each agent added or removed; the registrar compares that
+  count with the changes the named agents explain (``_moved``).
+- Every full pass after the attach that finds an agent needing registration is
+  counted in ``fallbacks`` and logged ``cell.reconcile_fallback_found`` with
+  its source; a changed event that names nobody is counted always.  An agent
+  created while the cell runtime thread is notifying may be found by that
+  thread first, so a rare ``agent-set`` count is not by itself a missed event.
+- ``cells_changed`` replaces the ``on_index`` full pass.  It compares the
+  content of each changed cell with the content its last settled reconcile
+  ended on, so the registrar's own writes wake nothing.  Revisions are not
+  compared: a replica of the same revision with a later time can win with
+  other content.
+- Retries repeat only what is owed: the deferred agents, or one full pass
+  after a failed directory read.  A newly deferred agent restarts the backoff.
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from typing import Any
 
 from mobe.core.domain.cells.agent_templates import template_cell_params
+from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.model import Cell, CellError
 from mobe.core.domain.cells.ports import CellRuntimePort
 from mobe.core.domain.cells.structure import (
@@ -130,6 +145,11 @@ from mobe.core.runtime.harness.turn_delivery.channel.templates import (
 )
 
 REGISTRATION_FAILED_EVENT = "cell.agent_registration_failed"
+FALLBACK_EVENT = "cell.reconcile_fallback_found"
+ATTACH = "attach"
+AGENT_SET = "agent-set"
+UNNAMED = "unnamed"
+RETRY = "retry"
 RETRY_BASE_S = 1.0
 RETRY_MAX_S = 60.0
 RECORDED = "recorded"
@@ -142,6 +162,26 @@ SEED_TEMPLATE = "managed-worker"
 SEED_WAIT_S = 2.0
 
 HarnessOf = Callable[[Any, str], "str | None"]
+
+
+@dataclass(frozen=True, slots=True)
+class _Settled:
+    """How one agent's cell was last left; ``cell`` is the content compared later."""
+
+    actor: str
+    key: str | None
+    outcome: str
+    cell: Cell | None
+
+
+def _same_content(left: Cell | None, right: Cell | None) -> bool:
+    """Whether two copies of one cell differ at most in revision and time."""
+
+    if left is None or right is None or left is right:
+        return left is right
+    return encode(left) == encode(
+        replace(right, revision=left.revision, updated_at_ms=left.updated_at_ms)
+    )
 
 
 class AgentCellRegistrar:
@@ -159,67 +199,130 @@ class AgentCellRegistrar:
         self._logger = logger
         self._harness_of = harness_of
         self._lock = threading.Lock()
-        self._handled: dict[str, tuple[str, str]] = {}
+        self._settled: dict[str, _Settled] = {}
+        self._known: dict[str, str] = {}
+        self._agent_set: int | None = None
+        self._owed: set[str] = set()
+        self._owe_all = False
+        self.fallbacks: dict[str, int] = {}
         self._detachers: list[Callable[[], None]] = []
         self._retry: threading.Timer | None = None
         self._delay = RETRY_BASE_S
         self._closed = False
 
-    def reconcile(self, _generation: int | None = None) -> int:
+    def reconcile(self, source: str = ATTACH) -> int:
         """Reconcile every agent not in step yet; returns how many cells were registered."""
 
         with self._lock:
-            try:
-                agents = tuple(self._agents.list())
-            except Exception as error:  # noqa: BLE001 - the directory never breaks cells
-                self.failed(None, error)
-                self._after(pending=True)
-                return 0
-            registered = 0
-            pending = False
-            for agent in agents:
-                count, deferred = self._reconcile_one(agent)
-                registered += count
-                pending = pending or deferred
-            self._after(pending=pending)
+            registered = self._full(source)
+            self._after()
             return registered
 
-    def reconcile_changed(self, actor: str | None = None) -> int:
-        """Reconcile the agent a mutation names, or every agent when it names none.
+    def reconcile_changed(self, actors: tuple[str, ...], changed: bool) -> int:
+        """Reconcile the agents a changed event names; an unchanged event costs one comparison."""
 
-        While a retry is pending the full pass runs instead: an earlier pass
-        left agents behind, and the next trigger is what catches them up.
-        """
-
-        if actor is None:
-            return self.reconcile()
         with self._lock:
-            catch_up = self._retry is not None
-        if catch_up:
-            return self.reconcile()
-        with self._lock:
-            try:
-                agent = self._read(actor)
-            except Exception as error:  # noqa: BLE001 - the directory never breaks cells
-                self.failed(None, error)
-                self._after(pending=True)
+            if self._closed or (not changed and self._agent_set is None):
                 return 0
-            if agent is None:
-                return 0
-            registered, deferred = self._reconcile_one(agent)
-            if deferred:
-                self._after(pending=True)
-            return registered
+            if changed and not actors:
+                registered = self._full(UNNAMED)
+                self._after()
+                return registered
+            return self._named(actors if changed else ())
 
-    def _reconcile_one(self, agent: Any) -> tuple[int, bool]:
+    def cells_changed(self, cell_ids: Iterable[str]) -> int:
+        """Reconcile the agents whose cell content is not what the registrar left."""
+
+        with self._lock:
+            if self._closed:
+                return 0
+            index = self._runtime.index()
+            actors = tuple(
+                left.actor
+                for cell_id in sorted(cell_ids)
+                if (left := self._settled.get(cell_id)) is not None
+                and (left.key is None or not _same_content(left.cell, index.get(cell_id)))
+            )
+            return self._named(actors)
+
+    def _named(self, actors: tuple[str, ...]) -> int:
+        """Reconcile *actors*, or everyone when the agent set moved by more than they explain."""
+
         try:
-            if self._current(agent):
-                return 0, False
+            revision = self._agents.agent_set_revision()
+            agents = {actor: self._read(actor) for actor in actors}
+        except Exception as error:  # noqa: BLE001 - the directory never breaks cells
+            self.failed(None, error)
+            self._owe_all = True
+            self._after()
+            return 0
+        if self._moved(revision, agents):
+            registered = self._full(AGENT_SET)
+        else:
+            registered = 0
+            for actor, agent in agents.items():
+                if agent is None or agent.actor != actor:
+                    self._owed.discard(actor)
+                if agent is not None:
+                    registered += self._reconcile_one(agent)
+        self._after()
+        return registered
+
+    def _moved(self, revision: int, agents: dict[str, Any]) -> bool:
+        if self._agent_set is None:
+            return True
+        explained = 0
+        for name, agent in agents.items():
+            actor = name if agent is None else agent.actor
+            before = self._known.get(actor)
+            now = None if agent is None else agent.agent_id
+            if before != now:
+                explained += (before is not None) + (now is not None)
+                if now is None:
+                    self._known.pop(actor, None)
+                else:
+                    self._known[actor] = now
+        moved = revision - self._agent_set != explained
+        self._agent_set = revision
+        return moved
+
+    def _full(self, source: str) -> int:
+        try:
+            revision = self._agents.agent_set_revision()
+            agents = tuple(self._agents.list())
+        except Exception as error:  # noqa: BLE001 - the directory never breaks cells
+            self.failed(None, error)
+            self._owe_all, self._agent_set = True, None
+            return 0
+        owed, self._owe_all = frozenset(self._owed), False
+        self._agent_set = revision
+        self._known = {agent.actor: agent.agent_id for agent in agents}
+        self._owed &= self._known.keys()
+        registered = found = 0
+        for agent in agents:
+            count = self._reconcile_one(agent)
+            registered += count
+            found += bool(count) and agent.actor not in owed
+        if source != ATTACH and (found or source == UNNAMED):
+            self.fallbacks[source] = self.fallbacks.get(source, 0) + 1
+            self._log_event("warn", FALLBACK_EVENT, source=source, found=found,
+                            total=self.fallbacks[source])
+        return registered
+
+    def _reconcile_one(self, agent: Any) -> int:
+        """Bring one agent's cell in step; returns how many cells were registered for it."""
+
+        try:
+            cell = self._runtime.index().get(agent.cell_id)
+            current = self._current(agent, cell)
         except Exception as error:  # noqa: BLE001 - a broken record is retried
             self.failed(agent, error)
-            return 0, True
-        outcome, cells = self._register(agent)
-        return len(cells), outcome == DEFERRED
+            self._defer(agent)
+            return 0
+        if current:
+            self._settle(agent, replace(self._settled[agent.cell_id], actor=agent.actor, cell=cell))
+            return 0
+        return len(self._register(agent)[1])
 
     def settle(self, actor: str) -> dict[str, Any]:
         """Reconcile *actor*'s cell from a fresh read of its record; never raises."""
@@ -229,12 +332,15 @@ class AgentCellRegistrar:
                 agent = self._read(actor)
             except Exception as error:  # noqa: BLE001 - answered as deferred, retried
                 self.failed(None, error)
-                agent = None
+                self._owe_all = True
+                self._after()
+                return {"state": DEFERRED, "revision": None}
             if agent is None:
-                self._after(pending=True)
+                self._owe(actor)
+                self._after()
                 return {"state": DEFERRED, "revision": None}
             outcome, cells = self._register(agent)
-            self._after(pending=outcome == DEFERRED)
+            self._after()
             return {"state": outcome, "revision": cells[0].revision if cells else None}
 
     def seed_for_launch(self, actor: str, harness: str) -> str:
@@ -249,7 +355,7 @@ class AgentCellRegistrar:
             if agent is None:
                 return DEFERRED
             outcome, _cells = self._register(agent, harness=harness)
-            self._after(pending=outcome == DEFERRED)
+            self._after()
             return outcome
 
     def track(self, undo: Callable[[], None]) -> None:
@@ -327,12 +433,15 @@ class AgentCellRegistrar:
         return self._runtime.update(cell.cell_id, params={**current, **missing})
 
     def failed(self, agent: Any, error: BaseException) -> None:
+        self._log_event("warn", REGISTRATION_FAILED_EVENT,
+                        agent=None if agent is None else str(agent.uri),
+                        errorType=type(error).__name__, detail=str(error)[:300])
+
+    def _log_event(self, level: str, event: str, **fields: Any) -> None:
         if self._logger is None:
             return
         try:
-            self._logger("warn", "cells", REGISTRATION_FAILED_EVENT,
-                         agent=None if agent is None else str(agent.uri),
-                         errorType=type(error).__name__, detail=str(error)[:300])
+            self._logger(level, "cells", event, **fields)
         except Exception:  # noqa: BLE001 - logging never breaks registration
             pass
 
@@ -342,21 +451,21 @@ class AgentCellRegistrar:
             return get(actor)
         return next((item for item in self._agents.list() if item.actor == actor), None)
 
-    def _current(self, agent: Any) -> bool:
-        handled = self._handled.get(agent.cell_id)
-        if handled is None or handled[0] != registration_key(agent):
+    def _current(self, agent: Any, cell: Cell | None) -> bool:
+        left = self._settled.get(agent.cell_id)
+        if left is None or left.key != registration_key(agent):
             return False
-        if handled[1] != RECORDED:
+        if left.outcome != RECORDED:
             return True
         if agent_custody(agent) != CUSTODY_EXTERNAL:
-            cell = self._runtime.index().get(agent.cell_id)
             return cell is None or not self._unseeded(cell, agent)
-        return external_member_matches(self._runtime.index().get(agent.cell_id), agent)
+        return external_member_matches(cell, agent)
 
     def _register(
         self, agent: Any, *, harness: str | None = None
     ) -> tuple[str, tuple[Cell, ...]]:
         try:
+            found = self._runtime.index().get(agent.cell_id)
             key = registration_key(agent)
             cells = register_agents(self._runtime, (agent,), logger=self._logger)
             cells = tuple(self._seed_template(cell, agent) for cell in cells)
@@ -364,19 +473,42 @@ class AgentCellRegistrar:
         except CellError as error:
             self.failed(agent, error)
             if error.code == "stale-revision":
+                self._defer(agent)
                 return DEFERRED, ()
-            self._handled[agent.cell_id] = (key, REFUSED)
+            self._settle(agent, _Settled(agent.actor, key, REFUSED, found))
             return REFUSED, ()
         except Exception as error:  # noqa: BLE001 - retried by the timer or the next trigger
             self.failed(agent, error)
+            self._defer(agent)
             return DEFERRED, ()
         outcome = RECORDED if cells else SKIPPED
-        self._handled[agent.cell_id] = (key, outcome)
+        self._settle(agent, _Settled(agent.actor, key, outcome, cells[0] if cells else found))
         return outcome, cells
 
-    def _after(self, *, pending: bool) -> None:
-        if not pending:
+    def _settle(self, agent: Any, left: _Settled) -> None:
+        self._settled[agent.cell_id] = left
+        self._owed.discard(agent.actor)
+
+    def _defer(self, agent: Any) -> None:
+        self._settled[agent.cell_id] = _Settled(agent.actor, None, DEFERRED, None)
+        self._owe(agent.actor)
+
+    def _owe(self, actor: str) -> None:
+        if actor in self._owed:
+            return
+        self._owed.add(actor)
+        self._delay = RETRY_BASE_S
+        self._cancel_retry()
+
+    def _cancel_retry(self) -> None:
+        retry, self._retry = self._retry, None
+        if retry is not None:
+            retry.cancel()
+
+    def _after(self) -> None:
+        if not self._owed and not self._owe_all:
             self._delay = RETRY_BASE_S
+            self._cancel_retry()
             return
         if self._closed or self._retry is not None:
             return
@@ -389,10 +521,14 @@ class AgentCellRegistrar:
 
     def _retry_now(self) -> None:
         with self._lock:
-            if self._closed:
+            if self._closed or self._retry is not threading.current_thread():
                 return
             self._retry = None
-        self.reconcile()
+            if self._owe_all:
+                self._full(RETRY)
+                self._after()
+            else:
+                self._named(tuple(sorted(self._owed)))
 
 
 def _launch_harness_of(app: Any) -> HarnessOf:
@@ -463,7 +599,7 @@ def attach_agent_cells(app: Any, runtime: CellRuntimePort) -> AgentCellRegistrar
     try:
         if callable(subscribe):
             registrar.track(subscribe(registrar.reconcile_changed))
-        registrar.track(runtime.on_index(registrar.reconcile))
+        registrar.track(runtime.on_cells_changed(registrar.cells_changed))
     except Exception as error:  # noqa: BLE001 - attaching never fails composition
         registrar.failed(None, error)
     registrar.reconcile()
@@ -473,6 +609,7 @@ def attach_agent_cells(app: Any, runtime: CellRuntimePort) -> AgentCellRegistrar
 __all__ = [
     "CUSTODY_EXTERNAL",
     "DEFERRED",
+    "FALLBACK_EVENT",
     "RECORDED",
     "REFUSED",
     "REGISTRATION_FAILED_EVENT",

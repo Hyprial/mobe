@@ -163,7 +163,7 @@ def test_composition_wiring_attaches_only_local_authority_org_cells(tmp_path: Pa
         user_issuer="https://login.example.com",
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=fs),
         _actor_hosts=ActorHostRegistry(),
-        agents=SimpleNamespace(list=lambda: ()),
+        agents=SimpleNamespace(list=lambda: (), agent_set_revision=lambda: 0),
         _log=lambda *_args, **_kwargs: None,
     )
     try:

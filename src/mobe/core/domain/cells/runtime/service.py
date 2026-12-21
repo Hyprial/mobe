@@ -66,6 +66,10 @@ Decision notes (phase A, S3):
   (``cache_identity``), so those paths had become unreachable.
 - Hooks registered with ``on_index`` run after a pass that changed the
   index, in registration order, each fenced; a raising hook is logged.
+- Hooks registered with ``on_cells_changed`` run after the index hooks of the
+  same pass and receive the ids of the cells whose held document was replaced
+  since the last notification, as one set (#1665).  They say which cells to
+  look at, never that the content differs.
 - I5-1 source health: a spaces failure (``read_spaces``/``write_spaces``
   raising) or a failed space scan marks the source stale; a pass whose
   refresh completes with no space failure publishes the recovery.  The value
@@ -83,6 +87,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from typing import Any
 
 from mobe.core.domain.cells.model import (
@@ -100,6 +105,7 @@ from mobe.core.domain.cells.ports import (
     CellSpacesPort,
     CellSpec,
     HealthHook,
+    CellsChangedHook,
     IndexHook,
     SpaceRef,
     UserCellStorageStatus,
@@ -164,6 +170,8 @@ class CellRuntime:
         self._dirty: set[str] = set()
         self._seen: dict[tuple[str, str], str] = {}
         self._hooks: list[IndexHook] = []
+        self._cell_hooks: list[CellsChangedHook] = []
+        self._changed_cells: set[str] = set()
         self._hooked_generation = 0
         self._retry_index = False
         self._health_stale = False
@@ -296,6 +304,17 @@ class CellRuntime:
             with self._lock:
                 if hook in self._hooks:
                     self._hooks.remove(hook)
+
+        return unregister
+
+    def on_cells_changed(self, hook: CellsChangedHook) -> Callable[[], None]:
+        with self._lock:
+            self._cell_hooks.append(hook)
+
+        def unregister() -> None:
+            with self._lock:
+                if hook in self._cell_hooks:
+                    self._cell_hooks.remove(hook)
 
         return unregister
 
@@ -442,9 +461,10 @@ class CellRuntime:
         self._cache.put(cell, dirty=True)
         self._cells[cell.cell_id] = cell
         self._dirty.add(cell.cell_id)
-        self._publish()
+        self._publish(cell.cell_id)
 
-    def _publish(self) -> None:
+    def _publish(self, cell_id: str) -> None:
+        self._changed_cells.add(cell_id)
         self._index = CellIndex(self._index.generation + 1, self._cells)
 
     def _flush(self, writer_of: WriterOf) -> None:
@@ -637,7 +657,7 @@ class CellRuntime:
         self._cache.put(copy.cell, dirty=False)
         self._cells[copy.cell.cell_id] = copy.cell
         self._dirty.discard(copy.cell.cell_id)
-        self._publish()
+        self._publish(copy.cell.cell_id)
         return True
 
     def _requeue_missing_copies(self) -> None:
@@ -667,10 +687,13 @@ class CellRuntime:
         self._hooked_generation = generation
         with self._lock:
             self._retry_index = False
-            hooks = tuple(self._hooks)
+            hooks: list[Callable[[], None]] = [partial(hook, generation) for hook in self._hooks]
+            changed, self._changed_cells = frozenset(self._changed_cells), set()
+            if changed:
+                hooks += [partial(hook, changed) for hook in self._cell_hooks]
         for hook in hooks:
             try:
-                hook(generation)
+                hook()
             except Exception as error:  # noqa: BLE001 - hooks are fenced
                 self._log("warn", "cell.index_hook_failed", generation=generation,
                           errorType=type(error).__name__, detail=str(error)[:300])

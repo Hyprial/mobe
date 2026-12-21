@@ -1,6 +1,6 @@
 # 群共享按变更增量处理，cell 登记器不再全量重扫
 
-当前状态：未实现
+当前状态：部分实现（#1665；未实现：S-A1 #1667）
 
 2026-12-21 · #1666（父议题 #1540）· 实现：S-A1 #1667、S-B #1665 · 决策：[群共享增量](../reference/decisions.md#d-group-share-incremental)、[登记器只处理有变化的 Agent](../reference/decisions.md#d-registrar-changed-only)
 

@@ -30,6 +30,8 @@ Decision notes (phase A, S3):
 - ``on_index`` hooks run on the runtime thread after each new index
   generation; a raising hook is logged and never stops the runtime or the
   other hooks.
+- ``on_cells_changed`` hooks run the same way, after the index hooks, with the
+  ids of the cells replaced since the last notification (#1665).
 - I5-1 adds the in-memory health snapshot: ``health``/``on_health`` publish
   ``sourceStale`` when a refresh or space pass fails and when it recovers,
   with no new revision involved; the value is memory-only, never an OrgFS
@@ -136,6 +138,7 @@ class CellIndex:
 
 
 IndexHook = Callable[[int], None]
+CellsChangedHook = Callable[[frozenset[str]], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +209,8 @@ class CellRuntimePort(Protocol):
 
     def on_index(self, hook: IndexHook) -> Callable[[], None]: ...
 
+    def on_cells_changed(self, hook: CellsChangedHook) -> Callable[[], None]: ...
+
     def on_health(self, hook: HealthHook) -> Callable[[], None]: ...
 
 
@@ -252,6 +257,7 @@ __all__ = [
     "CellSpacesPort",
     "CellSpec",
     "HealthHook",
+    "CellsChangedHook",
     "IndexHook",
     "MemberTurnSet",
     "SpaceRef",
