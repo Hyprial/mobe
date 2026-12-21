@@ -11,6 +11,7 @@
   });
   Object.defineProperty(window, 'mobeNativeShell', {
     value: Object.freeze({
+      relaunch: () => { location.href = channel + 'relaunch'; },
       openAuthorization: url => new Promise(resolve => {
         const id = ++next;
         const timer = setTimeout(() => {

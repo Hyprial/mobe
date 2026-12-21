@@ -2,6 +2,11 @@
 
 Only the CLI wrappers read environment credentials. Requests never redirect;
 logs never contain authorization headers, endpoint secrets or response bodies.
+
+The download domain serves the stored metadata as it is (owner 2026-12-21,
+docs/design/download-r2-custom-domain-2026-12-21.md), so every upload states its
+Cache-Control here. Only keys known to be versioned are immutable; an unknown
+key gets the short cache, because a wrongly long one keeps serving old bytes.
 """
 from __future__ import annotations
 
@@ -20,6 +25,12 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
 
 CACHE_CONTROL = "max-age=60, must-revalidate"
+IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+IMMUTABLE_KEY = re.compile(
+    r"wheel/[^/]+/[^/]+\.whl"
+    r"|desktop/(?:[^/]+/){1,2}(?!SHA256SUMS$)[^/]+"
+    r"|release/(?:internal|nightly)/[^/]+/release-manifest\.json"
+)
 PUBLIC_BASE = "https://dl.hyprial.com"
 # Cloudflare answers urllib's default "Python-urllib/x.y" UA with 403 (error 1010).
 READ_BACK_USER_AGENT = "mobe-release-verify/1"
@@ -33,6 +44,12 @@ class Object:
     content_type: str
 
 
+def cache_control(key: str) -> str:
+    """Return the Cache-Control stored with ``key``: immutable for a versioned file, else 60 seconds."""
+
+    return IMMUTABLE_CACHE_CONTROL if IMMUTABLE_KEY.fullmatch(key) else CACHE_CONTROL
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -40,7 +57,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def signed_request(
     method: str, url: str, body: bytes, content_type: str,
-    access_key: str, secret_key: str, now: datetime | None = None,
+    access_key: str, secret_key: str, now: datetime | None = None, cache: str = CACHE_CONTROL,
 ) -> Request:
     """S3 SigV4: encoded path, sorted encoded query, region auto, service s3."""
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
@@ -49,7 +66,7 @@ def signed_request(
     payload_hash = hashlib.sha256(body).hexdigest()
     headers = {"host": parsed.netloc, "x-amz-content-sha256": payload_hash, "x-amz-date": stamp}
     if method == "PUT":
-        headers.update({"cache-control": CACHE_CONTROL, "content-type": content_type})
+        headers.update({"cache-control": cache, "content-type": content_type})
     signed_headers = ";".join(sorted(headers))
     canonical_headers = "".join(f"{key}:{headers[key]}\n" for key in sorted(headers))
     query = "&".join(f"{key}={value}" for key, value in sorted(
@@ -71,8 +88,8 @@ def signed_request(
     return Request(url, data=body if method == "PUT" else None, headers=headers, method=method)
 
 
-def signed_put(url, body, content_type, access_key, secret_key, now=None) -> Request:
-    return signed_request("PUT", url, body, content_type, access_key, secret_key, now)
+def signed_put(url, body, content_type, access_key, secret_key, now=None, cache=CACHE_CONTROL) -> Request:
+    return signed_request("PUT", url, body, content_type, access_key, secret_key, now, cache)
 
 
 def transfer_timeout(method: str, body_size: int) -> float:
@@ -151,7 +168,8 @@ class R2:
 
     def put(self, obj: Object, *, before_attempt: Callable[[], None] | None = None) -> None:
         url = f"{self.base}/{quote(obj.key, safe='/~')}"
-        transfer(signed_put(url, obj.body, obj.content_type, self.access, self.secret),
+        transfer(signed_put(url, obj.body, obj.content_type, self.access, self.secret,
+                            cache=cache_control(obj.key)),
                  before_attempt=before_attempt)
         print(f"Uploaded {obj.key}")
 

@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     expected = verify_release(args.tag, args.directory, args.download)
     for asset in sorted(args.directory.iterdir()):
-        verify_public(Object(f"wheel/stable/{asset.name}", asset.read_bytes(), "application/octet-stream"))
+        verify_public(Object(f"wheel/stable/{asset.name}", asset.read_bytes(), "application/zip"))
     if resolve(args.tag) != expected:
         raise ValueError("stable moved during R2 verification")
     if args.require_approval:

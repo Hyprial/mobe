@@ -3,8 +3,8 @@
  * bytes before decoding to bound unfinished frames and preserve split UTF-8.
  * Each connection owns one decoder; a protocol error invalidates it. A null
  * result is a complete heartbeat, not a change or a sequence number.
- * An agents frame (#1543) is decoded but never requested here: the daemon sends
- * it only to a subscriber that asked with params.agents, which #1544 adds.
+ * An agents frame (#1543) arrives only on a stream opened with params.agents,
+ * which the backend connection sends for the agent directory (#1544).
  */
 
 type CatalogState = {

@@ -126,7 +126,7 @@ test('long text stays inside the shell and page actions remain reachable', { tim
       page.on('response', response => {
         if (response.url() === subscription && response.status() === 200
           && response.headers()['content-type']?.startsWith('text/event-stream')
-          && response.request().postData() === '{}') catalogStream = response.request();
+          && response.request().postData() === '{"agents":true}') catalogStream = response.request();
       });
       const failureDetails = request => {
         const url = new URL(request.url());
@@ -248,7 +248,7 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await check();
         await back();
         await open('account', button('我的账号'));
-        await open('contacts', page.getByRole('menuitem', { name: '通讯录' }), ['agent.list']);
+        await open('contacts', page.getByRole('menuitem', { name: '通讯录' }));
         await page.locator('[data-contacts-group="agents"]').getByText(mixed, { exact: true }).waitFor();
         await page.locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();
         await check();
