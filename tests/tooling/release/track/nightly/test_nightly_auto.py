@@ -18,7 +18,7 @@ IDS = {FULL: 101, LARK: 103, MAC: 104}
 
 @pytest.fixture
 def chain(hub, monkeypatch):
-    promoter, github, local, files, _ = hub
+    promoter, github, local, files = hub
     import nightly_auto as auto
 
     candidate, later = local[2][1:]
@@ -167,7 +167,7 @@ def test_bad_bindings_do_not_fall_back_to_listing(chain, bad):
 
 
 def test_manual_admission_matches_tested_commit_and_never_workflow_head(hub):
-    promoter, github, local, files, _ = hub
+    promoter, github, local, files = hub
     tested, head = local[2][1:]
     github.listings = good_evidence(tested, head)
     full = evidence_run(201, FULL, head, event="workflow_dispatch", title=f"nightly-full {tested}")
