@@ -103,12 +103,7 @@ history  1000: write+sign 0.029 ms, verify+accept 0.078 ms, sent 906 B; first lo
 history  5000: write+sign 0.029 ms, verify+accept 0.079 ms, sent 906 B; first load of everything 763 ms
 ```
 
-内容先于成员条目到达：
-
-```text
-unknown keys refused: runs with missing entries 150/150, honest entries refused 8303, still parked 0
-unknown keys parked : runs with missing entries 0/150, honest entries refused 0, still parked 0
-```
+以上探针每台设备只有一份日志，哈希包含签名，并且最后把每个条目都交给每个副本。设计后来改为每次授权一份日志、哈希只含头。签名、防篡改和耗时的结论不受影响；收敛以第 5 节为准。
 
 ## 4. 移除的截止方式与本地写入
 
@@ -125,4 +120,49 @@ synchronous=FULL   history 100000: append median 0.08 ms, slowest 0.45 ms; read 
 synchronous=NORMAL history    100: append median 0.05 ms, slowest 1.79 ms; read tip 0.02 ms
 synchronous=NORMAL history  10000: append median 0.03 ms, slowest 0.64 ms; read tip 0.01 ms
 synchronous=NORMAL history 100000: append median 0.05 ms, slowest 1.42 ms; read tip 0.01 ms
+```
+
+以上写入没有开 `fullfsync`。在 macOS 上另测了它，以及 S 值加上群阶的变形签名：
+
+```text
+signature with S+L refused
+load [9, 13, 22]
+fullfsync=0: append median 0.06 ms, slowest 1.76 ms
+fullfsync=1: append median 4.79 ms, slowest 9.78 ms
+```
+
+## 5. 经过请求和分页的同步
+
+每次授权一份日志，没有等待区。每一轮随机组合：丢页、截断、分支、恢复备份、移除后写入 30 条、重新入群、关闭设备公钥、创建公钥换两次，并有一名成员在大部分时间离线。每台设备按自己的成员表决定向谁提供、从谁接收；被移除的设备只得到管理日志。最后所有设备只与创建设备同步，比较当前成员。探针用条目哈希代表签名，没有加密、正文和数量上限。
+
+第一组在截止条目到达之前就判断，第二组等它到齐。两组使用相同的种子起点。
+
+```text
+-- cut-off judged at once, even if the named entry has not arrived
+seeds 0..999; events {'forks': 593, 'removed': 2576, 'rotated': 1903, 'keyend': 795, 'flood': 77280, 'creator_restored': 117}
+entry sets differ: 124; member lists or counted entries differ: 124; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed 6
+runs where a current member still waits for a named entry at the end: 114; entries inside a cut-off when it was written 3426, of these not counted at the end (creator not restored): 0
+entries received twice: 768, entries held in total: 97909
+-- held until every named entry is here
+seeds 0..999; events {'forks': 596, 'removed': 2576, 'rotated': 1904, 'keyend': 805, 'flood': 77280, 'creator_restored': 114}
+entry sets differ: 0; member lists or counted entries differ: 0; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed None
+runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 3474, of these not counted at the end (creator not restored): 0
+entries received twice: 994, entries held in total: 103164
+seeds 1000..1999; events {'forks': 574, 'removed': 2614, 'rotated': 1908, 'keyend': 793, 'flood': 78420, 'creator_restored': 100}
+entry sets differ: 0; member lists or counted entries differ: 0; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed None
+runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 3485, of these not counted at the end (creator not restored): 0
+entries received twice: 1280, entries held in total: 102858
+seeds 2000..2999; events {'forks': 617, 'removed': 2566, 'rotated': 1905, 'keyend': 793, 'flood': 76980, 'creator_restored': 117}
+entry sets differ: 0; member lists or counted entries differ: 0; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed None
+runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 3620, of these not counted at the end (creator not restored): 0
+entries received twice: 1003, entries held in total: 101878
+```
+
+单独构造的情形：创建设备移除 B 之后恢复了更早的备份，截止点名的条目只剩已被移除的 B 持有。
+
+```text
+-- named entry held only by the removed device B
+without fetch by hash:            A (still waiting, B's 3 messages counted, later entries stored) = (1, 0, 0), C = (1, 0, 0), member lists equal: True ['A', 'C']
+fetch by hash from any device:    A (still waiting, B's 3 messages counted, later entries stored) = (0, 3, 0), C = (0, 3, 0), member lists equal: True ['A', 'C']
+B is gone for good:               A (still waiting, B's 3 messages counted, later entries stored) = (1, 0, 0), C = (1, 0, 0), member lists equal: True ['A', 'C']
 ```
