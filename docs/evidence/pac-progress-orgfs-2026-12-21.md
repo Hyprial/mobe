@@ -5,6 +5,7 @@
 ## 限度
 
 - 没有真实 daemon、真实 Zenoh 或第二台设备。双方在同一进程内，用测试中的同步总线相连，文件和 fsync 是真的。
+- **第 1 节的总线没有登记上限。**真实的传输授权层只有 1024 个登记，约 255 个空间后抛错（#1802），所以 300 和 1000 个空间的各行今天在真实传输上达不到，只说明增长方式。真实授权层的结果见第 1.1 节。
 - 机器繁忙，时间只供同一表内比较。线程数、消息数和 fsync 次数不受负载影响。每格运行一次。
 - 每次运行都用独立的 `MOBE_HOME`，设 `MOBE_NETWORK_ISOLATED=1`，并去掉 `CLAUDE_*`、`ANTHROPIC_*` 和代理变量。
 - 原生引擎用同一台机器上已有的构建，其 `source_sha256` 为 `2ae0743ac655…`，`crates/mobe-core` 和 `crates/mobe-py` 的最后提交与基线相同。第 1、2、4、5 节用原生引擎，第 3、6 节用 `reference-abi`。
@@ -28,10 +29,37 @@
 | reference-abi，今天 | 1000 | 14.6 | 未单独计数 | 3013 / 221.1 / 3000 | 7547.7 / 9646.7 | 3.2 / 11.7 / 2.5 / 4.2 | 16.5 | 7.8 / 9.2 / 305.0 |
 
 - `reference-abi` 的 Python 线程数已包含 actor。原生引擎的 actor 线程不是 Python 线程，所以用 `ps -M` 数系统线程。
+- 「新增系统线程」的计数状态：已绑定，每个空间收到过自己写入的广播，没有做过同步，所以每个空间 3 条；不含空的运行时已有的线程。
+- 本表的共用工作线程一次启动全部线程。之后原型改为按需启动，见第 1.1 节。
 - 共用工作线程为状态、接收、同步各 4 条。标明「接收 2 条」的一格是较早的设置，只用于区分两个改动对重启的影响。
 - 「只公告一次」对应参数 `once`，1 和 100 两格没有启用。
 - 静置 5 s 的 CPU 都不超过 0.03%，不含维护。
 - 600 个空间重启时的剖析：公告内容的计算调用了 360000 次，即 600 × 600。
+
+### 1.1 真实的传输授权层（`probe_authority.py`）
+
+真实的 `TransportSessionAuthority`，底层会话为模拟。原生引擎，系统线程数，含进程的固定线程，不含授权层自己的：
+
+| 空间 | 方式 | 负载 | 已打开 | 已绑定 | 各收到一次广播 | 各做过一次同步 | 登记 | 绑定 ms |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 今天 | 14.3 | 27 | 34 | 35 | 36 | 7 of 1024 | 2.7 |
+| 1 | 共用工作线程，按需启动 | 14.3 | 26 | 33 | 34 | 35 | 7 of 1024 | 2.8 |
+| 100 | 今天 | 14.3 | 225 | 232 | 332 | 432 | 403 of 1024 | 143.7 |
+| 100 | 共用工作线程，按需启动 | 14.3 | 26 | 33 | 37 | 41 | 403 of 1024 | 138.3 |
+| 250 | 今天 | 14.3 | 525 | 532 | 782 | 1033 | 1003 of 1024 | 482.5 |
+| 250 | 共用工作线程，按需启动 | 14.3 | 26 | 34 | 38 | 42 | 1003 of 1024 | 491.1 |
+
+- 同步线程由重建回调启动，它会重新登记；之后登记数不变，没有泄漏。
+- 先由其他部分登记 320 个订阅，再绑定 200 个空间：绑定 175 个后抛出 `transport declaration capacity exhausted`，登记 1022 / 1024。
+
+空间很少时新增的系统线程（`probe_spaces.py`，进程内总线）：
+
+| 空间 | 今天 | 共用工作线程，按需启动 |
+|---|---|---|
+| 1 | 16 | 15 |
+| 2 | 19 | 15 |
+| 3 | 22 | 16 |
+| 5 | 28 | 16 |
 
 ## 2. 一次任务（`probe_task.py`）
 
@@ -71,12 +99,12 @@ executor purges its leftover copy: OrgFsError:space-purge-refused:not-local-owne
 共用工作线程，本机写入（`probe_stuck.py`）：
 
 ```text
-0 stuck: 6 of 6 other spaces finished in 2 s, slowest 2.1 ms
-1 stuck: 6 of 6 other spaces finished in 2 s, slowest 3.0 ms
-2 stuck: 6 of 6 other spaces finished in 2 s, slowest 1.9 ms
-3 stuck: 6 of 6 other spaces finished in 2 s, slowest 2.4 ms
+0 stuck: 6 of 6 other spaces finished in 2 s, slowest 2.2 ms
+1 stuck: 6 of 6 other spaces finished in 2 s, slowest 1.6 ms
+2 stuck: 6 of 6 other spaces finished in 2 s, slowest 1.8 ms
+3 stuck: 6 of 6 other spaces finished in 2 s, slowest 3.9 ms
 4 stuck: 0 of 6 other spaces finished in 2 s
-released: 6 of 6 other spaces finished in 2 s, slowest 2.8 ms
+released: 6 of 6 other spaces finished in 2 s, slowest 3.6 ms
 ```
 
 共用工作线程，远端更新（`probe_lost.py stuck`）。两台设备在同一进程内，共用同一组线程，所以只测到 3 个：
@@ -91,30 +119,41 @@ released: yes, 0 ms
 
 接收线程只有 2 条时，卡住 2 个空间就使其他 4 个空间都收不到远端更新，所以改为 4 条。
 
-双方在线，丢掉一次写入的全部更新，之后不再写入；另测大正文（`probe_lost.py lost`，未改动的线程）：
+双方在线，丢掉一次写入的全部更新，之后不再写入；另测大正文（`probe_lost.py lost`，未改动的线程）。`reader` 是缺少更新的一方，`writer` 是写入的一方。写入的一方在自己的下一轮维护中补上，两个方向都是如此，运行两次结果相同。`composition/state/sync.py` 的注释也写明由较新的一方发起。
+
+更正：较早的版本称执行方的维护补不上。那是探针每个情形都把时钟拨回，使维护未到期而没有运行；改用连续的时钟后不再出现。
+
 
 ```text
 origin writes, 2 updates dropped | arrives by itself in 1.5 s: NO
    maintenance on the reader only: NO, after 4 pass(es), events []
 origin writes, 2 updates dropped | arrives by itself in 1.5 s: NO
-   maintenance on the writer only: yes, 5 ms, after 1 pass(es), events ['modified', 'modified']
+   maintenance on the writer only: yes, 7 ms, after 1 pass(es), events ['modified', 'modified']
 executor writes, 2 updates dropped | arrives by itself in 1.5 s: NO
-   maintenance on the reader only: yes, 8 ms, after 2 pass(es), events ['modified']
+   maintenance on the reader only: yes, 8 ms, after 1 pass(es), events ['modified']
 executor writes, 2 updates dropped | arrives by itself in 1.5 s: NO
-   maintenance on the writer only: NO, after 4 pass(es), events []
+   maintenance on the writer only: yes, 5 ms, after 1 pass(es), events ['modified']
+origin writes, 2 updates dropped | arrives by itself in 1.5 s: NO
+   maintenance on the reader only: NO, after 4 pass(es), events []
+origin writes, 2 updates dropped | arrives by itself in 1.5 s: NO
+   maintenance on the writer only: yes, 8 ms, after 1 pass(es), events ['modified', 'modified']
+executor writes, 2 updates dropped | arrives by itself in 1.5 s: NO
+   maintenance on the reader only: yes, 7 ms, after 1 pass(es), events ['modified']
+executor writes, 2 updates dropped | arrives by itself in 1.5 s: NO
+   maintenance on the writer only: yes, 8 ms, after 1 pass(es), events ['modified']
 text of 256 KiB: write ok, arrives live: yes, 8 ms
    after one maintenance pass: yes, 0 ms
-text of 1024 KiB: write ok, arrives live: yes, 28 ms
+text of 1024 KiB: write ok, arrives live: yes, 29 ms
    after one maintenance pass: yes, 5 ms
 text of 2100 KiB: write ok, arrives live: yes, 69 ms
    after one maintenance pass: yes, 10 ms
-text of 4000 KiB: write ok, arrives live: yes, 129 ms
-   after one maintenance pass: yes, 19 ms
+text of 4000 KiB: write ok, arrives live: yes, 135 ms
+   after one maintenance pass: yes, 20 ms
 ```
 
 ## 5. 现有测试
 
-`tests/daemon/orgfs/` 的 document、sync、join、lifecycle、coordinator、commands、presence、state，以及 `tests/daemon/conversations/two_node`，除去在这个环境中无法收集的 `test_first_read_cli.py`：未改动 466 passed，装入 `shared_workers.py` 后 466 passed。
+`tests/daemon/orgfs/` 的 document、sync、join、lifecycle、coordinator、commands、presence、state，以及 `tests/daemon/conversations/two_node`，除去在这个环境中无法收集的 `test_first_read_cli.py`：未改动 466 passed，装入 `shared_workers.py`（按需启动）后 466 passed。
 
 原型第一次运行有 3 项失败，原因是它用对象编号作键，而编号被重用；修正后如上。
 
@@ -229,6 +268,65 @@ os._exit(0)
 
 </details>
 
+<details><summary><code>probe_authority.py</code></summary>
+
+```python
+"""Threads and transport registrations with the real TransportSessionAuthority over a fake native session.
+
+Usage: probe_authority.py <spaces> [shared]
+States: opened (loaded, no transport), bound, received (one broadcast each), synced (one sync job each).
+"""
+import collections, json, os, sys, tempfile, time
+from pathlib import Path
+from types import SimpleNamespace
+sys.path.insert(0, str(Path(__file__).parent))
+if "shared" in sys.argv: import shared_workers; shared_workers.install()
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
+from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+from mobe.core.edge.adapters.transport.transport import TransportSample
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+N = int(sys.argv[1]); root = Path(tempfile.mkdtemp(prefix=f"pacauth{N}-", dir=os.environ["PROBE_TMP"]))
+class Reg:
+    def close(self): pass
+class Native:
+    config = SimpleNamespace(connect=())
+    def subscribe(s, k, c): return Reg()
+    def observe_liveliness(s, k, c, history=True): return Reg()
+    def declare_queryable(s, k, h): return Reg()
+    def declare_query_handler(s, k, h): return Reg()
+    def put(s, k, p): pass
+    def get_liveliness(s, k, timeout=1.0): return []
+    def session_health(s): return {"state": "open"}
+    def close(s): pass
+def start():
+    return OrgFsRuntime(root / "a", node_id="origin-1", author="user:origin", device_owner_hint={"origin-1": "user:origin"}.get,
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+def os_threads(): return len(os.popen(f"ps -M {os.getpid()}").read().splitlines()) - 1
+r = start()
+for i in range(N):
+    sp = r.facade.create_space(f"pac-{i}").space_id
+    r.facade.write_text(sp, "task.blocks", json.dumps({"state": "open"}), create_only=True, blocks=True)
+r.close(); time.sleep(0.5); zero = os_threads()
+row = {"spaces": N, "mode": "shared" if "shared" in sys.argv else "today", "load1": round(os.getloadavg()[0], 1)}
+r = start(); time.sleep(0.3); row["opened"] = os_threads() - zero
+a = TransportSessionAuthority(Native(), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+alone = os_threads(); error = None; t = time.perf_counter()
+try: r.bind_transport(a)
+except BaseException as e: error = f"{type(e).__name__}: {e}"
+row["bind_ms"] = round(1000 * (time.perf_counter() - t), 1); time.sleep(0.3)
+extra = alone - zero - row["opened"]        # threads of the transport authority itself
+row["bound"] = os_threads() - zero - extra; row["registrations"] = f"{len(a._callbacks)} of {a._declaration_capacity}"
+ms = list(r._meshes.values()); row["spaces_bound"] = len(ms)
+for m in ms: m._admit_update(TransportSample("k", b"x"))
+time.sleep(1); row["received"] = os_threads() - zero - extra
+for m in ms: m._rebuild_completed()
+time.sleep(2); row["synced"] = os_threads() - zero - extra; row["registrations_after_redeclare"] = len(a._callbacks)
+row["error"] = error; print(json.dumps(row), flush=True); os._exit(0)
+```
+
+</details>
+
 <details><summary><code>shared_workers.py</code></summary>
 
 ```python
@@ -249,22 +347,27 @@ WORKERS = {"state": 4, "ingress": 4, "sync": 4}
 class Keyed:
     def __init__(self, name, workers):
         self.cv, self.queues, self.ready = threading.Condition(), {}, collections.deque()
-        for i in range(workers): threading.Thread(target=self.run, name=f"orgfs-{name}-{i}", daemon=True).start()
+        self.name, self.limit, self.started, self.idle = name, workers, 0, 0
+    def wake(self):        # under cv: a waiting worker takes it, else start one, up to the limit
+        if self.idle >= len(self.ready): self.cv.notify()
+        elif self.started < self.limit:
+            self.started += 1
+            threading.Thread(target=self.run, name=f"orgfs-{self.name}-{self.started}", daemon=True).start()
     def submit(self, key, fn):
         with self.cv:
             q = self.queues.get(key)
             if q is None:
-                self.queues[key] = collections.deque([fn]); self.ready.append(key); self.cv.notify()
+                self.queues[key] = collections.deque([fn]); self.ready.append(key); self.wake()
             else: q.append(fn)
     def run(self):
         while True:
             with self.cv:
-                while not self.ready: self.cv.wait()
+                while not self.ready: self.idle += 1; self.cv.wait(); self.idle -= 1
                 key = self.ready.popleft(); fn = self.queues[key].popleft()
             try: fn()
             except BaseException: pass
             with self.cv:      # one item per turn, then the back of the line
-                if self.queues[key]: self.ready.append(key); self.cv.notify()
+                if self.queues[key]: self.ready.append(key); self.wake()
                 else: del self.queues[key]
 
 pools, guard = {}, threading.Lock()
@@ -424,14 +527,15 @@ def space():
     o.facade.write_text(sp, DOC, json.dumps({"state": "open"}), create_only=True, blocks=True)
     x.facade.join(sp); assert within(lambda: read(x, sp), 3) != "NO"; time.sleep(0.2); return sp
 if sys.argv[1] == "lost":
-    for who, w, r in (("origin", o, x), ("executor", x, o)):
+    now = 1e6      # one clock for the whole run: a tick before the last due time does nothing
+    for r in (o, x): r.anti_entropy_tick(now)
+    for who, w, r in (("origin", o, x), ("executor", x, o)) * 2:
         for ticking in ("reader", "writer"):
             sp = space(); events = []
             r.facade.watch(sp, DOC, lambda e: events.append(e.kind))
             bus.drop_updates, before = True, bus.dropped; write(w, sp, k="lost"); time.sleep(0.3); bus.drop_updates = False
             print(f"{who} writes, {bus.dropped - before} updates dropped | arrives by itself in 1.5 s:", within(lambda: read(r, sp).get("k") == "lost", 1.5))
-            t = r if ticking == "reader" else w; now = 1e6
-            t.anti_entropy_tick(now); n = 0; got = "NO"
+            t = r if ticking == "reader" else w; n = 0; got = "NO"
             while got == "NO" and n < 4: n += 1; now += 100; t.anti_entropy_tick(now); got = within(lambda: read(r, sp).get("k") == "lost", 1)
             print(f"   maintenance on the {ticking} only: {got}, after {n} pass(es), events {events}")
     for kib in (256, 1024, 2100, 4000):
@@ -440,7 +544,7 @@ if sys.argv[1] == "lost":
         except Exception as e: err = getattr(e, "code", repr(e))
         print(f"text of {kib} KiB: write {err or 'ok'}, arrives live:", within(lambda: len(read(x, sp).get("text", "")) == kib * 1024, 2))
         if not err:
-            x.anti_entropy_tick(2e6); x.anti_entropy_tick(2e6 + 100); print("   after one maintenance pass:", within(lambda: len(read(x, sp).get("text", "")) == kib * 1024, 3))
+            now += 100; x.anti_entropy_tick(now); print("   after one maintenance pass:", within(lambda: len(read(x, sp).get("text", "")) == kib * 1024, 3))
 else:
     ids = [space() for _ in range(10)]
     gate, stuck = threading.Event(), set(); real = LocalOrgFs._space_lock
