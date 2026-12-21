@@ -8,7 +8,7 @@
 - **第 1 节的总线没有登记上限。**真实的传输授权层只有 1024 个登记，约 255 个空间后抛错（#1802），所以 300 和 1000 个空间的各行今天在真实传输上达不到，只说明增长方式。真实授权层的结果见第 1.1 节。
 - 机器繁忙，时间只供同一表内比较。线程数、消息数和 fsync 次数不受负载影响。每格运行一次。
 - 每次运行都用独立的 `MOBE_HOME`，设 `MOBE_NETWORK_ISOLATED=1`，并去掉 `CLAUDE_*`、`ANTHROPIC_*` 和代理变量。
-- 原生引擎用同一台机器上已有的构建，其 `source_sha256` 为 `2ae0743ac655…`，`crates/mobe-core` 和 `crates/mobe-py` 的最后提交与基线相同。第 1、2、4、5 节用原生引擎，第 3、6 节用 `reference-abi`。
+- 原生引擎用同一台机器上已有的构建，其 `source_sha256` 为 `2ae0743ac655…`，`crates/mobe-core` 和 `crates/mobe-py` 的最后提交与基线相同。第 1、2、4、5 节和第 4.1 节用原生引擎，第 3、6 节用 `reference-abi`。
 - 共用工作线程是以替换函数方式运行的原型，不是产品代码。
 
 ## 1. 每个空间的成本（`probe_spaces.py`）
@@ -150,6 +150,46 @@ text of 2100 KiB: write ok, arrives live: yes, 69 ms
 text of 4000 KiB: write ok, arrives live: yes, 135 ms
    after one maintenance pass: yes, 20 ms
 ```
+
+### 4.1 结束、连续任务与两个执行方（`probe_end.py`）
+
+`end`：移除成员的通知丢失。派发方还持有空间时，被移除的一方补拉一次就能得知；派发方已清理后得不到答复。所以设计在移除 10 s 后才清理。
+
+```text
+removal lost; origin still holds the space | executor sees members ['user:exec', 'user:origin']
+  one pull by the executor: sees its removal after 5 ms
+removal lost; origin already purged | executor sees members ['user:exec', 'user:origin']
+  one pull by the executor: sees its removal NO
+```
+
+`many`：派发方一侧，真实的传输授权层，底层会话为模拟。逐个创建、邀请、写入、移除并清理 300 个空间。只有派发方，没有执行方的加入，也没有上面的 10 s。
+
+```text
+before registrations 3 OS threads 62 spaces 0
+300 tasks in 2.6 s, most registrations 7
+after registrations 3 OS threads 62 spaces 0
+```
+
+`two`：一个派发方、两个执行方，每次丢掉一次写入的全部更新，三台设备都运行维护，时钟每步前进 72 s。派发方连续丢失时，第二个执行方要等的轮数逐次增加，因为这类补拉按空间退避。写入方或等待方直接补拉一次则立即送到，这是设计中「迟到的答复」的依据。
+
+```text
+loss 1, origin-1 wrote: 72 s passes until each device has it {'exec-2': 1, 'exec-1': 1}
+loss 1, exec-1 wrote: 72 s passes until each device has it {'origin-1': 1, 'exec-2': 1}
+loss 2, origin-1 wrote: 72 s passes until each device has it {'exec-1': 1, 'exec-2': 2}
+loss 2, exec-1 wrote: 72 s passes until each device has it {'origin-1': 1, 'exec-2': 1}
+loss 3, origin-1 wrote: 72 s passes until each device has it {'exec-1': 1, 'exec-2': 3}
+loss 3, exec-1 wrote: 72 s passes until each device has it {'origin-1': 1, 'exec-2': 1}
+origin-1 wrote and pulls once from exec-1: arrives after 5 ms
+exec-1 wrote and pulls once from origin-1: arrives after 4 ms
+```
+
+### 4.2 其他限度
+
+- 重启后的补拉（第 3 节）由手动运行两次维护触发，第一次只启动计时。真实 daemon 重启后，由什么在多久后触发，没有测过。读代码得知：绑定时会重放已知在线的设备，并对每台补拉本机持有的空间（`composition/directory.py` 的 `_supplier_became_online`、`_supplier_sync_effects`）。
+- 「同时写不同的键全部保留」是在线测得的，并在 `stale-write` 时重试。离线并发写入按键合并，因为写入只设置有变化的键（`document/blocks.py` 的 `replace_blocks`），没有单独测过。
+- 静置 CPU 不含维护。维护每轮遍历每个空间，1000 个空间约 17 ms。
+- 共用工作线程原型的已知缺口（共用邮箱容量、一处失败影响全部空间、检出用的线程、按对象编号作键、吞掉异常）由 OrgFS 专项处理。
+- 设计中「请求、收到、结果、决定」的 8 条消息和 28 次 fsync 没有直接测量，是把每次写入的 2 条消息、7 次 fsync 相加。
 
 ## 5. 现有测试
 
@@ -560,6 +600,108 @@ else:
         for sp in ids[6:]: got.append(within(lambda: read(x, sp).get(f"r{k}") == "v", 1))
         print(f"{k} stuck at the receiver: {sum(g != 'NO' for g in got)} of 4 other spaces received a remote update")
     gate.set(); print("released:", within(lambda: all(read(x, sp).get("r3") == "v" for sp in ids[6:]), 5))
+os._exit(0)
+```
+
+</details>
+
+<details><summary><code>probe_end.py</code></summary>
+
+```python
+"""How a task space ends. Usage: probe_end.py end | many | two
+
+end:  the removal broadcast is lost; what one pull by the removed executor returns, before and after the origin's purge
+many: 300 tasks one after another on the origin, with the real transport authority over a fake session
+two:  a lost update with two executors, three losses in a row, both sides' maintenance, clock moves forward by 72 s
+"""
+import functools, json, os, sys, tempfile, time
+from pathlib import Path
+from types import SimpleNamespace
+from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
+from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from tests.daemon.orgfs.presence.test_orgfs_rebuild_catchup import _Bus, _Presence
+print = functools.partial(print, flush=True); mode = sys.argv[1]
+root = Path(tempfile.mkdtemp(prefix="pacend-", dir=os.environ["PROBE_TMP"])); bus = _Bus(); DOC = "task.blocks"
+OWN = {"origin-1": "user:origin", "exec-1": "user:exec", "exec-2": "user:exec2"}; rt = {}
+def make(name):
+    return OrgFsRuntime(root / name, node_id=name, author=OWN[name], device_owner_hint=OWN.get,
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+def start(name):
+    s = bus.session(name); p = _Presence(s); p.online = set(OWN) - {name}; r = make(name)
+    r.bind_transport(s, supplier_online=p.supplier_online, holder_candidates=lambda: tuple(n for n in rt if n != name), observe_supplier_online=p.observe)
+    rt[name] = r; return r
+def read(r, sp): return json.loads(r.facade.read_text(sp, DOC)[0])
+def write(r, sp, **keys):
+    for _ in range(100):
+        try:
+            text, v = r.facade.read_text(sp, DOC)
+            return r.facade.write_text(sp, DOC, json.dumps({**json.loads(text), **keys}), blocks=True, expect_version=v)
+        except Exception as e:
+            if getattr(e, "code", "") not in ("stale-write", "content-pending"): raise
+            time.sleep(0.01)
+def within(f, limit):
+    w = time.monotonic()
+    while time.monotonic() - w < limit:
+        try:
+            if f(): return round(1000 * (time.monotonic() - w))
+        except Exception: pass
+        time.sleep(0.003)
+    return None
+def create(r, who):
+    sp = r.facade.create_space("pac").space_id
+    for u in who: r.facade.invite(sp, u, "rw")
+    r.facade.write_text(sp, DOC, json.dumps({"state": "open"}), create_only=True, blocks=True); return sp
+if mode == "many":
+    class Reg:
+        def close(self): pass
+    class Native:
+        config = SimpleNamespace(connect=())
+        def __getattr__(s, name): return (lambda *a, **k: Reg()) if name.startswith(("declare", "subscribe", "observe")) else (lambda *a, **k: [])
+        def session_health(s): return {"state": "open"}
+    def os_threads(): return len(os.popen(f"ps -M {os.getpid()}").read().splitlines()) - 1
+    a = TransportSessionAuthority(Native(), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    r = make("origin-1"); r.bind_transport(a); say = lambda tag: print(tag, "registrations", len(a._callbacks), "OS threads", os_threads(), "spaces", len(r.facade.spaces()))
+    warm = create(r, ["user:exec"]); r.facade.remove_member(warm, "user:exec"); r.purge_space(warm); time.sleep(0.5); say("before"); peak = 0; w = time.monotonic()
+    for i in range(300):
+        sp = create(r, ["user:exec"]); write(r, sp, k="v"); peak = max(peak, len(a._callbacks)); r.facade.remove_member(sp, "user:exec"); r.purge_space(sp)
+    print("300 tasks in", round(time.monotonic() - w, 1), "s, most registrations", peak); time.sleep(1); say("after")
+elif mode == "end":
+    o, x = start("origin-1"), start("exec-1")
+    for purged in (False, True):
+        sp = create(o, ["user:exec"]); x.facade.join(sp); within(lambda: read(x, sp), 3); time.sleep(0.2)
+        members = lambda: sorted(m.user for m in x.facade.members(sp))
+        bus.drop_updates = True; o.facade.remove_member(sp, "user:exec"); time.sleep(0.2)
+        if purged: o.purge_space(sp)
+        bus.drop_updates = False
+        print("removal lost; origin", "already purged" if purged else "still holds the space", "| executor sees members", members())
+        try: x._meshes[sp].schedule_sync_from("origin-1")
+        except Exception as e: print("  pull raised", repr(e))
+        t = within(lambda: "user:exec" not in members(), 2); print("  one pull by the executor: sees its removal", f"after {t} ms" if t is not None else "NO")
+else:
+    o, x, y = start("origin-1"), start("exec-1"), start("exec-2"); clock = 1e6
+    for r in rt.values(): r.anti_entropy_tick(clock)
+    sp = create(o, ["user:exec", "user:exec2"])
+    for r in (x, y): r.facade.join(sp); within(lambda: read(r, sp), 3)
+    time.sleep(0.3)
+    for n in range(1, 4):
+        for w in ("origin-1", "exec-1"):
+            key = f"{w}-{n}"; bus.drop_updates = True; write(rt[w], sp, **{key: "v"}); time.sleep(0.2); bus.drop_updates = False
+            rest = {m for m in rt if m != w}; got = {}
+            for k in range(1, 21):
+                clock += 72
+                for r in rt.values(): r.anti_entropy_tick(clock)
+                time.sleep(0.25)
+                for m in list(rest):
+                    if within(lambda: key in read(rt[m], sp), 0.01) is not None: got[m] = k; rest.discard(m)
+                if not rest: break
+            print(f"loss {n}, {w} wrote: 72 s passes until each device has it", got, "missing" if rest else "", sorted(rest) or "")
+    for w in ("origin-1", "exec-1"):       # the proposed pull by the side that waits, all peers
+        key = f"ask-{w}"; bus.drop_updates = True; write(rt[w], sp, **{key: "v"}); time.sleep(0.2); bus.drop_updates = False
+        waits = "exec-1" if w == "origin-1" else "origin-1"
+        rt[w]._meshes[sp].schedule_sync_from(waits); t = within(lambda: key in read(rt[waits], sp), 2)
+        print(f"{w} wrote and pulls once from {waits}: arrives", f"after {t} ms" if t is not None else "NO")
 os._exit(0)
 ```
 
@@ -1077,7 +1219,7 @@ def within(g, limit):
         time.sleep(0.05)
     return f"NOT returned in {limit} s"
 
-def idle(): 
+def idle():
     time.sleep(2.3); return W.scans.count(db)
 
 write = G._Generation._write
