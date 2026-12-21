@@ -148,7 +148,7 @@ except when that author is human, the replier itself, or no longer a member;
 | GC-05 | A reply to an agent's entry mentions and wakes that author by default; `--no-mention` omits the default mention and wakes nobody. | yes | agent-session CLI (`message reply`, `message reply --no-mention`) |
 | GC-06 | A member that is never mentioned gets no row. | yes | pending list and durable rows |
 | GC-07 | A removed member gets no row for later messages and can no longer read the group; `message reply --mention A` wakes A. | yes | operator CLI; agent-session CLI (`message reply --mention`) |
-| GC-08 | A daemon restart between a send and the turn creates no second row, and the turn after it writes one reply. | yes (graceful stop) | `daemon stop` / `init`; restart-pass log line |
+| GC-08 | The first restart preserves the unfetched rows. A replies once and C acknowledges. After the second restart all three workers resume with fresh sessions and no duplicate rows. | yes (two graceful stops) | `agent stop` / `agent start`, `daemon stop` / `init`, restart logs, sessions and durable rows |
 | GC-09 | The group never appears in 1:1 conversation lists, and group rows never enter a 1:1 history. | yes | operator and agent-session CLI |
 | GC-10 | Group history lists every entry once, in order. | yes | operator CLI |
 | GC-11 | A woken real harness takes a model turn and its `harness_reply` lands in the group as the reply. | yes, with `--harness pi` (the mock-model-harness-e2e `hosted` job); the isolated gate does not pass the flag | real headless Pi + mock model |
