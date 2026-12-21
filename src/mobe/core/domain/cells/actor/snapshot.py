@@ -40,7 +40,7 @@ from __future__ import annotations
 import threading
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Mapping
+from typing import TYPE_CHECKING, Callable, Mapping
 
 from mobe.core.domain.cells.actor.contracts import CellActorState, CellMemberPhase
 from mobe.core.domain.cells.structure import StructureConnection
@@ -241,9 +241,10 @@ class CellActorHistoryStore:
 
 
 class CellActorSnapshotStore:
-    """The latest published snapshot for each cell."""
+    """The latest published snapshot for each cell; a new one reports to the agent directory."""
 
-    def __init__(self) -> None:
+    def __init__(self, directory_notice: Callable[[], None] | None = None) -> None:
+        self.directory_notice = directory_notice
         self._lock = threading.Lock()
         self._values: dict[str, CellActorSnapshot] = {}
         self._ranks: dict[str, dict[str, int]] = {}
@@ -257,7 +258,9 @@ class CellActorSnapshotStore:
                 if (rank, snapshot.sequence) <= (current_rank, current.sequence):
                     return False
             self._values[cell_id] = snapshot
-            return True
+        if self.directory_notice is not None:
+            self.directory_notice()
+        return True
 
     def _rank_locked(self, cell_id: str, epoch: str) -> int:
         ranks = self._ranks.setdefault(cell_id, {})

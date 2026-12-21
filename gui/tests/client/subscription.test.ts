@@ -4,6 +4,7 @@ import { SubscriptionDecoder } from '@/client/subscription';
 const open = { type: 'reset', reason: 'open', seq: 1, epoch: 'e1', phase: 'serving' };
 const history = { type: 'history', seq: 2, epoch: 'e1', phase: 'serving', conversationId: 'g.example', version: '版本二' };
 const catalog = { type: 'catalog', seq: 3, epoch: 'e1', phase: 'reconciled' };
+const agents = { type: 'agents', seq: 2, epoch: 'e1', phase: 'serving' };
 const encode = (text: string) => new TextEncoder().encode(text);
 const frame = <T extends { type: string }>(event: T) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
@@ -44,6 +45,18 @@ describe('daemon subscription framing', () => {
     { ...catalog, seq: 2, version: 'v1' }, { ...open, seq: 2 }, { ...open, seq: 2, reason: 'other' },
     { ...history, type: 'other' },
   ])('refuses out-of-sequence, out-of-scope and malformed event %#', event => {
+    expect(() => [...started().push(encode(frame(event)))]).toThrow();
+  });
+
+  it('decodes an agents hint of exactly four fields on any scope', () => {
+    expect([...started().push(encode(frame(agents)))]).toEqual([agents]);
+    const catalogOnly = new SubscriptionDecoder();
+    expect([...catalogOnly.push(encode(frame(open) + frame(agents)))]).toEqual([open, agents]);
+  });
+
+  it.each([
+    { ...agents, actor: 'agent:a' }, { ...agents, seq: 1 }, { ...agents, seq: 3 }, { ...agents, phase: 'ready' },
+  ])('refuses an agents hint with extra fields or out of sequence %#', event => {
     expect(() => [...started().push(encode(frame(event)))]).toThrow();
   });
 

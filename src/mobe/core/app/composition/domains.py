@@ -26,7 +26,8 @@ from mobe.identity import (
     RetireAgentLifecycleReceiptCommand,
     ConfirmAgentLifecycleReceiptCommand,
 )
-from mobe.kernel import PortAdmission
+from mobe.kernel import PortAdmission, PortCommandRejected
+from mobe.core.runtime.ports import AgentDirectoryNotice, ignore_agent_directory_notice
 from mobe.core.runtime.agent.desired_state  import DesiredStateStore
 from mobe.core.edge.adapters.harness.agy import prepare_agy_runtime_context
 from mobe.core.edge.adapters.harness.claude.runtime import prepare_claude_runtime_context
@@ -51,6 +52,19 @@ def _is_agent_mutation(event: object) -> bool:
     if isinstance(event, LifecycleMutationCompleted):
         return isinstance(event.payload, AgentMutationCompleted)
     return isinstance(event, AgentMutationCompleted)
+
+
+def _directory_actor(event: object) -> tuple[bool, str | None]:
+    """Whether an agent event can change an ``agent.list`` row, and which agent (#1543).
+
+    Reported before the event is published: publishing wakes the caller, and a
+    write must have reported by the time it returns (an ``agent.reset`` batch closes
+    right after its last write)."""
+
+    payload = event.payload if isinstance(event, LifecycleMutationCompleted) else event
+    if type(payload).__name__ == "AgentDestroySettled":
+        return True, getattr(payload, "actor", None)
+    return getattr(payload, "changed", False) is True, _mutated_actor(event)
 
 
 def _mutated_actor(event: object) -> str | None:
@@ -85,6 +99,7 @@ class AgentSessionDomains:
         self.imported_legacy = tuple(registry.imported_legacy)
         self._registry = registry
         self._domains_closed = False
+        self._directory_version: object = None
         self._close_lock = threading.Lock()
         self.actor_hosts = (
             ActorHostRegistry() if actor_hosts is None else actor_hosts
@@ -92,8 +107,11 @@ class AgentSessionDomains:
         self._agent_events = CorrelatedDomainEvents()
         self._mutation_listeners: tuple[Callable[[], None], ...] = ()
         self._listeners_lock = threading.Lock()
+        self.directory_notice: AgentDirectoryNotice = ignore_agent_directory_notice
 
         def agent_event(event: AgentEvent) -> None:
+            if not isinstance(event, PortCommandRejected):
+                self._report_directory(event)
             self._agent_events.publish(event)
             if _is_agent_mutation(event):
                 self._notify_mutation(_mutated_actor(event))
@@ -115,6 +133,18 @@ class AgentSessionDomains:
         self.cells = CellObservationView(self.agent, node_id, policies=cell_policies)
         self.agents = AgentDirectoryFacade(self)
         self.liveness = AgentLivenessProjectionFacade(self)
+
+    def _report_directory(self, event: AgentEvent) -> None:
+        """In the agent actor's turn; only a rejection, which changed nothing, is published off it."""
+
+        changes, actor = _directory_actor(event)
+        version = getattr(getattr(event, "payload", event), "version", None)
+        if changes or version != self._directory_version:
+            self._directory_version = version
+            self.directory_notice(actor)
+        agents = getattr(self, "agent", None)
+        for revived in () if agents is None else agents.take_revived():
+            self.directory_notice(revived)
 
     def on_agent_mutation(
         self, listener: Callable[[str | None], None]

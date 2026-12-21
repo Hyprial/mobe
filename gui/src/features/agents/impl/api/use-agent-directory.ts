@@ -12,14 +12,16 @@
  * - 2026-11-14：运行页签从未挂载，随 RunTab 删除了 routine.list /
  *   workflow.list / agent.home-census 的读取 hook 与其文案投影；对应
  *   AgentsApi 方法保留为端口，待有真实页面再接。
- * - 前台目录每两秒独立读取，失败保留上次事实；切换来源及卸载丢弃旧回包。
+ * - 2026-12-21（#1544）：目录读取移到按来源共用的 directory/agent-directory-store；这里只订阅它。
+ *   没有实时提示时仍按两秒读取，失败保留上次事实；切换来源后不显示旧来源的行。
  * - Key 读取错误属于凭据区；概览只汇总已知授权异常，不推断 Auth 故障。
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { methodRefusal } from '../../../../client';
 
+import { agentDirectoryOf, type AgentDirectorySnapshot } from './directory/agent-directory-store';
 import type {
   AgentDirectoryRow,
   AgentExpected,
@@ -36,62 +38,20 @@ export interface AgentDirectoryState {
   reload(): void;
 }
 
+const POLL_MS = 2000;
+const UNWIRED: AgentDirectorySnapshot = { status: 'unwired', rows: [] };
+const unsubscribed = () => () => {};
+const unwired = () => UNWIRED;
+
 export function useAgentDirectory(api?: AgentsApi): AgentDirectoryState {
-  const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<AgentDirectoryState & { source?: AgentsApi }>({
-    status: 'unwired',
-    rows: [],
-    reload: () => setAttempt((value) => value + 1),
-  });
-
-  const reload = state.reload;
-
-  useEffect(() => {
-    const list = api?.list?.bind(api);
-    if (!api || !list) {
-      setState({ status: 'unwired', rows: [], reload });
-      return;
-    }
-    let cancelled = false;
-    let reading = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    setState((current) => ({
-      ...current,
-      status: 'loading',
-      source: api,
-      rows: current.source === api ? current.rows : [],
-      error: undefined,
-    }));
-    const schedule = () => {
-      clearTimeout(timer);
-      if (!cancelled && !reading && document.visibilityState !== 'hidden') timer = setTimeout(() => void read(), 2000);
-    };
-    const read = async () => {
-      if (cancelled || reading) return;
-      reading = true;
-      try {
-        const rows = await list();
-        if (!cancelled) setState({ status: 'ready', rows, reload, source: api });
-      } catch (error) {
-        if (!cancelled) setState(current => ({
-          ...current, status: current.status === 'ready' ? 'ready' : 'error',
-          error: error instanceof Error ? error.message : String(error),
-        }));
-      } finally {
-        reading = false;
-        schedule();
-      }
-    };
-    void read();
-    document.addEventListener('visibilitychange', schedule);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', schedule);
-    };
-  }, [api, attempt, reload]);
-
-  return state.source === api ? state : { status: api ? 'loading' : 'unwired', rows: [], reload };
+  const store = agentDirectoryOf(api);
+  const subscribe = useCallback(
+    (listener: () => void) => store ? store.subscribe(listener, POLL_MS) : unsubscribed(),
+    [store],
+  );
+  const state = useSyncExternalStore(subscribe, store?.getSnapshot ?? unwired);
+  const reload = useCallback(() => { store?.reload(); }, [store]);
+  return useMemo(() => ({ ...state, reload }), [state, reload]);
 }
 
 export type AgentProviderStatusView =

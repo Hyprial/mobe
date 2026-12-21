@@ -79,3 +79,13 @@ def derive_run_state(facts: RunFacts, policy: RunPolicy, *, now_ms: int, monoton
                        "permissionLongAfterMs": policy.permission_long_after_ms,
                        "quietAfterMs": facts.quiet_after_ms},
     }
+
+
+def next_transition_ms(facts: RunFacts, policy: RunPolicy, *, monotonic_ms: int) -> int | None:
+    """Milliseconds until a threshold of :func:`derive_run_state` passes with time alone (#1543)."""
+    deadlines = []
+    if facts.open_count and facts.since_monotonic_ms is not None and policy.turn_long_after_ms is not None:
+        deadlines.append(facts.since_monotonic_ms + policy.turn_long_after_ms)
+    if policy.permission_long_after_ms is not None:
+        deadlines.extend(since + policy.permission_long_after_ms for _, since in facts.waits if since is not None)
+    return min((at - monotonic_ms for at in deadlines if at > monotonic_ms), default=None)

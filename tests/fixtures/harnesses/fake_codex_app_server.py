@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -51,13 +53,30 @@ def respond(identifier: object, result: object) -> None:
     emit({"id": identifier, "result": result})
 
 
+def wait_for_member_commands(prompt: str) -> None:
+    """Keep the delivered rows in this turn while the runner uses the member CLI."""
+    assert RELEASE_PATH is not None
+    session = os.environ["MOBE_WORKER_SESSION_REF"]
+    rows = re.findall(r"(?:^|, )messageId: ([0-9a-f-]{36})(?:$|, bodyBytes:)", prompt, re.MULTILINE)
+    markers = [
+        Path(RELEASE_PATH) / hashlib.sha256(f"{session}/{row}".encode()).hexdigest()
+        for row in rows
+    ]
+    for marker in markers:
+        marker.touch()
+    deadline = time.monotonic() + 45
+    while any(marker.exists() for marker in markers) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    for marker in markers:
+        marker.unlink(missing_ok=True)
+
+
 def complete(turn_id: str, prompt: str) -> None:
     if MODE == "pac-complete" and "fixture:turn-fail" in prompt:
         emit({"method":"turn/completed","params":{"threadId":THREAD_ID,
               "turn":{"id":turn_id,"status":"failed","items":[],"error":{"message":"fixture transport failed"}}}})
         return
     if MODE == "pac-complete" and "fixture:no-flag" not in prompt:
-        import re
         match = re.search(r"mobe workflow complete (wf-[a-f0-9]+) ([A-Za-z][A-Za-z0-9_.-]*) --request-id (workflow-request:[a-f0-9]+)", prompt)
         if match:
             result = subprocess.run(
@@ -375,7 +394,13 @@ for raw_line in sys.stdin:
                         return
 
             threading.Thread(target=chatter, daemon=True).start()
-        if MODE not in {
+        if MODE == "member-commands":
+            def member_turn(turn_id: str = active_turn_id, text: str = prompt) -> None:
+                wait_for_member_commands(text)
+                complete(turn_id, text)
+
+            threading.Thread(target=member_turn, daemon=True).start()
+        elif MODE not in {
             "hold",
             "hold-inprogress",
             "hold-chatter",

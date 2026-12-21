@@ -10,7 +10,10 @@ from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import require_operator_shell
 from mobe.cli.output import CliResult, confirm
-from mobe.cli.output.status import render_agent_list, render_agent_row
+from mobe.error import codes
+from mobe.cli.output.status import (
+    render_agent_list, render_agent_reset, render_agent_row, render_reset_preview,
+)
 
 
 agent_app = group(
@@ -51,16 +54,31 @@ def agent_list(
     exclude_wf: bool = typer.Option(
         False, "--exclude-wf", help="Exclude wf-* workflow workers."
     ),
+    main: bool = typer.Option(
+        False,
+        "--main",
+        help=(
+            "Show only this device's 主 Agent (main Agent, mobe by default). "
+            "Fails when the daemon has not created it yet; cannot be combined "
+            "with --inactive-since or --exclude-wf."
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """List local agents, presence and scoped cell run diagnostics.
 
     Missing runState means unsupported, not idle. Permission coverage=false
     means the carrier cannot report permission waits, not that none exist.
+    The 主 Agent row is labelled; --main shows only that row.
     """
     services = get_services()
 
     def operation() -> CliResult:
+        if main and (inactive_since is not None or exclude_wf):
+            raise services.CliError(
+                codes.INVALID_ARGUMENT,
+                "--main cannot be combined with --inactive-since or --exclude-wf",
+            )
         result = services.runtime.request(
             "agent.list",
             {
@@ -80,9 +98,23 @@ def agent_list(
             raise services.CliError(
                 "INVALID_RESPONSE", "daemon agent.list result must contain agent rows"
             )
+        if main:
+            result = _only_main_agent(result, services.CliError)
         return CliResult(result, render=render_agent_list)
 
     services.runtime.execute(operation, json_output=json_output)
+
+
+def _only_main_agent(result: dict[str, Any], error: Any) -> dict[str, Any]:
+    rows = [row for row in result["agents"] if row.get("main") is True]
+    if len(rows) == 1:
+        return {**result, "agents": rows}
+    raise error(
+        codes.AGENT_NOT_FOUND,
+        "这台设备还没有主 Agent：登录后 daemon 会自动创建，稍后重试 "
+        "`mobe agent list --main`；未登录时先运行 `mobe login`",
+        {"main": len(rows), "agents": [row.get("actor") for row in result["agents"]]},
+    )
 
 @agent_app.command("unblock")
 def agent_unblock(
@@ -162,5 +194,51 @@ def agent_destroy(
             if not confirm(prompt):
                 raise services.CliError("CANCELLED", "agent destroy cancelled")
         return services.runtime.request("agent.destroy", {"operationId": operation_id})
+
+    services.runtime.execute(operation, json_output=json_output)
+
+
+@agent_app.command("reset")
+def agent_reset(
+    name: str = typer.Argument(..., help="The agent: name, display name, a.<id> or agent URI."),
+    yes: bool = typer.Option(False, "--yes", help="Reset without asking for confirmation."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
+) -> None:
+    """Reset an agent to no harness, like a fresh 主 Agent.
+
+    Stops the agent, then clears its 默认 harness and any other harness
+    choice, models, launch settings, harness args and working directory.
+    Its address, name, avatar, memory, conversations and groups are kept;
+    afterwards pick a harness again.  This is how the 主 Agent, which cannot
+    be destroyed, returns to the unconfigured state.  The daemon shows what
+    is cleared and kept before you confirm; non-interactive callers must
+    pass --yes.  Like destroy, it runs only from the owner's own shell.
+    """
+    services = get_services()
+
+    def operation() -> Any:
+        require_operator_shell(services, "agent reset")
+        if not yes and (json_output or not services._stdin_isatty()):
+            raise services.CliError(
+                "CONFIRMATION_REQUIRED",
+                f"resetting agent {name!r} from a non-interactive command requires --yes",
+            )
+        preview = services.runtime.request("agent.reset.preview", {"name": name})
+        operation_id = preview.get("operationId") if isinstance(preview, dict) else None
+        if (
+            not isinstance(operation_id, str)
+            or not operation_id
+            or not isinstance(preview.get("clears"), list)
+            or not isinstance(preview.get("keeps"), list)
+        ):
+            raise services.CliError(
+                "INVALID_RESPONSE", "reset preview must return operationId, clears and keeps"
+            )
+        if not yes and not confirm(
+            f"重置 agent {name!r}？", preview=render_reset_preview(preview)
+        ):
+            raise services.CliError("CANCELLED", "agent reset cancelled")
+        result = services.runtime.request("agent.reset", {"operationId": operation_id})
+        return CliResult(result, render=render_agent_reset)
 
     services.runtime.execute(operation, json_output=json_output)

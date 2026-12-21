@@ -98,7 +98,8 @@ describe('GUI refresh batch 3 shared chat surfaces', () => {
     expect(heading).toContain('min-height: var(--ui-control-height-sm);');
     expect(block(recentsCss, '.recents__heading h2')).toContain('font-size: var(--ui-text-sm);');
     expect(block(recentsCss, '.recents__new')).toContain('justify-content: flex-end;');
-    expect(recentsViewSource).toContain('aria-label="新建"');
+    expect(recentsViewSource).toContain('aria-label="新建对话"');
+    expect(recentsViewSource).toContain('>新建</Button>');
     expect(recentsViewSource).toContain('row.conversationIds.includes(model.selectedId)');
   });
 

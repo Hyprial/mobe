@@ -43,7 +43,7 @@ function RouteChat({ capabilities, route, navigate }: { capabilities: GuiCapabil
   return <ChatView {...chat} />;
 }
 
-async function openPeople(input: string, options: { noTargets?: boolean; noSend?: boolean; alias?: boolean; second?: OrgPerson[] } = {}) {
+async function openPeople(input: string, options: { noTargets?: boolean; noSend?: boolean; alias?: boolean; second?: OrgPerson[]; setup?: boolean } = {}) {
   const setting = {
     rows: [person('owner', '本人', SELF, true), person('lin', '小林', LIN)],
     cell: 'c.cc5vdqtv6mwgsdklq47quyrllu', owner: 'owner', authenticated: true,
@@ -91,7 +91,12 @@ async function openPeople(input: string, options: { noTargets?: boolean; noSend?
   const capabilities: GuiCapabilities = {
     ...createWebGuiCapabilities(),
     messageRead: read,
-    agents: { list: async () => [MAIN_ROW] },
+    agents: options.setup ? {
+      list: async () => [{ ...MAIN_ROW, harness: null, lastHarness: null, runState: { runtime: 'offline' as const } }],
+      cellGet: vi.fn(async () => ({ ok: true, snapshot: null, cell: {
+        cellId: 'c.example000000000000000003', revision: 1, members: [{ ref: MAIN, role: 'harness' }], params: {},
+      } })) as never,
+    } : { list: async () => [MAIN_ROW] },
     chatSession: { actor: options.alias ? OWNER : SELF, generation: 'people' },
     ...(options.alias ? { chatLogin: login } : {}),
     chatTargets: options.noTargets ? undefined : async kind => kind === 'agent'
@@ -109,7 +114,7 @@ async function openPeople(input: string, options: { noTargets?: boolean; noSend?
   const { rerender } = renderWithNotifications(view(capabilities, { conversationId: DOC_MAIN }));
   const enterMain = async (text: string) => {
     await waitFor(() => expect(document.querySelector('[data-main-agent-assist]')).not.toBeNull());
-    if (options.noSend) return;
+    if (options.noSend || options.setup) return;
     fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: text } });
   };
   await enterMain(input);
@@ -124,6 +129,26 @@ async function openPeople(input: string, options: { noTargets?: boolean; noSend?
 }
 
 describe('main Agent contact drafts', () => {
+  it('can still open a verified person during AI setup without moving or clearing the hidden draft', async () => {
+    const { pick, navigate, chat, send } = await openPeople('', { setup: true });
+    await screen.findByRole('button', { name: '给 mobe 选一个 harness' });
+    act(() => {
+      chat.setDraft(MAIN, '只给主助手的旧问题');
+      chat.setRecapDraft(MAIN, { enabled: true, tags: '原草稿标签' });
+    });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    pick('给联系人发消息');
+    expect(await screen.findByText('选好联系人后，在私聊里写消息。')).toBeVisible();
+    expect(screen.queryByText(/只给主助手的旧问题|原草稿标签/)).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /小林.*lin/ }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', orgId: SPACE, targetUri: LIN }));
+    expect(chat.getSnapshot().drafts[MAIN]).toBe('只给主助手的旧问题');
+    expect(chat.getSnapshot().recapDrafts[MAIN]).toEqual({ enabled: true, tags: '原草稿标签' });
+    expect(chat.getSnapshot().drafts[LIN] ?? '').toBe('');
+    expect(chat.getSnapshot().recapDrafts[LIN]?.enabled).not.toBe(true);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it.each(['duplicate owner', 'duplicate account', 'duplicate address', 'other organization'] as const)(
     'refuses a conflicting identity across active organizations including %s', async reason => {
       const local = person(reason === 'duplicate owner' ? 'lin' : 'owner', '本人', SELF, true);

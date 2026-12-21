@@ -6,6 +6,9 @@
 #   id encodes (node, then old parent, then new parent).  It was a bare
 #   ``not-a-member``.  The refusal itself stays: protected ids are derived
 #   from the path, so a renamed or moved row would no longer match its id.
+# - #1747: nobody moves or renames ``cells/org`` or ``cells`` in an org
+#   directory space, because the owner-only rule for the documents below reads
+#   their path.
 from __future__ import annotations
 
 
@@ -25,6 +28,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space, _facade_locked
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.policy import holds_owner_cells
 
 class FacadeTreeHistory:
     """Responsibility methods on the sole LocalOrgFs state host.
@@ -69,6 +73,10 @@ class FacadeTreeHistory:
             )
         old_parent = node.parent
         if org_from_space_name(space.info.name) is not None:
+            if holds_owner_cells(old_path):
+                raise OrgFsError(
+                    "protected-path", {"message": f"protected path: {old_path}", "path": old_path}
+                )
             try:
                 protected = [
                     identity[2]

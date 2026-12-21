@@ -44,7 +44,7 @@ function mainAgent(rows: readonly AgentDirectoryRow[] | null, agentId: string) {
 
 function firstSelection(state: Editing, agentId: string) {
   const agent = mainAgent(state.agentDirectory, agentId);
-  if (!agent || agent.runState.runtime === 'online' || !state.base
+  if (!agent || agent.runState.runtime === 'online' || agent.runState.starting || !state.base
       || !harnessChoiceHint(state.base, agent.preferredHarness, agent.actor)
       || effectiveEntry(draftFromCell(state.base)) !== agent.uri || effectiveEntry(state.draft) !== agent.uri) return;
   const selection = state.modelEdits[agent.uri];
@@ -87,6 +87,10 @@ export function useFirstStart(input: AgentEditControllerInput, state: Editing, a
         return null;
       }
       if (row.runState.runtime === 'online') {
+        if (row.runState.summaryState !== 'normal') {
+          report(CHECK);
+          return null;
+        }
         setPending(undefined);
         shell.toast('模型设置已保存，' + row.displayName + ' 已在线。');
         shell.navigate(input.chatAfterStart?.(row.uri) ?? { page: 'chat', targetUri: row.uri });
@@ -100,6 +104,7 @@ export function useFirstStart(input: AgentEditControllerInput, state: Editing, a
     try {
       const before = await current();
       if (!before || !active()) return;
+      if (before.runState.starting) return report(CHECK);
       let observed = before;
       if (!checkOnly) {
         baseline = before;

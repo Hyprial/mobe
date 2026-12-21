@@ -490,6 +490,7 @@ def install_refresh_authority(
 
     app._status_refresh.close()
     authority = CoalescedRefreshAuthority(
+        actor_host=app._actor_hosts.host_for("status-refresh"),
         capacity=capacity,
         workers=1,
         settlement_limit=settlement_limit,

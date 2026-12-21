@@ -551,7 +551,7 @@ class DaemonApplication(
         ] = {}
         self._clock: Callable[[], float] = time.monotonic
         self._maintenance_scheduler = create_generation_scheduler()
-        self._status_refresh = self._construct_or_rollback(CoalescedRefreshAuthority)
+        self._status_refresh = self._construct_or_rollback(lambda: CoalescedRefreshAuthority(actor_host=self._actor_hosts.host_for("status-refresh")))
         self._status_refresh_due = 0.0
         # Sees the tick that never returns, which reconcile_overrun cannot.
         self._maintenance_watchdog = self._construct_or_rollback(lambda: MaintenanceWatchdog(

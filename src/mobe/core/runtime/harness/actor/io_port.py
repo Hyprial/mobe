@@ -178,6 +178,7 @@ class ProcessIoPort:
                             ProcessFactsObserved(harness_id, token, facts.running)
                         ),
                         actor_host=self._actor_host,
+                        actor=validated_spec.name,
                     )
                 except BaseException:
                     self._stop_checked(raw_process, identity, harness_id=harness_id)

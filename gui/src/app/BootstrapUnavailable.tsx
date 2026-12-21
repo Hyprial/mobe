@@ -9,6 +9,8 @@
 - The reload button is shown only when a reload can still reach a session
   (`canReload`, decided by `canResumeSession`). A button that always lands on
   this page again is not offered.
+- In the desktop app an ended session offers the shell's relaunch instead
+  (`onReopen`, #1683). It is a click only: the page never asks by itself.
 - The direct-open copy is the owner-approved text of PR-F FIX-004.
  */
 import { BrowserBootstrapError } from './backend';
@@ -23,24 +25,34 @@ const SESSION_ENDED = {
   title: '会话已结束',
   body: '这个页面的会话已经结束，刷新不能恢复，请重新打开 mobe。使用桌面应用时，退出应用后再打开；使用终端时，重新运行 mobe gui（若上一次仍在运行，先在那个终端按 Ctrl-C 停止）。',
 };
+const SESSION_ENDED_IN_APP = {
+  title: SESSION_ENDED.title,
+  body: '这个页面的会话已经结束。点「重新打开」会重新启动 mobe 界面。',
+};
 const RECOVERY_TIMEOUT = {
   title: '本机服务连接超时',
   body: '请重新检查；若仍未恢复，请重新打开 mobe。',
 };
 
-function copyFor(error: unknown) {
-  if (!(error instanceof BrowserBootstrapError)) return DIRECT_OPEN;
-  if (error.code === 'SESSION_RECOVERY_TIMEOUT') return RECOVERY_TIMEOUT;
-  return error.code === 'SESSION_REQUIRED' && error.status !== null ? SESSION_ENDED : DIRECT_OPEN;
+function sessionEnded(error: unknown): boolean {
+  return error instanceof BrowserBootstrapError && error.code === 'SESSION_REQUIRED' && error.status !== null;
 }
 
-export function BootstrapUnavailable({ error, canReload, onReload }: {
+function copyFor(error: unknown, inApp: boolean) {
+  if (!(error instanceof BrowserBootstrapError)) return DIRECT_OPEN;
+  if (error.code === 'SESSION_RECOVERY_TIMEOUT') return RECOVERY_TIMEOUT;
+  if (!sessionEnded(error)) return DIRECT_OPEN;
+  return inApp ? SESSION_ENDED_IN_APP : SESSION_ENDED;
+}
+
+export function BootstrapUnavailable({ error, canReload, onReload, onReopen }: {
   readonly error: unknown;
   readonly canReload: boolean;
   readonly onReload: () => void;
+  readonly onReopen?: (() => void) | undefined;
 }) {
   const code = error instanceof BrowserBootstrapError ? error.code : 'BOOTSTRAP_FAILED';
-  const { title, body } = copyFor(error);
+  const { title, body } = copyFor(error, onReopen !== undefined);
   return <main className="app app-first-run bootstrap-page">
     <section
       className="bootstrap-card"
@@ -53,6 +65,10 @@ export function BootstrapUnavailable({ error, canReload, onReload }: {
       {canReload && <Button variant="primary" className="bootstrap-primary-layout" onClick={onReload}>
         重新检查
       </Button>}
+      {onReopen !== undefined && sessionEnded(error)
+        && <Button variant="primary" className="bootstrap-primary-layout" onClick={onReopen}>
+          重新打开
+        </Button>}
       <p className="bootstrap-card__code">
         问题编号：<code data-bootstrap-code={code}>{code}</code>
       </p>

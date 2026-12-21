@@ -54,7 +54,7 @@ import {
   type GroupPostApi,
   type MessageReadApi,
 } from '../features/chat-channels';
-import { createAgentsApi, type AgentsApi, type AgentMutationGateway } from '../features/agents';
+import { createAgentsApi, followAgentDirectory, type AgentsApi, type AgentMutationGateway } from '../features/agents';
 import type { AccountActions } from '../features/account';
 import { AccountSessionProvider, createConnectedAccountPort, withNativeAuthorization } from '../features/account';
 import { nativeAuthorizationOpener } from '../platform/auth';
@@ -63,6 +63,7 @@ import { createPlatformIntegrationsApiFromClient, type PlatformIntegrationsApi }
 import { createAgentAdapterBindingsFromClient, type AgentAdapterBindingsApi } from '../features/agents';
 import type { HostLinkPort } from '../features/settings';
 import type { BackendConnection } from './backend';
+import { agentChanges } from './backend/connection';
 
 /** App composition only. Pages never select a process, endpoint or credential store. */
 export interface GuiCapabilities {
@@ -113,7 +114,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
   const chatSendable = served('message.send') && served('message.send.key_lookup')
     && (targetsReadable || (served('conversations.list') && served('conversations.history')));
   const groupPostable = served('conversations.post');
-  const directory = createAgentsApi(client, methodAccess);
+  const directory = followAgentDirectory(createAgentsApi(client, methodAccess), agentChanges(connection));
   const agents = directory.list !== undefined && accessRefusal(methodAccess, 'agent.list') === null
     ? directory : undefined;
   const logout = accountPort.actions.logoutAccount;

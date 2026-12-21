@@ -1,9 +1,16 @@
-"""Agent projection views and the harness launch projection helpers."""
+"""Agent projection views and the harness launch projection helpers.
+
+``AgentDirectoryRevision`` (design gui-polls-and-write-locks §A.3, #1543): a notice
+only records the agent and wakes one worker, so it is safe inside an actor turn.  The
+worker rereads those agents' ``agent.list`` rows, and only a changed normalized digest
+bumps the revision and calls ``changed``; one recompute at most waits behind a running
+one, and a batch (``agent.reset``) holds notices until its outermost close.
+"""
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 from mobe.identity import (
@@ -52,8 +59,6 @@ from mobe.core.runtime.harness.runtime.ports import (
     AgentIdentityProjectionPort,
 )
 from mobe.kernel import HarnessLaunchSpec
-
-from collections.abc import Iterable
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -63,7 +68,6 @@ if TYPE_CHECKING:
 from .events import (
     DomainCommandError,
 )
-
 
 
 def harness_launch_projection(spec: HarnessLaunchSpec) -> HarnessLaunchProjection:

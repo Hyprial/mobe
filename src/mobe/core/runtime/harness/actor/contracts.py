@@ -13,9 +13,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Generic, TypeVar, cast
 from mobe.core.runtime.ports import (
+    AgentDirectoryNotice,
     HarnessResult,
     LifecycleObservationOwner,
     StreamingHarnessProcess,
+    ignore_agent_directory_notice,
 )
 from mobe.kernel  import (
     ManagedHarnessProcess,
@@ -340,6 +342,7 @@ class HarnessProjection:
     """Stable read model.  Only the lifecycle actor publishes snapshots."""
 
     def __init__(self) -> None:
+        self.directory_notice: AgentDirectoryNotice = ignore_agent_directory_notice
         self._lock = threading.Lock()
         self._rows: tuple[HarnessStatusProjection, ...] = ()
         self._last_errors: dict[str, str] = {}
@@ -358,6 +361,12 @@ class HarnessProjection:
         self._delivery_sessions: dict[str, tuple[str, str, str]] = {}
         self._run_instances: dict[str, tuple[object, str]] = {}
         self._launch_specs: dict[str, HarnessLaunchSpec] = {}
+
+    def _directory_facts(self):
+        """What an ``agent.list`` row can show; each publish renumbers ``version`` (#1543)."""
+        rows = tuple(replace(row, version=0) for row in self._rows)
+        return (rows, self._last_errors, self._failed, self._run_epochs,
+                self._session_refs, self._worker_session_refs)
 
     def publish(
         self,
@@ -455,6 +464,7 @@ class HarnessProjection:
                     delivery_sessions[key] = (*record.delivery_member, worker_ref)
         rows_by_key = {row.harness_id: row for row in rows}
         with self._lock:
+            before = self._directory_facts()
             for key, record in records.items():
                 row = rows_by_key[key]
                 # The legacy healthy/running boolean is not an exit fact.
@@ -497,6 +507,8 @@ class HarnessProjection:
             self._session_refs = refs
             self._worker_session_refs = worker_refs
             self._delivery_sessions = delivery_sessions
+            if before != self._directory_facts():
+                self.directory_notice()
             self._run_instances = {
                 key: self._run_instances[key] if key in self._run_instances
                 and self._run_instances[key][0] is process else (process, uuid.uuid4().hex)
@@ -565,8 +577,16 @@ class HarnessProjection:
             with self._lock:
                 if self._run_epochs.get(key) != epochs[key] or self._processes.get(key) is not process:
                     facts = RunFacts(conflict=True)
-            rows[(key, fence[0], fence[1])] = replace(facts, source_epoch=f"{epochs[key]}:{facts.source_epoch}")
+            rows[(key, fence[0], fence[1])] = replace(
+                facts, source_epoch=f"{epochs[key]}:{facts.source_epoch}", contact_source=key)
         return rows
+
+    def contact_left_ms(self, harness_id: str) -> int | None:
+        """One process's remaining contact time, from memory; ``None`` when it is gone (#1543)."""
+        with self._lock:
+            process = self._processes.get(harness_id)
+        read = getattr(process, "contact_left_ms", None)
+        return read() if callable(read) else None
 
     def read_observation_source(self, key: str, entity_token: str,
                                 binding_revision: int) -> str | None:

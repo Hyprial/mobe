@@ -1,7 +1,7 @@
 # E2E-032: switching the viewed organization in `mobe gui`
 
-Runner: `run-org-switch-browser.py` (isolated; runs in
-`.github/workflows/gate-gui.yml` `gui-acceptance`, see "CI" below).
+Runner: `run-org-switch-browser.py` (isolated; run it locally, no CI
+workflow runs it, see "CI" below).
 Scenario package: `_org_switch/` (`phases.py` for the Python run and
 assertions, `browser.mjs` for the browser steps). Shared browser-scenario
 pieces: `_gui_browser/` (`session.py` for the processes, `page.mjs` for the
@@ -188,12 +188,10 @@ fragments and long opaque tokens.
 
 ## CI
 
-`E2E-032` runs in `.github/workflows/gate-gui.yml` (the `gui-acceptance` job,
-with `MOBE_ACTOR_BACKEND=native` on schedule and `reference-abi` on pull
-requests after the GUI build and Chromium provisioning steps).
-`tests/tooling/ci/runner/test_ci_e2e_baseline.py` enforces the invariant that
-`EXPECTED_IDS` is completely partitioned into disjoint `ISOLATED_IDS`,
-`CONTROLLED_IDS`, and `GUI_ACCEPTANCE_IDS` sets.
+No workflow in `.github/workflows/` runs `E2E-032` (checked 2026-12-21). The
+`gui-acceptance` job that ran it belonged to `gate-gui.yml`, which the public
+repository does not carry. `tests/tooling/ci/runner/test_ci_e2e_baseline.py`
+still checks that the scenario stays in the release inventory.
 
 Run it standalone:
 

@@ -46,7 +46,7 @@ function fixture(overrides: Partial<AgentDirectoryRow> = {}, harness = 'codex') 
       params: { 'cell.members': { [uri]: status.binding ? { kind: harness, model: 'group/one' } : {} } },
     },
   } as AgentCellGetResult));
-  const online = { ...row, runState: { runtime: 'online' as const } };
+  const online = { ...row, runState: { runtime: 'online' as const, summaryState: 'normal' as const } };
   const list = vi.fn(async () => [row]);
   const start = vi.fn(async (): Promise<AgentStartOutcome> => {
     list.mockResolvedValue([online]);
@@ -207,7 +207,8 @@ describe('主 Agent 首次保存并启动', () => {
     expect(shell.navigate).not.toHaveBeenCalled();
   });
 
-  it.each([{ main: false }, { preferredHarness: 'pi' }, { runState: { runtime: 'online' as const } }])(
+  it.each([{ main: false }, { preferredHarness: 'pi' }, { runState: { runtime: 'online' as const } },
+    { runState: { runtime: 'unknown' as const, starting: true as const } }])(
     'keeps ordinary edits publish-only for %o', async overrides => {
       const { result, start, configureMember } = await setup(overrides);
       expect(result.current.actions.onPublishAndStart).toBeUndefined();
@@ -256,6 +257,34 @@ describe('主 Agent 首次保存并启动', () => {
       expect(start).toHaveBeenCalledTimes(1);
       expect(configureMember).toHaveBeenCalledTimes(1);
     });
+
+  it('rechecks a bound first start if another tab starts the Agent during save', async () => {
+    const { result, list, row, online, start, shell, launch } = await setup();
+    list.mockResolvedValue([{ ...row, lastHarness: 'codex', runState: { runtime: 'unknown', starting: true } }]);
+    await launch();
+    expect(start).not.toHaveBeenCalled();
+    expect(shell.navigate).not.toHaveBeenCalled();
+    expect(result.current.model.firstStart?.state).toBe('check');
+    list.mockResolvedValue([online]);
+    await act(async () => { result.current.actions.onResumeStart?.(); });
+    await waitFor(() => expect(shell.navigate).toHaveBeenCalledTimes(1));
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('rechecks a bound first start without submitting again when online is only inferred', async () => {
+    const { result, list, row, online, start, shell, launch } = await setup();
+    start.mockImplementationOnce(async () => {
+      list.mockResolvedValue([{ ...row, lastHarness: 'codex', runState: { runtime: 'online' } }]);
+      return { accepted: true, running: true, warnings: [] };
+    });
+    await launch();
+    expect(shell.navigate).not.toHaveBeenCalled();
+    expect(result.current.model.firstStart?.state).toBe('check');
+    list.mockResolvedValue([online]);
+    await act(async () => { result.current.actions.onResumeStart?.(); });
+    await waitFor(() => expect(shell.navigate).toHaveBeenCalledTimes(1));
+    expect(start).toHaveBeenCalledTimes(1);
+  });
 
   it('waits for a positive run state when the start was accepted in the background', async () => {
     const { list, row, online, start, shell, launch } = await setup();

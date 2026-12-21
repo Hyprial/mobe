@@ -1,5 +1,22 @@
 # Native conformance CI 选路与接手记录
 
+## 现行作业（2026-12-21 起）
+
+设计见 [native 唯一后端](../design/native-only-actor-backend-2026-12-21.md#3-native-conformance-作业切片-1)（#1677）。
+
+- `gate.yml` 的 `native-conformance` 由 `gate` 要求成功。作业总是启动，`scripts/ci/native_conformance.py scope`
+  决定是否运行。PR 只在改动引擎、`crates/`、`conformance/`、端口测试或构建输入时运行，确切清单是该脚本的
+  `INPUT_PREFIXES` 与 `INPUT_FILES`。push 总是运行。无法核对 PR 差异时也运行。
+- `nightly-full.yml` 的 `nightly-conformance` 总是运行，由 `nightly-summary` 要求成功。
+- 两者都以 conformance 构建运行套件（含 3.14t 的 FREE-03）和 `tests/kernel/actors/port`。
+- 最后一步 `native_conformance.py verify` 没有条件。只有裁决 PASS、端口测试至少一项且 0 skipped 时才成功；
+  BLOCKED、缺少结果文件或选路没有输出都失败。
+- 日志中的 `NATIVE_CONFORMANCE_NOT_SELECTED` 表示没有运行，不是 PASS；`NATIVE_CONFORMANCE_PASS` 才是。
+- 只在托管的 Linux x86-64 上运行。macOS 与 arm64 没有对应作业。
+- 新增引擎的直接输入时，同步修改该清单。
+
+以下各节是 2026-11 内部 CI 的历史记录。文中的 workflow 与作业已退役（KP-078），不描述现状。
+
 ## 结论与适用范围
 
 本变更只调整 CI/workflow、共享选路及其测试和说明，不改产品源码，也不把文档 PR 一律免检。

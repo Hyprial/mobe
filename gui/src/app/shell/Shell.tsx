@@ -62,7 +62,7 @@ import { ObjectOrgPillContext, ShellLayoutContext } from '../../components/shell
 import { ToastHost } from '../../components/ToastHost';
 import '../../components/notification.css';
 import { useAccountSettings } from '../../features/account';
-import { OrgDomainProvider, UNWIRED_SOURCE, useOrgDomain } from '../../features/org';
+import { OrgDomainProvider, UNWIRED_SOURCE, useCurrentInviteOrg, useOrgDomain } from '../../features/org';
 import { canOpenServices, createDaemonProxyApi } from '../../features/settings';
 import {
   backToChatRoute,
@@ -313,9 +313,14 @@ function ShellBody({
     closePopover();
     navigate(next);
   };
+  const inviteOrg = useCurrentInviteOrg(shellState.currentOrgId);
   const plusItems: MenuItem[] = [
     ...(can('agent-create') ? [{ id: 'agent-create', label: '创建 Agent', icon: 'robot' as const, onSelect: go({ page: 'agent-create' }) }] : []),
     ...(can('group-new') ? [{ id: 'group-new', label: '新建群聊', icon: 'users' as const, onSelect: go({ page: 'group-new' }) }] : []),
+    ...(authenticated && can('org') && inviteOrg ? [{
+      id: 'invite', label: '邀请成员', detail: inviteOrg.name, icon: 'link' as const, separatorBefore: true,
+      onSelect: go({ page: 'org', tab: 'invites' }),
+    }] : []),
   ];
 
   const panelSubject = shellState.panel;

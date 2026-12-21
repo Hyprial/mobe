@@ -72,6 +72,89 @@ def test_one_status_serves_the_ttl_then_the_roster_is_read_again() -> None:
     assert len(reads) == 2
 
 
+@pytest.mark.parametrize("failed", [False, True])
+def test_concurrent_expiry_uses_one_live_read_and_never_the_old_owner(failed):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, get_ident
+
+    entered, release, all_reading = Event(), Event(), Event()
+    readers = set()
+    reads = []
+    now = 0.0
+
+    def clock():
+        if now and not release.is_set():
+            readers.add(get_ident())
+            if len(readers) == 8:
+                all_reading.set()
+        return now
+
+    def status():
+        reads.append(1)
+        if not now:
+            return _status(_member("n", "before"))
+        if not release.is_set():
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError
+            if failed:
+                raise RuntimeError("temporarily unavailable")
+        return _status(_member("n", "after"))
+
+    owners = TailnetDeviceOwners(status, clock=clock)
+    assert owners("n") == "user:before"
+    now = 5.0
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        try:
+            first = pool.submit(owners, "n")
+            assert entered.wait(3)
+            others = [pool.submit(owners, "n") for _ in range(7)]
+            assert all_reading.wait(3)
+            with owners._lock:
+                assert not any(task.done() for task in [first, *others])
+        finally:
+            release.set()
+        expected = None if failed else "user:after"
+        assert [task.result(3) for task in [first, *others]] == [expected] * 8
+    assert len(reads) == 2
+    assert owners("n") == "user:after"
+    assert len(reads) == (3 if failed else 2)
+
+
+def test_expired_hint_wait_is_bounded_and_does_not_cancel_the_reader(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    now = _Clock()
+    started, release = Event(), Event()
+    reads = []
+
+    def status():
+        reads.append(1)
+        if not now():
+            return _status(_member("n", "old"))
+        started.set()
+        if not release.wait(5):
+            raise TimeoutError
+        return _status(_member("n", "current"))
+
+    owners = TailnetDeviceOwners(status, clock=now)
+    assert owners("n") == "user:old"
+    now.now = 5.0
+    monkeypatch.setattr(orgfs_bridge, "_TAILNET_STATUS_TIMEOUT_S", 0)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            reader = pool.submit(owners, "n")
+            assert started.wait(3)
+            assert owners("n") is None
+            assert len(reads) == 2
+        finally:
+            release.set()
+        assert reader.result(3) == "user:current"
+    assert owners("n") == "user:current"
+    assert len(reads) == 2
+
+
 def test_a_failing_sidecar_and_a_conflicting_roster_give_no_principal() -> None:
     events: list[str] = []
 

@@ -10,7 +10,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { PageAvailabilityProvider } from '../../../src/app/page-availability';
-import type { AgentDirectoryRow } from '../../../src/features/agents';
+import { agentDirectoryOf, type AgentDirectoryRow } from '../../../src/features/agents';
 import { ChatView, ConnectedRecents, MobeCard, useChatController, type ConversationPorts, type ChatControllerInput } from '../../../src/features/chat';
 import { createChatSendApi, type MessageReadApi } from '../../../src/features/chat-channels';
 type ChatRoute = ChatControllerInput['route'];
@@ -178,16 +178,16 @@ describe('main Agent identity slot', () => {
 });
 
 describe('main Agent conversation', () => {
-  it('asks for a harness by the Agent name and links to its run settings, keeping the draft', async () => {
+  it('offers setup on an existing main conversation without a question or another Agent picker', async () => {
     const { capabilities, send } = setup(async () => [mainRow({ displayName: '小助手' })]);
     const navigate = renderChat(capabilities, { conversationId: DOC_MAIN });
     const prompt = await screen.findByRole('button', { name: '给小助手选一个 harness' });
-    expect(screen.queryByText('为小助手接入 AI')).toBeNull();
-    const input = screen.getByRole('textbox', { name: '发消息' });
-    fireEvent.change(input, { target: { value: '先存着' } });
+    expect(await screen.findByText('为小助手接入 AI')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '发送' })).toBeNull();
+    expect(screen.queryByText(/选择接收问题的 Agent/)).toBeNull();
     fireEvent.click(prompt);
     expect(navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: MAIN_ID, tab: 'run' });
-    expect(input).toHaveValue('先存着');
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -195,6 +195,78 @@ describe('main Agent conversation', () => {
     const first = setup(async () => [mainRow()]);
     renderChat(first.capabilities, { conversationId: DOC_MAIN });
     expect(await screen.findByRole('button', { name: '给 mobe 选一个 harness' })).toBeVisible();
+  });
+
+  it('keeps previous messages readable during setup when editing is unavailable', async () => {
+    const { capabilities, send } = setup(async () => [mainRow()]);
+    renderChat({ ...capabilities, messageRead: {
+      ...capabilities.messageRead!,
+      history: async () => ({ entries: [{
+        kind: 'message', messageId: 'm.earlier', conversationId: 'dc.main', from: OWNER, to: MAIN, intent: 'request',
+        createdAtMs: NOW - 1_000, message: '这是原来发过的问题', origin: {}, messageClass: 'interaction',
+      }], nextCursor: null, recordAvailable: true }),
+    } }, { conversationId: DOC_MAIN }, new Set(['agent-edit']));
+    expect(await screen.findByText('这是原来发过的问题')).toBeVisible();
+    expect(await screen.findByText('为 mobe 接入 AI')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /选一个 harness/ })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(['list', 'cell'])('offers a neutral retry when a %s read fails during setup', async failed => {
+    let fail = false;
+    const { capabilities, send } = setup(async () => {
+      if (fail && failed === 'list') throw new Error('raw list failure');
+      return [mainRow({ lastHarness: null })];
+    }, { deliverable: true }, async () => {
+      if (fail && failed === 'cell') throw new Error('raw cell failure');
+      return NO_KIND;
+    });
+    renderChat(capabilities, { targetUri: MAIN });
+    await screen.findByText('为 mobe 接入 AI');
+    fail = true;
+    renderWithNotifications(<GuiCapabilitiesProvider value={capabilities}><MobeCard navigate={vi.fn()} /></GuiCapabilitiesProvider>);
+    const retry = await screen.findByRole('button', { name: '重新读取主 Agent 状态' });
+    expect(screen.queryByText(/选一个 harness|接入 AI|已停止|raw .*failure/)).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByLabelText('建议')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText('为 mobe 接入 AI')).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('ignores a delayed unconfigured cell after the directory has reported a previously used Agent', async () => {
+    let current = mainRow({ lastHarness: null });
+    let finish!: (value: Cell) => void;
+    const cell = new Promise<Cell>(resolve => { finish = resolve; });
+    const { capabilities, send } = setup(async () => [current], { deliverable: true }, () => cell);
+    renderChat(capabilities, { targetUri: MAIN }, new Set(), vi.fn());
+    await waitFor(() => expect(capabilities.agents!.cellGet).toHaveBeenCalled());
+    current = mainRow({ preferredHarness: 'codex', lastHarness: 'codex', runState: { runtime: 'offline', summaryState: 'abnormal' } });
+    await agentDirectoryOf(capabilities.agents)!.refresh();
+    finish(NO_KIND);
+    expect(await screen.findByRole('button', { name: '主 Agent 已停止，打开对象面板' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: '发消息' })).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not transfer a setup visit to a new login on the same connection', async () => {
+    let current = mainRow();
+    const { capabilities, send } = setup(async () => [current], { deliverable: true });
+    const visit = (generation: string) => {
+      const value = { ...capabilities, chatSession: { actor: OWNER, generation } };
+      return <GuiCapabilitiesProvider value={value}>
+        <Chat capabilities={value} route={{ targetUri: MAIN }} navigate={vi.fn()} />
+      </GuiCapabilitiesProvider>;
+    };
+    const view = renderWithNotifications(visit('a'));
+    await screen.findByText('为 mobe 接入 AI');
+    current = mainRow({ preferredHarness: 'codex', lastHarness: 'codex', runState: { runtime: 'offline', summaryState: 'abnormal' } });
+    view.rerender(visit('b'));
+    expect(await screen.findByText(/主 Agent 已停止/)).toBeVisible();
+    expect(screen.getByRole('textbox', { name: '发消息' })).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('shows no harness prompt when the main Agent has one', async () => {
@@ -268,10 +340,15 @@ describe('main Agent conversation on first use (journey A1)', () => {
   ])('guides setup for %s before suggesting tasks even with another Agent on the device', async (displayName, title, label) => {
     const { capabilities, send } = setup(async () => [workerRow, mainRow({ displayName })], { deliverable: true });
     const navigate = renderChat(capabilities, { targetUri: MAIN });
-    expect(await screen.findByText(title)).toBeVisible();
+    const heading = await screen.findByText(title);
+    expect(heading).toBeVisible();
     expect(screen.queryByText('帮我整理今天的待办')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByText(/写下「给小林发消息/)).toBeNull();
     expect(screen.getByRole('button', { name: '新建群聊' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: label }));
+    const configure = screen.getByRole('button', { name: label });
+    expect(heading.closest('[role="status"]')).toContainElement(configure);
+    fireEvent.click(configure);
     expect(navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: MAIN_ID, tab: 'run' });
     expect(send).not.toHaveBeenCalled();
   });
@@ -354,19 +431,104 @@ describe('main Agent conversation on first use (journey A1)', () => {
     expect(screen.queryByText(/选一个 harness|接入 AI|主 Agent 已停止/)).toBeNull();
   });
 
-  it('opens a fresh main Agent by address with the harness prompt and the local contact action', async () => {
+  it('does not offer contact selection while the organization directory is unavailable', async () => {
     const { capabilities, send } = setup(async () => [mainRow()], { deliverable: true });
     const navigate = renderChat(capabilities, { targetUri: MAIN });
     expect(await screen.findByRole('button', { name: '给 mobe 选一个 harness' })).toBeVisible();
-    const input = await screen.findByRole('textbox', { name: '发消息' });
-    fireEvent.change(input, { target: { value: '给小林发消息：明天十点见' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
-    expect(await screen.findByRole('dialog')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '给联系人发消息' })).toBeNull();
     expect(send).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '返回修改' }));
     fireEvent.click(screen.getByRole('button', { name: '给 mobe 选一个 harness' }));
     expect(navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: MAIN_ID, tab: 'run' });
-    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('给小林发消息：明天十点见');
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+  });
+
+  it('still offers setup when returning after skipping the first visit', async () => {
+    const { capabilities, send } = setup(async () => [mainRow(), workerRow], { deliverable: true });
+    const visit = () => renderWithNotifications(<GuiCapabilitiesProvider value={capabilities}>
+      <Chat capabilities={capabilities} route={{ targetUri: MAIN }} navigate={vi.fn()} />
+    </GuiCapabilitiesProvider>);
+    const first = visit();
+    await screen.findByText('为 mobe 接入 AI');
+    first.unmount();
+    visit();
+    expect(await screen.findByText('为 mobe 接入 AI')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByLabelText('建议')).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Partial<Row>, string]>([
+    ['starting', { harness: 'codex', runState: { runtime: 'unknown', starting: true } }, '查看启动状态，打开对象面板'],
+    ['unknown', { runState: { runtime: 'unknown' } }, '重新读取主 Agent 状态'],
+    ['inferred online', { runState: { runtime: 'online', runtimeDetail: '空闲（推断）' } }, '重新读取主 Agent 状态'],
+    ['blocked', { runState: { runtime: 'online', summaryState: 'abnormal' } }, '重新读取主 Agent 状态'],
+    ['failed', { runState: { runtime: 'offline', summaryState: 'abnormal' },
+      startupFailure: { operationId: 'failed-id', message: 'private detail' } }, '上次启动失败，打开对象面板'],
+    ['compensated', { runState: { runtime: 'unknown' },
+      startupFailure: { operationId: 'failed-id', message: 'private detail' } }, '上次启动失败，打开对象面板'],
+    ['still bound', { harness: 'codex', runState: { runtime: 'offline', summaryState: 'abnormal' } }, '主 Agent 已停止，打开对象面板'],
+    ['changed program', { lastHarness: 'pi', runState: { runtime: 'offline', summaryState: 'abnormal' } }, '主 Agent 已停止，打开对象面板'],
+  ])('rechecks a bound first start on a fresh page when %s', async (_, extra, label) => {
+    const { capabilities, send } = setup(async () => [mainRow({
+      preferredHarness: 'codex', lastHarness: 'codex', lastActiveAtMs: 1, ...extra,
+    })], { deliverable: true });
+    renderChat(capabilities, { targetUri: MAIN }, new Set(), vi.fn());
+    await screen.findByRole('button', { name: '新建群聊' });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByLabelText('建议')).toBeNull();
+    expect(screen.getByRole('button', { name: label })).toBeVisible();
+    expect(screen.queryByText(/failed-id|private detail/)).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps a saved first configuration behind setup across a reload until start is confirmed', async () => {
+    const { capabilities, send } = setup(async () => [mainRow({
+      preferredHarness: 'codex', lastHarness: null, runState: { runtime: 'unknown' },
+    })], { deliverable: true });
+    renderChat(capabilities, { targetUri: MAIN }, new Set(), vi.fn());
+    expect(await screen.findByText('为 mobe 接入 AI')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByLabelText('建议')).toBeNull();
+    expect(screen.queryByText(/已停止|选一个 harness/)).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('withholds an existing draft through reset, saving and first launch without auto-sending it', async () => {
+    let current = mainRow({ preferredHarness: 'codex', lastHarness: 'codex', runState: { runtime: 'online', summaryState: 'normal' } });
+    const { capabilities, send, agentsList } = setup(async () => [current], { deliverable: true });
+    renderChat(capabilities, { targetUri: MAIN }, new Set(), vi.fn());
+    const draft = await screen.findByRole('textbox', { name: '发消息' });
+    fireEvent.change(draft, { target: { value: '保留给主助手的问题' } });
+    const refresh = async (next: Row) => {
+      current = next;
+      const before = agentsList.mock.calls.length;
+      const card = renderWithNotifications(<GuiCapabilitiesProvider value={capabilities}><MobeCard navigate={vi.fn()} /></GuiCapabilitiesProvider>);
+      await waitFor(() => expect(agentsList.mock.calls.length).toBeGreaterThan(before));
+      card.unmount();
+    };
+    await refresh(mainRow({ lastHarness: null }));
+    await screen.findByRole('button', { name: '给 mobe 选一个 harness' });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    const saved = { preferredHarness: 'codex', lastHarness: null } as const;
+    await refresh(mainRow({ ...saved, lastHarness: 'codex', runState: { runtime: 'offline', summaryState: 'abnormal' } }));
+    await screen.findByRole('button', { name: '主 Agent 已停止，打开对象面板' });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByLabelText('建议')).toBeNull();
+    await refresh(mainRow({ ...saved, lastHarness: 'codex', runState: { runtime: 'offline', summaryState: 'abnormal' },
+      startupFailure: { operationId: 'op:private', message: 'raw failure' } }));
+    await screen.findByRole('button', { name: '上次启动失败，打开对象面板' });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    await refresh(mainRow({ ...saved, lastHarness: 'codex', runState: { runtime: 'unknown', runtimeDetail: '启动中' } }));
+    await waitFor(() => expect(screen.queryByText(/上次启动失败/)).toBeNull());
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByLabelText('建议')).toBeNull();
+    await refresh(mainRow({ ...saved, lastHarness: 'codex', runState: { runtime: 'online', summaryState: 'normal' } }));
+    expect(await screen.findByRole('textbox', { name: '发消息' })).toHaveValue('保留给主助手的问题');
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0][0]).toMatchObject({ to: [MAIN], message: '保留给主助手的问题' });
   });
 
   it('keeps the harness prompt when the fresh main Agent cannot receive messages yet', async () => {

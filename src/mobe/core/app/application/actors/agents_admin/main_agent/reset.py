@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from mobe.core.app.application.messaging.subscription import agent_directory_batch
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 CLEARED = ("harness", "modelBindings", "launchSpecs", "harnessArgs", "cwd",
@@ -102,6 +103,11 @@ class _AgentResetMixin:
             raise
 
     def _reset_agent(self, agent: Any) -> dict[str, Any]:
+        """One batch: the directory revision bumps at most once, also when a step fails."""
+        with agent_directory_batch(self):
+            return self._reset_agent_steps(agent)
+
+    def _reset_agent_steps(self, agent: Any) -> dict[str, Any]:
         stopped = self._stop_agent_runtime(agent.actor, keep=None)
         self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
         self._reset_agent_cell(agent)

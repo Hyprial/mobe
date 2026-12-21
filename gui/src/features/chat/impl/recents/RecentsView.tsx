@@ -40,7 +40,7 @@ function RecentAction({ onNew }: { readonly onNew?: () => void }) {
   if (!onNew) return null;
   return (
     <div className="recents__new">
-      <Button variant="ghost" size="compact" aria-label="新建" onClick={onNew}>新建</Button>
+      <Button variant="ghost" size="compact" aria-label="新建对话" onClick={onNew}>新建</Button>
     </div>
   );
 }

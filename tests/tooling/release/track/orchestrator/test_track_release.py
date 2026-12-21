@@ -88,6 +88,45 @@ def test_a_dry_run_stages_the_wheels_and_dispatches_no_client_or_testflight_run(
     assert not (tmp_path / "out").exists()
 
 
+def release_publicly(module, fake) -> tuple[str, bytes]:
+    version, body = "0.5.6.3+g0da9af5", b"manifest"
+    encoded = module.tm.public_url(module.tm.manifest_key("internal", version))
+    assert "%2B" in encoded
+    publish_manifest(module, fake, version, body, {
+        "version": version, "manifest": encoded, "sha256": hashlib.sha256(body).hexdigest()})
+    return encoded, body
+
+
+def test_a_dry_run_reads_the_public_manifest_in_both_spellings_of_plus(hub, capsys) -> None:
+    module, fake, _repo, tmp_path = hub
+    encoded, body = release_publicly(module, fake)
+    fake.public[encoded.replace("%2B", "+")] = body
+    assert build(module, tmp_path, dry_run=True) == 0
+    assert "public read check: PASS" in capsys.readouterr().out
+    assert "public read check: PASS" in (tmp_path / "summary.md").read_text()
+
+
+@pytest.mark.parametrize(("spelling", "served"), [("%2B", None), ("+", None), ("%2B", b"old"), ("+", b"old")])
+def test_a_dry_run_fails_when_the_public_manifest_is_missing_or_differs(hub, spelling, served) -> None:
+    module, fake, _repo, tmp_path = hub
+    encoded, body = release_publicly(module, fake)
+    fake.public[encoded.replace("%2B", "+")] = body
+    url = encoded.replace("%2B", spelling)
+    if served is None:
+        del fake.public[url]
+    else:
+        fake.public[url] = served
+    with pytest.raises(module.PublishError):
+        build(module, tmp_path, dry_run=True)
+    assert fake.dispatches == []
+
+
+def test_a_dry_run_before_the_first_release_says_unknown(hub, capsys) -> None:
+    module, _fake, _repo, tmp_path = hub
+    assert build(module, tmp_path, dry_run=True) == 0
+    assert "public read check: UNKNOWN" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("track", ["stable", "beta"])
 def test_only_internal_and_nightly_are_released(hub, track) -> None:
     module, fake, _repo, tmp_path = hub

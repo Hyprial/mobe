@@ -11,6 +11,10 @@
 #   testflight, waits for all three and writes the release manifest. A dry run
 #   dispatches only the wheel stage: a candidate or signed client run would use
 #   the prerelease tag and the TestFlight build number of a real release.
+# - A dry run also reads the track's public pointer and manifest (2026-12-21): run
+#   50721547119 stopped half published because the download domain did not serve
+#   the new path, which no dry run had read. Before a track's first release there
+#   is nothing to read and the check says UNKNOWN.
 # - The manifest is written once right after the dispatches, with the runs
 #   still in progress, and again at the end, so an interrupted job still leaves
 #   the run IDs in its artifact.
@@ -139,6 +143,32 @@ def released(tracks: Tracks, track: str, sha: str, version: str) -> bool:
         f"the {track} manifest of {version} is public but release/{track}.json names "
         f"{current.get('version') or 'nothing'}; rerun the commit job of the run that published it"
     )
+
+
+def check_public_read(track: str) -> str:
+    """Read the track's public pointer and its manifest in both spellings of +; return one summary line.
+
+    A track that never released has nothing to read, so the answer is UNKNOWN
+    and not a pass. Any other failure raises.
+    """
+
+    try:
+        current = json.loads(public_manifest(tm.public_url(tm.pointer_key(track))))
+    except FileNotFoundError:
+        return f"public read check: UNKNOWN, release/{track}.json is not public (never released, or not served)"
+    try:
+        key = tm.manifest_key(track, current["version"])
+        encoded = tm.public_url(key)
+        if current["manifest"] != encoded:
+            raise PublishError(f"release/{track}.json names {current['manifest']!r}, not {encoded!r}")
+        for url in (encoded, f"{PUBLIC_BASE}/{key}"):
+            if hashlib.sha256(public_manifest(url)).hexdigest() != current["sha256"]:
+                raise PublishError(f"{url} does not serve the bytes release/{track}.json names")
+    except FileNotFoundError as error:
+        raise PublishError(f"release/{track}.json is public but its manifest is not: {error}") from None
+    except (KeyError, TypeError) as error:
+        raise PublishError(f"release/{track}.json is not a track pointer: {error!r}") from None
+    return f"public read check: PASS, release/{track}.json and the manifest of {current['version']}"
 
 
 def require_unpublished_wheels(track: str, sha: str, own_digest: str | None) -> None:
@@ -342,10 +372,12 @@ def build(tracks: Tracks, track: str, *, dry_run: bool, out: Path, resume_run_id
     wheels = (earlier or {}).get("parts", {}).get("wheels", {})
     require_unpublished_wheels(track, sha, wheels.get("sha256sums") if wheels.get("conclusion") == "success" else None)
     if dry_run:
+        public = check_public_read(track)
+        print(public)
         run = wait_for(dispatch(tm.WORKFLOWS["wheels"], inputs_for("wheels", track, sha)))
         part = record("wheels", run, track, sha, version)
         plan = {name: inputs_for(name, track, sha) for name in ("clients", "ios")}
-        report(f"Dry run of the {track} release {version}: wheel stage `{part}`; not dispatched: `{plan}`\n")
+        report(f"Dry run of the {track} release {version}: wheel stage `{part}`; not dispatched: `{plan}`\n\n{public}\n")
         print(f"dry run: wheel stage {part['conclusion']}; would dispatch {plan}")
         output(status="dry-run")
         return 0 if part["conclusion"] == "success" else 1

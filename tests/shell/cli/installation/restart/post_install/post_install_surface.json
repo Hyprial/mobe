@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 508,
+  "primedModuleCount": 509,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -524,6 +524,7 @@
     "mobe.core.runtime.ports.model_provider.errors",
     "mobe.core.runtime.ports.model_provider.selection",
     "mobe.core.runtime.ports.observation",
+    "mobe.core.runtime.ports.observation.agent_directory",
     "mobe.core.runtime.ports.observation.ports",
     "mobe.core.runtime.ports.observation.projection",
     "mobe.core.runtime.ports.platform",

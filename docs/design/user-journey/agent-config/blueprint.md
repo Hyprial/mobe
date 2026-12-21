@@ -15,7 +15,7 @@
 5. 「为 mobe 配置 AI 引擎」实际配置的是本机模型账号，GUI 的说法是错的。
 6. mobe 是侧栏左上角置顶的主 Agent，详见[主 Agent](#主-agentmobe)。
 7. 主路径是「告诉 mobe」（[d-mobe-first](../../../reference/decisions.md#d-mobe-first)）：mobe 经 skill 和命令执行，有风险的操作先确认，GUI 显示结果。
-8. 负责人 2026-12-20：主 Agent 以登录用户的身份执行 `mobe` 命令；删除类和改变账号的命令一律先问，用户没有确认时绝不加 `--yes`（S6 #1530 实现）。确认是同一个确认请求的两种呈现：GUI 卡片（将要执行什么、会有什么影响，「确认」「取消」，桌面与手机共用）和终端里的 yes/no 提示（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)）。
+8. 负责人 2026-12-20：主 Agent 以登录用户的身份执行 `mobe` 命令；删除类和改变账号的命令一律先在对话里问，用户同意后才执行，不擅自加 `--yes`（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)）。2026-12-21 起没有系统确认卡片与终端提示机制（[d-agent-acts-as-user](../../../reference/decisions.md#d-agent-acts-as-user)）。
 
 t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent-impl](../../../reference/decisions.md#d-main-agent-impl)）：
 
@@ -51,7 +51,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/`](../../../../skills/mobe/SKILL.md) 调用 `mobe` 命令，命令再调用 daemon 方法。所以每一步 mobe、CLI 和 GUI 落到同一个 daemon 方法上，结果和错误码相同。
 
-主 Agent 以登录用户的身份执行这些命令。删除类和改变账号的命令（`destroy`、`reset`、`stop`、`provider logout`、停用账号、改群成员等）一律先发确认请求，用户确认之前不执行、也不加 `--yes`。确认请求只有一个，呈现两种：GUI 里是一张卡片，写明将要执行什么和会有什么影响，按钮「确认」「取消」，桌面和手机共用；终端里是 yes/no 提示。取消或不回答都不执行。由 S6（#1530）实现。下文各步「确认」一行写的就是这张卡片的内容。
+主 Agent 以登录用户的身份执行这些命令。删除类和改变账号的命令（`destroy`、`reset`、`stop`、`provider logout`、停用账号、改群成员等）一律先在对话里问：说明将要执行什么、会有什么影响，用户同意后才执行，不擅自加 `--yes`；用户不同意或没有回答都不执行。这是 `skills/mobe/` 的行为约定，daemon 不把关（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)、[d-agent-acts-as-user](../../../reference/decisions.md#d-agent-acts-as-user)）。下文各步「确认」一行写的就是 mobe 要在对话里说明的内容。
 
 ## 逐步对照
 

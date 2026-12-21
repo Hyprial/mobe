@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import copy
+import json
 
 import pytest
 from pathlib import Path
@@ -141,3 +142,45 @@ def test_legacy_receipt_baseline_rejects_missing_current_clock_delivery(monkeypa
 
     with pytest.raises(AssertionError, match="v6 clock did not finish delivery"):
         runner.legacy_receipt_bootstrap(PublicClient(), "fixture")
+
+
+def test_legacy_image_is_installed_only_while_the_daemon_is_stopped(tmp_path, monkeypatch):
+    """A running daemon that opens the store mid-swap hides the image (#1669)."""
+
+    runner_dir = Path(__file__).resolve().parents[4] / 'contract/e2e'
+    monkeypatch.syspath_prepend(str(runner_dir))
+    runner = _load_runner()
+    fixtures = runner.CLIENT_PATH.parent / "fixtures"
+    graph = json.loads((fixtures / "slice-1-late-delivery.json").read_text())["graphId"]
+    database = tmp_path / "pac-graph.sqlite3"
+    PacGraphStore(database).close()
+    daemon = SimpleNamespace(lock_held=True, running=True, opened=[])
+
+    def stop():
+        daemon.running = False
+
+    def wait_stopped():
+        assert not daemon.running
+        daemon.lock_held = False
+
+    def start():
+        daemon.running = daemon.lock_held = True
+
+    daemon.stop, daemon.wait_stopped, daemon.start = stop, wait_stopped, start
+    copyfile = runner.shutil.copyfile
+
+    def copy_while_the_daemon_may_write(source, target):
+        if daemon.lock_held:
+            daemon.opened.append(PacGraphStore(target))
+        return copyfile(source, target)
+
+    monkeypatch.setattr(runner.shutil, "copyfile", copy_while_the_daemon_may_write)
+    try:
+        runner.install_legacy_database(
+            daemon, fixtures / "slice-1-late-delivery.sqlite3", database
+        )
+        assert subscription.snapshot(database, graph)["graphId"] == graph
+    finally:
+        for store in daemon.opened:
+            store.close()
+    assert daemon.opened == [] and daemon.running

@@ -316,7 +316,7 @@ def test_malformed_caller_params_keep_the_legacy_wrap(app: DaemonApplication) ->
             if method == "routine.list":
                 legacy = app.routine_list(dict(params), app.workflow_caller(dict(params)))
             elif method == "workflow.list":
-                legacy = app._ipc_workflow_status_group("workflow.list", dict(params))
+                legacy = app.workflow_status_group("workflow.list", dict(params))
             else:
                 legacy = _legacy_routine_status(app, dict(params))
         except DaemonRequestError as error:
@@ -544,7 +544,7 @@ def test_workflow_list_without_selector_matches_the_legacy_path(
     ):
         legacy_error = None
         try:
-            legacy = app._ipc_workflow_status_group("workflow.list", dict(params))
+            legacy = app.workflow_status_group("workflow.list", dict(params))
         except DaemonRequestError as error:
             legacy, legacy_error = None, error
         try:
@@ -788,7 +788,7 @@ _METHOD_BOUNDARIES = {
         (_RELATIONS, "_selector_claims_caller"),
         (_RELATIONS, "_refuse_foreign_selector"),
         (_RELATIONS, "_resolve_agent_selector"),
-        (_WORKFLOWS, "_ipc_workflow_status_group"),
+        (_WORKFLOWS, "workflow_status_group"),
         (_WORKFLOWS, "workflow_caller"),
         (_WORKFLOWS, "_pac_bound_caller"),
     ),

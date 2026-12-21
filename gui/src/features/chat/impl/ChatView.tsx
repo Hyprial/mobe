@@ -11,7 +11,7 @@
  *   until settled; they are never a toast.
  * - A group the reader is not in, or a conversation without the send port, draws no input and says why.
  * - (main-agent S3a, 2026-12-20) In the main Agent's conversation the controller supplies `mainAgent`; its harness
- *   prompt and quick actions sit directly above the composer.
+ *   setup guidance replaces the composer until first start (#1304). Reading history is independent of setup.
  */
 import './chat.css';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
@@ -71,10 +71,12 @@ function Body({ model, actions, mainAgent }: ChatViewProps) {
         retryable={actions.onRetryRead !== undefined} onRetry={actions.onRetryRead} />;
     case 'empty':
       if (mainAgent?.guidance && model.subject) {
+        const { title, description, label, onOpen } = mainAgent.guidance;
         return (
           <div className="chat-starters">
             <Avatar subject={model.subject.avatar} size={72} decorative />
-            <EmptyState title={mainAgent.guidance.title} description={mainAgent.guidance.description} />
+            <EmptyState title={title} description={description}
+              action={mainAgent.settingUp && onOpen ? { label, onClick: onOpen } : undefined} />
           </div>
         );
       }
@@ -239,8 +241,8 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
       {!closed && model.subject && model.composer.capability === 'readonly' && (
         <p className="chat-view__line" role="note">{model.composer.readonlyReason ?? '当前连接不能发消息，只能查看。'}</p>
       )}
-      {mainAgent && <MainAgentAssist assist={mainAgent} />}
-      {model.subject && model.composer.capability === 'ready' && (
+      {mainAgent && <MainAgentAssist assist={mainAgent} status={model.status} />}
+      {!mainAgent?.settingUp && model.subject && model.composer.capability === 'ready' && (
         <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
           onRecapDraftChange={actions.onRecapDraftChange}
           onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />

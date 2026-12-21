@@ -9,7 +9,7 @@
 | 账号与 home | 一个 home 永久绑定一个账号；第二台电脑登录同一账号，得到自己的 home | [d-one-home](../../../reference/decisions.md#d-one-home) |
 | 主 Agent | 每台设备一个 mobe：带「主 Agent」标记的普通 Agent，登录后创建、没有 harness；换设备后是另一个 mobe，历史不跟随；不能删除，只能停用或重置 | [d-agent-journey](../../../reference/decisions.md#d-agent-journey)、[Agent 配置蓝图](../agent-config/blueprint.md#主-agentmobe) |
 | mobe 的执行范围 | 主 Agent 以登录用户身份在自己所在的电脑上执行 `mobe` 命令，只能操作这台电脑的 daemon；v1 不能请另一台电脑的 mobe 搬迁 Agent 或在那边执行命令（MD-Q3，已定 2026-12-21） | [d-confirm-request](../../../reference/decisions.md#d-confirm-request)、[d-no-mobe-to-mobe-v1](../../../reference/decisions.md#d-no-mobe-to-mobe-v1) |
-| 确认 | 停用、搬迁、退出登录等先发确认请求，未经确认绝不加 `--yes`；GUI 卡片桌面与手机共用，终端是 yes/no 提示（S6 #1530 实现） | [d-confirm-request](../../../reference/decisions.md#d-confirm-request)、[d-mobe-first](../../../reference/decisions.md#d-mobe-first) |
+| 确认 | 停用、搬迁、退出登录等先在对话里问，用户同意后才执行，不擅自加 `--yes`；没有系统确认卡片 | [d-confirm-request](../../../reference/decisions.md#d-confirm-request)、[d-agent-acts-as-user](../../../reference/decisions.md#d-agent-acts-as-user)、[d-mobe-first](../../../reference/decisions.md#d-mobe-first) |
 | 其他 Agent | 属于创建它的设备（地址含设备号）；可以用 `mobe agent teleport` 搬到另一台 | `mobe agent teleport --help` |
 | 设备列表 | `user.device.list` 总是包含这台设备，其他行是本机 daemon 最近一次看到的同账号设备，在线状态可能是 `unknown`；今天只有声明，daemon 未实现（MD-G5） | `src/mobe/core/edge/api/request_catalog/account/__init__.py` 文件头 |
 | 移除设备 | 已撤回，不提供（负责人第 26 号裁定，同上文件头） | 同上 |
@@ -75,7 +75,7 @@
 
 ### MD-4 给两台电脑的 mobe 起不同的名字（新增，对应旧 MD-3 的期望与 MD-Q1）
 - mobe：skill `skills/mobe/references/agents.md`「Rename or delete」；命令 `mobe agent rename <mobe 的名字或地址> "<新名字>" --json`；按主 Agent 标记找到自己缺命令（AC-G11）
-- 确认：复述新名字（不删除任何东西，不需要确认卡片）
+- 确认：复述新名字（不删除任何东西，改名前问一句即可）
 - daemon：`agent.rename`
 - 错误：`AGENT_NOT_FOUND`、`AGENT_EXISTS`、`INVALID_AGENT_NAME`、`USER_AGENT_IMMUTABLE`、`INVALID_ARGUMENT`；结果未知先 `agent.list` 读回
 - GUI：Agent 面板的改名对话框 `gui/src/features/agents/impl/panel/RenameAgentDialog.tsx`；对主 Agent 是否开放：UNKNOWN（主 Agent 标记未实现）
@@ -100,7 +100,7 @@
 - 错误：`TELEPORT_UNRESOLVED`（目标结果未确认，源 Agent 保持停止，错误列出人工核对项）、`TELEPORT_AGENT_EXISTS`、`TELEPORT_OWNER_MISMATCH`、`TELEPORT_WRONG_TARGET`、`TELEPORT_SOURCE_NOT_QUIESCED`、`TELEPORT_ROUTINE_CONFLICT`、`TELEPORT_RUNTIME_UNSUPPORTED`、`TELEPORT_LANDING_FAILED`、`TELEPORT_SOURCE_CLEANUP_FAILED` 等（`teleport/errors.py`）；`retry="never"`，结果不明不重放；主 Agent 不被拒绝（MD-G7）
 - GUI：Agent 设置 →「搬到另一台设备」，未实现（MD-G4）
 - CLI：同 mobe 的命令；`--yes` 跳过 CLI 自己的确认提示
-- 手机：经所连电脑上 mobe 的对话发起，确认卡片桌面与手机共用；没有直接操作入口
+- 手机：经所连电脑上 mobe 的对话发起，mobe 的提问在手机上的对话里回答；没有直接操作入口
 - 缺口：MD-G4、MD-G6、MD-G7、MD-G10、MD-G12
 
 ### MD-7 在笔记本上看动态与私信（旧 MD-5）

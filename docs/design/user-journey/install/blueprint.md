@@ -5,7 +5,7 @@
 ## 依据的决定
 
 - [d-journey-layers](../../../reference/decisions.md#d-journey-layers)、[d-mobe-first](../../../reference/decisions.md#d-mobe-first)：安装、第一个 harness 与第一个模型账号由安装器和 GUI 引导。
-- [d-confirm-request](../../../reference/decisions.md#d-confirm-request)：主 Agent 以登录用户身份执行 `mobe` 命令；改变系统或账号的命令先发确认请求，未经确认绝不加 `--yes`（S6 #1530 实现）。
+- [d-confirm-request](../../../reference/decisions.md#d-confirm-request)：主 Agent 以登录用户身份执行 `mobe` 命令；改变系统或账号的命令先在对话里问，用户同意后才执行，不擅自加 `--yes`。没有系统确认卡片（[d-agent-acts-as-user](../../../reference/decisions.md#d-agent-acts-as-user)）。
 - [d-five-platform-release](../../../reference/decisions.md#d-five-platform-release)：macOS 上 install.sh 安装 CLI 后校验并安装同版本的 mobe.app（#1484，未实现）。
 - [d-one-home](../../../reference/decisions.md#d-one-home)：一个 home 永久绑定单一账号，换账号换 home。
 - [d-phone-needs-computer](../../../reference/decisions.md#d-phone-needs-computer)：手机离不开已配对电脑上的 daemon，所以 IN-8 的开机启动直接影响手机可用性。
@@ -66,7 +66,7 @@ F1–F3、F9–F11 记在 #1453，其余记在 #1454。F4、F5 未在这两个�
 ## mobe 的执行方式与接手点
 
 - IN-1 至 IN-6 是起步：mobe（主 Agent）此时没有 harness，不能执行任何命令。安装器、原生壳和 GUI 引导；CLI 用户自己运行命令。
-- 接手点是 [AC-3](../agent-config/blueprint.md#ac-3-给-mobe-选模型旧-b3b4) 完成、mobe 在线。此后 IN-7、IN-8 的主路径是「告诉 mobe」：mobe 按公开 skill [`skills/mobe/`](../../../../skills/mobe/SKILL.md) 以登录用户身份运行 `mobe` 命令；改变系统设置的命令先发确认请求（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)，S6 #1530 未实现前没有确认卡片）。
+- 接手点是 [AC-3](../agent-config/blueprint.md#ac-3-给-mobe-选模型旧-b3b4) 完成、mobe 在线。此后 IN-7、IN-8 的主路径是「告诉 mobe」：mobe 按公开 skill [`skills/mobe/`](../../../../skills/mobe/SKILL.md) 以登录用户身份运行 `mobe` 命令；改变系统设置的命令先在对话里问，用户同意后才执行（[d-confirm-request](../../../reference/decisions.md#d-confirm-request)）。
 - 安装前的「外部 harness」：用户自己的 Claude Code 等可以读同一份公开 skill（`setup.md`「Find the official source」「Install only from a published mobe release」）替用户下载并运行安装脚本。它不是主 Agent，不受 d-confirm-request 约束，但 skill 要求运行前取得用户同意。
 - 本旅程只有 IN-8 改变系统状态；IN-3 中原生壳每次启动登记服务不经确认，是否改成先问见 IN-Q2。
 
@@ -101,7 +101,7 @@ F1–F3、F9–F11 记在 #1453，其余记在 #1454。F4、F5 未在这两个�
 - mobe：不适用（起步）
 - 确认：无。原生壳每次启动运行 `mobe init --service --json`，会登记开机启动而不询问（IN-Q2）
 - daemon：原生壳不直接调用 daemon 方法；`mobe init` 拉起 daemon，GUI 打开后读 `onboarding.status`
-- 错误：原生壳的固定阶段码与错误码（不是 daemon 错误码）：`RETRY_INSTALL`、`RETRY_INIT`、`SERVICE_INSTALL_FAILED`（可「Start once without registering autostart」，即 `init --no-service --json`）、`GUI_RUNTIME_BUSY`、`BOOTSTRAP_REPAIR`、`BOOTSTRAP_LOCK`、`NO_HOME`、`APP_HOME_INVALID`、`LOG_PATH_UNAVAILABLE`、`GUI_SPAWN_FAILED`、`GUI_START_FAILED`；`onboarding.status` 的错误码 `INVALID_ARGUMENT`、`CALLER_NOT_AUTHORIZED`、`STALE_DAEMON_GENERATION`、`DAEMON_NOT_READY`、`DAEMON_RESTORING`、`DAEMON_ERROR`
+- 错误：原生壳的固定阶段码与错误码（不是 daemon 错误码）：`RETRY_INSTALL`、`RETRY_INIT`、`SERVICE_INSTALL_FAILED`（可「Start once without registering autostart」，即 `init --no-service --json`）、`GUI_RUNTIME_BUSY`、`BOOTSTRAP_REPAIR`、`BOOTSTRAP_LOCK`、`NO_HOME`、`APP_HOME_INVALID`、`LOG_PATH_UNAVAILABLE`、`GUI_SPAWN_FAILED`、`GUI_START_FAILED`、`GUI_SESSION_ENDED`、`GUI_SESSION_FAILED`，以及 launcher 自己报告的公开码（#1683）；`onboarding.status` 的错误码 `INVALID_ARGUMENT`、`CALLER_NOT_AUTHORIZED`、`STALE_DAEMON_GENERATION`、`DAEMON_NOT_READY`、`DAEMON_RESTORING`、`DAEMON_ERROR`
 - GUI：原生壳状态页 `Installing mobe…` → `Initializing the mobe service…` → `Starting GUI…`（英文，IN-G7）；之后是 GUI 欢迎页「立即加入」。`BOOTSTRAP_REPAIR` 只显示需要修复和日志位置，没有修复入口（IN-G8）
 - CLI：等价于 `mobe login` 后 `mobe gui`（服务登记见 IN-8）
 - 手机：不适用

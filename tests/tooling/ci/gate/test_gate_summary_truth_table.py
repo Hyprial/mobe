@@ -10,7 +10,7 @@ trigger types/branches, and absence of trigger filters) with mutation controls.
 Invariant 6 (gate-scope): only success from both ``static`` and ``pytest``
 passes. ``skipped`` (an intended skip upstream), ``cancelled``, ``failure``,
 ``timed_out``, an empty string and an unset result all fail, on every event.
-The actor turn audit and GUI unit jobs follow the same rule. Each result is
+The actor turn audit, GUI unit and native conformance jobs follow the same rule. Each result is
 swept with the others successful. The runtime guard runs inside each
 ``pytest`` shard, so it has no job result of its own.
 """
@@ -55,8 +55,9 @@ REQUIRED_GATE_ENV = {
     "PYTEST": "${{ needs.pytest.result }}",
     "AUDIT": "${{ needs.actor-turn-audit.result }}",
     "GUI_UNIT": "${{ needs.gui-unit.result }}",
+    "NATIVE_CONFORMANCE": "${{ needs.native-conformance.result }}",
 }
-ADDITIONAL_RESULTS = ("AUDIT", "GUI_UNIT")
+ADDITIONAL_RESULTS = ("AUDIT", "GUI_UNIT", "NATIVE_CONFORMANCE")
 
 
 def gate_summary_script(document: dict[str, Any]) -> str:

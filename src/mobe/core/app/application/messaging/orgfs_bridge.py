@@ -37,7 +37,7 @@ nowhere; a notice to another space owner keeps the user-delivery transport.
 
 from __future__ import annotations
 import json
-from threading import Lock
+from threading import Event, Lock
 import time
 from collections.abc import Callable
 from dataclasses import asdict, is_dataclass
@@ -100,6 +100,7 @@ class TailnetDeviceOwners:
         self._lock = Lock()
         self._owners: dict[str, str | None] = {}
         self._expires = float("-inf")
+        self._refreshing: Event | None = None
 
     def __call__(self, node: str) -> str | None:
         return self._current().get(node)
@@ -108,6 +109,23 @@ class TailnetDeviceOwners:
         with self._lock:
             if self._clock() < self._expires:
                 return self._owners
+            leader = self._refreshing is None
+            if self._refreshing is None:
+                self._refreshing = Event()
+            pending = self._refreshing
+        if not leader:
+            if not pending.wait(_TAILNET_STATUS_TIMEOUT_S):
+                return {}
+            with self._lock:
+                return self._owners if self._clock() < self._expires else {}
+        try:
+            return self._refresh()
+        finally:
+            with self._lock:
+                pending.set()
+                self._refreshing = None
+
+    def _refresh(self) -> dict[str, str | None]:
         try:
             status = self._status()
             if isinstance(status, MembershipSnapshot) and status.source == "unavailable":

@@ -244,7 +244,7 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
                 if method.endswith("-producer"):
                     return _WorkflowSurfaceMixin._ipc_pac_write(executor, "pac.flag.set", params)
                 return METHOD_REGISTRY.invoke(executor, "pac.flag.set", params)
-            return _WorkflowSurfaceMixin._ipc_workflow_complete_or_fail(
+            return _WorkflowSurfaceMixin.workflow_complete_or_fail(
                 executor, "workflow.complete", {**completion, "expansion": expansion}
             )
 
@@ -315,7 +315,7 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
         })
         if method == "expansion_preview":
             with pytest.raises(PacError) as error:
-                _WorkflowSurfaceMixin._ipc_workflow_expansion_plan(executor, {
+                _WorkflowSurfaceMixin.workflow_expansion_plan(executor, {
                     "graphId": graph_id, "nodeId": "slot", "yaml": invalid,
                 })
             assert error.value.data == {"field": "nodes[0].launch", "reason": "syntax"}

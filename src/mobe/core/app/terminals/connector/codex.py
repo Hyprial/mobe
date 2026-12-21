@@ -2,12 +2,14 @@
 
 from contextlib import nullcontext
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from shutil import rmtree
 from threading import RLock
 from time import monotonic, sleep
 from uuid import UUID, uuid4
 
+from mobe.core.app.application.messaging.subscription import notify_agent_directory
 from mobe.core.app.plugins import codex_plan, load_manifest, materialize_codex_skill_root, selects_operator_skill
 from mobe.core.domain.cells import new_run_ledger
 from mobe.core.domain.cells.ports import MemberTurnSet
@@ -97,7 +99,8 @@ class _DaemonCarrier:
         self._lock = RLock()
         self._revision = 0
         owner = process.connector
-        self.reports = MemberCarrierReports(process.binding, owner.app.epoch, new_run_ledger(), inbox=owner.inbox,
+        self.reports = MemberCarrierReports(process.binding, owner.app.epoch, new_run_ledger(partial(
+            notify_agent_directory, owner.app, process.binding.actor)), inbox=owner.inbox,
                                             drain_member_turns=owner.drain_member_turns, observe=owner.observe)
         self.carrier = None
 

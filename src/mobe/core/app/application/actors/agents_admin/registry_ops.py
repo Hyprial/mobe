@@ -414,46 +414,7 @@ class _AgentRegistryOpsMixin:
                     int(seconds * 1_000),
                 )
             self._retry_main_agent_if_pending()
-            with self._worker_status_snapshot():
-                from mobe.core.domain.cells.user_agent.naming import is_user_agent
-
-                agents = []
-                routine_candidates: list[str] = []
-                for agent in self.agents.list():
-                    if is_user_agent(agent):
-                        continue
-                    if params.get("excludeWf") is True and agent.actor.startswith("wf-"):
-                        continue
-                    hints = self._agent_session_domains.agent.read_activity_hints(
-                        agent.actor
-                    ).to_payload()
-                    if inactivity_filter is not None and not self._agent_is_inactive(
-                        agent,
-                        now_ms=inactivity_filter[0],
-                        threshold_ms=inactivity_filter[1],
-                    ):
-                        continue
-                    agents.append(self._agent_status_json(agent, activity_hints=hints))
-                    routine_candidates.append(agent.uri)
-                bound_actors = {
-                    self.routine_actor_key(binding)
-                    for routine in (
-                        self._routine_service.list()["routines"]
-                        if self._routine_service is not None
-                        else []
-                    )
-                    if isinstance(routine, dict)
-                    and (binding := self._routine_binding(routine)) is not None
-                }
-                return {
-                    "ok": True,
-                    "agents": agents,
-                    "agentsWithoutRoutine": [
-                        actor
-                        for actor in routine_candidates
-                        if self.routine_actor_key(actor) not in bound_actors
-                    ],
-                }
+            return self._agent_directory_listing(params, inactivity_filter)
         if method == "agent.home-census":
             from collections import Counter
 
@@ -597,6 +558,81 @@ class _AgentRegistryOpsMixin:
                 )
             return self._pac_gc.preview()
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")
+
+    def _agent_directory_listing(
+        self, params: JsonObject, inactivity_filter: tuple[int, int] | None = None,
+    ) -> JsonObject:
+        """The ``agent.list`` body, without the main-agent retry that precedes it.
+
+        ``AgentDirectoryRevision`` reads through ``_agent_directory_rows`` so the
+        revision and the response share one row loop (#1543).
+        """
+
+        with self._worker_status_snapshot():
+            agents = []
+            routine_candidates: list[str] = []
+            for agent in self._listed_agents():
+                if params.get("excludeWf") is True and agent.actor.startswith("wf-"):
+                    continue
+                hints = self._agent_session_domains.agent.read_activity_hints(
+                    agent.actor
+                ).to_payload()
+                if inactivity_filter is not None and not self._agent_is_inactive(
+                    agent,
+                    now_ms=inactivity_filter[0],
+                    threshold_ms=inactivity_filter[1],
+                ):
+                    continue
+                agents.append(self._agent_status_json(agent, activity_hints=hints))
+                routine_candidates.append(agent.uri)
+            return {
+                "ok": True,
+                "agents": agents,
+                "agentsWithoutRoutine": self._agents_without_routine(routine_candidates),
+            }
+
+    def _listed_agents(self) -> list[Any]:
+        from mobe.core.domain.cells.user_agent.naming import is_user_agent
+
+        return [agent for agent in self.agents.list() if not is_user_agent(agent)]
+
+    def _agents_without_routine(self, candidates: list[str]) -> list[str]:
+        bound_actors = {
+            self.routine_actor_key(binding)
+            for routine in (
+                self._routine_service.list()["routines"]
+                if self._routine_service is not None
+                else []
+            )
+            if isinstance(routine, dict)
+            and (binding := self._routine_binding(routine)) is not None
+        }
+        return [actor for actor in candidates if self.routine_actor_key(actor) not in bound_actors]
+
+    def _agent_directory_rows(self, actors: frozenset[str] | None = None) -> dict[str, JsonObject | None]:
+        """The revision reader (#1543): ``agent.list`` rows keyed by actor name.
+
+        ``actors`` limits the rows to those agents (``None`` for one that is gone
+        or not listed); the ``""`` row is the routine-less set, always reread.
+        """
+
+        with self._worker_status_snapshot():
+            fresh = self._agent_session_domains.agent.fresh_heartbeats()
+            listed = self._listed_agents()
+            known = {name for agent in listed for name in (agent.actor, agent.uri)}
+            rows: dict[str, JsonObject | None] = {name: None for name in actors or () if name not in known}
+            for agent in listed:
+                if actors is None or agent.actor in actors or agent.uri in actors:
+                    hints = self._agent_session_domains.agent.read_activity_hints(agent.actor).to_payload()
+                    rows[agent.actor] = self._agent_status_json(agent, activity_hints=hints)
+            routine = sorted(self._agents_without_routine([agent.uri for agent in listed]))
+            rows[""] = {"agentsWithoutRoutine": routine}
+            deadlines = self._agent_session_domains.cells.row_deadlines
+            self._agent_session_domains.agent.report_row_deadlines(
+                {agent.uri: deadlines.get(agent.uri, (None, None)) for agent in listed if agent.actor in rows},
+                listed=frozenset(agent.uri for agent in listed), fresh=fresh, full=actors is None,
+            )
+            return rows
 
     def _acquire_agent_runtime_launch(self, launch_token: str) -> Any:
         from mobe.identity import (

@@ -3,6 +3,8 @@
  * bytes before decoding to bound unfinished frames and preserve split UTF-8.
  * Each connection owns one decoder; a protocol error invalidates it. A null
  * result is a complete heartbeat, not a change or a sequence number.
+ * An agents frame (#1543) arrives only on a stream opened with params.agents,
+ * which the backend connection sends for the agent directory (#1544).
  */
 
 type CatalogState = {
@@ -13,6 +15,7 @@ type CatalogState = {
 
 export type SubscriptionNotice = CatalogState & (
   | { readonly type: 'catalog' }
+  | { readonly type: 'agents' }
   | { readonly type: 'history'; readonly conversationId: string; readonly version: string }
   | { readonly type: 'reset'; readonly reason: 'open' | 'gap' | 'overflow' | 'resync' | 'expiry' }
 );
@@ -56,7 +59,7 @@ export class SubscriptionDecoder {
     try {
       const text = this.#decoder.decode(bytes).replaceAll('\r\n', '\n');
       if (text === ': ping\n' && this.#expected > 1) return null;
-      const lines = /^event: (catalog|history|reset)\ndata: ([^\r\n]+)\n$/.exec(text);
+      const lines = /^event: (catalog|history|reset|agents)\ndata: ([^\r\n]+)\n$/.exec(text);
       if (!lines) return invalid();
       event = lines[1];
       value = JSON.parse(lines[2]);
@@ -72,7 +75,7 @@ export class SubscriptionDecoder {
     if (seq === 1 && type !== 'reset') invalid();
     const size = Object.keys(row).length;
     this.#expected++;
-    if (type === 'catalog' && size === 4) return { type, seq, epoch, phase };
+    if ((type === 'catalog' || type === 'agents') && size === 4) return { type, seq, epoch, phase };
     if (type === 'history' && size === 6) {
       const { conversationId, version } = row;
       if (!this.conversationId || conversationId !== this.conversationId || typeof version !== 'string' || !version) invalid();
