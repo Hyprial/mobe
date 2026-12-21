@@ -278,6 +278,14 @@ requests service registration. No other failure enables this option.
 When the GUI reports `GUI_RUNTIME_BUSY`, keep the existing session running.
 Use that session or stop the foreground `mobe gui` and select Retry startup.
 The shell never takes over another session or exposes its launch URL.
+
+When the GUI host exits while the app is open, the shell starts it once more by
+itself and loads the new session. If that start fails, or the host exits again
+within 5 minutes, the status page shows the code and Reopen mobe; the shell
+does not loop. A click is always honoured but does not re-arm the automatic
+start inside those 5 minutes. A session lost while the host still runs is
+reopened only on a click, and a logout never starts anything
+([d-shell-relaunch](../../docs/reference/decisions.md#d-shell-relaunch)).
 The shell saves no readiness state. It ignores any old `shell-bootstrap.json`
 and leaves it on disk without migration.
 

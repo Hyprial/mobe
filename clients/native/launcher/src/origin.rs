@@ -18,6 +18,8 @@
 //!   WebKitGTK alike, so one channel serves every desktop platform without a
 //!   Tauri IPC command or capability. `.invalid` never resolves (RFC 2606), so a
 //!   request that escaped the policy could not load anything.
+//! - `/relaunch`, without a query, asks the shell to start the GUI host again for
+//!   a session lost on a live host (#1683). It carries no data.
 //! - An authorization target is `https` without userinfo and not the record's
 //!   own origin; everything else is refused before the system browser is asked.
 //!   No host list (coordinator ruling A on #1301, 2026-12-19): the link channel
@@ -40,6 +42,7 @@ const MAX_REQUEST_ID_DIGITS: usize = 9;
 pub enum ShellRequest {
     Link(Url),
     Authorize { id: u32, target: Url },
+    Relaunch,
 }
 
 const MAX_STATUS_ERROR_CHARS: usize = 1000;
@@ -88,6 +91,9 @@ pub fn shell_request(request: &Url) -> Option<ShellRequest> {
         || request.fragment().is_some()
     {
         return None;
+    }
+    if request.path() == "/relaunch" {
+        return request.query().is_none().then_some(ShellRequest::Relaunch);
     }
     let pairs: Vec<(String, String)> = request.query_pairs().into_owned().collect();
     match (request.path(), pairs.as_slice()) {
@@ -462,5 +468,25 @@ mod tests {
                 .into_owned()
                 .collect();
         assert_eq!(decoded[0].1.chars().count(), 1000);
+    }
+
+    #[test]
+    fn a_relaunch_request_has_one_exact_form() {
+        let request = |text: &str| shell_request(&Url::parse(text).unwrap());
+        assert!(matches!(
+            request("http://mobe-shell.invalid/relaunch"),
+            Some(ShellRequest::Relaunch)
+        ));
+        for refused in [
+            "http://mobe-shell.invalid/relaunch?",
+            "http://mobe-shell.invalid/relaunch?x=1",
+            "http://mobe-shell.invalid/relaunch/",
+            "http://mobe-shell.invalid/relaunch#x",
+            "http://user@mobe-shell.invalid/relaunch",
+            "https://mobe-shell.invalid/relaunch",
+            "http://example.invalid/relaunch",
+        ] {
+            assert!(request(refused).is_none(), "{refused}");
+        }
     }
 }

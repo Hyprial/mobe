@@ -310,6 +310,8 @@
 | KP-477 | E2E-001 本地诊断重启时丢失启动端点 | 待修夹具，保留单次启动语义，2026-12-21 |
 | KP-478 | API key 认证的 Claude 成员不加载 Channel，收件箱消息唤醒不了它 | 待测（真实 OAuth 下的主 Agent 唤醒未测），2026-12-21 |
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
+| KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
+| KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5390,3 +5392,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。暂不修。组织 Agent 清单的设计改用普通删除，不依赖永久删除（[设计](../design/org-agent-list-from-cells-2026-12-21.md) §2.3）。修复方向是本机先按同一规则拒绝，使两边判断一致。
 - 依据。2026-12-21 在内存中的多个 `LocalOrgFs` 节点上直接传递更新实测：永久删除后，对端对目录更新返回 `protected-key-deleted`，下一次目录更新返回 `Pending dependency`；对照的普通删除及其后的写入都被接受。规则见 `src/mobe/core/edge/adapters/storage/replicated_spaces/membership/admission.py` 的 `_tree`；本地检查 `membership/policy.py` 的 `local_write_error` 没有对应条件。两个真实 daemon 之间的完整同步未测。
 - 负责人。OrgFS 存储线；未指派具体执行人。
+
+## KP-484 Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败
+
+- 现象。2026-12-21，#1727 的 PR gate `50790492179`、pytest (1) 作业 `156741336446` 中，`tests/identity/devices/tailnet/discard/test_eligibility.py::test_discard_refusal_keeps_original_operation_recoverable[success]` 在 `w.enroll(h)` 处报 `TransportClientError: AUTHORITY_UNAVAILABLE`，抛出点是客户端 TLS 握手（`user/device/client/http.py:350`）。该分片 1 项失败、10,640 项通过。#1727 不改 Python 文件。与 KP-459 同文件，但用例和错误都不同。
+- 影响。偶发使 pytest 分片和 `gate` 失败。产品影响：未发现，超时在测试的服务端。
+- 规避。确认是同一用例、同一错误后，只重跑失败的分片。
+- 决定。已登记为偶发 CI 失败；保留原断言。
+- 依据。测试服务端 `LoopbackAuthority` 用 `accept_timeout=0.5` 限定接受连接和 TLS 握手，超时即关闭连接。在 macOS 上给客户端握手前加入延迟，各跑 3 次：0 秒和 0.3 秒全部通过，0.7 秒 3/3 以同一错误、同一行失败。不加延迟时整个文件连跑 3 次（每次 18 项）全部通过。CI 当时的实际延迟没有记录，所以该次失败由此引起是推断。
+- 修复方向。加大该夹具的握手等待；同目录之外还有用例使用 0.2 至 0.3 秒，修复时一并核对。
+- 负责人。Tailnet 凭据维护者（#1759）。

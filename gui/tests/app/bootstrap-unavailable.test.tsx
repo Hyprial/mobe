@@ -29,6 +29,26 @@ describe('BootstrapUnavailable', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('offers the shell relaunch for an ended session, on a click only', async () => {
+    const onReopen = vi.fn();
+    render(<BootstrapUnavailable
+      error={new BrowserBootstrapError('SESSION_REQUIRED', 'refused', 401)}
+      canReload={false} onReload={vi.fn()} onReopen={onReopen}
+    />);
+    expect(screen.getByRole('heading')).toHaveTextContent('会话已结束');
+    expect(onReopen).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: '重新打开' }));
+    expect(onReopen).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    new BrowserBootstrapError('SESSION_REQUIRED', 'no launch'),
+    new BrowserBootstrapError('SESSION_RECOVERY_TIMEOUT', 'timeout'),
+  ])('offers no relaunch when no session ended (%s)', error => {
+    render(<BootstrapUnavailable error={error} canReload={false} onReload={vi.fn()} onReopen={vi.fn()} />);
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
   it('offers the reload after a recovery timeout', async () => {
     const onReload = show(new BrowserBootstrapError('SESSION_RECOVERY_TIMEOUT', 'timeout'), true);
     expect(screen.getByRole('heading')).toHaveTextContent('本机服务连接超时');

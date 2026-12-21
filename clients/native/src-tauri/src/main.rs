@@ -17,9 +17,19 @@
 //!   settings; tool discovery follows the narrow UV/XDG/conventional order.
 //! - Spawning, the startup read and the session watch run on one background
 //!   thread. A failed start has already stopped the child (`start`); a failed
-//!   navigation stops it here. Any failure, and a child exit after startup,
-//!   navigates to the status page with `#error=…`. The grant only reaches
-//!   `navigate`.
+//!   navigation stops it here. Any failure navigates to the status page with
+//!   `#error=…`. The grant only reaches `navigate`.
+//! - #1683: a child that exits while the app is open is relaunched once
+//!   automatically, bounded by `relaunch.rs`; otherwise, and when that relaunch
+//!   fails, the status page shows the code and a button. The old child is
+//!   stopped and `origin` is cleared first, so its address is refused and
+//!   `?retry` is accepted. `retry` holds the code the button was offered for and
+//!   is taken once. After a first session every failure offers it, so a failed
+//!   click is not a dead end. The shell alone decides on the button (`&reopen=` in the
+//!   fragment), the page only draws it. The page's own `/relaunch` request is a
+//!   click for a session lost on a live host: it stops the child and the same
+//!   loop starts the next one. Nothing else stops a live host, so a logout does
+//!   not relaunch.
 //! - Guards: main frame = the record's origin or the status page. WKWebView
 //!   can reject a target before it requests a new window, so a primary link
 //!   click requests an external open separately from navigation, on every
@@ -50,6 +60,9 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(not(mobile))]
+mod relaunch;
+
 #[cfg(all(not(mobile), not(target_os = "macos")))]
 use mobe_shell_launcher::resolve_bundled_command;
 #[cfg(not(mobile))]
@@ -63,6 +76,8 @@ use mobe_shell_launcher::{prepare_gui, BootstrapConfig, TerminationSignals};
 #[cfg(all(not(mobile), any(target_os = "macos", windows)))]
 use mobe_shell_launcher::{BootstrapChildSlot, BootstrapError, SupervisedChildProcessRunner};
 #[cfg(not(mobile))]
+use relaunch::{public_code, AutomaticRelaunch};
+#[cfg(not(mobile))]
 use std::path::PathBuf;
 #[cfg(not(mobile))]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,6 +85,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 #[cfg(not(mobile))]
 use std::thread;
+#[cfg(not(mobile))]
+use std::time::Instant;
 #[cfg(not(mobile))]
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 
@@ -87,7 +104,10 @@ struct Shell {
     #[cfg(any(target_os = "macos", windows))]
     bootstrap: BootstrapChildSlot,
     origin: Mutex<Option<Url>>,
-    retry: Mutex<Option<&'static str>>,
+    retry: Mutex<Option<String>>,
+    relaunch: Mutex<AutomaticRelaunch>,
+    reopen_requested: AtomicBool,
+    had_session: AtomicBool,
     stop_lock: Mutex<()>,
     stopping: AtomicBool,
     stopped: AtomicBool,
@@ -106,7 +126,12 @@ fn status_page() -> Url {
 }
 
 #[cfg(not(mobile))]
-fn answer_shell_request(app: &AppHandle, request: ShellRequest, origin: Option<&Url>) {
+fn answer_shell_request(
+    app: &AppHandle,
+    shell: &Arc<Shell>,
+    request: ShellRequest,
+    origin: Option<&Url>,
+) {
     match request {
         ShellRequest::Link(target) => {
             if let Some(target) = external_target(&target, origin) {
@@ -125,13 +150,78 @@ fn answer_shell_request(app: &AppHandle, request: ShellRequest, origin: Option<&
                 ));
             }
         }
+        ShellRequest::Relaunch => {
+            if request_reopen(shell) {
+                let process = lock(&shell.child).clone();
+                thread::spawn(move || process.map(|process| process.stop()));
+            }
+        }
     }
 }
 
 #[cfg(not(mobile))]
-fn show_error(app: &AppHandle, code: &str) {
+fn request_reopen(shell: &Shell) -> bool {
+    !shell.stopping.load(Ordering::SeqCst) && !shell.reopen_requested.swap(true, Ordering::SeqCst)
+}
+
+#[cfg(not(mobile))]
+#[derive(Debug, PartialEq)]
+struct Failure {
+    code: String,
+    retry: bool,
+}
+
+#[cfg(not(mobile))]
+impl Failure {
+    fn fixed(code: &str) -> Self {
+        Self {
+            code: code.to_owned(),
+            retry: false,
+        }
+    }
+
+    fn retryable(code: &str) -> Self {
+        Self {
+            code: code.to_owned(),
+            retry: true,
+        }
+    }
+}
+
+#[cfg(not(mobile))]
+#[derive(Debug, PartialEq)]
+enum Ended {
+    Closing,
+    Failed(Failure),
+    Session(String),
+}
+
+#[cfg(not(mobile))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Reopen {
+    Startup,
+    Session,
+}
+
+#[cfg(not(mobile))]
+fn error_page(code: &str, reopen: Option<Reopen>) -> Url {
+    let mut url = status_page_url(&status_page(), Some(code));
+    if let Some(reopen) = reopen {
+        let kind = match reopen {
+            Reopen::Startup => "startup",
+            Reopen::Session => "session",
+        };
+        let fragment = format!("{}&reopen={kind}", url.fragment().unwrap_or_default());
+        url.set_fragment(Some(&fragment));
+    }
+    url
+}
+
+#[cfg(not(mobile))]
+fn show_error(app: &AppHandle, shell: &Shell, code: &str, reopen: Option<Reopen>) {
+    *lock(&shell.retry) = reopen.map(|_| code.to_owned());
     if let Some(window) = app.get_webview_window(WINDOW) {
-        let _ = window.navigate(status_page_url(&status_page(), Some(code)));
+        let _ = window.navigate(error_page(code, reopen));
     }
 }
 
@@ -152,17 +242,6 @@ fn launcher_log(app: &AppHandle) -> Option<PathBuf> {
 }
 
 #[cfg(not(mobile))]
-fn start_error(app: &AppHandle, shell: &Shell, code: &'static str) {
-    if matches!(
-        code,
-        "GUI_RUNTIME_BUSY" | "GUI_START_FAILED" | "RETRY_INIT" | "SERVICE_INSTALL_FAILED"
-    ) {
-        *lock(&shell.retry) = Some(code);
-    }
-    show_error(app, code);
-}
-
-#[cfg(not(mobile))]
 fn take_retry(shell: &Shell, request: &Url) -> Option<bool> {
     let mut page = status_page();
     let once = match request.query()? {
@@ -175,26 +254,66 @@ fn take_retry(shell: &Shell, request: &Url) -> Option<bool> {
         return None;
     }
     let mut failure = lock(&shell.retry);
-    if once && *failure != Some("SERVICE_INSTALL_FAILED") {
+    if once && failure.as_deref() != Some("SERVICE_INSTALL_FAILED") {
         return None;
     }
     failure.take().map(|_| once)
 }
 
 #[cfg(not(mobile))]
-fn gui_error_code(error: &LauncherError) -> &'static str {
-    match error {
-        LauncherError::Failure {
-            code: Some(code), ..
-        } if code == "GUI_RUNTIME_BUSY" => "GUI_RUNTIME_BUSY",
-        _ => "GUI_START_FAILED",
+fn gui_error_code(error: &LauncherError) -> String {
+    let code = match error {
+        LauncherError::Failure { code, .. } => code.as_deref(),
+        _ => None,
+    };
+    public_code(code, "GUI_START_FAILED")
+}
+
+#[cfg(not(mobile))]
+#[derive(Debug, PartialEq)]
+enum Next {
+    Quit,
+    Launch,
+    Show(String, Option<Reopen>),
+}
+
+#[cfg(not(mobile))]
+fn after(shell: &Shell, ended: Ended, now: Instant) -> Next {
+    let clicked = shell.reopen_requested.swap(false, Ordering::SeqCst);
+    if shell.stopping.load(Ordering::SeqCst) {
+        return Next::Quit;
+    }
+    match ended {
+        Ended::Closing => Next::Quit,
+        Ended::Failed(failure) => {
+            let reopen = if shell.had_session.load(Ordering::SeqCst) {
+                Some(Reopen::Session)
+            } else {
+                failure.retry.then_some(Reopen::Startup)
+            };
+            Next::Show(failure.code, reopen)
+        }
+        Ended::Session(_) if clicked || lock(&shell.relaunch).take(now) => Next::Launch,
+        Ended::Session(code) => Next::Show(code, Some(Reopen::Session)),
     }
 }
 
 #[cfg(not(mobile))]
-fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
+fn run_launcher(app: AppHandle, shell: Arc<Shell>, mut once: bool) {
+    loop {
+        let ended = run_session(&app, &shell, once);
+        match after(&shell, ended, Instant::now()) {
+            Next::Quit => return,
+            Next::Launch => once = false,
+            Next::Show(code, reopen) => return show_error(&app, &shell, &code, reopen),
+        }
+    }
+}
+
+#[cfg(not(mobile))]
+fn run_session(app: &AppHandle, shell: &Shell, _once: bool) -> Ended {
     if shell.stopping.load(Ordering::SeqCst) {
-        return;
+        return Ended::Closing;
     }
     let launcher_override = std::env::var_os("MOBE_SHELL_LAUNCHER");
     let explicit_home = std::env::var_os("MOBE_HOME");
@@ -203,11 +322,11 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
     let command = {
         let user_home = match user_home {
             Some(path) => path,
-            None => return show_error(&app, "NO_HOME"),
+            None => return Ended::Failed(Failure::fixed("NO_HOME")),
         };
         let changes = match app_environment(explicit_home.as_deref(), Some(&user_home)) {
             Ok(changes) => changes,
-            Err(_) => return show_error(&app, "NO_HOME"),
+            Err(_) => return Ended::Failed(Failure::fixed("NO_HOME")),
         };
         let selected_home = explicit_home
             .filter(|value| !value.is_empty())
@@ -226,7 +345,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
             .map(PathBuf::from);
         let log_dir = match app.path().app_log_dir().ok() {
             Some(path) => path,
-            None => return show_error(&app, "LOG_PATH_UNAVAILABLE"),
+            None => return Ended::Failed(Failure::fixed("LOG_PATH_UNAVAILABLE")),
         };
         let resource_dir = app.path().resource_dir().ok();
         let receipt_path = config_home.join("mobe/install.json");
@@ -247,7 +366,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
             init_timeout: STARTUP_TIMEOUT,
         };
         show_stage(
-            &app,
+            app,
             if receipt_path.exists() {
                 "initializing"
             } else {
@@ -257,10 +376,10 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
         let bootstrap_runner = SupervisedChildProcessRunner::new(shell.bootstrap.clone());
         let command = match prepare_gui(&config, &bootstrap_runner) {
             Ok(command) => command.with_environment(changes.clone()),
-            Err(error) => return start_error(&app, &shell, bootstrap_error_code(&error)),
+            Err(error) => return Ended::Failed(bootstrap_failure(&error)),
         };
         if ensure_app_home(&changes).is_err() {
-            return show_error(&app, "APP_HOME_INVALID");
+            return Ended::Failed(Failure::fixed("APP_HOME_INVALID"));
         }
         command
     };
@@ -276,7 +395,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
             });
         let command = match command {
             Ok(command) => command,
-            Err(error) => return show_error(&app, &error.to_string()),
+            Err(error) => return Ended::Failed(Failure::fixed(&error.to_string())),
         };
         #[cfg(windows)]
         if !command.prefix().is_empty()
@@ -290,45 +409,42 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
                 .map(PathBuf::from)
                 .or_else(|| user_home.map(|dir| dir.join(mobe_shell_launcher::APP_HOME_DIR)));
             let Some(home) = home else {
-                return show_error(&app, "NO_HOME");
+                return Ended::Failed(Failure::fixed("NO_HOME"));
             };
-            show_stage(&app, "initializing");
+            show_stage(app, "initializing");
             let runner = SupervisedChildProcessRunner::new(shell.bootstrap.clone());
             if let Err(error) =
                 mobe_shell_launcher::initialize_bundled_home(&home, &command, &runner)
             {
-                return start_error(&app, &shell, bootstrap_error_code(&error));
+                return Ended::Failed(bootstrap_failure(&error));
             }
         }
         command
     };
     if shell.stopping.load(Ordering::SeqCst) {
-        return;
+        return Ended::Closing;
     }
-    show_stage(&app, "starting");
-    let log = launcher_log(&app);
+    show_stage(app, "starting");
+    let log = launcher_log(app);
     let process = {
         let mut slot = lock(&shell.child);
         if shell.stopping.load(Ordering::SeqCst) {
-            return;
+            return Ended::Closing;
         }
         match spawn(&command, log.as_deref()) {
             Ok(process) => {
                 *slot = Some(process.clone());
                 process
             }
-            Err(_) => return show_error(&app, "GUI_SPAWN_FAILED"),
+            Err(_) => return Ended::Failed(Failure::fixed("GUI_SPAWN_FAILED")),
         }
     };
     let session = match start(&process, STARTUP_TIMEOUT, StopBudget::PLANNED) {
         Ok(session) => session,
-        Err(error) => {
-            if !shell.stopping.load(Ordering::SeqCst) {
-                start_error(&app, &shell, gui_error_code(&error));
-            }
-            return;
-        }
+        Err(error) => return Ended::Failed(Failure::retryable(&gui_error_code(&error))),
     };
+    shell.reopen_requested.store(false, Ordering::SeqCst);
+    shell.had_session.store(true, Ordering::SeqCst);
     *lock(&shell.origin) = Some(session.origin.clone());
     let navigated = Url::parse(session.launch_url.as_str())
         .ok()
@@ -336,17 +452,25 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
         .is_some_and(|(window, url)| window.navigate(url).is_ok());
     if !navigated {
         let _ = process.stop();
-        return show_error(&app, "GUI_NAVIGATION_FAILED");
+        *lock(&shell.origin) = None;
+        return Ended::Failed(Failure::fixed("GUI_NAVIGATION_FAILED"));
     }
     let end = process.wait_session_end();
     if shell.stopping.load(Ordering::SeqCst) {
-        return;
+        return Ended::Closing;
     }
-    let _ = process.stop();
-    match end {
-        Ok(_) => show_error(&app, "GUI_SESSION_ENDED"),
-        Err(_) => show_error(&app, "GUI_SESSION_FAILED"),
+    let stopped = process.stop();
+    *lock(&shell.origin) = None;
+    if stopped.is_err() {
+        return Ended::Failed(Failure::retryable("GUI_SESSION_FAILED"));
     }
+    Ended::Session(match end {
+        Ok(end) => public_code(
+            end.failure.and_then(|failure| failure.code).as_deref(),
+            "GUI_SESSION_ENDED",
+        ),
+        Err(_) => "GUI_SESSION_FAILED".to_owned(),
+    })
 }
 
 #[cfg(all(not(mobile), any(target_os = "macos", windows)))]
@@ -358,6 +482,15 @@ fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
         BootstrapError::Repair(_) => "BOOTSTRAP_REPAIR",
         BootstrapError::Home => "APP_HOME_INVALID",
         BootstrapError::Lock => "BOOTSTRAP_LOCK",
+    }
+}
+
+#[cfg(all(not(mobile), any(target_os = "macos", windows)))]
+fn bootstrap_failure(error: &BootstrapError) -> Failure {
+    let code = bootstrap_error_code(error);
+    Failure {
+        code: code.to_owned(),
+        retry: matches!(code, "RETRY_INIT" | "SERVICE_INSTALL_FAILED"),
     }
 }
 
@@ -446,7 +579,12 @@ fn main() {
                     }
                     if let Some(request) = shell_request(candidate) {
                         if origin.is_some() {
-                            answer_shell_request(&retry_app, request, origin.as_ref());
+                            answer_shell_request(
+                                &retry_app,
+                                &navigation_shell,
+                                request,
+                                origin.as_ref(),
+                            );
                         }
                         return false;
                     }
@@ -492,7 +630,9 @@ fn main() {
 
 #[cfg(all(test, not(mobile)))]
 mod startup_tests {
+    use super::relaunch::AUTOMATIC_INTERVAL;
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn retry_requires_a_failed_launch_and_an_exact_status_page_action() {
@@ -500,7 +640,7 @@ mod startup_tests {
         let retry = status_page().join("?retry").unwrap();
         let once = status_page().join("?once").unwrap();
         assert_eq!(take_retry(&shell, &retry), None);
-        *lock(&shell.retry) = Some("GUI_RUNTIME_BUSY");
+        *lock(&shell.retry) = Some("GUI_RUNTIME_BUSY".to_owned());
         assert_eq!(take_retry(&shell, &once), None);
         assert_eq!(
             take_retry(&shell, &Url::parse("https://example.org/?retry").unwrap()),
@@ -508,15 +648,16 @@ mod startup_tests {
         );
         assert_eq!(take_retry(&shell, &retry), Some(false));
         assert_eq!(take_retry(&shell, &retry), None);
-        *lock(&shell.retry) = Some("SERVICE_INSTALL_FAILED");
+        *lock(&shell.retry) = Some("SERVICE_INSTALL_FAILED".to_owned());
         assert_eq!(take_retry(&shell, &once), Some(true));
         assert_eq!(take_retry(&shell, &once), None);
     }
 
     #[test]
-    fn only_the_busy_code_is_exposed_from_gui_failures() {
+    fn a_launcher_failure_keeps_its_public_code() {
         for (code, expected) in [
             ("GUI_RUNTIME_BUSY", "GUI_RUNTIME_BUSY"),
+            ("DAEMON_UNAVAILABLE", "DAEMON_UNAVAILABLE"),
             ("private", "GUI_START_FAILED"),
         ] {
             let error = LauncherError::Failure {
@@ -530,11 +671,93 @@ mod startup_tests {
     #[test]
     fn a_closing_window_must_not_launch_a_new_session() {
         let shell = Shell::default();
-        *lock(&shell.retry) = Some("GUI_START_FAILED");
+        *lock(&shell.retry) = Some("GUI_START_FAILED".to_owned());
         shell.stopping.store(true, Ordering::SeqCst);
         assert_eq!(
             take_retry(&shell, &status_page().join("?retry").unwrap()),
             None
         );
+    }
+
+    fn ended() -> Ended {
+        Ended::Session("GUI_SESSION_ENDED".to_owned())
+    }
+
+    fn page(code: &str, reopen: Option<Reopen>) -> Next {
+        Next::Show(code.to_owned(), reopen)
+    }
+
+    #[test]
+    fn a_first_exit_relaunches_and_a_second_one_within_the_interval_shows_the_page() {
+        let shell = Shell::default();
+        let start = Instant::now();
+        assert_eq!(after(&shell, ended(), start), Next::Launch);
+        assert_eq!(
+            after(&shell, ended(), start + Duration::from_secs(1)),
+            page("GUI_SESSION_ENDED", Some(Reopen::Session))
+        );
+        assert_eq!(
+            after(&shell, ended(), start + AUTOMATIC_INTERVAL),
+            Next::Launch
+        );
+    }
+
+    #[test]
+    fn after_a_first_session_every_failure_offers_the_button() {
+        let shell = Shell::default();
+        let failed = || Ended::Failed(Failure::fixed("GUI_SPAWN_FAILED"));
+        let busy = || Ended::Failed(Failure::retryable("GUI_RUNTIME_BUSY"));
+        let now = Instant::now();
+        assert_eq!(after(&shell, failed(), now), page("GUI_SPAWN_FAILED", None));
+        assert_eq!(
+            after(&shell, busy(), now),
+            page("GUI_RUNTIME_BUSY", Some(Reopen::Startup))
+        );
+        shell.had_session.store(true, Ordering::SeqCst);
+        assert_eq!(
+            after(&shell, failed(), now),
+            page("GUI_SPAWN_FAILED", Some(Reopen::Session))
+        );
+    }
+
+    #[test]
+    fn a_click_is_honoured_once_and_does_not_re_arm_the_automatic_relaunch() {
+        let shell = Shell::default();
+        let start = Instant::now();
+        assert_eq!(after(&shell, ended(), start), Next::Launch);
+        assert!(request_reopen(&shell));
+        assert!(!request_reopen(&shell));
+        assert_eq!(after(&shell, ended(), start), Next::Launch);
+        assert_eq!(
+            after(&shell, ended(), start + Duration::from_secs(2)),
+            page("GUI_SESSION_ENDED", Some(Reopen::Session))
+        );
+    }
+
+    #[test]
+    fn closing_the_app_starts_nothing() {
+        let shell = Shell::default();
+        shell.stopping.store(true, Ordering::SeqCst);
+        assert!(!request_reopen(&shell));
+        assert_eq!(after(&shell, ended(), Instant::now()), Next::Quit);
+    }
+
+    #[test]
+    fn the_error_page_stays_an_allowed_status_page() {
+        for (reopen, suffix) in [
+            (None, "error=GUI_SESSION_ENDED"),
+            (
+                Some(Reopen::Session),
+                "error=GUI_SESSION_ENDED&reopen=session",
+            ),
+            (
+                Some(Reopen::Startup),
+                "error=GUI_SESSION_ENDED&reopen=startup",
+            ),
+        ] {
+            let url = error_page("GUI_SESSION_ENDED", reopen);
+            assert_eq!(url.fragment(), Some(suffix));
+            assert!(allowed_main_frame(&url, None, &status_page()));
+        }
     }
 }

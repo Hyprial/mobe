@@ -18,7 +18,7 @@
     <p id="error"></p>
     <a id="retry" href="?retry" hidden>Retry startup</a>
     <a id="once" href="?once" hidden>Start once without registering autostart</a>
-    <p id="guidance" hidden>See the private bootstrap.log and launcher.log in the app log directory. Reopen mobe to retry.</p>
+    <p id="guidance" hidden>See the private bootstrap.log and launcher.log in the app log directory. If it keeps failing, quit and open the app again.</p>
   </main>
   <script>
     const stages = {
@@ -39,20 +39,24 @@
       GUI_SPAWN_FAILED: 'The installed mobe GUI process could not be started.',
       GUI_START_FAILED: 'The mobe GUI did not report a valid startup session.',
       GUI_NAVIGATION_FAILED: 'The GUI page could not be opened in the window.',
-      GUI_SESSION_ENDED: 'The mobe GUI session ended.',
-      GUI_SESSION_FAILED: 'The mobe GUI session failed.'
+      GUI_SESSION_ENDED: 'The mobe GUI process exited.',
+      GUI_SESSION_FAILED: 'The mobe GUI process could not be supervised.'
     };
     function renderStatus() {
       const stage = location.hash.slice(1);
-      const code = new URLSearchParams(stage).get('error');
+      const params = new URLSearchParams(stage);
+      const code = params.get('error');
+      const reopen = params.get('reopen');
       document.getElementById('status').textContent = code
-        ? 'mobe could not start.'
+        ? (reopen === 'session' ? 'The mobe session ended.' : 'mobe could not start.')
         : stages[stage] || stages.starting;
       document.getElementById('error').textContent = code
         ? `${code}: ${errors[code] || 'The app could not complete startup.'}`
         : '';
       document.getElementById('guidance').hidden = !code || code === 'GUI_RUNTIME_BUSY';
-      document.getElementById('retry').hidden = !['RETRY_INIT', 'SERVICE_INSTALL_FAILED', 'GUI_RUNTIME_BUSY', 'GUI_START_FAILED'].includes(code);
+      const retry = document.getElementById('retry');
+      retry.hidden = reopen === null;
+      retry.textContent = reopen === 'session' ? 'Reopen mobe' : 'Retry startup';
       document.getElementById('once').hidden = code !== 'SERVICE_INSTALL_FAILED';
     }
     window.addEventListener('hashchange', renderStatus);
