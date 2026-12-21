@@ -12,7 +12,7 @@ from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACT
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, read_blocks, update_blocks,
 )
-from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable, record_failure
+from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable, after_save, record_failure
 from mobe.core.domain.messaging.conversations.record.kinds import (
     BlockOverlays,
     EMPTY_OVERLAYS,
@@ -184,9 +184,13 @@ class GroupLog:
 
             bind_root(conversation_id, group_id)
             update_blocks(fs, space, conversation_id, commit)
-            if self._on_commit is not None:
-                self._on_commit(conversation_id, True, False)
-            return self.read_status(conversation_id)
+            with after_save():
+                if self._on_commit is not None:
+                    self._on_commit(conversation_id, True, False)
+                read = self.read_status(conversation_id)
+                if read.pending:
+                    raise RecordUnavailable(ORGFS_CONTENT_PENDING)
+            return read
         except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:
@@ -288,22 +292,23 @@ class GroupLog:
                         values[entry.entry_id] = line
 
                 stored = update_blocks(fs, space, group_id, commit)
-            for key in fresh:
-                item = GroupEntry.from_line(stored[key])
-                if item is None or item.conversation_id != group_id or item.entry_id != key:
-                    raise RecordUnavailable("invalid-group-block")
-                present[key] = item
-            if self._on_commit is not None:
-                first_order = min(present[key].order for key in fresh)
-                backfill = len(spaces) > 1 or bool(existing.entries and existing.entries[-1].order >= first_order)
-                if not backfill:
-                    backfill = any(
-                        (row := GroupEntry.from_line(line)) is not None
-                        and row.conversation_id == group_id and row.order >= first_order
-                        for key, line in stored.items() if key not in present
-                    )
-                membership = any(present[key].system is not None for key in fresh)
-                self._on_commit(group_id, backfill, membership)
+            with after_save():
+                for key in fresh:
+                    item = GroupEntry.from_line(stored[key])
+                    if item is None or item.conversation_id != group_id or item.entry_id != key:
+                        raise RecordUnavailable("invalid-group-block")
+                    present[key] = item
+                if self._on_commit is not None:
+                    first_order = min(present[key].order for key in fresh)
+                    backfill = len(spaces) > 1 or bool(existing.entries and existing.entries[-1].order >= first_order)
+                    if not backfill:
+                        backfill = any(
+                            (row := GroupEntry.from_line(line)) is not None
+                            and row.conversation_id == group_id and row.order >= first_order
+                            for key, line in stored.items() if key not in present
+                        )
+                    membership = any(present[key].system is not None for key in fresh)
+                    self._on_commit(group_id, backfill, membership)
         return {entry.entry_id: present[entry.entry_id] for entry in entries}
 
     def _read_files(

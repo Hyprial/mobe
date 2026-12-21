@@ -46,6 +46,7 @@ from .conversations import (
     stable_agent_block_id,
     tags_for,
     thread_filtered,
+    after_save,
     unknown_commit_state,
     update_blocks,
 )
@@ -144,6 +145,7 @@ __all__ = [
     "stable_agent_block_id",
     "tags_for",
     "thread_filtered",
+    "after_save",
     "unknown_commit_state",
     "update_blocks",
     "workflow_reminders",

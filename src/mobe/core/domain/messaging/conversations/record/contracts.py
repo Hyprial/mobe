@@ -71,6 +71,9 @@ Decision notes (slice #1550, 2026-12-21):
   disk.  Code that retries later by entry id treats both the same; an
   application answer must not, so ``unknown_commit_state`` tells them apart
   for a storage error and for a record error alike.
+- ``after_save`` wraps every read, decode and notification that follows a
+  confirmed write, so none of them is answered as a failed write and no retry
+  loop applies the change a second time.
 """
 
 from __future__ import annotations
@@ -80,7 +83,8 @@ import binascii
 import dataclasses
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -138,6 +142,18 @@ def unknown_commit_state(error: Exception) -> str | None:
     if isinstance(error, StorageError) and error.code == SUBMIT_OUTCOME_UNKNOWN:
         return str(error.details.get("commitState") or "unknown")
     return None
+
+
+@contextmanager
+def after_save() -> Iterator[None]:
+    """Steps after a confirmed write: a failure here never says that the write failed."""
+
+    try:
+        yield
+    except AssertionError:
+        raise
+    except Exception as error:
+        raise RecordOutcomeUnknown("saved") from error
 
 
 def record_failure(error: Exception) -> RecordUnavailable:
@@ -401,6 +417,7 @@ __all__ = [
     "Redaction",
     "RetentionFor",
     "ThreadIdFor",
+    "after_save",
     "conversation_attribution",
     "conversation_cell_id",
     "conversation_key",

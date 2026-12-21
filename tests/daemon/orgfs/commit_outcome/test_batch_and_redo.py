@@ -89,6 +89,24 @@ def test_a_refusal_that_rests_on_a_lost_write_is_not_given(opened, monkeypatch) 
     assert guarded.error is None and facade.read_text(space, "a.md")[0] == "guarded"
 
 
+@pytest.mark.parametrize("stored", [False, True], ids=["text", "stored"])
+def test_text_that_is_not_utf8_is_refused_without_harming_its_neighbours(opened, monkeypatch, stored) -> None:
+    facade, space = opened
+    write = facade.write_text_stored if stored else facade.write_text
+    steps = Steps(monkeypatch)
+    gate = Gate(facade, space)
+    first, = one = gate.queue([lambda: write(space, "a.md", "A")])
+    with pytest.raises(OrgFsError) as refused:
+        write(space, "bad.md", "lone \ud800 surrogate")
+    last, = two = gate.queue([lambda: write(space, "b.md", "B")])
+    gate.open(one + two)
+    assert refused.value.code == "invalid-argument"
+    assert first.error is last.error is None
+    assert [facade.read_text(space, name)[0] for name in ("a.md", "b.md")] == ["A", "B"]
+    assert "bad.md" not in {node.name for node in facade.listdir(space, "")}
+    assert steps.count("pending.write") == 2, "the gate's write and one batch"
+
+
 def test_a_superseded_write_never_carries_the_later_text(opened) -> None:
     facade, space = opened
     gate = Gate(facade, space)

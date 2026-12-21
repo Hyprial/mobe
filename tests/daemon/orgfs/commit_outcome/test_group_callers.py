@@ -13,6 +13,9 @@
 # - The other methods that write a space do not declare the code yet (#1672
 #   does).  Until then their caller gets the folded DAEMON_ERROR; ``FOLDED``
 #   pins that this answer carries no hint to send the call again.
+# - ``conversations.read.mark`` is not in the read-after-save cases: it writes
+#   through ``PersonalState``, which #1672 changes.  A repeated mark sets the
+#   same position again.
 """An undecidable commit reaches the caller of every group-message method."""
 
 from __future__ import annotations
@@ -22,6 +25,8 @@ from typing import Any
 
 import pytest
 
+from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import unknown_outcome
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.group_messages.group_message_support import (
@@ -103,6 +108,74 @@ def test_an_undecidable_commit_is_unknown_to_the_caller(golden_daemon, monkeypat
     assert fired, "the fault was never reached"
     assert (raised.value.code, raised.value.data) == (UNKNOWN, {"commitState": "unknown"})
     assert not isinstance(raised.value, ipc_errors.TransientDaemonError)
+
+
+def _fail_a_read_after_the_save(booted: Any, position: int) -> list[str]:
+    """After the next document write is saved, its ``position``-th read fails once."""
+
+    fired: list[str] = []
+    reads = [-1]
+    real_write, real_read, real_snapshot = booted.fs.write_text, booted.fs.read_text, booted.fs.read_text_snapshot
+
+    def write(*args: Any, **kwargs: Any) -> Any:
+        result = real_write(*args, **kwargs)
+        if reads[0] < 0:
+            reads[0] = 0
+        return result
+
+    def failing(real: Callable[..., Any]) -> Callable[..., Any]:
+        def read(space: str, path: Any, *args: Any) -> Any:
+            if reads[0] >= 0 and not fired:
+                if reads[0] == position:
+                    fired.append(str(path))
+                    raise OrgFsError("unavailable", {"message": "injected"})
+                reads[0] += 1
+            return real(space, path, *args)
+        return read
+
+    booted.fs.write_text = write
+    booted.fs.read_text = failing(real_read)
+    booted.fs.read_text_snapshot = failing(real_snapshot)
+    return fired
+
+
+REREAD = ("message.send", "conversations.post", "conversations.create", "conversations.group.create",
+          "conversations.members.add", "conversations.members.remove")
+
+
+@pytest.mark.parametrize(("method", "position"), [
+    *((method, 0) for method in sorted(CALLS) if method != "conversations.read.mark"), *((method, 1) for method in REREAD),
+])
+def test_a_failed_read_after_the_save_is_a_saved_write(golden_daemon, monkeypatch, method, position) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    seeded = _seed(booted)
+    fired = _fail_a_read_after_the_save(booted, position)
+
+    with pytest.raises(DaemonRequestError) as raised:
+        CALLS[method](booted, seeded)
+
+    assert fired, "the fault was never reached"
+    assert (raised.value.code, raised.value.data) == (UNKNOWN, {"commitState": "saved"})
+
+
+def test_a_saved_directory_does_not_make_the_conversation_saved(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    real, fired = booted.fs.mkdir, []
+
+    def mkdir(*args: Any) -> Any:
+        real(*args)
+        fired.append(args[1])
+        booted.fs.mkdir = real
+        raise unknown_outcome("saved", "the write was saved, its reply failed: injected")
+
+    booted.fs.mkdir = mkdir
+    with pytest.raises(DaemonRequestError) as raised:
+        make_group(booted)
+    assert fired == ["conversations"]
+    assert raised.value.code == ipc_errors.DAEMON_UNAVAILABLE
+    space, = booted.fs.inner.spaces()
+    assert booted.fs.inner.listdir(space.space_id, "conversations") == ()
+    assert make_group(booted)
 
 
 @pytest.mark.parametrize("method", sorted({*CALLS, "conversations.title.set"}))

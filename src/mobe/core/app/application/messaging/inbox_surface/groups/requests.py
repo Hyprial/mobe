@@ -60,6 +60,7 @@ from mobe.core.domain.messaging.conversations.groups import (
 from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     EMPTY_OVERLAYS,
+    after_save,
     effective_can_publish,
     unknown_commit_state,
 )
@@ -122,7 +123,8 @@ def _write_read(
 ) -> GroupRead:
     try:
         log.append(group_id, entries, feed_block_id=feed_block_id)
-        return log.read_status(group_id)
+        with after_save():
+            return log.read_status(group_id)
     except RecordUnavailable as error:
         raise write_refused(error, _unavailable()) from None
 

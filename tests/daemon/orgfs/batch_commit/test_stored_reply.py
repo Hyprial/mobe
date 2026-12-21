@@ -31,7 +31,7 @@ from mobe.core.domain.messaging.conversations.record.blocks import (
     update_blocks,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
-from mobe.core.runtime.ports import StoredWrites
+from mobe.core.runtime.ports import StorageError, StoredWrites
 
 CONVERSATION = "c.batchstoredaaaaaaaaaaaaaaaaa"
 
@@ -234,3 +234,31 @@ def test_only_an_unmodified_facade_advertises_stored_writes(tmp_path, runtime, m
     assert not isinstance(_Forwarding(rt.facade), StoredWrites)
     monkeypatch.setattr(rt.facade, "write_text", lambda *a, **k: None)
     assert not rt.facade.stored_writes_available()
+
+
+@pytest.mark.parametrize("failure", [
+    StorageError("unavailable"), StorageError("resource-exhausted"), StorageError("stale-write"), OSError("disk"),
+], ids=str)
+def test_a_failed_read_after_the_save_never_runs_the_change_again(tmp_path, runtime, failure) -> None:
+    facade = runtime(tmp_path / "home").facade
+    space = facade.create_space("stored").space_id
+
+    def refuse(_text):
+        raise failure
+
+    def increment(values):
+        values["n"] = str(int(values.get("n", "0")) + 1)
+
+    with pytest.raises(RecordUnavailable) as raised:
+        update_blocks(_NoStoredReply(facade, text_override=refuse), space, CONVERSATION, increment)
+    assert unknown_commit_state(raised.value) == "saved"
+    assert update_blocks(facade, space, CONVERSATION, lambda values: None) == {"n": "1"}
+
+
+def test_a_stored_text_that_cannot_be_decoded_is_a_saved_write(tmp_path, runtime, monkeypatch) -> None:
+    facade = runtime(tmp_path / "home").facade
+    space = facade.create_space("stored").space_id
+    monkeypatch.setattr(type(facade), "_stored_text", lambda *_args: "[]")
+    with pytest.raises(RecordUnavailable) as raised:
+        update_blocks(facade, space, CONVERSATION, _add("m1", "one"))
+    assert unknown_commit_state(raised.value) == "saved"

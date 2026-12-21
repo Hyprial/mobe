@@ -52,8 +52,10 @@
 # without text, or a store without the capability (test fakes, wrappers,
 # overridden ``write_text``), falls back to the real durable read through
 # ``read_blocks``; only exactly stored content ever passes the read-back
-# check.  A mismatch answers ``commitState=saved``: the write was confirmed
-# before it was read back (design §B.5.1, row 9).
+# check.  A mismatch or a failed read answers ``commitState=saved``: the write
+# was confirmed before it was read back (design §B.5.1, row 9).  A failed
+# reply for the parent directory says nothing about the document, which was
+# not written yet, so that is an ordinary failure.
 """One OrgFS content CRDT per conversation, shared by direct and group writes.
 
 Values are individually serialized so a concurrent change to a different
@@ -76,10 +78,11 @@ from typing import Any
 
 from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordEntry,
-    RecordOutcomeUnknown,
     RecordRef,
     RecordUnavailable,
+    after_save,
     record_failure,
+    unknown_commit_state,
 )
 from mobe.core.domain.messaging.conversations.record.kinds import parse_block_overlays
 from mobe.core.domain.messaging.conversations.record.owner import OWNER_HISTORY_SOURCE
@@ -351,6 +354,8 @@ def _commit_blocks(
         try:
             fs.mkdir(space, ROOT)
         except StorageError as error:
+            if unknown_commit_state(error) is not None:
+                raise StorageError("unavailable") from error
             if error.code != "invalid-argument":
                 raise
     guards = {"guards": tuple(scope.versions.items())} if scope.versions else {}
@@ -361,9 +366,10 @@ def _commit_blocks(
     else:
         fs.write_text(space, path, body, **options)
         text = None
-    stored = read_blocks(fs, space, conversation_id) if text is None else decode_blocks(text)
-    if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
-        raise RecordOutcomeUnknown("saved") from RecordUnavailable("block-read-back-mismatch")
+    with after_save():
+        stored = read_blocks(fs, space, conversation_id) if text is None else decode_blocks(text)
+        if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
+            raise RecordUnavailable("block-read-back-mismatch")
     return stored
 
 
@@ -565,13 +571,14 @@ class BlockStore:
 
             stored = update_blocks(fs, space, cell_id, record)
             result = {}
-            for entry in entries:
-                block = RecordEntry.from_line(stored[entry.message_id])
-                if block is None or block.cell_id != cell_id or block.message_id != entry.message_id:
-                    raise RecordUnavailable("invalid-message-block")
-                result[entry.key] = (RecordRef(space, block_path(cell_id), block.key), block)
-            if added and self._on_commit is not None:
-                self._on_commit(cell_id)
+            with after_save():
+                for entry in entries:
+                    block = RecordEntry.from_line(stored[entry.message_id])
+                    if block is None or block.cell_id != cell_id or block.message_id != entry.message_id:
+                        raise RecordUnavailable("invalid-message-block")
+                    result[entry.key] = (RecordRef(space, block_path(cell_id), block.key), block)
+                if added and self._on_commit is not None:
+                    self._on_commit(cell_id)
             return result
         except (OSError, StorageError, ValueError, KeyError) as error:
             raise record_failure(error) from error

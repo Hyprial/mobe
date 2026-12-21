@@ -745,6 +745,11 @@ class FacadeSpaceState(StoredWrites):
     ) -> Any:
         if operation is None:
             operation = self._make_space_operation(method, args, kwargs)
+        if _batchable(operation):
+            try:
+                _payload_bytes(operation)
+            except UnicodeEncodeError as error:
+                raise OrgFsError("invalid-argument", {"message": "the text is not valid UTF-8"}) from error
         space_id = (
             "__directory__" if isinstance(operation, _CreateSpace) else operation.space_id
         )
