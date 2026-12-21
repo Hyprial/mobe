@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import AgentPort
+
 from .examples import CELL_EXAMPLES
 from .specs import (
     AGENT_CELL_GET,
@@ -23,25 +25,25 @@ JsonObject = dict[str, Any]
 
 
 def cell_get(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
     """Handle ``agent.cell.get`` via the in-memory cell runtime and actor snapshot."""
 
-    return app._ipc_agent_cell_get(params, trusted_message_origin=trusted_message_origin)
+    return app.agent_cell_get(params, trusted_message_origin=trusted_message_origin)
 
 
 def cell_update(
-    app: Any,
+    app: AgentPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
     """Handle ``agent.cell.update`` with CAS revision check."""
 
-    return app._ipc_agent_cell_update(params, trusted_message_origin=trusted_message_origin)
+    return app.agent_cell_update(params, trusted_message_origin=trusted_message_origin)
 
 
 CELL_BINDINGS = (

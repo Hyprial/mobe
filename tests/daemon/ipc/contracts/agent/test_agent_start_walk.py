@@ -770,7 +770,7 @@ def test_pi_start_approval_carries_explicit_cwd_without_editing_stored_args(app,
 
     app._lifecycle_spec = capture
     with pytest.raises(Captured):
-        app._ipc_agent_start({"name": "alpha", "approve": True, "cwd": str(app.state_dir)})
+        app.start_agent({"name": "alpha", "approve": True, "cwd": str(app.state_dir)})
     assert captured[0].args == ("--approve",)
     assert captured[0].cwd == str(app.state_dir.resolve(strict=True))
     assert app.agents.get("alpha").harness_args == original_args

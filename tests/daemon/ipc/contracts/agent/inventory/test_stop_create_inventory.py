@@ -212,7 +212,7 @@ def _assert_stop_survives(app, error_code: str) -> None:
 
     app._lifecycle_manager = _TerminalManager(error_code)
     with pytest.raises(Exception) as legacy:
-        app._ipc_down(
+        app.lifecycle_down(
             {"target": "alpha", "all": False, "agentsOnly": True}
         )
     assert getattr(legacy.value, "code", None) == error_code, (
@@ -266,7 +266,7 @@ def test_reservation_outcome_unknown_survives_with_its_operation_id(app) -> None
     _desired_harness(app)
     app._lifecycle_manager = _UnknownManager()
     with pytest.raises(Exception) as legacy:
-        app._ipc_down({"target": "alpha", "all": False, "agentsOnly": True})
+        app.lifecycle_down({"target": "alpha", "all": False, "agentsOnly": True})
     assert legacy.value.code == "SUBMIT_OUTCOME_UNKNOWN"
     assert set(legacy.value.data) == {"operationId"}
 
@@ -316,7 +316,7 @@ def test_every_reachable_create_tail_code_survives_registry_and_ipc(
     def refusing(_params):
         raise DomainCommandError(error_code, "domain owner refused the command")
 
-    app._handle_agent_create_with_default = refusing  # type: ignore[method-assign]
+    app.create_agent_with_default = refusing  # type: ignore[method-assign]
     with pytest.raises(Exception) as routed:
         METHOD_REGISTRY.invoke(app, "agent.create", {"name": "alpha"})
     assert routed.value.code == error_code, (

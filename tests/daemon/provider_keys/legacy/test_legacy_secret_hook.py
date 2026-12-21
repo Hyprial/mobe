@@ -1,6 +1,6 @@
-"""Contract §8.6: the adapter hook in ``_handle_agent`` on a real application.
+"""Contract §8.6: the adapter hook in ``agent_request`` on a real application.
 
-Covers the router path (``_handle_agent``), the ``agent.secret.list`` registry binding and
+Covers the router path (``agent_request``), the ``agent.secret.list`` registry binding and
 internal callers. Incarnation mismatches keep their declared error across both routes.
 """
 
@@ -94,16 +94,16 @@ def test_a_closed_gate_keeps_every_legacy_handler(real_app: DaemonApplication) -
     real_app.agents.create("alpha")
 
     create_user_provider(real_app.mobe_home, "deepseek", {"key": SENTINEL})
-    granted = real_app._handle_agent("agent.secret.grant", dict(USER_GRANT))
+    granted = real_app.agent_request("agent.secret.grant", dict(USER_GRANT))
 
     assert (_providers_dir(real_app) / "deepseek.json").is_file()
     assert real_app._agent_registry.secret_grant("alpha", USER_GRANT["grantId"]) is not None
     listed = METHOD_REGISTRY.invoke(real_app, "agent.secret.list", {"actor": "alpha"})
     assert listed == {"ok": True, "grants": [granted["grant"]]}
     with pytest.raises(Exception) as replay:
-        real_app._handle_agent("agent.secret.grant", dict(USER_GRANT))
+        real_app.agent_request("agent.secret.grant", dict(USER_GRANT))
     assert getattr(replay.value, "code", None) == AgentError.code
-    assert real_app._handle_agent("agent.secret.revoke", {"actor": "alpha", "grantId": USER_GRANT["grantId"]}) \
+    assert real_app.agent_request("agent.secret.revoke", {"actor": "alpha", "grantId": USER_GRANT["grantId"]}) \
         == {"ok": True, "revoked": True}
 
 
@@ -116,8 +116,8 @@ def test_an_open_gate_routes_user_provider_calls_to_the_authority(
 
     service.login(provider="deepseek", kind="api-key", secret=SENTINEL, label="legacy:deepseek/key",
                   legacy_ref={"entryId": "deepseek", "fieldName": "key"})
-    granted = real_app._handle_agent("agent.secret.grant", dict(USER_GRANT))
-    private = real_app._handle_agent("agent.secret.grant", dict(PRIVATE_GRANT))
+    granted = real_app.agent_request("agent.secret.grant", dict(USER_GRANT))
+    private = real_app.agent_request("agent.secret.grant", dict(PRIVATE_GRANT))
 
     assert not (_providers_dir(real_app) / "deepseek.json").exists()
     assert real_app._agent_registry.secret_grant("alpha", USER_GRANT["grantId"]) is None
@@ -128,13 +128,13 @@ def test_an_open_gate_routes_user_provider_calls_to_the_authority(
 
     routed = METHOD_REGISTRY.invoke(real_app, "agent.secret.list", {"actor": "alpha"})
     _validate_list(routed)
-    assert routed == real_app._handle_agent("agent.secret.list", {"actor": "alpha"})
+    assert routed == real_app.agent_request("agent.secret.list", {"actor": "alpha"})
     assert routed["grants"] == [granted["grant"], private["grant"]]
     assert METHOD_REGISTRY.invoke(real_app, "agent.secret.list", {}) == routed
 
-    revoked = real_app._handle_agent("agent.secret.revoke", {"actor": "alpha", "grantId": USER_GRANT["grantId"]})
+    revoked = real_app.agent_request("agent.secret.revoke", {"actor": "alpha", "grantId": USER_GRANT["grantId"]})
     assert revoked == {"ok": True, "revoked": True}
-    assert real_app._handle_agent("agent.secret.revoke", {"actor": "alpha", "grantId": "routes"}) \
+    assert real_app.agent_request("agent.secret.revoke", {"actor": "alpha", "grantId": "routes"}) \
         == {"ok": True, "revoked": True}
     assert real_app._agent_registry.secret_grant("alpha", "routes") is None
     assert METHOD_REGISTRY.invoke(real_app, "agent.secret.list", {"actor": "alpha"})["grants"] == []
@@ -144,7 +144,7 @@ def test_an_open_gate_routes_user_provider_calls_to_the_authority(
 def test_the_expected_agent_rules_on_both_list_paths(real_app: DaemonApplication, new_service) -> None:
     agent = real_app.agents.create("alpha")
     _open_gate(real_app, new_service())
-    real_app._handle_agent("agent.secret.grant", dict(USER_GRANT))
+    real_app.agent_request("agent.secret.grant", dict(USER_GRANT))
     matching = {"uri": str(agent.uri), "createdAtMs": agent.created_at_ms}
     stale = {**matching, "createdAtMs": agent.created_at_ms + 1}
 
@@ -152,13 +152,13 @@ def test_the_expected_agent_rules_on_both_list_paths(real_app: DaemonApplication
     assert [row["grantId"] for row in listed["grants"]] == [USER_GRANT["grantId"]]
 
     with pytest.raises(DaemonRequestError) as direct:
-        real_app._handle_agent("agent.secret.list", {"actor": "alpha", "expectedAgent": stale})
+        real_app.agent_request("agent.secret.list", {"actor": "alpha", "expectedAgent": stale})
     assert direct.value.code == ipc_errors.AGENT_INCARNATION_MISMATCH
     with pytest.raises(DaemonRequestError) as routed:
         METHOD_REGISTRY.invoke(real_app, "agent.secret.list", {"actor": "alpha", "expectedAgent": stale})
     assert routed.value.code == ipc_errors.AGENT_INCARNATION_MISMATCH
     with pytest.raises(DaemonRequestError) as grant:
-        real_app._handle_agent("agent.secret.grant", {**USER_GRANT, "revision": 2, "expectedAgent": stale})
+        real_app.agent_request("agent.secret.grant", {**USER_GRANT, "revision": 2, "expectedAgent": stale})
     assert grant.value.code == ipc_errors.AGENT_INCARNATION_MISMATCH
 
 
@@ -188,7 +188,7 @@ def test_an_open_gate_with_an_unavailable_store_writes_nothing_legacy(real_app: 
         ("agent.secret.revoke", {"actor": "alpha", "grantId": USER_GRANT["grantId"]}),
     ):
         with pytest.raises(DaemonRequestError) as refused:
-            real_app._handle_agent(method, params)
+            real_app.agent_request(method, params)
         assert refused.value.code == ipc_errors.AGENT_SECRET_RESOLUTION_FAILED
         assert SENTINEL not in repr(refused.value)
     with pytest.raises(DaemonRequestError) as listed:
@@ -197,7 +197,7 @@ def test_an_open_gate_with_an_unavailable_store_writes_nothing_legacy(real_app: 
     assert listed.value.code == AgentError.code
     assert not _providers_dir(real_app).exists()
     assert real_app._agent_registry.secret_grant("alpha", USER_GRANT["grantId"]) is None
-    assert real_app._handle_agent("agent.secret.grant", dict(PRIVATE_GRANT))["grant"]["grantId"] == "routes"
+    assert real_app.agent_request("agent.secret.grant", dict(PRIVATE_GRANT))["grant"]["grantId"] == "routes"
 
 
 @pytest.mark.parametrize("method", ["agent.secret.grant", "agent.secret.list"])
@@ -218,7 +218,7 @@ def test_internal_incarnation_fence_reaches_new_authority(real_app, service, mon
     params["expectedAgent"] = {"uri": str(replacement.uri), "createdAtMs": replacement.created_at_ms}
 
     with pytest.raises(DaemonRequestError) as refused:
-        real_app._handle_agent(method, params, expected_secret_agent=expected)
+        real_app.agent_request(method, params, expected_secret_agent=expected)
 
     assert refused.value.code == ipc_errors.AGENT_INCARNATION_MISMATCH
     assert service.names() == []
@@ -226,7 +226,7 @@ def test_internal_incarnation_fence_reaches_new_authority(real_app, service, mon
 
 def test_registry_preserves_incarnation_mismatch_error():
     class RefusingApp:
-        def _handle_agent(self, method, params):
+        def agent_request(self, method, params):
             raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "target changed")
 
     with pytest.raises(DaemonRequestError) as refused:
@@ -256,5 +256,5 @@ def test_closed_gate_honors_public_list_incarnation_condition(real_app, register
         if registered:
             METHOD_REGISTRY.invoke(real_app, "agent.secret.list", params)
         else:
-            real_app._handle_agent("agent.secret.list", params)
+            real_app.agent_request("agent.secret.list", params)
     assert refused.value.code == ipc_errors.AGENT_INCARNATION_MISMATCH

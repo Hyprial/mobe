@@ -1,6 +1,6 @@
 """Lifecycle manager start/step execution, the internal start funnel and ``down``.
 
-The agent.start orchestration (``_ipc_agent_start``) and its B2-2/B2-3
+The agent.start orchestration (``start_agent``) and its B2-2/B2-3
 decision records live in the sibling ``agent_start`` package; this mixin
 inherits it so the application keeps one lifecycle cluster.
 
@@ -860,7 +860,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             time.sleep(0.05)
         return False
 
-    def _ipc_down(self, params, *, keep_intent: bool = False) -> Any:
+    def lifecycle_down(self, params, *, keep_intent: bool = False) -> Any:
         state = self.desired_state.load()
         agents_only = params.get("agentsOnly") is True
         removed: list[str] = []
