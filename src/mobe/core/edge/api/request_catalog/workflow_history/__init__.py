@@ -1,5 +1,11 @@
 """Read-only access to the existing legacy workflow archive."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from mobe.core.edge.api.ports import WorkflowPort
 from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import IdempotencySpec, MethodError, MethodExample, MethodExampleError, MethodExampleSet, MethodSpec, ipc_errors
 
@@ -31,8 +37,13 @@ HISTORY_LIST = MethodSpec(
 )
 
 
-def history_list(app, params, *, trusted_message_origin=None):
-    return app._ipc_workflow_status_group("workflow.history.list", dict(params))
+def history_list(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    return app.workflow_status_group("workflow.history.list", dict(params))
 
 
 BINDINGS = ((HISTORY_LIST, history_list),)

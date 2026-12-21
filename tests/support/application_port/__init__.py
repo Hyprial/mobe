@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from .adapter import FakeAdapterPort, FakeAdapterRemoval
-from .identity import FakeIdentityPort
-from .maintenance import FakeMaintenancePort
-from .network import FakeNetworkPort
-from .routine import FakeRoutinePort
-from .workflow import FakeWorkflowPort
+from .node.adapter import FakeAdapterPort, FakeAdapterRemoval
+from .node.identity import FakeIdentityPort
+from .node.maintenance import FakeMaintenancePort
+from .node.network import FakeNetworkPort
+from .pac.routine import FakeRoutinePort
+from .pac.workflow import FakeWorkflowPort
 
 
 class FakeRoutineWorkflowPort(FakeRoutinePort, FakeWorkflowPort):

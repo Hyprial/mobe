@@ -102,7 +102,7 @@
 | <a id="d-pac-model"></a>普通 workflow 和 routine 编译时拦截不兼容模型 | 2026-12-05 合入 | [现行契约](../../contract/cli/README.md) | 已退役 | PAC 编译和启动 | 保留形状校验、扩展准入和 tier 上限 |
 | <a id="d-pac-owner"></a>以短名指派 PAC owner | 2026-09-14 | [设计记录](../design/design-pac-owner-full-uri.md) | 已退役 | PAC 编排 | 使用完整 URI |
 | <a id="d-pac"></a>声明式 workflow 统一编译到 PAC 图 | 2026-09-23 | [设计记录](../design/spec-pac-workflow-unification.md) | 生效中 | workflow、routine | 旧概念稿只追溯原意 |
-| <a id="d-cli-version-config-get"></a>`mobe --version`（及 `-V`）就是 `mobe version`；`mobe config get [<key>]` 读回 `config set` 能写的全部键，经 daemon 的 `config.get`（只读、仅本机操作者经 IPC、不对 HTTP 暴露），由 `MaintenancePort.config_get` 实现 | 2026-12-20 | owner 裁定「mobe config get 按道理应该有，--version 也指向 mobe version」，#1452 | 生效中 | `mobe` 根组、`mobe config get`、`config.get`、`core/edge/api/ports/maintenance.py` | 只改写首个参数；读不出的键值为 null 并列入 `invalid`；`updateTrack` 在 init 前与 `config set` 一样只读安装回执 |
+| <a id="d-cli-version-config-get"></a>`mobe --version`（及 `-V`）就是 `mobe version`；`mobe config get [<key>]` 读回 `config set` 能写的全部键，经 daemon 的 `config.get`（只读、仅本机操作者经 IPC、不对 HTTP 暴露），由 `MaintenancePort.config_get` 实现 | 2026-12-20 | owner 裁定「mobe config get 按道理应该有，--version 也指向 mobe version」，#1452 | 生效中 | `mobe` 根组、`mobe config get`、`config.get`、`core/edge/api/ports/node/maintenance.py` | 只改写首个参数；读不出的键值为 null 并列入 `invalid`；`updateTrack` 在 init 前与 `config set` 一样只读安装回执 |
 
 ## GUI、发布与运行环境
 
