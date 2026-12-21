@@ -125,7 +125,7 @@ mock 数据只来自契约例子与 `gui/contract-mock`。例外清单只减不�
   规则与例外见 [GUI 模块边界](gui/docs/module-boundaries.md)。
 - CLI 输出只经 `src/mobe/cli/output`：命令返回 `CliResult(data, render)`（流式为 `CliStream`），不自己
   `print`/`typer.echo`/写 stdout；`--json` 时 stdout 恰好一个 JSON 对象且必带 `ok`，`ok:false` 退出 1；进度、警告、
-  确认走 stderr。设计见 [CLI 输出统一](docs/design/cli-output-unification-2026-10-04.md)，门禁见
+  确认走 stderr。kernel、core、error 及 identity/daemon/biz 转发壳不导入 typer、click、rich。设计见 [CLI 输出统一](docs/design/cli-output-unification-2026-10-04.md)，门禁见
   `tests/shell/cli/output/test_output_discipline.py`。
 
 ## 代码注释纪律

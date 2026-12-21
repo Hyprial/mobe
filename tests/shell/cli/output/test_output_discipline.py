@@ -1,7 +1,16 @@
-"""Only cli/output writes results; lower layers never print (design §3, §6)."""
+"""Only cli/output writes results; lower layers never print (design §3, §6).
+
+Every top-level package of ``mobe`` is listed in exactly one of the two layer
+tuples, so a package that is added or moved fails here until it is classified.
+``_LOWER_LAYERS`` must not import a presentation library. ``_UNSCANNED`` holds
+the presentation side (``cli`` and ``shell``, its compatibility forward) plus
+``gui`` and ``skills``, for which no such rule has been decided.
+"""
 
 import ast
 from pathlib import Path
+
+import pytest
 
 import mobe
 
@@ -26,7 +35,8 @@ _FORBIDDEN_CALLS = {
 # (file relative to cli/commands, call) -> why it may stay.
 ALLOWED: dict[tuple[str, str], str] = {}
 
-_LOWER_LAYERS = ("kernel", "identity", "daemon", "biz")
+_LOWER_LAYERS = ("kernel", "core", "error", "identity", "daemon", "biz")
+_UNSCANNED = ("cli", "shell", "gui", "skills")
 _PRESENTATION_MODULES = ("typer", "click", "rich")
 
 
@@ -67,10 +77,10 @@ def test_command_modules_do_not_write_output_themselves():
     assert used == set(ALLOWED), f"stale allowlist entries: {set(ALLOWED) - used}"
 
 
-def test_lower_layers_do_not_import_presentation_libraries():
+def _presentation_imports(root: Path) -> list[str]:
     violations = []
     for layer in _LOWER_LAYERS:
-        for path in sorted((SRC / layer).rglob("*.py")):
+        for path in sorted((root / layer).rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -81,8 +91,30 @@ def test_lower_layers_do_not_import_presentation_libraries():
                     continue
                 for module in modules:
                     if module.split(".")[0] in _PRESENTATION_MODULES:
-                        violations.append(f"{path.relative_to(SRC)}:{node.lineno} {module}")
+                        violations.append(f"{path.relative_to(root).as_posix()}:{node.lineno} {module}")
+    return violations
+
+
+def test_lower_layers_do_not_import_presentation_libraries():
+    violations = _presentation_imports(SRC)
     assert violations == [], "\n".join(violations)
+
+
+@pytest.mark.parametrize("statement", ["import typer", "from click import echo", "import rich.console"])
+def test_a_presentation_import_in_core_is_reported(tmp_path, statement):
+    module = tmp_path / "core" / "engine" / "planted.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(f"{statement}\n", encoding="utf-8")
+
+    assert [found.split(" ")[0] for found in _presentation_imports(tmp_path)] == ["core/engine/planted.py:1"]
+
+
+def test_every_package_is_classified_for_the_presentation_rule():
+    """A new or moved package must not silently fall outside the scan."""
+
+    packages = {path.name for path in SRC.iterdir() if path.name[0] != "_" and any(path.glob("**/*.py"))}
+
+    assert sorted(_LOWER_LAYERS + _UNSCANNED) == sorted(packages)
 
 
 def test_the_scan_covers_nested_message_commands_and_the_read_command():
