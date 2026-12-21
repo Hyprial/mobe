@@ -27,7 +27,6 @@ from tests.daemon.service_connect.support import FakeController, ManualScheduler
 
 @pytest.fixture
 def connection_world(tmp_path, monkeypatch):
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", "reference-abi")
     host = create_actor_host()
     store = DesiredStateStore(tmp_path / "desired.json")
     consumer = GrantConsumer(

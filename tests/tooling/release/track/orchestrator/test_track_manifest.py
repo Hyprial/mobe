@@ -146,8 +146,8 @@ def test_the_bound_manifest_is_returned_byte_for_byte(tm, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("damage,match", [
-    (lambda g: g.run.update(path=".github/workflows/internal-publish.yml"), "not a track-release dispatch"),
-    (lambda g: g.run.update(head_branch="feature"), "not a track-release dispatch"),
+    (lambda g: g.run.update(path=".github/workflows/internal-publish.yml"), "not a track-release run"),
+    (lambda g: g.run.update(head_branch="feature"), "not a track-release run"),
     (lambda g: g.run.update(display_title="track-release nightly dry_run=false resume=none"), "not a internal"),
     (lambda g: g.artifact.update(workflow_run={"id": 6001}), "not an unexpired artifact"),
     (lambda g: g.artifact.update(expired=True), "not an unexpired artifact"),

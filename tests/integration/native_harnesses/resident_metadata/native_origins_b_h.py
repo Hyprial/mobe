@@ -527,7 +527,6 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/org/network/request/store.py": ("resident", ("new-module: P2 BetterAuth mailbox private durable capability, idempotency and 24h quota store",)),
     "core/domain/cells/kinds/org/network/request/worker.py": ("resident", ("new-module: P2 BetterAuth mailbox request processor and bounded poll worker",)),
     "core/edge/adapters/storage/replicated_spaces/composition/member_departure/__init__.py": ("resident", ("new-module: OrgFS runtime discard of a left org's directory and ACL replicas, with restart resume",)),
-    "core/app/terminals/topology.py": ("resident", ("new-module: refuse peers hosted by this home's private hc core for operator-only requests",)),
     "core/runtime/ports/adapter_spec.py": ("resident", ("new-module: adapter intent record owned by runtime ports, moved from the platform adapter edge",)),
     "core/domain/cells/kinds/org/network/request/operations/__init__.py": ("resident", ("new-module: compose daemon mailbox operations with org IPC",)),
     "core/domain/cells/kinds/org/network/request/requester/__init__.py": ("resident", ("new-module: submit and resume org mailbox admission requests",)),

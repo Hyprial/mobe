@@ -517,32 +517,30 @@ def test_malformed_get_response_does_not_leak_endpoint_or_dispatch_set(
 
 @pytest.mark.parametrize("variable", WORKER_ENV)
 @pytest.mark.parametrize(
-    "command",
+    "command,method",
     [
-        ["daemon", "proxy", "show"],
-        ["daemon", "proxy", "set", "auto"],
-        ["daemon", "proxy", "set", "off"],
-        ["daemon", "proxy", "set", "custom", "--stdin"],
-        ["daemon", "proxy", "reset"],
-        ["daemon", "proxy", "test"],
+        (["daemon", "proxy", "show"], "daemon.proxy.get"),
+        (["daemon", "proxy", "set", "auto", "--expected-revision", "1"], "daemon.proxy.set"),
+        (["daemon", "proxy", "set", "off", "--expected-revision", "1"], "daemon.proxy.set"),
+        (["daemon", "proxy", "set", "custom", "--stdin", "--expected-revision", "1"], "daemon.proxy.set"),
+        (["daemon", "proxy", "reset", "--expected-revision", "1"], "daemon.proxy.set"),
+        (["daemon", "proxy", "test", "--expected-revision", "1"], "daemon.proxy.test"),
     ],
-    ids=lambda cmd: "-".join(cmd[2:4]),
+    ids=["show", "auto", "off", "custom", "reset", "test"],
 )
-def test_worker_shell_refused_before_ipc_and_stdin(
+def test_an_agent_session_reaches_the_daemon(
     monkeypatch: pytest.MonkeyPatch,
     daemon: FakeDaemon,
     command: list[str],
+    method: str,
     variable: str,
 ) -> None:
     monkeypatch.setenv(variable, "mobe://synthetic/worker")
 
     result = invoke([*command, "--json"], stdin=SYNTHETIC_CREDENTIAL_ENDPOINT)
 
-    assert result.exit_code == 1
-    assert daemon.calls == []
-    payload = json.loads(result.stdout)
-    assert payload["ok"] is False
-    assert payload["code"] == codes.CALLER_NOT_AUTHORIZED
+    assert [called for called, _ in daemon.calls] == [method], result.output
+    assert not {"actor", "sessionRef", "onBehalfOf"} & set(daemon.calls[0][1])
     assert "pass-token" not in result.output
 
 

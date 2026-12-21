@@ -170,7 +170,6 @@ def _assert_origins(observed, origins):
 
 @pytest.fixture(autouse=True)
 def _offline_runtime(monkeypatch):
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", "reference-abi")
     monkeypatch.setattr(grant_service, "_now_ms", lambda: 100)
 
 

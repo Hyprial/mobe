@@ -3,13 +3,12 @@
 # - Three subcommands match the three jobs of release-nightly-promote.yml.
 #   admit reads the four evidence items and writes ready=true/false; promote
 #   makes the one write of the whole script, Tracks.nightly(candidate), and
-#   reports the read-back tag; publish dispatches wheel-release twice at the
-#   read-back nightly SHA.  Evidence is never re-read between admit and
+#   reports the read-back tag; publish dispatches track-release for nightly.  Evidence is never re-read between admit and
 #   promote (Q1-1), and promote never repeats admit's dev-history check:
 #   the job guard ready == 'true' already contains it.
 # - The track is the literal nightly.  No argument, environment variable or
 #   input can select another track: the job token may dispatch any track of
-#   wheel-release, so the dispatch target is not a variable.  The stable
+#   track-release, so the dispatch target is not a variable.  The stable
 #   floor inside Tracks.nightly may move the tag past the candidate; that is
 #   why publish takes the read-back SHA, never the candidate.
 # - Owner 2026-12-15 replaces D7. Automatic admission binds all three
@@ -27,20 +26,17 @@
 #   stays where it is.  One unreadable item does not suppress the other three.
 #   The promoter never dispatches nightly-full
 #   itself: missing evidence is reported, not manufactured.
-# - Publication mirrors internal_publish.run() at the read-back SHA: the
-#   public SHA256SUMS decides NO-PUBLISH (404 means unpublished, any other
-#   read error fails), stage and publish are bound by the four staged inputs,
-#   a track that advanced during a stage is restaged at most MAX_STAGES
-#   times, a track that moved back or forked fails at once.  The tag is never
-#   written here.  Track-neutral helpers come from internal_publish unchanged
-#   (D14); the track-baked dispatch/verified/stage_artifact/track_sha are
-#   nightly versions because their titles and artifact names carry the track.
+# - Publication (owner 2026-12-21): publish dispatches track-release for nightly
+#   with dry_run=false and returns. It does not wait, because a five-platform
+#   release can outlast one job, and it does not look at the public wheels:
+#   track-release decides whether a version is already released, half published
+#   or refused, and one place must own that verdict.
 # - The publish job's first step gates on the read-back nightly output, not
 #   on promoted: a previous run that moved the tag but failed to publish
 #   leaves promoted empty on the retry, and gating on promoted would skip
 #   publication forever.  The policy guard string forbids adding that clause
 #   to the job's if, so the gate is a step, pinned by the workflow tests.
-"""Promote a validated dev candidate to nightly and publish its wheels; dispatch only."""
+"""Promote a validated dev candidate to nightly and start its five-platform release."""
 from __future__ import annotations
 
 import argparse
@@ -49,26 +45,18 @@ import sys
 
 from internal_publish import (
     GH_ERRORS,
-    MAX_STAGES,
     SHA,
     PublishError,
     gh,
-    manifest_digest,
-    public_manifest,
-    published_sha7,
     read_run,
     report,
     repo,
-    wait_for,
 )
 from internal_track import require_dev_history
-from r2_upload import PUBLIC_BASE
 from release_tracks import TrackError, Tracks
 
-STAGE_RETRIES = 3
-NO_HOSTED_RUNNER = "The job was not acquired by Runner of type hosted even after multiple attempts"
 TRACK = "nightly"
-WORKFLOW = "wheel-release.yml"
+WORKFLOW = "track-release.yml"
 GATE = "gate.yml"
 NIGHTLY_FULL = "nightly-full.yml"
 E2E_LARK = "e2e-lark-credentialed.yml"
@@ -294,195 +282,32 @@ def track_sha(tracks: Tracks) -> str:
     return sha
 
 
-def dispatch(sha: str, *, dry_run: bool, staged: dict | None = None) -> int:
-    """Dispatch wheel-release for the nightly track at ``sha``; return the run id."""
+def publish(tracks: Tracks, sha: str) -> int:
+    """Start track-release for the read-back nightly ``sha``; never writes a ref."""
 
-    fields = [
-        "-f", "ref=dev",
-        "-F", "return_run_details=true",
-        "-f", f"inputs[track]={TRACK}",
-        "-f", f"inputs[sha]={sha}",
-        "-f", f"inputs[dry_run]={'true' if dry_run else 'false'}",
-    ]
-    if staged is not None:
-        if dry_run:
-            raise PublishError("a stage takes no staged inputs")
-        for key in ("staged_run_id", "staged_run_attempt", "staged_artifact_id", "staged_manifest_sha256"):
-            fields += ["-f", f"inputs[{key}]={staged[key]}"]
-    endpoint = f"repos/{repo()}/actions/workflows/{WORKFLOW}/dispatches"
-    answer = gh("--method", "POST", "-H", "X-GitHub-Api-Version: 2022-11-28", endpoint, *fields)
+    if not SHA.fullmatch(sha):
+        raise PublishError("publish takes the full read-back nightly commit SHA")
+    now = track_sha(tracks)
+    if now != sha:
+        if not tracks.ancestor(sha, now):
+            raise PublishError(f"nightly moved from {sha} to {now}, which is not ahead of it")
+        print(f"nightly advanced from {sha} to {now}; the release takes the commit it names now")
+    answer = gh(
+        "--method", "POST", "-H", "X-GitHub-Api-Version: 2022-11-28",
+        f"repos/{repo()}/actions/workflows/{WORKFLOW}/dispatches",
+        "-f", "ref=dev", "-F", "return_run_details=true",
+        "-f", f"inputs[track]={TRACK}", "-f", "inputs[dry_run]=false",
+    )
     try:
         run_id = json.loads(answer)["workflow_run_id"]
     except (ValueError, KeyError, TypeError) as error:
         raise PublishError(f"the dispatch did not return a workflow run id: {answer[:200]!r}") from error
     if type(run_id) is not int or run_id < 1:
         raise PublishError(f"the dispatch returned an invalid run id: {run_id!r}")
-    print(f"dispatched {WORKFLOW} dry_run={str(dry_run).lower()} for {sha} as run {run_id}")
-    return run_id
-
-
-def _check_wheel_run(run: dict, run_id: int, sha: str, *, dry_run: bool) -> None:
-    """Check identity before using the run for recovery or publication."""
-
-    expected = {
-        "id": run_id,
-        "path": f".github/workflows/{WORKFLOW}",
-        "head_branch": "dev",
-        "event": "workflow_dispatch",
-        "status": "completed",
-        "display_title": f"wheel-release {TRACK} {sha} dry_run={str(dry_run).lower()}",
-    }
-    wrong = sorted(key for key, value in expected.items() if run.get(key) != value)
-    if wrong:
-        raise PublishError(f"run {run_id} is not the expected {WORKFLOW} of {sha}: {wrong} differ")
-    if not _same_repo(run):
-        raise PublishError(f"run {run_id} belongs to another repository")
-    if not SHA.fullmatch(str(run.get("head_sha"))):
-        raise PublishError(f"run {run_id} names no full commit as its head")
-
-
-def verified(run: dict, run_id: int, sha: str, *, dry_run: bool) -> dict:
-    _check_wheel_run(run, run_id, sha, dry_run=dry_run)
-    if run.get("conclusion") != "success":
-        raise PublishError(f"run {run_id} did not succeed")
-    return run
-
-
-def _only_unacquired_jobs(run: dict) -> bool:
-    """Require a complete attempt with explicit hosted acquisition failures only."""
-
-    endpoint = f"repos/{repo()}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs"
-    page = json.loads(gh(endpoint, "--method", "GET", "-f", "per_page=100"))
-    rows = page.get("jobs") if isinstance(page, dict) else None
-    if not isinstance(rows, list) or type(page.get("total_count")) is not int or len(rows) != page["total_count"]:
-        return False
-    lost = []
-    for job in rows:
-        if not isinstance(job, dict) or job.get("status") != "completed":
-            return False
-        if (job.get("run_id"), job.get("run_attempt"), job.get("head_sha")) != (
-            run["id"], run["run_attempt"], run["head_sha"]
-        ):
-            return False
-        if job.get("conclusion") in ("success", "skipped"):
-            continue
-        if job.get("conclusion") != "cancelled" or job.get("steps") != []:
-            return False
-        if type(job.get("runner_id")) is not int or job["runner_id"] != 0:
-            return False
-        if type(job.get("id")) is not int or job["id"] <= 0:
-            return False
-        lost.append(job["id"])
-    for job_id in lost:
-        endpoint = f"repos/{repo()}/check-runs/{job_id}/annotations"
-        notes = json.loads(gh(endpoint, "--method", "GET", "-f", "per_page=100"))
-        if not isinstance(notes, list) or len(notes) >= 100 or not all(isinstance(n, dict) for n in notes):
-            return False
-        failures = [n.get("message") for n in notes if n.get("annotation_level") == "failure"]
-        if failures != [NO_HOSTED_RUNNER]:
-            return False
-    return bool(lost)
-
-
-def _wait_for_stage(run_id: int, sha: str) -> int:
-    """Rerun only failed jobs on the original stage and wait for the next attempt."""
-
-    head = None
-    for attempt in range(1, STAGE_RETRIES + 2):
-        run = wait_for(run_id, after_attempt=attempt - 1)
-        _check_wheel_run(run, run_id, sha, dry_run=True)
-        if type(run.get("run_attempt")) is not int or run["run_attempt"] != attempt:
-            raise PublishError(f"stage {run_id} did not return expected attempt {attempt}")
-        if head is not None and run["head_sha"] != head:
-            raise PublishError(f"stage {run_id} changed workflow commit")
-        head = run["head_sha"]
-        if run.get("conclusion") == "success":
-            return attempt
-        if run.get("conclusion") != "failure" or attempt > STAGE_RETRIES or not _only_unacquired_jobs(run):
-            raise PublishError(f"stage {run_id} attempt {attempt} failed, no retry")
-        current = read_run(run_id)
-        _check_wheel_run(current, run_id, sha, dry_run=True)
-        if any(current.get(key) != run[key] for key in ("run_attempt", "head_sha", "conclusion")):
-            raise PublishError(f"stage {run_id} changed while checking runner acquisition")
-        gh("--method", "POST", f"repos/{repo()}/actions/runs/{run_id}/rerun-failed-jobs")
-        line = f"Stage {run_id} attempt {attempt} could not acquire a hosted runner. Requested attempt {attempt + 1}."
-        print(line)
-        report(line + "\n")
-    raise PublishError(f"stage {run_id} exhausted hosted runner retries")
-
-
-def stage_artifact(run_id: int, attempt: int, sha: str) -> int:
-    """Return the id of the one unexpired artifact named for this stage run, attempt and SHA."""
-
-    name = f"mobe-wheels-{TRACK}-{sha}-{attempt}"
-    endpoint = f"repos/{repo()}/actions/runs/{run_id}/artifacts"
-    answer = json.loads(gh(endpoint, "--method", "GET", "-f", f"name={name}"))
-    rows = answer.get("artifacts")
-    if not isinstance(rows, list):
-        raise PublishError(f"the artifact listing of run {run_id} is unreadable")
-    matches = [row for row in rows if row.get("name") == name]
-    if len(matches) != 1 or matches[0].get("expired") is not False:
-        raise PublishError(f"expected one unexpired artifact named {name} in run {run_id}, found {len(matches)}")
-    artifact_id = matches[0].get("id")
-    if type(artifact_id) is not int or artifact_id < 1:
-        raise PublishError(f"artifact {name} has an invalid id: {artifact_id!r}")
-    return artifact_id
-
-
-def stage(sha: str) -> tuple[int, int, int, str]:
-    """Stage ``sha``: return (run id, attempt, artifact id, manifest digest)."""
-
-    run_id = dispatch(sha, dry_run=True)
-    attempt = _wait_for_stage(run_id, sha)
-    artifact_id = stage_artifact(run_id, attempt, sha)
-    return run_id, attempt, artifact_id, manifest_digest(artifact_id)
-
-
-def publish(tracks: Tracks, sha: str) -> int:
-    """Publish the nightly wheels of the read-back ``sha``; never writes a ref."""
-
-    if not SHA.fullmatch(sha):
-        raise PublishError("publish takes the full read-back nightly commit SHA")
-    manifest_url = f"{PUBLIC_BASE}/wheel/{TRACK}/SHA256SUMS"
-    try:
-        current = published_sha7(public_manifest(manifest_url))
-    except FileNotFoundError:
-        current = ""
-    if current == sha[:7]:
-        print(f"NO-PUBLISH: nightly wheels already at {sha}")
-        return 0
-    staged_sha = sha
-    for _stage_number in range(1, MAX_STAGES + 1):
-        run_id, attempt, artifact_id, digest = stage(staged_sha)
-        now = track_sha(tracks)
-        if now != staged_sha:
-            if not tracks.ancestor(staged_sha, now):
-                raise PublishError(f"nightly moved from {staged_sha} to {now}, which is not ahead of it")
-            print(f"nightly advanced from {staged_sha} to {now} while run {run_id} staged; restaging")
-            staged_sha = now
-            continue
-        staged = {"staged_sha": staged_sha, "staged_run_id": str(run_id), "staged_run_attempt": str(attempt),
-                  "staged_artifact_id": str(artifact_id), "staged_manifest_sha256": digest}
-        publish_run = dispatch(staged_sha, dry_run=False, staged=staged)
-        publication = wait_for(publish_run)
-        if publication.get("conclusion") == "success":
-            verified(publication, publish_run, staged_sha, dry_run=False)
-            summary = (
-                f"Nightly wheel publication: `{staged_sha}`\n\n"
-                f"- Stage run: `{run_id}` (attempt {attempt}, artifact `{artifact_id}`)\n"
-                f"- Publish run: `{publish_run}`\n"
-                f"- SHA256SUMS SHA-256: `{digest}`\n"
-            )
-            report(summary, output=f"published={staged_sha}\n")
-            return 0
-        now = track_sha(tracks)
-        if now == staged_sha:
-            raise PublishError(f"publish run {publish_run} failed and nightly is unchanged at {now}")
-        if not tracks.ancestor(staged_sha, now):
-            raise PublishError(f"nightly moved from {staged_sha} to {now}, which is not ahead of it")
-        print(f"publish run {publish_run} went stale; nightly advanced to {now}; restaging")
-        staged_sha = now
-    raise PublishError(f"nightly advanced {MAX_STAGES} times during this run; giving up until the next run")
+    line = f"Nightly five-platform release of `{now}` started as {WORKFLOW} run `{run_id}`; its result is that run's."
+    print(line)
+    report(line + "\n", output=f"release_run={run_id}\n")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

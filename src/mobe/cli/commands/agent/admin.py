@@ -8,7 +8,6 @@ import typer
 from mobe.cli.commands.common.groups import group
 
 from mobe.cli.commands.common.services import get_services
-from mobe.cli.commands.common.support import require_operator_shell
 from mobe.cli.output import CliResult, confirm
 from mobe.error import codes
 from mobe.cli.output.status import (
@@ -171,7 +170,6 @@ def agent_destroy(
 
     def operation() -> Any:
         services = get_services()
-        require_operator_shell(services, "agent destroy")
         if not yes and (json_output or not services._stdin_isatty()):
             raise services.CliError(
                 "CONFIRMATION_REQUIRED",
@@ -212,12 +210,11 @@ def agent_reset(
     afterwards pick a harness again.  This is how the 主 Agent, which cannot
     be destroyed, returns to the unconfigured state.  The daemon shows what
     is cleared and kept before you confirm; non-interactive callers must
-    pass --yes.  Like destroy, it runs only from the owner's own shell.
+    pass --yes.
     """
     services = get_services()
 
     def operation() -> Any:
-        require_operator_shell(services, "agent reset")
         if not yes and (json_output or not services._stdin_isatty()):
             raise services.CliError(
                 "CONFIRMATION_REQUIRED",
