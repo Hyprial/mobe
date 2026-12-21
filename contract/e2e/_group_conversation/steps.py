@@ -9,12 +9,13 @@
 #   is the one the daemon minted when ``agent start codex --headless``
 #   launched the member, not one registered through the retired
 #   ``session.register`` and kept alive by a heartbeat thread.  The harness is
-#   the deterministic fake codex in plain ``complete`` mode; it settles no
-#   row, so a row stays pending until the agent's own CLI reply or ack.
+#   a deterministic fake codex. Keep the member turn open through the CLI
+#   reply or ack. A minted session alone cannot reply to an inactive row.
 #   ``agent attach`` was tried first and does not fit: an attached agent acts
 #   only through the operator form, and a group entry written that way is
-#   authored by the owner, not the agent.  After the GC-08 restart the daemon
-#   resumes each member under a fresh pair, which the runner takes.
+#   authored by the owner, not the agent. GC-08 keeps M4 unfetched by stopping
+#   A and C through the public CLI. A second restart covers automatic resume
+#   of all three members after M4 has been settled.
 # - The owner writes as ``user:<owner>`` from the operator CLI.
 # - The restart is graceful (``daemon stop`` then ``init``); the restart pass
 #   has run when ``conversation.group_catch_up_done`` appears once more in the
@@ -28,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .cli import pending_rows
+from .cli import delivered_turn, pending_rows, start_member, worker_session
 
 from .fixture import (
     Expected,
@@ -78,7 +79,14 @@ class World:
         return {"MOBE_WORKER_ACTOR": uri, "MOBE_WORKER_SESSION_REF": self.sessions[uri]}
 
     def as_agent(self, name: str, *args: str) -> dict[str, Any]:
-        return run_json(self.daemon, *args, env=self.worker_env(name))
+        env = self.worker_env(name)
+        if args[:2] not in {("message", "reply"), ("message", "ack")}:
+            return run_json(self.daemon, *args, env=env)
+        marker = delivered_turn(self.daemon, env["MOBE_WORKER_SESSION_REF"], args[2])
+        try:
+            return run_json(self.daemon, *args, env=env)
+        finally:
+            marker.unlink(missing_ok=True)
 
     def pending(self, name: str) -> list[dict[str, Any]]:
         uri = self.agents[name]
@@ -197,12 +205,10 @@ def setup(world: World, names: tuple[str, ...]) -> None:
 def sessions(world: World) -> None:
     """GC-00b: each agent runs as a daemon-started member under the session the daemon minted."""
 
-    from .cli import start_member, worker_session
-
     for name, uri in world.agents.items():
         start_member(world.daemon, name, world.daemon.root / f"{name.lower()}-cwd")
         world.sessions[uri] = worker_session(world.daemon, uri)
-    evidence("GC-00b", sessions=sorted(world.sessions.values()))
+    evidence("GC-00b", startedMembers=len(world.sessions))
 
 
 def gc01_create(world: World) -> None:
@@ -407,12 +413,9 @@ def gc07_remove(world: World) -> None:
              taggedReply=tagged_reply_id, wokeA=woke_a["message_id"])
 
 
-def gc08_restart(world: World) -> None:
-    """GC-08: a restart between the owner's send and the agents' turn duplicates no row."""
+def _restart(world: World, *, stopped: tuple[str, ...] = ()) -> None:
+    """Observe the entire pass before starting any explicitly stopped members."""
 
-    entry_id = _owner_send(world, "m4", "M4 before the restart", mentions=("A", "C"))
-    world.group.entries.append(entry_id)
-    before = {name: _one_row(world, entry_id, name)["message_id"] for name in ("A", "C")}
     done_before = daemon_log_count(world.daemon, CATCH_UP_DONE)
     snapshot = sorted(row["message_id"] for row in durable_rows(world.daemon, world.group.group_id))
     world.remember_pid()
@@ -420,10 +423,6 @@ def gc08_restart(world: World) -> None:
     world.daemon.stop()
     world.daemon.wait_stopped()
     world.daemon.start()
-    from .cli import worker_session
-
-    for uri in world.agents.values():
-        world.sessions[uri] = worker_session(world.daemon, uri, after=stopped_at)
     wait_for("the restart pass to finish", lambda: daemon_log_count(world.daemon, CATCH_UP_DONE),
              lambda count: count > done_before, timeout=RESTART_PASS_TIMEOUT)
     world.remember_pid()
@@ -431,6 +430,30 @@ def gc08_restart(world: World) -> None:
     if whole != snapshot:
         raise Expected("every durable group row after the restart pass", f"the same {len(snapshot)} ids",
                        {"before": snapshot, "after": whole})
+    for name, uri in world.agents.items():
+        if name in stopped:
+            start_member(world.daemon, name, world.daemon.root / f"{name.lower()}-cwd")
+        session = worker_session(world.daemon, uri, after=stopped_at)
+        if session == world.sessions[uri]:
+            raise Expected(f"{name} after restart", "a fresh worker session", "unchanged")
+        world.sessions[uri] = session
+
+
+def gc08_restart(world: World) -> None:
+    """GC-08: a restart between the owner's send and the agents' turn duplicates no row."""
+
+    recipients = ("A", "C")
+    for name in recipients:
+        require_ok(f"agent stop {name}", run_json(world.daemon, "agent", "stop", name))
+    entry_id = _owner_send(world, "m4", "M4 before the restart", mentions=recipients)
+    world.group.entries.append(entry_id)
+    before = {}
+    for name in recipients:
+        row = _one_row(world, entry_id, name)
+        if row["fetched_at_ms"] is not None or row["consumed"]:
+            raise Expected(f"{name} before restart", "M4 pending and unfetched", "already handled")
+        before[name] = row["message_id"]
+    _restart(world, stopped=recipients)
     after = {name: _one_row(world, entry_id, name)["message_id"] for name in ("A", "C")}
     if after != before:
         raise Expected("durable rows for M4 after restart", f"unchanged {before}", after)
@@ -447,8 +470,13 @@ def gc08_restart(world: World) -> None:
         raise Expected("message history: replies to M4", f"exactly [{reply_id}]", replies)
     require_ok("message ack <M4 row> --from C", world.as_agent(
         "C", "message", "ack", before["C"], "--from", world.agents["C"]))
+    _restart(world)
+    for name in recipients:
+        pending = world.group_pending(name)
+        if pending:
+            raise Expected(f"{name} after automatic resume", "no pending group rows", len(pending))
     evidence("GC-08", entry=entry_id, rows=before, reply=reply_id,
-             sessions=sorted(world.sessions.values()))
+             resumedMembers=len(world.sessions))
 
 
 def gc09_one_to_one(world: World) -> None:

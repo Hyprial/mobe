@@ -11,6 +11,7 @@ one the daemon mints for the member it launches.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import time
@@ -61,7 +62,15 @@ def install_members(daemon: Any) -> Path:
     Call before the daemon starts: it launches the members with its own PATH.
     """
 
-    return install_fake_codex(daemon.root, daemon.env)
+    turns = daemon.root / "member-turns"
+    return install_fake_codex(daemon.root, daemon.env, member_turns=turns)
+
+
+def delivered_turn(daemon: Any, session: str, row: str) -> Path:
+    """Wait for this row in the current member session, including after restart."""
+    marker = daemon.root / "member-turns" / hashlib.sha256(f"{session}/{row}".encode()).hexdigest()
+    wait_for("member turn for the requested inbox row", marker.exists, bool, timeout=12, interval=0.05)
+    return marker
 
 
 def start_member(daemon: Any, name: str, cwd: Path) -> None:
