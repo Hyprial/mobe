@@ -275,7 +275,7 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 	if (out.SigningKeys != nil) != params.SigningKeys {
 		return nil, fail("BAD_REQUEST")
 	}
-	m.noteOwnKeyLocked(out)
+	m.noteOwnKeyLocked(out, network)
 	return data, nil
 }
 

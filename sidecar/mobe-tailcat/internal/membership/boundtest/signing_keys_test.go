@@ -116,10 +116,11 @@ func (n *mesh) relay(from, to string, conn net.Conn, target *membership.Manager,
 	}
 	n.mu.Lock()
 	n.sent = append(n.sent, name)
+	held := n.held
 	n.mu.Unlock()
 	if old && (keys || r.Op == "member-signing-key") {
-		if n.held != nil {
-			n.held <- struct{}{}
+		if held != nil {
+			held <- struct{}{}
 			<-n.release
 		}
 		_ = json.NewEncoder(conn).Encode(membership.Response{V: membership.PeerVersion, Event: "error", RequestID: r.RequestID, Op: r.Op,
@@ -133,6 +134,13 @@ func (n *mesh) relay(from, to string, conn net.Conn, target *membership.Manager,
 		return
 	}
 	go func() { _, _ = io.Copy(up, reader) }()
+	if keys && held != nil {
+		answer, _ := bufio.NewReader(up).ReadBytes('\n')
+		held <- struct{}{}
+		<-n.release
+		_, _ = conn.Write(answer)
+		return
+	}
 	_, _ = io.Copy(conn, up)
 }
 
@@ -822,7 +830,7 @@ func TestLateRefusalDoesNotOutliveTheNetwork(t *testing.T) {
 		go func() { defer close(done); _, _ = n.call("b", "dm-roster", keyedRead) }()
 		<-n.held
 		n.mu.Lock()
-		n.old["a"] = false
+		n.old["a"], n.held = false, nil
 		n.mu.Unlock()
 		answer := func() { n.release <- struct{}{}; <-done }
 		n.run("b", "tailnet-forget", membership.ForgetParams{OperationID: "forget", TailnetID: "root", Left: true})
@@ -838,6 +846,54 @@ func TestLateRefusalDoesNotOutliveTheNetwork(t *testing.T) {
 		}
 		if _, err := n.call("b", "dm-roster", keyedRead); err != nil {
 			t.Errorf("rebuilt first %t: %v", rebuiltFirst, err)
+		}
+	}
+}
+
+func TestLateRosterKeepsTheRepairOfTheRebuiltNetwork(t *testing.T) {
+	for _, rebuiltFirst := range []bool{false, true} {
+		n := settled(t)
+		n.held, n.release = make(chan struct{}), make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if _, err := n.call("b", "dm-roster", keyedRead); err != nil {
+				t.Errorf("late roster: %v", err)
+			}
+		}()
+		<-n.held
+		n.mu.Lock()
+		n.held = nil
+		n.mu.Unlock()
+		answer := func() { n.release <- struct{}{}; <-done }
+		if !rebuiltFirst {
+			answer()
+		}
+		n.run("b", "tailnet-forget", membership.ForgetParams{OperationID: "forget", TailnetID: "root", Left: true})
+		n.run("b", "membership-init", membership.InitParams{OperationID: "again", TailnetID: "root", Authority: n.ids["a"].authority(7448),
+			Members: []membership.Member{}, Migration: membership.Migration{Source: "new", Completed: true}})
+		n.refresh("b", 1)
+		fetched := n.count("b>a roster-fetch")
+		n.background("b")
+		n.wait("b>a roster-fetch", fetched+1)
+		time.Sleep(200 * time.Millisecond)
+		key := signingKey("b", 2, 2)
+		n.hand(key)
+		n.wait("b>a member-signing-key", 1)
+		n.until("b", key)
+		if rebuiltFirst {
+			answer()
+		}
+		time.Sleep(1500 * time.Millisecond)
+		if got := n.count("b>a member-signing-key"); got != 1 {
+			t.Errorf("rebuilt first %t: a late roster caused %d extra submissions", rebuiltFirst, got-1)
+		}
+		if code := n.submit("a", signingKey("b", 2, 3)); code != "" {
+			t.Fatal(code)
+		}
+		n.until("b", key)
+		if n.count("b>a roster-fetch") != fetched+1 {
+			t.Fatal("the test must stay within one refresh")
 		}
 	}
 }

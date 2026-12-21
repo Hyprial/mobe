@@ -4,8 +4,10 @@
 // an answer the wait doubles up to that interval. Missing asks for one more
 // submission only if the authority accepted this same key before, and once per
 // refresh. Current names one instance of a network: an answer that arrives after
-// that instance was forgotten is dropped, also when the network was rebuilt. The
-// caller serializes access.
+// that instance was forgotten is dropped, also when the network was rebuilt. A roster
+// read before a change of the local key and answered after it can still use up the
+// repair: that costs one extra submission, and the next refresh allows it again.
+// The caller serializes access.
 package signingkeys
 
 const Interval = 60
@@ -75,9 +77,8 @@ func (s *Schedule) Done(tailnetID string, n *Network, authority string, key Key,
 	n.attempts[authority] = next
 }
 
-func (s *Schedule) Missing(tailnetID, authority string, key Key) bool {
-	n := s.networks[tailnetID]
-	if n == nil || n.repaired {
+func (s *Schedule) Missing(tailnetID string, n *Network, authority string, key Key) bool {
+	if s.networks[tailnetID] != n || n.repaired {
 		return false
 	}
 	last := n.attempts[authority]

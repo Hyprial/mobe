@@ -772,7 +772,7 @@ func (m *Manager) addSigningKeysLocked(out *DMRoster) {
 		}
 	}
 	out.SigningKeys, out.SigningRevision = &keys, signingRevision(out.TailnetID, out.SpaceID, keys)
-	m.noteOwnKeyLocked(*out)
+	m.noteOwnKeyLocked(*out, m.keySchedule.Current(out.TailnetID))
 }
 
 func (out DMRoster) checkSigningKeys(data []byte) error {
@@ -805,12 +805,12 @@ func (out DMRoster) checkSigningKeys(data []byte) error {
 	return nil
 }
 
-func (m *Manager) noteOwnKeyLocked(out DMRoster) {
+func (m *Manager) noteOwnKeyLocked(out DMRoster, network *signingkeys.Network) {
 	if out.SigningKeys == nil || m.signingKey == nil {
 		return
 	}
 	want := SigningKey{m.self.DeviceID, m.signingKey.DeviceUID, m.signingKey.PublicKey}
-	if !slices.Contains(*out.SigningKeys, want) && m.keySchedule.Missing(out.TailnetID, out.AuthorityDeviceID, *m.signingKey) {
+	if !slices.Contains(*out.SigningKeys, want) && m.keySchedule.Missing(out.TailnetID, network, out.AuthorityDeviceID, *m.signingKey) {
 		m.keysPending = true
 	}
 }
