@@ -7,8 +7,11 @@
 #   which is what a caller waits on; ``_settled`` proves none is left behind.
 # - ``PanicException`` is the payload type of a panic in the native CRDT
 #   library; it derives from ``BaseException``, so an ``except Exception``
-#   guard is not enough.  ``KeyboardInterrupt`` and ``SystemExit`` must leave
-#   the worker's execute call, but only after every caller has its answer.
+#   guard is not enough.  ``KeyboardInterrupt`` and ``SystemExit`` are failures
+#   like any other (design §B.5.1): they are answered and never leave the
+#   worker's execute call.
+# - When the memory cannot be rebuilt after the commit, the answer is
+#   ``commitState=saved``, never an ordinary failure.
 # - Both files are read before the batch, so lock-free readers hold published
 #   snapshots of the old text that a failure must not leave in place.
 #   The injected snapshot failure first consumes ``touched``, as the real
@@ -26,6 +29,7 @@ import pytest
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _ContentDocument
 from mobe.core.engine.backends.reference_abi import PanicException
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 from .support import Gate, start, wait_until
 
@@ -110,10 +114,10 @@ def test_a_failure_after_the_durable_commit_changes_no_answer(
     monkeypatch.setattr(owner, step, failing)
     flush = type(facade)._flush_batch
 
-    def flush_then_arm(self, state, registry, buffer):
-        if len(buffer.touched) >= 3:
+    def flush_then_arm(self, state, registry, batch, staged):
+        if len(batch.appends) >= 3:
             armed.set()
-        return flush(self, state, registry, buffer)
+        return flush(self, state, registry, batch, staged)
 
     monkeypatch.setattr(type(facade), "_flush_batch", flush_then_arm)
     gate = Gate(facade, space)
@@ -129,18 +133,18 @@ def test_a_failure_after_the_durable_commit_changes_no_answer(
     assert outcomes[0].value.version == facade.stat(space, "a.md").version
     assert (seen["a.md"], seen["b.md"]) == (1, 1)
     _settled(facade)
-    assert raised == ([error] if error in (KeyboardInterrupt, SystemExit) else [])
+    assert raised == []
     registry = facade._registries[space]
     for name in ("a.md", "b.md"):
         doc_id = facade.stat(space, name).doc_id
-        assert registry.vectors[doc_id] == registry.content(doc_id).doc.get_state()
+        assert registry.vectors.get(doc_id) in (None, registry.content(doc_id).doc.get_state())
     facade.write_text(space, "a.md", "newer a")
     rt.close()
     reopened = runtime(tmp_path / "home").facade
     assert [reopened.read_text(space, name)[0] for name in ("a.md", "b.md")] == ["newer a", "new b"]
 
 
-def test_a_recovery_that_fails_too_still_answers_the_durable_writes(
+def test_a_rebuild_that_fails_too_answers_that_the_writes_are_saved(
     tmp_path, runtime, monkeypatch,
 ) -> None:
     rt, space, _events = _space(tmp_path, runtime)
@@ -162,9 +166,11 @@ def test_a_recovery_that_fails_too_still_answers_the_durable_writes(
         raise RuntimeError("injected recovery failure")
 
     monkeypatch.setattr(DocRegistry, "refresh_vectors", failing)
-    monkeypatch.setattr(type(facade), "_recover_after_failure", unrecoverable)
+    monkeypatch.setattr(DocRegistry, "reset", unrecoverable)
     gate.open(outcomes, timeout=PROMPT_SECONDS)
-    assert [outcome.error for outcome in outcomes] == [None, None]
+    assert [
+        (outcome.error.code, outcome.error.details["commitState"]) for outcome in outcomes
+    ] == [(SUBMIT_OUTCOME_UNKNOWN, "saved")] * 2
     assert (seen["a.md"], seen["b.md"]) == (1, 1)
     _settled(facade)
     assert facade._registries[space].broken
@@ -279,8 +285,8 @@ def test_a_failed_verification_answers_no_text(tmp_path, runtime, monkeypatch, e
 
     flush = type(facade)._flush_batch
 
-    def flush_then_fail(self, state, registry, buffer):
-        result = flush(self, state, registry, buffer)
+    def flush_then_fail(self, state, registry, batch, staged):
+        result = flush(self, state, registry, batch, staged)
         monkeypatch.setattr(_ContentDocument, "value", failing)
         return result
 
@@ -291,11 +297,11 @@ def test_a_failed_verification_answers_no_text(tmp_path, runtime, monkeypatch, e
     assert outcome.value.text is None
     assert _read_all_ways(facade, space, "a.md") == "new a"
     _settled(facade)
-    assert raised == ([error] if error is SystemExit else [])
+    assert raised == []
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, SystemExit])
-def test_an_interrupt_inside_a_command_commits_nothing_and_still_leaves_the_worker(
+def test_an_interrupt_inside_a_command_fails_only_that_command(
     tmp_path, runtime, monkeypatch, error,
 ) -> None:
     rt, space, _events = _space(tmp_path, runtime)
@@ -315,10 +321,10 @@ def test_an_interrupt_inside_a_command_commits_nothing_and_still_leaves_the_work
         lambda: facade.write_text(space, "b.md", "interrupt"),
     ])
     gate.open(outcomes, timeout=PROMPT_SECONDS)
-    assert error in raised
+    assert raised == []
     _settled(facade)
-    expected = ["old" if outcome.error is not None else "new a" for outcome in outcomes[:1]] + ["old"]
-    assert outcomes[1].error is not None
+    expected = ["new a", "old"]
+    assert outcomes[0].error is None and outcomes[1].error.code == "unavailable"
     assert [_read_all_ways(facade, space, name) for name in ("a.md", "b.md")] == expected
     facade.write_text(space, "gate.md", "later")
     rt.close()

@@ -184,6 +184,7 @@ class Case:
 
             self.facade._execute_batch = after_gate
             gate.open(outcomes, timeout=PROMPT_SECONDS)
+            del self.facade._execute_batch
         self.armed.clear()
         return [_answer(outcome) for outcome in outcomes]
 

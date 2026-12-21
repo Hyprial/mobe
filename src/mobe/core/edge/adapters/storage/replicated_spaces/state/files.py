@@ -477,7 +477,7 @@ class FileStateStore:
         for doc_id, _update in batch.appends:
             if doc_id not in batch.deletes:
                 self.compact(doc_id)
-        self._ops.fsync_dir(self._dir / DOCS_DIR, "docs.fsync-dir")
+        self._ops.fsync_dir(self._dir / DOCS_DIR, "doc.fsync-dir")
         self._remove_pending()
         self.recovered_batch = True
         self.recovered_digest = batch_digest(raw)

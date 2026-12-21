@@ -225,6 +225,7 @@ class DocRegistry:
         self.base_texts = BaseTexts()
         self.doc_index: NodeIndex | None = None
         self.broken = False
+        self.suspect = False
         self.on_meta: Callable[[Doc], None] | None = None
         self.snapshots: dict[str, Any] = {}
         self.touched: set[str] = set()
@@ -350,33 +351,6 @@ class DocRegistry:
         swap_content(document, staged.reset_from_authority(document.doc))
         return staged
 
-    def reload(self, doc_ids: tuple[str, ...]) -> None:
-        """Replace the instances of ``doc_ids`` by what the store holds."""
-
-        if "meta" in doc_ids or "tree" in doc_ids:
-            meta = Doc(client_id=self.client_id)
-            meta_state = self.store.load("meta")
-            tree_state = self.store.load("tree")
-            if meta_state:
-                meta.apply_update(meta_state)
-            self._install_meta(meta)
-            self.tree.rebind(StateTree(client_id=self.client_id, update=tree_state).doc)
-            self.staged_meta.reset(meta.get_update())
-            self.staged_tree.reset(self.tree.doc.get_update())
-            self.doc_index = None
-        for doc_id in doc_ids:
-            if doc_id in ("meta", "tree"):
-                continue
-            document = self.contents.get(doc_id)
-            if document is None:
-                continue
-            fresh = Doc(client_id=self.client_id)
-            state = self.store.load(doc_id)
-            if state:
-                fresh.apply_update(state)
-            swap_content(document, fresh)
-        self.refresh_vectors(doc_ids)
-
     def refresh_vectors(self, doc_ids: tuple[str, ...] | list[str]) -> None:
         """Publish the current vectors of ``doc_ids`` in a new immutable table."""
 
@@ -420,10 +394,13 @@ class DocRegistry:
             self.pending[doc_id] = None
 
     def reset(self, store: StateStore) -> None:
-        """Start over on a reopened store: every instance comes from disk again."""
+        """Start over on ``store``: every instance comes from disk again."""
 
         self.store = store
         self.broken = False
+        self.suspect = False
+        self.generation += 1
+        self.base_texts = BaseTexts()
         self.stamps.clear()
         self.batches.clear()
         self.pending.clear()

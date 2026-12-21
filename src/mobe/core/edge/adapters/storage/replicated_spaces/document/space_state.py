@@ -44,38 +44,27 @@
 #   when the lane reaches its own request, before the abandoned check (the
 #   write is durable by then, so "closing" would be untrue).  KP-213: no new
 #   wait; everything runs on the existing worker turn.
-# - Failures: a command failing before it touches a Doc (guards, stale-write,
-#   validation) is answered alone.  A failed merged commit is settled against the
-#   disk (commit.py): found there it is a success for every command, absent it
-#   is a failure for every command, undecidable it is
-#   ``SUBMIT_OUTCOME_UNKNOWN``.  A command that fails unexpectedly after its
-#   own commit is durable gets that code too, never a plain failure.  A command failing
-#   inside its Doc operation poisons the batch: the touched documents are
-#   reloaded from disk and the drained commands rerun once, one at a time and
-#   unbatched, so only commands that fail on their own get an error (lead
-#   ruling 2026-12-21).  A command failing after it has buffered a commit
-#   poisons the batch too, since its write would otherwise be flushed although
-#   its caller was told it failed.  A ``BaseException`` there (a native panic) reopens
-#   the store instead, since the changed documents are not known.
-# - After the durable commit nothing changes an answer: every command of the
-#   batch is answered exactly once, promptly, and never runs again.  A later
-#   failure (vectors, publication, snapshots, effect submission) is logged.
-#   Failed vectors are rebuilt from the durable store; if that fails too the
-#   space is marked broken, and the published snapshots are dropped so no
-#   lock-free reader keeps the old text.  ``BaseException`` is caught there
-#   because a panic in the native CRDT library (``PanicException``) is one;
-#   any other one (``KeyboardInterrupt``, ``SystemExit``) is only remembered
-#   by ``_absorb`` and raised again by ``_raise_interrupt`` once the turn's
-#   callers have their answers (their effects are settled first, because an
-#   answered caller goes on to wait for its effect).  A command that leaves
-#   ``_execute_space_state`` by exception releases its effect reservation,
-#   so its caller never sits out the effect wait.
+# - Failures (§B.5.1): a command failing before it touches a Doc (guards,
+#   stale-write, validation) is answered alone.  A batch that fails while it is
+#   prepared is rebuilt and its commands run again one at a time, unbatched, so
+#   only a command that fails on its own gets an error (lead ruling
+#   2026-12-21).  A failed merged commit is the answer of every command that
+#   staged a write; the others may rest on writes that are gone, so they run
+#   again on the rebuilt space.  They never committed, so that is safe.
+# - A command whose commit is saved never gets an ordinary failure:
+#   ``_failure`` answers ``commitState=saved`` whatever the inner code is.
+# - An interrupt or a native panic is a failure like any other, answered and
+#   logged; the lane catches every ``BaseException`` anyway, so raising it again
+#   would stop nothing.  A command that leaves ``_execute_space_state`` by
+#   exception releases its effect reservation, so its caller never sits out the
+#   effect wait.
 # - G3: ``write_text_stored`` implements the port capability
 #   ``StoredWrites`` (core/runtime/ports/storage.py); ``LocalOrgFs`` decides
 #   when it is advertised.  Its reply is ``StoredWrite(version, text)``.  After the durable commit the
-#   worker rebuilds the document from the store alone and answers its text
-#   only when it equals the live document; otherwise ``text`` is None and the
-#   caller falls back to a real durable read.  ``NodeInfo`` and every wire
+#   worker rebuilds the document from the store alone and answers its text.
+#   ``text`` is None, and the caller falls back to a real durable read, when a
+#   later write of the batch replaced it or it cannot be read; a text that
+#   differs from the live document is ``commitState=saved``.  ``NodeInfo`` and every wire
 #   shape stay unchanged.
 # - The batch's one publication (produced by ``_flush_batch``) rides on the
 #   first drained command that holds a post-commit effect reservation; with
@@ -121,7 +110,7 @@ from mobe.core.runtime.ports import StoredWrite, StoredWrites
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _InviteMember, _LoadSpace, _Mkdir, _Move, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _InviteMember, _LoadSpace, _Mkdir, _Move, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText, unknown_outcome
 
 BATCH_MAX_COMMANDS = 32
 BATCH_MAX_BYTES = 4 * 1024 * 1024
@@ -139,7 +128,7 @@ type _BatchResults = dict[str, tuple[_SpaceStateOutcome, tuple[object, ...]]]
 class _Parked:
     space_id: str
     outcome: _SpaceStateOutcome
-    effects: tuple[object, ...] | None
+    effects: tuple[object, ...]
 
 
 def _batchable(operation: object) -> bool:
@@ -338,42 +327,14 @@ class FacadeSpaceState(StoredWrites):
                 return self._execute_batch(space_id, command, owner)
             authority_lock = self._lock if space_id == "__directory__" else self._space_lock(space_id)
             with authority_lock, self._space_command_scope(space_id, command.operation):
-                outcome, effects = self._run_command(command)
+                outcome, effects = self._run_command(space_id, command)
             self._submit_command_effects(command, effects)
-            self._raise_interrupt(space_id, {command.operation_id: outcome})
             return outcome
         except BaseException:
             self._cancel_command_effect(command)
             raise
         finally:
             self._space_state_context.running = False
-
-    def _absorb(self, error: BaseException) -> None:
-        """Remember an interrupt until this turn's callers are answered."""
-
-        if not isinstance(error, Exception) and type(error).__name__ != "PanicException":
-            self._space_state_context.interrupt = error
-
-    def _interrupted(self) -> bool:
-        return getattr(self._space_state_context, "interrupt", None) is not None
-
-    def _raise_interrupt(
-        self, space_id: str, answers: Mapping[str, _SpaceStateOutcome]
-    ) -> None:
-        interrupt = getattr(self._space_state_context, "interrupt", None)
-        if interrupt is None:
-            return
-        self._space_state_context.interrupt = None
-        with self._lock:
-            owner = self._space_state_owners.get(space_id)
-            waiters = {
-                key: owner.waiters.pop(key, None) for key in answers
-            } if owner is not None else {}
-        for key, waiter in waiters.items():
-            if waiter is not None:
-                waiter.value, waiter.error = answers[key].value, answers[key].error
-                waiter.done.set()
-        raise interrupt
 
     def _batch_owner(
         self, space_id: str, command: _SpaceStateCommand
@@ -387,29 +348,32 @@ class FacadeSpaceState(StoredWrites):
         return owner
 
     def _run_command(
-        self, command: _SpaceStateCommand
+        self, space_id: str, command: _SpaceStateCommand, *, buffered: bool = False
     ) -> tuple[_SpaceStateOutcome, tuple[object, ...]]:
+        """Run one command; a ``buffered`` one leaves its history rows staged."""
+
         self._effect_context.pending = []
         self._effect_context.committed = False
         try:
-            value = self._execute_space_operation(command.operation)
-            outcome = _SpaceStateOutcome(value=value)
+            outcome = _SpaceStateOutcome(value=self._execute_space_operation(command.operation))
         except BaseException as error:
-            refused = isinstance(error, OrgFsError) and error.code != "unavailable"
-            if self._effect_context.committed and not refused:
-                self._absorb(error)
-                outcome = _SpaceStateOutcome(error=self._frozen_failure(OrgFsError(
-                    SUBMIT_OUTCOME_UNKNOWN,
-                    {"commitState": "saved", "message": f"the write was saved, its reply failed: {error}"},
-                )))
-            elif isinstance(error, Exception):
-                outcome = _SpaceStateOutcome(error=self._frozen_failure(error))
-            else:
-                raise
-        finally:
+            outcome = self._failure(error)
+        try:
+            self._settle_command(space_id)
             effects = tuple(self._effect_context.pending)
+            return outcome, effects if buffered else self._write_history(effects)
+        finally:
             del self._effect_context.pending
-        return outcome, effects
+
+    def _settle_command(self, space_id: str) -> None:
+        """Hook: bring memory back in line with the store after a failed command."""
+
+    def _failure(self, error: BaseException) -> _SpaceStateOutcome:
+        """The answer of a command that failed; a saved one is never an ordinary failure."""
+
+        if self._effect_context.committed and getattr(error, "code", None) != SUBMIT_OUTCOME_UNKNOWN:
+            error = unknown_outcome("saved", f"the write was saved, its reply failed: {error}")
+        return _SpaceStateOutcome(error=self._frozen_failure(error))
 
     def _frozen_failure(self, error: BaseException) -> _SpaceStateFailure:
         details = getattr(error, "details", {})
@@ -439,7 +403,6 @@ class FacadeSpaceState(StoredWrites):
                 effects,
             )
         except BaseException as error:
-            self._absorb(error)
             self._cancel_command_effect(command)
             self._logger(
                 "error", "orgfs.effects.submit-failed", error=str(error) or type(error).__name__
@@ -457,9 +420,7 @@ class FacadeSpaceState(StoredWrites):
             entry = parked.pop(command.operation_id, None)
         if entry is None:
             return None
-        if entry.effects is not None:
-            self._submit_command_effects(command, entry.effects)
-        self._raise_interrupt(entry.space_id, {command.operation_id: entry.outcome})
+        self._submit_command_effects(command, entry.effects)
         return entry.outcome
 
     def _drain_batch(
@@ -499,30 +460,20 @@ class FacadeSpaceState(StoredWrites):
     ) -> _SpaceStateOutcome:
         members = self._drain_batch(space_id, leader, owner)
         results: _BatchResults = {}
-        failure: BaseException | None = None
+        self._effect_context.committed = False
         try:
             with self._space_lock(space_id):
                 self._run_batch(space_id, members, results)
         except BaseException as error:
-            self._absorb(error)
-            failure = error
-        if len(results) < len(members):
-            failure = failure or self._space_state_context.interrupt
-            frozen = _SpaceStateOutcome(error=self._frozen_failure(failure))
+            frozen = self._failure(error)
             for command in members:
                 results.setdefault(command.operation_id, (frozen, ()))
         _started, parked = self._batch_tables()
         with self._lock:
             for command in members[1:]:
-                outcome, effects = results[command.operation_id]
-                parked[command.operation_id] = _Parked(space_id, outcome, effects)
+                parked[command.operation_id] = _Parked(space_id, *results[command.operation_id])
         outcome, effects = results[leader.operation_id]
         self._submit_command_effects(leader, effects)
-        if self._interrupted():
-            for command in members[1:]:
-                self._submit_command_effects(command, results[command.operation_id][1])
-                parked[command.operation_id].effects = None
-            self._raise_interrupt(space_id, {key: answer for key, (answer, _effects) in results.items()})
         return outcome
 
     def _run_batch(
@@ -534,89 +485,88 @@ class FacadeSpaceState(StoredWrites):
             return
         registry, buffer = opened
         results: _BatchResults = {}
-        panicked = False
+        writers: set[str] = set()
+        batch: Any = None
         with ExitStack() as scopes:
             try:
                 for command in members:
                     scopes.enter_context(self._space_command_scope(space_id, command.operation))
                     buffered = buffer.commits
-                    outcome = self._run_command(command)
-                    results[command.operation_id] = outcome
-                    if outcome[0].error is not None and buffer.commits > buffered:
-                        buffer.poison(())
-                    if buffer.poisoned:
+                    outcome, effects = self._run_command(space_id, command, buffered=True)
+                    results[command.operation_id] = outcome, effects
+                    if buffer.commits > buffered:
+                        writers.add(command.operation_id)
+                        registry.suspect = registry.suspect or outcome.error is not None
+                    if registry.suspect:
                         break
+                else:
+                    batch = buffer.merged()
             except BaseException as error:
-                self._absorb(error)
-                panicked = True
+                registry.suspect = True
+                self._logger("warn", "orgfs.batch.prepare-failed", spaceId=space_id, error=str(error))
             finally:
                 self._close_batch_store(registry, buffer)
-            space = self._space(space_id)
-            if panicked:
-                self._reopen_after_broken(space)
-                if self._interrupted():
-                    return
-            elif buffer.poisoned:
-                self._recover_after_failure(space, registry, buffer.touched)
+            if batch is None:
+                self._settle_command(space_id)
             else:
-                self._effect_context.pending = []
-                try:
-                    failure = self._flush_batch(space, registry, buffer)
-                finally:
-                    batch_effects = tuple(self._effect_context.pending)
-                    del self._effect_context.pending
-                if failure is not None:
-                    frozen = self._frozen_failure(failure)
-                    for command in members:
-                        own = results[command.operation_id][0]
-                        answers[command.operation_id] = (
-                            own if own.error is not None else _SpaceStateOutcome(error=frozen), ()
-                        )
-                    return
-                carrier = next(
-                    (command for command in members if command.effect_operation_id is not None), None
-                )
-                if carrier is not None and batch_effects:
-                    outcome, effects = results[carrier.operation_id]
-                    results[carrier.operation_id] = (outcome, effects + batch_effects)
-                for command in members:
-                    answers[command.operation_id] = self._stored_reply(
-                        registry, command, *results[command.operation_id]
-                    )
-                return
-        self._run_unbatched(space_id, members, answers)
+                self._commit_members(space_id, registry, batch, members, writers, results, answers)
+        self._run_unbatched(
+            space_id, [command for command in members if command.operation_id not in answers], answers
+        )
+
+    def _commit_members(
+        self, space_id: str, registry: Any, batch: Any, members: list[_SpaceStateCommand],
+        writers: set[str], results: _BatchResults, answers: _BatchResults,
+    ) -> None:
+        """Commit a prepared batch and answer the commands its outcome decides."""
+
+        carrier = next(
+            (command.operation_id for command in members if command.effect_operation_id is not None),
+            members[0].operation_id,
+        )
+        staged = tuple(effect for _outcome, effects in results.values() for effect in effects)
+        self._effect_context.pending = []
+        try:
+            try:
+                failure = self._flush_batch(self._space(space_id), registry, batch, staged)
+            except BaseException as error:
+                failure = error
+            saved = failure is None or self._effect_context.committed
+            self._settle_command(space_id)
+            shared = self._write_history(self._effect_context.pending)
+        finally:
+            del self._effect_context.pending
+        for command in members:
+            key = command.operation_id
+            outcome, effects = results[key]
+            effects = self._write_history(effects) if saved else ()
+            if failure is None:
+                outcome = self._stored_reply(space_id, command, outcome)
+            elif key in writers:
+                outcome = self._failure(failure)
+            else:
+                continue
+            answers[key] = outcome, effects + (shared if key == carrier else ())
 
     def _run_unbatched(
         self, space_id: str, members: list[_SpaceStateCommand], answers: _BatchResults
     ) -> None:
-        with self._lock:
-            registry = self._registries.get(space_id)
         for command in members:
             with self._space_command_scope(space_id, command.operation):
-                try:
-                    outcome, effects = self._run_command(command)
-                except BaseException as error:
-                    self._absorb(error)
-                    outcome, effects = _SpaceStateOutcome(error=self._frozen_failure(error)), ()
-                    self._reopen_after_broken(self._space(space_id))
-                answers[command.operation_id] = (
-                    self._stored_reply(registry, command, outcome, effects)
-                    if registry is not None
-                    else (outcome, effects)
-                )
-            if self._interrupted():
-                return
+                outcome, effects = self._run_command(space_id, command)
+                answers[command.operation_id] = self._stored_reply(space_id, command, outcome), effects
 
     def _stored_reply(
-        self, registry: Any, command: _SpaceStateCommand,
-        outcome: _SpaceStateOutcome, effects: tuple[object, ...],
-    ) -> tuple[_SpaceStateOutcome, tuple[object, ...]]:
+        self, space_id: str, command: _SpaceStateCommand, outcome: _SpaceStateOutcome
+    ) -> _SpaceStateOutcome:
         if not isinstance(command.operation, _StoredWriteText) or outcome.error is not None:
-            return outcome, effects
-        info = outcome.value
-        text = self._stored_text(registry, info.doc_id) if info.doc_id else None
-        return _SpaceStateOutcome(value=StoredWrite(info.version, text)), effects
-
+            return outcome
+        try:
+            return _SpaceStateOutcome(
+                value=StoredWrite(outcome.value.version, self._stored_text(space_id, outcome.value))
+            )
+        except BaseException as error:
+            return self._failure(error)
 
     def _cancel_command_effect(self, command: _SpaceStateCommand) -> None:
         effect_id = command.effect_operation_id

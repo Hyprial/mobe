@@ -34,6 +34,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.spac
     StateSpaces,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.tree_ops import StateTreeOps
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _EffectContext
 from mobe.core.edge.adapters.storage.replicated_spaces.document.effects import FacadeEffects
 from mobe.core.edge.adapters.storage.replicated_spaces.document.operations.content import FacadeContent
 from mobe.core.edge.adapters.storage.replicated_spaces.document.operations.spaces import FacadeSpaces
@@ -125,7 +126,7 @@ class LocalOrgFs(
         self._abandon_deferred: list[Any] = []
         self._detached_spaces: set[str] = set()
         self._space_state_closing = False
-        self._effect_context = threading.local()
+        self._effect_context = _EffectContext()
         self._effect_sequence = 0
         self._effect_failures: list[str] = []
         self._effect_waiters: dict[str, threading.Event] = {}

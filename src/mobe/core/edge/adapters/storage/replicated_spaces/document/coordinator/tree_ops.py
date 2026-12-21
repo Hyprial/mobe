@@ -234,6 +234,7 @@ class StateTreeOps:
         _added, vanished = self._sync_nodes(space, registry)
         for node_id in vanished:
             space.nodes.pop(node_id, None)
+            space.birth_pending.pop(node_id, None)
         self._refresh_members(space)
         self._refresh_versions(space, list(space.nodes))
 
@@ -399,9 +400,11 @@ class StateTreeOps:
         self._registry(space.info.space_id).put_content(doc_id, document)
 
     def _drop_content_doc(self, space: _Space, doc_id: str) -> None:
-        registry = self._registry(space.info.space_id)
-        registry.drop(doc_id)
-        registry.doc_index = None
+        with self._lock:
+            registry = self._registries.get(space.info.space_id)
+        if registry is not None:
+            registry.drop(doc_id)
+            registry.doc_index = None
 
     def _content_covered(self, space: _Space, node: _Node) -> bool | None:
         if node.required_content_frontier is None or not node.doc_id:
@@ -605,11 +608,13 @@ class StateTreeOps:
                 if node_id in space.tree.nodes:
                     del space.tree.nodes[node_id]
 
-        self._commit_many(space, (("tree", operation),), deletes=doc_ids)
-        for node_id in targets:
-            if node_id in space.nodes:
-                space.nodes[node_id].deleted = True
-        self._finish(space, live, "removed", old_paths={item.node_id: old_path})
+        doomed = [space.nodes[node_id] for node_id in targets]
+        old_paths = {item.node_id: old_path}
+        self._commit_many(
+            space, (("tree", operation),), deletes=doc_ids, history=(live, "removed", old_paths)
+        )
+        self._reinstate(space, doomed)
+        self._finish(space, live, "removed", old_paths=old_paths)
         for node_id in targets:
             space.nodes.pop(node_id, None)
             space.birth_pending.pop(node_id, None)
