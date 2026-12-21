@@ -34,10 +34,10 @@ from typing import Any, Final
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import BlobError
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import decode_request as decode_blob_request
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import encode_error as encode_blob_error
-from mobe.core.edge.adapters.storage.replicated_spaces.sync import FrameError, SyncError, decode_request, encode_error
-from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SyncLogger
+from mobe.core.edge.adapters.storage.replicated_spaces.sync import FrameError, decode_request, encode_error
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import QueryRefused, SyncLogger
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
-from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSession
+from mobe.core.runtime.ports import KeySpace, Registration, TransportSession
 
 UNKNOWN_SPACE: Final = "unknown-space"
 UNAVAILABLE: Final = "unavailable"
@@ -179,26 +179,26 @@ class NodeQueries:
     def _serve(self, space_id: str, admitted: bool, answer: Callable[[StateSpaceSync], bytes]) -> bytes:
         found = self._find(space_id) if admitted else UNAVAILABLE
         if isinstance(found, str):
-            raise SyncError(found, _MESSAGES[found])
+            raise QueryRefused(found, _MESSAGES[found])
         try:
             frame = answer(found)
         except Exception:
             if self._find(space_id) is not found:
-                raise SyncError("unavailable", _MESSAGES[UNAVAILABLE]) from None
+                raise QueryRefused("unavailable", _MESSAGES[UNAVAILABLE]) from None
             raise
         if self._find(space_id) is not found:
-            raise SyncError("unavailable", _MESSAGES[UNAVAILABLE])
+            raise QueryRefused("unavailable", _MESSAGES[UNAVAILABLE])
         return frame
 
-    def _refusal(self, error: Exception, known: frozenset[str], space_id: str) -> SyncError:
+    def _refusal(self, error: Exception, known: frozenset[str], space_id: str) -> QueryRefused:
         """What the requester reads; the text of an unexpected error stays here."""
 
         if isinstance(error, BlobError) and error.code in known:
-            return SyncError(error.code, str(error), **error.details)
-        if isinstance(error, SyncError) and error.code in known:
+            return QueryRefused(error.code, str(error), **error.details)
+        if isinstance(error, QueryRefused) and error.code in known:
             return error
         self._log("warn", "orgfs.sync.serve-failed", spaceId=space_id, detail=f"{type(error).__name__}: {error}")
-        return SyncError("unavailable", _MESSAGES[UNAVAILABLE])
+        return QueryRefused("unavailable", _MESSAGES[UNAVAILABLE])
 
 
 def _decoded(decode: Callable[[], Any]) -> Any:
@@ -209,7 +209,7 @@ def _decoded(decode: Callable[[], Any]) -> Any:
     except BlobError:
         raise
     except (FrameError, TypeError, ValueError) as error:
-        raise SyncError("invalid-argument", str(error)) from error
+        raise QueryRefused("invalid-argument", str(error)) from error
 
 
 class RuntimeNodeQueries:

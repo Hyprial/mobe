@@ -104,7 +104,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     HolderDiscovery,
     PeerObservation,
     PresenceGate,
-    SyncError,
+    QueryRefused,
     SyncHost,
     SyncLogger,
     outcome_kind,
@@ -246,7 +246,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
 
         with self._ingress_guard:
             if self._ingress_closing or self._closed:
-                raise SyncError("unavailable", "the space is closing")
+                raise QueryRefused("unavailable", "the space is closing")
             self._handlers_active += 1
         try:
             yield
@@ -265,7 +265,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
             if len(self._queries_started) >= SYNC_SPACE_QUERY_LIMIT or any(
                 now - started > SYNC_SPACE_QUERY_SLOW_SECONDS for started in self._queries_started.values()
             ):
-                raise SyncError("busy", "the space is answering other requests")
+                raise QueryRefused("busy", "the space is answering other requests")
             self._queries_started[place] = now
         try:
             yield

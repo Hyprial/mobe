@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.network import supplier_health
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import encode_error as encode_blob_error
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError

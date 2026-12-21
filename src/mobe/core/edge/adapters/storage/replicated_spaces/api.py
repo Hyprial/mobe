@@ -60,7 +60,6 @@ ORGFS_ERROR_CODES = frozenset(
         "ambiguous-path",
         "ambiguous-space",
         "blob-unavailable",
-        "busy",
         "checkout-io",
         "closed",
         ipc_errors.ORGFS_CONTENT_PENDING,

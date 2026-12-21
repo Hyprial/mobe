@@ -129,6 +129,18 @@ class SyncError(Exception):
         self.details: dict[str, object] = dict(details)
 
 
+class QueryRefused(Exception):
+    """Why a supplier does not serve a request; ``code`` goes into the refusal frame.
+
+    The codes are those of contract/wire/orgfs-sync.md, not daemon errors.
+    """
+
+    def __init__(self, code: str, message: str, **details: object) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details: dict[str, object] = dict(details)
+
+
 def outcome_kind(outcome: object) -> OutcomeKind:
     """Classify a C2 admission outcome; anything else raises ``TypeError``."""
 
@@ -152,6 +164,7 @@ __all__ = [
     "ORGFS_PAGE_BYTES",
     "PeerObservation",
     "PresenceGate",
+    "QueryRefused",
     "SYNC_BLOB_MAX_BYTES",
     "SYNC_BLOB_REASON",
     "SYNC_BLOB_TTL_SECONDS",

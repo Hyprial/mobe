@@ -93,6 +93,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     SYNC_CONTENT_DOCUMENT_LIMIT,
     SYNC_DEPENDENCY_RETRY_LIMIT,
     PeerObservation,
+    QueryRefused,
     SyncError,
     outcome_kind,
 )
@@ -345,13 +346,13 @@ class SyncPullMixin:
         return accepted, dependency, incomplete, awaiting_authority
 
     def serve_sync(self, request: SyncRequest) -> bytes:
-        """The reply frame for one decoded request, or ``SyncError`` with the refusal."""
+        """The reply frame for one decoded request, or ``QueryRefused``."""
 
         with self._serving():
             member = self.host.requester_allowed(request.requester_author)
             if not member:
                 if not self.host.requester_removed(request.requester_author):
-                    raise SyncError("not-a-member", "requester is not a current member")
+                    raise QueryRefused("not-a-member", "requester is not a current member")
                 request = replace(request, vectors=tuple(
                     (doc_id, since) for doc_id, since in request.vectors if doc_id == "meta"
                 ))

@@ -55,6 +55,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     SYNC_BLOB_REASON,
     SYNC_BLOB_TTL_SECONDS,
     SYNC_FETCHED_BLOB_REASON,
+    QueryRefused,
     SyncError,
 )
 
@@ -85,15 +86,15 @@ class SyncBlobMixin:
     _query_place: Callable[[], AbstractContextManager[None]]
 
     def serve_blob(self, request: Mapping[str, Any]) -> bytes:
-        """The chunk frame for one decoded request, or ``SyncError`` with the refusal."""
+        """The chunk frame for one decoded request, or ``QueryRefused``."""
 
         with self._serving():
             author = request["requester"]["author"]
             if not self.host.requester_allowed(author):
                 reason = "requester-removed" if self.host.requester_removed(author) else "requester-not-member"
-                raise SyncError("not-a-member", "requester is not a current member", reason=reason)
+                raise QueryRefused("not-a-member", "requester is not a current member", reason=reason)
             if self.blob_store is None:
-                raise SyncError("unknown-blob", "blob store is unavailable")
+                raise QueryRefused("unknown-blob", "blob store is unavailable")
             with self._query_place():
                 return self.blob_store.get_chunk(request)
 
