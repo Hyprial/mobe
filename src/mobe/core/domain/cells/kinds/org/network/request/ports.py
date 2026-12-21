@@ -43,6 +43,18 @@ class MailboxVerifierUnavailable(Exception):
         self.label = label
 
 
+class MailboxCapacityReached(Exception):
+    """The account cannot open another mailbox until capacity is available."""
+
+
+class MailboxCreationThrottled(Exception):
+    """A definite creation refusal with a wait before another user attempt."""
+
+    def __init__(self, retry_after_ms: int) -> None:
+        super().__init__("mailbox creation throttled")
+        self.retry_after_ms = retry_after_ms
+
+
 class MailboxReplyTerminal(Exception):
     """Terminal HTTP v1 reply rejection (409 request_not_pending / 410 expired or closed)."""
 
@@ -159,7 +171,9 @@ class IssuedCredentialReply:
 class OrgRequestMailboxPort(Protocol):
     def create_mailbox(
         self, org_id: str, *, timeout: float | None = None
-    ) -> MailboxCreated: ...
+    ) -> MailboxCreated:
+        """Raise MailboxCapacityReached or MailboxCreationThrottled on a definite quota refusal."""
+        ...
 
     def lookup_mailbox_for_org(self, org_id: str) -> MailboxCreated | None: ...
 
@@ -260,8 +274,10 @@ __all__ = [
     "CredentialIssuerPort",
     "InvitationProof",
     "IssuedCredentialReply",
+    "MailboxCapacityReached",
     "MailboxClosed",
     "MailboxCreated",
+    "MailboxCreationThrottled",
     "MailboxReplyReceipt",
     "MailboxReplyTerminal",
     "MailboxRequestInvalid",
