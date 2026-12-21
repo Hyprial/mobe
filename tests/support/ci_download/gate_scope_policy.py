@@ -751,7 +751,7 @@ def nightly_workflow_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
     for job_name, job in jobs.items():
         if job_name.casefold() in {"gate", "contributing-rules"} or str(job.get("name", "")).strip().casefold() in {"gate", "contributing-rules"}:
             found.append(Finding(name, 0, f"nightly defines reserved job {job_name!r}"))
-        if job_name in {"nightly-static", "nightly-pytest", "nightly-summary"} and job.get("runs-on") != "ubuntu-latest":
+        if job_name in {"nightly-static", "nightly-pytest", "nightly-conformance", "nightly-summary"} and job.get("runs-on") != "ubuntu-latest":
             found.append(Finding(name, 0, f"job {job_name} must use the GitHub-hosted ubuntu-latest runner"))
         for index, step in enumerate(job.get("steps") or []):
             if isinstance(step, dict) and step.get("continue-on-error") not in {None, False, "false", "False", "FALSE"}:
@@ -805,11 +805,11 @@ def nightly_workflow_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
         if run_script.count('-m "not gui_acceptance"') != 1:
             found.append(Finding(name, 0, "nightly shard runner must use exactly one not gui_acceptance marker"))
     summary = jobs.get("nightly-summary") or {}
-    if summary.get("if") != "always()" or set(as_list(summary.get("needs"))) != {"nightly-static", "nightly-pytest"}:
-        found.append(Finding(name, 0, "nightly-summary must always require static and pytest"))
+    if summary.get("if") != "always()" or set(as_list(summary.get("needs"))) != {"nightly-static", "nightly-pytest", "nightly-conformance"}:
+        found.append(Finding(name, 0, "nightly-summary must always require static, pytest and conformance"))
     summary_run = str((summary.get("steps") or [{}])[0].get("run", ""))
-    if "STATIC=success" not in summary_run or "PYTEST=success" not in summary_run:
-        found.append(Finding(name, 0, "nightly-summary must require success from both jobs"))
+    if any(marker not in summary_run for marker in ("STATIC=success", "PYTEST=success", "CONFORMANCE=success")):
+        found.append(Finding(name, 0, "nightly-summary must require success from every job"))
     return found
 
 
