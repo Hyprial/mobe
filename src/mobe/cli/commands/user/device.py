@@ -7,7 +7,6 @@ from typing import Annotated
 
 import typer
 
-from mobe.cli.commands.common.support import require_operator_shell
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.output import CliResult
@@ -35,7 +34,6 @@ def _device_request(perform, json_output, render=_state_summary):
     services = get_services()
 
     def operation():
-        require_operator_shell(services, "user device")
         result = perform(services.runtime)
         return CliResult({"ok": True, **result}, render=render)
 

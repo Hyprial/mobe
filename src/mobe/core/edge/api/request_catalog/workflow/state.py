@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import WorkflowPort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from . import state_schemas as schemas
@@ -114,26 +116,44 @@ WORKFLOW_HISTORY_STATUS = _spec(
 )
 
 
-def _handle_workflow_status(app, params, *, trusted_message_origin=None):
+def _handle_workflow_status(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_status_group("workflow.status", dict(params))
+    return app.workflow_status_group("workflow.status", dict(params))
 
 
-def _handle_workflow_node_inspect(app, params, *, trusted_message_origin=None):
+def _handle_workflow_node_inspect(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_status_group("workflow.node.inspect", dict(params))
+    return app.workflow_status_group("workflow.node.inspect", dict(params))
 
 
-def _handle_workflow_cancel(app, params, *, trusted_message_origin=None):
+def _handle_workflow_cancel(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_status_group("workflow.cancel", dict(params))
+    return app.workflow_status_group("workflow.cancel", dict(params))
 
 
 def _handle_workflow_history_status(
-    app, params, *, trusted_message_origin=None
-):
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_status_group(
+    return app.workflow_status_group(
         "workflow.history.status", dict(params)
     )
 

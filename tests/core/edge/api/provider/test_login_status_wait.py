@@ -17,7 +17,6 @@ import pytest
 from mobe.core.edge.api.ipc import server as ipc_server
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, current_request_cancellation, ipc_errors
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 METHOD = "user.provider.login.status"
 

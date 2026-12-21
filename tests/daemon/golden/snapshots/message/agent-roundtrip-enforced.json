@@ -95,7 +95,8 @@
        "via": "session"
       }
      }
-    ]
+    ],
+    "memberDeliveries": []
    }
   },
   {
@@ -611,7 +612,8 @@
     "ok": true,
     "actor": "agent:op:node-1:beta",
     "view": "inbox",
-    "entries": []
+    "entries": [],
+    "memberDeliveries": []
    }
   },
   {

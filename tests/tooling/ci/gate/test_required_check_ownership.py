@@ -508,7 +508,7 @@ INTERNAL_JOB_PERMISSIONS = {"contents": "read", "actions": "write"}
 
 
 def internal_publish_document(**overrides) -> dict:
-    """The daily internal publication exactly as owner 2026-12-07 approved it."""
+    """The manual internal wheel publication, as it is since 2026-12-21."""
 
     job = {
         "if": INTERNAL_IF,
@@ -518,17 +518,18 @@ def internal_publish_document(**overrides) -> dict:
         **overrides.pop("job", {}),
     }
     return {
-        "on": {"schedule": [{"cron": "50 15 * * *"}], "workflow_dispatch": None},
+        "on": {"workflow_dispatch": None},
         "permissions": {"contents": "read"},
         "jobs": {"publish": job},
         **overrides,
     }
 
 
-def test_the_daily_internal_publication_may_dispatch_from_its_schedule():
-    """The one registered exception: a scheduled job may hold actions: write.
+def test_the_manual_internal_publication_may_dispatch():
+    """A registered dispatcher may hold actions: write in its exact shape.
 
-    Owner 2026-12-07 (KP-256 step 2). The job dispatches wheel-release for the
+    Owner 2026-12-07 (KP-256 step 2); its schedule moved to track-release.yml
+    on 2026-12-21. The job dispatches wheel-release for the
     internal track only and holds no secret; wheel-release's own publish job
     and its gates still write R2 and the Release.
 
@@ -539,10 +540,6 @@ def test_the_daily_internal_publication_may_dispatch_from_its_schedule():
     """
 
     assert scope.job_permission_offenders(internal_publish_document(), INTERNAL_PUBLISH) == []
-    for level in ("read", "write"):
-        document = internal_publish_document()
-        document["jobs"]["publish"]["permissions"] = {"contents": "read", "actions": level}
-        assert scope.job_permission_offenders(document, INTERNAL_PUBLISH) == [], level
 
 
 @pytest.mark.parametrize(
@@ -552,7 +549,7 @@ def test_the_daily_internal_publication_may_dispatch_from_its_schedule():
         ("other-job", lambda document: document["jobs"].update({"other": document["jobs"].pop("publish")})),
         ("extra-push-trigger", lambda document: document["on"].update(push={})),
         ("extra-workflow-run-trigger", lambda document: document["on"].update(workflow_run={})),
-        ("no-schedule", lambda document: document["on"].pop("schedule")),
+        ("schedule-added", lambda document: document["on"].update(schedule=[{"cron": "50 15 * * *"}])),
         ("if-padded", lambda document: document["jobs"]["publish"].update({"if": INTERNAL_IF + " "})),
         ("if-prefixed-space", lambda document: document["jobs"]["publish"].update({"if": " " + INTERNAL_IF})),
         ("if-appended", lambda document: document["jobs"]["publish"].update({"if": INTERNAL_IF + " && true"})),
@@ -575,7 +572,7 @@ def test_the_daily_internal_publication_may_dispatch_from_its_schedule():
         ("job-adds-contents-write", lambda document: document["jobs"]["publish"]["permissions"].update({"contents": "write"})),
     ],
 )
-def test_the_daily_internal_publication_exception_holds_only_for_its_exact_shape(case_id, mutate):
+def test_the_internal_publication_exception_holds_only_for_its_exact_shape(case_id, mutate):
     """Every other shape of the same file is reported, as before the exception."""
 
     document = internal_publish_document()
@@ -588,15 +585,11 @@ def test_the_daily_internal_publication_exception_holds_only_for_its_exact_shape
 
 
 @pytest.mark.parametrize("scope_name,level", [
-    ("actions", "none"), ("contents", "write"), ("contents", "none"),
+    ("actions", "read"), ("actions", "none"), ("contents", "write"), ("contents", "none"),
     ("id-token", "write"), ("packages", "write"), ("statuses", "write"), ("pull-requests", "write"),
 ])
-def test_the_daily_internal_publication_exception_grants_no_other_scope(scope_name, level):
-    """Only contents: read and actions (read or write) pass; any other grant is reported.
-
-    ``actions: read`` is allowed by the ruling and is the lesser grant; the
-    workflow itself asks only for actions: write.
-    """
+def test_the_internal_publication_exception_grants_no_other_scope(scope_name, level):
+    """Only contents: read and actions: write pass; any other grant is reported."""
 
     document = internal_publish_document()
     document["jobs"]["publish"]["permissions"] = {"contents": "read", scope_name: level}

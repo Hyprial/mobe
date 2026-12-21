@@ -12,9 +12,8 @@ Decision record (E2E-032, 2026-11-21):
   proxy variables, and ``MOBE_SERVICE_AUTOINSTALL=0`` plus
   ``MOBE_DAEMON_AUTOSTART=0`` so neither the daemon nor ``mobe gui``
   installs, starts or touches an OS service unit.
-  The only inherited ``MOBE_*`` variables are ``MOBE_ACTOR_BACKEND``
-  for the daemon (``reference-abi`` where no native engine is built) and
-  ``MOBE_BROWSER_EXECUTABLE`` for the Node script.
+  The only inherited ``MOBE_*`` variable is ``MOBE_BROWSER_EXECUTABLE``,
+  for the Node script. The daemon needs a compiled native engine.
 - The daemon is ``mobe daemon run`` as a plain child in its own session,
   not ``mobe init``: init would try the identity issuer and would leave a
   detached daemon. Isolation is still proven by the daemon's own report
@@ -106,7 +105,6 @@ STOP_SECONDS = 30.0
 PROXY_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
 LOOPBACK = "127.0.0.1,localhost,::1"
 BROWSER_OVERRIDE = "MOBE_BROWSER_EXECUTABLE"
-ACTOR_BACKEND = "MOBE_ACTOR_BACKEND"
 _SECRET = re.compile(r"(grant=)[^\s\"'&]+|[A-Za-z0-9_\-]{32,}")
 _MAX_PID = 2_147_483_647
 
@@ -147,7 +145,7 @@ def child_environment(root: Path) -> dict[str, str]:
     """The isolated environment of the daemon and ``mobe gui`` children."""
 
     env = {key: value for key, value in sanitized_env(dict(os.environ)).items()
-           if (key == ACTOR_BACKEND or not key.startswith(("MOBE_", "HARNESS_")))
+           if not key.startswith(("MOBE_", "HARNESS_"))
            and key not in PROXY_KEYS}
     env.update({
         "HOME": str(root / "user"),

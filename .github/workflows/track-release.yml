@@ -4,9 +4,15 @@
 #   (macOS, Windows, Linux, Android, formal signing) and testflight (iOS). See the
 #   decision record in scripts/ci/track_release.py and the contract
 #   contract/release/track-release.schema.json.
-# - Dispatch-only. internal-publish.yml keeps its schedule and
-#   release-nightly-promote.yml keeps dispatching wheel-release until the owner
-#   says go; stable is refused until P7.
+# - Started three ways (owner 2026-12-21): once a day by the schedule, for
+#   internal; by release-nightly-promote.yml after it moves nightly, so nightly
+#   has no cron of its own; or by hand. The first two release for real
+#   (dry_run=false). A manual dispatch defaults to dry_run=true. A scheduled run
+#   carries no inputs, so every input is read with a fallback: track internal,
+#   dry_run false. stable is refused until P7.
+# - 15:50 UTC (23:50 in Asia/Shanghai) is the hour internal-publish.yml used: it
+#   takes the day's last internal commit. That workflow keeps no schedule, so
+#   there is one daily internal publisher.
 # - Two jobs. build dispatches and waits; commit dispatches the wheel publication
 #   bound to the stage and to the manifest. Rerunning a failed commit therefore
 #   never dispatches a platform again. Rerunning a failed build resumes from the
@@ -26,9 +32,11 @@
 #   manifest artifact of this run while it is still in progress, real durations,
 #   and how often the track moves during a run.
 name: track-release
-run-name: track-release ${{ inputs.track }} dry_run=${{ inputs.dry_run }} resume=${{ inputs.resume_run_id || 'none' }}
+run-name: track-release ${{ inputs.track || 'internal' }} dry_run=${{ inputs.dry_run || false }} resume=${{ inputs.resume_run_id || 'none' }}
 
 on:
+  schedule:
+    - cron: "50 15 * * *"
   workflow_dispatch:
     inputs:
       track:
@@ -51,7 +59,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: track-release-${{ inputs.track }}
+  group: track-release-${{ inputs.track || 'internal' }}
   cancel-in-progress: false
   queue: max
 
@@ -85,8 +93,8 @@ jobs:
         name: Admit, dispatch the five platforms, wait and write the release manifest
         env:
           GH_TOKEN: ${{ github.token }}
-          TRACK: ${{ inputs.track }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          TRACK: ${{ inputs.track || 'internal' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
         run: |
           set -euo pipefail
@@ -95,7 +103,7 @@ jobs:
         if: always() && steps.build.outputs.manifest == 'written'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: release-manifest-${{ inputs.track }}-${{ github.run_attempt }}
+          name: release-manifest-${{ inputs.track || 'internal' }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-manifest/release-manifest.json
           if-no-files-found: error
           compression-level: 0
@@ -120,7 +128,7 @@ jobs:
       - name: Publish the wheels, then the release manifest and the pointer
         env:
           GH_TOKEN: ${{ github.token }}
-          TRACK: ${{ inputs.track }}
+          TRACK: ${{ inputs.track || 'internal' }}
           SOURCE_SHA: ${{ needs.build.outputs.sha }}
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
           MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}

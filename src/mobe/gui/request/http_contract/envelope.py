@@ -64,6 +64,7 @@ _TRANSPORT_ERRORS: tuple[TransportError, ...] = (
     TransportError("HTTP_ORIGIN_DENIED", 403, "the Origin is not allowed"),
     TransportError("PRINCIPAL_MISMATCH", 403, "a caller selector does not match"),
     TransportError(ipc_errors.CALLER_NOT_AUTHORIZED, 403, "the daemon refused the caller"),
+    TransportError(ipc_errors.LOCAL_OPERATOR_REQUIRED, 403, "the method needs a local caller"),
     TransportError(ipc_errors.SENDER_NOT_AUTHENTICATED, 403, "the sender is not authenticated"),
     TransportError(ipc_errors.SENDER_UNRESOLVED, 403, "the sender cannot be resolved"),
     TransportError(ipc_errors.TARGET_NOT_AUTHORIZED, 403, "the daemon refused the target"),

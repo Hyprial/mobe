@@ -27,6 +27,23 @@ the last entry fails with `LAST_AUTHORITY_REFUSED`. Concurrent changes
 reapply the selected additions and removals against the latest local
 document version. Membership and OrgFS access rights remain unchanged.
 
+## Org cell document
+
+The directory space holds the organization's cell at
+`cells/org/<c.id>.json`. Only the space owner may write, remove or move
+documents below `cells/org`; any other local writer gets `protected-path`.
+Nobody may move or rename `cells` or `cells/org`. Any member may create these
+two directories. Arriving updates are not refused by this rule, because a
+release without it may still send them.
+
+The owner's device puts its own copy back when the document is missing or has
+another author, waiting longer each time up to 10 minutes. It leaves an
+undecodable document that only the owner wrote unchanged. It adopts a copy
+marked `retired` only when `directory/org.json`, written by the owner alone,
+says `deleted`. If the marker keeps another state for 10 minutes it writes its
+copy at a higher revision; if the marker cannot be read it waits. Document
+authors identify a user, not a device, and are not proof of who sent an update.
+
 ## Network status
 
 `org.network` is a best-effort view with three independent panes:

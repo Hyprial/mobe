@@ -205,7 +205,6 @@ class _World:
 
 @pytest.fixture
 def pending_world(tmp_path, monkeypatch):
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", "reference-abi")
     actor_host = create_actor_host()
     world = _World(tmp_path, actor_host)
     try:
