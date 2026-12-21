@@ -7,8 +7,6 @@ PyO3 engine object.  CPython's cyclic collector cannot see references held by
 a Rust object that does not implement ``__traverse__``/``__clear__``, so for a
 host that was never explicitly shut down the engine keeps the whole actor /
 session / registry graph alive after the test drops its own references.
-The reference-abi engine is ordinary Python, so the same cycle stays collectable
-there.
 
 Production does not lean on the collector: the daemon closes its registry
 explicitly at shutdown.  The domain tests open registries with ``tmp_path``

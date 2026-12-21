@@ -3,8 +3,8 @@
 #   07, 09, 12). Workers use the `h` trampoline (Python and native handler
 #   kinds); owners are Python actors because they must call `acknowledge`.
 # - EFF-02 sends `"panic"` for both handler kinds. With the Python kind the
-#   trampoline raises a BaseException named PanicException (the backend's
-#   twin, or the suite-local stand-in from backends), so the exact name
+#   trampoline raises a BaseException named PanicException (the
+#   suite-local type from backends), so the exact name
 #   "PanicException" is asserted like every other Python-raised row. With the
 #   native kind it is a Rust panic caught at the FFI boundary, whose error
 #   name is backend-defined (9.3, E-9): only a non-empty str is asserted, the

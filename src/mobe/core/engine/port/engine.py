@@ -1,12 +1,11 @@
 # Decision record (file header; no inline comments by repository rule):
 # - P8 removed the shipped Python engine together with the ActorRuntime
-#   facade. The port now has one adapter, AbiEngine, over a reference or
-#   native ABI v1 module; TimerService remains the host view of the engine's
+#   facade. The port now has one adapter, AbiEngine, over the native ABI v1
+#   module; TimerService remains the host view of the engine's
 #   D3 timer capability and delegates every call to that engine.
-# - Backend selection stays explicit and uncached: an unset variable means
-#   native, ``reference-abi`` loads the packaged module, and ``native`` loads
-#   the compiled extension and fails closed when it is absent or foreign.
-#   The pykka backend and its ``pykka`` choice are gone; no value falls back.
+# - native is the only backend (#1676). MOBE_ACTOR_BACKEND is still read at
+#   each construction so that a leftover value naming a removed backend is
+#   refused instead of being ignored.
 from __future__ import annotations
 
 from mobe.core.engine.contracts import ActorHandle
@@ -35,21 +34,14 @@ class TimerService:
 
 
 def create_engine(config: ActorEngineConfig | None = None) -> ActorEngine:
-    """Construct the engine selected by MOBE_ACTOR_BACKEND.
+    """Construct the native engine.
 
-    The default is native; ``reference-abi`` loads the packaged pure-Python
-    ABI module; ``native`` loads the compiled extension and fails closed when
-    it is absent or foreign. Selection is never cached, so tests and callers
-    can change the environment between constructions.
+    Refuses a MOBE_ACTOR_BACKEND value other than ``native``, and fails closed
+    when the compiled extension is absent or foreign.
     """
 
-    backend = selected_actor_backend()
+    selected_actor_backend()
     from mobe.core.engine.backends.abi import AbiEngine
-
-    if backend == "reference-abi":
-        from mobe.core.engine.backends import reference_abi
-
-        return AbiEngine(reference_abi, config)
     from mobe.core.engine.backends.native import load_native
 
     return AbiEngine(load_native(), config)

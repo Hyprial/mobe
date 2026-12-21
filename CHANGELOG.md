@@ -81,6 +81,10 @@ All notable changes to mobe are documented here.
 - 工作流因受管任务超时挂起后，图所有者可以重启该工作进程。相对时限从新请求发出时开始，已过的固定截止时间仍会阻止重启（#1624）。
 - 使用 Codex 0.178 的 Agent 跑过一轮后，停止再启动不再报 `AGENT_HOME_ACCESS_FAILED`（#1663）。
 
+### Removed
+
+- 环境变量 `MOBE_ACTOR_BACKEND` 只接受 `native`，其他值（含空值和 `reference-abi`）会使 daemon 拒绝启动。纯 Python 的 `reference-abi` 后端已删除，没有弃用期；曾经设置过它的环境请取消该变量（#1679）。
+
 ## [0.5.6.3] - 2026-12-17
 
 ### Added
