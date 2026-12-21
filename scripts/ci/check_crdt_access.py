@@ -16,8 +16,11 @@
 # keyword that only the OrgFS port has. pathlib's write_text matches none of these. Known gap: a receiver
 # under another name whose arguments are all hidden in * or **.
 #
-# The ledger counts R2 and R3 per file. It only shrinks against the PR base, and stale rows fail. Each
-# run first checks its own controls. Exit codes: 0 pass, 1 violation, 2 bad input, 3 control failure.
+# The ledger counts R2 and R3 per file, and stale rows fail. Against the PR base a rule's total never
+# grows. A file may gain rows of a rule only when other files lost at least as many of that rule, so that
+# moving code passes; each gain is printed. Known gap: fixing one write and adding another elsewhere looks
+# the same as a move. Each run first checks its own controls.
+# Exit codes: 0 pass, 1 violation, 2 bad input, 3 control failure.
 """How product code outside the OrgFS adapter may use CRDT-backed documents (#1682).
 
     check_crdt_access.py [--base-ref <full SHA>]
@@ -321,6 +324,19 @@ def load_base_ledger(root: Path, ref: str) -> Counter[Key] | None:
     return None if blob.returncode else _ledger(json.loads(blob.stdout.decode("utf-8")))
 
 
+def split_gains(base: Counter[Key], ledger: Counter[Key]) -> tuple[list[Key], list[Key]]:
+    """Rows above their base count: those other files' losses cover (moved), and those they do not (grown)."""
+
+    moved: list[Key] = []
+    grown: list[Key] = []
+    for rule in sorted(LEDGER_RULES):
+        keys = sorted(key for key in base.keys() | ledger.keys() if key[1] == rule)
+        gains = [key for key in keys if ledger[key] > base[key]]
+        covered = sum(ledger[key] for key in keys) <= sum(base[key] for key in keys)
+        (moved if covered else grown).extend(gains)
+    return moved, grown
+
+
 def new_loop_reads(root: Path, ref: str, found: list[Finding]) -> list[Finding]:
     """R4 findings above the count the same function had at ``ref``."""
 
@@ -370,28 +386,32 @@ def check(root: Path, base_ref: str | None) -> dict[str, Any]:
             violations.append({"kind": "stale-ledger-row", "path": path, "rule": rule, "count": current[key],
                                "ledger": allowed[key]})
     reminders: list[Finding] = []
+    moved: list[Key] = []
     if base_ref is not None:
         base = load_base_ledger(root, base_ref)
         if base is not None:
+            moved, grown = split_gains(base, allowed)
             violations.extend(
-                {"kind": "ledger-growth", "path": path, "rule": rule, "count": count, "base": base[path, rule]}
-                for (path, rule), count in sorted(allowed.items()) if count > base[path, rule]
+                {"kind": "ledger-growth", "path": path, "rule": rule, "count": allowed[path, rule],
+                 "base": base[path, rule]}
+                for path, rule in grown
             )
         reminders = new_loop_reads(root, base_ref, found)
     return {
         "status": "FAIL" if violations else "PASS",
         "ledger": {rule: sum(n for (_path, name), n in allowed.items() if name == rule) for rule in ("R2", "R3")},
         "violations": violations,
+        "moved": [{"path": path, "rule": rule, "count": allowed[path, rule]} for path, rule in moved],
         "reminders": [{"path": item.path, "line": item.line, "detail": item.detail} for item in reminders],
     }
 
 
 def write_pruned(root: Path, base_ref: str) -> int:
-    """Write the scan as the ledger; refuse when it exceeds the base ledger."""
+    """Write the scan as the ledger; refuse when a rule's total exceeds the base ledger."""
 
     base = load_base_ledger(root, base_ref)
     current, _problems = ledger_counts(scan(root))
-    grown = [] if base is None else sorted(key for key, count in current.items() if count > base[key])
+    grown = [] if base is None else split_gains(base, current)[1]
     if grown:
         print(json.dumps({"status": "FAIL", "grown": grown}, indent=2))
         return 1
@@ -419,6 +439,9 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError, SyntaxError) as error:
         print(json.dumps({"status": "ERROR", "error": str(error)}), file=sys.stderr)
         return 2
+    for item in report["moved"]:
+        print(f"::notice file={item['path']},title=CRDT access ledger::{item['rule']} rows moved here, "
+              f"now {item['count']}; check that this is moved code and not a new write")
     for item in report["reminders"]:
         print(f"::warning file={item['path']},line={item['line']},title=CRDT access R4::{item['detail']}")
     print(json.dumps(report, indent=2, ensure_ascii=False) if report["violations"] else json.dumps(
