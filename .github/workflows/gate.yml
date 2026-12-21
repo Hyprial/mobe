@@ -91,6 +91,10 @@
 # - The module boundary ratchet fetches the exact event base. The first seed
 #   scans the published #163 merge when the pinned rollout base has no ledger.
 #   Subsequent runs take the ceiling from the event base's committed ledger.
+# - Port conformance (2026-12-21, #1357/#1414) runs the pinned pyright on the
+#   daemon_wiring port checks, after the locked environment is installed so its
+#   imports resolve. uvx fetches pyright; it is not in uv.lock. The ledger only
+#   shrinks against the exact event base.
 # - Native resident source verification regenerates its evidence from a fixed
 #   Git anchor. The static job checks out full history and verifies it before
 #   any exact event-base fetch with --depth=1 can truncate that history.
@@ -240,6 +244,18 @@ jobs:
         env:
           REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: uv run --locked --no-sync python -I scripts/ci/architecture_review.py --check-generated "${REVIEW_BASE_SHA}"
+      - name: Port conformance (pyright)
+        env:
+          PORT_CONFORMANCE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${PORT_CONFORMANCE_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${PORT_CONFORMANCE_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid port conformance base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${PORT_CONFORMANCE_BASE_SHA}"
+          uv run --locked --no-sync python scripts/ci/check_port_conformance.py \
+            --base-ref "${PORT_CONFORMANCE_BASE_SHA}"
       - name: Ruff
         run: uv run --locked --no-sync ruff check .
       - name: Compile every Python file
