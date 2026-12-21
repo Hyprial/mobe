@@ -47,10 +47,13 @@ class _HeldTransport(_OnlineTransport):
     def __init__(self) -> None:
         super().__init__()
         self.release = threading.Event()
+        self.log: list[tuple[str, str]] = []
 
     def deliver(self, message) -> bool:  # type: ignore[no-untyped-def]
+        self.log.append(("enter", message.message_id))
         super().deliver(message)
         assert self.release.wait(10.0)
+        self.log.append(("leave", message.message_id))
         return True
 
 
@@ -73,12 +76,15 @@ class _Bench:
             for event in self.events.snapshot()
         )
 
-    def hold(self, name: str, *, expires_at_ms: int | None = _EXPIRY) -> None:
-        """Queue one message for its own recipient without sending it."""
+    def hold(
+        self, name: str, *, expires_at_ms: int | None = _EXPIRY, recipient: str | None = None
+    ) -> None:
+        """Queue one message, for its own recipient by default, without sending it."""
 
-        self.command(SubmitMessageCommand(
-            f"submit-{name}", self.message(name, expires_at_ms), now_ms=10, defer_direct=True
-        ))
+        message = self.message(name, expires_at_ms)
+        if recipient is not None:
+            message = replace(message, recipient=recipient)
+        self.command(SubmitMessageCommand(f"submit-{name}", message, now_ms=10, defer_direct=True))
         _wait_until(lambda: self.finished(f"submit-{name}"))
 
     @staticmethod
@@ -322,3 +328,21 @@ def test_settling_also_ends_a_receipt_the_old_actor_left_open(bench: _Bench) -> 
     bench.transport.release.set()
     _wait_until(lambda: bench.coordinator._io_worker._pending == 0)
     assert bench.coordinator._receipts.is_settled(token)
+
+
+def test_a_waiting_old_request_runs_once_after_the_result_before_it(bench: _Bench) -> None:
+    recipient = "agent:owner:node-b:shared"
+    for index, name in enumerate(("first", "second")):
+        bench.hold(name, expires_at_ms=None, recipient=recipient)
+        bench.retry(f"retry-{name}", 11 + index)
+        _wait_until(lambda: bench.transport.deliveries == ["first"])
+    _wait_until(lambda: bench.coordinator._io_worker._pending == 2)
+    bench.restart()
+    bench.sql("UPDATE outbox SET next_attempt_ms = ?", 10**15)
+    assert bench.transport.log == [("enter", "first")]
+
+    bench.transport.release.set()
+    assert bench.coordinator.drain(5.0).complete
+    assert bench.transport.log == [
+        ("enter", "first"), ("leave", "first"), ("enter", "second"), ("leave", "second"),
+    ]
