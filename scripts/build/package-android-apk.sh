@@ -47,6 +47,8 @@
 #   APK; a missing value fails instead of falling back to a generated key. The
 #   default mode still builds and signs in one go with a key generated under
 #   MOBE_ANDROID_OUT (mobile-guard and local builds).
+# - Gradle runs through android-package/gradle-retry.sh (2026-12-21): only a failed
+#   dependency download is retried, never a compile or test failure.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -463,9 +465,9 @@ PY
 )
 
 if (( ${#GRADLE_PROXY_ARGS[@]} > 0 )); then
-    env HOME="$ISOLATED_JVM_HOME" "$GRADLE_EXEC" --no-daemon "${GRADLE_PROXY_ARGS[@]}" -p "$ANDROID_APP_DIR" :app:assembleRelease
+    env HOME="$ISOLATED_JVM_HOME" /bin/bash "$SCRIPT_DIR/android-package/gradle-retry.sh" "$OUT/gradle-build.log" "$GRADLE_EXEC" --no-daemon "${GRADLE_PROXY_ARGS[@]}" -p "$ANDROID_APP_DIR" :app:assembleRelease
 else
-    env HOME="$ISOLATED_JVM_HOME" "$GRADLE_EXEC" --no-daemon -p "$ANDROID_APP_DIR" :app:assembleRelease
+    env HOME="$ISOLATED_JVM_HOME" /bin/bash "$SCRIPT_DIR/android-package/gradle-retry.sh" "$OUT/gradle-build.log" "$GRADLE_EXEC" --no-daemon -p "$ANDROID_APP_DIR" :app:assembleRelease
 fi
 
 UNSIGNED_APK="$ANDROID_APP_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"

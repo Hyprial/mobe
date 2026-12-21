@@ -1,7 +1,9 @@
 """Bounded, coalesced refresh owner for status projections.
 
 Status IPC handlers only read this owner's immutable snapshots.  Refresh work
-runs on daemon threads and can block or fail without holding an IPC request.
+runs on an effect lane and can block or fail without holding an IPC request.
+The lane starts with the first request; its idle workers wait for the next one
+and never wake on a timer.
 """
 
 from __future__ import annotations
@@ -9,11 +11,15 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-import queue
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
+
+from mobe.kernel import AdmissionResult, EffectCompleted, EffectRequest
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost, EffectLane
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,11 +55,15 @@ class _Settlement:
 
 
 class CoalescedRefreshAuthority:
-    """A generic refresh lane with one outstanding operation per target."""
+    """A generic refresh lane with one outstanding operation per target.
+
+    ``capacity`` bounds the requests waiting beside the ``workers`` running ones.
+    """
 
     def __init__(
         self,
         *,
+        actor_host: ActorHost,
         capacity: int = 32,
         workers: int = 4,
         stale_after_ms: int = 30_000,
@@ -68,8 +78,10 @@ class CoalescedRefreshAuthority:
             raise ValueError("settlement limit must be positive")
         if settlement_retention_ms < 1:
             raise ValueError("settlement retention must be positive")
-        self._queue: queue.Queue[_RefreshWork] = queue.Queue(capacity)
+        self._actor_host = actor_host
+        self._capacity = capacity + workers
         self._worker_count = workers
+        self._lane: EffectLane | None = None
         self._stale_after_ms = stale_after_ms
         self._expire_after_ms = expire_after_ms
         self._settlement_limit = settlement_limit
@@ -79,7 +91,6 @@ class CoalescedRefreshAuthority:
         self._observations: dict[str, _Observation] = {}
         self._settlements: dict[str, deque[_Settlement]] = {}
         self._outstanding: dict[str, str] = {}
-        self._threads: tuple[threading.Thread, ...] = ()
         self._closed = False
 
     def request(self, target: str, sample: Callable[[], Any]) -> RefreshAdmission:
@@ -93,47 +104,41 @@ class CoalescedRefreshAuthority:
                 )
             operation_id = f"status-refresh:{uuid4().hex}"
             work = _RefreshWork(target, operation_id, sample)
-            try:
-                self._queue.put_nowait(work)
-            except queue.Full:
+            admission = self._ensure_lane_locked().submit(
+                EffectRequest(operation_id, 0, work)
+            )
+            if admission is not AdmissionResult.ACCEPTED:
                 return RefreshAdmission(operation_id, False, False, False)
             self._outstanding[target] = operation_id
-            self._ensure_workers_locked()
             return RefreshAdmission(operation_id, True, True, False)
 
-    def _ensure_workers_locked(self) -> None:
-        if self._threads:
-            return
-        threads = tuple(
-            threading.Thread(
-                target=self._run,
-                name=f"status-refresh-{index}",
-                daemon=True,
+    def _ensure_lane_locked(self) -> EffectLane:
+        if self._lane is None:
+            self._lane = self._actor_host.effect_lane(
+                name="status-refresh",
+                execute=self._refresh,
+                complete=self._acknowledge,
+                capacity=self._capacity,
+                workers=self._worker_count,
             )
-            for index in range(self._worker_count)
-        )
-        self._threads = threads
-        for thread in threads:
-            thread.start()
+        return self._lane
 
-    def _run(self) -> None:
-        while True:
-            try:
-                work = self._queue.get(timeout=0.1)
-            except queue.Empty:
-                with self._lock:
-                    if self._closed:
-                        return
-                continue
-            try:
-                try:
-                    value = work.sample()
-                except BaseException as error:  # keep the effect owner alive
-                    self._settle_error(work, error)
-                else:
-                    self._settle_success(work, value)
-            finally:
-                self._queue.task_done()
+    def _refresh(self, work: _RefreshWork) -> None:
+        """Settle every outcome here, so a failing sample keeps its worker alive."""
+
+        try:
+            value = work.sample()
+        except BaseException as error:
+            self._settle_error(work, error)
+        else:
+            self._settle_success(work, value)
+
+    def _acknowledge(self, completion: EffectCompleted[None]) -> AdmissionResult:
+        with self._lock:
+            lane = self._lane
+        assert lane is not None
+        lane.acknowledge(completion.operation_id, completion.generation)
+        return AdmissionResult.ACCEPTED
 
     def _remember_settlement_locked(
         self,
@@ -291,16 +296,12 @@ class CoalescedRefreshAuthority:
         }
 
     def close(self, timeout: float = 1.0) -> bool:
+        """Refuse new refreshes, then wait for the admitted ones to settle."""
+
         with self._lock:
-            if self._closed:
-                threads = self._threads
-            else:
-                self._closed = True
-                threads = self._threads
-        deadline = time.monotonic() + timeout
-        for thread in threads:
-            thread.join(max(0.0, deadline - time.monotonic()))
-        return not any(thread.is_alive() for thread in threads)
+            self._closed = True
+            lane = self._lane
+        return lane is None or lane.close(timeout)
 
 
 def sample_status_projection(application: Any) -> dict[str, object]:

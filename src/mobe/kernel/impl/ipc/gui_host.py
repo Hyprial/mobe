@@ -109,7 +109,9 @@ does not grow.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Any
@@ -179,6 +181,14 @@ def _status_owner(socket_path: Path, timeout: float) -> str | None:
         )
     owner = status.get("owner")
     return owner if isinstance(owner, str) and owner else None
+
+
+def _timed_out(error: BaseException) -> bool:
+    return isinstance(error.__cause__, (TimeoutError, ipc_errors.IpcTimeoutError))
+
+
+def _log_targets(event: str, reason: str) -> None:
+    print(json.dumps({"event": event, "reason": reason}, separators=(",", ":")), file=sys.stderr, flush=True)
 
 
 def _is_bootstrap_ping(ping: dict[str, Any]) -> bool:
@@ -356,6 +366,13 @@ class GuiRuntimeHost:
         selector the daemon could check, and the stream never proves the principal, so the
         ``onboarding.status`` owner check still runs before and after every read.  The proof
         is called outside ``_lock`` because the entry takes its own lock before this one.
+
+        A proof that lapses during the read says nothing about the binding: the stream may
+        only have reopened or reported a catalog event (#1695).  That answer is discarded
+        and the read runs once more under the ping, which cannot lapse.  A changed owner,
+        epoch or identity revision and a failed or timed-out check refuse as before.  Each
+        case writes one ``targets_retried`` or ``targets_refused`` line with a fixed reason
+        and nothing of the request, the owner or the error text.
         """
         budget = _default_request_timeout("targets") if timeout is None else timeout
         deadline = time.monotonic() + budget
@@ -367,44 +384,60 @@ class GuiRuntimeHost:
                 raise ipc_errors.IpcTimeoutError("target discovery timed out", before_send=before_send)
             return left if limit is None else min(left, limit)
 
+        def refused(reason: str, message: str):
+            _log_targets("targets_refused", reason)
+            return ipc_errors.DaemonUnavailableError(message)
+
         def verified_owner():
-            owner = self._current_owner(remaining(PROBE_TIMEOUT_SECONDS))
+            reason = "owner-changed"
+            try:
+                owner = _status_owner(self.socket_path, remaining(PROBE_TIMEOUT_SECONDS))
+            except (_StatusPending, OnboardingGatewayError) as error:
+                owner = None
+                reason = "owner-check-timeout" if _timed_out(error) else "owner-check-failed"
             remaining()
             if owner != self.owner:
-                raise ipc_errors.DaemonUnavailableError("the GUI owner cannot be verified")
+                raise refused(reason, "the GUI owner cannot be verified")
 
         def current_epoch():
             self._check_admission(socket_path)
             try:
                 ping = self._serving_ping(catalog=True, timeout=remaining(PROBE_TIMEOUT_SECONDS))
-            except ipc_errors.DaemonUnavailableError:
+            except ipc_errors.DaemonUnavailableError as error:
                 remaining()
+                _log_targets("targets_refused", "phase-changed" if self._stale
+                             else "ping-timeout" if _timed_out(error) else "ping-failed")
                 raise
             if ping.get("phase") not in {"serving", "reconciled"} or not ping.get("epoch"):
-                raise ipc_errors.DaemonUnavailableError("the daemon is not serving the GUI")
+                raise refused("not-serving", "the daemon is not serving the GUI")
             verified_owner()
             return ping["epoch"]
 
         proof = self.stream_proof
         token = proof() if proof is not None else None
-        with self._lock:
-            revision = self._identity_revision
-            if token is None:
-                epoch = current_epoch()
-            else:
-                self._check_admission(socket_path)
-                verified_owner()
-                epoch = token
-        duration = remaining()
-        before_send = False
-        result = daemon_request_once("targets", params or {}, socket_path=self.socket_path, timeout=duration)
-        after = proof() if token is not None and proof is not None else None
-        with self._lock:
-            if token is not None and after == epoch:
-                verified_owner()
-            if self._identity_revision != revision or (after if token is not None else current_epoch()) != epoch:
-                raise ipc_errors.DaemonUnavailableError("the GUI binding changed during target discovery")
-            return result
+        while True:
+            with self._lock:
+                revision = self._identity_revision
+                if token is None:
+                    epoch = current_epoch()
+                else:
+                    self._check_admission(socket_path)
+                    verified_owner()
+            duration = remaining()
+            before_send = False
+            result = daemon_request_once("targets", params or {}, socket_path=self.socket_path, timeout=duration)
+            proved = token is not None and proof() == token
+            with self._lock:
+                if proved:
+                    verified_owner()
+                if self._identity_revision != revision:
+                    raise refused("identity-changed", "the GUI binding changed during target discovery")
+                if token is None and current_epoch() != epoch:
+                    raise refused("epoch-changed", "the GUI binding changed during target discovery")
+                if token is None or proved:
+                    return result
+            _log_targets("targets_retried", "proof-lapsed")
+            token = None
 
     def __call__(self, method: str, params=None, *, socket_path: Path, timeout=None):
         if method == "targets" and not self.forwarding:
