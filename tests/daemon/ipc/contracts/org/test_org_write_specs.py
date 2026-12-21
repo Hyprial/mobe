@@ -274,6 +274,25 @@ def test_the_lifecycle_profiles_are_write_shaped_unary_declarations() -> None:
         assert spec.idempotency.key_field is None
 
 
+@pytest.mark.parametrize("verify", [False, True])
+def test_invite_timeout_keeps_only_the_declared_code(monkeypatch, verify) -> None:
+    from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
+
+    def timeout(app, params):
+        raise DaemonRequestError(
+            ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT, "private transport detail",
+            {"operation": "membership-status" if verify else "invite-create", "budgetSeconds": 10},
+        )
+
+    monkeypatch.setattr(org_ipc, "ipc_org_invite", timeout)
+    params = {"org": "group-12345678-1234-4234-8234-123456789abc", "verifyAccount": verify}
+    with pytest.raises(DaemonRequestError) as raised:
+        METHOD_REGISTRY.invoke(object(), "org.invite", params)
+    assert raised.value.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
+    assert raised.value.data is None
+    assert "private transport detail" not in str(raised.value)
+
+
 @pytest.mark.parametrize(
     ("spec", "accepted"),
     [
