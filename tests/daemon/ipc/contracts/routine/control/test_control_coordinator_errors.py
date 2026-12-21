@@ -38,7 +38,6 @@ from tests.identity.agents.registry.entity.support import (
 )
 
 from .support import ProxyApp, params_for
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def _owned_yaml(app, *, harness: str = "codex", model: str = "fixture") -> str:

@@ -50,7 +50,7 @@ SPEC = MethodSpec(
         },
     },
     errors=tuple(MethodError(code, description="No data payload.") for code in (
-        ipc_errors.INVALID_ARGUMENT, ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_ERROR,
+        ipc_errors.INVALID_ARGUMENT, ipc_errors.LOCAL_OPERATOR_REQUIRED, ipc_errors.DAEMON_ERROR,
         ipc_errors.DAEMON_RESTORING, ipc_errors.DAEMON_NOT_READY,
     )),
     mode="unary", mutates=False, retry="safe", audience=("local-operator",),
@@ -88,7 +88,7 @@ EXAMPLES = MethodExampleSet(
                           ipc_errors.DAEMON_NOT_READY, "The update scheduler is not available.")),
         MethodExample(name="not-operator", kind="domain-error", description="Only a local operator over IPC reads it.",
                       params={}, error=MethodExampleError(
-                          ipc_errors.CALLER_NOT_AUTHORIZED, "A local operator is required.")),
+                          ipc_errors.LOCAL_OPERATOR_REQUIRED, "A local operator is required.")),
     ),
 )
 

@@ -11,12 +11,10 @@ owner still supplies authorization and resource-version checks before claim
 and owns durable result replay across restarts. Agent deletion consumes this
 protocol through its domain reservation and confirmation boundary.
 
-Decision (#1582, t1rd 2026-12-21): ``confirmation_caller`` admits an ``ipc``
-caller only when the application's process-topology check admits its peer
-(the check owner device approval uses); any other peer is refused with
-LOCAL_OPERATOR_REQUIRED.  Every method that confirms through it (Agent and
-platform deletion) is owner-only until managed callers get a daemon-side
-confirmation request.
+Decision (#1637, owner 2026-12-21, d-agent-acts-as-user): ``confirmation_caller``
+admits every caller on this home's local IPC socket, Agent sessions included,
+and the daemon's own in-process calls (no origin).  Any other origin is
+refused with LOCAL_OPERATOR_REQUIRED.
 """
 
 from __future__ import annotations
@@ -35,18 +33,11 @@ from mobe.kernel import DaemonRequestError, MethodSpec, canonical_user_uri, ipc_
 DEFAULT_CAPACITY = 256
 
 
-def confirmation_caller(app, params, trusted_message_origin):
-    from mobe.core.edge.adapters.provider.provider_key_management.interface import local_operator_peer
-
+def confirmation_caller(app, trusted_message_origin):
     from .onboarding import current_onboarding_context
 
-    if trusted_message_origin not in (None, "ipc") or any(
-        field in params for field in ("actor", "sessionRef", "from", "onBehalfOf")
-    ):
-        raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "deletion requires the local administrative socket")
-    if trusted_message_origin == "ipc" and not local_operator_peer(app, params, trusted_message_origin):
-        raise DaemonRequestError(ipc_errors.LOCAL_OPERATOR_REQUIRED,
-                                 "deletion requires the local operator process, not a managed one")
+    if trusted_message_origin is not None:
+        ipc_errors.require_local_operator(trusted_message_origin, "confirmation requires the local administrative socket")
     context = current_onboarding_context()
     if context is not None:
         if context.phase != "serving" or context.caller != "local-gui":

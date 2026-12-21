@@ -30,7 +30,6 @@ from typing import Any
 
 import typer
 from mobe.cli.commands.common.groups import group
-from mobe.cli.commands.common.support import OWNER_KEY_WORKER_ENV as OWNER_KEY_WORKER_ENV, require_operator_shell
 
 from mobe.error import codes
 from mobe.cli.output import CliResult, warn
@@ -178,11 +177,6 @@ OWNER_SECRET_CAP_BYTES = 16384
 OWNER_KEY_NOT_LISTED_CODE = codes.PROVIDER_KEY_NOT_FOUND
 
 
-def refuse_owner_key_in_worker_shell(services: Any, *, command_label: str = "provider key") -> None:
-    """Refuse an owner-key command before any IPC when a worker owns this shell."""
-    require_operator_shell(services, command_label)
-
-
 def read_owner_secret(services: Any, *, requested: bool, flag: str) -> str:
     """Read one secret line from a non-TTY stdin (contract §6); never echo it."""
     if not requested:
@@ -215,11 +209,10 @@ def read_owner_secret(services: Any, *, requested: bool, flag: str) -> str:
 
 
 def run_owner_key_request(method: str, build: Any, render: Any, json_output: bool) -> None:
-    """Refuse worker shells, build params (may read stdin), call the daemon once."""
+    """Build params (may read stdin), call the daemon once."""
     services = get_services()
 
     def operation() -> CliResult:
-        refuse_owner_key_in_worker_shell(services)
         params = build(services)
         result = services.runtime.request(method, params)
         return CliResult({"ok": True, **result}, render=render)

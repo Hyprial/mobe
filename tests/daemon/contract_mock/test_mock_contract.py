@@ -40,8 +40,8 @@ def test_local_operator_provider_key_examples(method: str) -> None:
     assert {"success", "invalid-params", "domain-error"} <= {case["kind"] for case in cases}
     assert cases == declaration["x-mobe-examples"]
     failures = {case["error"]["code"] for case in cases if case["kind"] == "domain-error"}
-    assert "CALLER_NOT_AUTHORIZED" in failures
-    assert failures - {"CALLER_NOT_AUTHORIZED"}
+    assert "LOCAL_OPERATOR_REQUIRED" in failures
+    assert failures - {"LOCAL_OPERATOR_REQUIRED"}
     for case in cases:
         for field in ("secret", "replaceSecret"):
             if field in case["params"]:

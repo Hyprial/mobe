@@ -271,6 +271,13 @@ def test_rpc_admission_gates_revision_identity_limits_and_error_mapping(tmp_path
     resp, close = handle_rpc_request(app, session, _rpc("agent.list", {}))
     assert not close and resp["code"] == ipc_errors.METHOD_NOT_FOUND and resp["data"] is None
 
+    for gated in ("agent.destroy.preview", "agent.model.configure", "agent.reset.preview", "autoupdate.configure",
+                  "config.get", "daemon.proxy.get", "management.adapter.remove.preview",
+                  "message.member_delivery.retry", "user.device.approve", "user.profile.set",
+                  "user.provider.list", "userKey.sign"):
+        resp, close = handle_rpc_request(app, session, _rpc(gated, {}))
+        assert not close and resp["code"] == ipc_errors.METHOD_NOT_FOUND and resp["dispatch"] == "not-dispatched"
+
     for field in sorted(FORBIDDEN_IDENTITY_FIELDS):
         r, _ = handle_rpc_request(app, session, _rpc("conversations.list", {field: "spoofed"}))
         assert r["code"] == ipc_errors.INVALID_ARGUMENT and r["data"] == {"field": field}

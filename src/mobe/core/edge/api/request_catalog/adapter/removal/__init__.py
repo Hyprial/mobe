@@ -21,7 +21,7 @@ def _failure(service: AdapterRemoval, error: BaseException) -> DaemonRequestErro
 def preview(
     app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> dict[str, Any]:
-    caller, session = confirmation_caller(app, params, trusted_message_origin)
+    caller, session = confirmation_caller(app, trusted_message_origin)
     service = app.adapter_removal_service()
     try:
         snapshot = service.observe(params["name"])
@@ -40,7 +40,7 @@ def preview(
 def execute(
     app: AdapterPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> dict[str, Any]:
-    caller, session = confirmation_caller(app, params, trusted_message_origin)
+    caller, session = confirmation_caller(app, trusted_message_origin)
     registry = app.adapter_remove_previews
     record = registry.lookup(EXECUTE, params, caller=caller, session=session)
     if record.claimed:

@@ -8,7 +8,6 @@ import typer
 from mobe.cli.commands.common.groups import group
 
 from mobe.cli.commands.common.services import get_services
-from mobe.cli.commands.common.support import require_operator_shell
 from mobe.cli.output import CliResult, confirm
 from mobe.error import codes
 from mobe.cli.output.status import (
@@ -171,7 +170,6 @@ def agent_destroy(
 
     def operation() -> Any:
         services = get_services()
-        require_operator_shell(services, "agent destroy")
         if not yes and (json_output or not services._stdin_isatty()):
             raise services.CliError(
                 "CONFIRMATION_REQUIRED",
