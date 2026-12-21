@@ -26,6 +26,7 @@ from tests.daemon.cells.runtime.cell_runtime_support import (
     authority_for,
     org_fs,
     runtime,
+    write_as_older_release,
 )
 
 AGENT_ID = "a." + "d" * 26
@@ -59,16 +60,7 @@ def _agent_cell(authority: str = ALICE, *, name: str = "planted") -> Cell:
 
 
 def _plant_text(fs: Any, space: str, path: str, text: str, author: str) -> None:
-    for directory in ("cells", path.rsplit("/", 1)[0]):
-        try:
-            fs.mkdir(space, directory)
-        except Exception:  # noqa: BLE001 - already there
-            pass
-    fs.author, previous = author, fs.author
-    try:
-        fs.write_text(space, path, text)
-    finally:
-        fs.author = previous
+    write_as_older_release(fs, space, path, text, author)
 
 
 def _old_spelling(cell: Cell) -> str:
@@ -90,7 +82,7 @@ def _count(log: Any, event: str) -> int:
 def _blocked_setup(tmp_path: Path) -> tuple[Any, SpyFs, str, str, Any, Any, Cell]:
     inner, space = org_fs()
     fs = SpyFs(inner)
-    path = f"cells/agent/{_agent_cell().cell_id}.json"
+    path = f"cells/agent/alice/{_agent_cell().cell_id}.json"
     _plant_text(inner, space, path, _old_spelling(_agent_cell()), "user:alice")
     cells, log = runtime(tmp_path, fs)
     cell = cells.ensure(_spec())
@@ -114,7 +106,7 @@ def test_t_d1_2_a_tampered_document_is_never_touched(tmp_path: Path) -> None:
     inner, space = org_fs()
     inner.invite(space, "user:mallory")
     fs = SpyFs(inner)
-    path = f"cells/agent/{_agent_cell().cell_id}.json"
+    path = f"cells/agent/alice/{_agent_cell().cell_id}.json"
     _plant_text(inner, space, path, encode(_agent_cell()), "user:mallory")
     before = _state(inner, space, path)
     cells, log = runtime(tmp_path, fs)
@@ -136,7 +128,7 @@ def test_t_d1_3_a_bound_foreign_authority_copy_at_the_local_path_blocks(
     inner.invite(space, "user:bob")
     fs = SpyFs(inner)
     foreign = _agent_cell(BOB, name="bob's")
-    path = f"cells/agent/{foreign.cell_id}.json"
+    path = f"cells/agent/alice/{foreign.cell_id}.json"
     _plant_text(inner, space, path, encode(foreign), "user:bob")
     before = _state(inner, space, path)
     cells, log = runtime(tmp_path, fs, writer_bindings=lambda: {BOB: "user:bob"})
@@ -174,12 +166,10 @@ def _clean_then_tampered(tmp_path: Path) -> tuple[Any, SpyFs, str, str, Any, Any
     cell = cells.ensure(_spec())
     cells.run_once()
     assert cells.dirty() == frozenset()
-    path = f"cells/agent/{cell.cell_id}.json"
+    path = f"cells/agent/alice/{cell.cell_id}.json"
     text, version = inner.read_text(space, path)
-    inner.author = "user:mallory"
-    inner.write_text(space, path, text.replace('"name":"a"', '"name":"taken"'),
-                     expect_version=version)
-    inner.author = "user:alice"
+    write_as_older_release(inner, space, path, text.replace('"name":"a"', '"name":"taken"'), "user:mallory",
+                           expect_version=version)
     return inner, fs, space, path, cells, log, cell
 
 
@@ -273,7 +263,7 @@ def test_t_d1_10_one_blocked_space_never_stops_the_other(tmp_path: Path) -> None
     order = [ref.space_id for ref in CellSpaces(inner).write_spaces(CellScope.of_org(), "user:alice")]
     assert len(order) == 2 and first_space in order
     blocked_space, free_space = order
-    path = f"cells/agent/{_agent_cell().cell_id}.json"
+    path = f"cells/agent/alice/{_agent_cell().cell_id}.json"
     _plant_text(inner, blocked_space, path, _old_spelling(_agent_cell()), "user:alice")
     before = _state(inner, blocked_space, path)
     cells, log = runtime(tmp_path, fs)

@@ -149,7 +149,7 @@ def test_the_runtime_thread_flushes_on_kick_and_closes(tmp_path: Path) -> None:
     try:
         cell = cells.ensure(_agent_spec())
         assert flushed.wait(5.0)
-        assert fs.read_text_snapshot(space, f"cells/agent/{cell.cell_id}.json")
+        assert fs.read_text_snapshot(space, f"cells/agent/alice/{cell.cell_id}.json")
     finally:
         assert cells.close(5.0)
     assert not any(thread.name == "cell-runtime" for thread in threading.enumerate())

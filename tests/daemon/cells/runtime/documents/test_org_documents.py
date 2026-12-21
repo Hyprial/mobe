@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from mobe.core.app.composition.cells.org_documents import OrgCellDocuments
+from mobe.core.app.composition.cells.documents import CellDocuments
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
 from mobe.core.domain.cells.ports import CellSpec
@@ -59,7 +59,7 @@ class Org:
     def start(self, node: Node, database: Path) -> tuple[Any, Any]:
         return runtime(
             database.parent, node.fs, name=database.name,
-            org_documents=OrgCellDocuments(node.fs, OWNER, monotonic=lambda: self.now),
+            documents=CellDocuments(node.fs, OWNER, monotonic=lambda: self.now),
         )
 
     def spec(self) -> CellSpec:
@@ -221,9 +221,9 @@ def test_an_undecodable_document_the_owner_wrote_is_left_alone(make_org: Callabl
 
 def test_a_device_leaves_documents_of_a_space_it_does_not_own(make_org: Callable[..., Org]) -> None:
     org = make_org()
-    documents = OrgCellDocuments(org.member.fs, MEMBER)
-    assert documents.tend(org.space, "c." + "a" * 26) == "unknown"
-    assert documents.tend(org.space, org.cell.cell_id) == "unknown"
+    documents = CellDocuments(org.member.fs, MEMBER)
+    assert documents.tend(org.space, "org", ["c." + "a" * 26]) == {"c." + "a" * 26: "unknown"}
+    assert documents.tend(org.space, "org", [org.cell.cell_id]) == {org.cell.cell_id: "unknown"}
     assert org.document(org.member) == (org.cell, (OWNER,))
 
 

@@ -157,7 +157,7 @@ def test_a_composed_runtime_persists_to_the_app_orgfs(tmp_path: Path) -> None:
         cell = cells.ensure(CellSpec(kind="agent", binding=CellBinding.keyed("eng")))
         cells.run_once()
         space = next(info.space_id for info in app.fs.spaces())
-        content, _ = app.fs.read_text(space, f"cells/agent/{cell.cell_id}.json")
+        content, _ = app.fs.read_text(space, f"cells/agent/alice/{cell.cell_id}.json")
         assert cell.cell_id in content
     finally:
         close_cell_runtime(app)

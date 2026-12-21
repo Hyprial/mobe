@@ -14,7 +14,7 @@ from typing import Any
 from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
 from mobe.core.domain.cells.ports import CellSpec
-from mobe.core.edge.adapters.storage.replicated_spaces.membership import policy
+from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.kernel import keyed_cell_id, subject_cell_id
 
 from tests.daemon.cells.runtime.cell_runtime_support import (
@@ -24,6 +24,7 @@ from tests.daemon.cells.runtime.cell_runtime_support import (
     org_fs,
     runtime,
     uid_for,
+    write_as_older_release,
 )
 
 BOB = authority_for("user:bob")
@@ -49,18 +50,9 @@ class Labels:
 def _write_as(fs: Any, space: str, cell: Cell, author: str, **options: Any) -> None:
     """Write as a release without the write rules for ``cells/`` (#1747, #1689)."""
 
-    for directory in ("cells", f"cells/{cell.kind}"):
-        try:
-            fs.mkdir(space, directory)
-        except Exception:  # noqa: BLE001 - already there
-            pass
-    fs.author, previous = author, fs.author
-    rules, policy.CELLS_DIR = policy.CELLS_DIR, "none"
-    try:
-        fs.write_text(space, f"cells/{cell.kind}/{cell.cell_id}.json", encode(cell), **options)
-    finally:
-        fs.author = previous
-        policy.CELLS_DIR = rules
+    write_as_older_release(
+        fs, space, cell_path(cell.kind, cell.cell_id, "user:alice"), encode(cell), author, **options
+    )
 
 
 def _bob_org_cell(revision: int = 1, name: str = "bob-org", space_id: str = "sp-bob") -> Cell:
@@ -170,7 +162,7 @@ def test_the_stale_write_re_read_uses_the_pass_bindings_and_blocks(tmp_path: Pat
     foreign = Cell(cell_id=subject_cell_id("agent", AGENT_ID), kind="agent", authority=BOB,
                    scope=CellScope.of_org(), binding=CellBinding.subject(AGENT_ID))
     _write_as(fs, space, foreign, "user:bob")
-    path = f"cells/agent/{foreign.cell_id}.json"
+    path = f"cells/agent/alice/{foreign.cell_id}.json"
     before = fs.read_text(space, path)
     cells, log = runtime(tmp_path, fs)
     mine = cells.ensure(CellSpec(kind="agent", binding=CellBinding.subject(AGENT_ID)))
