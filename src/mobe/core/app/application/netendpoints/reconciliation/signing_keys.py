@@ -8,7 +8,8 @@
 #   bounded sidecar request, so other maintenance is delayed by no more.
 # - A busy key file is retried without a limit. Any other error is retried six
 #   times; then the next sidecar start or login begins again. An answer that a
-#   retry cannot change ends the attempt at once.
+#   retry cannot change ends the attempt at once. An identity error caused by a
+#   file error is a file error: the identity reader wraps it.
 # - No login credential is read here (rule T11).
 """Hand this device's public signing key to its sidecar once per start and login."""
 
@@ -77,7 +78,7 @@ class SigningKeyHandover:
         except Exception as failure:
             error = failure
             final = (
-                isinstance(failure, IdentityRecordError)
+                (isinstance(failure, IdentityRecordError) and not isinstance(failure.__cause__, OSError))
                 or (isinstance(failure, UserKey.Error) and not isinstance(failure, UserKey.StorageFault))
                 or getattr(failure, "code", None) == "PEER_UPGRADE_REQUIRED"
             )
