@@ -12,9 +12,76 @@ async function connected() {
     'user.provider.list': 'accepted', 'user.provider.catalog': 'directory',
     'service.grants': 'empty', 'service.list': 'empty',
   } });
-  render(<App backend={{ status: 'connected', connection }} />);
-  await screen.findByRole('button', { name: '当前组织，点击切换' });
+  const invite = vi.fn(connection.client.org.invite);
+  const client = { ...connection.client, org: { ...connection.client.org, invite } };
+  const mount = (generation: string) => <App backend={{ status: 'connected', connection: {
+    ...connection, client, descriptor: { ...connection.descriptor, generation },
+  } }} />;
+  const view = render(mount(connection.descriptor.generation));
+  const current = await screen.findByRole('button', { name: '当前组织，点击切换' });
+  await waitFor(() => expect(current).toHaveTextContent('mobe dev'));
+  return { invite, current, reconnect: () => view.rerender(mount(connection.descriptor.generation + '-new')) };
 }
+
+function openNew() {
+  fireEvent.click(within(screen.getByRole('toolbar', { name: '工具' })).getByRole('button', { name: '新建' }));
+  return within(screen.getByRole('menu', { name: '新建' }));
+}
+
+async function switchTo(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: '当前组织，点击切换' }));
+  const switcher = await screen.findByRole('group', { name: '切换组织' });
+  fireEvent.click(within(switcher).getByRole('button', { name }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '当前组织，点击切换' })).toHaveTextContent(name));
+}
+
+it('opens the current invitation tab without generating a link and keeps the original entry available', async () => {
+  const { invite, current } = await connected();
+  expect(screen.getByRole('button', { name: '新建对话' })).toHaveTextContent('新建');
+  expect(screen.getByRole('button', { name: '新建' })).toBeVisible();
+  fireEvent.click(openNew().getByRole('menuitem', { name: /邀请成员.*mobe dev/ }));
+  expect(await screen.findByRole('tab', { name: '邀请', selected: true })).toBeVisible();
+  expect(current).toHaveTextContent('mobe dev');
+  expect(within(screen.getByRole('main')).getByRole('button', { name: '邀请成员' })).toBeVisible();
+  expect(within(screen.getByRole('navigation', { name: '侧栏' })).getByRole('button', { name: '邀请成员' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '生成邀请链接' }));
+  const dialog = await screen.findByRole('dialog', { name: /邀请成员加入 mobe dev/ });
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+  expect(invite).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '管理入组申请' })).toBeVisible();
+});
+
+it('does not carry an open invitation into the next login generation for the same organisation', async () => {
+  const { invite, reconnect } = await connected();
+  fireEvent.click(openNew().getByRole('menuitem', { name: /邀请成员/ }));
+  fireEvent.click(await screen.findByRole('button', { name: '生成邀请链接' }));
+  await screen.findByRole('dialog', { name: /邀请成员加入 mobe dev/ });
+  reconnect();
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: /邀请成员加入/ })).toBeNull());
+  expect(await screen.findByRole('button', { name: '当前组织，点击切换' })).toHaveTextContent('mobe dev');
+  expect(screen.queryByRole('dialog', { name: /邀请成员加入/ })).toBeNull();
+  expect(invite).not.toHaveBeenCalled();
+});
+
+it('targets the selected sub-organisation and calls the verified invite only on explicit confirmation', async () => {
+  const { invite } = await connected();
+  await switchTo('acme lab');
+  expect(openNew().queryByRole('menuitem', { name: /邀请成员/ })).toBeNull();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await switchTo('mobe design');
+  const menu = openNew();
+  expect(menu.queryByRole('menuitem', { name: /mobe dev/ })).toBeNull();
+  fireEvent.click(menu.getByRole('menuitem', { name: /邀请成员.*mobe design/ }));
+  fireEvent.click(await screen.findByRole('button', { name: '生成邀请链接' }));
+  const dialog = await screen.findByRole('dialog', { name: /邀请成员加入 mobe design/ });
+  expect(invite).not.toHaveBeenCalled();
+  const confirm = within(dialog).getByRole('button', { name: '生成邀请链接' });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(invite).toHaveBeenCalledExactlyOnceWith({
+    org: 'group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b', verifyAccount: true,
+  }));
+});
 
 it('returns from organisation settings to the same unsubmitted group form', async () => {
   await connected();
@@ -32,10 +99,10 @@ it('returns from organisation settings to the same unsubmitted group form', asyn
   expect(screen.queryByRole('button', { name: '返回建群' })).toBeNull();
 });
 
-it('limits global creation to entities and locates services in the footer', async () => {
+it('keeps both creation actions before the current invitation and locates services in the footer', async () => {
   await connected();
   fireEvent.click(within(screen.getByRole('toolbar', { name: '工具' })).getByRole('button', { name: '新建' }));
-  expect(screen.getAllByRole('menuitem').map(row => row.textContent)).toEqual(['创建 Agent', '新建群聊']);
+  expect(screen.getAllByRole('menuitem').map(row => row.textContent)).toEqual(['创建 Agent', '新建群聊', '邀请成员mobe dev']);
   fireEvent.keyDown(document, { key: 'Escape' });
   const services = screen.getByRole('button', { name: '服务' });
   expect(services.closest('.app-sidebar__footer')).not.toBeNull();
