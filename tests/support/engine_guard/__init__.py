@@ -14,6 +14,14 @@ Decision: an owner that called ``shutdown`` with a short limit and ran out of
 time did close its engine.  Such a call is given ``CLOSE_SECONDS`` more before
 the count, so the verdict does not depend on the load of the machine.
 
+Decision (2026-12-22, #1761): a shutdown that a product finalizer runs
+(``release_off_turn``) is not a close by the owner.  It happens only if the
+owner is garbage collected before the count, so accepting it made one unclosed
+fixture pass or fail with the order of the tests.  Such an engine is reported
+like one that was never shut down, whenever the collector ran.  A host the
+module owns (``own_for_module``) has an owner, so an early close by a finalizer
+is only early.
+
 Decision: a host from ``tests.support.actor_hosts.new_actor_host`` belongs to
 the module (``own_for_module``) and is closed before the count, because its
 callers only lend it.  Engines opened any other way, including by product code
@@ -24,8 +32,11 @@ then costs its own verdict and not the rest of a long pytest process.  This is
 damage control, not a fix: an unlisted module still fails.
 
 Decision: ``scripts/ci/engine-leaks-baseline.json`` lists the modules that still
-leaked when the guard was added, with their counts.  A listed module fails only
-above its count.  ``scripts/ci/check_engine_leaks.py`` lets the list only shrink.
+leaked when the guard was added, with their counts.  A listed module fails
+above its count, and it fails when it is clean, so that its row is deleted with
+the fix.  Clean is judged only when every test of the file ran and passed in
+this process: a selection, a skip or a split over workers proves nothing.
+``scripts/ci/check_engine_leaks.py`` lets the list only shrink.
 A test that copies ``tests/`` without ``scripts/`` has no list: nothing is allowed.
 
 ``MOBE_ENGINE_GUARD_REPORT=<file>`` appends one JSON line per leaking module
@@ -38,6 +49,7 @@ import json
 import os
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +67,7 @@ PLUMBING = (
     "/replicated_spaces/composition/vocabulary.py",
     "/.venv/",
 )
+FINALIZER = "/core/engine/off_turn_release/"
 
 
 _MODULE_HOSTS: list[Any] = []
@@ -70,6 +83,20 @@ def _close_module_hosts() -> None:
     _MODULE_HOSTS.clear()
     for host in reversed(hosts):
         host.shutdown(CLOSE_SECONDS)
+
+
+def _only_finalizer() -> bool:
+    """The running shutdown comes from a finalizer, and no module host owns it."""
+
+    frame = sys._getframe(2)
+    while frame is not None:
+        if FINALIZER in Path(frame.f_code.co_filename).as_posix():
+            return True
+        caller = frame.f_locals.get("self")
+        if any(caller is host for host in _MODULE_HOSTS):
+            return False
+        frame = frame.f_back
+    return False
 
 
 def known_leaks(path: Path = KNOWN_LEAKS) -> dict[str, int]:
@@ -96,6 +123,7 @@ class EngineLedger:
         self._lock = threading.Lock()
         self._open: dict[int, tuple[object, str]] = {}
         self._asked: set[int] = set()
+        self._dropped: list[tuple[object, str]] = []
 
     def opened(self, engine: object, origin: str) -> None:
         with self._lock:
@@ -104,6 +132,13 @@ class EngineLedger:
     def closed(self, engine: object) -> None:
         with self._lock:
             self._open.pop(id(engine), None)
+            self._asked.discard(id(engine))
+
+    def dropped(self, engine: object) -> None:
+        with self._lock:
+            entry = self._open.pop(id(engine), None)
+            if entry is not None and id(engine) not in self._asked:
+                self._dropped.append((None, entry[1] + " (closed only by its finalizer)"))
             self._asked.discard(id(engine))
 
     def asked(self, engine: object) -> None:
@@ -116,7 +151,7 @@ class EngineLedger:
         with self._lock:
             left = list(self._open.values())
             asked = set(self._asked)
-        leaked = []
+            leaked, self._dropped = self._dropped, []
         for engine, origin in left:
             done = engine.shutdown(CLOSE_SECONDS)
             if id(engine) not in asked or not done:
@@ -135,19 +170,43 @@ class EngineLedger:
             self.opened(engine, _origin())
 
         def shutdown(engine, *args, **kwargs):
-            self.asked(engine)
+            finalizer = _only_finalizer()
+            if not finalizer:
+                self.asked(engine)
             done = stop(engine, *args, **kwargs)
             if done:
-                self.closed(engine)
+                (self.dropped if finalizer else self.closed)(engine)
             return done
 
         engine_type.__init__, engine_type.shutdown = __init__, shutdown
+
+
+def _module(item) -> str:
+    return item.nodeid.split("::", 1)[0]
 
 
 class EngineGuard:
     def __init__(self, ledger: EngineLedger, allowed: dict[str, int]) -> None:
         self._ledger = ledger
         self._allowed = allowed
+        self._passed: Counter[str] = Counter()
+        self._left: Counter[str] = Counter()
+        self._deselected: set[str] = set()
+
+    def pytest_deselected(self, items) -> None:
+        self._deselected.update(_module(item) for item in items)
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_makereport(self, item, call):
+        report = yield
+        if report.when == "call" and report.passed and not hasattr(report, "wasxfail"):
+            self._passed[_module(item)] += 1
+        return report
+
+    def _ran_whole(self, item, module: str) -> bool:
+        collected = sum(1 for other in item.session.items if _module(other) == module)
+        selected = any("::" in str(argument) for argument in item.config.args)
+        return not selected and module not in self._deselected and self._passed[module] == collected
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_teardown(self, item, nextitem):
@@ -160,15 +219,21 @@ class EngineGuard:
     def _settle(self, item) -> None:
         _close_module_hosts()
         left = self._ledger.take()
-        if not left:
-            return
-        module = item.nodeid.split("::", 1)[0]
+        module = _module(item)
+        self._left[module] += len(left)
         report = os.environ.get("MOBE_ENGINE_GUARD_REPORT")
-        if report:
+        if report and left:
             with open(report, "a", encoding="utf-8") as stream:
                 stream.write(json.dumps({"module": module, "origins": [o for _, o in left]}) + "\n")
+        if report:
             return
         allowance = self._allowed.get(module, 0)
+        if allowance and not self._left[module] and self._ran_whole(item, module):
+            pytest.fail(
+                f"{module} is listed with {allowance} actor engine(s) but leaves none:"
+                f" delete its row in {KNOWN_LEAKS.relative_to(ROOT).as_posix()}.",
+                pytrace=False,
+            )
         if len(left) <= allowance:
             return
         lines = "\n".join(f"  opened at {origin}" for _, origin in left)

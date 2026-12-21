@@ -35,9 +35,53 @@ def test_first(shared):
 def test_second(shared):
     module_actor_host_registry().host_for("probe")
 """
+DROPPED = """
+import gc
+from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.engine.off_turn_release import release_off_turn
+from tests.support.actor_hosts import module_actor_host_registry
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+
+class Owner:
+    def __init__(self, fallback):
+        self.custody = ActorHostCustody(owner="probe", fallback=fallback)
+        self.custody.host
+
+    def close(self):
+        assert self.custody.shutdown()
+
+    def __del__(self):
+        release_off_turn(self.close)
+
+"""
+CLOSED_BY_FINALIZER = DROPPED + """
+def test_drops_an_owner_it_never_closed():
+    Owner(standalone_actor_host_registry)
+    gc.collect()
+"""
+KEPT_UNTIL_THE_COUNT = DROPPED + """
+KEPT = []
+
+def test_keeps_an_owner_it_never_closed():
+    KEPT.append(Owner(standalone_actor_host_registry))
+"""
+OWNER_CLOSED = DROPPED + """
+def test_closes_the_owner_before_it_is_dropped():
+    owner = Owner(standalone_actor_host_registry)
+    owner.close()
+    del owner
+    gc.collect()
+"""
+MODULE_HOST_CLOSED_EARLY = DROPPED + """
+def test_drops_an_owner_that_borrows_a_module_host():
+    Owner(module_actor_host_registry)
+    gc.collect()
+"""
 
 
-def _session(tmp_path: Path, files: dict[str, str], allowed: dict[str, int] | None = None):
+def _session(
+    tmp_path: Path, files: dict[str, str], allowed: dict[str, int] | None = None, *options: str
+):
     (tmp_path / "conftest.py").write_text(
         "from tests.support.engine_guard import configure\n"
         f"def pytest_configure(config):\n    configure(config, allowed={allowed or {}!r})\n"
@@ -48,7 +92,7 @@ def _session(tmp_path: Path, files: dict[str, str], allowed: dict[str, int] | No
     environment = {k: v for k, v in os.environ.items() if k != "MOBE_ENGINE_GUARD_REPORT"}
     environment["PYTHONPATH"] = str(ROOT)
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *sorted(files)],
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *options, *sorted(files)],
         cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60,
     )
 
@@ -71,6 +115,34 @@ def test_a_listed_module_fails_only_above_its_count(tmp_path: Path, allowance: i
     text = LEAK + "def test_leaves_another_open():\n    create_actor_host()\n"
     result = _session(tmp_path, {"test_listed.py": text}, {"test_listed.py": allowance})
     assert result.returncode == code, result.stdout
+
+
+@pytest.mark.parametrize("text", [CLOSED_BY_FINALIZER, KEPT_UNTIL_THE_COUNT])
+def test_a_finalizer_is_not_a_close_whenever_it_runs(tmp_path: Path, text: str) -> None:
+    result = _session(tmp_path, {"test_dropped.py": text})
+    assert result.returncode == 1, result.stdout
+    assert "test_dropped.py left 1 actor engine(s) without a successful shutdown" in result.stdout
+
+
+@pytest.mark.parametrize("text", [OWNER_CLOSED, MODULE_HOST_CLOSED_EARLY])
+def test_a_finalizer_after_or_for_a_real_owner_is_no_leak(tmp_path: Path, text: str) -> None:
+    result = _session(tmp_path, {"test_owned.py": text})
+    assert result.returncode == 0, result.stdout
+
+
+def test_a_listed_module_that_is_clean_fails_until_its_row_is_deleted(tmp_path: Path) -> None:
+    result = _session(tmp_path, {"test_closed.py": CLOSED}, {"test_closed.py": 2})
+    assert result.returncode == 1, result.stdout
+    assert "test_closed.py is listed with 2 actor engine(s) but leaves none" in result.stdout
+
+
+@pytest.mark.parametrize("options", [("-k", "closes"), ()])
+def test_a_partial_run_does_not_call_a_listed_module_clean(tmp_path: Path, options: tuple[str, ...]) -> None:
+    other = "def test_leaves_one_open():\n    create_actor_host()\n" if options else (
+        "def test_skipped_here():\n    pytest.skip('not on this host')\n"
+    )
+    result = _session(tmp_path, {"test_listed.py": CLOSED + other}, {"test_listed.py": 1}, *options)
+    assert result.returncode == 0, result.stdout
 
 
 @pytest.fixture

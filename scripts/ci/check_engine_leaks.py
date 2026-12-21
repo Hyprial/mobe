@@ -11,8 +11,9 @@ honest without running a test:
   ledger, so a new leak cannot be added together with its row.  A base without
   the ledger is the first enablement and allows the committed rows.
 
-A row that became too high does not fail: one worker may see only part of a
-module, so a lower count is no proof.  Lower or delete it by hand.
+A row whose module became clean fails in the test run itself: the guard asks for
+the row to be deleted once every test of the file ran and passed in one process.
+A row that is only too high does not fail; lower it by hand.
 """
 
 from __future__ import annotations

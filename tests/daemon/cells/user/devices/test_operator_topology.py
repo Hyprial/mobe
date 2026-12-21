@@ -26,7 +26,7 @@ Decisions:
   ``docs/design/owner-device-approval-process-topology-2026-12-09.md``.
 """
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
 import ast
 import os
 from pathlib import Path
@@ -43,6 +43,7 @@ from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.identity import IdentityTransactionLock, read_identity_snapshot
 from mobe.kernel import DaemonRequestError, hc_core_socket_path, ipc_errors, process_birth_identity, process_parent_pid
+from tests.support.actor_hosts import module_actor_host_registry
 from tests.daemon.cells.user.devices.test_device_operator import Application, approve, signed
 from tests.daemon.cells.user.test_login_recovery import commit
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
@@ -170,7 +171,7 @@ def _core(socket, tree):
 @pytest.fixture
 def topology(tmp_path, monkeypatch):
     commit(tmp_path / "o")
-    app = TopologyApplication(tmp_path / "o", LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    app = TopologyApplication(tmp_path / "o", LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     with IdentityTransactionLock.acquire(app.mobe_home):
         ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
     socket = hc_core_socket_path(app.mobe_home)

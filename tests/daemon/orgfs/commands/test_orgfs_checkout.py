@@ -17,6 +17,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.projection.checkout impor
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
 
+from tests.support.actor_hosts import module_actor_host_registry
+
 
 class _BlobStore:
     def __init__(self) -> None:
@@ -60,7 +62,7 @@ def _restore_checkout_permissions(tmp_path: Path):
 
 def _checkout(tmp_path: Path) -> tuple[LocalOrgFs, _BlobStore, str, CheckoutManager]:
     blobs = _BlobStore()
-    facade = LocalOrgFs(blobs=blobs, author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    facade = LocalOrgFs(blobs=blobs, author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     space_id = facade.create_space("shared").space_id
     root = tmp_path / "state" / "orgfs" / "spaces" / space_id / "checkout"
     return facade, blobs, space_id, CheckoutManager(facade, blobs, space_id, root)
