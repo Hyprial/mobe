@@ -15,6 +15,13 @@
  *   name, never calls `message.history`, subscribes to `documentId` via
  *   `daemon.subscribe`, emits zero history reads during silence, and reconciles
  *   on foreground return and tab switch.
+ * - The two zero-read windows of Test 1 open on events (#1695). The first opens
+ *   when the adopted conversation's own stream is posted, a history read after
+ *   it is answered and no read is in flight: the reads caused by the send belong
+ *   to the send. The second opens when a main-Agent poll has completed. That
+ *   store re-reads `agent.list` ten seconds after its last read by design
+ *   (`use-main-agent.ts`), so a 6-second window that starts there holds no poll
+ *   and any `agent.list` in it is a read the open chat must not make.
  * - Test 2 uses `startIpcDropProxy` (`dropMethod: 'message.send'`) to drop one
  *   real `message.send` IPC response, verifies unknown-result recovery without
  *   auto-resend or auto-lookup while switching to `other`, verifies manual
@@ -71,6 +78,7 @@ function attachRecorder(page, origin) {
   const receipts = [];
   const pageErrors = [];
   const requestTimes = new WeakMap();
+  const inFlight = new Map();
   page.on('pageerror', (error) => pageErrors.push(error.message));
   page.on('request', (request) => {
     const url = new URL(request.url());
@@ -88,7 +96,9 @@ function attachRecorder(page, origin) {
       method: decodeURIComponent(url.pathname.slice('/daemon/request/'.length)),
       params,
     });
+    if (posts.at(-1).method !== 'daemon.subscribe') inFlight.set(request, posts.at(-1).method);
   });
+  for (const end of ['requestfinished', 'requestfailed']) page.on(end, (request) => inFlight.delete(request));
   page.on('response', async (response) => {
     const url = new URL(response.url());
     if (url.origin !== origin || !url.pathname.startsWith('/daemon/request/')) return;
@@ -100,7 +110,29 @@ function attachRecorder(page, origin) {
       status: response.status(), body,
     });
   });
-  return { posts, receipts, pageErrors };
+  return { posts, receipts, pageErrors, inFlight };
+}
+
+const READS = ['conversations.list', 'conversations.history', 'agent.list', 'agent.cell.get'];
+
+function readsSettled(net) {
+  return ![...net.inFlight.values()].some((method) => READS.includes(method));
+}
+
+async function waitForAttachedChat(net, documentId) {
+  await waitFor(() => {
+    const attached = net.posts.find((entry) => entry.method === 'daemon.subscribe'
+      && entry.params?.conversationId === documentId);
+    return attached !== undefined && readsSettled(net)
+      && net.receipts.some((entry) => entry.method === 'conversations.history'
+        && entry.requestAtMs >= attached.atMs && entry.body?.ok === true);
+  }, 'the adopted conversation attached and its reads settled', 20_000);
+}
+
+async function waitForMainAgentPoll(net) {
+  const from = Date.now();
+  await waitFor(() => readsSettled(net) && net.receipts.some((entry) => entry.method === 'agent.list'
+    && entry.requestAtMs >= from), 'a completed main Agent poll', 20_000);
 }
 
 async function openChatApp(page, handoffPath, launchUrl) {
@@ -262,6 +294,9 @@ test('real-daemon 1:1 chat happy path, reply, sender label, SSE silence/reconcil
       assert.equal(await page.getByText('已发送').count(), 0);
       assert.equal(await page.getByText('历史尚未读取，这里只显示你刚发送的消息。').count(), 0);
 
+      const documentId = await documentIdOf(daemon.socketPath, agent, adoptedId);
+      assert.ok(documentId, 'documentId must be listed for adopted conversationId');
+      await waitForAttachedChat(net, documentId);
       const quietFrom = Date.now();
       await delay(7_000);
       const quietListCalls = net.posts.filter(
@@ -269,8 +304,6 @@ test('real-daemon 1:1 chat happy path, reply, sender label, SSE silence/reconcil
       );
       assert.equal(quietListCalls.length, 0);
 
-      const documentId = await documentIdOf(daemon.socketPath, agent, adoptedId);
-      assert.ok(documentId, 'documentId must be listed for adopted conversationId');
       const historyPage = await ipcCall(daemon.socketPath, 'conversations.history', {
         from: `user:u.${pairedUserId(OWNER)}`,
         conversationId: documentId,
@@ -321,7 +354,7 @@ test('real-daemon 1:1 chat happy path, reply, sender label, SSE silence/reconcil
         'second sent message settled in conversations.history',
         15_000,
       );
-      await delay(500);
+      await waitForMainAgentPoll(net);
       const silentFrom = Date.now();
       await delay(6_000);
       const silentPosts = net.posts.filter((entry) => entry.atMs >= silentFrom);

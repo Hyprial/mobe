@@ -310,6 +310,7 @@
 | KP-477 | E2E-001 本地诊断重启时丢失启动端点 | 待修夹具，保留单次启动语义，2026-12-21 |
 | KP-478 | API key 认证的 Claude 成员不加载 Channel，收件箱消息唤醒不了它 | 待测（真实 OAuth 下的主 Agent 唤醒未测），2026-12-21 |
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
+| KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5381,3 +5382,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待定版本来源。仓库里没有随 Codex 升级而变的版本记录：打包的 `migration-support-matrix.json` 只有 `0.155.1`，它记录迁移证据，不代表用户或 CI 使用的版本；CI 与安装脚本也不固定 Codex 版本。用它钉测试不会在升级时失败，所以没有添加这种测试。等有了可依据的版本来源，再加测试：版本变动时失败，并提示重新核对这些文件。
 - 依据。2026-12-21 在 macOS 隔离 home 中用真实 codex-cli 0.178.0 与本地假模型端点实测。修复前，跑一轮后停止再启动，报 `unprojected personality item turn_metadata_1.sqlite-wal`；修复后，同一 home 不作清理即可重启并再跑一轮，放入未知的 `turn_notes_1.sqlite` 仍被拒绝。Linux 与 Windows 上的 0.178.0 未测。
 - 负责人。main-agent 线（#1663）。
+
+## KP-484 Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败
+
+- 现象。2026-12-21，#1727 的 PR gate `50790492179`、pytest (1) 作业 `156741336446` 中，`tests/identity/devices/tailnet/discard/test_eligibility.py::test_discard_refusal_keeps_original_operation_recoverable[success]` 在 `w.enroll(h)` 处报 `TransportClientError: AUTHORITY_UNAVAILABLE`，抛出点是客户端 TLS 握手（`user/device/client/http.py:350`）。该分片 1 项失败、10,640 项通过。#1727 不改 Python 文件。与 KP-459 同文件，但用例和错误都不同。
+- 影响。偶发使 pytest 分片和 `gate` 失败。产品影响：未发现，超时在测试的服务端。
+- 规避。确认是同一用例、同一错误后，只重跑失败的分片。
+- 决定。已登记为偶发 CI 失败；保留原断言。
+- 依据。测试服务端 `LoopbackAuthority` 用 `accept_timeout=0.5` 限定接受连接和 TLS 握手，超时即关闭连接。在 macOS 上给客户端握手前加入延迟，各跑 3 次：0 秒和 0.3 秒全部通过，0.7 秒 3/3 以同一错误、同一行失败。不加延迟时整个文件连跑 3 次（每次 18 项）全部通过。CI 当时的实际延迟没有记录，所以该次失败由此引起是推断。
+- 修复方向。加大该夹具的握手等待；同目录之外还有用例使用 0.2 至 0.3 秒，修复时一并核对。
+- 负责人。Tailnet 凭据维护者（#1759）。

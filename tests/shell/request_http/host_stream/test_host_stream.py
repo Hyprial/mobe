@@ -20,6 +20,7 @@ from mobe.gui.request.request_http.bootstrap import gui
 from mobe.gui.request.request_http.server import RequestHttpServer
 from mobe.gui.request.request_http.streams import watch
 from mobe.kernel import canonical_user_uri, ipc_errors
+from mobe.kernel.impl.ipc import gui_host
 from tests.shell.request_http.rebind.support import (
     OTHER, OWNER, gui_config, install_daemon, list_result, new_host, write_home,
 )
@@ -457,3 +458,82 @@ def test_a_serving_host_keeps_its_binding_when_its_owner_returns_with_a_new_epoc
     finally:
         stop.set()
         watcher.join(5)
+
+
+def _user_targets(server):
+    return server._invoke("targets", "test", time.monotonic(), {"kind": "user"}, None)
+
+
+def _target_events(capsys):
+    lines = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
+    return [line for line in lines if line["event"].startswith("targets_")]
+
+
+def _first_read(daemon, happening):
+    """Serve ``targets``; ``happening`` runs while the daemon answers the first read."""
+
+    def answer(_params):
+        if calls_of(daemon, "targets") == 1:
+            happening()
+        return {"targets": []}
+
+    daemon.calls.clear()
+    daemon.handlers["targets"] = answer
+
+
+@pytest.mark.parametrize("lapse", ["catalog", "end"])
+def test_a_proof_that_lapses_during_target_discovery_is_replaced_by_the_probe_once(entry, capsys, lapse):
+    daemon, server, opener, host = entry
+    healthy(server, opener, daemon)
+    assert host.stream_proof() is not None
+    capsys.readouterr()
+
+    def happening():
+        opener.refuse = True
+        opener.streams[-1].queue.put(frame(daemon, 2, "catalog") if lapse == "catalog" else None)
+        assert settle(lambda: host.stream_proof() is None)
+
+    _first_read(daemon, happening)
+    answer = _user_targets(server)
+    assert answer.status == 200, answer.payload
+    assert calls_of(daemon, "targets") == 2
+    assert _target_events(capsys) == [{"event": "targets_retried", "reason": "proof-lapsed"}]
+
+
+@pytest.mark.parametrize(("change", "reason"), [("owner", "owner-changed"), ("revision", "identity-changed")])
+def test_a_real_change_during_target_discovery_is_still_refused(entry, capsys, change, reason):
+    daemon, server, opener, host = entry
+    healthy(server, opener, daemon)
+    capsys.readouterr()
+
+    def happening():
+        if change == "owner":
+            daemon.owner = OTHER
+        else:
+            host._identity_revision += 1
+
+    _first_read(daemon, happening)
+    with pytest.raises(ipc_errors.DaemonUnavailableError):
+        host("targets", {"kind": "user"}, socket_path=host.socket_path, timeout=5)
+    assert calls_of(daemon, "targets") == 1
+    assert _target_events(capsys) == [{"event": "targets_refused", "reason": reason}]
+
+
+@pytest.mark.parametrize(("method", "reason"), [("ping", "ping-timeout"), ("onboarding.status", "owner-check-timeout")])
+def test_a_timed_out_check_refuses_with_its_code_and_is_not_retried(entry, capsys, monkeypatch, method, reason):
+    daemon, server, opener, host = entry
+    healthy(server, opener, daemon)
+    monkeypatch.setattr(host, "stream_proof", lambda: None)
+    capsys.readouterr()
+    real = gui_host.daemon_request_once
+
+    def slow(name, *args, **kwargs):
+        if name == method:
+            raise ipc_errors.IpcTimeoutError("private detail")
+        return real(name, *args, **kwargs)
+
+    _first_read(daemon, lambda: monkeypatch.setattr(gui_host, "daemon_request_once", slow))
+    with pytest.raises(ipc_errors.DaemonUnavailableError):
+        host("targets", {"kind": "user"}, socket_path=host.socket_path, timeout=5)
+    assert calls_of(daemon, "targets") == 1
+    assert _target_events(capsys) == [{"event": "targets_refused", "reason": reason}]

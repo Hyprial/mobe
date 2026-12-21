@@ -283,7 +283,9 @@ meta 和 tree 的实例不需要这种订阅：它们的变化由 §2.1 的账�
    | `rollback-retired-session-refs` | 否 | 登记表在同一事务中先查出、再删除，返回受影响的 `actor`，可能多个 |
 
    其余完成事件由测试枚举。`changed=True` 而 `affected` 为空是缺陷：登记器做一次全量并计入兜底。`AgentDestroySettled` 今天就不属于这类事件，登记器也不处理已经不存在的 Agent，保持不变。
-3. **按 id 查找用现有的 `app.agents.get()`。**它已经接受 `a.` id，走内存索引。`_agent_for_id` 改用它，并核对返回的 `agent_id` 一致；不新建索引。
+3. **按 id 查找走内存索引，不经过 owner 与机器名的核对。**`AgentDirectoryFacade` 增加 `by_agent_id()`，读 `app.agents.get()` 所用的同一份内存投影，只返回 `agent_id` 完全一致的 Agent；不新建索引，不列目录。只有 `_agent_for_id` 使用它，不得用于路由或授权。
+
+   本条原先写的是直接改用 `app.agents.get()`，实现时发现不成立，已更正（#1665）。`get()` 经 `resolve_local_actor` 核对 `a.` id 的 owner 与机器名，今天的 `_agent_for_id` 没有这项核对。实测（真实 `AgentSessionDomains`，同一个 home 先后打开两次）：以 `alice`、`mac` 创建 Agent，再以另一个机器名或另一个 owner 打开，`list()` 仍列出它，`get(<a. id>)` 返回 `None`，`by_agent_id(<a. id>)` 能找到。改用 `get()` 会让这些 Agent 在机器改名后失去启动信息（由代码推断）。
 4. **新增单独的「变化的 cell」通知，不改 `on_index` 的签名。**运行时在发布新索引后，把自上次通知以来变化的 cell id 作为一个集合交给 `on_cells_changed` 的订阅者。登记器按**内容**判断要不要处理，不看版本号。
 
    - 不能比较 revision：`CellRuntime._merge` 会接受 revision 相同、`(updatedAtMs, 编码)` 更大的另一副本（`runtime/service.py:623-641`），成员或参数可能不同。
@@ -305,7 +307,7 @@ meta 和 tree 的实例不需要这种订阅：它们的变化由 §2.1 的账�
 6. **重试只重试欠下的。**登记器记住被推迟的 Agent，点名的变化不再因此升级为全量。目录读取失败时，欠下的是一次全量。
 7. **兜底要计数。**接上之后的全量核对若发现需要登记的 Agent，计数 `cell.reconcile_fallback_found` 并记下来源。
 
-**与独立审计的不同之处：**审计建议在 `domains.py` 停止通知、给两个 session-ref 命令补 Agent、让 `on_index` 带 cell id、只重试推迟的 Agent、`_agent_for_id` 用 `get()`。后两项照做。前三项有调整：过滤放在订阅处，理由见第 1 条；不带 Agent 的命令不止两个，见第 2 条；cell id 走单独的通知，见第 4 条。另外，只有 cell id 还不够：迁移落地的 Agent 可能还没有 cell，没有任何 cell id 能指向它，所以补了第 5 条的集合修订号。
+**与独立审计的不同之处：**审计建议在 `domains.py` 停止通知、给两个 session-ref 命令补 Agent、让 `on_index` 带 cell id、只重试推迟的 Agent、`_agent_for_id` 用 `get()`。只重试推迟的 Agent 照做，`get()` 改为 `by_agent_id()`，理由见第 3 条。前三项有调整：过滤放在订阅处，理由见第 1 条；不带 Agent 的命令不止两个，见第 2 条；cell id 走单独的通知，见第 4 条。另外，只有 cell id 还不够：迁移落地的 Agent 可能还没有 cell，没有任何 cell id 能指向它，所以补了第 5 条的集合修订号。
 
 #1654 在同一条事件路径上加入了目录提示。S-B 在它之后做，点名逻辑（`_mutated_actor`）两边共用一份。
 
@@ -363,6 +365,7 @@ S-A1 与 S-B 不改同一批文件，可以并行。提交通知、按块读取�
 - 远端副本的 revision 相同、`updatedAtMs` 更新、成员不同：该 Agent 每次通知恰好核对一次。内容相同、只有时间更新时，核对 0 次，写入 0 次。
 - 一个 Agent 一直失败时，其他 Agent 的变化仍各只核对 1 个。
 - 迁移落地的 Agent 没有 cell、也没有事件点名时，仍被登记，并计入兜底。
+- 按 id 查找：机器改名或 owner 变更之前创建的 Agent 仍能找到；未知 id 和已删除的 Agent 返回空；查找不列目录。
 
 ### 6.4 时间对照
 

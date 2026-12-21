@@ -62,7 +62,7 @@ def test_full_checks_the_sha_in_static_and_every_shard_and_binds_promoter():
     full = tree[FULL]
     assert full["run-name"] == "nightly-full ${{ inputs.sha || github.sha }}"
     assert policy.triggers(full)["workflow_dispatch"]["inputs"]["sha"]["required"] is False
-    for name in ("nightly-static", "nightly-pytest"):
+    for name in ("nightly-static", "nightly-pytest", "nightly-conformance"):
         checkout, check = full["jobs"][name]["steps"][:2]
         assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
         assert check["env"]["REQUESTED_SHA"] == "${{ inputs.sha }}"
@@ -77,7 +77,7 @@ def test_full_checks_the_sha_in_static_and_every_shard_and_binds_promoter():
     assert '--evidence "$EVIDENCE"' in admit["run"]
 
 
-@pytest.mark.parametrize("job", ["nightly-static", "nightly-pytest"])
+@pytest.mark.parametrize("job", ["nightly-static", "nightly-pytest", "nightly-conformance"])
 def test_full_checkout_runs_at_pinned_dev_sha_and_rejects_invalid_input(repo, job):
     work, git, commits = repo
     check = policy.tree_documents()[FULL]["jobs"][job]["steps"][1]
