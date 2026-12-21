@@ -68578,6 +68578,9 @@
                             "message": {
                               "type": "string"
                             },
+                            "reason": {
+                              "type": "string"
+                            },
                             "spaceId": {
                               "type": "string"
                             }
@@ -70179,6 +70182,9 @@
                             "message": {
                               "type": "string"
                             },
+                            "reason": {
+                              "type": "string"
+                            },
                             "spaceId": {
                               "type": "string"
                             }
@@ -70696,6 +70702,9 @@
                               "type": "string"
                             },
                             "message": {
+                              "type": "string"
+                            },
+                            "reason": {
                               "type": "string"
                             },
                             "spaceId": {
@@ -71836,6 +71845,9 @@
                               "type": "string"
                             },
                             "message": {
+                              "type": "string"
+                            },
+                            "reason": {
                               "type": "string"
                             },
                             "spaceId": {
@@ -74091,6 +74103,9 @@
                             "message": {
                               "type": "string"
                             },
+                            "reason": {
+                              "type": "string"
+                            },
                             "spaceId": {
                               "type": "string"
                             }
@@ -75497,6 +75512,9 @@
                               "type": "string"
                             },
                             "message": {
+                              "type": "string"
+                            },
+                            "reason": {
                               "type": "string"
                             },
                             "spaceId": {
@@ -77320,6 +77338,9 @@
                             "message": {
                               "type": "string"
                             },
+                            "reason": {
+                              "type": "string"
+                            },
                             "spaceId": {
                               "type": "string"
                             }
@@ -77980,6 +78001,9 @@
                               "type": "string"
                             },
                             "message": {
+                              "type": "string"
+                            },
+                            "reason": {
                               "type": "string"
                             },
                             "spaceId": {
@@ -78877,6 +78901,9 @@
                               "type": "string"
                             },
                             "message": {
+                              "type": "string"
+                            },
+                            "reason": {
                               "type": "string"
                             },
                             "spaceId": {
@@ -174361,6 +174388,9 @@
               "message": {
                 "type": "string"
               },
+              "reason": {
+                "type": "string"
+              },
               "spaceId": {
                 "type": "string"
               }
@@ -175314,6 +175344,9 @@
               "message": {
                 "type": "string"
               },
+              "reason": {
+                "type": "string"
+              },
               "spaceId": {
                 "type": "string"
               }
@@ -175721,6 +175754,9 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "reason": {
                 "type": "string"
               },
               "spaceId": {
@@ -176340,6 +176376,9 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "reason": {
                 "type": "string"
               },
               "spaceId": {
@@ -177587,6 +177626,9 @@
               "message": {
                 "type": "string"
               },
+              "reason": {
+                "type": "string"
+              },
               "spaceId": {
                 "type": "string"
               }
@@ -178038,6 +178080,9 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "reason": {
                 "type": "string"
               },
               "spaceId": {
@@ -179894,6 +179939,9 @@
               "message": {
                 "type": "string"
               },
+              "reason": {
+                "type": "string"
+              },
               "spaceId": {
                 "type": "string"
               }
@@ -180182,6 +180230,9 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "reason": {
                 "type": "string"
               },
               "spaceId": {
@@ -180851,6 +180902,9 @@
               "message": {
                 "type": "string"
               },
+              "reason": {
+                "type": "string"
+              },
               "spaceId": {
                 "type": "string"
               }
@@ -181446,6 +181500,9 @@
               "message": {
                 "type": "string"
               },
+              "reason": {
+                "type": "string"
+              },
               "spaceId": {
                 "type": "string"
               }
@@ -181580,6 +181637,9 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "reason": {
                 "type": "string"
               },
               "spaceId": {
