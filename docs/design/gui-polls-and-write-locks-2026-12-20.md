@@ -1,6 +1,6 @@
 # GUI 剩余轮询改为订阅，会话写入去掉全局锁
 
-2026-12-20 · #1541（父议题 #1540）· 设计已合入（#1549），#1542、#1545、#1546、#1547 已实现，#1543、#1550 实现中；2026-12-21 按实现与实测修订 · 决策：[轮询改订阅](../reference/decisions.md#d-gui-push-polls)、[会话写锁](../reference/decisions.md#d-conversation-write-lock)
+2026-12-20 · #1541（父议题 #1540）· 设计已合入（#1549），#1542、#1545、#1546、#1547 已实现，#1543、#1550 实现中；2026-12-21 按实现与实测修订，§A.3 随 #1655 再次修订 · 决策：[轮询改订阅](../reference/decisions.md#d-gui-push-polls)、[会话写锁](../reference/decisions.md#d-conversation-write-lock)
 
 负责人 2026-12-20：「三个轮询按你的建议去改，那两把锁看起来都可以按照 CRDT 的方法去掉？」本文先回答这个问题，再给出改法和切片。
 
@@ -68,12 +68,13 @@
 
 - **不终止流**（`catalog` 终止并强制重握手，所以不能复用）。
 - **合并：**每个订阅一个 `agents` 脏标记，像 `history` 一样在下一次唤醒时最多发一帧。
-- **订阅方显式请求才发（2026-12-21 修订）：**`daemon.subscribe` 增加可选布尔参数 `agents`，默认 `false`。只有带 `agents: true`、且走可调用 `agent.list` 的桌面 IPC 路径的订阅收到该帧；host 的内部订阅由 host 自己打开。手机 `mobile/stream` 不论参数一律为 `false`，bootstrap（无 owner）的 hub 不接 Agent 变更源。
+- **订阅方显式请求才发（2026-12-21 修订）：**`daemon.subscribe` 增加可选布尔参数 `agents`，默认 `false`。只有带 `agents: true`、且走可调用 `agent.list` 的桌面 IPC 路径的订阅收到该帧。host 的内部订阅只用帧判断流是否存活，有心跳就够，所以不请求 `agents`（2026-12-21 修订）。手机 `mobile/stream` 不论参数一律为 `false`，bootstrap（无 owner）的 hub 不接 Agent 变更源。
   - 原因：桌面 GUI 的解码器同样严格，遇到未知帧类型会断流；升级后仍在运行的旧页面也是如此。先由客户端声明能解码再发送，就没有合入顺序和版本错配问题。
   - #1543 只让解码器接受该帧，GUI 不请求；#1544 才发送 `agents: true`。
 - **为什么手机要在 daemon 侧关掉：**旧手机 App 内置的 GUI 解码器严格校验帧类型，遇到未知类型会断开重连，并在每次 Agent 活动时反复提示「更新中断」。手机没有 `agent.list`（不在 `MOBILE_WHITELIST`）。在编码器里丢帧会造成 `seq` 缺口，同样被判为无效。以后手机需要时，在 hello 中协商新能力再开启。
 - **唯一的目录修订号：**`agent.list` 的响应在读取时合成（`agents_registry.py:671-718`，`status/snapshots.py:80-115`）。
-  - **拥有方：**`core/app/composition/views.py` 中与 `AgentDirectoryFacade` 并列的 `AgentDirectoryRevision`。它持有进程内单调修订号，并为每个 Agent 记一份**规范化行摘要**。
+  - **拥有方：**`core/app/composition/agent_directory/` 中的 `AgentDirectoryRevision`（放进 `views.py` 会超过 1000 行上限）。它持有进程内单调修订号，并为每个 Agent 记一份**规范化行摘要**。摘要不含 `runState.lastActivityAtMs` 的数值，只保留它是否为空；顶层 `lastActiveAtMs` 在 GUI 中显示，保留数值。
+  - **按需运行（2026-12-21 修订）：**没有 `agents` 订阅者时，通知只置脏，不重算，定时器不装。首个订阅者加入时，先取得基线再发它的 `reset` 帧。这次等待有上界；超时则先发 `reset`，基线完成后补发一帧 `agents`。
   - **端口：**`core/runtime/ports` 中的 `AgentDirectoryNotice`，一个带可选 actor 参数的回调。各层只依赖这个端口，由 `core/app` 组合根注入；`core/domain` 与 `core/runtime` 不导入 `core/app`。
   - **重算不在 actor 回合内：**通知常在 actor 回合内到达，此时只置脏并唤醒，由拥有方在回合外合并重算，最多排队一次；重算随 daemon 关闭而停止，等待都有上界。重算与 `agent.list` 共用同一段行合成代码，但不触发任何写入。
   - **收到通知后：**拥有方只重算受影响 Agent 的规范化行（不带 actor 时重算全部），摘要变化才把修订号加一，并调用 `SubscriptionHub.agents_changed()`。
@@ -99,8 +100,8 @@
   - **daemon 外的变化**不由事件保证：共享凭据的链接与目标文件、Agent home 的修改时间（`activityHints.agentHomeMtimeMs`）。它们由操作者在文件系统中改动。GUI 在任何事件触发的读取、回到前台和显式刷新时得到新值，安全重读删除条件中的规范化比较也不包括这两项。
   - **一次 `agent.reset` 只发一帧：**reset 处理开始时在拥有方打开一个批次，期间的通知只记录受影响的 Agent，处理结束（含失败）时合并重算，最多加一次修订号、发一帧。位置是 `agents_admin/main_agent/reset.py` 的 `_reset_agent` 整个函数体（2026-12-21 与主 Agent 线核对）。批次可嵌套，只有最外层结束时发帧；重放的 reset 与预览过期的早退不改状态，不发帧。
   - **测试：**上表每一行一条测试，执行该写入后恰好一帧 `agents`；`changed=False` 与心跳刷新不发帧；一次 reset 只发一帧。实现时发现表外的输入，补进表和测试，不靠安全重读兜底。
-- **心跳过期定时器：**交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有阈值中最早的一个：各 Agent 的 `last_seen + ttl`、turn 超预算、权限等待过长、5 s 无进程联系，以及恢复投影的下一个时间阈值。不按 Agent 开线程。定时器由持有心跳表的 `AgentActor` 拥有；turn、权限等待与进程联系的阈值由回合外的重算交给它。`touch` 只会推迟截止时间，所以不逐次重排，到期时按最新截止时间重新设定；出现比已设定时间更早的截止时间时立即提前重排。到期命令投递给该 actor，在其回合内比较并上报，不做阻塞等待，符合 KP-213 与 actor-turn-audit。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，到期前已被 `touch` 推迟时不发，出现更早的截止时间时按新时间发出。
-- **安全重读是临时的：**GUI 在页面可见时保留 60 s 一次的安全重读，作为验收前的保险。删除条件：每种输入的测试都通过，并且真实 daemon 上按表逐项触发全部变更、持续 30 分钟的验收中，安全重读得到的目录与最近一次由事件触发的读取**规范化后从未不同**。规范化去掉随读取时间连续变化的字段：`heartbeatAgeSeconds`、`idleAgeMs`、`blockedAgeMs`，以及 `status` 文本中由这些年龄拼出的部分（改为比较不含年龄的状态类别），其余字段逐一比较。GUI 在测试构建中记录规范化后的差异，作为删除依据写入验收证据。满足后另开 PR 删除。删除前目录最长陈旧 60 s，删除后以事件延迟为准。
+- **心跳过期定时器：**交互式 Agent 12 s 无心跳就算离线，期间不写任何东西。daemon 用引擎已有的定时能力（`TimerService.send_after`，`core/engine/port/engine.py:20`）只保留**一个**定时器，指向所有阈值中最早的一个：各 Agent 的 `last_seen + ttl`、turn 超预算、权限等待过长、5 s 无进程联系。恢复状态不会只随时间改变，不占用阈值（2026-12-21 修订）。不按 Agent 开线程。定时器由持有心跳表的 `AgentActor` 拥有；turn、权限等待与进程联系的阈值由回合外的重算交给它；进程联系到期时，按最近一次联系时间重新设定，不重读该行。`touch` 只会推迟截止时间，所以不逐次重排，到期时按最新截止时间重新设定；出现比已设定时间更早的截止时间时立即提前重排。到期命令投递给该 actor，在其回合内比较并上报，不做阻塞等待，符合 KP-213 与 actor-turn-audit。测试用假时钟和假定时器，断言跨过 TTL 时恰好发出一帧 `agents`，到期前已被 `touch` 推迟时不发，出现更早的截止时间时按新时间发出。
+- **安全重读是临时的：**GUI 在页面可见时保留 60 s 一次的安全重读，作为验收前的保险。删除条件：每种输入的测试都通过，并且真实 daemon 上按表逐项触发全部变更、持续 30 分钟的验收中，安全重读得到的目录与最近一次由事件触发的读取**规范化后从未不同**。规范化去掉随读取时间连续变化的字段：`heartbeatAgeSeconds`、`idleAgeMs`、`blockedAgeMs`、`runState.lastActivityAtMs` 的数值（仍比较是否为空），以及 `status` 文本中由这些年龄拼出的部分（改为比较不含年龄的状态类别），其余字段逐一比较。GUI 在测试构建中记录规范化后的差异，作为删除依据写入验收证据。满足后另开 PR 删除。删除前目录最长陈旧 60 s，删除后以事件延迟为准。
 - **与主 Agent 线（#1534）的顺序：**生成的契约文件必然冲突。本切片在 #1534 合入后从 dev 重新生成。`agent.reset` 跨六个写入口（停止运行、移除 harness、清模型绑定、cell 更新、注册表保存、工作区），因此按上一条用批次合并为一帧。主 Agent 标记随注册表保存发出。
 
 ### A.4 GUI Agent 目录（#1544）
