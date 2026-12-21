@@ -220,7 +220,7 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
   const previewDestroy = ctx.ports?.agents.panel.previewDestroy;
   const destroy = ctx.ports?.agents.panel.destroy;
   const loadPreview = useMemo(() => (previewDestroy ? () => previewDestroy(agentId) : null), [previewDestroy, agentId]);
-  const { model, actions } = useAgentEditController({
+  const { model, actions, directoryDialog } = useAgentEditController({
     ...shared,
     mode: { kind: 'edit', agentId, ...(route.tab ? { tab: route.tab } : {}) },
     shell: facade,
@@ -253,6 +253,7 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
     <>
       <AgentEditView model={model} actions={{ ...actions, ...setup.action, onTryChat: tryChat, openingTrial }}
         entry={entry} focusTitle={route.focusTitle === true} />
+      {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
       {setup.dialog}
       {deleting && loadPreview && destroy ? (
         <DeleteAgentDialog

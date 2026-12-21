@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { keepCreatedEntry, useDirectoryApproval } from '../launch/prepare';
+import { useFirstStart } from '../launch/first-start';
 import { identifyAgent, startCreatedAgent, type CreatedAgent, type CreationResult } from '../launch/creation';
 import { writeNavigationValue } from '../../../../lib/navigation-state';
 import type { MobeLook } from '../../../../components/avatar';
@@ -473,7 +474,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     return false;
   }, [patch]);
 
-  const publish = useCallback(async () => {
+  const publish = useCallback(async (launch?: (cell: CellDocument) => Promise<void>) => {
     const { ports: write, modelPorts, shell, drafts: store } = inputRef.current;
     const s = stateRef.current;
     if (!active.current || agentId === null || s.base === null || !write?.cellUpdate || publishing.current || s.publish.state !== 'idle') return;
@@ -548,6 +549,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (seq !== loadSeq.current) return;
       inputRef.current.drafts?.clear(key);
       patch({ review: false, publish: IDLE, editor: null, responsibilityError: null, modelStatus: {} });
+      if (launch) return await launch(base);
       shell.toast(cellChanged || modelsChanged ? `已发布 · cell 版本 r${base.revision}` : '已发布');
       await load();
     } finally {
@@ -893,7 +895,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   };
 
   const canRename = creating || Boolean(ports?.rename && ports.cellUpdate && state.baseDisplayName !== null && !state.readOnlyStructure);
+  const firstStart = useFirstStart(input, state, approve, load);
   const actions: AgentEditActions = {
+    ...firstStart.actions,
     onTab: (tab) => patch({ tab }),
     ...(canRename ? { onName: (value: string) => patch({ displayName: value }) } : {}),
     ...(structureWritable && !state.readOnlyStructure ? {
@@ -953,6 +957,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       ...(!state.readOnlyStructure ? {
         onReview: () => patch({ review: true, editor: null }),
         onPublish: () => { void publish(); },
+        ...(state.review && firstStart.offer ? {
+          onPublishAndStart: () => { if (stateRef.current === state) void publish(firstStart.offer); },
+        } : {}),
       } : {}),
       onDiscard: discard,
     } : {}),
@@ -986,5 +993,6 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     onRetry: () => { void load(); },
   };
 
-  return { model: buildAgentEditViewModel(source), actions, directoryDialog, unconfirmed: state.unconfirmed };
+  const model = buildAgentEditViewModel(source);
+  return { model: { ...model, firstStart: firstStart.progress }, actions, directoryDialog, unconfirmed: state.unconfirmed };
 }
