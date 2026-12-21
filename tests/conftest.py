@@ -109,6 +109,7 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -135,20 +136,52 @@ def _warm_native_transport_runtime() -> None:
         return
     from mobe._core import actors
 
-    transport = actors.transport.Transport(
-        listen=[],
-        connect=[],
-        mode="peer",
-        lease_ms=30_000,
-        keep_alive=4,
-        connect_retry_initial_ms=500,
-        connect_retry_max_ms=8_000,
-        connect_retry_multiplier=2.0,
-        multicast_enabled=False,
-        gossip_enabled=False,
-        shared_memory=False,
-    )
-    transport.close()
+    def open_transport(**kwargs):
+        values = dict(
+            listen=[],
+            connect=[],
+            mode="peer",
+            lease_ms=30_000,
+            keep_alive=4,
+            connect_retry_initial_ms=500,
+            connect_retry_max_ms=8_000,
+            connect_retry_multiplier=2.0,
+            multicast_enabled=False,
+            gossip_enabled=False,
+            shared_memory=False,
+        )
+        values.update(kwargs)
+        return actors.transport.Transport(**values)
+
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    endpoint = f"tcp/127.0.0.1:{probe.getsockname()[1]}"
+    probe.close()
+    listener = None
+    client = None
+    registration = None
+    received = []
+    try:
+        listener = open_transport(listen=[endpoint])
+        registration = listener.subscribe(
+            "mobe/v1/inbox/actor/message",
+            lambda *_args: received.append(True),
+            0,
+        )
+        client = open_transport(connect=[endpoint])
+        client.put("mobe/v1/inbox/actor/message", b"warmup")
+        deadline = time.monotonic() + 1.0
+        while not received and time.monotonic() < deadline:
+            time.sleep(0.01)
+    except Exception:
+        pass
+    finally:
+        if registration is not None:
+            registration.close()
+        if client is not None:
+            client.close()
+        if listener is not None:
+            listener.close()
 
 
 _warm_native_transport_runtime()
