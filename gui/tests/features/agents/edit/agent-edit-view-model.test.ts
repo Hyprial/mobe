@@ -49,6 +49,15 @@ function snapshot(members: readonly { name: string; phase: string; lastError?: s
   return { members: members.map((member) => ({ role: 'harness', running: false, lastError: null, ...member })) } as unknown as CellSnapshot;
 }
 
+function directoryRow(main: boolean): NonNullable<AgentEditSource['agentDirectory']>[number] {
+  return {
+    actor: 'research', uri: 'agent:team:node:research', agentId: 'a.research', displayName: 'Research', owner: 'team',
+    host: 'node', provider: null, model: null, harness: null, preferredHarness: null, capabilities: [],
+    runState: { runtime: 'offline' }, cwd: null, homeMtimeMs: null, createdAtMs: null,
+    hasLastSessionId: null, lastActiveAtMs: null, main,
+  };
+}
+
 function source(overrides: Partial<AgentEditSource> = {}): AgentEditSource {
   const base = cell();
   return {
@@ -153,12 +162,25 @@ describe('agent edit view model', () => {
     const active = { harness: 'claude', mode: 'headless', model: 'opus' } as const;
     const model = buildAgentEditViewModel(source({
       editor: { kind: 'member', ref: 'lead' },
+      agentDirectory: [directoryRow(false)],
       modelEditor: { active, selection: { harness: 'pi', mode: 'interactive', model: 'group/work' }, saveBlocked: null },
     }));
     expect(model.editor).toMatchObject({
       kind: 'harness', ref: 'lead', displayName: 'lead · harness', harness: 'pi', mode: 'interactive', model: 'group/work', allow: 2, deny: 1, activeModel: active,
     });
     expect(buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'helper' } })).editor).toMatchObject({ allow: 0, deny: 0, activeModel: null });
+  });
+
+  it('gives no deny count unless the Agent is known to be an ordinary one', () => {
+    const editor = { kind: 'member', ref: 'lead' } as const;
+    const deny = (agentDirectory: AgentEditSource['agentDirectory']) =>
+      buildAgentEditViewModel(source({ editor, agentDirectory })).editor;
+    expect(deny([directoryRow(false)])).toMatchObject({ allow: 2, deny: 1 });
+    expect(deny([directoryRow(true)])).toMatchObject({ allow: 2, deny: null });
+    expect(deny(null)).toMatchObject({ allow: 2, deny: null });
+    expect(buildAgentEditViewModel(source({
+      editor, mode: { kind: 'create' }, agentId: null, agentDirectory: null,
+    })).editor).toMatchObject({ allow: 2, deny: 1 });
   });
 
   it('offers free adapters plus the member’s own and names who holds the rest', () => {

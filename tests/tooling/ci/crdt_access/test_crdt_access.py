@@ -117,6 +117,54 @@ def test_prune_shrinks_and_refuses_growth(repo: Path) -> None:
     assert gate.write_pruned(repo, base) == 1
 
 
+VERSIONED = "def f(fs):\n    fs.write_text(s, n, c, expect_version=v)\n"
+KINDED = "def f(fs):\n    fs.write_text(s, n, c, atomic_json=True)\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "moves", "violations"),
+    [
+        pytest.param({"a": WRITE}, {"b": WRITE}, 2, [], id="move"),
+        pytest.param({"a": WRITE * 2}, {"b": WRITE, "c": WRITE}, 4, [], id="split"),
+        pytest.param({"a": WRITE, "b": WRITE}, {"c": WRITE * 2}, 2, [], id="merge"),
+        pytest.param({"a": WRITE * 2}, {"a": WRITE, "b": WRITE}, 2, [], id="part of a file"),
+        pytest.param({"a": WRITE * 2}, {"b": WRITE}, 2, [], id="move and fix one"),
+        pytest.param({"a": WRITE}, {"b": WRITE * 2}, 0, ["ledger-growth"] * 2, id="move and add one"),
+        pytest.param({"a": WRITE}, {"a": WRITE, "b": WRITE}, 0, ["ledger-growth"] * 2, id="copy"),
+        pytest.param({"a": KINDED}, {"b": VERSIONED}, 0, ["ledger-growth"], id="one rule does not pay for the other"),
+    ],
+)
+def test_a_ledger_row_moves_between_files_without_net_growth(
+    repo: Path, before: dict, after: dict, moves: int, violations: list[str],
+) -> None:
+    def state(files: dict) -> None:
+        for name in "abc":
+            write(repo, f"src/mobe/core/{name}.py", files.get(name, ""))
+
+    state(before)
+    counts, _ = gate.ledger_counts(gate.scan(repo))
+    write(repo, gate.BASELINE_RELATIVE_PATH, gate.render(counts))
+    base = commit(repo)
+    state(after)
+    assert gate.write_pruned(repo, base) == (1 if violations else 0)
+    counts, _ = gate.ledger_counts(gate.scan(repo))
+    write(repo, gate.BASELINE_RELATIVE_PATH, gate.render(counts))
+    report = gate.check(repo, base)
+    assert kinds(report) == violations
+    assert len(report["moved"]) == moves
+
+
+def test_a_moved_row_is_printed_and_passes(repo: Path, capsys) -> None:
+    write(repo, HANDLER, WRITE)
+    ledger(repo, r2=1, r3=1)
+    base = commit(repo)
+    write(repo, HANDLER, "")
+    write(repo, "src/mobe/core/domain/moved.py", WRITE)
+    assert gate.main(["--root", str(repo), "--base-ref", base, "--write-pruned-baseline"]) == 0
+    assert gate.main(["--root", str(repo), "--base-ref", base]) == 0
+    assert "::notice file=src/mobe/core/domain/moved.py" in capsys.readouterr().out
+
+
 def test_a_text_exception_covers_its_count_and_function_only(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate, "TEXT_WRITES", {(HANDLER, "f"): 1})
     text = "def f(fs):\n    fs.write_text(s, n, c, expect_version=v)\n"

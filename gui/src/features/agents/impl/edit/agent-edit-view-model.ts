@@ -11,6 +11,8 @@
  *   route only when an adapter member exists.
  * - Adapter candidates are the free adapters plus the one this member already holds; occupied rows name the agent that
  *   holds an adapter, or 「本 Agent 的另一个成员」 when another member of this draft holds it.
+ * - The deny count is the cell document's. The daemon waives the seeded deny rules for the main Agent (#1652), so a
+ *   non-zero count is given only when the Agent is known not to be main; otherwise it is null and not shown.
  * - Connection options follow the daemon's routing rule without copying the parser: `user` goes to an adapter member,
  *   `done` / `ask` go to another harness member. The daemon still decides validity on publish.
  */
@@ -120,7 +122,7 @@ export type AgentEditEditor =
       readonly modelSaveBlocked: string | null;
       readonly activeModel: AgentModelConfiguration | null;
       readonly allow: number;
-      readonly deny: number;
+      readonly deny: number | null;
       readonly runtime: HarnessRuntime;
       readonly lastError: string | null;
     }
@@ -291,6 +293,17 @@ function ruleCount(data: Readonly<Record<string, unknown>> | null, key: string):
   return Array.isArray(value) ? value.length : 0;
 }
 
+function denyCount(source: AgentEditSource, data: Readonly<Record<string, unknown>> | null): number | null {
+  const count = ruleCount(data, 'deny');
+  if (count === 0 || source.mode.kind === 'create') return count;
+  return directoryAgent(source)?.main === false ? count : null;
+}
+
+function directoryAgent(source: AgentEditSource): AgentDirectoryRow | null {
+  if (source.agentId === null) return null;
+  return source.agentDirectory?.find((agent) => agent.agentId === source.agentId || agent.actor === source.agentId) ?? null;
+}
+
 /** Display label of a harness kind; unknown kinds show as written and a missing kind as 本机默认. */
 export function harnessKindLabel(kind: string | null): string {
   if (kind === null) return '本机默认';
@@ -417,7 +430,7 @@ function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[])
     activeModel: source.modelEditor?.active ?? null,
     modelSaveBlocked: source.modelEditor?.saveBlocked ?? null,
     allow: ruleCount(member.data, 'allow'),
-    deny: ruleCount(member.data, 'deny'),
+    deny: denyCount(source, member.data),
     runtime: row?.runtime ?? 'uncreated',
     lastError: row?.lastError ?? null,
   };
@@ -452,9 +465,7 @@ function diffExtra(source: AgentEditSource): DiffExtra {
 export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewModel {
   const { draft, snapshot } = source;
   const entry = effectiveEntry(draft);
-  const selfRef = source.agentId === null ? null : source.agentDirectory?.find(
-    (agent) => agent.agentId === source.agentId || agent.actor === source.agentId,
-  )?.uri ?? null;
+  const selfRef = directoryAgent(source)?.uri ?? null;
   const harness = draft.members
     .filter((member) => member.role === HARNESS_ROLE)
     .map((member): HarnessMemberRow => {

@@ -344,8 +344,8 @@ const REVIEW_CASES = [
     '{ ...(capabilities ?? {}), ...connectedCapabilities } /* { ...connectedCapabilities, ...(capabilities ?? {}) } */', 'mobile-override-not-applied'),
   mutation('review-M2-shell-projection', MOBILE, 'capabilities: connectedBinding.capabilities,',
     'capabilities: undefined,', 'mobile-override-not-applied'),
-  mutation('review-M2-provider-value', 'gui/src/App.tsx', '<GuiCapabilitiesProvider value={effectiveCapabilities}>',
-    '<GuiCapabilitiesProvider value={connectedCapabilities}>', 'mobile-override-not-applied'),
+  mutation('review-M2-provider-value', 'gui/src/App.tsx', '<GuiCapabilitiesProvider value={effectiveCapabilities}',
+    '<GuiCapabilitiesProvider value={connectedCapabilities}', 'mobile-override-not-applied'),
   mutation('review-M2-opaque-projection-return', MOBILE, '  const snapshot = Object.freeze({',
     '  if (ownerScope) return someProjection;\n  const snapshot = Object.freeze({', 'mobile-first-run-invalid'),
   mutation('review-M3-provider-keys', 'gui/src/app/routes/device.tsx', "'provider-keys': Boolean(ports.providers),",
@@ -399,7 +399,7 @@ for (const item of [...NEGATIVE_CASES, ...REVIEW_CASES]) {
       if (item.target === undefined) {
         rmSync(targetPath);
       } else {
-        const original = readFileSync(targetPath, 'utf8');
+        const original = readFileSync(targetPath, 'utf8').replaceAll('\r\n', '\n');
         assert.ok(original.includes(item.target), `target snippet missing in ${item.relPath}`);
         writeFileSync(targetPath, original.replaceAll(item.target, item.replacement), 'utf8');
       }

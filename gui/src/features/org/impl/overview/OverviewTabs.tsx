@@ -14,15 +14,16 @@ import { agentAvatarKey, personAvatarKey } from './use-org-overview-controller';
 
 type Avatars = ReadonlyMap<AvatarKey, ResolvedAvatar>;
 
-function MessageButton({ name, target, onMessage }: {
+function MessageButton({ name, target, pending = false, onMessage }: {
   readonly name: string;
   readonly target: string | null | undefined;
+  readonly pending?: boolean;
   readonly onMessage?: (targetUri: string | undefined) => void;
 }) {
   if (target === null || !onMessage) return null;
   if (target === undefined) return <span>成员身份尚未核验，暂时无法私聊</span>;
   return (
-    <Button variant="secondary" size="sm" aria-label={`给 ${name} 发消息`} onClick={() => onMessage(target)}>
+    <Button variant="secondary" size="sm" loading={pending} aria-label={`给 ${name} 发消息`} onClick={() => onMessage(target)}>
       发消息
     </Button>
   );
@@ -43,7 +44,7 @@ function PersonRows({ people, avatars, onMessage }: {
               leading={<Avatar subject={{ kind: 'person', name: person.name, look: avatar?.look ?? null, image: avatar?.image ?? null }} size={32} decorative />}
               title={person.name}
               subtitle={person.isMe ? `${person.subtitle} · 我` : person.subtitle}
-              trailing={<MessageButton name={person.name} target={person.target} onMessage={onMessage} />}
+              trailing={<MessageButton name={person.name} target={person.target} pending={person.chatPending} onMessage={onMessage} />}
             />
           </li>
         );
