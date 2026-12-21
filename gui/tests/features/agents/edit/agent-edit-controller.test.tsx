@@ -74,6 +74,20 @@ describe('edit controller against the Contract Mock', () => {
     await waitFor(() => expect(result.current.model.members.harness.map(m => m.runtime)).toEqual(['online', 'uncreated']));
   });
 
+  it('keeps the existing harness as entry when adding another harness to a cell without cell.entry', async () => {
+    const cell = cellAt(4);
+    const { result, drafts } = harness({
+      ports: { cellGet: async () => got(cell), cellUpdate: vi.fn() },
+      modelPorts: { readMember: vi.fn(), configureMember: vi.fn() },
+    });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+
+    act(() => result.current.actions.onAddHarness?.());
+
+    expect(result.current.model.members.entry).toEqual({ value: 'lead', options: ['lead', 'harness'] });
+    expect(drafts.get('agent:a.lead')?.draft.entry).toBe('lead');
+  });
+
   it('loads the cell, adds a platform member, reviews and publishes to the next revision', async () => {
     const ports = await mockPorts({ scenario: 'success' });
     const { result, shell, drafts } = harness({ mode: { kind: 'edit', agentId: 'worker' }, ports: ports.edit, drafts: ports.drafts });

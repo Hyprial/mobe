@@ -43,10 +43,10 @@ async function exercise(page, socketPath, name, withDuty) {
   await openContacts(page);
   await page.locator('[data-contacts-group="agents"]').getByText(name, { exact: true }).click();
   await button('编辑资料').click();
-  await tab('成员');
+  await tab('运行');
   await selectEntry('alpha');
   if (withDuty) {
-    await tab('基础信息');
+    await tab('身份');
     await page.getByRole('textbox', { name: /职责/ }).fill('核对回执');
   }
   await button('检查并发布').click();
@@ -58,7 +58,7 @@ async function exercise(page, socketPath, name, withDuty) {
   assert.equal((await getCell()).revision, base.revision);
   await button('检查并发布').click();
   await publish('alpha', 1);
-  await tab('成员');
+  await tab('运行');
   await selectEntry('bravo');
   await button('检查并发布').click();
   await page.getByText('alpha → bravo', { exact: true }).waitFor();
@@ -69,7 +69,7 @@ async function exercise(page, socketPath, name, withDuty) {
   assert.equal(updates.length, 2);
   if (withDuty) {
     await button('返回修改').click();
-    await tab('成员');
+    await tab('运行');
     await selectEntry('alpha');
     await page.getByText('bravo', { exact: true }).click();
     await button('移除成员').click();

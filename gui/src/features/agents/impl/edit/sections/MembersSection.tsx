@@ -8,36 +8,41 @@
 import { useId } from 'react';
 import { Button, Chip, ListRow, Select } from '../../../../../components/primitives';
 import { RUNTIME_LABEL, type AgentEditActions, type AgentEditViewModel } from '../agent-edit-view-model';
+import { RunSection } from './RunSection';
 
 export interface MembersSectionProps {
   readonly creating: boolean;
   readonly members: AgentEditViewModel['members'];
+  readonly run: AgentEditViewModel['run'];
   readonly readOnlyStructure: boolean;
-  readonly actions: Pick<AgentEditActions, 'onAddHarness' | 'onAddAdapter' | 'onOpenMember' | 'onSetEntry'>;
+  readonly actions: Pick<AgentEditActions, 'onAddHarness' | 'onOpenMember' | 'onSetEntry' | 'onCwd' | 'onStartAfterCreate' | 'onOpenDevice'>;
 }
 
-export function MembersSection({ creating, members, readOnlyStructure, actions }: MembersSectionProps) {
+export function MembersSection({ creating, members, run, readOnlyStructure, actions }: MembersSectionProps) {
   const id = useId();
-  const memberName = (ref: string) => ref === members.selfRef ? 'Agent 本体' : ref;
+  const memberName = (ref: string) => {
+    const row = members.harness.find((item) => item.ref === ref);
+    return row?.isDefault ? '默认 harness' : `附加 harness · ${row?.displayName ?? ref}`;
+  };
   const hasEntry = members.harness.some((row) => row.isEntry);
   const description = (row: AgentEditViewModel['members']['harness'][number]) => {
-    const optional = row.ref === members.selfRef && !row.isEntry && hasEntry;
+    const optional = row.isDefault && !row.isEntry && hasEntry;
     const model = row.model ?? (optional ? '非入口，可稍后配置' : '未选模型');
     return [row.kindLabel, model, row.lastError].filter(Boolean).join(' · ');
   };
-  const { onAddHarness, onAddAdapter, onOpenMember, onSetEntry } = readOnlyStructure ? {} : actions;
+  const { onAddHarness, onOpenMember, onSetEntry } = readOnlyStructure ? {} : actions;
   return (
     <div className="agent-edit__section">
       <p className="agent-edit__lead">
         {creating && members.harness.length === 1
-          ? '创建后会列出 Agent 本体。你添加的成员先接收消息，无需再为本体选模型。'
-          : '入口成员先接收消息，再按消息流向交给其他成员。平台接入负责连接外部平台。'}
+          ? '创建后会列出默认 harness。附加 harness 先接收消息，无需再为默认 harness 选模型。'
+          : '入口成员先接收消息，再按消息流向交给其他成员。'}
       </p>
       <section className="agent-edit__group" aria-labelledby={`${id}-harness`}>
-        <h2 id={`${id}-harness`} className="agent-edit__group-title">运行</h2>
+        <h2 id={`${id}-harness`} className="agent-edit__group-title">harness</h2>
         {members.harness.length === 0 ? (
           <p className="agent-edit__empty">
-            {creating ? '创建后可为 Agent 本体选模型，也可以现在添加成员。' : '还没有 harness 成员'}
+            {creating ? '创建后可为默认 harness 选模型，也可以现在添加附加 harness。' : '还没有 harness'}
           </p>
         ) : null}
         {members.harness.map((row) => (
@@ -46,12 +51,12 @@ export function MembersSection({ creating, members, readOnlyStructure, actions }
             title={memberName(row.ref)}
             subtitle={description(row)}
             meta={<span className={`agent-edit__runtime agent-edit__runtime--${row.runtime}`}>{RUNTIME_LABEL[row.runtime]}</span>}
-            leading={<Chip label={row.isEntry ? 'harness · 入口' : 'harness'} />}
+            leading={<Chip label={`${row.isDefault ? '默认 harness' : '附加 harness'}${row.isEntry ? ' · 入口' : ''}`} />}
             onClick={onOpenMember ? () => onOpenMember(row.ref) : undefined}
           />
         ))}
         {onAddHarness ? (
-          <Button variant="ghost" size="sm" onClick={onAddHarness}>＋ 添加 harness 成员</Button>
+          <Button variant="ghost" size="sm" onClick={onAddHarness}>＋ 添加 harness</Button>
         ) : null}
       </section>
       {members.entry && onSetEntry ? (
@@ -69,22 +74,7 @@ export function MembersSection({ creating, members, readOnlyStructure, actions }
           />
         </section>
       ) : null}
-      <section className="agent-edit__group" aria-labelledby={`${id}-adapters`}>
-        <h2 id={`${id}-adapters`} className="agent-edit__group-title">平台接入</h2>
-        {members.adapters.length === 0 ? <p className="agent-edit__empty">还没有平台接入</p> : null}
-        {members.adapters.map((row) => (
-          <ListRow
-            key={row.ref}
-            title={row.ref}
-            subtitle={`${row.adapterName} · ${row.route ?? '默认路由'}${row.online === false ? ' · 离线' : ''}`}
-            leading={<Chip label="平台接入" />}
-            onClick={onOpenMember ? () => onOpenMember(row.ref) : undefined}
-          />
-        ))}
-        {onAddAdapter ? (
-          <Button variant="ghost" size="sm" onClick={onAddAdapter}>＋ 添加平台接入</Button>
-        ) : null}
-      </section>
+      <RunSection run={run} actions={actions} />
     </div>
   );
 }

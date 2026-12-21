@@ -42,10 +42,9 @@ export type HarnessRuntime = 'online' | 'uncreated' | 'starting' | 'ready' | 'st
 export type { ConnectionTrigger } from './cell-draft';
 
 export const EDIT_TABS: readonly { readonly id: AgentEditTab; readonly label: string }[] = [
-  { id: 'basics', label: '基础信息' },
-  { id: 'members', label: '成员' },
-  { id: 'flow', label: '消息流向' },
-  { id: 'run', label: '运行' },
+  { id: 'basics', label: '身份' },
+  { id: 'members', label: '运行' },
+  { id: 'flow', label: '平台接入' },
 ];
 
 export const HARNESS_KINDS: readonly { readonly id: AgentModelHarness; readonly label: string }[] = [
@@ -73,9 +72,11 @@ export interface AdapterInfo {
 
 export interface HarnessMemberRow {
   readonly ref: string;
+  readonly displayName: string;
   readonly kind: string | null;
   readonly kindLabel: string;
   readonly model: string | null;
+  readonly isDefault: boolean;
   readonly isEntry: boolean;
   readonly runtime: HarnessRuntime;
   readonly lastError: string | null;
@@ -112,6 +113,7 @@ export type AgentEditEditor =
   | {
       readonly kind: 'harness';
       readonly ref: string;
+      readonly displayName: string;
       readonly harness: string | null;
       readonly model: string | null;
       readonly mode: AgentModelMode;
@@ -408,6 +410,7 @@ function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[])
   return {
     kind: 'harness',
     ref: member.ref,
+    displayName: row?.isDefault ? `${row.displayName} · ${row.kindLabel}` : `${member.ref} · harness`,
     harness: source.modelEditor?.selection?.harness ?? stringField(member.data, 'kind'),
     model: source.modelEditor?.selection?.model ?? stringField(member.data, 'model'),
     mode: source.modelEditor?.selection?.mode ?? 'headless',
@@ -449,6 +452,9 @@ function diffExtra(source: AgentEditSource): DiffExtra {
 export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewModel {
   const { draft, snapshot } = source;
   const entry = effectiveEntry(draft);
+  const selfRef = source.agentId === null ? null : source.agentDirectory?.find(
+    (agent) => agent.agentId === source.agentId || agent.actor === source.agentId,
+  )?.uri ?? null;
   const harness = draft.members
     .filter((member) => member.role === HARNESS_ROLE)
     .map((member): HarnessMemberRow => {
@@ -457,11 +463,14 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
       const runtime = phase === 'uncreated' && source.onlineMembers?.includes(member.ref) ? 'online' : phase;
       const selection = source.modelEdits?.[member.ref];
       const kind = selection?.harness ?? stringField(member.data, 'kind');
+      const isDefault = member.ref === selfRef || (source.mode.kind === 'create' && harnessRefs(draft)[0] === member.ref);
       return {
         ref: member.ref,
+        displayName: isDefault ? '默认 harness' : member.ref,
         kind,
         kindLabel: harnessKindLabel(kind),
         model: selection ? (selection.model.trim() || null) : stringField(member.data, 'model'),
+        isDefault,
         isEntry: member.ref === entry,
         runtime,
         lastError: runtime === 'failed' ? live?.lastError ?? null : null,
@@ -508,9 +517,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     },
     members: {
       harness,
-      selfRef: source.agentId === null ? null : source.agentDirectory?.find(
-        (agent) => agent.agentId === source.agentId || agent.actor === source.agentId,
-      )?.uri ?? null,
+      selfRef,
       adapters,
       entry: refs.length >= 2 ? { value: entry, options: refs } : null,
     },

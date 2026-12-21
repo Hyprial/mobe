@@ -190,6 +190,14 @@ export function addMember(draft: CellDraft, member: MemberDraft): CellDraft {
   return { ...draft, members: [...draft.members, member] };
 }
 
+export function addHarnessMember(draft: CellDraft, member: MemberDraft): CellDraft {
+  const currentHarness = harnessRefs(draft);
+  return {
+    ...addMember(draft, member),
+    ...(draft.entry === null && currentHarness.length > 0 ? { entry: currentHarness[0]! } : {}),
+  };
+}
+
 export function setMemberData(draft: CellDraft, ref: string, patch: Readonly<Record<string, unknown>>): CellDraft {
   return {
     ...draft,

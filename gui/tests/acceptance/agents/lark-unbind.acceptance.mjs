@@ -76,7 +76,7 @@ async function runLarkUnbindBrowser(gui, daemon, evidenceDir, { adapter, expecte
     assert.equal(await readBinding(), expected);
     const panel = await openAgent(expectedName, adapter);
     await panel.getByRole('button', { name: '编辑资料', exact: true }).click();
-    await editor.getByRole('tab', { name: '成员', exact: true }).click();
+    await editor.getByRole('tab', { name: '平台接入', exact: true }).click();
     await platforms.getByRole('button').filter({ hasText: adapter }).click();
     const dialog = page.getByRole('dialog', { name: `平台接入 ${adapter}`, exact: true });
     await dialog.getByRole('button', { name: '移除成员', exact: true }).click();
@@ -180,7 +180,7 @@ async function runLarkUnbindBrowser(gui, daemon, evidenceDir, { adapter, expecte
     ]);
     assert.equal(adapterList.status(), 200);
     await adapterList.finished();
-    await editor.getByRole('tab', { name: '成员', exact: true }).click();
+    await editor.getByRole('tab', { name: '平台接入', exact: true }).click();
     await platforms.getByRole('button', { name: '＋ 添加平台接入', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '平台接入 adapter', exact: true });
     const holderScreenshot = join(evidenceDir, 'lark-unbind-third-holder.png');
