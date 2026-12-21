@@ -51,12 +51,13 @@
 #   reloaded from disk and the drained commands rerun once, one at a time and
 #   unbatched, so only commands that fail on their own get an error (lead
 #   ruling 2026-12-21).
-# - G3: ``write_text_stored`` is the internal form of ``write_text`` whose
-#   reply is ``StoredWrite(info, text)``.  After the durable commit the
+# - G3: ``write_text_stored`` implements the port capability
+#   ``StoredWrites`` (core/runtime/ports/storage.py); ``LocalOrgFs`` decides
+#   when it is advertised.  Its reply is ``StoredWrite(version, text)``.  After the durable commit the
 #   worker rebuilds the document from the store alone and answers its text
 #   only when it equals the live document; otherwise ``text`` is None and the
-#   caller falls back to a real durable read.  ``NodeInfo`` and every
-#   published shape stay unchanged.
+#   caller falls back to a real durable read.  ``NodeInfo`` and every wire
+#   shape stay unchanged.
 # - The batch's one publication (produced by ``_flush_batch``) rides on the
 #   first drained command that holds a post-commit effect reservation; with
 #   none, it is dropped exactly as a lone command without a reservation drops
@@ -93,25 +94,17 @@ from mobe.kernel import EffectCompleted, EffectRequest
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
-    NodeInfo,
     OrgFsError)
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
+from mobe.core.runtime.ports import StoredWrite, StoredWrites
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _InviteMember, _LoadSpace, _Mkdir, _Move, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText
 
 BATCH_MAX_COMMANDS = 32
 BATCH_MAX_BYTES = 4 * 1024 * 1024
-
-
-@dataclass(frozen=True, slots=True)
-class StoredWrite:
-    """``write_text_stored`` reply: the node and its verified stored text, or None."""
-
-    info: NodeInfo
-    text: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +127,7 @@ def _payload_bytes(operation: _WriteText) -> int:
     return len(operation.content.encode("utf-8"))
 
 
-class FacadeSpaceState:
+class FacadeSpaceState(StoredWrites):
     """Responsibility methods on the sole LocalOrgFs state host.
 
     This class never constructs, copies, or persists an independent host.
@@ -515,7 +508,7 @@ class FacadeSpaceState:
             return outcome, effects
         info = outcome.value
         text = self._stored_text(registry, info.doc_id) if info.doc_id else None
-        return _SpaceStateOutcome(value=StoredWrite(info, text)), effects
+        return _SpaceStateOutcome(value=StoredWrite(info.version, text)), effects
 
 
     def _cancel_command_effect(self, command: _SpaceStateCommand) -> None:
@@ -675,10 +668,10 @@ class FacadeSpaceState:
     def write_text_stored(
         self, space_id: str, node: Any, content: str, **options: Any
     ) -> StoredWrite:
-        """``write_text`` whose reply carries the durably stored text (internal, G3)."""
+        """``write_text`` whose reply carries the durably stored text (``StoredWrites``)."""
 
         if getattr(self._space_state_context, "running", False):
-            return StoredWrite(self.write_text(space_id, node, content, **options), None)
+            return StoredWrite(self.write_text(space_id, node, content, **options).version, None)
         plain = self._make_space_operation(
             type(self).write_text, (space_id, node, content), options
         )

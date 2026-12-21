@@ -5,10 +5,13 @@
 #   read-back after the write.
 # - The fallback tests use a facade proxy without ``write_text_stored`` (what
 #   every fake looks like), a forwarding wrapper that intercepts
-#   ``write_text``, a seam replacing ``write_text`` on the instance, and a
-#   reply whose verification found no match (``_stored_text`` answering
-#   None): each must do the real read, and the wrapper or seam must see the
+#   ``write_text``, a seam replacing ``write_text`` on the instance, a
+#   subclass overriding it, a patch of the facade class itself, and a reply
+#   whose verification found no match (``_stored_text`` answering None): each
+#   must do the real read, and the wrapper, seam or override must see the
 #   write.
+# - The overrides use ``functools.wraps`` because the space worker runs
+#   ``type(facade).write_text.__wrapped__``; each counts caller-side calls.
 # - "Process exit after the durable commit, before the reply" is the reply
 #   lost after a durable write: the caller sees a failure, the process is
 #   reopened, and the retry with the same entry ids finds every key stored and
@@ -16,6 +19,8 @@
 """G3: the write reply carries the stored text, verified against the durable store."""
 
 from __future__ import annotations
+
+import functools
 
 import pytest
 
@@ -25,8 +30,7 @@ from mobe.core.domain.messaging.conversations.record.blocks import (
     update_blocks,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
-
-
+from mobe.core.runtime.ports import StoredWrites
 
 CONVERSATION = "c.batchstoredaaaaaaaaaaaaaaaaa"
 
@@ -75,7 +79,7 @@ def test_write_text_stored_answers_the_durable_text(tmp_path, runtime) -> None:
     space = rt.facade.create_space("stored").space_id
     reply = rt.facade.write_text_stored(space, "notes.md", "hello")
     assert reply.text == "hello"
-    assert reply.info.version == rt.facade.read_text(space, "notes.md")[1]
+    assert reply.version == rt.facade.read_text(space, "notes.md")[1]
 
 
 def test_update_blocks_uses_the_stored_reply_and_skips_its_read(tmp_path, runtime, monkeypatch) -> None:
@@ -188,3 +192,42 @@ def test_a_seam_replacing_write_text_is_never_bypassed_and_reads_back(
     assert stored == {"m1": "one", "m2": "two"}
     assert len(seen) == 1
     assert reads.count == 2
+
+
+def _counting_override(base, seen):
+    @functools.wraps(base)
+    def write_text(self, *args, **kwargs):
+        seen.append(args)
+        return base(self, *args, **kwargs)
+
+    return write_text
+
+
+@pytest.mark.parametrize("override", ["subclass", "class-patch"])
+def test_a_class_level_write_text_override_is_never_bypassed_and_reads_back(
+    tmp_path, runtime, monkeypatch, override,
+) -> None:
+    rt = runtime(tmp_path / "home")
+    space = rt.facade.create_space("stored").space_id
+    update_blocks(rt.facade, space, CONVERSATION, _add("m1", "one"))
+    seen = []
+    facade_class = type(rt.facade)
+    replacement = _counting_override(facade_class.write_text, seen)
+    if override == "subclass":
+        rt.facade.__class__ = type("Overriding", (facade_class,), {"write_text": replacement})
+    else:
+        monkeypatch.setattr(facade_class, "write_text", replacement)
+    reads = _Reads(rt.facade, monkeypatch)
+    stored = update_blocks(rt.facade, space, CONVERSATION, _add("m2", "two"))
+    assert stored == {"m1": "one", "m2": "two"}
+    assert len(seen) == 1
+    assert reads.count == 2
+
+
+def test_only_an_unmodified_facade_advertises_stored_writes(tmp_path, runtime, monkeypatch) -> None:
+    rt = runtime(tmp_path / "home")
+    assert isinstance(rt.facade, StoredWrites)
+    assert rt.facade.stored_writes_available()
+    assert not isinstance(_Forwarding(rt.facade), StoredWrites)
+    monkeypatch.setattr(rt.facade, "write_text", lambda *a, **k: None)
+    assert not rt.facade.stored_writes_available()

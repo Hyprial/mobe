@@ -45,16 +45,14 @@
 #   of jitter) within ADMISSION_DEADLINE_SECONDS of holding the slot, stopped
 #   at once on _effect_closed; after the budget the last resource-exhausted is
 #   raised unchanged.
-# Stored-value reply (#1550 G3, design §B.5 item 6): when the facade offers
-# ``write_text_stored`` the write's reply carries the text the space actor
+# Stored-value reply (#1550 G3, design §B.5 item 6): when the store has the
+# port capability ``StoredWrites`` and says it is available, the reply carries the text the space actor
 # rebuilt from the durable store after the commit, so the caller checks its
 # written keys against that text and skips its own read round trip.  A reply
-# without text, or a facade without the method (test fakes, wrappers), falls
-# back to the real durable read through ``read_blocks``; only exactly stored
-# content ever passes the read-back check.  The stored path is taken only when
-# the facade's own class defines ``write_text_stored`` and ``write_text`` is
-# not replaced on the instance, so a wrapper that forwards unknown attributes
-# or a seam that intercepts ``write_text`` is never bypassed.
+# without text, or a store without the capability (test fakes, wrappers,
+# overridden ``write_text``), falls back to the real durable read through
+# ``read_blocks``; only exactly stored content ever passes the read-back
+# check.
 """One OrgFS content CRDT per conversation, shared by direct and group writes.
 
 Values are individually serialized so a concurrent change to a different
@@ -82,7 +80,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
 )
 from mobe.core.domain.messaging.conversations.record.kinds import parse_block_overlays
 from mobe.core.domain.messaging.conversations.record.owner import OWNER_HISTORY_SOURCE
-from mobe.core.runtime.ports import StorageError
+from mobe.core.runtime.ports import StorageError, StoredWrites
 from mobe.kernel import is_agent_id_segment, parse_user_uri
 
 ROOT = "conversations"
@@ -320,12 +318,6 @@ def _commit_admitted(
                 raise
 
 
-def _stored_replies(fs: Any) -> bool:
-    return callable(getattr(type(fs), "write_text_stored", None)) and "write_text" not in getattr(
-        fs, "__dict__", {}
-    )
-
-
 def _commit_blocks(
     fs: Any, space: str, conversation_id: str, path: str, change: Callable[[BlockMap], None],
     expected_version: str | None = None,
@@ -361,8 +353,8 @@ def _commit_blocks(
     guards = {"guards": tuple(scope.versions.items())} if scope.versions else {}
     body = json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     options = {"blocks": True, "expect_version": version, "create_only": version is None, **guards}
-    if _stored_replies(fs):
-        text = getattr(fs.write_text_stored(space, path, body, **options), "text", None)
+    if isinstance(fs, StoredWrites) and fs.stored_writes_available():
+        text = fs.write_text_stored(space, path, body, **options).text
     else:
         fs.write_text(space, path, body, **options)
         text = None

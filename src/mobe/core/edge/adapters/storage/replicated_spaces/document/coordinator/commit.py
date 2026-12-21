@@ -49,6 +49,8 @@
 #   a batch holds diffs whose structs depend on earlier state, an empty Doc
 #   keeps those pending and ``get_update`` drops them (found by the reopen
 #   check of the multi-node batch test: tree rows lost after restart).
+#   ``codec.merge`` is lossless only when its input starts with the full base,
+#   as the state stores' load and compact pass it.
 # - A failure inside a buffered commit (``_recover_after_failure`` under a
 #   ``BatchStore``) only marks the batch poisoned and remembers the failing
 #   command's documents (they hold its partial change but no buffered update);
