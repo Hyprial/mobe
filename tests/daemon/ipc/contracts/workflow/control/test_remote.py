@@ -70,7 +70,7 @@ def test_workflow_start_preserves_remote_peer_not_owner(pair, registered, monkey
         if registered:
             METHOD_REGISTRY.invoke(app, "workflow.start", params)
         else:
-            app._ipc_workflow_start(params)
+            app.workflow_start(params)
     assert (caught.value.code, caught.value.data) == ("WORKFLOW_NOT_OWNER", None)
 
 
@@ -86,7 +86,7 @@ def test_remote_current_true_and_false_are_preserved(pair, registered, monkeypat
         params = {"messageId": message_id}
         if registered:
             return METHOD_REGISTRY.invoke(app, "workflow.remote.current", params)
-        return app._ipc_workflow_remote_current(params)
+        return app.workflow_remote_current(params)
 
     assert current(grant["messageId"])["current"] is True
     assert current("unknown-message") == {"current": True}
@@ -114,7 +114,7 @@ def test_remote_current_preserves_authorization_refusal(pair, registered, monkey
         if registered:
             METHOD_REGISTRY.invoke(app, "workflow.remote.current", params)
         else:
-            app._ipc_workflow_remote_current(params)
+            app.workflow_remote_current(params)
     assert (caught.value.code, caught.value.data) == (wire.value.code, None)
 
 
@@ -141,7 +141,7 @@ def test_remote_outcome_requires_its_own_receipt_keys(pair, monkeypatch, method)
 
     for result in invalid_results:
         with monkeypatch.context() as patch:
-            patch.setattr(app, "_ipc_workflow_complete_or_fail", lambda *_: result)
+            patch.setattr(app, "workflow_complete_or_fail", lambda *_: result)
             with pytest.raises(DaemonRequestError) as rejected:
                 METHOD_REGISTRY.invoke(app, method, params)
         assert rejected.value.code == ipc_errors.DAEMON_ERROR
@@ -175,7 +175,7 @@ class ProducerDaemon(_AuthorityDaemon):
                     if self.registered:
                         result = METHOD_REGISTRY.invoke(self.app, frame["method"], frame["params"])
                     else:
-                        result = self.app._ipc_workflow_remote_current(frame["params"])
+                        result = self.app.workflow_remote_current(frame["params"])
                     response = {"version": 1, "id": frame["id"], "result": result}
                 except Exception as error:
                     response = {"version": 1, "id": frame["id"], "error": {"code": getattr(error, "code", "DAEMON_ERROR")}}

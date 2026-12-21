@@ -10,13 +10,13 @@
 #   ready.  promote runs only when ready and not a dry run; it holds no
 #   elevated job permissions — the tag write uses the release App token
 #   minted in one step, exactly as internal-track.yml does, so its if may
-#   carry the needs condition.  publish dispatches the unchanged
-#   wheel-release twice (stage, then publish with the staged binding) and
+#   carry the needs condition.  publish dispatches
+#   track-release for nightly with dry_run=false (owner 2026-12-21) and
 #   needs actions: write; its if is exactly the policy guard string, so the
 #   "no target, no publication" rule lives in its first step instead.
-# - Only publish reads check annotations. A stage may rerun its failed
-#   jobs up to three times when GitHub never assigned a hosted runner.
-#   Keep the original run and bind the final successful attempt.
+# - publish does not wait for that release: a five-platform run can outlast one
+#   job's limit. A green promotion means the release was started; its result is
+#   the result of the track-release run named in the summary.
 # - The publish gate is the read-back nightly output, never promoted:
 #   Tracks.nightly may advance the tag to the stable floor instead of the
 #   candidate, and a previous run that moved the tag but failed to publish
@@ -48,7 +48,7 @@ on:
         required: false
         type: string
       dry_run:
-        description: Read evidence only; never move the tag or dispatch wheel-release
+        description: Read evidence only; never move the tag or dispatch track-release
         required: true
         type: boolean
         default: true
@@ -125,11 +125,10 @@ jobs:
     needs: [promote]
     if: github.ref == 'refs/heads/dev' && !inputs.dry_run
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: write
-      checks: read
     steps:
       - id: gate
         name: Stop when the promote job produced no nightly target
@@ -153,7 +152,7 @@ jobs:
         with:
           version: "0.11.7"
       - if: steps.gate.outputs.target != ''
-        name: Stage and publish the nightly wheels at the read-back SHA
+        name: Start the five-platform nightly release at the read-back SHA
         env:
           GH_TOKEN: ${{ github.token }}
           NIGHTLY_SHA: ${{ needs.promote.outputs.nightly }}

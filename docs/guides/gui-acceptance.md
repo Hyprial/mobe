@@ -8,7 +8,7 @@ make accept-gui MODE=normal PORT=4178
 
 镜像使用 [候选镜像 Dockerfile](../../scripts/build/docker/Dockerfile.gui-acceptance) 固定的 Go 版本构建 `mobe-tailcat`，安装到源码包的 `mobe/_bin/`，并在构建时执行包内 `verify_tailcat_sidecar()`。该检查要求边车协议版本与 daemon 的 `SIDECAR_PROTOCOL_VERSION`（`src/mobe/core/edge/adapters/transport/network/tailcat/binary.py`，当前为 8）一致，引擎提交与 daemon 固定的 tailcat 引擎提交一致；不匹配会使构建失败。启动命令打印候选 SHA、镜像来源及私密 handoff 文件路径，不打印一次性浏览器 grant。手动测试后按 Ctrl-C 停止命令，并检查它创建的容器已退出；镜像缓存保留。
 
-当前阶段仍设置 `MOBE_NETWORK_ISOLATED=1` 并使用合成 owner，且以 `MOBE_BUILD_SKIP_NATIVE=1` 安装可编辑源码。因此这里只能验证同一 SHA 的构建、sidecar 打包和隔离 GUI 本地入口。不能把该结果记为真实设备加入、跨节点、外部登录、wheel 安装态或 M2/G1–G8 完整验收通过。完整目标和后续阶段见 [设计](../design/gui-full-acceptance-2026-11-11.md)。
+当前阶段仍设置 `MOBE_NETWORK_ISOLATED=1` 并使用合成 owner，安装的是可编辑源码。镜像以固定的 Rust 1.93.1 编译 native actor 引擎，安装后导入 `mobe._core.actors` 作为检查，失败会使构建失败；没有引擎的 daemon 不能启动。因此这里只能验证同一 SHA 的构建、sidecar 打包和隔离 GUI 本地入口。不能把该结果记为真实设备加入、跨节点、外部登录、wheel 安装态或 M2/G1–G8 完整验收通过。完整目标和后续阶段见 [设计](../design/gui-full-acceptance-2026-11-11.md)。
 
 ## 本地实测（2026-11-11）
 

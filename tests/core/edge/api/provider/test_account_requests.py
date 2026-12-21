@@ -17,7 +17,6 @@ from mobe.kernel import (
     ipc_errors,
     validate_method_example_sets,
 )
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def _sample_catalog():
@@ -68,7 +67,7 @@ def test_model_choices_are_a_separate_read_with_no_credential_authority():
     app = SimpleNamespace(provider_accounts=SimpleNamespace(model_choices=read))
     with pytest.raises(DaemonRequestError) as refused:
         METHOD_REGISTRY.invoke(app, method, {"harness": "pi"}, trusted_message_origin="agent")
-    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert refused.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
     assert not calls
     assert METHOD_REGISTRY.invoke(app, method, {"harness": "pi"}, trusted_message_origin="ipc") == response
     assert calls == ["pi"]
@@ -148,7 +147,7 @@ def test_rotate_is_retired_and_worker_cannot_probe_the_account_catalog():
             {"secret": "sentinel"},
             trusted_message_origin="worker",
         )
-    assert exc.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert exc.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
     assert "sentinel" not in str(exc.value)
 
 
@@ -361,12 +360,12 @@ def test_provider_catalog_preauthorize_refuses_non_ipc_origin(origin):
             {},
             trusted_message_origin=origin,
         )
-    assert caught.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert caught.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
     assert calls == []
 
 
 @pytest.mark.parametrize("key", ["actor", "sessionRef"])
-def test_provider_catalog_preauthorize_refuses_identity_params_before_schema(key):
+def test_provider_catalog_answers_identity_params_with_its_closed_schema(key):
     calls = []
     app = SimpleNamespace(
         provider_accounts=SimpleNamespace(catalog=lambda: calls.append("called") or _sample_catalog())
@@ -378,7 +377,7 @@ def test_provider_catalog_preauthorize_refuses_identity_params_before_schema(key
             {key: "agent:demo", "unexpected": 1},
             trusted_message_origin="ipc",
         )
-    assert caught.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert caught.value.code == ipc_errors.INVALID_ARGUMENT
     assert calls == []
 
 

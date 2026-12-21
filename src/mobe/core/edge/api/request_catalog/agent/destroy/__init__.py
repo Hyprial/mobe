@@ -1,9 +1,8 @@
 """Confirmed deletion reuses Agent reservations and the daemon preview registry.
 
-The socket's OS access control remains the administrative trust boundary,
-and only the local operator process topology is admitted (#1582): a process
-the daemon manages is refused with LOCAL_OPERATOR_REQUIRED.  Known worker or
-body identity is refused, without changing the relay allowlist.
+The socket's OS access control is the administrative trust boundary: every
+local IPC caller is admitted, Agent sessions included, and any other origin is
+refused with LOCAL_OPERATOR_REQUIRED (#1637).  The relay allowlist is unchanged.
 The admitted GUI frame, when present, only narrows the confirmation binding.
 The owner's user agent is refused at preview (UA1b): it is the owner's
 identity on this machine, and confirmation needs a preview.
@@ -23,7 +22,7 @@ from ...preview import confirmation_caller as _caller
 
 
 def admit(app, params, *, trusted_message_origin=None):
-    _caller(app, params, trusted_message_origin)
+    _caller(app, trusted_message_origin)
 
 
 def _snapshot(app, agent):
@@ -59,7 +58,7 @@ def _failure(error):
 def preview(app, params, *, trusted_message_origin=None):
     from mobe.core.domain.cells.interface import refuse_user_agent_target
 
-    caller, session = _caller(app, params, trusted_message_origin)
+    caller, session = _caller(app, trusted_message_origin)
     refuse_user_agent_target(app.agents, params["name"], "destroy")
     refuse_main_agent_target(app.agents, params["name"], "destroy")
     try:
@@ -104,7 +103,7 @@ class _Completed(Exception):
 
 
 def execute(app, params, *, trusted_message_origin=None):
-    caller, session = _caller(app, params, trusted_message_origin)
+    caller, session = _caller(app, trusted_message_origin)
     registry = app._agent_destroy_previews
     record = registry.lookup(EXECUTE, params, caller=caller, session=session)
     if record.claimed:

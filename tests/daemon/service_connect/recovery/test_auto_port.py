@@ -105,7 +105,6 @@ class _Recovery:
 
 @pytest.fixture
 def recovery(tmp_path, record_property, monkeypatch):
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", "reference-abi")
     host = create_actor_host()
     world = _Recovery(tmp_path / "home", host, record_property)
     try:

@@ -10,7 +10,6 @@ from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from tests.daemon.application.actors.model_binding.test_connection import configured as configured
 from tests.daemon.application.actors.model_binding.test_destroy import app as app
 from tests.identity.agents.home.roots.lifecycle.support import _isolated_environment as _isolated_environment
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def params(configured):
@@ -66,7 +65,7 @@ def test_worker_refused_before_target_or_secrets(configured, monkeypatch, origin
     monkeypatch.setattr(app.agents, "get", lambda _: pytest.fail("no target read before operator admission"))
     with pytest.raises(DaemonRequestError) as error:
         invoke(app, "configure", request, origin=origin)
-    assert error.value.code == "CALLER_NOT_AUTHORIZED"
+    assert error.value.code == "LOCAL_OPERATOR_REQUIRED"
 
 
 def test_foreign_agent_refused_before_secret_reads(configured, monkeypatch):

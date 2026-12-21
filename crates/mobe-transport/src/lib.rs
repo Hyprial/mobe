@@ -289,6 +289,18 @@ impl Transport {
             .declare_query_handler_native(key_expr, handler, generation)
     }
 
+    pub fn declare_streaming_query_handler(
+        &self,
+        key_expr: &str,
+        handler: Box<StreamingQueryHandler>,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        keys::validate_key(key_expr, keys::Operation::QueryHandler)?;
+        self.ensure_open()?;
+        self.owner
+            .declare_streaming_query_handler(key_expr, handler, generation)
+    }
+
     pub fn declare_liveliness(&self, key: &str, generation: u64) -> TransportResult<Registration> {
         keys::validate_key(key, keys::Operation::DeclareLiveliness)?;
         self.ensure_open()?;
@@ -382,3 +394,6 @@ impl Transport {
 pub type QueryableHandler = Box<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
 pub type QueryHandler =
     Box<dyn Fn(&str, Option<&[u8]>) -> TransportResult<Vec<(String, Vec<u8>)>> + Send + Sync>;
+pub type QueryReply<'a> = dyn FnMut(String, Vec<u8>) -> TransportResult<()> + Send + 'a;
+pub type StreamingQueryHandler =
+    dyn Fn(&str, Option<&[u8]>, &mut QueryReply<'_>) -> TransportResult<()> + Send + Sync;

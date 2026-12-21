@@ -13,7 +13,6 @@ from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, daemon_
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.kernel import DaemonRequestError
 from tests.support.application_port import FakeRoutinePort
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 CASES = [
@@ -59,9 +58,6 @@ class _DestroyApp(_IdentityApp):
 
 
 class _OperatorSettingsApp:
-    def _is_local_operator(self, params, origin):
-        return origin == "ipc"
-
     @property
     def _autoupdate(self):
         pytest.fail("invalid parameters reached update settings")

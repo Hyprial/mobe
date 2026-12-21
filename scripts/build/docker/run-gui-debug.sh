@@ -46,7 +46,7 @@ context="$build_root/context"
 mkdir -p "$context/scripts/build/docker"
 if [[ "$source_kind" == acceptance ]]; then
   git -C "$repository" archive HEAD pyproject.toml uv.lock VERSION README.md \
-    src gui sidecar/mobe-tailcat | tar -x -C "$context"
+    src crates skills/mobe gui sidecar/mobe-tailcat | tar -x -C "$context"
   gui_sha="$backend_sha"
   dockerfile="$script_dir/Dockerfile.gui-acceptance"
   image_prefix="mobe-gui-acceptance"
@@ -68,7 +68,7 @@ else
   test -f "$gui_source/gui/package-lock.json"
   gui_sha="$(git -C "$gui_source" rev-parse HEAD)"
   test -z "$(git -C "$gui_source" status --porcelain)"
-  git -C "$repository" archive HEAD pyproject.toml uv.lock VERSION README.md src \
+  git -C "$repository" archive HEAD pyproject.toml uv.lock VERSION README.md src crates skills/mobe \
     | tar -x -C "$context"
   cp -a "$gui_source/gui" "$context/gui"
   dockerfile="$script_dir/Dockerfile.gui-live"

@@ -48,13 +48,13 @@ def test_real_status_producer_control_for_owner_creator_and_participants(
         operation_key="status-control-multi",
     )
 
-    owner_status = app._ipc_workflow_status_group(
+    owner_status = app.workflow_status_group(
         "workflow.status", {"actor": OWNER_USER, "runId": run_id}
     )
-    creator_status = app._ipc_workflow_status_group(
+    creator_status = app.workflow_status_group(
         "workflow.status", {**caller_claims("alpha"), "runId": run_id}
     )
-    participant_status = app._ipc_workflow_status_group(
+    participant_status = app.workflow_status_group(
         "workflow.status", {**caller_claims("beta"), "runId": run_id}
     )
 
@@ -95,14 +95,14 @@ def test_real_status_registered_matches_producer_across_lifecycle_and_visibility
         {**caller_claims("alpha"), "runId": run_id},
         {**caller_claims("beta"), "runId": run_id},
     ):
-        expected = app._ipc_workflow_status_group(
+        expected = app.workflow_status_group(
             "workflow.status", dict(params)
         )
         assert METHOD_REGISTRY.invoke(app, "workflow.status", params) == expected
         assert app.handle("workflow.status", params) == expected
 
     step_a = _node(
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.status", {"actor": OWNER_USER, "runId": run_id}
         ),
         "step-a",
@@ -120,7 +120,7 @@ def test_real_status_registered_matches_producer_across_lifecycle_and_visibility
     )
     daemon.workflow_tick()
     step_b = _node(
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.status", {"actor": OWNER_USER, "runId": run_id}
         ),
         "step-b",
@@ -138,7 +138,7 @@ def test_real_status_registered_matches_producer_across_lifecycle_and_visibility
     )
     daemon.workflow_tick()
 
-    expected_completed = app._ipc_workflow_status_group(
+    expected_completed = app.workflow_status_group(
         "workflow.status", {"actor": OWNER_USER, "runId": run_id}
     )
     assert expected_completed["state"] == "completed"
@@ -163,10 +163,10 @@ def test_real_cancel_producer_control_for_running_repeat_and_completed(
         yaml_text=single_node_workflow_yaml(BETA, name="cancel-running"),
         operation_key="cancel-control-running",
     )
-    cancelled = app._ipc_workflow_status_group(
+    cancelled = app.workflow_status_group(
         "workflow.cancel", {"actor": OWNER_USER, "runId": running_id}
     )
-    repeated = app._ipc_workflow_status_group(
+    repeated = app.workflow_status_group(
         "workflow.cancel", {"actor": OWNER_USER, "runId": running_id}
     )
     assert cancelled["state"] == "cancelled"
@@ -180,7 +180,7 @@ def test_real_cancel_producer_control_for_running_repeat_and_completed(
         yaml_text=single_node_workflow_yaml(BETA, name="cancel-completed"),
         operation_key="cancel-control-done",
     )
-    status = app._ipc_workflow_status_group(
+    status = app.workflow_status_group(
         "workflow.status", {"actor": OWNER_USER, "runId": done_id}
     )
     app.handle(
@@ -194,7 +194,7 @@ def test_real_cancel_producer_control_for_running_repeat_and_completed(
         },
     )
     daemon.workflow_tick()
-    after_complete = app._ipc_workflow_status_group(
+    after_complete = app.workflow_status_group(
         "workflow.cancel", {"actor": OWNER_USER, "runId": done_id}
     )
     assert after_complete["state"] == "completed"
@@ -232,13 +232,13 @@ def test_real_cancel_registered_matches_producer_including_bound_owner_cutover(
     assert post_result["state"] == "cancelled"
     assert post_result["sender"] == BOUND_TARGET
     assert (
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.status", {"actor": OWNER_USER, "runId": pre_cutover_id}
         )
         == pre_result
     )
     assert (
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.status", {"actor": OWNER_USER, "runId": post_cutover_id}
         )
         == post_result
@@ -257,7 +257,7 @@ def test_real_local_inspect_producer_control_with_progress_and_output(
         starter=caller_claims("alpha"),
         operation_key="inspect-local-control",
     )
-    status = app._ipc_workflow_status_group(
+    status = app.workflow_status_group(
         "workflow.status", {"actor": OWNER_USER, "runId": run_id}
     )
     step_a = _node(status, "step-a")
@@ -270,19 +270,19 @@ def test_real_local_inspect_producer_control_with_progress_and_output(
         summary="inspecting progress",
     )
 
-    owner_view = app._ipc_workflow_status_group(
+    owner_view = app.workflow_status_group(
         "workflow.node.inspect",
         {"actor": OWNER_USER, "runId": run_id, "target": "step-a"},
     )
-    creator_view = app._ipc_workflow_status_group(
+    creator_view = app.workflow_status_group(
         "workflow.node.inspect",
         {**caller_claims("alpha"), "runId": run_id, "target": "step-a"},
     )
-    creator_other_node = app._ipc_workflow_status_group(
+    creator_other_node = app.workflow_status_group(
         "workflow.node.inspect",
         {**caller_claims("alpha"), "runId": run_id, "target": "step-b"},
     )
-    node_owner_view = app._ipc_workflow_status_group(
+    node_owner_view = app.workflow_status_group(
         "workflow.node.inspect",
         {**caller_claims("beta"), "runId": run_id, "target": "step-b"},
     )
@@ -317,7 +317,7 @@ def test_real_local_inspect_registered_matches_producer_with_progress_and_output
         yaml_text=single_node_workflow_yaml(BETA, name="inspect-registered"),
         operation_key="inspect-local-registered",
     )
-    status = app._ipc_workflow_status_group(
+    status = app.workflow_status_group(
         "workflow.status", {"actor": OWNER_USER, "runId": run_id}
     )
     work = _node(status, "work")
@@ -332,7 +332,7 @@ def test_real_local_inspect_registered_matches_producer_with_progress_and_output
 
     owner_params = {"actor": OWNER_USER, "runId": run_id, "target": "work"}
     worker_params = {**caller_claims("beta"), "runId": run_id, "target": "work"}
-    expected_running = app._ipc_workflow_status_group(
+    expected_running = app.workflow_status_group(
         "workflow.node.inspect", dict(owner_params)
     )
     assert (
@@ -356,7 +356,7 @@ def test_real_local_inspect_registered_matches_producer_with_progress_and_output
         },
     )
     daemon.workflow_tick()
-    expected_done = app._ipc_workflow_status_group(
+    expected_done = app.workflow_status_group(
         "workflow.node.inspect", dict(owner_params)
     )
     assert expected_done["results"]["outputText"] == "completed body"
@@ -381,7 +381,7 @@ def test_real_remote_inspect_producer_control_reachable_and_unavailable(
         grant,
     ):
         params = {**caller_claims("beta"), "runId": graph_id, "target": "work"}
-        reachable = executor_app._ipc_workflow_status_group(
+        reachable = executor_app.workflow_status_group(
             "workflow.node.inspect", dict(params)
         )
         assert reachable["ok"] is True
@@ -395,7 +395,7 @@ def test_real_remote_inspect_producer_control_reachable_and_unavailable(
 
         mesh.drop = True
         executor_app._remote_workflow.wire.stop()
-        unavailable = executor_app._ipc_workflow_status_group(
+        unavailable = executor_app.workflow_status_group(
             "workflow.node.inspect", dict(params)
         )
         assert unavailable == {
@@ -422,7 +422,7 @@ def test_real_remote_inspect_registered_matches_producer_reachable_and_unavailab
         _grant,
     ):
         params = {**caller_claims("beta"), "runId": graph_id, "target": "work"}
-        expected_reachable = executor_app._ipc_workflow_status_group(
+        expected_reachable = executor_app.workflow_status_group(
             "workflow.node.inspect", dict(params)
         )
         assert (
@@ -434,7 +434,7 @@ def test_real_remote_inspect_registered_matches_producer_reachable_and_unavailab
 
         mesh.drop = True
         executor_app._remote_workflow.wire.stop()
-        expected_unavailable = executor_app._ipc_workflow_status_group(
+        expected_unavailable = executor_app.workflow_status_group(
             "workflow.node.inspect", dict(params)
         )
         assert (
@@ -464,7 +464,7 @@ def test_real_remote_inspect_falls_back_to_local_graph_when_no_grant_matches(
             operation_key="local-alongside-remote",
         )
         params = {**caller_claims("beta"), "runId": local_id, "target": "work"}
-        expected = executor_app._ipc_workflow_status_group(
+        expected = executor_app.workflow_status_group(
             "workflow.node.inspect", dict(params)
         )
         assert expected["schemaVersion"] == 2

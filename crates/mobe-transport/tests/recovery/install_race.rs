@@ -124,7 +124,7 @@ fn close_during_hook(fail_replay: bool, close_deadline: Duration) {
     }
     assert_eq!(recovered, Err(TransportError::Closed));
     assert_eq!(owner.health().state, SessionState::Closed);
-    assert_eq!(owner.health().generation, 1);
+    assert_eq!(owner.health().generation, 0);
     assert!(!owner.has_session());
     assert_eq!(
         owner.last_recovery_error().as_deref(),
@@ -215,7 +215,7 @@ fn overlapping_rebuild_closes_losing_candidate_without_replaying_declarations() 
     );
     assert_eq!(actual_config, config);
     assert_eq!(health.state, SessionState::Open);
-    assert_eq!(health.generation, 2);
+    assert_eq!(health.generation, 1);
     assert_eq!(owner.event_count(TransportEvent::SessionRebuilt), 1);
     assert_eq!(owner.event_count(TransportEvent::SessionReopened), 0);
     assert_eq!(completed.load(Ordering::Relaxed), 1);

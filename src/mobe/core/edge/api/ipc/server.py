@@ -39,7 +39,7 @@ from mobe.kernel import (
 )
 from mobe.core.edge.api.ipc.ipc_request_owner  import IpcRequestOwner
 from mobe.core.edge.api.ipc.subscription import METHOD as SUBSCRIPTION_METHOD
-from mobe.core.edge.api.ipc.subscription import ipc_request_metadata, local_operator, peer_pid as subscription_peer_pid, serve_subscription
+from mobe.core.edge.api.ipc.subscription import ipc_request_metadata, same_user_peer, serve_subscription
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError, DirectSendKey
 if TYPE_CHECKING:
@@ -520,9 +520,7 @@ class _IpcServerMixin:
 
         def open_stream(params, *, internal=False):
             return self.open_subscription(
-                params, authorize=lambda: local_operator(
-                    self, subscription_peer_pid(peer), params, desktop=bool(peer and peer.same_user_enforced),
-                ), internal=internal, agent_list=True,
+                params, authorize=lambda: same_user_peer(peer), internal=internal, agent_list=True,
             )
 
         def write(frame: bytes, stopped: Callable[[], bool]) -> bool:

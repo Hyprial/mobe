@@ -53,9 +53,6 @@ function cleanEnvironment(root: string): NodeJS.ProcessEnv {
     HOME: join(root, 'user'),
     MOBE_HOME: join(root, 'home'),
     HARNESS_STATE_DIR: join(root, 'state'),
-    // gate-gui does not build the native extension; this request-path test
-    // starts the isolated daemon on the packaged pure-Python ABI backend.
-    MOBE_ACTOR_BACKEND: 'reference-abi',
     MOBE_NETWORK_ISOLATED: '1',
     MOBE_ZENOH_LISTEN: '',
     MOBE_ZENOH_CONNECT: '',

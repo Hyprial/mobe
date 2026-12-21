@@ -3,13 +3,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mobe_transport::{
-    EventSink, Sink, Transport as RustTransport, TransportConfig, TransportError, TransportEvent,
-    TransportSample,
+    EventSink, LinkCounters, QueryReply, Sink, Transport as RustTransport, TransportConfig,
+    TransportError, TransportEvent, TransportSample,
 };
 use pyo3::create_exception;
-use pyo3::exceptions::{PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyString, PyTuple};
 
 create_exception!(transport, TransportClosed, PyRuntimeError);
 create_exception!(transport, TransportTimeout, PyTimeoutError);
@@ -282,7 +282,7 @@ impl Transport {
                 if result.is_none() {
                     return Ok(None);
                 }
-                Ok(Some(result.extract::<Vec<u8>>()?))
+                reply_payload(&result).map(Some)
             });
             result.map_err(|error| TransportError::Native(error.to_string()))
         });
@@ -304,17 +304,23 @@ impl Transport {
     ) -> PyResult<Registration> {
         validate_callable(py, &handler)?;
         let handler = Python::attach(|py| handler.clone_ref(py));
-        let native_handler = Box::new(move |selector: &str, payload: Option<&[u8]>| {
-            Python::attach(|py| {
-                let request = payload.map(|value| PyBytes::new(py, value));
-                let result = handler.bind(py).call1((selector, request))?;
-                result.extract::<Vec<(String, Vec<u8>)>>()
-            })
-            .map_err(|error| TransportError::Native(error.to_string()))
-        });
+        let native_handler = Box::new(
+            move |selector: &str, payload: Option<&[u8]>, reply: &mut QueryReply<'_>| {
+                Python::attach(|py| {
+                    let request = payload.map(|value| PyBytes::new(py, value));
+                    let result = handler.bind(py).call1((selector, request))?;
+                    for item in result.try_iter()? {
+                        let (key, payload) = reply_parts(&item?)?;
+                        py.detach(|| reply(key, payload)).map_err(to_py_err)?;
+                    }
+                    Ok::<(), PyErr>(())
+                })
+                .map_err(|error| TransportError::Native(error.to_string()))
+            },
+        );
         let registration = self
             .inner
-            .declare_query_handler(key_expr, native_handler, generation)
+            .declare_streaming_query_handler(key_expr, native_handler, generation)
             .map_err(to_py_err)?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
@@ -393,10 +399,7 @@ impl Transport {
             dict.set_item("recoveryAttempts", health.recovery_attempts)?;
             dict.set_item("recoveryLastError", health.recovery_last_error)?;
             dict.set_item("generation", health.generation)?;
-            let counters = PyDict::new(py);
-            counters.set_item("zenoh_link_delete", health.counters.zenoh_link_delete)?;
-            counters.set_item("map_peer_remap", health.counters.map_peer_remap)?;
-            dict.set_item("counters", counters)?;
+            dict.set_item("counters", link_counters_dict(py, health.counters)?)?;
             Ok(dict.into_any().unbind())
         })
     }
@@ -405,9 +408,8 @@ impl Transport {
         self.inner.set_endpoint_peers(peers.into_iter().collect());
     }
 
-    fn link_diagnostic_counters(&self) -> (u64, u64) {
-        let counters = self.inner.link_diagnostic_counters();
-        (counters.map_peer_remap, counters.zenoh_link_delete)
+    fn link_diagnostic_counters<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        link_counters_dict(py, py.detach(|| self.inner.link_diagnostic_counters()))
     }
 
     fn callback_overflow_count(&self) -> u64 {
@@ -448,6 +450,38 @@ impl Transport {
         });
         self.inner.set_event_sink(event_sink);
         Ok(())
+    }
+}
+
+fn link_counters_dict(py: Python<'_>, counters: LinkCounters) -> PyResult<Bound<'_, PyDict>> {
+    let dict = PyDict::new(py);
+    dict.set_item("map_peer_remap", counters.map_peer_remap)?;
+    dict.set_item("zenoh_link_delete", counters.zenoh_link_delete)?;
+    Ok(dict)
+}
+
+fn reply_parts(item: &Bound<'_, PyAny>) -> PyResult<(String, Vec<u8>)> {
+    let mut parts = item.try_iter()?;
+    let expected_pair = || PyTypeError::new_err("query reply must contain a key and a payload");
+    let key = parts.next().transpose()?.ok_or_else(expected_pair)?;
+    let payload = parts.next().transpose()?.ok_or_else(expected_pair)?;
+    if parts.next().transpose()?.is_some() {
+        return Err(expected_pair());
+    }
+    Ok((key.str()?.extract()?, reply_payload(&payload)?))
+}
+
+fn reply_payload(payload: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    if let Ok(bytes) = payload.cast::<PyBytes>() {
+        return Ok(bytes.as_bytes().to_vec());
+    }
+    if let Ok(text) = payload.cast::<PyString>() {
+        return Ok(text.to_str()?.as_bytes().to_vec());
+    }
+    match payload.getattr("__bytes__") {
+        Ok(convert) => Ok(convert.call0()?.cast::<PyBytes>()?.as_bytes().to_vec()),
+        Err(error) if error.is_instance_of::<PyAttributeError>(payload.py()) => payload.extract(),
+        Err(error) => Err(error),
     }
 }
 
