@@ -117,7 +117,9 @@ async function renderApp(): Promise<void> {
 
   const application = createRoot(root);
   const drafts = browserDrafts();
+  const loginLanding = { current: null };
   const changing = (reason: BackendTransition) => {
+    if (reason === 'logout') loginLanding.current = null;
     drafts?.change(reason);
     application.render(<BootstrapTransition reason={reason} />);
   };
@@ -134,6 +136,7 @@ async function renderApp(): Promise<void> {
       <StrictMode>
         <App
           key={bootstrap.session.generation}
+          loginLanding={loginLanding}
           chatDrafts={drafts?.connect(bootstrap.session)}
           backend={{ status: 'connected', connection: bootstrap.connection }}
           initialRoute={route}

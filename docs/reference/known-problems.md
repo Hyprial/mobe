@@ -312,6 +312,7 @@
 | KP-481 | 同一设备的两份副本（如复制的 home）同时更新纯文本设备记录时，内容可能拼接 | 暂不修，等能读两种文档的版本成为最低支持稳定版后恢复写整值（#1735），2026-12-21 |
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
+| KP-483 | 网页启动时网络变化，侧栏暂时没有组织入口 | 待测，可在用户设置手动刷新账号状态，2026-12-21 |
 | KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
@@ -5406,6 +5407,14 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。暂不修。组织 Agent 清单的设计改用普通删除，不依赖永久删除（[设计](../design/org-agent-list-from-cells-2026-12-21.md) §2.3）。修复方向是本机先按同一规则拒绝，使两边判断一致。
 - 依据。2026-12-21 在内存中的多个 `LocalOrgFs` 节点上直接传递更新实测：永久删除后，对端对目录更新返回 `protected-key-deleted`，下一次目录更新返回 `Pending dependency`；对照的普通删除及其后的写入都被接受。规则见 `src/mobe/core/edge/adapters/storage/replicated_spaces/membership/admission.py` 的 `_tree`；本地检查 `membership/policy.py` 的 `local_write_error` 没有对应条件。两个真实 daemon 之间的完整同步未测。
 - 负责人。OrgFS 存储线；未指派具体执行人。
+
+## KP-483 网页启动时网络变化，侧栏暂时没有组织入口
+
+- 现象与影响。打开已登录测试账号的网页时，Chrome 报 `net::ERR_NETWORK_CHANGED`，首次 `onboarding.status` 失败。其他请求恢复后，侧栏仍没有当前组织入口，无法由该入口进入邀请页。另一次在申请端额外等待 40 秒仍未看到入口。已存在的组织、成员关系及原私聊可在恢复后读回。
+- 规避。打开「我的账号 → 用户设置 → 刷新账号状态」，确认原账号和组织后再操作。也可重新打开网页。不必新建同名组织、重发邀请或重新入组。
+- 决定。待测。账号状态未确认时继续隐藏组织操作。保留手动读取，不自动登录或重放请求。网络变化来源、其他浏览器和安装包尚未验证。
+- 依据。2026-12-21 的 [#1281 双端复查](../notes/invite-mailbox-limit-1281-2026-12-21/integration.md) 使用 `e5457d09a` 与 Chrome 159。管理端一次手动重读恢复，双方重开后可核对原会话。账号观察见 `gui/src/features/account/impl/connected-account-actions.ts`，组织入口的账号条件见 `gui/src/app/shell/Shell.tsx`。
+- 负责人。jjkysy。
 
 ## KP-484 Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败
 

@@ -102,6 +102,14 @@ Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
   place only as the restart half after a restart STOP (see
   ``own_member/effects.py``).  ``nudge_member_reconcile`` tells the
   coordinator nothing while the startup barrier is closed.
+- The main Agent runs every ``mobe`` command (owner 2026-12-21, #1652):
+  ``agents.waived_deny_rules`` waives the ``managed-worker`` template's deny rules
+  for the Agent the registry marks main, both for a launch that reads the
+  document and for a reconcile.  It is derived on every resolution and never
+  stored: the marker is set after the Agent is created, so its document may
+  already hold the seeded rules.  Those stay in the document but have no
+  effect; a rule the user added still applies.  Ordinary Agents keep the
+  template unchanged.
 - Which members reconcile owns at all is decided by the planner (only
   members declared in ``cell.members``); see ``cells/reconcile/planner.py``.
 """
@@ -208,6 +216,19 @@ def member_launch_policy(app: Any, spec: Any) -> LaunchPolicy | None:
     return launch
 
 
+def member_full_access(app: Any, spec: Any) -> bool:
+    """Whether this launch runs outside the Codex sandbox: the main Agent's only (#1652)."""
+
+    if getattr(spec, "harness", None) != "codex":
+        return False
+    try:
+        agent = _agent_named(app, spec.name)
+    except Exception as error:  # noqa: BLE001 - keep the sandbox without a readable record
+        _log_policy(app, "warn", spec, "agent-unreadable", errorType=type(error).__name__)
+        return False
+    return getattr(agent, "is_main", False) is True
+
+
 def _resolve_launch_policy(app: Any, spec: Any) -> LaunchPolicy | None:
     policies = getattr(app, "_cell_member_policies", None)
     if isinstance(policies, MemberLaunchPolicies):
@@ -242,8 +263,11 @@ def _resolve_launch_policy(app: Any, spec: Any) -> LaunchPolicy | None:
     if cell.authority != authority:
         _log_policy(app, "warn", spec, "cell-authority-mismatch")
         return None
+    from mobe.core.app.composition.cells.agents import waived_deny_rules
+
     launch, reason = document_launch_policy(
-        cell, launch_member_name(agent, spec), harness, headless=spec.headless
+        cell, launch_member_name(agent, spec), harness, headless=spec.headless,
+        waived_deny=waived_deny_rules(agent),
     )
     if reason is not None:
         _log_policy(app, "warn", spec, reason, revision=cell.revision)
@@ -318,6 +342,7 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
             return None
         row = _matching_desired_spec(harnesses, agent, member)
         from mobe.core.app.application.model_binding.facts import launch_row
+        from mobe.core.app.composition.cells.agents import waived_deny_rules
         from mobe.kernel import DaemonRequestError
 
         try:
@@ -344,6 +369,7 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
             held=getattr(spec, "status", "running") != "running",
             model_binding=spec.model_binding,
             headless=spec.headless,
+            waived_deny=waived_deny_rules(agent),
         )
 
 
