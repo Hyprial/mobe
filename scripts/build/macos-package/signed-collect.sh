@@ -4,11 +4,14 @@
 # Decision record (file header; no other comments by repository rule):
 # - Owner 2026-12-11 / KP-433 (2026-12-12): the macOS arm64 package carries
 #   Contents/Resources/offline-seed/ alongside bootstrap-manifest.json
-#   (sourceCommit, track=stable, installerSha256, seedSha256,
+#   (sourceCommit, track, installerSha256, seedSha256,
 #   target=aarch64-apple-darwin). Staged and signed bootstrap manifests must
 #   agree on sourceCommit, track, installerSha256 and target and keep
 #   offline-seed/inputs.json identical; only seedSha256 may change after nested
-#   Mach-O signing and repository re-sealing.
+#   Mach-O signing and repository re-sealing. The track is the one the sealed
+#   offline-seed manifest.json names (stable, nightly or internal), so the
+#   receipt an app writes on first launch keeps its packaging track (#1598).
+#   seed_track lives here because package-macos-shell.sh is at its line limit.
 # - The three-stage formal flow keeps the keychain unlocked only for
 #   sign_preflight, sign and the explicitly unverified handoff. Post-lock
 #   verify_signed, both smokes and collect fail closed and collect no DMG or
@@ -84,11 +87,16 @@ signed_verify_seed_and_manifest() {
         [ -f "${seed_dir}/${req}" ] && [ ! -L "${seed_dir}/${req}" ] || { echo "offline-seed missing regular file ${req}: ${seed_dir}"; return 1; }
     done
     verify_bootstrap_manifest "${manifest}" "${expected_commit}" || return 1
+    [ "$(bootstrap_value "${manifest}" track)" = "$(seed_track "${seed_dir}")" ] || { echo "bootstrap manifest track does not match the offline seed manifest: ${manifest}"; return 1; }
     [ "$(bootstrap_value "${manifest}" target)" = "${SIGNED_SEED_TARGET}" ] || { echo "bootstrap manifest target must be ${SIGNED_SEED_TARGET}: ${manifest}"; return 1; }
     seed_sha="$(bootstrap_value "${manifest}" seedSha256)"
     signed_is_sha256 "${seed_sha}" || { echo "bootstrap manifest seedSha256 is invalid: ${manifest}"; return 1; }
     actual_seed_sha="$(file_sha256 "${seed_dir}/SHA256SUMS")"
     [ "${seed_sha}" = "${actual_seed_sha}" ] || { echo "bootstrap manifest seedSha256 does not match offline-seed/SHA256SUMS: ${manifest}"; return 1; }
+}
+
+seed_track() {
+    sed -n 's/.*"track": "\([a-z]*\)".*/\1/p' "$1/manifest.json" | sed -n '1p'
 }
 
 signed_verify_staged_signed_binding() {

@@ -16,6 +16,7 @@ from pathlib import Path
 TARGET = "aarch64-apple-darwin"
 PYTHON = "python/bin/python3.12"
 REQUIRED = {PYTHON, "uv", "inventory.py", "wheels.py", "inputs.json"}
+TRACKS = ("stable", "nightly", "internal")
 
 
 def _rebuild(expanded: Path, output: Path) -> str:
@@ -72,13 +73,15 @@ def _metadata(root: Path, commit: str) -> dict:
         raise ValueError("seed source commit mismatch")
     if inputs.get("target") != TARGET or not re.fullmatch(r"3\.12\.\d+", str(inputs.get("pythonVersion"))):
         raise ValueError("seed target or Python mismatch")
+    if inputs.get("track") not in TRACKS:
+        raise ValueError("seed track must be stable, nightly or internal")
     names = sorted(p.name for p in (root / "wheels").iterdir())
     if any(not re.fullmatch(r"[a-zA-Z0-9_.!+-]+\.whl", name) for name in names):
         raise ValueError("unexpected wheel name")
     primary = [name for name in names if name.startswith("mobe-")]
     if primary != [inputs.get("wheel")] or not primary[0].endswith("_arm64.whl"):
         raise ValueError("expected the selected arm64 mobe wheel")
-    return {"sourceCommit": commit, "target": TARGET, "wheel": primary[0], "names": names}
+    return {"sourceCommit": commit, "target": TARGET, "track": inputs["track"], "wheel": primary[0], "names": names}
 
 
 def _sums(digests: dict[str, str]) -> bytes:
@@ -138,17 +141,25 @@ def materialize(root: Path, out: Path) -> None:
     (out / "SHA256SUMS").write_bytes(_sums(rebuilt))
 
 
+def track(root: Path) -> str:
+    manifest = _read(root / "manifest.json")
+    verify(root, manifest.get("sourceCommit", ""), _sha(root / "SHA256SUMS"))
+    return manifest["track"]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("materialize", "seal", "verify"))
+    parser.add_argument("action", choices=("materialize", "seal", "track", "verify"))
     parser.add_argument("root", type=Path)
-    parser.add_argument("argument")
+    parser.add_argument("argument", nargs="?")
     parser.add_argument("digest", nargs="?")
     args = parser.parse_args()
     if args.action == "materialize":
         materialize(args.root, Path(args.argument))
     elif args.action == "seal":
         print(seal(args.root, args.argument))
+    elif args.action == "track":
+        print(track(args.root))
     else:
         verify(args.root, args.argument, args.digest)
 

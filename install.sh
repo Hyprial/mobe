@@ -15,7 +15,9 @@
 # overwriting existing tools, installs offline with stock uv
 # (`--offline --no-index --no-config --no-build --no-python-downloads`), and
 # shares wheel selection, version/interpreter verification and atomic schema-1
-# receipt publication with the online path.
+# receipt publication with the online path. The receipt's track is the one the
+# verified seed manifest names, never MOBE_TRACK: an internal or nightly app
+# opened on a machine without the CLI stays on its own track (#1598).
 # Reject JSON-special/control characters in the root rather than interpolating
 # an unsafe path into the receipt's fixed JSON template.
 # Do not use curl --fail when fetching online SHA256SUMS so HTTP 404 is kept.
@@ -224,6 +226,14 @@ if [ -n "$local_seed" ]; then
         "$seed/python/bin/python3.12" -I -B -S "$seed/inventory.py" materialize "$seed" "$tmp/wheels" > "$tmp/materialize.out" \
         || fail 'Offline seed materialization failed'
     [ ! -s "$tmp/materialize.out" ] || fail 'Offline seed materializer emitted unexpected stdout'
+    track=$(/usr/bin/env -i \
+        HOME="$HOME" \
+        TMPDIR="$tmp" \
+        PATH=/usr/bin:/bin \
+        LC_ALL=C \
+        "$seed/python/bin/python3.12" -I -B -S "$seed/inventory.py" track "$seed") \
+        || fail 'Offline seed track could not be read'
+    case "$track" in stable|nightly|internal) ;; *) fail 'Offline seed names an invalid track' ;; esac
 
     [ -d "$tmp/wheels" ] && [ ! -L "$tmp/wheels" ] || fail 'Materialized wheels directory is missing'
     [ -f "$tmp/wheels/SHA256SUMS" ] && [ ! -L "$tmp/wheels/SHA256SUMS" ] && [ -s "$tmp/wheels/SHA256SUMS" ] || fail 'Materialized wheels SHA256SUMS is missing'

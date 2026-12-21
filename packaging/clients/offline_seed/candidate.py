@@ -1,4 +1,9 @@
-"""Build and verify an arm64 seed before the outer application signature."""
+"""Build and verify an arm64 seed before the outer application signature.
+
+The seed wheel is built for MOBE_RELEASE_TRACK (stable when unset): the formal
+signed job builds it here rather than consuming wheel-macos, so a stable-only
+local build would give an internal or nightly DMG a stable seed (#1598).
+"""
 
 from __future__ import annotations
 
@@ -26,24 +31,26 @@ def run(*args: str | Path, timeout: int = 120, **kwargs) -> None:
     subprocess.run(args, check=True, timeout=timeout, **kwargs)
 
 
-def wheel_for(commit: str, scratch: Path) -> Path:
+def wheel_for(commit: str, scratch: Path) -> tuple[Path, str]:
+    track = os.environ.get("MOBE_RELEASE_TRACK") or "stable"
+    if track not in {"stable", "nightly", "internal"}:
+        raise ValueError(f"unsupported MOBE_RELEASE_TRACK {track!r}")
     directory = os.environ.get("MOBE_SEED_WHEEL_DIR")
     if directory:
         folder = Path(directory)
     else:
         folder = scratch / "wheel"
-        env = {**os.environ, "MOBE_RELEASE_TRACK": "stable", "MOBE_TAILCAT_TARGET": "darwin/arm64"}
+        env = {**os.environ, "MOBE_RELEASE_TRACK": track, "MOBE_TAILCAT_TARGET": "darwin/arm64"}
         run("bash", ROOT / "scripts/build/build-wheel.sh", folder, timeout=3600, cwd=ROOT, env=env)
     wheels = list(folder.glob("*.whl"))
     if len(wheels) != 1 or wheels[0].is_symlink() or not wheels[0].is_file():
         raise ValueError("expected one regular arm64 mobe wheel")
     wheel = wheels[0]
     version = (ROOT / "VERSION").read_text().strip()
+    if track != "stable":
+        version += f"+g{commit[:7]}"
     if directory:
         data = json.loads((folder / "manifest.json").read_bytes())
-        track = os.environ["MOBE_RELEASE_TRACK"]
-        if track != "stable":
-            version += f"+g{commit[:7]}"
         with wheel.open("rb") as stream:
             sha = hashlib.file_digest(stream, "sha256").hexdigest()
         actual = {"filename": wheel.name, "bytes": wheel.stat().st_size, "sha256": sha}
@@ -53,7 +60,7 @@ def wheel_for(commit: str, scratch: Path) -> Path:
             raise ValueError("macOS wheel artifact does not match the selected release")
     if not wheel.name.startswith(f"mobe-{version}-") or not wheel.name.endswith("_arm64.whl"):
         raise ValueError("unexpected mobe wheel version or platform")
-    return wheel
+    return wheel, track
 
 
 def check_code(root: Path, *, sign: bool) -> None:
@@ -109,7 +116,7 @@ def smoke_install(seed: Path) -> None:
             "XDG_CACHE_HOME": str(home / "cache"), "UV_CACHE_DIR": str(home / "uv-cache"),
             "UV_TOOL_DIR": str(home / "tools"), "UV_TOOL_BIN_DIR": str(home / "bin"),
             "UV_INSTALL_DIR": str(home / "bin"), "UV_PYTHON_INSTALL_DIR": str(home / "python"),
-            "MOBE_NETWORK_ISOLATED": "1", "MOBE_TRACK": "stable",
+            "MOBE_NETWORK_ISOLATED": "1",
         }
         with (ROOT / "install.sh").open("rb") as stream:
             run(*sandbox, "/bin/sh", "-s", "--", "--local-seed", seed, cwd=home,
@@ -117,6 +124,7 @@ def smoke_install(seed: Path) -> None:
         receipt = json.loads((home / "config/mobe/install.json").read_bytes())["install"]
         manifest = json.loads((seed / "manifest.json").read_bytes())
         if (receipt["wheel_sha256"] != manifest["wheels"][manifest["wheel"]]
+                or receipt["track"] != manifest["track"]
                 or receipt["tool_dir"] != env["UV_TOOL_DIR"]):
             raise ValueError("offline receipt does not match release wheel and tool root")
         python = home / "tools/mobe/bin/python"
@@ -136,9 +144,9 @@ def stage(root: Path, commit: str) -> None:
     with tempfile.TemporaryDirectory(dir=root.parent) as work:
         scratch = Path(work).resolve()
         staged = scratch / "offline-seed"
-        wheel = wheel_for(commit, scratch)
+        wheel, track = wheel_for(commit, scratch)
         run(sys.executable, "-B", HERE / "stage.py", "--wheel", wheel, "--out", staged,
-            "--source-commit", commit, timeout=2400)
+            "--source-commit", commit, "--track", track, timeout=2400)
         for directory in sorted(staged.rglob("*"), key=lambda p: -len(p.parts)):
             if directory.is_dir() and not directory.is_symlink() and not any(directory.iterdir()):
                 directory.rmdir()

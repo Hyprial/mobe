@@ -29,6 +29,9 @@
    `pac-<graph>`。live 成员以 turn 领取投递，所以一条投递要么仍在 pending，要么是该成员
    已领取的 turn，后者以其 worker session 经 `message.read_body` 读回。reset 后公开事件出现 `workflow_changed state=withdrawn`；旧 request id
    以 `WORKFLOW_REQUEST_STALE` 拒绝，后置 flag 不自动改变。
+   每次完成成功后，成员用原 worker session 对该图、该节点仍待处理的工作流通知逐条执行
+   `mobe message ack`，核对返回的消息编号和 `acknowledged=true`。同一编号只确认一次。
+   10 秒内须连续两次查询没有匹配通知，未确认或一直待处理均失败。确认收件不发回复，也不代替节点完成。
 6. `demo` 完成后 `pm-confirm-2`（pm 的第二个确认节点）为第 1 round 的 current request，
    且 `deploy-help` 尚未收到 request。
 7. `pm-reject` back edge 后，pm-helper 按 explicit rework 先 reset；隔离 cadence tick 随后

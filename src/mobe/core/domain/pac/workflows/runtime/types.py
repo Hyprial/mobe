@@ -8,7 +8,8 @@ import sqlite3
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
-from mobe.identity import PacError
+from mobe.identity import PacError, WORKFLOW_WORKER_RECEIPT_MISMATCH
+from mobe.core.domain.pac.storage.agent_uris import AgentReader, resolved_node_owner
 from mobe.core.domain.pac.storage.journal  import GraphClosedRecord, append_event
 from mobe.core.domain.pac.graphs.reactor  import NotificationSender
 from mobe.core.domain.pac.storage.store  import PacGraphStore
@@ -214,8 +215,11 @@ class WorkflowSender:
     outbox identity also identifies the body delivered to the actor.
     """
 
-    def __init__(self, database: Path, downstream: NotificationSender):
+    def __init__(
+        self, database: Path, downstream: NotificationSender, *, agent_reader: AgentReader | None = None,
+    ):
         self.database = database
+        self._agent_reader = agent_reader
         self.downstream = downstream
 
     def send(
@@ -261,6 +265,16 @@ class WorkflowSender:
                             "WORKFLOW_REQUEST_STALE",
                             "task was withdrawn or closed before delivery",
                         )
+                    if row["actor_node"] is not None and self._agent_reader is not None:
+                        target = resolved_node_owner(
+                            store, store.node(row["graph_id"], row["node_id"]), self._agent_reader
+                        )
+                        if target is None:
+                            raise PacError(
+                                WORKFLOW_WORKER_RECEIPT_MISMATCH,
+                                "the current worker does not match this workflow request",
+                            )
+                        recipient = target
                     spec = read_specification(row)
                     roster = store.workflow_roster(str(row["graph_id"]))
                     roster_line = (

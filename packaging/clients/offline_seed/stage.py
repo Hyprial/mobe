@@ -12,6 +12,10 @@
 #   omitted PBS file records (path, size, sha256, reason), and verbatim copies
 #   of sibling `wheels.py` and `inventory.py`. Signing, `manifest.json`, and
 #   `SHA256SUMS` happen later.
+# - `inputs.json` names the release track of the seed wheel (`--track`, default
+#   stable). The sealed manifest copies it and install.sh --local-seed writes
+#   it into the receipt, so an internal or nightly DMG opened on a machine
+#   without the CLI keeps its own track (#1598).
 # - Owner ruling (2026-12-12, KP-433): mobe does not use tkinter/Tcl/Tk.
 #   Omit the entire Tcl/Tk suite (tcl*, tk*, itcl*, thread*, libtcl*, libtk*,
 #   _tkinter*, tkinter, idlelib, turtledemo — including
@@ -56,6 +60,7 @@ STAGED_INPUTS_NAME = "inputs.json"
 UV_REL = "uv"
 PYTHON_INTERPRETER_REL = "python/bin/python3.12"
 FORBIDDEN_PRE_SEAL_FILES = frozenset({"manifest.json", "SHA256SUMS"})
+TRACKS = frozenset({"stable", "nightly", "internal"})
 
 PBS_TCL_TK_PATTERNS = (
     "lib/tcl*",
@@ -487,6 +492,7 @@ def stage(
     wheel: Path,
     out: Path,
     source_commit: str,
+    track: str = "stable",
     target: str = inputs.TARGET,
     pins_path: Path = inputs.DEFAULT_PINS_PATH,
     lock_path: Path = inputs.DEFAULT_LOCK_PATH,
@@ -501,6 +507,7 @@ def stage(
 ) -> dict[str, Any]:
     """Stage raw macOS arm64 offline-seed tree into ``out`` and return ``inputs.json``."""
 
+    _require(track in TRACKS, f"unsupported track {track!r}; use one of {sorted(TRACKS)}")
     _require(target in inputs.SUPPORTED_TARGETS, f"unsupported target {target!r}; only {inputs.TARGET} is supported")
     out_path = Path(out).absolute()
     _require(not out_path.exists() and not out_path.is_symlink(), f"output path already exists: {out_path}")
@@ -642,6 +649,7 @@ def stage(
             "version": 1,
             "target": target,
             "sourceCommit": source_commit,
+            "track": track,
             "pythonVersion": py_ver,
             "uvVersion": uv_ver,
             "wheel": mobe_info.filename,
@@ -718,6 +726,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wheel", type=Path, required=True, help="path to the built mobe arm64 wheel")
     parser.add_argument("--out", type=Path, required=True, help="output offline-seed directory (must not exist)")
     parser.add_argument("--source-commit", required=True, help="40-char lowercase hex git commit SHA")
+    parser.add_argument("--track", default="stable", choices=sorted(TRACKS), help="release track of the seed wheel")
     parser.add_argument("--target", default=inputs.TARGET, help="target triple (only aarch64-apple-darwin supported)")
     parser.add_argument("--pins", type=Path, default=inputs.DEFAULT_PINS_PATH, help="path to inputs.json pin file")
     parser.add_argument("--lock", type=Path, default=inputs.DEFAULT_LOCK_PATH, help="path to uv.lock")
@@ -733,6 +742,7 @@ def main(argv: list[str] | None = None) -> int:
             wheel=args.wheel,
             out=args.out,
             source_commit=args.source_commit,
+            track=args.track,
             target=args.target,
             pins_path=args.pins,
             lock_path=args.lock,
@@ -753,6 +763,7 @@ def main(argv: list[str] | None = None) -> int:
                 "out": str(args.out),
                 "target": staged["target"],
                 "sourceCommit": staged["sourceCommit"],
+                "track": staged["track"],
                 "pythonVersion": staged["pythonVersion"],
                 "uvVersion": staged["uvVersion"],
                 "wheel": staged["wheel"],

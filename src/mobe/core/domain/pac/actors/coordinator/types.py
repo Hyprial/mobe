@@ -385,29 +385,32 @@ def request_actor_stop(store: PacGraphStore, graph_id: str, actor_name: str, *, 
         raise
 
 
-def request_actor_wake(store: PacGraphStore, graph_id: str, actor_name: str) -> None:
-    """Routine-owned wake: one explicit new up intent after a completed stop/loss."""
-    db = store.write()
-    try:
-        graph = store.graph(graph_id)
-        node = next((item for item in store.nodes(graph_id) if item.actor_name == actor_name), None)
-        if graph is None or graph["closed_at"] is not None or node is None:
-            raise KeyError((graph_id, actor_name))
-        row = db.execute(
-            "SELECT * FROM actor_activations WHERE graph_id=? AND node_id=?",
-            (graph_id, node.node_id),
-        ).fetchone()
-        if row is None:
-            raise RuntimeError("actor has not been activated")
-        at = now_ms()
-        marker = f"pac:{graph_id}:{node.node_id}:{int(row['incarnation']) + 1}:{uuid4().hex}"
-        db.execute(
-            "UPDATE actor_activations SET desired='up',op='pending',effect_id=?,operation_id=?,"
-            "identity_marker=?,daemon_epoch=NULL,launch_digest=NULL,launch_json=NULL,updated_at=? "
-            "WHERE graph_id=? AND node_id=?",
-            (str(uuid4()), f"pac-start:{uuid4().hex}", marker, at, graph_id, node.node_id),
+def request_actor_wake_in_transaction(
+    store: PacGraphStore, graph: dict[str, Any], node: NodeRow, *, at: int,
+) -> None:
+    """Record a new incarnation and withdraw the previous readiness with its work."""
+    from mobe.core.domain.pac.graphs.flags import write_flag_in_transaction
+
+    db = store._db
+    if not db.in_transaction:
+        raise RuntimeError("worker restart requires the caller's transaction")
+    graph_id = graph["graph_id"]
+    row = db.execute(
+        "SELECT incarnation,desired,op FROM actor_activations WHERE graph_id=? AND node_id=?",
+        (graph_id, node.node_id),
+    ).fetchone()
+    if row is None or (row["desired"] == "up" and row["op"] == "pending" and not node.flag):
+        return
+    marker = f"pac:{graph_id}:{node.node_id}:{int(row['incarnation']) + 1}:{uuid4().hex}"
+    effect_id = str(uuid4())
+    if node.flag:
+        write_flag_in_transaction(
+            store, graph=graph, node_id=node.node_id, action="reset",
+            actor="reactor", at=at, reason_ref=effect_id,
         )
-        db.commit()
-    except BaseException:
-        db.rollback()
-        raise
+    db.execute(
+        "UPDATE actor_activations SET desired='up',op='pending',effect_id=?,operation_id=?,"
+        "identity_marker=?,daemon_epoch=NULL,launch_digest=NULL,launch_json=NULL,updated_at=? "
+        "WHERE graph_id=? AND node_id=?",
+        (effect_id, f"pac-start:{uuid4().hex}", marker, at, graph_id, node.node_id),
+    )

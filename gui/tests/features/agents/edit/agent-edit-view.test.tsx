@@ -119,6 +119,11 @@ describe('AgentEditView', () => {
     fireEvent.click(screen.getByRole('button', { name: '试聊' }));
     expect(onTryChat).toHaveBeenCalledOnce();
   });
+
+  it('explains the identity and harness relationship in the identity block', () => {
+    inShell(<AgentEditView model={model()} actions={actions()} />);
+    expect(screen.getByText('Agent 是一个身份，记忆和对话属于 Agent；harness 是它运行的 AI 程序，可以换，也可以有多个。')).toBeInTheDocument();
+  });
   beforeAll(() => {
     window.HTMLElement.prototype.scrollIntoView ??= () => {};
   });
@@ -149,7 +154,7 @@ describe('AgentEditView', () => {
     expect(screen.getAllByRole('button', { name: '返回对话' })).toHaveLength(1);
     const pageNames = pageButtonNames().filter((name) => name !== '返回对话');
     expect(pageNames.filter((name) => SHELL_NAMES.test(name.trim()))).toEqual([]);
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['基础信息', '成员', '消息流向', '运行']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['身份', '运行', '平台接入']);
     expect(screen.getByRole('button', { name: '检查并发布' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '删除 Agent' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '更换头像' })).toBeInTheDocument();
@@ -161,7 +166,7 @@ describe('AgentEditView', () => {
     inShell(<AgentEditView model={model({ tab: 'members' })} actions={actions()} />);
     expect(screen.queryByRole('button', { name: '检查并发布' })).toBeNull();
     expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '＋ 添加 harness 成员' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '＋ 添加 harness' })).toBeNull();
     expect(screen.queryByRole('button', { name: '＋ 添加平台接入' })).toBeNull();
   });
 
@@ -169,8 +174,8 @@ describe('AgentEditView', () => {
     const draft = draftFromCell({ ...cell(), members: [{ ref: 'helper', role: 'harness' }], params: {} });
     const view = model({ mode: { kind: 'create' }, base: null, agentId: null, draft, tab: 'members' });
     inShell(<AgentEditView model={view} actions={actions()} />);
-    expect(screen.getByText(/创建后会列出 Agent 本体.*无需再为本体选模型/)).toBeInTheDocument();
-    expect(screen.getByText('helper')).toBeInTheDocument();
+    expect(screen.getByText(/创建后会列出默认 harness.*无需再为默认 harness 选模型/)).toBeInTheDocument();
+    expect(screen.getByText('默认 harness')).toBeInTheDocument();
     expect(screen.queryByLabelText('入口成员')).toBeNull();
   });
 
@@ -188,28 +193,28 @@ describe('AgentEditView', () => {
       }],
     });
     inShell(<AgentEditView model={view} actions={actions({ onOpenMember })} />);
-    const self = screen.getByRole('button', { name: /Agent 本体.*非入口/ });
+    const self = screen.getByRole('button', { name: /默认 harness.*非入口/ });
     fireEvent.click(self);
     expect(onOpenMember).toHaveBeenCalledWith(uri);
-    expect(screen.getByRole('button', { name: /harness · 入口\s*lead/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /附加 harness · 入口\s*附加 harness · lead/ })).toBeInTheDocument();
     expect(screen.queryByText(uri)).toBeNull();
   });
 
   it('shows members with runtime words and opens the member editor', () => {
     const onOpenMember = vi.fn();
     inShell(<AgentEditView model={model({ tab: 'members' })} actions={actions({ onOpenMember, onAddHarness: vi.fn(), onAddAdapter: vi.fn() })} />);
-    const lead = screen.getByRole('button', { name: /harness · 入口\s*lead\s*Claude Code · opus/ });
+    const lead = screen.getByRole('button', { name: /附加 harness · 入口\s*附加 harness · lead\s*Claude Code · opus/ });
     fireEvent.click(lead);
     expect(onOpenMember).toHaveBeenCalledWith('lead');
-    expect(screen.getByRole('button', { name: /^harness\s*helper\s*Codex · 未选模型/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^附加 harness附加 harness · helper\s*Codex · 未选模型/ })).toBeInTheDocument();
     expect(screen.getAllByText('未创建')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: '＋ 添加 harness 成员' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '＋ 添加 harness' })).toBeInTheDocument();
     expect(screen.getByLabelText('入口成员')).toBeInTheDocument();
   });
 
   it('shows a harness without a runtime snapshot as 未创建 in its member dialog', () => {
     inShell(<AgentEditView model={model({ tab: 'members', snapshot: null, runState: null, editor: { kind: 'member', ref: 'lead' } })} actions={actions()} />);
-    const dialog = screen.getByRole('dialog', { name: 'harness 成员 lead' });
+    const dialog = screen.getByRole('dialog', { name: 'lead · harness' });
     expect(within(dialog).getByText('状态')).toBeInTheDocument();
     expect(within(dialog).getByText('未创建')).toBeInTheDocument();
     expect(within(dialog).queryByText(/就绪|运行中|已停止/)).toBeNull();
@@ -222,8 +227,8 @@ describe('AgentEditView', () => {
         actions={actions({ onAddHarness: vi.fn(), onSetHarnessKind: vi.fn() })}
       />,
     );
-    expect(screen.queryByRole('button', { name: '＋ 添加 harness 成员' })).toBeNull();
-    const dialog = screen.getByRole('dialog', { name: 'harness 成员 lead' });
+    expect(screen.queryByRole('button', { name: '＋ 添加 harness' })).toBeNull();
+    const dialog = screen.getByRole('dialog', { name: 'lead · harness' });
     expect(within(dialog).queryByRole('button', { name: '移除成员' })).toBeNull();
     expect(within(dialog).getByText('Claude Code')).toBeInTheDocument();
   });
@@ -231,7 +236,7 @@ describe('AgentEditView', () => {
   it('removes a harness member from its editor', () => {
     const onRemoveMember = vi.fn();
     inShell(<AgentEditView model={model({ tab: 'members', editor: { kind: 'member', ref: 'helper' } })} actions={actions({ onRemoveMember })} />);
-    const dialog = screen.getByRole('dialog', { name: 'harness 成员 helper' });
+    const dialog = screen.getByRole('dialog', { name: 'helper · harness' });
     expect(within(dialog).getByText('allow / deny 未声明')).toBeInTheDocument();
     expect(within(dialog).getByText('未选模型')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: '移除成员' }));
@@ -266,7 +271,7 @@ describe('AgentEditView', () => {
     })} actions={actions({ onSetHarnessKind: vi.fn(), onSetModel, onSetModelMode,
       readModelChoices: vi.fn(async () => ({ models: [{ kind: 'model' as const, id: 'typesafe/jev-latest', name: 'Jev', provider: 'typesafe', label: 'TypeSafe' }] })),
     })} />);
-    const dialog = within(screen.getByRole('dialog', { name: 'harness 成员 lead' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'lead · harness' }));
     expect(dialog.queryByRole('textbox', { name: '模型 ID' })).toBeNull();
     fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
     fireEvent.click(await dialog.findByRole('button', { name: /typesafe\/jev-latest/ }));

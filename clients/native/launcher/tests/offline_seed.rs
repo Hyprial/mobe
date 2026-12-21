@@ -290,10 +290,10 @@ fn missing_receipt_verifies_outer_app_signature_then_invokes_local_seed_installe
         ),
     ];
     let applied = apply_environment(polluted_base, install.command.environment());
-    assert!(applied.contains(&(OsString::from("MOBE_TRACK"), OsString::from("stable"))));
     assert!(applied.contains(&(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))));
     for removed in [
         "MOBE_DL_BASE",
+        "MOBE_TRACK",
         "UV_INDEX_URL",
         "PYTHONPATH",
         "DYLD_INSERT_LIBRARIES",

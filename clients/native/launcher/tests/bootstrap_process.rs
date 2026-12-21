@@ -368,8 +368,16 @@ fn fresh_install_runs_exact_processes_without_writing_shell_state() {
         install.command.environment(),
     );
     assert_eq!(environment.contains(&download_override), !is_macos);
-    assert!(environment.contains(&("MOBE_TRACK".into(), "stable".into())));
     assert!(!environment.contains(&("MOBE_TRACK".into(), "nightly".into())));
+    let track_names: Vec<_> = environment
+        .iter()
+        .filter(|(name, _)| name == "MOBE_TRACK")
+        .collect();
+    if is_macos {
+        assert!(track_names.is_empty());
+    } else {
+        assert_eq!(track_names, [&("MOBE_TRACK".into(), "stable".into())]);
+    }
 
     let init = calls.last().unwrap();
     assert_eq!(init.command.program(), interpreter(&fixture.tool_dir));

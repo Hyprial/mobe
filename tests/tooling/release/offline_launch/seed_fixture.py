@@ -168,6 +168,7 @@ def create_spy_seed_bundle(
     platform_tag: str = "macosx_13_0_arm64",
     sign: bool = True,
     inventory_source: str = INVENTORY_PY_SOURCE,
+    track: str = "stable",
 ) -> SeedBundle:
     """Create a fast signed bundle whose seed tools record any execution."""
     app_bundle = base_dir / app_name
@@ -199,6 +200,7 @@ def create_spy_seed_bundle(
     inputs = {
         "sourceCommit": SOURCE_COMMIT,
         "target": target,
+        "track": track,
         "pythonVersion": "3.12.13",
         "uvVersion": "0.11.7",
         "wheel": mobe_whl.name,
@@ -258,6 +260,7 @@ def create_real_seed_bundle(
     require_dep: bool = True,
     sign: bool = True,
     read_only: bool = False,
+    track: str = "stable",
 ) -> SeedBundle:
     """Create a real ad-hoc signed bundle with stock uv and CPython 3.12."""
     uv_bin = shutil.which("uv")
@@ -314,6 +317,7 @@ def create_real_seed_bundle(
     inputs = {
         "sourceCommit": SOURCE_COMMIT,
         "target": target,
+        "track": track,
         "pythonVersion": py_ver,
         "uvVersion": "0.11.7",
         "wheel": mobe_whl.name,

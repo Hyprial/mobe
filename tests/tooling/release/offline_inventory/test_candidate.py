@@ -45,7 +45,7 @@ def test_source_bound_artifact(candidate, tmp_path, monkeypatch, track):
     manifest.write_text(json.dumps(metadata))
     monkeypatch.setenv("MOBE_SEED_WHEEL_DIR", str(tmp_path))
     monkeypatch.setenv("MOBE_RELEASE_TRACK", track)
-    assert candidate.wheel_for(SHA, tmp_path) == wheel
+    assert candidate.wheel_for(SHA, tmp_path) == (wheel, track)
     for key in ("target", "version", "track", "sourceCommit", "kind"):
         manifest.write_text(json.dumps({**metadata, key: "incorrect"}))
         with pytest.raises(ValueError):
@@ -53,6 +53,38 @@ def test_source_bound_artifact(candidate, tmp_path, monkeypatch, track):
     manifest.write_text(json.dumps(metadata))
     wheel.write_bytes(b"other")
     with pytest.raises(ValueError):
+        candidate.wheel_for(SHA, tmp_path)
+
+
+@pytest.mark.parametrize("track", ["internal", "nightly", "stable", None])
+def test_a_locally_built_seed_wheel_follows_the_packaging_track(candidate, tmp_path, monkeypatch, track):
+    version = (candidate.ROOT / "VERSION").read_text().strip()
+    expected = track or "stable"
+    if expected != "stable":
+        version += f"+g{SHA[:7]}"
+    built = []
+
+    def build(*args, env, **_kwargs):
+        built.append(env["MOBE_RELEASE_TRACK"])
+        Path(args[2]).mkdir(parents=True)
+        (Path(args[2]) / f"mobe-{version}-cp312-abi3-macosx_13_0_arm64.whl").write_bytes(b"wheel")
+
+    monkeypatch.setattr(candidate, "run", build)
+    monkeypatch.delenv("MOBE_SEED_WHEEL_DIR", raising=False)
+    if track is None:
+        monkeypatch.delenv("MOBE_RELEASE_TRACK", raising=False)
+    else:
+        monkeypatch.setenv("MOBE_RELEASE_TRACK", track)
+    wheel, chosen = candidate.wheel_for(SHA, tmp_path)
+    assert built == [expected]
+    assert chosen == expected
+    assert wheel.name.startswith(f"mobe-{version}-")
+
+
+def test_an_unknown_packaging_track_is_refused(candidate, tmp_path, monkeypatch):
+    monkeypatch.setenv("MOBE_RELEASE_TRACK", "beta")
+    monkeypatch.setattr(candidate, "run", lambda *args, **kwargs: pytest.fail("built a wheel"))
+    with pytest.raises(ValueError, match="MOBE_RELEASE_TRACK"):
         candidate.wheel_for(SHA, tmp_path)
 
 

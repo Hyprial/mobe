@@ -103017,6 +103017,26 @@
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "WORKFLOW_DEADLINE_EXPIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PAC_GRAPH_CLOSED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_ARTIFACT_CHANGED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_ARTIFACT_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": null,

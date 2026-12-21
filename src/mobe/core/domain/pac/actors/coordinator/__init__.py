@@ -31,7 +31,7 @@ from mobe.core.domain.pac.actors.coordinator.types import (
     now_ms,
     request_actor_stop,
     record_cleanup_reconcile_failure,
-    request_actor_wake,
+    request_actor_wake_in_transaction,
     throttle_cleanup_retries,
     worker_in_use,
 )
@@ -57,7 +57,7 @@ __all__ = [
     "cleanup_stop_operation",
     "now_ms",
     "request_actor_stop",
-    "request_actor_wake",
+    "request_actor_wake_in_transaction",
 ]
 
 
