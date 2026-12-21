@@ -42,7 +42,7 @@ from the `release-tag.yml` dispatch on a full commit SHA from dev history.
 | Push to `main` | `gate` | Full pytest suite |
 | Push to `intg/*` (including `intg/gui*`, `intg/sidecar*`, `intg/pac-v2-full-impl`) or any other branch | None | — |
 | Any tag push, including `tsnet-v*` | None; no workflow has a tag trigger | — |
-| Schedule or manual dispatch | `nightly-auto`, `windows-suite`, `internal-publish` | For new dev commits, `nightly-auto` dispatches `nightly-full` and both E2Es, checks the dev push gate and dispatches `release-nightly-promote` after all four pass. Standalone full runs remain available. |
+| Schedule or manual dispatch | `nightly-auto`, `windows-suite`, `track-release` | For new dev commits, `nightly-auto` dispatches `nightly-full` and both E2Es, checks the dev push gate and dispatches `release-nightly-promote` after all four pass. Standalone full runs remain available. |
 
 The 2026-11-02 (Allen) rule that `dev` accepts only `release/*` and `hotfix/*`
 PRs is superseded by the 2026-11-08 dev-first flow

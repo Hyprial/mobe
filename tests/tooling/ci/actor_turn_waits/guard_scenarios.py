@@ -4,7 +4,7 @@
 #   when the calling pytest process runs under MOBE_TURN_GUARD itself.
 # - The fixture tree under <root> mimics the repository: src/mobe holds the
 #   "product" waits, tests holds a test double. Real engine cells
-#   (reference-abi backend) and a real EffectLane run every scenario, so the
+#   (the native engine) and a real EffectLane run every scenario, so the
 #   product hook in AbiEngine._factory is exercised, not bypassed.
 # - Every patched primitive has one blocking scenario and, where the patch has
 #   a fast path, one scenario that takes it; outside() repeats the blocking
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import threading
@@ -193,7 +192,6 @@ def _load(name: str, path: Path):
 
 
 def main(root: Path, out: Path) -> int:
-    os.environ["MOBE_ACTOR_BACKEND"] = "reference-abi"
     product_dir = root / "src" / "mobe"
     product_dir.mkdir(parents=True)
     (root / "tests").mkdir()

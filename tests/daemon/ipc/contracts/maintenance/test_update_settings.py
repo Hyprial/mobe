@@ -13,8 +13,7 @@ from tests.support.upgrade_channel import script_installation, wheel_name
 
 
 class App(_IpcDispatchMixin):
-    def _is_local_operator(self, params, origin):
-        return origin == "ipc" and "actor" not in params
+    pass
 
 
 @pytest.fixture
@@ -84,11 +83,11 @@ def test_invalid_write_preserves_both_files(install, params):
     assert receipt.read_bytes() == before and (home / "settings.json").read_text() == '{"other":1}'
 
 
-@pytest.mark.parametrize("origin,params", [(None, {}), ("relay", {"enabled": True}), ("ipc", {"actor": "x"})])
+@pytest.mark.parametrize("origin,params", [(None, {}), ("relay", {"enabled": True}), ("worker", {"actor": "x"})])
 def test_operator_required_before_validation(origin, params):
     with pytest.raises(DaemonRequestError) as error:
         configure(App(), params, origin)
-    assert error.value.code == "CALLER_NOT_AUTHORIZED"
+    assert error.value.code == "LOCAL_OPERATOR_REQUIRED"
 
 
 @pytest.mark.parametrize("installation", [

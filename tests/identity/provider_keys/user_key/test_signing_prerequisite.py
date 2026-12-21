@@ -173,4 +173,4 @@ def test_worker_cannot_claim_operator_through_ipc(tmp_path, method):
         app.handle(method, {"purpose": "org.join", "payload": {},
                             "caller": "operator", "actor": "user:alice@test.invalid"},
                    _trusted_message_origin="worker")
-    assert caught.value.code == "CALLER_NOT_AUTHORIZED"
+    assert caught.value.code == "LOCAL_OPERATOR_REQUIRED"

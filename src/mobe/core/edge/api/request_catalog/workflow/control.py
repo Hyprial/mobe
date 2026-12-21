@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.edge.api.ports import WorkflowPort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ..address_errors import AGENT_ADDRESS_RETIRED_ERROR
@@ -181,49 +183,94 @@ WORKFLOW_FAIL = _spec(
 )
 
 
-def _handle_dispatch_matrix_resolve(app, params, *, trusted_message_origin=None):
+def _handle_dispatch_matrix_resolve(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_dispatch_matrix_resolve(params)
+    return app.dispatch_matrix_resolve(params)
 
 
-def _handle_workflow_remote_current(app, params, *, trusted_message_origin=None):
+def _handle_workflow_remote_current(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_remote_current(params)
+    return app.workflow_remote_current(params)
 
 
-def _handle_workflow_worker_stop(app, params, *, trusted_message_origin=None):
+def _handle_workflow_worker_stop(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_worker_control("workflow.worker.stop", params)
+    return app.workflow_worker_control("workflow.worker.stop", params)
 
 
-def _handle_workflow_worker_restart(app, params, *, trusted_message_origin=None):
+def _handle_workflow_worker_restart(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_worker_control("workflow.worker.restart", params)
+    return app.workflow_worker_control("workflow.worker.restart", params)
 
 
-def _handle_workflow_start(app, params, *, trusted_message_origin=None):
+def _handle_workflow_start(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_start(params)
+    return app.workflow_start(params)
 
 
-def _handle_workflow_plan(app, params, *, trusted_message_origin=None):
+def _handle_workflow_plan(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_plan(params)
+    return app.workflow_plan(params)
 
 
-def _handle_workflow_expansion_plan(app, params, *, trusted_message_origin=None):
+def _handle_workflow_expansion_plan(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_expansion_plan(params)
+    return app.workflow_expansion_plan(params)
 
 
-def _handle_workflow_complete(app, params, *, trusted_message_origin=None):
+def _handle_workflow_complete(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_complete_or_fail("workflow.complete", params)
+    return app.workflow_complete_or_fail("workflow.complete", params)
 
 
-def _handle_workflow_fail(app, params, *, trusted_message_origin=None):
+def _handle_workflow_fail(
+    app: WorkflowPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
     del trusted_message_origin
-    return app._ipc_workflow_complete_or_fail("workflow.fail", params)
+    return app.workflow_complete_or_fail("workflow.fail", params)
 
 
 BINDINGS = (

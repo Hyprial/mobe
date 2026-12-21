@@ -91,12 +91,10 @@ writer; the write is never aborted on host state, because a parked wait's
 ``stopped`` answer must still be delivered while this host is ending.
 
 Decision: n2-bootstrap-proxy-admission-20261212.  ``_WireApplication`` binds the
-admitted home as ``mobe_home``, exposes the serving ``_is_local_operator`` check
-with ``terminals.private_core_hosts_peer``.  On Windows only this bootstrap gate
-accepts a verified ancestry to the current desktop shell, whose own parent may
-already have exited.  The application holds a thread-local
-``_ipc_peer``; ``BootstrapWireHost`` forwards the admitted peer pid and ``"ipc"``
-origin only for ``daemon.proxy.get``, ``daemon.proxy.set`` and ``daemon.proxy.test``.
+admitted home as ``mobe_home``; ``BootstrapWireHost`` forwards the ``"ipc"``
+origin of an admitted peer only for ``daemon.proxy.get``, ``daemon.proxy.set``
+and ``daemon.proxy.test``.  #1637 removed the process ancestry check and its
+Windows desktop shell exception: the same-user peer check is the admission.
 """
 
 from __future__ import annotations
@@ -116,11 +114,10 @@ from typing import Any
 from mobe.core.app.application.messaging.subscription import require_authorized, subscription_params
 from mobe.core.app.application.messaging.subscription.hub import SubscriptionHub
 from mobe.core.edge.api.interface import (
-    SUBSCRIPTION_METHOD, ipc_request_metadata, local_operator, peer_pid, serve_subscription,
+    SUBSCRIPTION_METHOD, ipc_request_metadata, same_user_peer, serve_subscription,
 )
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
-from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.kernel import (
     DaemonRequestError,
     LocalIpcListener,
@@ -135,13 +132,12 @@ from mobe.kernel import (
 
 from .. import _OnboardingAssemblyMixin
 from .dispatcher import (
-    DESKTOP_PROXY_METHODS,
     LOCAL_OPERATOR_IPC_METHODS,
     PROXY_TEST_METHOD,
     WIRE_POLICY,
     BootstrapDispatcher,
 )
-from .peer import own_uid, proxy_peer_pid
+from .peer import own_uid
 
 STOP = "stop"
 PROMOTE = "promote"
@@ -185,8 +181,6 @@ def _non_empty_string(value: object, label: str) -> str:
 class _WireApplication(_OnboardingAssemblyMixin):
     """The object the method registry invokes while no daemon application exists."""
 
-    _private_core_hosts_peer = private_core_hosts_peer
-
     def __init__(self, state_dir: Path, *, mobe_home: Path | None = None) -> None:
         from mobe.core.app.application.netendpoints.endpoints import network_isolated_from_environment
 
@@ -200,20 +194,10 @@ class _WireApplication(_OnboardingAssemblyMixin):
                 else self._state_dir
             )
         )
-        self._ipc_peer = threading.local()
         self.daemon_proxy = DaemonProxyRequests(
             DaemonProxy.for_home(self.mobe_home), network_isolated=network_isolated_from_environment
         )
         self._logger: Logger | None = None
-
-    def _is_local_operator(
-        self, params: Mapping[str, Any], origin: str | None, *, desktop_shell_pid: int | None = None,
-    ) -> bool:
-        from mobe.core.app.application import DaemonApplication
-
-        if getattr(self._ipc_peer, "desktop_proxy", False):
-            desktop_shell_pid = manysys.desktop_shell_pid()
-        return DaemonApplication._is_local_operator(self, params, origin, desktop_shell_pid=desktop_shell_pid)
 
     def _log(self, level: str, component: str, event: str, **fields: Any) -> None:
         if self._logger is None:
@@ -572,9 +556,7 @@ class BootstrapWireHost:
         def open_stream(params, *, internal=False):
             subscription_params(params, bootstrap=True)
             def authorize() -> None:
-                require_authorized(lambda: local_operator(
-                    self._dispatcher._app, peer_pid(peer), params, desktop=peer.same_user_enforced,
-                ))
+                require_authorized(lambda: same_user_peer(peer))
 
             return self._subscriptions.open(
                 document=None, root=None, state=lambda: (self._dispatcher.epoch, "bootstrap"),
@@ -637,7 +619,6 @@ class BootstrapWireHost:
                 result = self._dispatcher.call(
                     method, params,
                     trusted_message_origin="ipc" if peer is not None else None,
-                    peer_pid=proxy_peer_pid(peer) if peer is not None else None,
                 )
                 return _Reply(self._encode({"version": 1, "id": request_id, "result": result}))
             seconds = self._dispatcher.wait_seconds(method, params)
@@ -662,7 +643,6 @@ class BootstrapWireHost:
                             method,
                             params,
                             trusted_message_origin="ipc",
-                            peer_pid=proxy_peer_pid(peer) if method in DESKTOP_PROXY_METHODS else peer.pid,
                         )
                     else:
                         result = self._dispatcher.call(method, params)

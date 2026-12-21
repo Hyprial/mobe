@@ -369,20 +369,38 @@ class OrgFsDirectoryStore(ServiceGrantDocuments):
         # creates only the caller's owner-scoped leaf directory.
         self._mkdir_if_absent(space_id, path.rsplit("/", 1)[0])
         value = json.dumps(device.as_record(), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        version: str | None = None
         try:
             _current, version = self._fs.read_text(space_id, path)
         except OrgFsError as error:
             if error.code != "unknown-doc":
                 raise
-            self._fs.write_text(space_id, path, value, atomic_json=True)
-        else:
-            self._fs.write_text(
-                space_id,
-                path,
-                value,
-                expect_version=version,
-                atomic_json=True,
-            )
+        try:
+            self._write_device_row(space_id, path, value, version, atomic=False)
+        except OrgFsError as error:
+            if error.code != "invalid-argument" or version is None:
+                raise
+            self._write_device_row(space_id, path, value, version, atomic=True)
+
+    def _write_device_row(
+        self, space_id: str, path: str, value: str, version: str | None, *, atomic: bool
+    ) -> None:
+        """Write one row in one document kind, only over the version just read.
+
+        v0.5.6.2 refuses atomic JSON, so a device that publishes it disappears
+        for every v0.5.6.2 device in the organization (#1675).  New and
+        plain-text rows therefore stay plain text.  A row that is already
+        atomic cannot change back; the store answers ``invalid-argument``.
+        """
+
+        self._fs.write_text(
+            space_id,
+            path,
+            value,
+            expect_version=version,
+            create_only=version is None,
+            atomic_json=atomic,
+        )
 
     def is_member(self, org: str, user: str) -> bool:
         """Return whether the exact user principal is a current org member."""

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # Decision record (five-platform release P2, #1605, coordinator rulings 2026-12-21):
-# - track-release.yml is dispatch-only until the owner turns on its schedule and
-#   rewires nightly promotion; internal-publish.yml and release-nightly-promote.yml
-#   are unchanged meanwhile. Only internal and nightly are accepted.
+# - Since 2026-12-21 (owner) a daily schedule releases internal and
+#   release-nightly-promote.yml starts the nightly release; both, like a manual
+#   dispatch, run this script unchanged. Only internal and nightly are accepted.
 # - build admits the commit the track tag names now, stops when the public
 #   release manifest of that version exists, and refuses when the track's
 #   public wheels already carry that commit from a run this release cannot bind
-#   (internal-publish or nightly promotion). It then dispatches the wheel stage,
+#   (a manual internal-publish or wheel-release). It then dispatches the wheel stage,
 #   package-clients (macOS, Windows, Linux, Android, formal signing) and
 #   testflight, waits for all three and writes the release manifest. A dry run
 #   dispatches only the wheel stage: a candidate or signed client run would use
@@ -27,9 +27,8 @@
 # - commit dispatches the wheel-release publication with the stage binding and
 #   the manifest binding, waits, and reads back the public manifest and
 #   pointer. wheel-release's publish job is the only writer of either.
-# - The track tag must still name the commit at each admission and write. A
-#   five-platform run takes about an hour, so on a busy track it often goes
-#   stale; relaxing that is the owner's decision (GAP 3).
+# - nightly must still name the commit at each admission and write; internal may
+#   have moved on to a descendant (GAP 3, scripts/ci/internal_lag.py).
 """Dispatch, wait for and record one internal or nightly five-platform release."""
 from __future__ import annotations
 
@@ -310,10 +309,10 @@ def previous(run_id: int, track: str, sha: str, version: str, *, before_attempt:
     """
 
     run = read_run(run_id)
-    expected = {"path": ".github/workflows/track-release.yml", "head_branch": "dev", "event": "workflow_dispatch"}
-    if any(run.get(key) != value for key, value in expected.items()) or \
+    expected = {"path": ".github/workflows/track-release.yml", "head_branch": "dev"}
+    if any(run.get(key) != value for key, value in expected.items()) or run.get("event") not in tm.RELEASE_EVENTS or \
             (run.get("head_repository") or {}).get("full_name") != repo():
-        raise PublishError(f"run {run_id} is not a track-release dispatch on dev in this repository")
+        raise PublishError(f"run {run_id} is not a track-release run on dev in this repository")
     answer = json.loads(gh(f"repos/{repo()}/actions/runs/{run_id}/artifacts", "--method", "GET"))
     found = []
     for row in answer.get("artifacts") or []:

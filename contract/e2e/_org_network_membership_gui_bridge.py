@@ -311,7 +311,7 @@ def build_gui_host_env(
     env = {
         key: value
         for key, value in sanitized_env(source).items()
-        if (key == "MOBE_ACTOR_BACKEND" or not key.startswith(("MOBE_", "HARNESS_")))
+        if not key.startswith(("MOBE_", "HARNESS_"))
         and key not in _PROXY_KEYS
     }
     user_dir = daemon_root / "user"

@@ -7,7 +7,6 @@ import pytest
 
 from mobe.core.app import composition
 from mobe.core.edge.adapters.provider.magpie import service
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 @pytest.fixture(autouse=True)
@@ -79,7 +78,7 @@ def test_doctor_reads_only_public_directory(gateway, tmp_path, monkeypatch):
     before = set(tmp_path.rglob("*"))
     with pytest.raises(DaemonRequestError) as refused:
         METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="agent")
-    assert refused.value.code == "CALLER_NOT_AUTHORIZED"
+    assert refused.value.code == "LOCAL_OPERATOR_REQUIRED"
     assert state["calls"] == []
     assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
         "catalog": "available", "members": [],

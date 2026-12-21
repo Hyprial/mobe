@@ -30,7 +30,6 @@ from .supervisor import HcGenerationIncompatibleError
 from .supervisor import HcSocketPathTooLongError
 from .supervisor import PrivateCoreSupervisor
 from .supervisor import SupervisorSnapshot
-from .topology import private_core_hosts_peer
 
 @contextmanager
 def terminal_errors():
@@ -71,7 +70,6 @@ __all__ = [
     "ensure_pinned_hc_installed",
     "installed_hc_executable",
     "load_bundled_hc_lock",
-    "private_core_hosts_peer",
     "probe_socket_alive",
     "remove_hc_version_dir",
 ]

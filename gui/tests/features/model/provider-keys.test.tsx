@@ -406,6 +406,7 @@ describe('a gateway that is not running', () => {
   it.each([
     ['SERVICE_UNAVAILABLE', '模型网关 Magpie 没有响应'],
     ['CALLER_NOT_AUTHORIZED', '没有管理本机模型账号的权限'],
+    ['LOCAL_OPERATOR_REQUIRED', '没有管理本机模型账号的权限'],
     ['DAEMON_ERROR', '读取失败，列表状态未知'],
   ])('disables adding and drops the running sentence after %s', async (code, title) => {
     renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure(code, 'list'); }) })} />);

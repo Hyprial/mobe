@@ -19,8 +19,7 @@ def _local_actor(app, actor):
 
 class _MemberDeliveryRecoveryMixin:
     def _project_member_deliveries(self, params, origin, result):
-        if (result["view"] != "inbox" or origin != "ipc" or not _local_actor(self, result["actor"])
-                or not self._is_local_operator(params, origin)):
+        if result["view"] != "inbox" or origin != "ipc" or not _local_actor(self, result["actor"]):
             return result
         rows = self._inbox.member_deliveries(result["actor"], after=params.get("deliveryAfter", 0), limit=_PAGE + 1)
         result["memberDeliveries"] = [{k: row[k] for k in _PUBLIC_FIELDS} for row in rows[:_PAGE]]
@@ -29,7 +28,7 @@ class _MemberDeliveryRecoveryMixin:
         return result
 
     def _admit_member_delivery_retry(self, params, origin):
-        self._require_local_operator(params, origin, "Delivery retry requires local operator IPC.")
+        ipc_errors.require_local_operator(origin, "Delivery retry requires local operator IPC.")
 
     def _ipc_member_delivery_retry(self, params):
         actor = params["recipient"]

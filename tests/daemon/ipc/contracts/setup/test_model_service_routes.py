@@ -12,7 +12,6 @@ from mobe.identity import (
 from mobe.kernel import write_private_file_atomic
 from tests.daemon.ipc.contracts.agent.test_read_specs import app as app
 from tests.support.identity.saved_models import seed_model_connection, seed_model_service
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 VALUE = "synthetic-routing-key-never-returned"
 ENDPOINT = "https://model.example/v1"

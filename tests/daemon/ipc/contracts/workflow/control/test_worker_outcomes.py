@@ -34,8 +34,8 @@ def call(app, method, params, registered):
     if registered:
         return METHOD_REGISTRY.invoke(app, method, params)
     if method.startswith("workflow.worker."):
-        return app._ipc_workflow_worker_control(method, params)
-    return app._ipc_workflow_complete_or_fail(method, params)
+        return app.workflow_worker_control(method, params)
+    return app.workflow_complete_or_fail(method, params)
 
 
 @pytest.mark.parametrize("registered", [False, True], ids=["producer", "registry"])
