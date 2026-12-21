@@ -63,8 +63,7 @@ def test_pi_member_launch_passes_operator_skill_dir(tmp_path, monkeypatch, opera
     assert (operator_skill_dir() in seen['skill_dirs']) is operator_skill
 
 
-@pytest.mark.parametrize('is_main', [True, False])
-def test_codex_member_launch_hands_operator_root_only_to_the_main_agent(rig, monkeypatch, tmp_path, is_main):
+def _start_codex_member(rig, monkeypatch, tmp_path, *, is_main, full_access=False):
     from dataclasses import replace
 
     from mobe.core.edge.adapters.harness.codex import interface
@@ -84,10 +83,24 @@ def test_codex_member_launch_hands_operator_root_only_to_the_main_agent(rig, mon
     rig.desired.apply_harness_lifecycle(request)
     context = SimpleNamespace(roots=SimpleNamespace(native_root=tmp_path))
     connector, launcher = rig.boot('codex', context)
+    make_channel = launcher._worker_channel_factory
+    launcher._worker_channel_factory = lambda spec: replace(make_channel(spec), full_access=full_access)
     connector.app.agents = SimpleNamespace(
         require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=is_main))
     with pytest.raises(Exception):
         launcher.start(spec)
+    return seen
+
+
+@pytest.mark.parametrize('full_access', [True, False])
+def test_codex_member_launch_passes_the_channel_s_access(rig, monkeypatch, tmp_path, full_access):
+    seen = _start_codex_member(rig, monkeypatch, tmp_path, is_main=False, full_access=full_access)
+    assert seen['full_access'] is full_access
+
+
+@pytest.mark.parametrize('is_main', [True, False])
+def test_codex_member_launch_hands_operator_root_only_to_the_main_agent(rig, monkeypatch, tmp_path, is_main):
+    seen = _start_codex_member(rig, monkeypatch, tmp_path, is_main=is_main)
     roots = seen['extra_skill_roots']
     if is_main:
         assert seen['listed'] == [[OPERATOR_SKILL_NAME]]

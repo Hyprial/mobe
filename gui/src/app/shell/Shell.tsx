@@ -77,6 +77,7 @@ import {
   type ShellPopover,
 } from '../../state/routes';
 import type { AppAction, AppState } from '../../state/types';
+import { useLoginLanding } from './use-login-landing';
 import { useGuiCapabilities } from '../capabilities';
 import { LoginRequiredPage } from '../LoginRequiredPage';
 import { PageAvailabilityProvider } from '../page-availability';
@@ -141,6 +142,7 @@ function AccountAndDomain(props: AppShellProps) {
     <ShellBody
       {...props}
       dispatch={dispatch}
+      account={account}
       authenticated={authenticated}
       loginConfirmed={accountStatus.status === 'unauthenticated'}
       onRefreshAccount={() => void account.run('read')}
@@ -162,6 +164,7 @@ function AccountAndDomain(props: AppShellProps) {
 }
 
 interface ShellBodyProps extends AppShellProps {
+  readonly account: ReturnType<typeof useAccountSettings>;
   readonly authenticated: boolean;
   readonly loginConfirmed: boolean;
   readonly onRefreshAccount: () => void;
@@ -173,6 +176,7 @@ function ShellBody({
   registry = ROUTE_REGISTRY,
   state: committedState,
   dispatch,
+  account,
   authenticated,
   loginConfirmed,
   onRefreshAccount,
@@ -228,6 +232,7 @@ function ShellBody({
     }
     dispatch({ type: 'navigate', ...next });
   }, [dispatch, feedAvailable]);
+  useLoginLanding(account, capabilities, route, can('chat'), navigate);
   const openPopover = useCallback((popover: ShellPopover | null) => dispatch({ type: 'shell-popover', popover }), [dispatch]);
   const closePopover = useCallback(() => dispatch({ type: 'shell-popover', popover: null }), [dispatch]);
   const openPanel = useCallback((subject: ObjectPanelSubject | null) => dispatch({ type: 'shell-panel', subject }), [dispatch]);

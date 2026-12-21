@@ -2,7 +2,7 @@
  * Decision record (GUI rework P2, 2026-12-09; P2-plan §1.2, §3.4, §4.1-2):
  * - One harness member in a dialog: harness, model, and a read-only runtime block (state and allow / deny counts).
  * - A selection changes only the member draft until the existing binding workflow publishes it.
- * - Permission rules are shown, never edited. The owner's user agent cannot remove or change its harness members.
+ * - Permission rules are shown, never edited. A null deny count is left out: those rules may not apply. The owner's user agent cannot remove or change its harness members.
  */
 import { useId } from 'react';
 import { Dialog, Notice, Select, type DialogAction } from '../../../../../components/primitives';
@@ -26,7 +26,8 @@ export interface HarnessMemberEditorProps {
   readonly actions: Pick<AgentEditActions, 'onSetHarnessKind' | 'onSetModel' | 'onSetModelMode' | 'onRemoveMember' | 'onCloseEditor' | 'readModelChoices' | 'onOpenDevice'>;
 }
 
-function ruleText(allow: number, deny: number): string {
+function ruleText(allow: number, deny: number | null): string {
+  if (deny === null) return allow === 0 ? 'allow 未声明' : `allow ${allow} 条`;
   if (allow === 0 && deny === 0) return 'allow / deny 未声明';
   return `allow ${allow} 条 · deny ${deny} 条`;
 }

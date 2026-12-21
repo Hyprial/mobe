@@ -97,6 +97,7 @@ import {
   TransportError,
 } from '../../../../client';
 import type { OrgStore, OrgDomainSource } from '../domain/context';
+import { needsMembershipCheck } from './membership';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
 import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS } from '../domain/copy';
@@ -471,20 +472,40 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return { detail: identityIssue ? { ...detail, identityIssue } : detail, policyWrite };
       }
 
-      async function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean }): Promise<OrgResult> {
+      let membershipRead: Promise<OrgResult> | undefined;
+
+      function invalidateMembershipCheck() {
+        if (!membershipRead) return;
+        membershipRead = undefined;
+        listReadGeneration = undefined;
+      }
+
+      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean }): Promise<OrgResult> {
+        if (!options?.checkEmpty) {
+          membershipRead = undefined;
+          return readList(orgId, false);
+        }
+        if (membershipRead) return membershipRead;
+        const pending = readList(orgId, true).finally(() => {
+          if (membershipRead === pending) membershipRead = undefined;
+        });
+        membershipRead = pending;
+        return pending;
+      }
+
+      async function readList(orgId: string | null, checkEmpty: boolean): Promise<OrgResult> {
         const refusal = orgMethodRefusal(access, 'refresh');
         if (refusal !== null) return { kind: 'unavailable', refusal };
         const before = store.get();
-        const checkEmpty = options?.checkEmpty;
-        if (checkEmpty && (before.status !== 'ready' || before.orgs?.length !== 0)) {
-          return { kind: 'ok', value: undefined };
-        }
+        if (checkEmpty && !needsMembershipCheck(before)) return { kind: 'skipped', message: '' };
+        const stale: OrgResult = checkEmpty ? { kind: 'skipped', message: '' } : { kind: 'ok', value: undefined };
         const generation = Symbol();
         listReadGeneration = generation;
         if (!checkEmpty) store.update((state) => ({ ...state, status: 'loading', readError: null }));
         try {
           const { orgs: rows } = await api.listOrgs();
-          if (listReadGeneration !== generation || (checkEmpty && rows.length === 0)) {
+          if (listReadGeneration !== generation) return stale;
+          if (checkEmpty && rows.length === 0 && before.orgs?.length === 0) {
             return { kind: 'ok', value: undefined };
           }
           if (rows.some((row) => row.kind !== undefined && row.kind !== 'work')) {
@@ -551,7 +572,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             );
             if (detailLoadGeneration.get(target) === detailGeneration) accepted = read;
           }
-          if (listReadGeneration !== generation) return { kind: 'ok', value: undefined };
+          if (listReadGeneration !== generation) return stale;
           spaceByOrg.clear();
           for (const [id, spaceId] of nextSpaceByOrg) spaceByOrg.set(id, spaceId);
           agentsByOrg.clear();
@@ -582,7 +603,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           });
           return { kind: 'ok', value: undefined };
         } catch (error) {
-          if (listReadGeneration !== generation) return { kind: 'ok', value: undefined };
+          if (listReadGeneration !== generation) return stale;
           if (checkEmpty) return failed(error);
           const refused = methodRefusal(error);
           if (refused !== null) {
@@ -672,6 +693,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async createOrg(name, parent, requestedSpaceId) {
+          invalidateMembershipCheck();
           const spaceId = requestedSpaceId ?? globalThis.crypto.randomUUID();
           let outcome: OrgCreateOutcome;
           try {
@@ -753,7 +775,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             return { kind: 'ok', value: await api.invite(orgId, verifyAccount) };
           } catch (error) {
-            if (unknownOutcome(error) || errorCode(error) === 'ORG_ACTOR_TIMEOUT') {
+            const code = errorCode(error);
+            if (unknownOutcome(error) || code === 'ORG_ACTOR_TIMEOUT' || code === 'MEMBERSHIP_SIDECAR_TIMEOUT') {
               return unknownFailure(error, ORG_COPY.inviteUnknown);
             }
             return failed(error);
@@ -767,6 +790,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async confirmJoin(preview, onStep) {
+          invalidateMembershipCheck();
           try {
             const outcome = await api.confirmJoin(preview);
             for (const step of outcome.steps) onStep(step);
@@ -788,6 +812,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async joinByLink(link, onStep) {
+          invalidateMembershipCheck();
           let outcome: OrgJoinOutcome;
           try {
             outcome = await api.join(link);

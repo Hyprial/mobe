@@ -233,6 +233,16 @@ describe('AgentEditView', () => {
     expect(within(dialog).getByText('Claude Code')).toBeInTheDocument();
   });
 
+  it('shows no deny count when the view model gives none', () => {
+    const shown = model({ tab: 'members', editor: { kind: 'member', ref: 'lead' } });
+    const editor = shown.editor;
+    if (editor?.kind !== 'harness') throw new Error('expected a harness editor');
+    inShell(<AgentEditView model={{ ...shown, editor: { ...editor, allow: 2, deny: null } }} actions={actions()} />);
+    const dialog = screen.getByRole('dialog', { name: 'lead · harness' });
+    expect(within(dialog).getByText('allow 2 条')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/deny/)).toBeNull();
+  });
+
   it('removes a harness member from its editor', () => {
     const onRemoveMember = vi.fn();
     inShell(<AgentEditView model={model({ tab: 'members', editor: { kind: 'member', ref: 'helper' } })} actions={actions({ onRemoveMember })} />);

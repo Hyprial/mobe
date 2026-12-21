@@ -133,6 +133,24 @@ join and the remaining workflow steps. Once the ACL space has joined, the
 consumed invitation returns `INVITE_CONSUMED` on replay. A previously consumed
 invitation requires a saved matching attempt to be eligible for this retry.
 
+### Organization mailbox creation refusals
+
+`org.invite` with `verifyAccount=true` and `org.request_policy.set` with
+`accept=true` may need separate mailboxes. An issuer refusal to create one
+because the account has reached the open mailbox limit is reported as
+`ORG_MAILBOX_LIMIT_REACHED` without data (HTTP 409, `dispatch=dispatched`).
+An existing mailbox can still be used. A time-based creation limit is
+`RATE_LIMITED` with a positive `retryAfterMs` value (5000 ms if the issuer
+does not provide a positive delay). Neither refusal issues a link or opens
+requests. Both methods keep `retry=never`. No mailbox addresses, credentials,
+or remote response bodies are returned with these errors.
+
+If the membership service times out during `org.invite`, the daemon returns
+`MEMBERSHIP_SIDECAR_TIMEOUT` without data (HTTP 500, `dispatch=dispatched`).
+The service's internal operation and timing details stay local. The caller
+cannot assume that no link was issued. Check the outcome before another
+submission. The invitation dialog allows closing without resubmission.
+
 ### Organization actor wait timeout
 
 `org.create`, `org.delete`, `org.invite`, `org.join`,
