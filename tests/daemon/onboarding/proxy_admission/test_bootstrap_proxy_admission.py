@@ -1,4 +1,9 @@
-"""Seam tests for bootstrap wire preauthorization of daemon proxy settings."""
+"""Seam tests for bootstrap wire preauthorization of daemon proxy settings.
+
+Every same-user local peer is the operator (#1637): neither the peer pid, the
+Windows pipe client's ancestry nor identity params decide admission.  The wire
+still hands the ``ipc`` origin only to the three proxy methods.
+"""
 
 from __future__ import annotations
 
@@ -21,10 +26,7 @@ from mobe.core.app.application.onboarding.bootstrap.wire import (
     BootstrapWireHost,
     _WireApplication,
 )
-from mobe.core.app.terminals import private_core_hosts_peer
-from mobe.core.app.terminals import topology as topology_module
 from mobe.core.edge.api import request_catalog
-from mobe.core.edge.api.ipc import router as router_module
 from mobe.core.edge.api.request_catalog.registry import BoundMethod, MethodRegistry
 from mobe.kernel import (
     DaemonRequestError,
@@ -32,7 +34,6 @@ from mobe.kernel import (
     LocalIpcPeer,
     MethodError,
     MethodSpec,
-    hc_core_socket_path,
     ipc_errors,
 )
 from tests.daemon.onboarding.wire.wire_support import gateway_options
@@ -117,15 +118,14 @@ def _method_spec(name: str, *, mutates: bool) -> MethodSpec:
             "properties": {
                 "method": {"type": "string"},
                 "origin": {"type": ["string", "null"]},
-                "pid": {"type": ["integer", "null"]},
                 "home": {"type": "string"},
             },
-            "required": ["method", "origin", "pid", "home"],
+            "required": ["method", "origin", "home"],
             "additionalProperties": False,
         },
         errors=(
             MethodError(
-                code=ipc_errors.CALLER_NOT_AUTHORIZED,
+                code=ipc_errors.LOCAL_OPERATOR_REQUIRED,
                 description="Local operator IPC is required.",
             ),
             MethodError(
@@ -137,7 +137,7 @@ def _method_spec(name: str, *, mutates: bool) -> MethodSpec:
 
 
 def _proxy_preauthorize(
-    observed: list[tuple[str, str | None, int | None]],
+    observed: list[tuple[str, str | None]],
     method: str,
 ) -> Any:
     def check(
@@ -146,13 +146,9 @@ def _proxy_preauthorize(
         *,
         trusted_message_origin: str | None = None,
     ) -> None:
-        pid = getattr(getattr(app, "_ipc_peer", None), "pid", None)
-        observed.append((method, trusted_message_origin, pid))
-        if not app._is_local_operator(params, trusted_message_origin):
-            raise DaemonRequestError(
-                ipc_errors.CALLER_NOT_AUTHORIZED,
-                "local operator IPC is required",
-            )
+        del app, params
+        observed.append((method, trusted_message_origin))
+        ipc_errors.require_local_operator(trusted_message_origin, "local operator IPC is required")
 
     return check
 
@@ -181,8 +177,8 @@ def _install_seam_registry(
     monkeypatch: pytest.MonkeyPatch,
     *,
     extra_callable: frozenset[str],
-    observed_preauth: list[tuple[str, str | None, int | None]],
-    observed_handlers: list[tuple[str, str | None, int | None]],
+    observed_preauth: list[tuple[str, str | None]],
+    observed_handlers: list[tuple[str, str | None]],
     handler_hook: Any = None,
 ) -> MethodRegistry:
     def make_handler(method: str) -> Any:
@@ -193,14 +189,12 @@ def _install_seam_registry(
             trusted_message_origin: str | None = None,
         ) -> dict[str, Any]:
             del params
-            pid = getattr(getattr(app, "_ipc_peer", None), "pid", None)
-            observed_handlers.append((method, trusted_message_origin, pid))
+            observed_handlers.append((method, trusted_message_origin))
             if handler_hook is not None:
-                handler_hook(method, app, trusted_message_origin, pid)
+                handler_hook(method, app, trusted_message_origin)
             return {
                 "method": method,
                 "origin": trusted_message_origin,
-                "pid": pid,
                 "home": str(app.mobe_home),
             }
 
@@ -268,7 +262,7 @@ def test_proxy_methods_require_admission_in_both_phases() -> None:
         assert request_catalog.METHOD_REGISTRY.get(name).preauthorize is not None
 
 
-def test_wire_application_binds_admitted_home_and_serving_operator_check(
+def test_wire_application_binds_admitted_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host, expected_home = _open_seam_host(tmp_path, monkeypatch, custom_state=True)
@@ -276,33 +270,16 @@ def test_wire_application_binds_admitted_home_and_serving_operator_check(
         app = host.dispatcher._app
         assert isinstance(app, _WireApplication)
         assert app.mobe_home == expected_home
-        assert _WireApplication._private_core_hosts_peer is private_core_hosts_peer
-        monkeypatch.setattr(
-            router_module, "process_parent_pid", {OPERATOR_PID: 1}.get
-        )
-        assert app._is_local_operator({}, "ipc") is False
-        app._ipc_peer.pid = OPERATOR_PID
-        try:
-            assert app._is_local_operator({}, "ipc") is True
-            assert app._is_local_operator({}, None) is False
-            assert app._is_local_operator({}, "worker") is False
-            assert app._is_local_operator({"actor": "agent:a"}, "ipc") is False
-            assert app._is_local_operator({"sessionRef": "s1"}, "ipc") is False
-            assert app._is_local_operator({"onBehalfOf": "user:u"}, "ipc") is False
-            app._ipc_peer.pid = os.getpid()
-            assert app._is_local_operator({}, "ipc") is False
-        finally:
-            del app._ipc_peer.pid
     finally:
         host.close()
 
 
 @pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"])
-def test_wire_propagates_peer_pid_and_ipc_origin_for_proxy_settings_only(
+def test_wire_propagates_ipc_origin_for_proxy_settings_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
-    observed_preauth: list[tuple[str, str | None, int | None]] = []
-    observed_handlers: list[tuple[str, str | None, int | None]] = []
+    observed_preauth: list[tuple[str, str | None]] = []
+    observed_handlers: list[tuple[str, str | None]] = []
     contexts = []
     _install_seam_registry(
         monkeypatch,
@@ -311,48 +288,43 @@ def test_wire_propagates_peer_pid_and_ipc_origin_for_proxy_settings_only(
         observed_handlers=observed_handlers,
         handler_hook=lambda *_: contexts.append(current_onboarding_context()),
     )
-    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
     host, expected_home = _open_seam_host(tmp_path, monkeypatch)
     try:
         reply = _send_via_wire(host, method, {}, peer=_operator_peer())
         assert reply["result"] == {
             "method": method,
             "origin": "ipc",
-            "pid": OPERATOR_PID,
             "home": str(expected_home),
         }
-        assert observed_preauth == [(method, "ipc", OPERATOR_PID)]
-        assert observed_handlers == [(method, "ipc", OPERATOR_PID)]
+        assert observed_preauth == [(method, "ipc")]
+        assert observed_handlers == [(method, "ipc")]
         assert contexts == [None if method == "daemon.proxy.test" else host.dispatcher.context]
         assert current_onboarding_context() is None
-        assert getattr(host.dispatcher._app._ipc_peer, "pid", None) is None
     finally:
         host.close()
 
 
 @pytest.mark.parametrize("method", ["onboarding.status", "daemon.proxy.unrelated"])
-def test_other_methods_never_receive_ipc_origin_or_peer_pid(
+def test_other_methods_never_receive_ipc_origin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
-    observed_preauth: list[tuple[str, str | None, int | None]] = []
-    observed_handlers: list[tuple[str, str | None, int | None]] = []
+    observed_preauth: list[tuple[str, str | None]] = []
+    observed_handlers: list[tuple[str, str | None]] = []
     _install_seam_registry(
         monkeypatch,
         extra_callable=frozenset({"daemon.proxy.unrelated"}),
         observed_preauth=observed_preauth,
         observed_handlers=observed_handlers,
     )
-    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
     host, _ = _open_seam_host(tmp_path, monkeypatch)
     try:
         reply = _send_via_wire(host, method, {}, peer=_operator_peer())
         if method == "onboarding.status":
             assert reply["result"]["origin"] is None
-            assert reply["result"]["pid"] is None
-            assert observed_handlers == [("onboarding.status", None, None)]
+            assert observed_handlers == [("onboarding.status", None)]
         else:
-            assert reply["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-            assert observed_preauth == [("daemon.proxy.unrelated", None, None)]
+            assert reply["error"]["code"] == ipc_errors.LOCAL_OPERATOR_REQUIRED
+            assert observed_preauth == [("daemon.proxy.unrelated", None)]
             assert observed_handlers == []
     finally:
         host.close()
@@ -366,110 +338,49 @@ def test_other_methods_never_receive_ipc_origin_or_peer_pid(
         {"onBehalfOf": "user:u"},
     ],
 )
-def test_delegated_or_claimed_params_refused_before_schema_and_handler(
+def test_identity_params_pass_admission_and_answer_the_closed_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]
 ) -> None:
-    observed_preauth: list[tuple[str, str | None, int | None]] = []
-    observed_handlers: list[tuple[str, str | None, int | None]] = []
+    observed_preauth: list[tuple[str, str | None]] = []
+    observed_handlers: list[tuple[str, str | None]] = []
     _install_seam_registry(
         monkeypatch,
-        extra_callable=frozenset({"daemon.proxy.get", "daemon.proxy.set"}),
+        extra_callable=frozenset(),
         observed_preauth=observed_preauth,
         observed_handlers=observed_handlers,
     )
-    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
     host, _ = _open_seam_host(tmp_path, monkeypatch)
     try:
         reply = _send_via_wire(host, "daemon.proxy.set", params, peer=_operator_peer())
-        assert reply["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
+        assert reply["error"]["code"] == ipc_errors.INVALID_ARGUMENT
+        assert observed_preauth == [("daemon.proxy.set", "ipc")]
         assert observed_handlers == []
     finally:
         host.close()
 
 
-def test_missing_or_managed_peer_and_forged_wire_fields_are_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"])
+@pytest.mark.parametrize(
+    "peer",
+    [
+        LocalIpcPeer(pid=MANAGED_PID, uid=own_uid(), same_user_enforced=False),
+        LocalIpcPeer(pid=os.getpid(), uid=own_uid(), same_user_enforced=False),
+        LocalIpcPeer(pid=None, uid=None, same_user_enforced=True),
+        LocalIpcPeer(pid=None, uid=None, same_user_enforced=True, pipe_client_pid=OPERATOR_PID),
+    ],
+    ids=["agent-session", "daemon-child", "pipe", "pipe-with-client"],
+)
+def test_every_same_user_peer_is_admitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, peer: LocalIpcPeer
 ) -> None:
-    observed_preauth: list[tuple[str, str | None, int | None]] = []
-    observed_handlers: list[tuple[str, str | None, int | None]] = []
+    observed_handlers: list[tuple[str, str | None]] = []
     _install_seam_registry(
-        monkeypatch,
-        extra_callable=frozenset({"daemon.proxy.get", "daemon.proxy.set"}),
-        observed_preauth=observed_preauth,
-        observed_handlers=observed_handlers,
+        monkeypatch, extra_callable=frozenset(), observed_preauth=[], observed_handlers=observed_handlers
     )
-    monkeypatch.setattr(
-        router_module, "process_parent_pid", {OPERATOR_PID: 1, MANAGED_PID: 1}.get
-    )
-    host, expected_home = _open_seam_host(tmp_path, monkeypatch)
+    host, _ = _open_seam_host(tmp_path, monkeypatch)
     try:
-        missing_pid = LocalIpcPeer(pid=None, uid=None, same_user_enforced=True)
-        reply = _send_via_wire(
-            host,
-            "daemon.proxy.get",
-            {},
-            peer=missing_pid,
-            trusted_message_origin="ipc",
-            peer_pid=OPERATOR_PID,
-        )
-        assert reply["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-
-        daemon_self = _send_via_wire(
-            host, "daemon.proxy.get", {}, peer=_operator_peer(os.getpid())
-        )
-        assert daemon_self["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-
-        private_socket = hc_core_socket_path(expected_home)
-        private_socket.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        private_socket.write_text("", encoding="utf-8")
-        unreadable_core = _send_via_wire(
-            host, "daemon.proxy.set", {}, peer=_operator_peer(MANAGED_PID)
-        )
-        assert unreadable_core["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-
-        holder_pid = 42001
-        server_pid = 42000
-
-        class _StubClient:
-            def __init__(self, _socket: Path, timeout: float = 2.0) -> None:
-                del timeout
-
-            def server_status(self) -> Any:
-                return type(
-                    "_Status",
-                    (),
-                    {
-                        "pid": server_pid,
-                        "holder": None,
-                        "holders": (type("_Holder", (), {"pid": holder_pid})(),),
-                    },
-                )()
-
-        monkeypatch.setattr(topology_module, "HcClient", _StubClient)
-        monkeypatch.setattr(
-            topology_module,
-            "process_birth_identity",
-            {
-                server_pid: "birth-server",
-                holder_pid: "birth-holder",
-                MANAGED_PID: "birth-managed",
-                OPERATOR_PID: "birth-operator",
-            }.get,
-        )
-        monkeypatch.setattr(
-            topology_module,
-            "process_parent_pid",
-            {MANAGED_PID: holder_pid, holder_pid: 1, OPERATOR_PID: 1}.get,
-        )
-        hosted = _send_via_wire(
-            host, "daemon.proxy.set", {}, peer=_operator_peer(MANAGED_PID)
-        )
-        assert hosted["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-        assert observed_handlers == []
-        admitted_outside = _send_via_wire(
-            host, "daemon.proxy.get", {}, peer=_operator_peer(OPERATOR_PID)
-        )
-        assert admitted_outside["result"]["pid"] == OPERATOR_PID
+        assert _send_via_wire(host, method, {}, peer=peer)["result"]["origin"] == "ipc"
+        assert observed_handlers == [(method, "ipc")]
     finally:
         host.close()
 
@@ -477,20 +388,19 @@ def test_missing_or_managed_peer_and_forged_wire_fields_are_refused(
 def test_direct_invocations_with_none_origin_are_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    observed_preauth: list[tuple[str, str | None, int | None]] = []
-    observed_handlers: list[tuple[str, str | None, int | None]] = []
+    observed_preauth: list[tuple[str, str | None]] = []
+    observed_handlers: list[tuple[str, str | None]] = []
     registry = _install_seam_registry(
         monkeypatch,
         extra_callable=frozenset({"daemon.proxy.get", "daemon.proxy.set"}),
         observed_preauth=observed_preauth,
         observed_handlers=observed_handlers,
     )
-    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
     host, _ = _open_seam_host(tmp_path, monkeypatch)
     try:
         with pytest.raises(DaemonRequestError) as direct_call:
             host.dispatcher.call("daemon.proxy.get", {})
-        assert direct_call.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+        assert direct_call.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
         with pytest.raises(DaemonRequestError) as direct_registry:
             registry.invoke(
@@ -499,95 +409,18 @@ def test_direct_invocations_with_none_origin_are_refused(
                 {},
                 trusted_message_origin=None,
             )
-        assert direct_registry.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+        assert direct_registry.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
         no_peer_reply = json.loads(host._respond(_wire_request("daemon.proxy.get")).frame)
-        assert no_peer_reply["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
+        assert no_peer_reply["error"]["code"] == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
         onboarding = host.dispatcher.call(
             "onboarding.status",
             {},
             trusted_message_origin="ipc",
-            peer_pid=OPERATOR_PID,
         )
         assert onboarding["origin"] is None
-        assert onboarding["pid"] is None
-        assert observed_handlers == [("onboarding.status", None, None)]
-    finally:
-        host.close()
-
-
-def test_thread_local_peer_cannot_leak_after_success_error_or_across_threads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    observed_preauth: list[tuple[str, str | None, int | None]] = []
-    observed_handlers: list[tuple[str, str | None, int | None]] = []
-    entered = threading.Event()
-    release = threading.Event()
-    other_thread_seen: list[tuple[int | None, bool]] = []
-    fail_next = False
-
-    def hook(
-        method: str,
-        app: Any,
-        origin: str | None,
-        pid: int | None,
-    ) -> None:
-        del origin, pid
-        if method == "daemon.proxy.get":
-            entered.set()
-            assert release.wait(5.0)
-        elif fail_next:
-            raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "synthetic failure")
-
-    _install_seam_registry(
-        monkeypatch,
-        extra_callable=frozenset({"daemon.proxy.get", "daemon.proxy.set"}),
-        observed_preauth=observed_preauth,
-        observed_handlers=observed_handlers,
-        handler_hook=hook,
-    )
-    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
-    host, _ = _open_seam_host(tmp_path, monkeypatch)
-    try:
-        reply_holder: list[dict[str, Any]] = []
-
-        def run_wire_call() -> None:
-            reply_holder.append(
-                _send_via_wire(host, "daemon.proxy.get", {}, peer=_operator_peer())
-            )
-
-        worker = threading.Thread(target=run_wire_call, daemon=True)
-        worker.start()
-        assert entered.wait(5.0)
-        other_thread_seen.append(
-            (
-                getattr(host.dispatcher._app._ipc_peer, "pid", None),
-                host.dispatcher._app._is_local_operator({}, "ipc"),
-            )
-        )
-        release.set()
-        worker.join(5.0)
-        assert not worker.is_alive()
-        assert reply_holder[0]["result"]["pid"] == OPERATOR_PID
-        assert other_thread_seen == [(None, False)]
-
-        fail_next = True
-        failed = _send_via_wire(host, "daemon.proxy.set", {}, peer=_operator_peer())
-        assert failed["error"]["code"] == ipc_errors.INVALID_ARGUMENT
-        assert getattr(host.dispatcher._app._ipc_peer, "pid", None) is None
-
-        follow_up = _send_via_wire(
-            host,
-            "daemon.proxy.set",
-            {},
-            peer=LocalIpcPeer(pid=None, uid=None, same_user_enforced=True),
-        )
-        assert follow_up["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-
-        with pytest.raises(DaemonRequestError) as direct:
-            host.dispatcher.call("daemon.proxy.get", {})
-        assert direct.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+        assert observed_handlers == [("onboarding.status", None)]
     finally:
         host.close()
 
@@ -601,7 +434,6 @@ def test_isolated_serving_operator_cannot_probe(tmp_path, monkeypatch):
     monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     home_with_node_id(tmp_path / "home")
-    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
     monkeypatch.setattr(DaemonProxy, "test", lambda *_a, **_kw: pytest.fail("probe must not run"))
     state = tmp_path / "state"
     app = DaemonApplication.from_environment(
@@ -610,7 +442,6 @@ def test_isolated_serving_operator_cannot_probe(tmp_path, monkeypatch):
     )
     try:
         assert app.network_isolated is True
-        app._ipc_peer.pid = OPERATOR_PID
         with pytest.raises(DaemonRequestError) as denied:
             request_catalog.METHOD_REGISTRY.invoke(
                 app, "daemon.proxy.test", {"expectedRevision": 0}, trusted_message_origin="ipc"
@@ -626,7 +457,7 @@ def test_isolated_serving_operator_cannot_probe(tmp_path, monkeypatch):
 def test_link_test_does_not_hold_the_onboarding_lock(tmp_path, monkeypatch):
     entered, release, read = threading.Event(), threading.Event(), threading.Event()
 
-    def hook(method, app, origin, pid):
+    def hook(method, app, origin):
         if method == "daemon.proxy.test":
             entered.set()
             assert release.wait(5)
@@ -637,7 +468,6 @@ def test_link_test_does_not_hold_the_onboarding_lock(tmp_path, monkeypatch):
         monkeypatch, extra_callable=frozenset(), observed_preauth=[],
         observed_handlers=[], handler_hook=hook,
     )
-    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
     host, _ = _open_seam_host(tmp_path, monkeypatch)
     outcomes = {}
 
@@ -658,88 +488,4 @@ def test_link_test_does_not_hold_the_onboarding_lock(tmp_path, monkeypatch):
             reader.join(5)
         host.close()
     assert set(outcomes) == {"daemon.proxy.test", "daemon.proxy.get"}
-    assert all(row["result"]["pid"] == OPERATOR_PID for row in outcomes.values())
-
-
-@pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"])
-def test_bootstrap_pipe_proxy_requires_verified_desktop_ancestry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
-) -> None:
-    handlers = []
-    _install_seam_registry(
-        monkeypatch, extra_callable=frozenset(), observed_preauth=[], observed_handlers=handlers
-    )
-    parent, desktop, shell = 41004, 41005, 41006
-    parents = {OPERATOR_PID: parent, parent: desktop, desktop: shell}
-    runtime = tmp_path / "bundle" / "runtime" / "python.exe"
-    launcher = tmp_path / "bundle" / "mobe-desktop.exe"
-    images = {os.getpid(): runtime, OPERATOR_PID: runtime, parent: runtime, desktop: launcher}
-    monkeypatch.setattr(router_module, "process_parent_pid", parents.get)
-    monkeypatch.setattr(wire_module.manysys, "process_parent_pid", parents.get)
-    monkeypatch.setattr(wire_module.manysys, "windows_process_image_path", images.get)
-    monkeypatch.setattr(wire_module.manysys, "desktop_shell_pid", lambda: shell)
-    peer = LocalIpcPeer(pid=None, uid=None, same_user_enforced=True, pipe_client_pid=OPERATOR_PID)
-    host, _ = _open_seam_host(tmp_path, monkeypatch)
-    try:
-        from mobe.core.app.application import DaemonApplication
-
-        app = host.dispatcher._app
-        app._ipc_peer.pid = OPERATOR_PID
-        try:
-            assert DaemonApplication._is_local_operator(app, {}, "ipc") is False
-        finally:
-            del app._ipc_peer.pid
-        assert _send_via_wire(host, method, {}, peer=peer)["result"]["pid"] == OPERATOR_PID
-        assert getattr(host.dispatcher._app._ipc_peer, "pid", None) is None
-        assert not getattr(app._ipc_peer, "desktop_proxy", False)
-        denied = ipc_errors.CALLER_NOT_AUTHORIZED
-        for pid in (OPERATOR_PID, parent, desktop):
-            expected = images[pid]
-            images[pid] = tmp_path / "elsewhere" / expected.name
-            assert _send_via_wire(host, method, {}, peer=peer)["error"]["code"] == denied
-            images[pid] = None
-            assert _send_via_wire(host, method, {}, peer=peer)["error"]["code"] == denied
-            images[pid] = expected
-        for invalid in (None, OPERATOR_PID, os.getpid(), shell):
-            parents[parent] = invalid
-            assert _send_via_wire(host, method, {}, peer=peer)["error"]["code"] == denied
-        parents[parent] = desktop
-        forged = _send_via_wire(host, method, {"actor": "agent:a"}, peer=peer)
-        assert forged["error"]["code"] == denied
-        monkeypatch.setattr(wire_module.manysys, "desktop_shell_pid", lambda: None)
-        unknown = _send_via_wire(host, method, {}, peer=peer, desktop_shell_pid=shell)
-        assert unknown["error"]["code"] == denied
-        missing = LocalIpcPeer(pid=None, uid=None, same_user_enforced=True)
-        both_missing = _send_via_wire(
-            host, method, {}, peer=missing, peer_pid=OPERATOR_PID, desktop_shell_pid=shell
-        )
-        assert both_missing["error"]["code"] == denied
-        assert handlers == [(method, "ipc", OPERATOR_PID)]
-    finally:
-        host.close()
-
-
-def test_future_operator_method_cannot_inherit_windows_proxy_admission(tmp_path, monkeypatch):
-    method = "daemon.proxy.unrelated"
-    preauth, handlers = [], []
-    _install_seam_registry(
-        monkeypatch, extra_callable=frozenset({method}), observed_preauth=preauth,
-        observed_handlers=handlers,
-    )
-    expanded = dispatcher_module.LOCAL_OPERATOR_IPC_METHODS | {method}
-    for module in (dispatcher_module, wire_module):
-        monkeypatch.setattr(module, "LOCAL_OPERATOR_IPC_METHODS", expanded)
-    shell = 41006
-    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: shell}.get)
-    monkeypatch.setattr(wire_module.manysys, "desktop_shell_pid", lambda: shell)
-    monkeypatch.setattr(wire_module, "proxy_peer_pid", lambda _: OPERATOR_PID)
-    pipe = LocalIpcPeer(pid=None, uid=None, same_user_enforced=True, pipe_client_pid=OPERATOR_PID)
-    host, _ = _open_seam_host(tmp_path, monkeypatch)
-    try:
-        for peer in (pipe, _operator_peer()):
-            reply = _send_via_wire(host, method, {}, peer=peer)
-            assert reply["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-        assert preauth == [(method, "ipc", None), (method, "ipc", OPERATOR_PID)]
-        assert handlers == []
-    finally:
-        host.close()
+    assert all(row["result"]["origin"] == "ipc" for row in outcomes.values())

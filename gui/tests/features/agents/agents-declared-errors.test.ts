@@ -471,7 +471,7 @@ describe('P2 method failure projection specifics', () => {
       RESET_DECLARED_ERROR_TEXT,
       new AgentRequestError('LOCAL_OPERATOR_REQUIRED', 'sentinel', 'dispatched'),
     );
-    expect(text).toContain('重置只能由本机操作者发起');
+    expect(text).toContain('重置只能在这台电脑上发起');
     expect(text).toContain('重置未执行');
     expect(text).not.toContain('sentinel');
   });

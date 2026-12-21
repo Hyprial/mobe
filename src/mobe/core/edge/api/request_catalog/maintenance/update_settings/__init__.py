@@ -35,7 +35,7 @@ SPEC = MethodSpec(
         "properties": SETTINGS_FIELDS, "required": list(SETTINGS_FIELDS),
     },
     errors=tuple(MethodError(code) for code in (
-        ipc_errors.INVALID_ARGUMENT, ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_RESTORING,
+        ipc_errors.INVALID_ARGUMENT, ipc_errors.LOCAL_OPERATOR_REQUIRED, ipc_errors.DAEMON_RESTORING,
         ipc_errors.UNSUPPORTED_CAPABILITY, ipc_errors.SERVICE_UNAVAILABLE, ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
         ipc_errors.DAEMON_ERROR, ipc_errors.DAEMON_NOT_READY,
     )),
@@ -63,13 +63,8 @@ EXAMPLES = MethodExampleSet(
 
 
 def admit(app, params, *, trusted_message_origin=None):
-    check = getattr(app, "_is_local_operator", None)
-    try:
-        admitted = trusted_message_origin == "ipc" and callable(check) and check(params, trusted_message_origin)
-    except Exception:
-        admitted = False
-    if not admitted:
-        raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "A local operator is required.")
+    del app, params
+    ipc_errors.require_local_operator(trusted_message_origin, "A local operator is required.")
 
 
 def configure(

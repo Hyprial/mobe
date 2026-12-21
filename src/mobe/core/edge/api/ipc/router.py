@@ -10,7 +10,7 @@ import os
 from typing import Any
 from mobe import __version__
 from mobe.core.runtime.ports import verified_local_gateway
-from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors, process_parent_pid
+from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors
 from mobe.kernel import DEFAULT_PEER_PORT
 from mobe.core.edge.services.interface import (
     ADMISSION_KEYS,
@@ -188,60 +188,6 @@ class _IpcDispatchMixin:
         """
 
         del peer_pid
-        return False
-
-    def _require_local_operator(self, params, origin, message):
-        """Raise the KP-308 refusal: identity or origin first, then process topology."""
-        if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, message)
-        if not self._is_local_operator(params, origin):
-            raise DaemonRequestError(ipc_errors.LOCAL_OPERATOR_REQUIRED, message)
-
-    def _is_local_operator(self, params, origin, *, desktop_shell_pid=None):
-        """Admit local operator IPC, not a relay, session or descendant of a managed process.
-
-        The origin and actor/sessionRef/onBehalfOf gate matches the worker
-        envelope rules.  The managed peer and ancestry walk are a process
-        topology guard: a peer descended from a member terminal this daemon
-        hosts, from any process in this home's private hc core (adopted or
-        not), or from the daemon itself, is not an operator.  R29 removed
-        caller classification by identity binding, so this check reads only
-        process topology (coordinator 2026-12-09).  Delivery retry, owner
-        device approval, the owner-only key and model methods and confirmed
-        deletion share it (#1582); see KP-308 for their refusal codes.  The
-        private-core rule is the ``_private_core_hosts_peer`` port the
-        daemon application binds; an unbound port refuses.  The
-        Windows bootstrap proxy admission may supply the OS desktop shell
-        as an additional verified root.  All intervening hops must still be
-        readable and unmanaged.  The rule and its threat model are in
-        ``docs/design/owner-device-approval-process-topology-2026-12-09.md``.
-        """
-        if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
-            return False
-        pid = getattr(getattr(self, "_ipc_peer", None), "pid", None)
-        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
-            return False
-        connector = getattr(self, "_member_terminal_connector", None)
-        try:
-            if connector is not None and connector.owns_peer(pid):
-                return False
-        except DaemonRequestError:
-            return False
-        private_core_hosts_peer = getattr(self, "_private_core_hosts_peer", None)
-        if private_core_hosts_peer is None or private_core_hosts_peer(pid):
-            return False
-        visited = set()
-        for _ in range(64):
-            if pid in visited or pid == os.getpid():
-                return False
-            if type(desktop_shell_pid) is int and desktop_shell_pid > 1 and pid == desktop_shell_pid:
-                return True
-            visited.add(pid)
-            pid = process_parent_pid(pid)
-            if pid is None:
-                return False
-            if pid <= 1:
-                return True
         return False
 
     def _identity_binding_operator(

@@ -24,7 +24,6 @@ import typer
 
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
-from mobe.cli.commands.common.support import require_operator_shell
 from mobe.cli.output import CliResult
 from mobe.error import codes
 
@@ -155,7 +154,6 @@ def _run_proxy_set(
     services = get_services()
 
     def operation() -> CliResult:
-        require_operator_shell(services, "daemon proxy")
         _validate_expected_revision(services, expected_revision)
         endpoint = (
             _read_endpoint_stdin(services, from_stdin=from_stdin)
@@ -183,7 +181,6 @@ def daemon_proxy_show(
     services = get_services()
 
     def operation() -> CliResult:
-        require_operator_shell(services, "daemon proxy")
         state = _get_proxy_state(services)
         return CliResult({"ok": True, **state}, render=_render_proxy_state)
 
@@ -405,7 +402,6 @@ def daemon_proxy_test(
     services = get_services()
 
     def operation() -> CliResult:
-        require_operator_shell(services, "daemon proxy")
         _validate_expected_revision(services, expected_revision)
         try:
             revision = expected_revision

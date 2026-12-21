@@ -20,7 +20,6 @@ from mobe.kernel import (
     project_http_params_schema,
     validate_method_example_sets,
 )
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 METHOD = "user.provider.setEnabled"
 EXISTING = (
@@ -71,7 +70,7 @@ def test_directory_update_has_closed_confirmed_write_shapes():
     app = SimpleNamespace(provider_accounts=SimpleNamespace(update_entry=lambda **kw: calls.append(kw)))
     with pytest.raises(DaemonRequestError) as refused:
         METHOD_REGISTRY.invoke(app, method, create, trusted_message_origin="agent")
-    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert refused.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
     assert not calls
 
 
@@ -160,10 +159,10 @@ def test_set_enabled_refuses_unauthorized_origin_and_malformed_result(origin):
     valid = {"provider": "demo", "scope": "provider", "enabled": False}
     with pytest.raises(DaemonRequestError) as denied:
         METHOD_REGISTRY.invoke(app, METHOD, valid, trusted_message_origin=origin)
-    assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED and calls == []
+    assert denied.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED and calls == []
     with pytest.raises(DaemonRequestError) as identity:
         METHOD_REGISTRY.invoke(app, METHOD, {**valid, "actor": "a"}, trusted_message_origin="ipc")
-    assert identity.value.code == ipc_errors.CALLER_NOT_AUTHORIZED and calls == []
+    assert identity.value.code == ipc_errors.INVALID_ARGUMENT and calls == []
     with pytest.raises(DaemonRequestError) as bad:
         METHOD_REGISTRY.invoke(app, METHOD, valid, trusted_message_origin="ipc")
     assert bad.value.code == ipc_errors.DAEMON_ERROR

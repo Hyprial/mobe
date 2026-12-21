@@ -477,7 +477,7 @@ def binding(name, schemas):
     read = action in ("list", "catalog", "models", "login.status", "tools.inspect", "tools.operation")
     mapped = (*_ERRORS.values(), *_ACTION_ERRORS.get(action, {}).values())
     errors = {code for code, _ in (*mapped, _UNAVAILABLE)} | {
-        ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.LOCAL_OPERATOR_REQUIRED, ipc_errors.DAEMON_ERROR
+        ipc_errors.LOCAL_OPERATOR_REQUIRED, ipc_errors.DAEMON_ERROR
     }
     declared = [
         _UNAVAILABLE_ERROR if code == _UNAVAILABLE_ERROR.code else MethodError(code)

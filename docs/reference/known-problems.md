@@ -325,7 +325,7 @@
 | KP-305 | Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：2 秒等待改用本文件的 `WATCHDOG`，断言含义不变）；遇到先重跑失败作业；核实 2026-12-14 |
 | KP-306 | headless carrier 测试 `test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI 分片负载下 `IndexError`：30 毫秒 offer 超时内假 harness 还没被调用，`dispatched` 为空 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：读 `dispatched[0]` 前有界等待假 harness 被调用，30 毫秒超时不变；未实测）；遇到先重跑失败作业；核实 2026-12-14 |
 | KP-307 | 成员载体与 daemon 版本不一致只有载体自己知道（`hello` 应答 `ready: false`、工具调用得到 `MCP_CHANNEL_STALE`）；成员视图与 `mobe doctor` 没有信号 | 发版后排期（方向：在成员视图 `agent.member` 状态里给出 channel 失配原因，不恢复 `interactiveSessions`）；规避：按迁移指南重启该成员；核实 2026-12-14 |
-| KP-308 | 成员终端 attach、成员投递重试与 owner 设备审批的进程拓扑检查（peer 是本 home 受管进程或其后代）拒绝时返回授权类码 `CALLER_NOT_AUTHORIZED`，但它不是授权判定 | 已修复（unreleased (dev)，#1593）：这三处改返回 `LOCAL_OPERATOR_REQUIRED`；`daemon.proxy.*`、`autoupdate.configure`、`user.profile.*`、`daemon.subscribe` 的拓扑拒绝仍为旧码，待后续 |
+| KP-308 | 成员终端 attach、成员投递重试与 owner 设备审批的进程拓扑检查（peer 是本 home 受管进程或其后代）拒绝时返回授权类码 `CALLER_NOT_AUTHORIZED`，但它不是授权判定 | 已修复（unreleased (dev)，#1593、#1637）：#1637 取消了投递重试与设备审批的拓扑检查，本机同用户调用一律放行，其他来源返回 `LOCAL_OPERATOR_REQUIRED`；成员终端 attach 只保留自环保护，用同一个码 |
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（v0.5.5.6，#500） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（v0.5.5.6，#503） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明）；核实 2026-12-14 |
@@ -4198,6 +4198,7 @@
 
 ## KP-308 成员终端 attach、投递重试与设备审批的进程拓扑检查以 `CALLER_NOT_AUTHORIZED` 拒绝
 
+- 现状（#1637）：进程拓扑不再决定准入。同一系统用户经本机 IPC 的调用一律视为本机操作者，Agent 会话也在内；其他来源返回 `LOCAL_OPERATOR_REQUIRED`，范围见[契约](../../contract/daemon-request/README.md#local-operator-topology)。打开 `daemon.subscribe` 被拒时仍返回 `SENDER_NOT_AUTHENTICATED`。成员终端 attach 仍拒绝从成员终端内部发起，只为避免终端接到自身形成回环。下面两条是 #1637 之前的记录。
 - 决定：已修复（unreleased (dev)，#1593）。成员终端 attach、投递重试与设备审批（含配对与接收设备投票）的拓扑拒绝改为 `LOCAL_OPERATOR_REQUIRED`（契约同步）；来源不是 `ipc` 或带 `actor`/`sessionRef`/`onBehalfOf` 时仍返回 `CALLER_NOT_AUTHORIZED`。同一检查与新码也用于仅限 owner 的服务商、模型、`userKey.*` 方法和经预览确认的删除（见[决策 d-local-operator-topology](decisions.md#d-local-operator-topology)）。待后续：`daemon.proxy.*`、`autoupdate.configure`、`user.profile.*` 与打开 `daemon.subscribe` 的拓扑拒绝仍返回 `CALLER_NOT_AUTHORIZED`，本次不动（协调者 2026-12-21）。
 - 原决定：发版后改为如实的错误码（契约同步）；本层只在 docstring 写明是拓扑保护；核实 2026-12-14
 - 核实依据：登记为发版后修改。`src/mobe/core/app/terminals/members.py:168-172`、`src/mobe/core/edge/api/ipc/router.py:195`、`src/mobe/core/app/application/messaging/inbox_surface/recovery.py:33` 与 `src/mobe/core/app/application/wiring/services.py:33` 对成员终端 attach、投递重试与设备审批的进程拓扑拒绝仍返回授权类错误码 `CALLER_NOT_AUTHORIZED` 与“local operator”文案。

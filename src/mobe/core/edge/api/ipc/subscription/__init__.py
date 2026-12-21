@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import Any
 
@@ -33,29 +33,14 @@ def ipc_request_metadata(line: bytes) -> tuple[object, str | None]:
     return request.get("id"), method if isinstance(method, str) else None
 
 
-def peer_pid(peer: LocalIpcPeer | None) -> int | None:
+def same_user_peer(peer: LocalIpcPeer | None) -> bool:
+    """Admit any process of this user, Agent sessions included (#1637)."""
     if peer is None or peer.uid_unreadable:
-        return None
-    if peer.same_user_enforced:
-        return peer.pipe_client_pid
-    uid = current_uid()
-    return peer.pid if uid is not None and peer.uid == uid else None
-
-
-def local_operator(app: Any, pid: int | None, params: Mapping[str, Any], *, desktop: bool = False) -> bool:
-    if pid is None:
         return False
-    scope = app._ipc_peer
-    previous_pid = getattr(scope, "pid", None)
-    try:
-        scope.pid = pid
-        if desktop:
-            from mobe.kernel import manysys
-
-            return app._is_local_operator(params, "ipc", desktop_shell_pid=manysys.desktop_shell_pid())
-        return app._is_local_operator(params, "ipc")
-    finally:
-        scope.pid = previous_pid
+    if peer.same_user_enforced:
+        return True
+    uid = current_uid()
+    return uid is not None and peer.uid == uid
 
 
 def serve_subscription(

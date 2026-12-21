@@ -77,7 +77,11 @@ DEVICE_LIST_SPEC = declared_spec(
     _ERRORS, mutates=False, scope="user-device",
 )
 
-_PROFILE_ERRORS = (*_ERRORS, MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, description="A bound owner login is required."))
+_PROFILE_ERRORS = (
+    *_ERRORS,
+    MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, description="A bound owner login is required."),
+    MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED, description="The request did not arrive over this home's local IPC socket."),
+)
 
 
 def _profile_spec(*, write: bool) -> MethodSpec:
