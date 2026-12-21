@@ -31,7 +31,7 @@
 1. **工作线程不自己等。**执行阻塞工作的线程改用现有的 `ActorHost.effect_lane`，由它停在已有的无超时等待上。
 2. **到期工作只用一个指向下一个截止时间的定时器**，用引擎的 `send_after` 发给拥有方 actor。没有到期项就没有定时器。actor 重启后旧代定时器失效（TMR-02），新一代的 handler 工厂必须重新装定时器。
 3. **每个被删掉的超时，都写明取代它的事件。**写不出来就不删。
-4. **兜底扫描只在一种情况下保留：**数据可能由 daemon 之外的进程写入，或者还没有证明不会。兜底扫描发现本应由事件送来的行时，计数并记日志。扫描结束时若已有通知到达，则不计。测试断言 daemon 内路径上该计数为 0，避免兜底再次掩盖漏唤醒。
+4. **兜底扫描只在一种情况下保留：**数据可能由 daemon 之外的进程写入，或者还没有证明不会。兜底扫描发现本应由事件送来的行时，计数并记[日志事件](#兜底计数)。扫描结束时若已有通知到达，则不计。测试断言 daemon 内路径上该计数为 0，避免兜底再次掩盖漏唤醒。
 5. **关闭有界：**先停止准入，再 `lane.close(剩余时间)`，定时器随 actor 停止而取消。
 
 无界等待门禁不增加豁免，也不加基线行。门禁只看有没有超时实参，把运行时为 `None` 的变量传进去也能通过。这是漏洞，本设计不使用。
@@ -53,6 +53,23 @@
 - **#4 的兜底周期不放宽。**CLI 进程中的 `mobe workflow notify resend` 和 `mobe workflow flag reset`（无 worker 会话绑定时）直接写数据库，daemon 收不到事件。放宽到 30 s 会推迟这些行；1 s 只占每秒 1 次唤醒。
 - **#4 的漏通知仍要修。**actor 协调器（`pac/actors/coordinator/{start,stop}.py`）经 `reactor._deliver` 自己发送，失败时不通知投递循环。1c 先用测试列出全部 daemon 内写入点。`app/application/workflows.py` 与远端服务直接构造的 `PacReactor` 是否经过本循环，目前为 UNKNOWN，由这份清单回答。
 - **#5 的写入口。**静态查找只看到远端服务一处调用者，它直接写库，或经图 authority 写库。1b 用测试确认全部写入者都在 daemon 内之后，兜底可放宽到 30 s，同时给失败行加单独的重试定时器；确认之前保持 1 s。
+
+<a id="兜底计数"></a>
+
+### 兜底计数在现场可见
+
+#4 与 #5 用同一个 daemon 日志事件 `fallback_scan.rows_found`，级别 `info`，组件 `pac`。兜底扫描每次发现应计数的行时记一条，没有发现就不记。
+
+| 字段 | 含义 |
+|---|---|
+| `loop` | `pac-graph-delivery`（#4）或 `pac-remote-outcomes`（#5） |
+| `rows` | 本次扫描发现的行数 |
+| `total` | 该循环在本次 daemon 运行中的累计行数 |
+
+- **查看：**`mobe log --event fallback_scan --json`。
+- **解读：**`pac-remote-outcomes` 出现任何一条，都说明有漏通知或 daemon 之外的写入者。`pac-graph-delivery` 在有人用 CLI 重发通知时正常出现；没有 CLI 操作却出现，才是漏通知。
+- **为什么选日志：**两个循环都已持有 daemon 日志入口，`mobe log --event` 已能按名称筛选。`daemon status` 的 `ipcStats.runtime` 只记 CPU 计数，加入行数会混淆含义；新增 status 字段要改请求契约和 GUI 生成物。`log.page` 只列允许的事件名，其余显示为 `other`，其契约不变。
+- **测试：**1b 与 1c 各断言一次：由另一个数据库连接写入一行，日志中恰好一条该事件，`loop` 正确，`rows` 与 `total` 为 1；daemon 内写入则没有该事件。
 
 ## 其余九组循环
 
@@ -112,7 +129,7 @@ lifecycle 端口的两组线程（harness 与 agent）共用一处代码，所�
 | 指标 | 通过线 |
 |---|---|
 | **16 组循环每秒唤醒** | **≤ 2**（今天标称 477） |
-| 空闲 CPU | 实现前由安静主机剖析确定 |
+| 空闲 CPU | 实现前由安静主机剖析确定，最迟写入切片 1b（#1657）的 PR 正文 |
 | 线程数 | 不高于今天 |
 | Agent 群消息 N=1 与 N=20 的 p50、p99 | 不高于 A 的 1.05 倍 |
 | routine 到期、投递重试、lifecycle 恢复的触发延迟 | 不高于今天 |
@@ -125,7 +142,7 @@ lifecycle 端口的两组线程（harness 与 agent）共用一处代码，所�
 
 ## 契约与边界
 
-- 没有公开契约变化，没有 CLI 或 skill 变化。
+- 新增一个日志事件名 `fallback_scan.rows_found`。1b 与 1c 中先合入者在 `contract/daemon-lifecycle/` 登记事件与两个 `loop` 值，并同步 `docs/reference/logging.md`；后合入者核对。除此之外没有公开契约变化，没有 CLI 参数或 skill 变化。
 - actor turn 等待账本与无界等待基线不加行。
 - lane 经已有端口取得，预计不加模块边界账本行，以门禁结果为准。
 
