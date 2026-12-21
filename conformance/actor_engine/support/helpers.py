@@ -9,7 +9,7 @@
 # - PANIC_TYPE_NAME: spec 3.3/9.3 make EffectCompleted.error and the
 #   child_failed code the exception TYPE NAME; a Rust panic caught at the FFI
 #   boundary surfaces as PyO3's PanicException, so its name is exactly
-#   "PanicException" on every backend (the Python twins use the same name).
+#   "PanicException" (the suite's Python trampoline uses the same name).
 #   HQ round-1 review: a non-empty-string check let "PanicException: <text>"
 #   pass, so every panic assertion compares this exact name.
 # - Timing assertions use TOL (TOL-1, +-50 ms) and go through ONE helper,

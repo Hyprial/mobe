@@ -23,7 +23,7 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
 - Python 3.12+，依赖与命令一律由 **uv** 管理：`uv sync --extra test`、`uv run --with libcst==1.9.0 pytest tests/`、`uv run ruff check .`。
   全套包含 `tests/tooling/refactor`；`--with` 只叠加工具项目已钉定的 LibCST，不修改产品依赖或根锁。
   普通产品焦点测试无需该叠加；工具独立命令见 `scripts/refactor/README.md`。
-- daemon 默认且即将唯一的 actor 后端是 native：运行 daemon、daemon 测试或 GUI 验收前先装 Rust 1.93.1 并执行
+- daemon 只有 native 一个 actor 后端：运行 daemon、daemon 测试或 GUI 验收前先装 Rust 1.93.1 并执行
   `MOBE_BUILD_NATIVE=1 uv sync --extra test`；缺少 `mobe._core.actors` 时 daemon 拒绝启动，不回退。
   安装与离线步骤见 [CONTRIBUTING.md「开发环境」](CONTRIBUTING.md#开发环境)。
 - **禁止裸跑 `python`/`python3`**（会命中系统解释器、丢锁定依赖）。`.agents/hooks/enforce-uv.py` 只改写简单命令，
@@ -79,6 +79,8 @@ mock 数据只来自契约例子与 `gui/contract-mock`。例外清单只减不�
   [`.github/git-flow.json`](.github/git-flow.json)。哪些检查阻断、哪些只提醒，见
   [d-ci-rewire](docs/reference/decisions.md#d-ci-rewire)。
 - GitHub 上的 PR、评审与 CI 一律用 `gh` CLI（`gh pr create`、`gh pr view`、`gh run watch`）。
+  `gh pr create --body`/`--body-file` 不套用 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)：先复制模板，
+  填好再用 `--body-file` 提交，不要删掉其中的节（尤其 `## Architecture` 的五个键）。
 - 需要分层的改动每条线一个 `intg/<line>` 集成分支，层在本地门通过后由线主直接合入，只在里程碑、别的线依赖或
   发版切点开节点 PR 进 dev；操作见 [intg-workflow](.agents/skills/intg-workflow/SKILL.md)。公开 CI（`gate`、
   `contributing-rules`）只对 base 为 dev 或 main 的 PR 触发。

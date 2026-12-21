@@ -1,7 +1,7 @@
 # Decision record (file header; no inline comments by repository rule):
-# - `--actor-backend` selects reference-abi | native (spec 14/15); P8 removed
-#   the pykka backend. Default reference-abi, the executable oracle. A backend
-#   that cannot load fails every case (BackendLoadError), it is never skipped
+# - `--actor-backend` accepts native only (spec 14/15): it is the one backend
+#   left and the default. The option stays because the CI job, the verdict file
+#   and the spec name the backend they ran. A backend that cannot load fails every case (BackendLoadError), it is never skipped
 #   (fail closed).
 # - Known defects recorded in spec section 16 are the ONLY xfails, and they are
 #   strict: an unexpected pass is red. Each entry names its defect. The
@@ -38,7 +38,7 @@ WATCHDOG_SECONDS = max(120.0, 12 * WAIT)
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption("--actor-backend", action="store", default="reference-abi",
+    parser.addoption("--actor-backend", action="store", default="native",
                      choices=backends.BACKENDS, help="engine backend under test")
     parser.addoption("--free-threaded-python", action="store", default=os.environ.get(
         "MOBE_CONFORMANCE_FT_PYTHON", ""), help="free-threaded interpreter for FREE-03")

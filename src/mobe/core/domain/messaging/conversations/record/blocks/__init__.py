@@ -45,6 +45,17 @@
 #   of jitter) within ADMISSION_DEADLINE_SECONDS of holding the slot, stopped
 #   at once on _effect_closed; after the budget the last resource-exhausted is
 #   raised unchanged.
+# Stored-value reply (#1550 G3, design §B.5 item 6): when the store has the
+# port capability ``StoredWrites`` and says it is available, the reply carries the text the space actor
+# rebuilt from the durable store after the commit, so the caller checks its
+# written keys against that text and skips its own read round trip.  A reply
+# without text, or a store without the capability (test fakes, wrappers,
+# overridden ``write_text``), falls back to the real durable read through
+# ``read_blocks``; only exactly stored content ever passes the read-back
+# check.  A mismatch or a failed read answers ``commitState=saved``: the write
+# was confirmed before it was read back (design §B.5.1, row 9).  A failed
+# reply for the parent directory says nothing about the document, which was
+# not written yet, so that is an ordinary failure.
 """One OrgFS content CRDT per conversation, shared by direct and group writes.
 
 Values are individually serialized so a concurrent change to a different
@@ -69,10 +80,13 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordEntry,
     RecordRef,
     RecordUnavailable,
+    after_save,
+    record_failure,
+    unknown_commit_state,
 )
 from mobe.core.domain.messaging.conversations.record.kinds import parse_block_overlays
 from mobe.core.domain.messaging.conversations.record.owner import OWNER_HISTORY_SOURCE
-from mobe.core.runtime.ports import StorageError
+from mobe.core.runtime.ports import StorageError, StoredWrites
 from mobe.kernel import is_agent_id_segment, parse_user_uri
 
 ROOT = "conversations"
@@ -340,16 +354,22 @@ def _commit_blocks(
         try:
             fs.mkdir(space, ROOT)
         except StorageError as error:
+            if unknown_commit_state(error) is not None:
+                raise StorageError("unavailable") from error
             if error.code != "invalid-argument":
                 raise
     guards = {"guards": tuple(scope.versions.items())} if scope.versions else {}
-    fs.write_text(
-        space, path, json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
-        blocks=True, expect_version=version, create_only=version is None, **guards,
-    )
-    stored = read_blocks(fs, space, conversation_id)
-    if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
-        raise RecordUnavailable("block-read-back-mismatch")
+    body = json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    options = {"blocks": True, "expect_version": version, "create_only": version is None, **guards}
+    if isinstance(fs, StoredWrites) and fs.stored_writes_available():
+        text = fs.write_text_stored(space, path, body, **options).text
+    else:
+        fs.write_text(space, path, body, **options)
+        text = None
+    with after_save():
+        stored = read_blocks(fs, space, conversation_id) if text is None else decode_blocks(text)
+        if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
+            raise RecordUnavailable("block-read-back-mismatch")
     return stored
 
 
@@ -551,16 +571,17 @@ class BlockStore:
 
             stored = update_blocks(fs, space, cell_id, record)
             result = {}
-            for entry in entries:
-                block = RecordEntry.from_line(stored[entry.message_id])
-                if block is None or block.cell_id != cell_id or block.message_id != entry.message_id:
-                    raise RecordUnavailable("invalid-message-block")
-                result[entry.key] = (RecordRef(space, block_path(cell_id), block.key), block)
-            if added and self._on_commit is not None:
-                self._on_commit(cell_id)
+            with after_save():
+                for entry in entries:
+                    block = RecordEntry.from_line(stored[entry.message_id])
+                    if block is None or block.cell_id != cell_id or block.message_id != entry.message_id:
+                        raise RecordUnavailable("invalid-message-block")
+                    result[entry.key] = (RecordRef(space, block_path(cell_id), block.key), block)
+                if added and self._on_commit is not None:
+                    self._on_commit(cell_id)
             return result
         except (OSError, StorageError, ValueError, KeyError) as error:
-            raise RecordUnavailable(str(getattr(error, "code", type(error).__name__))) from error
+            raise record_failure(error) from error
 
     def read(self, ref: RecordRef) -> RecordEntry | None:
         if not ref.path.endswith(SUFFIX):

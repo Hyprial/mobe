@@ -12,6 +12,7 @@ from ..app_server import (
     THREAD_START_TIMEOUT_SECONDS_DEFAULT,
     CodexInteractiveResumePending,
     _thread_execution_params,
+    full_access_args,
     interactive_channel_config_args,
 )
 from ..carrier import create_member_carrier
@@ -41,6 +42,7 @@ def prepare_codex_terminals(
     generation_dir: Path, environment: Mapping[str, str], session_ref: str | None = None,
     config_args: tuple[str, ...] = (), interactive_channel: Mapping[str, object] | None = None,
     secret_environment_names: tuple[str, ...] = (), gateway_launch=None, extra_skill_roots: tuple[Path, ...] = (),
+    full_access: bool = False,
 ) -> CodexTerminalPair:
     """Build both programs for a private generation. The caller owns the directory and process lifetime."""
     socket = generation_socket(generation_dir)
@@ -56,6 +58,8 @@ def prepare_codex_terminals(
     if interactive_channel is not None and Path(interactive_channel['session_ref_file']) != generation_dir / 'session-ref':
         raise ValueError('Codex member MCP bridge requires this generation’s session-ref file')
     args = interactive_codex_runtime_args(validate_harness_launch_args('codex', spec.args))
+    if full_access:
+        args = full_access_args(args)
     inputs = build_codex_launch_inputs(spec, environment, tool_profile=True, member_terminal=True, interactive_channel=interactive_channel,
                                        allow_legacy_home_fallback=False)
     plugins = validate_codex_member_plugins(config_args)

@@ -98,12 +98,20 @@ class CommittingIdentity:
     def poll_public(self, operation_id):
         if os.environ.get("Z5_BOOTSTRAP_HOLD") == "1":
             return IdentityPublicState(operation_id, "pending")
-        (self.home / "settings.json").write_text(
-            json.dumps({"owner": self.owner, "identityMode": "oidc", "identityIssuer": ISSUER})
-        )
+        user_id = os.environ.get("Z6_BOUND_USER_ID")
+        if user_id:
+            from tests.daemon.onboarding.wire.wire_support import commit_test_account
+
+            commit_test_account(
+                self.home, owner=self.owner, issuer=ISSUER, user_id=user_id, username=self.owner
+            )
+        else:
+            (self.home / "settings.json").write_text(
+                json.dumps({"owner": self.owner, "identityMode": "oidc", "identityIssuer": ISSUER})
+            )
         return IdentityPublicState(
             operation_id, "committed", self.owner, ISSUER,
-            {"credentialCommitted": True, "settingsCommitted": True},
+            {"credentialCommitted": True, "settingsCommitted": True}, user_id=user_id,
         )
 
     def cancel(self, operation_id):

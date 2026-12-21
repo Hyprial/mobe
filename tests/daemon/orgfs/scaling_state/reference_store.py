@@ -75,6 +75,8 @@ class ReferenceStateStore:
     def __init__(self, space_dir: Path, *, defect: str | None = None) -> None:
         self.space_id = space_dir.name
         self.recovered_batch = False
+        self.recovered_digest = None
+        self.interrupted = None
         self._dir = space_dir
         self._docs = space_dir / "docs"
         self._defect = defect

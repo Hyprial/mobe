@@ -55,7 +55,7 @@ import {
   type MessageReadApi,
 } from '../features/chat-channels';
 import { createAgentsApi, followAgentDirectory, type AgentsApi, type AgentMutationGateway } from '../features/agents';
-import type { AccountActions } from '../features/account';
+import type { AccountActions, LoginLanding } from '../features/account';
 import { AccountSessionProvider, createConnectedAccountPort, withNativeAuthorization } from '../features/account';
 import { nativeAuthorizationOpener } from '../platform/auth';
 import { createOrgLiveSource, type OrgDomainSource } from '../features/org';
@@ -182,13 +182,14 @@ export function createWebGuiCapabilities(): GuiCapabilities {
 }
 
 const Capabilities = createContext<GuiCapabilities>(unavailableCapabilities);
-export function GuiCapabilitiesProvider({ value, children }: {
+export function GuiCapabilitiesProvider({ value, landing, children }: {
+  readonly landing?: LoginLanding;
   readonly value?: GuiCapabilities;
   readonly children: ReactNode;
 }) {
   const effective = value ?? unavailableCapabilities;
   return <Capabilities.Provider value={effective}>
-    <AccountSessionProvider actions={effective.account}>{children}</AccountSessionProvider>
+    <AccountSessionProvider actions={effective.account} landing={landing}>{children}</AccountSessionProvider>
   </Capabilities.Provider>;
 }
 export function useGuiCapabilities(): GuiCapabilities {
