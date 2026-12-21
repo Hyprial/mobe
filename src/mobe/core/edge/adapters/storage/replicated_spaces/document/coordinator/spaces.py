@@ -253,6 +253,7 @@ class StateSpaces:
                 "unavailable", {"spaceId": space_id, "message": "the new space could not be saved"}
             ) from error
         self._refresh_versions(space, ["root"])
+        self._deliver_changes(space_id)
         return info
 
     def spaces(self) -> tuple[SpaceInfo, ...]:
@@ -360,6 +361,8 @@ class StateSpaces:
             with self._lock:
                 self._beginning_joins.discard(space_id)
             raise
+        with self._space_lock(space_id):
+            self._deliver_changes(space_id)
 
     def _adopt_space_root(self, space: _Space) -> None:
         """Take name and owner of a joining space from its meta."""
@@ -537,6 +540,7 @@ class StateSpaces:
         for node in space.nodes.values():
             if node.kind == "doc" and node.doc_id:
                 registry.mark(node.doc_id, None)
+        self._deliver_changes(space_id)
         return info
 
     def _refresh_members(self, space: _Space) -> None:

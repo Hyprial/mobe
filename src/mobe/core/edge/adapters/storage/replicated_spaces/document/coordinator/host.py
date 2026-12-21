@@ -220,6 +220,7 @@ class StateDispatch:
                 registry.snapshots = {}
                 self._log("warn", "orgfs.snapshots.publish-failed", spaceId=space_id, error=str(exc))
             finally:
+                self._deliver_changes(space_id)
                 registry.end_command()
 
 

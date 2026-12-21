@@ -4,9 +4,12 @@
 # attributes does not have it.  An implementation whose ``write_text`` is
 # replaced or overridden must answer False from ``stored_writes_available``;
 # callers then use ``write_text`` and a real durable read.
+# Document changes (#1667): ``DocumentChanges`` is optional in the same way.  A
+# caller whose store lacks it reads whole documents, as before.
 """Local, per-space storage contracts; not a wire or freshness proof."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -59,6 +62,49 @@ class StoredWrites(ABC):
         guards: tuple[tuple[str, str | None], ...] | None = (),
     ) -> StoredWrite:
         """Write like ``write_text`` and answer the text rebuilt from the durable store."""
+
+
+DocumentSink = Callable[[str, frozenset[str] | None], None]
+
+
+class DocumentWatch(ABC):
+    """One registered sink; ``close`` ends it and may be called again."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Stop the notices; one already being delivered may still arrive."""
+
+
+@dataclass(frozen=True, slots=True)
+class BlockRead:
+    """Blocks of one document since ``cursor``; all of them when ``full``.
+
+    ``pending`` means the content has not all arrived: nothing was read and
+    the cursor is the caller's own.
+    """
+
+    cursor: object | None
+    full: bool
+    blocks: Mapping[str, str]
+    removed: frozenset[str]
+    pending: bool
+
+
+class DocumentChanges(ABC):
+    """Optional capability: notices of committed changes, and reads of only those."""
+
+    @abstractmethod
+    def watch_documents(self, prefix: str, sink: DocumentSink) -> DocumentWatch:
+        """Call ``sink(space_id, paths)`` after each commit that changed a path under ``prefix``.
+
+        ``None`` instead of paths means any document may have changed.  The
+        sink runs inside the commit's lock: it may count and set an event, and
+        must not read, wait or take a lock that a reader holds.
+        """
+
+    @abstractmethod
+    def read_blocks_since(self, space_id: str, path: str, cursor: object | None = None) -> BlockRead:
+        """Read the blocks changed since ``cursor``, or all when it no longer applies."""
 
 
 @dataclass(frozen=True, slots=True)

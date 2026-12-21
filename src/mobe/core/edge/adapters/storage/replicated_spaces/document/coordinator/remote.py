@@ -296,6 +296,7 @@ class StateRemote:
         self, space: _Space, registry: DocRegistry, doc_id: str, deletes: tuple[str, ...], was: _Before,
     ) -> None:
         registry.refresh_vectors([doc_id])
+        self._record_commit(registry, (doc_id,))
         for deleted in deletes:
             registry.drop(deleted)
         registry.forget_vectors(list(deletes))
@@ -332,6 +333,7 @@ class StateRemote:
             if rows_before.get(node_id) != row and node_id in space.nodes
         ]
         self._refresh_versions(space, changed)
+        self._record_remote_tree(space, was, changed, vanished)
         self._release_blobs(space.info.space_id, digests)
         frontier_docs = [
             space.nodes[node_id].doc_id

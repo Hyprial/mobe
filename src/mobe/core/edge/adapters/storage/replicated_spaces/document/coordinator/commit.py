@@ -551,6 +551,7 @@ class StateCommit:
     def _finish(self, space: _Space, affected: Iterable[str], changed: str, **options: Any) -> None:
         affected = tuple(affected)
         nodes = [space.nodes[node_id] for node_id in affected]
+        self._record_nodes(space, affected, changed, options.get("old_paths"))
         staged = len(self._effect_context.pending)
         try:
             super()._finish(space, affected, changed, **options)
@@ -598,6 +599,7 @@ class StateCommit:
     ) -> None:
         registry.generation += 1
         doc_ids = [doc_id for doc_id, _update in appends]
+        self._record_commit(registry, doc_ids)
         for doc_id, update in appends:
             if doc_id == "meta":
                 registry.staged_meta.apply(update)

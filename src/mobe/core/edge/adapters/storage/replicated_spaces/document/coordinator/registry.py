@@ -66,6 +66,7 @@ from typing import Any, Callable, Mapping
 
 from pycrdt import Array, Doc, Map, Text
 
+from mobe.core.edge.adapters.storage.replicated_spaces.document.journal import ChangeLedger
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import TreeDocument, _ContentDocument
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     CommitStamp,
@@ -229,6 +230,7 @@ class DocRegistry:
         self.on_meta: Callable[[Doc], None] | None = None
         self.snapshots: dict[str, Any] = {}
         self.touched: set[str] = set()
+        self.changes = ChangeLedger()
 
     def load_directory(self) -> None:
         """(Re)load meta and tree from the store and rebuild both staged copies."""
@@ -249,6 +251,7 @@ class DocRegistry:
         self.vectors = VectorTable({"meta": meta.get_state(), "tree": self.tree.doc.get_state()})
         self.snapshots = {}
         self.touched = {"meta", "tree"}
+        self.changes.renew()
 
     def _install_meta(self, doc: Doc) -> None:
         self.meta = doc

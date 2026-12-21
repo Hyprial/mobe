@@ -36,6 +36,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.spac
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.tree_ops import StateTreeOps
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _EffectContext
 from mobe.core.edge.adapters.storage.replicated_spaces.document.effects import FacadeEffects
+from mobe.core.edge.adapters.storage.replicated_spaces.document.journal import DocumentFeed, FacadeChanges
 from mobe.core.edge.adapters.storage.replicated_spaces.document.operations.content import FacadeContent
 from mobe.core.edge.adapters.storage.replicated_spaces.document.operations.spaces import FacadeSpaces
 from mobe.core.edge.adapters.storage.replicated_spaces.document.operations.tree import FacadeTreeHistory
@@ -56,6 +57,7 @@ class LocalOrgFs(
     StateRemote,
     StateSpaces,
     StateTreeOps,
+    FacadeChanges,
     FacadeEffects,
     FacadeSpaceState,
     FacadeProjection,
@@ -102,6 +104,7 @@ class LocalOrgFs(
         self._content_capacity = content_capacity
         self._process_token = uuid.uuid4().hex[:12]
         self._registries: dict[str, DocRegistry] = {}
+        self._document_feed = DocumentFeed()
         self._syncs: dict[str, Any] = {}
         self._joining: set[str] = set()
         self._refused_spaces: dict[str, tuple[str, dict[str, object]]] = {}
