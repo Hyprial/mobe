@@ -135,34 +135,70 @@ fullfsync=1: append median 4.79 ms, slowest 9.78 ms
 
 每次授权一份日志，没有等待区。每一轮随机组合：丢页、截断、分支、恢复备份、移除后写入 30 条、重新入群、关闭设备公钥、创建公钥换两次，并有一名成员在大部分时间离线。每台设备按自己的成员表决定向谁提供、从谁接收；被移除的设备只得到管理日志。最后所有设备只与创建设备同步，比较当前成员。探针用条目哈希代表签名，没有加密、正文和数量上限。
 
-第一组在截止条目到达之前就判断，第二组等它到齐。两组使用相同的种子起点。
+「harsh」另外加上：创建设备恢复旧备份后换公钥，每名在线成员只有三成会答复；移除时截止点名的条目只有创建设备收到，随后有一半的机会丢失；被移除的设备不再连接。
+
+`replaced` 是取代截止的次数，`reissued` 是补写关闭的次数。
 
 ```text
--- cut-off judged at once, even if the named entry has not arrived
-seeds 0..999; events {'forks': 593, 'removed': 2576, 'rotated': 1903, 'keyend': 795, 'flood': 77280, 'creator_restored': 117}
+-- normal: cut-off judged at once
+seeds 0..999; events {'forks': 592, 'removed': 2575, 'rotated': 1903, 'keyend': 795, 'flood': 77250, 'creator_restored': 117, 'replaced': 0, 'reissued': 0}
 entry sets differ: 124; member lists or counted entries differ: 124; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed 6
 runs where a current member still waits for a named entry at the end: 114; entries inside a cut-off when it was written 3426, of these not counted at the end (creator not restored): 0
-entries received twice: 768, entries held in total: 97909
--- held until every named entry is here
-seeds 0..999; events {'forks': 596, 'removed': 2576, 'rotated': 1904, 'keyend': 805, 'flood': 77280, 'creator_restored': 114}
+closures a current member had seen that are not in force at the end: 0; shown entries that vanished although they count at the end: 418
+entries received twice: 772, entries held in total: 97919
+-- normal: held until every named entry is here, but display follows the count
+seeds 0..999; events {'forks': 596, 'removed': 2576, 'rotated': 1904, 'keyend': 805, 'flood': 77280, 'creator_restored': 114, 'replaced': 0, 'reissued': 0}
 entry sets differ: 0; member lists or counted entries differ: 0; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed None
 runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 3474, of these not counted at the end (creator not restored): 0
-entries received twice: 994, entries held in total: 103164
-seeds 1000..1999; events {'forks': 574, 'removed': 2614, 'rotated': 1908, 'keyend': 793, 'flood': 78420, 'creator_restored': 100}
+closures a current member had seen that are not in force at the end: 0; shown entries that vanished although they count at the end: 327
+entries received twice: 998, entries held in total: 103232
+-- normal: held, shown entries stay shown
+seeds 0..999; events {'forks': 596, 'removed': 2576, 'rotated': 1904, 'keyend': 805, 'flood': 77280, 'creator_restored': 114, 'replaced': 0, 'reissued': 0}
 entry sets differ: 0; member lists or counted entries differ: 0; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed None
-runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 3485, of these not counted at the end (creator not restored): 0
-entries received twice: 1280, entries held in total: 102858
-seeds 2000..2999; events {'forks': 617, 'removed': 2566, 'rotated': 1905, 'keyend': 793, 'flood': 76980, 'creator_restored': 117}
+runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 3474, of these not counted at the end (creator not restored): 0
+closures a current member had seen that are not in force at the end: 0; shown entries that vanished although they count at the end: 0
+entries received twice: 998, entries held in total: 103232
+seeds 1000..1999; events {'forks': 574, 'removed': 2615, 'rotated': 1909, 'keyend': 793, 'flood': 78450, 'creator_restored': 100, 'replaced': 0, 'reissued': 0}
 entry sets differ: 0; member lists or counted entries differ: 0; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed None
-runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 3620, of these not counted at the end (creator not restored): 0
-entries received twice: 1003, entries held in total: 101878
+runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 3490, of these not counted at the end (creator not restored): 0
+closures a current member had seen that are not in force at the end: 0; shown entries that vanished although they count at the end: 0
+entries received twice: 1279, entries held in total: 102865
+-- harsh, a lost closure is not re-issued
+seeds 3000..3999; events {'forks': 581, 'removed': 2653, 'rotated': 1905, 'keyend': 774, 'flood': 79590, 'creator_restored': 1653, 'replaced': 48, 'reissued': 0}
+entry sets differ: 0; member lists or counted entries differ: 0; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed None
+runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 5904, of these not counted at the end (creator not restored): 0
+closures a current member had seen that are not in force at the end: 107; shown entries that vanished although they count at the end: 44
+entries received twice: 19644, entries held in total: 126132
+-- harsh, all rules
+seeds 2000..2999; events {'forks': 624, 'removed': 2550, 'rotated': 1900, 'keyend': 781, 'flood': 76500, 'creator_restored': 1597, 'replaced': 40, 'reissued': 50}
+entry sets differ: 0; member lists or counted entries differ: 0; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed None
+runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 5856, of these not counted at the end (creator not restored): 0
+closures a current member had seen that are not in force at the end: 0; shown entries that vanished although they count at the end: 61
+entries received twice: 17631, entries held in total: 124149
+seeds 3000..3999; events {'forks': 584, 'removed': 2653, 'rotated': 1905, 'keyend': 774, 'flood': 79590, 'creator_restored': 1654, 'replaced': 48, 'reissued': 46}
+entry sets differ: 0; member lists or counted entries differ: 0; entries written after removal that count, in runs where the creator was not restored: 0; first bad seed None
+runs where a current member still waits for a named entry at the end: 0; entries inside a cut-off when it was written 5905, of these not counted at the end (creator not restored): 0
+closures a current member had seen that are not in force at the end: 0; shown entries that vanished although they count at the end: 44
+entries received twice: 19548, entries held in total: 125081
 ```
 
-单独构造的情形：创建设备移除 B 之后恢复了更早的备份，截止点名的条目只剩已被移除的 B 持有。
+单独构造的情形一：创建设备移除 B 之后恢复了更早的备份，截止点名的条目只剩已被移除的 B 持有。这个探针早于「取代截止」和「继续显示」两条规则，末行的结果已由情形二改变。
 
 ```text
 -- named entry held only by the removed device B
 without fetch by hash:            A (still waiting, B's 3 messages counted, later entries stored) = (1, 0, 0), C = (1, 0, 0), member lists equal: True ['A', 'C']
 fetch by hash from any device:    A (still waiting, B's 3 messages counted, later entries stored) = (0, 3, 0), C = (0, 3, 0), member lists equal: True ['A', 'C']
 B is gone for good:               A (still waiting, B's 3 messages counted, later entries stored) = (1, 0, 0), C = (1, 0, 0), member lists equal: True ['A', 'C']
+```
+
+单独构造的情形二：取代截止、丢失的关闭、伪造的关闭。
+
+```text
+1 C shows 90 of B's messages; the removal arrives, the 3 named last entries do not: shown 90 | new entries withheld: True
+  the creator then loses the 3 entries, B has no channel: counted on A, C: 0 0 | still shown on C: 90
+  after a replacing cut-off: counted on A, C: 90 90 | still waiting: 0 0 | members: ['A', 'C'] ['A', 'C']
+2 closure of a stolen key lost at a creator key change, not re-issued: earlier messages 5 of 5, entries by the closed key that count 4 of 4
+2 closure of a stolen key lost at a creator key change, re-issued:     earlier messages 5 of 5, entries by the closed key that count 0 of 4
+3 closure forged with the stolen creator key, naming no entries, copied as written:               B's 5 messages that still count 0 0 | members ['A', 'C']
+3 closure forged with the stolen creator key, naming no entries, cut-off never deletes counted:   B's 5 messages that still count 5 5 | members ['A', 'C']
 ```
