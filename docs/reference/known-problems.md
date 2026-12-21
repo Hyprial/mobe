@@ -309,6 +309,7 @@
 | KP-476 | 自由线程 Python（3.14t）上 daemon 导入 eclipse-zenoh 后重新开启 GIL，actor handler 仍然串行 | 暂不排期，zenoh 发布 cp314t 后重启，2026-12-20 |
 | KP-477 | E2E-001 本地诊断重启时丢失启动端点 | 待修夹具，保留单次启动语义，2026-12-21 |
 | KP-478 | API key 认证的 Claude 成员不加载 Channel，收件箱消息唤醒不了它 | 待测（真实 OAuth 下的主 Agent 唤醒未测），2026-12-21 |
+| KP-481 | 同一设备的两份副本（如复制的 home）同时更新纯文本设备记录时，内容可能拼接 | 暂不修，等能读两种文档的版本成为最低支持稳定版后恢复写整值（#1735），2026-12-21 |
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-484 | Tailnet 设备丢弃测试的回环服务端只等 0.5 秒，CI 繁忙时 TLS 握手偶发失败 | 已登记为偶发 CI 失败；保留原断言，2026-12-21 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
@@ -5373,6 +5374,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待测。主 Agent 在真实 OAuth 登录下经消息唤醒并执行 mobe 命令的路径尚未实测（#1530 的 E2E 只覆盖受控假模型 + TUI 输入）。
 - 依据。2026-12-21 在隔离 home（`MOBE_NETWORK_ISOLATED=1`）中，以本地假 Anthropic Messages 端点与假 key 启动主 Agent 的 Claude 成员：TUI 出现上述两行；`mobe message send --from user:u.… --to mobe` 投递成功后 40 s 内假端点未收到任何回合请求；在 TUI 输入后假端点立即收到回合请求，成员执行 `mobe version --json` 与 `mobe agent list --json` 并把结果送回会话。
 - 负责人。main-agent 线（#1530）。
+
+## KP-481 同一设备的两份副本同时更新纯文本设备记录时，内容可能拼接
+
+- 现象与影响。两份副本（例如复制的 home）以同一设备编号同时改写自己的设备记录时，按字符合并的结果可能不是任何一方写入的内容，时间戳可能无效，记录会被标为 `invalid-device-record`，或者能解析但字段混合。不同设备写各自的记录，不受影响。
+- 依据。[两台设备上的复现](../notes/orgfs-device-race-2026-12-20/README.md#两台设备上的复现)在 `29d1a1116`（写纯文本）上两轮均为 FAIL。
+- 决定。暂不修。#1323、#1500 改写整值 JSON 可以避免，但 v0.5.6.2 会拒绝这种文档，看不到写入方设备（#1675）。能读两种文档的版本成为最低支持稳定版后恢复写整值，见 [d-device-record-format](decisions.md#d-device-record-format)。已是整值的记录继续受保护。
+- 负责人。组织与 OrgFS 线（恢复写整值见 #1735）。
 
 ## KP-480 Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动
 
