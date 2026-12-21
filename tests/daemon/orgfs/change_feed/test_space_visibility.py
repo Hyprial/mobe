@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any
 
 import pytest
@@ -97,11 +98,11 @@ def test_a_detach_that_fails_reports_nothing(runtime: Any) -> None:
     space_id = _stored(runtime)
     feed = Feed(runtime.facade)
     with runtime.facade._lock:
-        runtime.facade._network_active_spaces.add(space_id)
+        runtime.facade._effect_waiters["held"] = threading.Event()
     assert not runtime.facade.detach_space(space_id, timeout=0.2)
     assert feed.take() == [] and [info.space_id for info in runtime.facade.spaces()] == [space_id]
     with runtime.facade._lock:
-        runtime.facade._network_active_spaces.discard(space_id)
+        del runtime.facade._effect_waiters["held"]
 
 
 def test_a_purge_with_a_raising_sink_still_finishes(runtime: Any) -> None:
