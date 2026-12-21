@@ -13,9 +13,11 @@ from typing import Any
 
 import pytest
 
+from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import holders
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import encode_error
+from mobe.core.edge.api.request_catalog.org import ORG_JOIN_SPEC
 
 from .support import BOB, Serving, background
 
@@ -151,6 +153,53 @@ def test_a_holder_that_stays_busy_ends_in_an_error_within_the_limit(joining: Any
     assert elapsed < short + SLACK_SECONDS
 
 
+def test_the_limit_counts_from_the_first_busy_answer(joining: Any, short: float) -> None:
+    def slow(_key: str, _payload: bytes) -> list[bytes]:
+        time.sleep(2 * short)
+        return []
+
+    node = joining({"node-b": slow, "node-c": refuse("busy")})
+    assert node.refused().details["reason"] == "busy"
+    names = [holder for holder, _at in node.asked]
+    assert names.count("node-b") == 1 and names.count("node-c") > 1
+
+
+def test_a_join_that_nobody_waits_for_stops_asking(joining: Any) -> None:
+    node = joining({"node-b": refuse("busy")})
+    started = time.monotonic()
+    with pytest.raises(OrgFsError) as error:
+        node.serving.runtime.join(ABSENT, timeout=0.3)
+    assert error.value.details["leg"] == "join-orgfs"
+    time.sleep(holders.BUSY_WAIT_LIMIT_SECONDS + 0.5)
+    asked = len(node.asked)
+    assert 1 < asked and node.asked[-1][1] - started < 0.3 + holders.BUSY_WAIT_LIMIT_SECONDS
+    time.sleep(2 * holders.BUSY_WAIT_LIMIT_SECONDS)
+    assert len(node.asked) == asked
+
+
+def test_a_join_goes_on_while_a_second_caller_waits(joining: Any) -> None:
+    node = joining({"node-b": refuse("busy")})
+    runtime = node.serving.runtime
+
+    def patient() -> OrgFsError:
+        with pytest.raises(OrgFsError) as error:
+            runtime.join(ABSENT, timeout=3.0)
+        return error.value
+
+    started = time.monotonic()
+    with background(patient) as ended:
+        with pytest.raises(OrgFsError):
+            runtime.join(ABSENT, timeout=0.2)
+    assert ended[0].details["leg"] == "join-orgfs"
+    assert node.asked[-1][1] - started > 1.5
+
+
+def test_org_join_passes_on_that_the_holder_was_busy(joining: Any, short: float) -> None:
+    error = joining({"node-b": refuse("busy")}).refused()
+    sent = _translate(error, declared_errors=ORG_JOIN_SPEC.errors)
+    assert (sent.code, sent.data["reason"]) == ("unavailable", "busy")
+
+
 def test_no_holder_is_asked_after_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     now = [0.0]
     monkeypatch.setattr(holders, "time", SimpleNamespace(monotonic=lambda: now[0]))
@@ -171,7 +220,7 @@ def test_no_holder_is_asked_after_the_limit(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.mark.parametrize(("code", "expected"), [
-    ("not-a-member", "not-a-member"), ("invalid-argument", "invalid-argument"), ("unknown-space", "no-holder-online"),
+    ("not-a-member", "not-a-member"), ("invalid-argument", "invalid-argument"), ("no-holder-online", "no-holder-online"),
 ])
 def test_other_refusals_end_the_join_at_once(joining: Any, code: str, expected: str) -> None:
     node = joining({"node-b": refuse(code)})
@@ -187,7 +236,7 @@ def test_a_refusal_for_good_ends_the_join_although_another_holder_is_busy(joinin
         assert len(node.asked) == 2
 
 
-@pytest.mark.parametrize("other", [silent, refuse("unknown-space"), refuse("unavailable")])
+@pytest.mark.parametrize("other", [silent, refuse("no-holder-online"), refuse("unavailable")])
 def test_only_the_busy_holder_is_asked_again(joining: Any, short: float, other: Any) -> None:
     node = joining({"node-b": other, "node-c": refuse("busy")})
     error = node.refused()
@@ -196,7 +245,7 @@ def test_only_the_busy_holder_is_asked_again(joining: Any, short: float, other: 
     assert names.count("node-b") == 1 and names.count("node-c") > 1
 
 
-@pytest.mark.parametrize("code", ["unknown-space", "unavailable"])
+@pytest.mark.parametrize("code", ["no-holder-online", "unavailable"])
 def test_a_device_that_cannot_serve_the_space_counts_as_no_holder(joining: Any, code: str) -> None:
     """The org join repeats ``no-holder-online``; such a device was silent before."""
 

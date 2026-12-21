@@ -79,7 +79,7 @@ def test_a_removed_member_gets_only_the_document_that_says_so(serving: Serving) 
 
 def test_a_space_this_node_never_had_is_unknown(serving: Serving) -> None:
     space = serving.space("team", BOB)
-    assert serving.codes(ABSENT, _block(serving, space)) == ("unknown-space", "unknown-space")
+    assert serving.codes(ABSENT, _block(serving, space)) == ("no-holder-online", "unknown-space")
 
 
 def test_a_space_is_unavailable_while_it_is_purged_and_then_unknown(
@@ -109,7 +109,7 @@ def test_a_space_is_unavailable_while_it_is_purged_and_then_unknown(
     assert seen == dict.fromkeys(
         ("before _detach_space", "facade detached", "before _delete_space_storage"), ("unavailable", "unavailable"),
     )
-    assert serving.codes(space, digest, OWNER) == ("unknown-space", "unknown-space")
+    assert serving.codes(space, digest, OWNER) == ("no-holder-online", "unknown-space")
 
 
 def test_a_space_without_a_sync_is_unavailable(serving: Serving) -> None:
@@ -131,7 +131,7 @@ def test_a_space_is_unavailable_while_it_is_joined(serving: Serving) -> None:
     with pytest.raises(Exception, match="no-holder-online"):
         serving.runtime.join(ABSENT)
     assert seen == [("unavailable", "unavailable")]
-    assert serving.codes(ABSENT, "0" * 64) == ("unknown-space", "unknown-space")
+    assert serving.codes(ABSENT, "0" * 64) == ("no-holder-online", "unknown-space")
 
 
 @pytest.mark.parametrize("change", [
@@ -261,7 +261,7 @@ def test_a_purge_waits_for_the_request_in_progress_while_others_are_refused(
                 held.open.set()
     assert purge[0]["purged"] is True
     assert [getattr(answer, "code", answer) for answer in answers] == ["unavailable", "unavailable"]
-    assert serving.codes(space, digest) == ("unknown-space", "unknown-space")
+    assert serving.codes(space, digest) == ("no-holder-online", "unknown-space")
 
 
 def test_the_contract_lists_every_code_that_is_sent() -> None:
@@ -273,7 +273,7 @@ def test_the_contract_lists_every_code_that_is_sent() -> None:
         listed[kind] = {code for code in re.findall(r"`([a-z-]+)`", sentence) if "-error" not in code}
     listed["orgfs-error"] -= {"offset", "length"}
     assert listed["sync-error"] == SYNC_REFUSALS
-    assert listed["sync-error"] | listed["orgfs-error"] == BLOB_REFUSALS
+    assert listed["orgfs-error"] == BLOB_REFUSALS
 
 
 def test_a_failure_inside_an_answer_is_unavailable_and_says_nothing_about_this_device(

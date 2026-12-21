@@ -71,7 +71,7 @@ Refusal:
 `round` is the empty string when the request could not be parsed. `spaceId` is
 the space named in the key.
 
-The codes of `sync-error` are `invalid-argument`, `unknown-space`,
+The codes of `sync-error` are `invalid-argument`, `no-holder-online`,
 `unavailable`, `not-a-member` and `busy`; see [Refusals](#refusals).
 
 Who is served:
@@ -153,8 +153,8 @@ Refusal:
 `details` can hold more fields, and has no `spaceId` when the request could not
 be parsed.
 
-The codes of `orgfs-error` are those of `sync-error` and two more:
-`unknown-blob` (this node does not hold the block) and `out-of-range` (`offset`
+The codes of `orgfs-error` are `invalid-argument`, `unknown-space`,
+`unavailable`, `not-a-member` and `busy`, and two more: `unknown-blob` (this node does not hold the block) and `out-of-range` (`offset`
 or `length` is not allowed, or lies outside the block).
 
 ## Refusals
@@ -166,7 +166,7 @@ decides:
 | State of the supplier | Pull | Block |
 | --- | --- | --- |
 | The request is malformed, or a pull names another space in its body than in its key | `invalid-argument` | `invalid-argument` |
-| It does not hold the space, or has purged it | `unknown-space` | `unknown-space` |
+| It does not hold the space, or has purged it | `no-holder-online` | `unknown-space` |
 | It holds the space but cannot serve it now: not bound, joining, closing or being purged | `unavailable` | `unavailable` |
 | The author was never a member | `not-a-member` | `not-a-member` |
 | The author is a removed member | served, `meta` only | `not-a-member` |
@@ -179,6 +179,15 @@ decides:
 - A refusal concerns one space. A requester keeps pulling other spaces from the
   same node. A requester treats a code it does not know the same way. No answer
   at all counts against the node, for every space.
+- A pull says `no-holder-online` for a space that the supplier does not hold,
+  because released versions keep waiting for a holder on that code only, when
+  they join an organization. They count it against the node, as they count no
+  answer. A newer requester counts it against that node for that space only,
+  until an announce of the node lists the space.
+- Released versions do not answer at all for a space they do not hold. A
+  requester that shares only one of many spaces with such a node can therefore
+  pause the node before it asks for the shared space, and may not sync it for
+  a long time (#1850). The refusal solves this only when both nodes are new.
 - `busy` and `unavailable` are temporary; the requester asks again later.
 - For a block request, which reaches every node, `unknown-space` and
   `unknown-blob` say nothing about other nodes. A chunk from any node wins over

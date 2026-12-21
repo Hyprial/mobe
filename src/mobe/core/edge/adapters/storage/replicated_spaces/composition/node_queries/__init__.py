@@ -17,6 +17,10 @@
 #   frames; the codes are listed in contract/wire/orgfs-sync.md and in
 #   ``SYNC_REFUSALS`` and ``BLOB_REFUSALS``.  Any other failure is
 #   ``unavailable``; its text stays in the local log.
+# - A pull for a space this node does not hold is refused with
+#   ``no-holder-online``: the org join of released versions repeats that code
+#   and stops at any other.  They pause this node for it as they do for
+#   silence; a newer requester counts it for the space only.
 # - Closing waits for the requests in progress before it retires a handler:
 #   the transport drops the answer of a retired one.  Requests that come
 #   meanwhile read ``unavailable`` and are not waited for.
@@ -41,8 +45,10 @@ from mobe.core.runtime.ports import KeySpace, Registration, TransportSession
 
 UNKNOWN_SPACE: Final = "unknown-space"
 UNAVAILABLE: Final = "unavailable"
-SYNC_REFUSALS: Final = frozenset({"invalid-argument", UNKNOWN_SPACE, UNAVAILABLE, "not-a-member", "busy"})
-BLOB_REFUSALS: Final = SYNC_REFUSALS | {"unknown-blob", "out-of-range"}
+NOT_HELD: Final = "no-holder-online"
+_COMMON: Final = frozenset({"invalid-argument", UNAVAILABLE, "not-a-member", "busy"})
+SYNC_REFUSALS: Final = _COMMON | {NOT_HELD}
+BLOB_REFUSALS: Final = _COMMON | {UNKNOWN_SPACE, "unknown-blob", "out-of-range"}
 
 _MESSAGES: Final = {
     UNKNOWN_SPACE: "this node does not hold the space",
@@ -162,9 +168,9 @@ class NodeQueries:
             round_id = request.round
             return self._serve(space_id, admitted, lambda sync: sync.serve_sync(request))
         except Exception as error:  # noqa: BLE001 - every request gets a frame
-            refusal = self._refusal(error, SYNC_REFUSALS, space_id)
+            refusal = self._refusal(error, _COMMON | {UNKNOWN_SPACE}, space_id)
         return encode_error(space_id=space_id, round=round_id, supplier=self._node_id,
-                            code=refusal.code, message=str(refusal))
+                            code=NOT_HELD if refusal.code == UNKNOWN_SPACE else refusal.code, message=str(refusal))
 
     def _answer_blob(self, _selector: str, payload: bytes | None, admitted: bool) -> bytes:
         named: dict[str, str] = {}
@@ -244,4 +250,4 @@ class RuntimeNodeQueries:
         return UNKNOWN_SPACE
 
 
-__all__ = ["BLOB_REFUSALS", "SYNC_REFUSALS", "UNAVAILABLE", "UNKNOWN_SPACE", "NodeQueries", "RuntimeNodeQueries"]
+__all__ = ["BLOB_REFUSALS", "NOT_HELD", "SYNC_REFUSALS", "UNAVAILABLE", "UNKNOWN_SPACE", "NodeQueries", "RuntimeNodeQueries"]

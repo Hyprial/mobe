@@ -466,6 +466,16 @@ class RuntimeLifecycle:
             return info
         return self._ask_lifecycle(_JoinSpace(space_id), timeout=timeout)  # type: ignore[return-value]
 
+    def _join_awaited(self, space_id: str) -> bool:
+        """Whether a caller still waits for the running join of ``space_id``."""
+
+        with self._lifecycle_lock:
+            authority = self._lifecycle_authority
+            running = authority.running.get(("join", space_id)) if authority is not None else None
+            if authority is None or running is None:
+                return True
+            return any(item in authority.waiters for item in (running, *authority.aliases.get(running, ())))
+
     def _join_shortcut(self, space_id: str) -> SpaceInfo | None:
         """A space whose join already finished, answered without queueing."""
 

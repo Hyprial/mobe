@@ -5,10 +5,11 @@
 # - Only busy holders are asked again, and only while no holder refused for
 #   good.  The waits are random between zero and a limit that doubles, so that
 #   devices which were refused together do not come back together.
-# - All of it stays inside ``JOIN_ROUND_TIMEOUT_SECONDS`` from the start of the
-#   join, the time one silent holder takes anyway.  The join runs on one of the
-#   four workers of the directory lifecycle, as before, and closing the runtime
-#   ends the wait.
+# - Asking again ends ``JOIN_ROUND_TIMEOUT_SECONDS`` after the first busy
+#   answer, so a slow holder asked before does not use up the time.  It also
+#   ends when no caller waits for the join any more, and when the runtime
+#   closes.  The join runs on one of the four workers of the directory
+#   lifecycle, as before.
 # - A device that does not hold the space, or cannot serve it now, answers
 #   since O2a; it was silent before.  For a join both still mean "no holder",
 #   which the org join repeats until its own limit.
@@ -58,7 +59,7 @@ class HolderRounds:
     def __init__(self, holders: Iterable[str], pause: Callable[[float], bool]) -> None:
         self._holders = list(holders)
         self._pause = pause
-        self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
+        self._deadline: float | None = None
         self._busy: list[str] = []
         self._final = False
 
@@ -68,13 +69,15 @@ class HolderRounds:
         rank = join_error_rank(error)
         if rank == 2:
             self._busy.append(holder)
+            if self._deadline is None:
+                self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
         self._final = self._final or rank > 2
 
     def __iter__(self) -> Iterator[tuple[str, float]]:
         for holder in self._holders:
             yield holder, JOIN_ROUND_TIMEOUT_SECONDS
         limit = BUSY_WAIT_SECONDS
-        while self._busy and not self._final:
+        while self._busy and self._deadline is not None and not self._final:
             wait = random.uniform(0.0, limit)
             limit = min(2 * limit, BUSY_WAIT_LIMIT_SECONDS)
             if time.monotonic() + wait >= self._deadline or self._pause(wait):

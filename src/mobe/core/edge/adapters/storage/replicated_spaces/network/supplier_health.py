@@ -215,6 +215,12 @@ class SupplierSyncHealth:
                 state.hold_until = 0.0
             return _SuccessOutcome(state.failures, deferred)
 
+    def forget(self, supplier: str) -> None:
+        """Drop every failure of ``supplier`` and its hold."""
+
+        with self._lock:
+            self._states.pop(supplier, None)
+
     def record_success(self, supplier: str) -> int:
         """Halve the failure count below the hold threshold; return it."""
 

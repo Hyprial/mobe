@@ -899,7 +899,10 @@ class StateLifecycle:
             "no-holder-online", {"spaceId": space_id, "message": "no holder of the space is online"}
         )
 
-        asking = HolderRounds(holders, lambda seconds: self._closed_event.wait(seconds))
+        asking = HolderRounds(
+            holders,
+            lambda seconds: self._closed_event.wait(seconds) or not self._join_awaited(space_id),
+        )
 
         def keep(error: OrgFsError) -> None:
             nonlocal best

@@ -179,6 +179,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self._sync_dropped = 0
         self._supplier_sync_health = supplier_health
         self._supplier_sync_local_health = SupplierSyncHealth()
+        self._not_held: set[str] = set()
         self._supplier_sync_held_until_total = 0
         self._observations: dict[str, PeerObservation] = {}
         self._pull_backs: dict[str, tuple[bytes, bytes]] = {}
@@ -290,6 +291,19 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
             return bool(self.host.supplier_allowed(node))
         except Exception:  # noqa: BLE001 - an unresolvable owner fails closed
             return False
+
+    def _note_not_held(self, peer: str) -> None:
+        with self._worker_lock:
+            self._not_held.add(peer)
+
+    def holder_announced(self, peer: str) -> None:
+        """End the pause of a peer that answered it lacks this space and now lists it."""
+
+        with self._worker_lock:
+            if peer not in self._not_held:
+                return
+            self._not_held.discard(peer)
+        self._supplier_sync_local_health.forget(peer)
 
     def schedule_sync_from(self, peer: str) -> bool:
         if not peer or peer == self.node_id or self._closed or not self._member_node(peer):
