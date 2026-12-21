@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Condvar, Mutex};
+use std::sync::{Arc, Barrier, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -434,6 +434,51 @@ fn degraded_recovery_uses_capped_exponential_backoff_and_resets_health_on_succes
     assert_eq!(health.recovery_attempts, 0);
     assert_eq!(health.recovery_last_error, None);
     assert_eq!(owner.event_count(TransportEvent::SessionReopened), 1);
+}
+
+#[test]
+fn close_deadline_bounds_recovery_worker_waiting_in_before_hook() {
+    let factory = ScriptedFactory::new([
+        OpenOutcome::Success,
+        OpenOutcome::Failure("new failed"),
+        OpenOutcome::Failure("old failed"),
+        OpenOutcome::Success,
+    ]);
+    let owner = factory.owner_with_clock(Arc::new(RecoveryClockProbe::new(false)));
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let hook_entered = Arc::clone(&entered);
+    let hook_release = Arc::clone(&release);
+    let hook_calls = AtomicUsize::new(0);
+    let _before = owner.on_rebuild(Arc::new(move || {
+        if hook_calls.fetch_add(1, Ordering::Relaxed) == 0 {
+            hook_entered.wait();
+            hook_release.wait();
+        }
+    }));
+    assert_eq!(
+        owner.reconfigure(TransportConfig::default()),
+        Err(TransportError::Native("new failed".to_owned())),
+    );
+    entered.wait();
+
+    let closing = owner.clone();
+    let (send, receive) = mpsc::channel();
+    let closer = thread::spawn(move || send.send(closing.close(Some(Duration::ZERO))).unwrap());
+    let first_close = receive.recv_timeout(Duration::from_secs(15));
+    let intermediate = owner.health().state;
+    release.wait();
+    closer.join().unwrap();
+    owner.close(Some(Duration::from_secs(15))).unwrap();
+
+    assert_eq!(first_close, Ok(Err(TransportError::Timeout)));
+    assert_eq!(intermediate, SessionState::Closing);
+    assert_eq!(owner.health().state, SessionState::Closed);
+    assert_eq!(owner.event_count(TransportEvent::SessionReopened), 0);
+    assert_eq!(
+        owner.last_recovery_error().as_deref(),
+        Some("recovery-race-close")
+    );
 }
 
 #[test]

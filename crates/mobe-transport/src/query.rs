@@ -59,6 +59,15 @@ impl QueryPool {
             .ok_or(TransportError::Closed)
     }
 
+    pub(crate) fn status(&self) -> Vec<(usize, usize)> {
+        let workers = self
+            .workers
+            .lock()
+            .map(|workers| workers.len())
+            .unwrap_or(0);
+        vec![(workers, QUERY_QUEUE_CAPACITY)]
+    }
+
     pub(crate) fn shutdown(&self, deadline: Duration) -> bool {
         if let Ok(mut sender) = self.sender.lock() {
             sender.take();
@@ -284,8 +293,25 @@ impl Session for ZenohSession {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
+    fn query_status(&self) -> Vec<(usize, usize)> {
+        self.query_pool.status()
+    }
+
     fn event_count(&self, event: crate::TransportEvent) -> usize {
         self.events.count(event)
+    }
+
+    fn set_event_sink(&mut self, sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {
+        self.events.set_sink(sink);
+    }
+
+    fn set_endpoint_peers(&mut self, _peers: Vec<(String, String)>) {}
+
+    fn link_diagnostic_counters(&self) -> crate::LinkCounters {
+        self.link_counters
+            .lock()
+            .map(|counters| counters.clone())
+            .unwrap_or_default()
     }
 
     fn put(&mut self, key: &str, payload: &[u8]) -> TransportResult<()> {

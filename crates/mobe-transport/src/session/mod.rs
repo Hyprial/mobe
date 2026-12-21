@@ -11,8 +11,20 @@ pub trait Session: Send {
         0
     }
 
+    fn query_status(&self) -> Vec<(usize, usize)> {
+        Vec::new()
+    }
+
     fn event_count(&self, _event: crate::TransportEvent) -> usize {
         0
+    }
+
+    fn set_event_sink(&mut self, _sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {}
+
+    fn set_endpoint_peers(&mut self, _peers: Vec<(String, String)>) {}
+
+    fn link_diagnostic_counters(&self) -> crate::LinkCounters {
+        crate::LinkCounters::default()
     }
 
     fn put(&mut self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
@@ -142,6 +154,11 @@ impl Registration {
             }
         }
     }
+
+    pub(crate) fn disarm(&mut self) {
+        self.active = false;
+        self.close_action = None;
+    }
 }
 
 impl Drop for Registration {
@@ -150,7 +167,7 @@ impl Drop for Registration {
     }
 }
 
-pub(crate) struct ZenohSessionFactory;
+pub struct ZenohSessionFactory;
 
 impl SessionFactory for ZenohSessionFactory {
     fn open(&self, config: &TransportConfig) -> TransportResult<Box<dyn Session>> {
@@ -171,6 +188,7 @@ impl SessionFactory for ZenohSessionFactory {
             events,
             callback_lanes,
             query_pool,
+            link_counters: std::sync::Mutex::new(crate::LinkCounters::default()),
         }))
     }
 
@@ -189,4 +207,5 @@ pub(crate) struct ZenohSession {
     pub(crate) events: crate::events::EventRecorder,
     pub(crate) callback_lanes: Arc<crate::lanes::CallbackLanes>,
     pub(crate) query_pool: Arc<crate::query::QueryPool>,
+    pub(crate) link_counters: std::sync::Mutex<crate::LinkCounters>,
 }

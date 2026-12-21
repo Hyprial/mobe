@@ -21,8 +21,9 @@ semantics according to the implementation on the other side.
   `registry` and `receipt_all` are golden-only because neither has a live
   transport operation.
 
-The sole writer of both this file and the future
-`crates/mobe-transport/src/keys/families.json` copy is:
+The generator below is the sole writer of these files and the Rust allowlist
+at `crates/mobe-transport/src/keys/families.rs`. The native build hashes that
+Rust source, so changing the allowlist invalidates the staged extension:
 
 ```sh
 uv run --no-project --python 3.12 python scripts/ci/gen_transport_families.py
@@ -31,9 +32,9 @@ uv run --no-project --python 3.12 python scripts/ci/gen_transport_families.py --
 
 CI runs the generator with `--check`. Before the Rust crate exists, it compares
 only the contract file and prints a pre-S1 notice. Once
-`crates/mobe-transport/` exists, a missing or byte-different crate copy fails.
-Focused tests in `tests/tooling/ci/zenoh_guard/` byte-compare both golden files
-and classify a real builder-produced key for every family/operation pair.
+`crates/mobe-transport/` exists, a missing or byte-different Rust source fails.
+Focused tests in `tests/tooling/ci/zenoh_guard/` check the generated files and
+classify a real builder-produced key for every family/operation pair.
 
 ## Mixed-fleet invariants
 

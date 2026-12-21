@@ -89,6 +89,9 @@ def test_release_builds_five_native_platforms_and_promotes_verified_artifact():
     assert jobs["publish"]["concurrency"]["group"] == "mobe-r2-publication"
     assert jobs["publish"]["concurrency"]["queue"] == "max"
     assert not jobs["publish"]["concurrency"]["cancel-in-progress"]
+    for job in ("stage", "publish"):
+        checkout, = (s for s in jobs[job]["steps"] if "actions/checkout@" in s.get("uses", ""))
+        assert checkout["with"]["fetch-depth"] == 0
     steps = jobs["publish"]["steps"]
     download, = (s for s in steps if "actions/download-artifact@" in s.get("uses", ""))
     assert download["with"]["run-id"] == "${{ inputs.staged_run_id }}"

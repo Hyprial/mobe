@@ -51,8 +51,8 @@ def test_pre_s1_check_compares_only_the_contract_and_prints_a_notice(
     capsys,
 ) -> None:
     generator.write(tmp_path, source_root=ROOT)
-    expected = generator.render_families(ROOT)
-    monkeypatch.setattr(generator, "render_families", lambda root=ROOT: expected)
+    expected = generator.build_families(ROOT)
+    monkeypatch.setattr(generator, "build_families", lambda root=ROOT: expected)
     assert generator.main(["--root", str(tmp_path), "--check"]) == 0
     captured = capsys.readouterr()
     assert "pre-S1" in captured.out
@@ -60,25 +60,26 @@ def test_pre_s1_check_compares_only_the_contract_and_prints_a_notice(
     assert captured.err == ""
 
 
-def test_existing_crate_requires_a_byte_identical_copy(tmp_path: Path) -> None:
+def test_existing_crate_requires_byte_identical_rust_source(tmp_path: Path) -> None:
     generator.write(tmp_path, source_root=ROOT)
     (tmp_path / generator.CRATE_DIR).mkdir(parents=True)
     missing = generator.check(tmp_path, source_root=ROOT)
     assert missing["status"] == "FAIL"
-    assert [row["kind"] for row in missing["violations"]] == ["missing-crate-copy"]
+    assert missing["violations"] == [{"kind": "missing-crate-source", "path": generator.CRATE_PATH}]
     generator.write(tmp_path, source_root=ROOT)
     assert generator.check(tmp_path, source_root=ROOT)["status"] == "PASS"
-    (tmp_path / generator.CRATE_PATH).write_text("{}\n", encoding="utf-8")
+    (tmp_path / generator.CRATE_PATH).write_text("\n", encoding="utf-8")
     stale = generator.check(tmp_path, source_root=ROOT)
     assert stale["status"] == "FAIL"
-    assert [row["kind"] for row in stale["violations"]] == ["stale-crate-copy"]
+    assert stale["violations"] == [{"kind": "stale-crate-source", "path": generator.CRATE_PATH}]
 
 
 def test_changed_builder_makes_check_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / generator.CRATE_DIR).mkdir(parents=True)
     generator.write(tmp_path, source_root=ROOT)
     keys = generator.load_keyspace(ROOT)
     monkeypatch.setattr(keys, "inbox", lambda actor, message_id: f"mobe/v2/inbox/{actor}/{message_id}")
     monkeypatch.setattr(generator, "load_keyspace", lambda root: keys)
     report = generator.check(tmp_path, source_root=ROOT)
     assert report["status"] == "FAIL"
-    assert [row["kind"] for row in report["violations"]] == ["stale-contract"]
+    assert [row["kind"] for row in report["violations"]] == ["stale-contract", "stale-crate-source"]
