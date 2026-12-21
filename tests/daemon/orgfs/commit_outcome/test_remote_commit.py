@@ -8,6 +8,8 @@
 # - The frontier repair is the only second commit any command makes: a content
 #   update that meets a concurrent local edit is saved, then the tree row is
 #   repaired.  A failed repair never changes the answer for the saved update.
+# - Admission refuses an update that does not advance the state vector, so an
+#   unchanged vector after a rebuild means that the update was not saved.
 # - A reopen clears the coverage table, so two cases on the memory store show
 #   that remote work which still waits for something is asked for again.  The
 #   reopen is caused by a real broken commit, and each case asserts it.
@@ -135,6 +137,7 @@ def _rows(facade, space, cursor):
     ("mkdir", ("delta.fsync", "delta.rollback-truncate"), [("created", "dir")]),
     ("content", ("delta.fsync", "delta.rollback-truncate"), [("modified", "a.md")]),
     ("birth", ("delta.fsync", "delta.rollback-unlink"), [("created", "new.md")]),
+    ("rmdir", ("delta.fsync", "delta.rollback-truncate"), [("removed", "gone")]),
     ("delete", ("pending.unlink",), [("removed", "a.md")]),
 ])
 def test_a_remote_change_that_survived_a_failed_commit_reaches_the_history_once(
@@ -144,6 +147,7 @@ def test_a_remote_change_that_survived_a_failed_commit_reaches_the_history_once(
     space = origin.create_space("history").space_id
     for name in ("a.md", "b.md"):
         origin.write_text(space, name, "old\n")
+    origin.mkdir(space, "gone")
     shutil.copytree(tmp_path / "origin", tmp_path / "home")
     facade = runtime(tmp_path / "home", node="node-peer").facade
     source, target = origin.sync_host(space), facade.sync_host(space)
@@ -152,6 +156,8 @@ def test_a_remote_change_that_survived_a_failed_commit_reaches_the_history_once(
         origin.mkdir(space, "dir")
     elif kind == "delete":
         origin.remove(space, "a.md", permanent=True)
+    elif kind == "rmdir":
+        origin.remove(space, "gone", permanent=True)
     elif kind == "content":
         doc_id = origin.stat(space, "a.md").doc_id
         origin.write_text(space, "a.md", "old\nmore\n")
@@ -176,6 +182,31 @@ def test_a_remote_change_that_survived_a_failed_commit_reaches_the_history_once(
     assert isinstance(target.apply_remote(doc_id, update, vector, "node-origin"), Accepted)
     assert _rows(facade, space, cursor) == wanted
 
+
+def test_a_projection_that_fails_after_the_save_runs_again_on_the_rebuilt_space(
+    tmp_path, runtime, monkeypatch,
+) -> None:
+    origin = runtime(tmp_path / "origin", node="node-origin").facade
+    space = origin.create_space("projection").space_id
+    shutil.copytree(tmp_path / "origin", tmp_path / "home")
+    facade = runtime(tmp_path / "home", node="node-peer").facade
+    source, target = origin.sync_host(space), facade.sync_host(space)
+    origin.mkdir(space, "dir")
+    cursor = facade.change_cursor(space)
+    update, vector = source.read_update("tree", target.read_vectors(("tree",))["tree"])
+    owner = next(kind for kind in type(facade).__mro__ if "_project_remote" in vars(kind))
+    real, calls = owner._project_remote, []
+
+    def once(self, *args):
+        real(self, *args)
+        calls.append(len(self._effect_context.pending))
+        if len(calls) == 1:
+            raise OSError("injected after the projection")
+
+    monkeypatch.setattr(owner, "_project_remote", once)
+    assert isinstance(target.apply_remote("tree", update, vector, "node-origin"), Accepted)
+    assert len(calls) == 2 and calls[0] > 0
+    assert _rows(facade, space, cursor) == [("created", "dir")]
 
 
 def test_a_file_born_by_an_unknown_tree_update_is_created_once_its_content_is_here(

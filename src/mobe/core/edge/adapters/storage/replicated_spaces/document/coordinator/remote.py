@@ -262,7 +262,7 @@ class StateRemote:
             rebuilt = self._rebuild(space, registry)
             if not rebuilt or failure.code != SUBMIT_OUTCOME_UNKNOWN:
                 return Pending("dependency")
-            if registry.document(doc_id).get_state() == before and not deletes:
+            if not deletes and decode_vector(registry.document(doc_id).get_state()) == decode_vector(before):
                 return Pending("dependency")
         for last in (False, True):
             staged = len(self._effect_context.pending)
