@@ -30,6 +30,7 @@ export interface OrgOverviewRoute {
 export interface OrgPageAccess {
   readonly chat: boolean;
   readonly manage: boolean;
+  readonly toolbarInviteOrgId?: string;
 }
 
 export interface OrgOverviewController {
@@ -172,6 +173,7 @@ export function useOrgOverview(
   const avatars = useAvatars(avatarPorts, keys);
   const joinOrCreate = useJoinOrCreate(shell);
   const pinned = route.orgId === undefined ? {} : { orgId: route.orgId };
+  const invitedFromToolbar = route.orgId === undefined && access.toolbarInviteOrgId === viewedId;
   const owner = model.org?.owner === true;
   const onManage = owner && access.manage && model.org
     ? () => shell.navigate({ page: 'org-manage', orgId: model.org!.id })
@@ -182,7 +184,7 @@ export function useOrgOverview(
     avatars,
     inviteOpen: inviteFor === inviteScope && model.invite === 'owner',
     onTab: (tab) => shell.navigate({ page: 'org', ...pinned, tab }),
-    onInvite: owner && model.invite === 'owner'
+    onInvite: owner && model.invite === 'owner' && !invitedFromToolbar
       ? () => shell.navigate({ page: 'org', ...pinned, tab: 'invites' })
       : undefined,
     onGenerateInvite: model.invite === 'owner' ? () => setInviteFor(inviteScope) : undefined,

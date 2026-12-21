@@ -1,9 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { ServicesView } from '../../src/features/settings';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
+import { COMPACT_QUERY } from '../../src/app/shell/use-compact-layout';
 import { connectContractMock } from '../../src/dev/contract-mock';
+
+afterEach(() => vi.unstubAllGlobals());
 
 async function connected() {
   const { connection } = await connectContractMock({ scenario: 'success', cases: {
@@ -35,20 +38,74 @@ async function switchTo(name: string) {
   await waitFor(() => expect(screen.getByRole('button', { name: '当前组织，点击切换' })).toHaveTextContent(name));
 }
 
-it('opens the current invitation tab without generating a link and keeps the original entry available', async () => {
+it('moves the current organisation shortcut to the toolbar without removing onboarding or invitation controls', async () => {
   const { invite, current } = await connected();
   expect(screen.getByRole('button', { name: '新建对话' })).toHaveTextContent('新建');
   expect(screen.getByRole('button', { name: '新建' })).toBeVisible();
   fireEvent.click(openNew().getByRole('menuitem', { name: /邀请成员.*mobe dev/ }));
   expect(await screen.findByRole('tab', { name: '邀请', selected: true })).toBeVisible();
   expect(current).toHaveTextContent('mobe dev');
-  expect(within(screen.getByRole('main')).getByRole('button', { name: '邀请成员' })).toBeVisible();
+  expect(within(screen.getByRole('main')).queryByRole('button', { name: '邀请成员' })).toBeNull();
   expect(within(screen.getByRole('navigation', { name: '侧栏' })).getByRole('button', { name: '邀请成员' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '生成邀请链接' }));
   const dialog = await screen.findByRole('dialog', { name: /邀请成员加入 mobe dev/ });
   fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
   expect(invite).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: '管理入组申请' })).toBeVisible();
+});
+
+it('keeps the current invitation reachable in the collapsed toolbar without a duplicate on the members tab', async () => {
+  const { invite } = await connected();
+  fireEvent.click(openNew().getByRole('menuitem', { name: /邀请成员.*mobe dev/ }));
+  fireEvent.click(await screen.findByRole('tab', { name: '成员' }));
+  fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }));
+  const main = within(screen.getByRole('main'));
+  expect(await main.findByRole('button', { name: '编辑组织' })).toBeVisible();
+  expect(main.queryAllByRole('button', { name: '邀请成员' })).toHaveLength(0);
+  fireEvent.click(openNew().getByRole('menuitem', { name: /邀请成员.*mobe dev/ }));
+  expect(await main.findByRole('tab', { name: '邀请', selected: true })).toBeVisible();
+  expect(invite).not.toHaveBeenCalled();
+});
+
+it('keeps the pinned roster invitation on its own target when the current organisation is different', async () => {
+  const { invite, current } = await connected();
+  fireEvent.click(current);
+  fireEvent.click(await screen.findByRole('button', { name: '组织名册 · mobe design' }));
+  const main = within(screen.getByRole('main'));
+  expect(await main.findByRole('heading', { name: 'mobe design' })).toBeVisible();
+  fireEvent.click(await main.findByRole('button', { name: '邀请成员' }));
+  fireEvent.click(await main.findByRole('button', { name: '生成邀请链接' }));
+  expect(await screen.findByRole('dialog', { name: /邀请成员加入 mobe design/ })).toBeVisible();
+  expect(current).toHaveTextContent('mobe dev');
+  expect(invite).not.toHaveBeenCalled();
+});
+
+it('keeps a pinned members tab bound to the original organisation across a switch', async () => {
+  const { invite, current } = await connected();
+  fireEvent.click(current);
+  fireEvent.click(await screen.findByRole('button', { name: '组织名册 · mobe dev' }));
+  const main = within(screen.getByRole('main'));
+  const roster = await main.findByRole('tabpanel', { name: '成员' });
+  const targeted = within(roster).getByRole('button', { name: '邀请成员' });
+  await switchTo('mobe design');
+  fireEvent.click(targeted);
+  fireEvent.click(await main.findByRole('button', { name: '生成邀请链接' }));
+  expect(await screen.findByRole('dialog', { name: /邀请成员加入 mobe dev/ })).toBeVisible();
+  expect(current).toHaveTextContent('mobe design');
+  expect(invite).not.toHaveBeenCalled();
+});
+
+it('keeps the page shortcut when the compact organisation screen hides the toolbar', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === COMPACT_QUERY, media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
+  }));
+  const { invite } = await connected();
+  fireEvent.click(openNew().getByRole('menuitem', { name: /邀请成员.*mobe dev/ }));
+  const main = within(screen.getByRole('main'));
+  fireEvent.click(await main.findByRole('tab', { name: '概览' }));
+  fireEvent.click(main.getByRole('button', { name: '邀请成员' }));
+  expect(await main.findByRole('tab', { name: '邀请', selected: true })).toBeVisible();
+  expect(invite).not.toHaveBeenCalled();
 });
 
 it('does not carry an open invitation into the next login generation for the same organisation', async () => {
