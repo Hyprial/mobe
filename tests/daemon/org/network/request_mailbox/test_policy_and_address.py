@@ -547,6 +547,8 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
              "ORG_MAILBOX_LIMIT_REACHED", None),
             (MailboxRateLimited(retry_after_ms=12810, remote_error="rate_limited"),
              "RATE_LIMITED", {"retryAfterMs": 12810}),
+            (MailboxRateLimited(retry_after_ms=0), "RATE_LIMITED", {"retryAfterMs": 5000}),
+            (MailboxRateLimited(), "RATE_LIMITED", {"retryAfterMs": 5000}),
             (MailboxConflict("request-not-pending", status_code=409, remote_error="request_not_pending"),
              None, None),
         ):
