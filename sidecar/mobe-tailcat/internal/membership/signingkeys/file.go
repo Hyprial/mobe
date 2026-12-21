@@ -9,7 +9,7 @@
 //
 // Each record names the Member that submitted it. It counts only while the
 // current membership row is that same member, so a forgotten or rebuilt network
-// and a reused device ID never show an old key. Other records leave the file with
+// and a reused device ID never show another member's key. Other records leave the file with
 // its next write. Lookup reports false for a device that is not an active member
 // of an open network. Put moves a deviceUid or public key between devices of one
 // account and refuses it between accounts. After a failed write the content on
