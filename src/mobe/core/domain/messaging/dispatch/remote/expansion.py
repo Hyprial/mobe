@@ -84,7 +84,7 @@ def enqueue_outcome_row(
         db.execute(
             "UPDATE remote_workflow_outbox SET action=?,reason_ref=?,output_text=?,"
             "expansion_text=?,expansion_digest=?,attempt_no=attempt_no+1,"
-            "result_json=NULL WHERE request_id=?",
+            "attempted_at=0,result_json=NULL WHERE request_id=?",
             (*desired, request_id),
         )
         return

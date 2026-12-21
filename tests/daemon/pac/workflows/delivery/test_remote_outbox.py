@@ -17,6 +17,7 @@ import pytest
 
 import mobe.core.domain.messaging.dispatch.remote.outbox as outbox_module
 from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.domain.messaging.dispatch.remote.expansion import expansion_outcome_fields
 from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
 from mobe.core.domain.pac.graphs.reactor import NullSender
 from mobe.core.domain.pac.storage.store import PacGraphStore
@@ -81,9 +82,10 @@ class HeldTimers:
 
 
 @pytest.fixture
-def held(tmp_path, actor_host):
+def held(tmp_path, actor_host, monkeypatch):
     mesh = Mesh()
     clocks = [HeldTimers(actor_host), HeldTimers(actor_host)]
+    monkeypatch.setattr(outbox_module, "monotonic", lambda: clocks[1].now, raising=False)
     apps = [application(tmp_path, name, mesh, clock)
             for name, clock in zip(("origin", "executor"), clocks, strict=True)]
     logs = []
@@ -147,6 +149,35 @@ def counted(app):
 
 def settle(app):
     app.clock.left()
+
+
+def dispatch_two(held):
+    """Two parallel requests of one graph; completing one leaves the other current."""
+
+    dispatch(held, nodes=[
+        {"id": name, "owner": "agent:test:executor:borrowed", "task": name, "timeout": "5m"}
+        for name in ("first", "second")
+    ])
+    app = held[1]
+    eventually(lambda: len(app._pac_notification_io.messages) == 2)
+    return [app.remote._lookup(message_id=each) for each in list(app._pac_notification_io.messages)]
+
+
+def refuse_calls(app, monkeypatch, code, *, only=None, seconds=0):
+    """Fail outcome calls the way a peer does, and list the request of each one."""
+
+    call, calls = app.remote.wire.call, []
+
+    def refused(actor, method, payload):
+        request_id = payload["grant"]["requestId"]
+        calls.append(request_id)
+        if only not in (None, request_id):
+            return call(actor, method, payload)
+        app.clock.now += seconds
+        raise PacError(code, "refused")
+
+    monkeypatch.setattr(app.remote.wire, "call", refused)
+    return calls
 
 
 def count_scans(app, monkeypatch):
@@ -253,26 +284,35 @@ def test_the_real_timer_returns_a_row_written_elsewhere(tmp_path, actor_host, mo
             app._workflow_service.close()
 
 
-def test_the_real_timer_is_armed_again_after_an_authority_restart(tmp_path, actor_host, monkeypatch):
-    """The engine drops timers of the crashed generation; only a new one finds this row."""
-
-    monkeypatch.setattr(outbox_module, "_FALLBACK_SECONDS", 0.2)
+def test_a_waiting_row_is_retried_while_the_authority_is_quarantined(tmp_path, actor_host, monkeypatch):
     mesh = Mesh()
     pair = [application(tmp_path, name, mesh, actor_host) for name in ("origin", "executor")]
     app = pair[1]
+    online, attempts = app.remote.wire.call, []
+
+    def offline(*_args, **_kwargs):
+        attempts.append(1)
+        raise PacError("WORKFLOW_REMOTE_UNAVAILABLE", "offline")
+
     try:
         _graph, grant = dispatch((*pair, mesh))
+        monkeypatch.setattr(app.remote.wire, "call", offline)
+        app.remote._enqueue(grant, "fail", "evidence:one", flush=False)
         handle = app.remote._state_handle
-        for _crash in range(3):
-            generation = handle.snapshot().generation
+
+        def quarantined():
             handle.tell(object())
-            eventually(lambda: handle.snapshot().generation > generation)
-        time.sleep(0.5)
-        write_elsewhere(app, grant)
+            return handle.snapshot().state.value == "quarantined"
+
+        eventually(quarantined)
+        seen = len(attempts)
+        eventually(lambda: len(attempts) >= seen + 2)
+        monkeypatch.setattr(app.remote.wire, "call", online)
         eventually(lambda: returned(app, grant))
     finally:
         for each in pair:
-            each.remote.close()
+            each.remote.close_registrations()
+            each.remote.shutdown(5.0)
             each._workflow_service.close()
 
 
@@ -289,11 +329,11 @@ def test_an_offline_peer_is_retried_each_second_and_never_counted(held, monkeypa
 
     monkeypatch.setattr(app.remote.wire, "call", offline)
     assert app.remote._enqueue(grant, "fail", "evidence:one", flush=flush)["returnState"] == "pending"
-    eventually(lambda: len(attempts) == 1 + flush)
+    eventually(lambda: len(attempts) == 1)
     assert app.clock.left() == 1.0
     for expected in (2, 3, 4):
         app.clock.advance(1)
-        assert len(attempts) == expected + flush
+        assert len(attempts) == expected
     monkeypatch.setattr(app.remote.wire, "call", online)
     app.clock.advance(1)
     assert returned(app, grant)
@@ -301,17 +341,118 @@ def test_an_offline_peer_is_retried_each_second_and_never_counted(held, monkeypa
     assert counted(app) == []
 
 
-def test_an_authority_restart_scans_and_arms_the_timer_again(held):
+@pytest.mark.usefixtures("writer")
+def test_refused_writes_neither_send_nor_move_the_retry(held, monkeypatch):
     _origin, app, _mesh = held
     _graph, grant = dispatch(held)
     settle(app)
-    write_elsewhere(app, grant)
-    generation = app.remote._state_handle.snapshot().generation
-    app.remote._state_handle.tell(object())
-    eventually(lambda: returned(app, grant))
+    calls = refuse_calls(app, monkeypatch, "PAC_GRAPH_OVERLOADED")
+    app.remote._enqueue(grant, "fail", "evidence:one")
+    app.clock.advance(0.25)
+    assert (len(calls), app.clock.left()) == (1, 0.75)
+    scans = count_scans(app, monkeypatch)
+    for index in range(10):
+        with pytest.raises(PacError) as raised:
+            app.remote._enqueue(grant, "fail", f"evidence:other-{index}", flush=False)
+        assert raised.value.code == "WORKFLOW_OUTCOME_CONFLICT"
+        assert app.clock.left() == 0.75
+    assert (len(calls), scans) == (1, [])
+    app.clock.advance(0.75)
+    assert len(calls) == 2
+
+
+def test_a_new_row_does_not_resend_a_waiting_one_early(held, monkeypatch):
+    _origin, app, _mesh = held
+    waiting, new = dispatch_two(held)
     settle(app)
-    eventually(lambda: app.remote._state_handle.snapshot().generation > generation)
-    app.clock.advance(60)
+    old = waiting["requestId"]
+    calls = refuse_calls(app, monkeypatch, "PAC_GRAPH_OVERLOADED", only=old)
+    app.remote._enqueue(waiting, "complete", "evidence:old", flush=False)
+    eventually(lambda: calls == [old])
+    app.clock.advance(0.25)
+    app.remote._enqueue(new, "complete", "evidence:new", flush=False)
+    eventually(lambda: returned(app, new))
+    assert app.clock.left() == 0.75
+    assert calls == [old, new["requestId"]]
+    app.clock.advance(0.75)
+    assert calls == [old, new["requestId"], old]
+
+
+@pytest.mark.parametrize("flush", [False, True], ids=["queued", "inline"])
+def test_the_retry_waits_one_second_after_a_slow_attempt_ends(held, monkeypatch, flush):
+    """A peer that times out takes seconds, so the start of an attempt is no measure."""
+
+    _origin, app, _mesh = held
+    _graph, grant = dispatch(held)
+    settle(app)
+    calls = refuse_calls(app, monkeypatch, "WORKFLOW_REMOTE_UNAVAILABLE", seconds=4)
+    app.remote._enqueue(grant, "fail", "evidence:one", flush=flush)
+    eventually(lambda: len(calls) == 1)
+    assert app.clock.left() == 1.0
+    app.remote.outbox.rows_written()
+    assert app.clock.left() == 1.0
+    assert (len(calls), app.clock.now) == (1, 4.0)
+
+
+@pytest.mark.usefixtures("writer")
+def test_a_corrected_expansion_counts_as_never_attempted(held):
+    _origin, app, _mesh = held
+    _graph, grant = dispatch(held)
+    settle(app)
+    for reason in ("evidence:first", "evidence:corrected"):
+        fields = expansion_outcome_fields(json.dumps({"text": reason}), attempt_no=0)
+        app.remote._write_outcome(grant["requestId"], "complete", reason, None, fields)
+        found = row(app, grant["requestId"])
+        assert (found["reason_ref"], found["attempted_at"]) == (reason, 0)
+        rejected = {"returnState": "rejected", "error": {"code": "PAC_EXPANSION_INVALID"}}
+        db = sqlite3.connect(app.remote.database, timeout=10)
+        with db:
+            db.execute(
+                "UPDATE remote_workflow_outbox SET attempted_at=5,result_json=?",
+                (json.dumps(rejected),),
+            )
+        db.close()
+
+
+def test_an_inline_return_does_not_hide_a_later_missed_row(held):
+    _origin, app, _mesh = held
+    inline, elsewhere = dispatch_two(held)
+    settle(app)
+    assert app.remote._enqueue(inline, "complete", "evidence:one")["returnState"] == "accepted"
+    write_elsewhere(app, elsewhere)
+    app.clock.advance(30)
+    assert returned(app, elsewhere)
+    assert [entry["rows"] for entry in counted(app)] == [1]
+
+
+def test_a_lost_announcement_is_logged(held, monkeypatch):
+    _origin, app, _mesh = held
+    _graph, grant = dispatch(held)
+    settle(app)
+    monkeypatch.setattr(app.remote.outbox, "rows_written", lambda: None)
+    app.remote._enqueue(grant, "fail", "evidence:one", flush=False)
+    app.clock.advance(30)
+    assert returned(app, grant)
+    assert [entry["rows"] for entry in counted(app)] == [1]
+
+
+def test_a_row_left_by_a_scan_that_stops_its_thread_is_not_a_missed_write(held, monkeypatch):
+    _origin, app, _mesh = held
+    _graph, grant = dispatch(held)
+    settle(app)
+    original, stops = app.remote.outbox._pending_rows, [SystemExit("stopped")]
+
+    def rows():
+        if stops:
+            raise stops.pop()
+        return original()
+
+    monkeypatch.setattr(app.remote.outbox, "_pending_rows", rows)
+    app.remote._enqueue(grant, "fail", "evidence:one", flush=False)
+    eventually(lambda: not stops)
+    assert app.clock.left() == 1.0
+    app.clock.advance(1)
+    assert returned(app, grant)
     assert counted(app) == []
 
 
@@ -343,21 +484,6 @@ def test_an_empty_outbox_scans_once_at_start_and_then_every_thirty_seconds(
     finally:
         app.remote.close()
         app._workflow_service.close()
-
-
-def test_a_restart_with_a_full_mailbox_still_scans(held, monkeypatch):
-    """The scan request of the new generation is refused, so its first turn must make it."""
-
-    _origin, app, _mesh = held
-    settle(app)
-    scans, outbox = count_scans(app, monkeypatch), app.remote.outbox
-    monkeypatch.setattr(outbox, "_cell", type("Full", (), {
-        "handle": outbox._cell.handle, "tell": lambda self, _command: None,
-    })())
-    outbox.restarted()
-    assert scans == []
-    app.remote._state_handle.tell(outbox_module.OutboxScanDue(-1))
-    eventually(lambda: scans == [0.0])
 
 
 def test_writes_during_a_scan_cause_exactly_one_more(held, monkeypatch):
@@ -512,7 +638,7 @@ def _shipped_sources():
     for top in ("src", "sidecar", "crates", "clients"):
         for path in (root / top).rglob("*"):
             if path.is_file() and not {"node_modules", "target", "__pycache__"} & set(path.parts):
-                yield str(path.relative_to(root)), path.read_bytes()
+                yield path.relative_to(root).as_posix(), path.read_bytes()
 
 
 def test_every_outbox_writer_is_inside_the_daemon():

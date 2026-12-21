@@ -88,7 +88,7 @@ class RemoteWorkflow:
             self._state_handle = actor_host.spawn(
                 ActorSpec(
                     name="remote-workflow-authority",
-                    handler_factory=self._remote_generation,
+                    handler_factory=lambda: self._run_remote_state,
                     mailbox_capacity=64,
                     supervision_profile="state_authority",
                 )
@@ -108,7 +108,7 @@ class RemoteWorkflow:
                 log=lambda *args, **fields: self.app._log(*args, **fields),
                 stopping=self.stopping,
             )
-            self.outbox.start(self._state_handle)
+            self.outbox.rows_written()
         except Exception:
             self.stopping.set()
             if self.wire is not None:
@@ -166,9 +166,13 @@ class RemoteWorkflow:
             if request_id in self._returning:
                 return {"ok": True, "requestId": request_id, "returnState": "pending"}
             self._returning.add(request_id)
+        settled = False
         try:
-            return self._flush_once(request_id)
+            result = self._flush_once(request_id)
+            settled = result["returnState"] != "pending"
+            return result
         finally:
+            self.outbox.attempted(request_id, settled=settled)
             with self._return_lock:
                 self._returning.discard(request_id)
 
@@ -289,6 +293,7 @@ class RemoteWorkflow:
             )
         with self.outbox.writing() as write:
             self._write_outcome(grant["requestId"], action, reason, output_text, expansion_fields)
+            write.committed = True
             if not flush:
                 return {"ok": True, "requestId": grant["requestId"], "returnState": "pending"}
             result = self._flush(grant["requestId"])
@@ -331,7 +336,7 @@ class RemoteWorkflow:
             return False
         with self.outbox.writing() as write:
             queued = self._write_pruned(grant["requestId"])
-            write.settled = not queued
+            write.committed = queued
             return queued
 
     def _write_pruned(self, request_id: str) -> bool:
@@ -567,16 +572,9 @@ class RemoteWorkflow:
                 pending.completion = completion
                 pending.event.set()
 
-    def _remote_generation(self):
-        if self.outbox is not None:
-            self.outbox.restarted()
-        return self._run_remote_state
-
     def _run_remote_state(
         self, command: _RemoteStateCommand | EffectCompleted[_RemoteStateCompleted]
     ) -> None:
-        if self.outbox is not None and self.outbox.receive(command):
-            return
         if isinstance(command, EffectCompleted):
             self._effects.acknowledge(command.operation_id, command.generation)
             handle = self._state_handle

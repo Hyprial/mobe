@@ -498,6 +498,27 @@ def test_wake_close_is_bounded_while_work_is_in_flight_and_can_be_repeated(actor
     assert len(wake_threads()) == before
 
 
+def test_a_wake_that_outlives_close_ends_its_worker_without_a_second_close(actor_host):
+    entered, release = threading.Event(), threading.Event()
+
+    class HeldInbox(SettlingInbox):
+        def submit(self, command):
+            entered.set()
+            assert release.wait(_WATCHDOG_SECONDS)
+            return super().submit(command)
+
+    before, inbox = len(wake_threads()), HeldInbox()
+    wakes = wake_coordinator(actor_host, inbox)
+    wakes.submit(ActorOnlineTransition(1, RECIPIENT, 1))
+    try:
+        assert entered.wait(_WATCHDOG_SECONDS)
+        assert not wakes.close(0.05)
+    finally:
+        release.set()
+    eventually(lambda: len(wake_threads()) == before)
+    assert len(inbox.commands) == 1 and wakes.pending_count == 0
+
+
 def test_unused_wake_coordinator_closes(actor_host):
     before = len(wake_threads())
     assert wake_coordinator(actor_host, SettlingInbox()).close(_WATCHDOG_SECONDS)

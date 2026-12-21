@@ -382,18 +382,17 @@ class RecipientWakeCoordinator:
             self._condition.wait(0.01)
 
     def close(self, timeout: float = 5.0) -> bool:
-        """Refuse new transitions, then wait for the retained ones to settle."""
+        """Refuse new transitions, then wait for the retained ones to settle.
 
-        deadline = time.monotonic() + max(0.0, timeout)
+        The lane stops admission at once, so a job that outlives the timeout still
+        settles its work and ends the worker without another call.
+        """
+
         with self._condition:
             self._closing = True
+            self._lane.stop()
             self._condition.notify_all()
-            while self._scheduled:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self._condition.wait(remaining)
-        return self._lane.close(max(0.0, deadline - time.monotonic()))
+        return self._lane.close(timeout)
 
     @property
     def pending_count(self) -> int:

@@ -23,11 +23,16 @@ This is a log event, not a HookBus subscription or a delivery wire frame.
 
 `pac-graph-delivery` is reserved here and is not emitted yet (#1658).
 
-For `pac-remote-outcomes`, retries are not counted: a row that was already
-attempted, rows left by an earlier daemon run or found after a restart of the
-owning actor, rows left behind by a failed or full scan, and rows found during the 1 s scans
-after a write whose result is uncertain (`PAC_GRAPH_PENDING`). A scan that overlaps
-a daemon write is not counted either.
+For `pac-remote-outcomes`, only rows that were never attempted are counted, and
+only if nothing explains them. A scan counts nothing when a daemon write
+overlapped its read, another scan was already requested, a write with an uncertain
+result (`PAC_GRAPH_PENDING`) opened the 1 s scans, or an earlier scan failed,
+stopped, or left new rows behind. Rows from an earlier daemon run return with the
+scan at start and are not counted.
+
+The explanation covers the whole scan. An entry is therefore a real missed wake,
+but a missed row found by the same scan as an explained one is not logged. A write
+that ended before the scan and asked for none explains nothing.
 
 `log.page` keeps its closed list of event names, so it shows this event as `other`.
 
