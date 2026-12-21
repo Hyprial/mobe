@@ -826,42 +826,28 @@ def test_remote_constructor_partial_failure_cleans_wire(
             wire_events.append("drain")
             return True
 
-    class Thread:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
-
-        def start(self) -> None:
-            raise RuntimeError("thread start failed")
-
-        def join(self, _timeout: float) -> None:
-            wire_events.append("join")
-
-    real_threading = remote_workflow.threading
-
-    class _ThreadingProxy:
+    class FailingScanLane:
         def __getattr__(self, name: str) -> Any:
-            return getattr(real_threading, name)
+            return getattr(actor_host, name)
 
-        def Thread(self, *args: Any, **kwargs: Any) -> Any:
-            if kwargs.get("name") == "pac-remote-outcomes":
-                return Thread(**kwargs)
-            return real_threading.Thread(*args, **kwargs)
+        def effect_lane(self, **options: Any) -> Any:
+            if options["name"] == "pac-remote-outcomes":
+                raise RuntimeError("scan lane start failed")
+            return actor_host.effect_lane(**options)
 
     application = SimpleNamespace(
         state_dir=tmp_path,
         _dispatch_service_actor="agent:owner:node:daemon",
         _workflow_service=object(),
         _agent_session_domains=SimpleNamespace(
-            actor_hosts=SimpleNamespace(host_for=lambda _owner: actor_host),
+            actor_hosts=SimpleNamespace(host_for=lambda _owner: FailingScanLane()),
         ),
     )
     monkeypatch.setattr(remote_workflow, "RemoteWire", Wire)
-    # Limit the late-acquisition fault to this module's outcome pump. Replacing
-    # threading.Thread globally would fail ActorRuntime before Wire exists.
-    monkeypatch.setattr(remote_workflow, "threading", _ThreadingProxy())
-    with pytest.raises(RuntimeError, match="thread start failed"):
+    with pytest.raises(RuntimeError, match="scan lane start failed"):
         remote_workflow.RemoteWorkflow(application, object())
-    assert wire_events == ["stop", "drain", "join"]
+    assert wire_events == ["stop", "drain"]
+    assert not [t for t in threading.enumerate() if t.name.startswith("pac-remote-")]
 
 
 def test_healthy_startup_keeps_all_workflow_services(

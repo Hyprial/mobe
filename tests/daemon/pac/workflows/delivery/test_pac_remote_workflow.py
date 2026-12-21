@@ -2,6 +2,7 @@
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -130,6 +131,16 @@ def dispatch(pair, *, timeout="5m", nodes=None):
     grant = b.remote._lookup(message_id=message_id)
     assert grant["graphId"] == graph
     return graph, grant
+
+
+def flushed(remote, request_id):
+    """The outcome once no scan holds the row; the outbox may be returning it already."""
+
+    deadline = time.monotonic() + 30
+    while (result := remote._flush(request_id))["returnState"] == "pending":
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+    return result
 
 
 def params(grant, reason="evidence:one", output_text=None):
@@ -338,14 +349,13 @@ def test_remote_outbox_claim_coalesces_concurrent_returns(pair, monkeypatch):
 def test_remote_graph_transient_keeps_outbox_pending(pair, monkeypatch, code):
     _origin, executor, _mesh = pair
     _graph, grant = dispatch(pair)
-    executor.remote._enqueue(
-        grant, "complete", "evidence:transient", flush=False
-    )
-
     def transient(*_args, **_kwargs):
         raise PacError(code, "origin graph authority remains unsettled")
 
     monkeypatch.setattr(executor.remote.wire, "call", transient)
+    executor.remote._enqueue(
+        grant, "complete", "evidence:transient", flush=False
+    )
     result = executor.remote._flush_once(grant["requestId"])
 
     assert result["returnState"] == "pending"
@@ -408,7 +418,7 @@ def test_remote_inline_output_survives_executor_custody_and_lands_at_origin(pair
         monkeypatch.setattr(b.remote.wire, "call", original)
         b.remote.close()
         b.remote = RemoteWorkflow(b, mesh)
-        assert b.remote._flush(grant["requestId"])["returnState"] == "accepted"
+        assert flushed(b.remote, grant["requestId"])["returnState"] == "accepted"
     finally:
         monkeypatch.undo()
     assert a._workflow_service.status(run_id=graph)["nodes"][0]["outputText"] == output
@@ -421,7 +431,7 @@ def test_remote_pruned_request_preserves_deadline_and_fails_origin(pair):
     assert delivered["expires_at_ms"] == grant["deadlineMs"]
 
     assert b.remote.request_pruned(grant["messageId"], grant["owner"])
-    result = b.remote._flush(grant["requestId"])
+    result = flushed(b.remote, grant["requestId"])
 
     assert result["returnState"] == "accepted"
     snapshot = a._workflow_service.status(run_id=graph)
@@ -444,7 +454,7 @@ def test_offline_return_durable_across_executor_restart(pair, monkeypatch):
     monkeypatch.setattr(b.remote.wire, "call", original)
     b.remote.close()
     b.remote = RemoteWorkflow(b, mesh)
-    assert b.remote._flush(grant["requestId"])["returnState"] == "accepted"
+    assert flushed(b.remote, grant["requestId"])["returnState"] == "accepted"
     a._workflow_service._tick()
     assert a._workflow_service.status(run_id=graph)["state"] == "completed"
 

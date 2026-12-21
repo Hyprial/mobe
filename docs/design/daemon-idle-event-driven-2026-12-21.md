@@ -46,13 +46,13 @@
 | 2 | routine 协调恢复，`…/coordinator/__init__.py:424` | 每 0.2 s 重派全部 `running` 操作。除容量满与重启外，还补一个竞态：工作线程先投递完成、后释放归属，下一步若在释放前被调度就会被拒 | 归属释放后按操作重派；队列释放容量；`retryAfterMs` 定时器；新一代启动时自发一次 | 让完成先于归属释放被处理，释放后下一步立即执行 |
 | 3 | 投递 IO ×4，`domain/messaging/inbox/actor/worker.py:130` | 只在空闲时重试 `_unsettled`，而写入 `_unsettled` 时不通知 | `submit`；结算后放行下一项；`_unsettled` 由空变为非空时装退避定时器 | 结算与交接都失败一次，之后没有任何新请求，仍在退避截止时间完成，并放行同一收件人的下一项 |
 | 4 | PAC 图投递，`domain/pac/graphs/authority/__init__.py:934` | 每 1 s 重扫 `notifications`，补回没有通知本循环的行和发送失败的行 | 图 authority 提交（已有）；`reactor._deliver` 留下未送达项时通知（新增）；满一页 128 行时继续扫描；**保留 1 s 兜底** | `reactor._deliver` 发送失败后不推进时钟，本循环随即接手，兜底计数为 0；另一个连接写入的行由兜底送出，计数为 1 |
-| 5 | 远端 workflow 回传，`domain/messaging/dispatch/remote/__init__.py:162` | 写入 `remote_workflow_outbox` 时没有任何通知，全靠 1 s 扫描 | 写事务提交后，由远端服务自己通知；启动时扫描一次；**先保留 1 s 兜底**，它也承担失败行的重试 | 两个写入口（入队结果、清理过期请求）各写一行，不推进时钟即回传，兜底计数为 0 |
+| 5 | 远端 workflow 回传，`domain/messaging/dispatch/remote/__init__.py:162` | 写入 `remote_workflow_outbox` 时没有任何通知，全靠 1 s 扫描 | 写事务提交后，由远端服务自己通知；启动时扫描一次；有未送达的行时 1 s 后重试；**30 s 兜底** | 两个写入口（入队结果、清理过期请求）各写一行，不推进时钟即回传，兜底计数为 0 |
 | 6 | lifecycle 恢复，`app/lifecycle/lifecycle_coordinator.py:855` | 每 200 ms 扫日志库，补回因容量退回的预留，以及队列满时没有派发的操作 | 启动；新一代启动；操作终结、预留失败或准入失败时释放容量；读库失败用退避定时器 | 容量满时留在日志中的预留，在一个操作终结后立即继续 |
 | 7 | route 登记，`app/route_registration/io.py:338` | 每 0.1 s 检查重结算到期项、待重结算标记和排队失败的 native 请求 | native 完成（已有）；写入 `_resettle_pending` 时投递命令；`min(ready_at)` 定时器 | 重结算恰好在 `ready_at` 发生；route 关闭写入的待重结算标记不推进时钟即处理 |
 
 - **#4 的兜底周期不放宽。**CLI 进程中的 `mobe workflow notify resend` 和 `mobe workflow flag reset`（无 worker 会话绑定时）直接写数据库，daemon 收不到事件。放宽到 30 s 会推迟这些行；1 s 只占每秒 1 次唤醒。
 - **#4 的漏通知仍要修。**actor 协调器（`pac/actors/coordinator/{start,stop}.py`）经 `reactor._deliver` 自己发送，失败时不通知投递循环。1c 先用测试列出全部 daemon 内写入点。`app/application/workflows.py` 与远端服务直接构造的 `PacReactor` 是否经过本循环，目前为 UNKNOWN，由这份清单回答。
-- **#5 的写入口。**静态查找只看到远端服务一处调用者，它直接写库，或经图 authority 写库。1b 用测试确认全部写入者都在 daemon 内之后，兜底可放宽到 30 s，同时给失败行加单独的重试定时器；确认之前保持 1 s。
+- **#5 的写入口。**写入者只有远端服务与图 authority，两者都只由 daemon 构造；迁移只改表结构，其余出现表名之处只读。`test_every_outbox_writer_is_inside_the_daemon` 按表名检查 `src/`、`sidecar/`、`crates/`、`clients/`，新出现的写入者会让它失败。因此兜底放宽到 30 s，1 s 重试定时器只在有未送达的行时存在。
 
 <a id="兜底计数"></a>
 
@@ -87,7 +87,7 @@
 lifecycle 端口的两组线程（harness 与 agent）共用一处代码，所以九组线程对应表中八行，16 组对应 15 处代码。前面七个循环的标称次数依次为 20、5、80、1、1、50、10；投递 IO 的四条线程同样改为 lane。
 
 - **按键顺序。**投递 IO（按收件人）与 routine（按 routine）今天在取任务时保证「同一键一次一个、先来先做」。多线程 lane 不保证同键互斥，所以排队移到提交侧：拥有方在锁内只把键空闲的最早一项交给 lane，结算时再放行下一项。被别的键挡住的较早请求，仍然挡住同一收件人的后续请求。
-- **单线程循环。**#1、#2、#4、#5、#6 改为由拥有方 actor 收事件和定时器，扫描数据库与发送放进一条 `workers=1` 的 lane，同时最多排一次扫描。扫描期间到达的事件会再触发一次扫描，不会丢失。
+- **单线程循环。**#1、#2、#4、#5、#6 改为由拥有方 actor 收事件和定时器，扫描数据库与发送放进一条 `workers=1` 的 lane，同时最多排一次扫描。扫描期间到达的事件会再触发一次扫描，不会丢失。#5 的通知直接向 lane 提交扫描，扫描结束时由 lane 装定时器；拥有方 actor 只接收定时器，并在重启后的第一个 turn 重新扫描（引擎先调用 handler 工厂，后增加代数，工厂内装的定时器会被丢弃）。
 - **route 登记。**`_run` 独占 `_custody`、`_active_routes` 等状态，改为一个串行 actor。它的 turn 不得阻塞。`_settle` 与 `_complete_native` 是否满足为 UNKNOWN，1d 先核对；不满足时把阻塞部分放进 lane，不新增 turn 内等待。
 
 ## 不改的等待
@@ -117,7 +117,7 @@ lifecycle 端口的两组线程（harness 与 agent）共用一处代码，所�
 
 除上文七条唤醒测试外，每个切片还要有：
 
-- **空闲计数：**注入计数的等待与时钟，空闲 10 s 内各循环唤醒 0 次；#4 与 #5 只有兜底扫描，各 10 次。
+- **空闲计数：**注入计数的等待与时钟，空闲 10 s 内各循环唤醒 0 次；#4 只有兜底扫描，10 次；#5 在空 outbox 下 0 次。
 - **关闭：**有工作在途时关闭，在给定时限内返回，没有遗留线程。
 - **顺序（1a、1b）：**同一键严格有序，不同键并行。
 - **重启：**拥有方 actor 重启后，不依赖外部事件自行恢复未完成的工作和定时器。
