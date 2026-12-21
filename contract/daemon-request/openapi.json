@@ -70866,6 +70866,51 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "ORG_MAILBOX_LIMIT_REACHED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "RATE_LIMITED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "retryAfterMs": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "retryAfterMs"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "IDENTITY_CONFLICT"
                         },
                         "message": {
@@ -79414,6 +79459,22 @@
                             "retryAfterMs"
                           ],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_MAILBOX_LIMIT_REACHED"
                         },
                         "message": {
                           "type": "string"
@@ -175532,6 +175593,28 @@
           "description": "obtain a new organization address"
         },
         {
+          "code": "ORG_MAILBOX_LIMIT_REACHED",
+          "dataSchema": null,
+          "description": "the account has reached its open mailbox limit"
+        },
+        {
+          "code": "RATE_LIMITED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "retryAfterMs": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "retryAfterMs"
+            ],
+            "type": "object"
+          },
+          "description": "retry after the indicated delay"
+        },
+        {
           "code": "IDENTITY_CONFLICT",
           "dataSchema": null,
           "description": "the invitation issuer or local identity changed"
@@ -180937,6 +181020,11 @@
             "type": "object"
           },
           "description": "retry after the indicated delay"
+        },
+        {
+          "code": "ORG_MAILBOX_LIMIT_REACHED",
+          "dataSchema": null,
+          "description": "the account has reached its open mailbox limit"
         }
       ],
       "httpBinding": {

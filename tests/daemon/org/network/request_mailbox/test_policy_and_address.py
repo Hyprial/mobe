@@ -6,6 +6,7 @@ import base64
 from datetime import UTC, datetime
 import json
 from pathlib import Path
+from unittest.mock import Mock
 import threading
 from typing import Any
 
@@ -284,13 +285,18 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         notify_in_turn.append(in_actor_turn["active"])
         policy_events.append((org_name, sid, accept))
 
+    from types import SimpleNamespace
+
+    from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
+
     mailbox_port = _FakeMailboxPort(
         on_create=lambda: port_in_turn.append(in_actor_turn["active"]),
         on_close=lambda: port_in_turn.append(in_actor_turn["active"]),
         on_lookup=lambda: lookup_in_turn.append(in_actor_turn["active"]),
     )
+    admission = OrgRequestAdmission(SimpleNamespace(mobe_home=tmp_path), lambda *_: mailbox_port, None)
     ports = RequestMailboxPorts(
-        mailbox=mailbox_port,
+        mailbox=admission.authority_ports.mailbox,
         verifier=_UnusedPort(),
         issuer=_UnusedPort(),
         deployed_issuer=lambda: ISSUER,
@@ -532,6 +538,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
 
         from mobe.core.domain.cells.kinds.org.network.request.invitations import open_invitation
         from mobe.core.domain.cells.kinds.org.network.request.operations.account_invite import issue_for_account
+        from mobe.core.domain.cells.kinds.user.interface import MailboxConflict, MailboxRateLimited
 
         with pytest.raises(DaemonRequestError) as unauthenticated:
             issue_for_account(owner_app, ORG)
@@ -539,6 +546,32 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         owner_app.user_id = "test-owner-uid"
         generation = [1]
         monkeypatch.setattr("mobe.identity.read_login_generation", lambda _: generation[0])
+
+        for failure, code, details in (
+            (MailboxConflict("mailbox-limit-reached", status_code=409, remote_error="mailbox_limit_reached"),
+             "ORG_MAILBOX_LIMIT_REACHED", None),
+            (MailboxRateLimited(retry_after_ms=12810, remote_error="rate_limited"),
+             "RATE_LIMITED", {"retryAfterMs": 12810}),
+            (MailboxRateLimited(retry_after_ms=0), "RATE_LIMITED", {"retryAfterMs": 5000}),
+            (MailboxRateLimited(), "RATE_LIMITED", {"retryAfterMs": 5000}),
+            (MailboxConflict("request-not-pending", status_code=409, remote_error="request_not_pending"),
+             None, None),
+        ):
+            with monkeypatch.context() as patch:
+                refuse = Mock(side_effect=failure)
+                patch.setattr(mailbox_port, "create_mailbox", refuse)
+                with pytest.raises(DaemonRequestError) as denied:
+                    issue_for_account(owner_app, ORG)
+                assert denied.value.code == (code or "SERVICE_UNAVAILABLE")
+                assert denied.value.data == details
+                assert refuse.call_count == 1
+                with pytest.raises(DaemonRequestError) as blocked:
+                    ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True})
+                assert blocked.value.code == (code or "AUTHORITY_UNREACHABLE")
+                assert blocked.value.data == details
+                assert refuse.call_count == 2
+                assert not read_accept_requests(owner_rt.facade, space_id)
+                assert read_private_mailbox(owner_home, space_id) == closed_priv
 
         original = owner_rt.facade.read_text(space_id, ORG_META_DOC)[0]
         owner_rt.facade.write_text(space_id, ORG_META_DOC, "broken")
@@ -561,12 +594,51 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         owner_rt.facade.write_text(space_id, ORG_META_DOC, json.dumps(restored))
         legacy = issue_for_account(owner_app, ORG)
         owner_rt.facade.write_text(space_id, ORG_META_DOC, original)
+        from mobe.core.domain.cells.kinds.org.network.request.invitations.ledger import invitation_box
         from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 
-        private_invites = [
-            legacy,
-            METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True}),
-        ]
+        original_box = invitation_box(owner_home, space_id)
+        for phase in (1, 2):
+            with monkeypatch.context() as patch:
+                read_status = owner_svc._tailnet_status
+
+                def timeout(*args: Any, **kwargs: Any) -> Any:
+                    if status.call_count == phase:
+                        raise OrgNetworkError(
+                            ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT, "private transport detail",
+                            {"operation": "membership-status", "leg": "reply", "budgetSeconds": 10},
+                        )
+                    return read_status(*args, **kwargs)
+
+                status = Mock(side_effect=timeout)
+                patch.setattr(owner_svc, "_tailnet_status", status)
+                with pytest.raises(DaemonRequestError) as expired:
+                    METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True})
+                assert expired.value.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
+                assert expired.value.data is None
+                assert "private transport detail" not in str(expired.value)
+                assert status.call_count == phase
+                assert invitation_box(owner_home, space_id) == original_box
+
+        with monkeypatch.context() as patch:
+            status = Mock(wraps=owner_svc._tailnet_status)
+            patch.setattr(owner_svc, "_tailnet_status", status)
+            phases: list[int] = []
+            patch.setattr(mailbox_port, "_on_lookup", lambda: phases.append(status.call_count))
+            private_invites = [
+                legacy,
+                METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True}),
+            ]
+            assert phases == [1]
+            assert status.call_count == 2
+        with monkeypatch.context() as patch:
+            def change_authority():
+                patch.setitem(authority.tailnets[space_id]["authority"], "deviceId", "node-successor")
+
+            patch.setattr(mailbox_port, "_on_lookup", change_authority)
+            with pytest.raises(DaemonRequestError) as moved:
+                issue_for_account(owner_app, ORG)
+            assert moved.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         left, right = [open_invitation(row["link"]) for row in private_invites]
         assert left != right and left.address == right.address
         assert left.address.org_id == space_id and left.address.mailbox_id != closed_priv["mailboxId"]

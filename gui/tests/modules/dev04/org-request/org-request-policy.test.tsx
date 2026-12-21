@@ -33,6 +33,33 @@ import {
 beforeAll(stubRadixPointerApis);
 
 describe('org request mailbox: accept requests policy switch', () => {
+  it('keeps requests closed and reports the account mailbox limit without a second submission', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.list') return LIST_OWNER_AND_MEMBER;
+      if (method === 'org.network') return networkResult({ 'group-mobe-dev': false });
+      if (method === 'org.request_policy.set') {
+        throw new DomainError(
+          'ORG_MAILBOX_LIMIT_REACHED',
+          'private details',
+          null,
+          diagnostics('dispatched', 'org.request_policy.set'),
+        );
+      }
+      return {};
+    });
+    const { user } = await renderLive(port);
+    openManage();
+    const toggle = await screen.findByRole('switch', { name: /接受申请/ });
+    await user.click(toggle);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('账号的邀请和申请信箱已达上限');
+    expect(alert).toHaveTextContent('确认没有待处理申请后关闭「接受申请」');
+    expect(alert).toHaveTextContent('不会撤销邀请链接');
+    expect(alert).not.toHaveTextContent(/离线|无法连接|private details/);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(callsFor(port, 'org.request_policy.set')).toHaveLength(1);
+  });
+
   it('reads acceptRequests[org] from org.network, toggles via org.request_policy.set, and trusts returned accept value', async () => {
     let callCount = 0;
     const port = fakePort((method, params) => {

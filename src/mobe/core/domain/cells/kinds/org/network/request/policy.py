@@ -32,7 +32,7 @@ import threading
 import time
 from typing import Any
 
-from mobe.core.runtime.ports import Scope
+from mobe.core.runtime.ports import Scope, TailnetRow
 from mobe.identity import (
     ACTION_INVITE,
     ACTION_READ,
@@ -53,7 +53,7 @@ from .address import (
     validate_org_id,
     validate_org_name,
 )
-from .ports import RequestMailboxPorts
+from .ports import MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts
 from .store import (
     MailboxStoreError,
     mailbox_space_lock,
@@ -138,7 +138,12 @@ def authority_server_public(service: Any, tailnet_id: str) -> str:
     snapshot = service._tailnet_status(service._bind_scope(Scope(local_scope_id=tailnet_id)))
     if snapshot.source == "unavailable":
         raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
-    row = snapshot.tailnet(tailnet_id)
+    return _authority_key(snapshot.tailnet(tailnet_id), tailnet_id)
+
+
+def _authority_key(row: TailnetRow | None, tailnet_id: str) -> str:
+    from ..service import OrgNetworkError
+
     if row is not None and row.closed is True:
         raise OrgNetworkError(
             ipc_errors.ORG_ALREADY_DELETED,
@@ -310,7 +315,7 @@ def _require_authority_device(service: Any, org: str, space_id: str) -> None:
         checker(org, space_id)
 
 
-def _require_live_mailbox_authority(service: Any, org: str, tailnet_id: str) -> None:
+def _require_live_mailbox_authority(service: Any, org: str, tailnet_id: str) -> TailnetRow:
     from ..service import OrgNetworkError
 
     if getattr(service, "_network_isolated", False):
@@ -338,6 +343,12 @@ def _require_live_mailbox_authority(service: Any, org: str, tailnet_id: str) -> 
             "ORG_ACTION_NOT_AUTHORIZED",
             f"org {org!r} join requests require the pinned tailnet authority device",
         )
+    return table
+
+
+def _live_authority_key(service: Any, plan: RequestPolicyPlan) -> str:
+    table = _require_live_mailbox_authority(service, plan.org, plan.tailnet_id)
+    return _authority_key(table, plan.tailnet_id)
 
 
 def prepare_request_policy_set(service: Any, org: str, accept: bool) -> RequestPolicyPlan:
@@ -383,6 +394,26 @@ def prepare_request_policy_set(service: Any, org: str, accept: bool) -> RequestP
     )
 
 
+def create_request_mailbox(ports: RequestMailboxPorts, local_id: str) -> MailboxCreated:
+    """Translate definite creation refusals for both private and public mailboxes."""
+    from ..service import OrgNetworkError
+
+    try:
+        return ports.mailbox.create_mailbox(local_id)
+    except MailboxCapacityReached:
+        raise OrgNetworkError(
+            ipc_errors.ORG_MAILBOX_LIMIT_REACHED,
+            "Account limit reached for open invitation and request mailboxes. "
+            "If an organization no longer needs applications and none are pending, its authority device can run "
+            "'mobe org request-policy set <org> --closed'. This stops applications without revoking invite links.",
+        ) from None
+    except MailboxCreationThrottled as error:
+        raise OrgNetworkError(
+            ipc_errors.RATE_LIMITED, "Mailbox creation rate limited. Try again later.",
+            {"retryAfterMs": error.retry_after_ms},
+        ) from None
+
+
 def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, str]:
     """Check live authority, recover or create mailbox, and record binding outside actor turns."""
 
@@ -416,7 +447,7 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
             and private["issuer"] == issuer
         ):
             return issuer, private["mailboxId"]
-        created = ports.mailbox.create_mailbox(plan.space_id)
+        created = create_request_mailbox(ports, plan.space_id)
         created_issuer = validate_issuer(created.issuer)
         mailbox_id = validate_mailbox_id(created.mailbox_id)
         if created_issuer != issuer:
