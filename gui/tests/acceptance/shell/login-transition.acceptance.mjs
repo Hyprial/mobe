@@ -23,6 +23,8 @@ async function checkLogin(rejectFirst) {
     delete env.MOBE_USER_ID;
     delete env.MOBE_OWNER;
     env.Z2_REPO_ROOT = REPO_ROOT;
+    env.Z6_OWNERS = 'journeytest';
+    env.Z6_BOUND_USER_ID = '12121314-14a4-4312-a4cd-100111111111';
     if (rejectFirst) {
       env.Z5_FAIL_FIRST_BEGIN = '1';
       env.Z5_BOOTSTRAP_HOLD = '1';
@@ -95,7 +97,10 @@ async function checkLogin(rejectFirst) {
         return observation;
       });
       await start.click();
-      await page.getByRole('heading', { name: '本机模型账号', exact: true }).waitFor();
+      const chat = page.locator('.app-frame[data-shell-page="chat"]');
+      await chat.locator('[data-mobe-card="true"][aria-current="true"]').waitFor({ timeout: 20000 });
+      await chat.locator('.chat-view__subject-name').waitFor();
+      assert.equal(await page.getByRole('heading', { name: '本机模型账号', exact: true }).count(), 0);
       const status = await read('onboarding.status');
       assert.equal(status.authenticated, true);
       assert.equal(status.deviceReady, true);
