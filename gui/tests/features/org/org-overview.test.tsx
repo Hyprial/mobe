@@ -545,6 +545,7 @@ describe('organisation overview page', () => {
   it.each([
     ['IPC_TIMEOUT', 'unknown', 504, '结果未知', false],
     ['ORG_ACTOR_TIMEOUT', 'dispatched', 504, '结果未知', false],
+    ['MEMBERSHIP_SIDECAR_TIMEOUT', 'dispatched', 500, '结果未知', false],
     ['AUTHORITY_REQUIRED', 'dispatched', 500, '只有组织的管理设备能生成邀请', true],
   ] as const)('withholds network invite recovery for %s with %s dispatch', async (code, dispatch, status, message, retry) => {
     const port = backend({ 'org.invite': () => { throw inviteFailure(code, dispatch, status); } });

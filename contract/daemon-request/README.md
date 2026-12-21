@@ -145,6 +145,12 @@ does not provide a positive delay). Neither refusal issues a link or opens
 requests. Both methods keep `retry=never`. No mailbox addresses, credentials,
 or remote response bodies are returned with these errors.
 
+If the membership service times out during `org.invite`, the daemon returns
+`MEMBERSHIP_SIDECAR_TIMEOUT` without data (HTTP 500, `dispatch=dispatched`).
+The service's internal operation and timing details stay local. The caller
+cannot assume that no link was issued. Check the outcome before another
+submission. The invitation dialog allows closing without resubmission.
+
 ### Organization actor wait timeout
 
 `org.create`, `org.delete`, `org.invite`, `org.join`,

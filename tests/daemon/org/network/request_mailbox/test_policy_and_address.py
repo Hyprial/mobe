@@ -594,7 +594,31 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         owner_rt.facade.write_text(space_id, ORG_META_DOC, json.dumps(restored))
         legacy = issue_for_account(owner_app, ORG)
         owner_rt.facade.write_text(space_id, ORG_META_DOC, original)
+        from mobe.core.domain.cells.kinds.org.network.request.invitations.ledger import invitation_box
         from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+
+        original_box = invitation_box(owner_home, space_id)
+        for phase in (1, 2):
+            with monkeypatch.context() as patch:
+                read_status = owner_svc._tailnet_status
+
+                def timeout(*args: Any, **kwargs: Any) -> Any:
+                    if status.call_count == phase:
+                        raise OrgNetworkError(
+                            ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT, "private transport detail",
+                            {"operation": "membership-status", "leg": "reply", "budgetSeconds": 10},
+                        )
+                    return read_status(*args, **kwargs)
+
+                status = Mock(side_effect=timeout)
+                patch.setattr(owner_svc, "_tailnet_status", status)
+                with pytest.raises(DaemonRequestError) as expired:
+                    METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True})
+                assert expired.value.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
+                assert expired.value.data is None
+                assert "private transport detail" not in str(expired.value)
+                assert status.call_count == phase
+                assert invitation_box(owner_home, space_id) == original_box
 
         with monkeypatch.context() as patch:
             status = Mock(wraps=owner_svc._tailnet_status)

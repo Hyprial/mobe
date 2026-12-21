@@ -130,6 +130,8 @@ def test_missing_adapter_keeps_domain_404_and_dispatched_stage() -> None:
     ("failure", "code", "status", "dispatch"),
     [
         (RequestPortError("MEMBERSHIP_NOT_INITIALIZED", "offline"), "MEMBERSHIP_NOT_INITIALIZED", 500, "dispatched"),
+        (RequestPortError(ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT, "timeout"),
+         ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT, 500, "dispatched"),
         (ipc_errors.DaemonRestoringError("restoring"), "DAEMON_RESTORING", 503, "not-dispatched"),
         (ipc_errors.DaemonUnavailableError("offline", before_send=True), "DAEMON_UNAVAILABLE", 503, "not-dispatched"),
         (RequestPortError("ACCOUNT_REQUIRED", "login"), "HTTP_NOT_READY", 503, "not-dispatched"),

@@ -903,7 +903,14 @@ def org_invite(
 ) -> JsonObject:
     from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_invite
 
-    return ipc_org_invite(app, dict(params))
+    try:
+        return ipc_org_invite(app, dict(params))
+    except DaemonRequestError as error:
+        if error.code != ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT:
+            raise
+        raise DaemonRequestError(
+            error.code, "Organization network timed out. Check the invitation outcome before retrying."
+        ) from None
 
 
 def org_join(
