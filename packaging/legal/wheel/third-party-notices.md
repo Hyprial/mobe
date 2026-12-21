@@ -92,7 +92,19 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/bitflags/LICENSE-APACHE`
 
+### bitflags 2.13.2 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/bitflags/LICENSE-APACHE`
+
 ### block-buffer 0.10.4 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/block-buffer/LICENSE-APACHE`
+
+### block-buffer 0.12.1 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
@@ -109,6 +121,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/bon/LICENSE-Apache-2.0`
+
+### bon 3.10.3 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/bon/LICENSE-Apache-2.0`
+
+### bon-macros 3.10.3 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/bon-macros/LICENSE-Apache-2.0`
 
 ### bon-macros 3.10.3 (cargo)
 
@@ -129,6 +153,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/bumpalo/LICENSE-APACHE`
 
+### bumpalo 3.20.3 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/bumpalo/LICENSE-APACHE`
+
 ### bytes 1.12.2 (cargo)
 
 - License: MIT
@@ -140,6 +170,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/cc/LICENSE-APACHE`
+
+### cfg-if 1.0.5 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/cfg-if/LICENSE-APACHE`
 
 ### cfg-if 1.0.5 (cargo)
 
@@ -172,6 +208,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/cmov/LICENSE-APACHE`
 
+### cmov 0.5.4 (cargo)
+
+- License: Apache-2.0 OR MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/cmov/LICENSE-APACHE`
+
+### const-oid 0.10.3 (cargo)
+
+- License: Apache-2.0 OR MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/const-oid/LICENSE-APACHE`
+
 ### const-oid 0.10.3 (cargo)
 
 - License: Apache-2.0 OR MIT
@@ -198,6 +246,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - `third-party/cargo/core-foundation-sys/LICENSE-MIT`
 
 ### cpufeatures 0.2.17 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/cpufeatures/LICENSE-APACHE`
+
+### cpufeatures 0.3.1 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
@@ -251,7 +305,19 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/crossbeam-utils/LICENSE-APACHE`
 
+### crossbeam-utils 0.8.23 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/crossbeam-utils/LICENSE-APACHE`
+
 ### crypto-common 0.1.7 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/crypto-common/LICENSE-APACHE`
+
+### crypto-common 0.2.2 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
@@ -269,11 +335,29 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/ctutils/LICENSE-APACHE`
 
+### ctutils 0.4.9 (cargo)
+
+- License: Apache-2.0 OR MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/ctutils/LICENSE-APACHE`
+
 ### curve25519-dalek 5.1.0 (cargo)
 
 - License: BSD-3-Clause
 - NOTICE: absent-upstream
 - `third-party/cargo/curve25519-dalek/LICENSE`
+
+### curve25519-dalek 5.1.0 (cargo)
+
+- License: BSD-3-Clause
+- NOTICE: absent-upstream
+- `third-party/cargo/curve25519-dalek/LICENSE`
+
+### curve25519-dalek-derive 0.1.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/curve25519-dalek-derive/LICENSE-APACHE`
 
 ### curve25519-dalek-derive 0.1.1 (cargo)
 
@@ -287,6 +371,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/darling/LICENSE`
 
+### darling 0.24.1 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/darling/LICENSE`
+
+### darling_core 0.24.1 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/darling_core/LICENSE`
+
 ### darling_core 0.24.1 (cargo)
 
 - License: MIT
@@ -298,6 +394,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT
 - NOTICE: absent-upstream
 - `third-party/cargo/darling_macro/LICENSE`
+
+### darling_macro 0.24.1 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/darling_macro/LICENSE`
+
+### dashmap 6.2.1 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/dashmap/LICENSE`
 
 ### dashmap 6.2.1 (cargo)
 
@@ -312,6 +420,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - `third-party/cargo/deranged/LICENSE-Apache`
 
 ### digest 0.10.7 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/digest/LICENSE-APACHE`
+
+### digest 0.11.3 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
@@ -371,6 +485,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/fiat-crypto/LICENSE-Apache-2.0`
 
+### fiat-crypto 0.3.0 (cargo)
+
+- License: MIT OR Apache-2.0 OR BSD-1-Clause
+- NOTICE: absent-upstream
+- `third-party/cargo/fiat-crypto/LICENSE-Apache-2.0`
+
 ### find-msvc-tools 0.1.18 (cargo)
 
 - License: MIT OR Apache-2.0
@@ -413,11 +533,29 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/futures/LICENSE-APACHE`
 
+### futures 0.3.34 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/futures/LICENSE-APACHE`
+
 ### futures-channel 0.3.34 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/futures-channel/LICENSE-APACHE`
+
+### futures-channel 0.3.34 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/futures-channel/LICENSE-APACHE`
+
+### futures-core 0.3.34 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/futures-core/LICENSE-APACHE`
 
 ### futures-core 0.3.34 (cargo)
 
@@ -431,11 +569,29 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/futures-executor/LICENSE-APACHE`
 
+### futures-executor 0.3.34 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/futures-executor/LICENSE-APACHE`
+
 ### futures-io 0.3.34 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/futures-io/LICENSE-APACHE`
+
+### futures-io 0.3.34 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/futures-io/LICENSE-APACHE`
+
+### futures-macro 0.3.34 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/futures-macro/LICENSE-APACHE`
 
 ### futures-macro 0.3.34 (cargo)
 
@@ -449,11 +605,29 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/futures-sink/LICENSE-APACHE`
 
+### futures-sink 0.3.34 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/futures-sink/LICENSE-APACHE`
+
 ### futures-task 0.3.34 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/futures-task/LICENSE-APACHE`
+
+### futures-task 0.3.34 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/futures-task/LICENSE-APACHE`
+
+### futures-util 0.3.34 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/futures-util/LICENSE-APACHE`
 
 ### futures-util 0.3.34 (cargo)
 
@@ -468,6 +642,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - `third-party/cargo/generic-array/LICENSE`
 
 ### getrandom 0.2.17 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/getrandom/LICENSE-APACHE`
+
+### getrandom 0.3.4 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
@@ -510,6 +690,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/hashbrown/LICENSE-APACHE`
 
+### hashbrown 0.14.5 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/hashbrown/LICENSE-APACHE`
+
 ### hashbrown 0.15.5 (cargo)
 
 - License: MIT OR Apache-2.0
@@ -527,6 +713,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/hashbrown/LICENSE-APACHE`
+
+### heck 0.5.0 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/heck/LICENSE-APACHE`
 
 ### heck 0.5.0 (cargo)
 
@@ -553,7 +745,19 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/hkdf/LICENSE-APACHE`
 
+### hkdf 0.13.0 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/hkdf/LICENSE-APACHE`
+
 ### hmac 0.12.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/hmac/LICENSE-APACHE`
+
+### hmac 0.13.0 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
@@ -583,6 +787,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/hybrid-array/LICENSE-APACHE`
 
+### hybrid-array 0.4.15 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/hybrid-array/LICENSE-APACHE`
+
 ### iana-time-zone 0.1.65 (cargo)
 
 - License: MIT OR Apache-2.0
@@ -596,6 +806,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/iana-time-zone-haiku/LICENSE-APACHE`
 - `third-party/cargo/iana-time-zone-haiku/LICENSE-MIT`
+
+### ident_case 1.0.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/ident_case/LICENSE-Apache-2.0`
 
 ### ident_case 1.0.1 (cargo)
 
@@ -633,6 +849,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/itertools/LICENSE-APACHE`
+
+### itoa 1.0.19 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/itoa/LICENSE-Apache-2.0`
 
 ### itoa 1.0.19 (cargo)
 
@@ -716,6 +938,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/js-sys/LICENSE-APACHE`
 
+### js-sys 0.3.107 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/js-sys/LICENSE-APACHE`
+
 ### json5 0.4.1 (cargo)
 
 - License: ISC
@@ -758,6 +986,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/libc/LICENSE-Apache-2.0`
 
+### libc 0.2.191 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/libc/LICENSE-Apache-2.0`
+
 ### libloading 0.8.9 (cargo)
 
 - License: ISC
@@ -769,6 +1003,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT
 - NOTICE: absent-upstream
 - `third-party/cargo/libredox/LICENSE`
+
+### lock_api 0.4.14 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/lock_api/LICENSE-APACHE`
 
 ### lock_api 0.4.14 (cargo)
 
@@ -793,6 +1033,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT
 - NOTICE: absent-upstream
 - `third-party/cargo/matchers/LICENSE`
+
+### memchr 2.8.3 (cargo)
+
+- License: Unlicense OR MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/memchr/LICENSE-MIT`
 
 ### memchr 2.8.3 (cargo)
 
@@ -874,6 +1120,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/once_cell/LICENSE-APACHE`
 
+### once_cell 1.21.4 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/once_cell/LICENSE-APACHE`
+
 ### option-ext 0.2.0 (cargo)
 
 - License: MPL-2.0
@@ -885,6 +1137,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: Apache-2.0 OR MIT
 - NOTICE: absent-upstream
 - `third-party/cargo/parking/LICENSE-APACHE`
+
+### parking_lot_core 0.9.12 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/parking_lot_core/LICENSE-APACHE`
 
 ### parking_lot_core 0.9.12 (cargo)
 
@@ -964,6 +1222,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/pin-project-lite/LICENSE-Apache-2.0`
 
+### pin-project-lite 0.2.17 (cargo)
+
+- License: Apache-2.0 OR MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/pin-project-lite/LICENSE-Apache-2.0`
+
 ### pnet_base 0.35.0 (cargo)
 
 - License: MIT OR Apache-2.0
@@ -981,6 +1245,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/pnet_sys/LICENSE-APACHE`
+
+### portable-atomic 1.15.0 (cargo)
+
+- License: Apache-2.0 OR MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/portable-atomic/LICENSE-Apache-2.0`
 
 ### portable-atomic 1.15.0 (cargo)
 
@@ -1013,11 +1283,23 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/prettyplease/LICENSE-Apache-2.0`
 
+### prettyplease 0.3.0 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/prettyplease/LICENSE-Apache-2.0`
+
 ### proc-macro-crate 3.5.0 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/proc-macro-crate/LICENSE-APACHE`
+
+### proc-macro2 1.0.107 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/proc-macro2/LICENSE-Apache-2.0`
 
 ### proc-macro2 1.0.107 (cargo)
 
@@ -1037,11 +1319,29 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/pyo3/LICENSE-Apache-2.0`
 
+### pyo3 0.30.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/pyo3/LICENSE-Apache-2.0`
+
 ### pyo3-build-config 0.30.1 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/pyo3-build-config/LICENSE-Apache-2.0`
+
+### pyo3-build-config 0.30.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/pyo3-build-config/LICENSE-Apache-2.0`
+
+### pyo3-ffi 0.30.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/pyo3-ffi/LICENSE-Apache-2.0`
 
 ### pyo3-ffi 0.30.1 (cargo)
 
@@ -1055,11 +1355,29 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/pyo3-macros/LICENSE-Apache-2.0`
 
+### pyo3-macros 0.30.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/pyo3-macros/LICENSE-Apache-2.0`
+
 ### pyo3-macros-backend 0.30.1 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/pyo3-macros-backend/LICENSE-Apache-2.0`
+
+### pyo3-macros-backend 0.30.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/pyo3-macros-backend/LICENSE-Apache-2.0`
+
+### quote 1.0.47 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/quote/LICENSE-Apache-2.0`
 
 ### quote 1.0.47 (cargo)
 
@@ -1073,11 +1391,23 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/r-efi/LICENSE-Apache-2.0`
 
+### r-efi 5.3.0 (cargo)
+
+- License: MIT OR Apache-2.0 OR LGPL-2.1-or-later
+- NOTICE: absent-upstream
+- `third-party/cargo/r-efi/LICENSE-Apache-2.0`
+
 ### r-efi 7.2.0 (cargo)
 
 - License: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 - NOTICE: absent-upstream
 - `third-party/cargo/r-efi/LICENSE-Apache-2.0`
+
+### ractor 0.16.5 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/ractor/LICENSE-MIT`
 
 ### ractor 0.16.5 (cargo)
 
@@ -1103,11 +1433,23 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/rand_core/LICENSE-APACHE`
 
+### rand_core 0.10.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/rand_core/LICENSE-APACHE`
+
 ### rand_core 0.6.4 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/rand_core/LICENSE-APACHE`
+
+### redox_syscall 0.5.18 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/redox_syscall/LICENSE`
 
 ### redox_syscall 0.5.18 (cargo)
 
@@ -1163,6 +1505,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/rustc_version/LICENSE-APACHE`
 
+### rustc_version 0.4.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/rustc_version/LICENSE-APACHE`
+
+### rustversion 1.0.23 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/rustversion/LICENSE-Apache-2.0`
+
 ### rustversion 1.0.23 (cargo)
 
 - License: MIT OR Apache-2.0
@@ -1200,11 +1554,23 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/scopeguard/LICENSE-APACHE`
 
+### scopeguard 1.2.0 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/scopeguard/LICENSE-APACHE`
+
 ### secrecy 0.8.0 (cargo)
 
 - License: Apache-2.0 OR MIT
 - NOTICE: absent-upstream
 - `third-party/cargo/secrecy/LICENSE-APACHE`
+
+### semver 1.0.28 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/semver/LICENSE-Apache-2.0`
 
 ### semver 1.0.28 (cargo)
 
@@ -1218,6 +1584,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/serde/LICENSE-Apache-2.0`
 
+### serde 1.0.229 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/serde/LICENSE-Apache-2.0`
+
+### serde_core 1.0.229 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/serde_core/LICENSE-Apache-2.0`
+
 ### serde_core 1.0.229 (cargo)
 
 - License: MIT OR Apache-2.0
@@ -1230,11 +1608,23 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/serde_derive/LICENSE-Apache-2.0`
 
+### serde_derive 1.0.229 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/serde_derive/LICENSE-Apache-2.0`
+
 ### serde_derive_internals 0.30.0 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/serde_derive_internals/LICENSE-Apache-2.0`
+
+### serde_json 1.0.157 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/serde_json/LICENSE-Apache-2.0`
 
 ### serde_json 1.0.157 (cargo)
 
@@ -1265,6 +1655,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/serde_yaml/LICENSE-Apache-2.0`
+
+### sha2 0.11.3 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/sha2/LICENSE-APACHE`
 
 ### sha2 0.11.3 (cargo)
 
@@ -1319,6 +1715,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT
 - NOTICE: absent-upstream
 - `third-party/cargo/slab/LICENSE`
+
+### slab 0.4.12 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/slab/LICENSE`
+
+### smallvec 1.16.4 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/smallvec/LICENSE-APACHE`
 
 ### smallvec 1.16.4 (cargo)
 
@@ -1386,11 +1794,29 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/strsim/LICENSE`
 
+### strsim 0.11.1 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/strsim/LICENSE`
+
 ### strum 0.28.0 (cargo)
 
 - License: MIT
 - NOTICE: absent-upstream
 - `third-party/cargo/strum/LICENSE`
+
+### strum 0.28.0 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/strum/LICENSE`
+
+### strum_macros 0.28.0 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/strum_macros/LICENSE`
 
 ### strum_macros 0.28.0 (cargo)
 
@@ -1404,6 +1830,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/subtle/LICENSE`
 
+### subtle 2.6.1 (cargo)
+
+- License: BSD-3-Clause
+- NOTICE: absent-upstream
+- `third-party/cargo/subtle/LICENSE`
+
+### syn 2.0.119 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/syn/LICENSE-Apache-2.0`
+
 ### syn 2.0.119 (cargo)
 
 - License: MIT OR Apache-2.0
@@ -1415,6 +1853,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/syn/LICENSE-Apache-2.0`
+
+### syn 3.0.9 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/syn/LICENSE-Apache-2.0`
+
+### target-lexicon 0.13.5 (cargo)
+
+- License: Apache-2.0 WITH LLVM-exception
+- NOTICE: absent-upstream
+- `third-party/cargo/target-lexicon/LICENSE`
 
 ### target-lexicon 0.13.5 (cargo)
 
@@ -1479,6 +1929,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/tokio/LICENSE`
 
+### tokio 1.54.1 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/tokio/LICENSE`
+
+### tokio-macros 2.7.2 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/tokio-macros/LICENSE`
+
 ### tokio-macros 2.7.2 (cargo)
 
 - License: MIT
@@ -1496,6 +1958,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT
 - NOTICE: absent-upstream
 - `third-party/cargo/tokio_with_wasm/LICENSE-MIT`
+
+### tokio_with_wasm 0.9.2 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/tokio_with_wasm/LICENSE-MIT`
+
+### tokio_with_wasm_proc 0.9.2 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/tokio_with_wasm_proc/LICENSE-MIT`
 
 ### tokio_with_wasm_proc 0.9.2 (cargo)
 
@@ -1545,11 +2019,29 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/tracing/LICENSE`
 
+### tracing 0.1.44 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/tracing/LICENSE`
+
 ### tracing-attributes 0.1.31 (cargo)
 
 - License: MIT
 - NOTICE: absent-upstream
 - `third-party/cargo/tracing-attributes/LICENSE`
+
+### tracing-attributes 0.1.31 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/tracing-attributes/LICENSE`
+
+### tracing-core 0.1.36 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/tracing-core/LICENSE`
 
 ### tracing-core 0.1.36 (cargo)
 
@@ -1593,6 +2085,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/typenum/LICENSE-APACHE`
 
+### typenum 1.20.1 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/typenum/LICENSE-APACHE`
+
 ### ucd-trie 0.1.8 (cargo)
 
 - License: MIT OR Apache-2.0
@@ -1604,6 +2102,13 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: EPL-2.0 OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/uhlc/LICENSE-Apache-2.0`
+
+### unicode-ident 1.0.27 (cargo)
+
+- License: (MIT OR Apache-2.0) AND Unicode-3.0
+- NOTICE: absent-upstream
+- `third-party/cargo/unicode-ident/LICENSE-Apache-2.0`
+- `third-party/cargo/unicode-ident/LICENSE-UNICODE`
 
 ### unicode-ident 1.0.27 (cargo)
 
@@ -1680,11 +2185,30 @@ license/NOTICE texts reproduced under `third-party/`.
 - `third-party/cargo/wasip2/LICENSE`
 - `third-party/cargo/wasip2/LICENSE-APACHE`
 
+### wasip2 1.0.4+wasi-0.2.12 (cargo)
+
+- License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/wasip2/LICENSE`
+- `third-party/cargo/wasip2/LICENSE-APACHE`
+
 ### wasm-bindgen 0.2.130 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/wasm-bindgen/LICENSE-APACHE`
+
+### wasm-bindgen 0.2.130 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/wasm-bindgen/LICENSE-APACHE`
+
+### wasm-bindgen-futures 0.4.80 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/wasm-bindgen-futures/LICENSE-APACHE`
 
 ### wasm-bindgen-futures 0.4.80 (cargo)
 
@@ -1698,6 +2222,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/wasm-bindgen-macro/LICENSE-APACHE`
 
+### wasm-bindgen-macro 0.2.130 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/wasm-bindgen-macro/LICENSE-APACHE`
+
+### wasm-bindgen-macro-support 0.2.130 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/wasm-bindgen-macro-support/LICENSE-APACHE`
+
 ### wasm-bindgen-macro-support 0.2.130 (cargo)
 
 - License: MIT OR Apache-2.0
@@ -1710,11 +2246,29 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/wasm-bindgen-shared/LICENSE-APACHE`
 
+### wasm-bindgen-shared 0.2.130 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/wasm-bindgen-shared/LICENSE-APACHE`
+
 ### web-sys 0.3.107 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
 - `third-party/cargo/web-sys/LICENSE-APACHE`
+
+### web-sys 0.3.107 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/web-sys/LICENSE-APACHE`
+
+### web-time 1.1.0 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/web-time/LICENSE-APACHE`
 
 ### web-time 1.1.0 (cargo)
 
@@ -1762,6 +2316,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - `third-party/cargo/windows-interface/license-mit`
 
 ### windows-link 0.101.0 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/windows-link/license-apache-2.0`
+
+### windows-link 0.2.1 (cargo)
 
 - License: MIT OR Apache-2.0
 - NOTICE: absent-upstream
@@ -1877,6 +2437,19 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/wit-bindgen/LICENSE`
 - `third-party/cargo/wit-bindgen/LICENSE-APACHE`
+
+### wit-bindgen 0.57.1 (cargo)
+
+- License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/wit-bindgen/LICENSE`
+- `third-party/cargo/wit-bindgen/LICENSE-APACHE`
+
+### x25519-dalek 3.0.0 (cargo)
+
+- License: BSD-3-Clause
+- NOTICE: absent-upstream
+- `third-party/cargo/x25519-dalek/LICENSE`
 
 ### x25519-dalek 3.0.0 (cargo)
 
@@ -2042,6 +2615,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/zmij/LICENSE-MIT`
 
+### zmij 1.0.23 (cargo)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/cargo/zmij/LICENSE-MIT`
+
 ### filippo.io/edwards25519 v1.2.0 (go)
 
 - License: BSD-3-Clause
@@ -2110,7 +2689,7 @@ license/NOTICE texts reproduced under `third-party/`.
 
 ### github.com/klauspost/compress v1.20.2 (go)
 
-- License: Apache-2.0 OR BSD-3-Clause OR MIT
+- License: BSD-3-Clause OR MIT
 - NOTICE: absent-upstream
 - `third-party/go/github.com__klauspost__compress/github.com__klauspost__compress__LICENSE`
 - `third-party/go/github.com__klauspost__compress/github.com__klauspost__compress__internal__snapref__LICENSE`
@@ -2256,7 +2835,7 @@ license/NOTICE texts reproduced under `third-party/`.
 
 ### gvisor.dev/gvisor v0.0.0-20261129202619-2c60c87d5cf0 (go)
 
-- License: Apache-2.0
+- License: BSD-3-Clause
 - NOTICE: absent-upstream
 - `third-party/go/gvisor.dev__gvisor/gvisor.dev__gvisor__pkg__LICENSE`
 
@@ -2602,6 +3181,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/vendored/Geist/OFL.txt`
 
+### Geist bundled geist-latin.woff2 (vendored)
+
+- License: OFL-1.1
+- NOTICE: absent-upstream
+- `third-party/vendored/Geist/OFL.txt`
+
+### Noto Sans SC 5.3.1 (vendored)
+
+- License: OFL-1.1
+- NOTICE: absent-upstream
+- `third-party/vendored/NotoSansSC/OFL.txt`
+
 ### Noto Sans SC 5.3.1 (vendored)
 
 - License: OFL-1.1
@@ -2613,6 +3204,18 @@ license/NOTICE texts reproduced under `third-party/`.
 - License: MIT
 - NOTICE: absent-upstream
 - `third-party/vendored/PhosphorIcons/LICENSE.txt`
+
+### Phosphor Icons 2.1.10 (vendored)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/vendored/PhosphorIcons/LICENSE.txt`
+
+### shadcn/ui vendored UI code (vendored)
+
+- License: MIT
+- NOTICE: absent-upstream
+- `third-party/vendored/shadcn-ui/LICENSE.txt`
 
 ### shadcn/ui vendored UI code (vendored)
 
