@@ -73,8 +73,6 @@ def test_the_cookie_names_attributes_and_path_equal_the_corpus() -> None:
         for forbidden in cookies["forbiddenAttributes"]:
             assert forbidden.lower() not in attributes
         assert "Path=/daemon" in header and "SameSite=Strict" in header
-        max_age = int(re.search(r"Max-Age=(\d+)", header).group(1))
-        assert max_age >= cookies["maxAgeMinimumSeconds"]
 
 
 def test_the_limits_and_header_set_equal_the_corpus() -> None:
@@ -92,7 +90,7 @@ def test_the_limits_and_header_set_equal_the_corpus() -> None:
 def test_the_defaults_and_ranges_equal_the_corpus() -> None:
     defaults = CORPUS["hostDefaults"]
     assert config.DEFAULT_LAUNCH_TTL_MS == defaults["launchGrantTtlMilliseconds"]
-    assert config.DEFAULT_SESSION_TTL_MS == defaults["sessionTtlMilliseconds"]
+    assert session.NEVER_EXPIRES_AT == CORPUS["lifetime"]["expiresAt"]
     assert [config.MIN_DURATION_MS, config.MAX_DURATION_MS] == defaults["ttlMillisecondsRange"]
     assert config.DEFAULT_MAX_SESSIONS == defaults["maxSessions"]
     assert [1, 1_024] == defaults["maxSessionsRange"]
@@ -103,6 +101,7 @@ def test_the_defaults_and_ranges_equal_the_corpus() -> None:
 
 def test_the_route_paths_and_methods_equal_the_corpus() -> None:
     by_id = {route["id"]: route for route in CORPUS["routes"]}
+    assert set(app.ROUTE_IDS.values()) == set(by_id)
     assert by_id["session.open"]["path"] == app.SESSION_PATH
     assert by_id["session.status"]["path"] == f"{app.SESSION_PATH}/status"
     assert by_id["session.logout"]["path"] == f"{app.SESSION_PATH}/logout"

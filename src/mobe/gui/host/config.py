@@ -21,6 +21,9 @@
 #   conformance host) has one authority for the life of the host.
 # - Secrets and the launch grant come only from the environment. Nothing here
 #   returns them to a browser, embeds them in a URL or writes them to a log.
+# - MOBE_GUI_SESSION_TTL_MS is no longer read: sessions do not expire by time
+#   (d-gui-session-no-expiry, 2026-12-21). A value left in an environment is
+#   ignored like any unknown variable.
 """Environment to frozen host configuration."""
 
 from __future__ import annotations
@@ -34,7 +37,6 @@ from urllib.parse import urlsplit
 DRIVERS = ("daemon", "contract-mock")
 LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_LAUNCH_TTL_MS = 60_000
-DEFAULT_SESSION_TTL_MS = 12 * 60 * 60_000
 DEFAULT_MAX_SESSIONS = 32
 MIN_DURATION_MS = 1_000
 MAX_DURATION_MS = 86_400_000
@@ -71,7 +73,6 @@ class HostConfig:
     handoff_path: str | None
     publication_path: str | None
     launch_ttl_ms: int
-    session_ttl_ms: int
     max_sessions: int
     upstream_request_seconds: float = UPSTREAM_REQUEST_SECONDS
 
@@ -153,10 +154,6 @@ def _launch_fields(env: Mapping[str, str], grant: str) -> dict[str, Any]:
         "launch_ttl_ms": _integer(
             env.get("MOBE_GUI_LAUNCH_TTL_MS"), DEFAULT_LAUNCH_TTL_MS, MIN_DURATION_MS, MAX_DURATION_MS,
             "MOBE_GUI_LAUNCH_TTL_MS",
-        ),
-        "session_ttl_ms": _integer(
-            env.get("MOBE_GUI_SESSION_TTL_MS"), DEFAULT_SESSION_TTL_MS, MIN_DURATION_MS, MAX_DURATION_MS,
-            "MOBE_GUI_SESSION_TTL_MS",
         ),
         "max_sessions": _integer(
             env.get("MOBE_GUI_MAX_SESSIONS"), DEFAULT_MAX_SESSIONS, 1, 1_024, "MOBE_GUI_MAX_SESSIONS"

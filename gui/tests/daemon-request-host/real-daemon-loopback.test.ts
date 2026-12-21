@@ -364,7 +364,6 @@ function configFor(endpoint: string, token: string, owner = OWNER, grant = GRANT
     upstreamToken: token,
     launchGrant: grant,
     launchTtlMs: 60_000,
-    sessionTtlMs: 60_000,
     maxSessions: 8,
   };
 }

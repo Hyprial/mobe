@@ -53,7 +53,6 @@ export function config(endpoint: string, overrides: Partial<PythonHostOptions> =
     upstreamToken: UPSTREAM_TOKEN,
     launchGrant: GRANT,
     launchTtlMs: 60_000,
-    sessionTtlMs: 60_000,
     maxSessions: 8,
     ...overrides,
   };
@@ -342,12 +341,6 @@ export async function mockUpstream(
     return sendJson(response, 404, { ok: false });
   });
   return { endpoint, captured };
-}
-
-export function maxAge(response: { headers: IncomingMessage['headers'] }, name: string): number {
-  const values = response.headers['set-cookie'] ?? [];
-  const line = values.find((value) => value.startsWith(`${name}=`)) ?? '';
-  return Number(/Max-Age=(\d+)/.exec(line)?.[1] ?? -1);
 }
 
 export function cookieOf(cookies: string, name: string): string {

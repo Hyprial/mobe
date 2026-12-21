@@ -210,7 +210,6 @@ def _host_config(token: str) -> HostConfig:
         handoff_path=None,
         publication_path=None,
         launch_ttl_ms=60000,
-        session_ttl_ms=60000,
         max_sessions=4,
     )
 

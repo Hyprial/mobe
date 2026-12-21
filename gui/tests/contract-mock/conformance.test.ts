@@ -352,13 +352,9 @@ async function nodeSide(selection: Selection, served: ContractTable = table): Pr
   };
 }
 
-async function browserSide(selection: Selection, served: ContractTable = table, expiresAt?: number): Promise<Side> {
-  const openedAt = Date.now();
-  let opening = true;
+async function browserSide(selection: Selection, served: ContractTable = table): Promise<Side> {
   const answer = createContractMockFetch(createContractMock(served, selection, served === table ? undefined : { presets: EMPTY_PRESETS }), {
     principal: PRINCIPAL,
-    now: () => opening ? openedAt : Date.now(),
-    ...(expiresAt === undefined ? {} : { sessionTtlMs: expiresAt - openedAt }),
   });
   const call: Side['call'] = (path, init = {}) =>
     answer(`${MOCK_ORIGIN}${path}`, { method: init.method ?? 'GET', headers: init.headers, body: init.body });
@@ -368,7 +364,6 @@ async function browserSide(selection: Selection, served: ContractTable = table, 
     body: JSON.stringify({ grant: GRANT }),
   });
   const session = await opened.json();
-  opening = false;
   return {
     call,
     session,
@@ -442,7 +437,7 @@ describe('the two forms agree', () => {
 
   async function pair(selection: Selection): Promise<[Side, Side]> {
     const left = await nodeSide(selection);
-    const right = await browserSide(selection, table, left.session.expiresAt);
+    const right = await browserSide(selection);
     live.push(left, right);
     return [left, right];
   }
@@ -454,7 +449,8 @@ describe('the two forms agree', () => {
       const preview = await viaMethod(side, 'org.join.preview', JSON.stringify(previewCase.params));
       expect(preview.status).toBe(200);
       const { operationId, expiresAtMs } = (preview.envelope as Obj).result;
-      expect(expiresAtMs).toBe(Math.min((previewCase.result as Obj).expiresAtMs, side.session.expiresAt));
+      expect(expiresAtMs).toBe((previewCase.result as Obj).expiresAtMs);
+      expect(side.session.expiresAt).toBe(Number.MAX_SAFE_INTEGER);
       const confirm = () => viaMethod(side, 'org.join.confirm', JSON.stringify({ operationId }));
       expect((await confirm()).status).toBe(200);
       expect(await confirm()).toMatchObject({
