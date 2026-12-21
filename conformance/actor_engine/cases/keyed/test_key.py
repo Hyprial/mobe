@@ -2,11 +2,11 @@
 # - Keyed spawn is a mutex claim over one (group, key) pair. The first caller
 #   claims the pair before factory construction, every later caller receives
 #   key-in-use immediately, and no caller waits for another start.
-# - KEY-01..KEY-11 cover the state-by-operation table in spec section 3.5 for
-#   both ABI backends. Keyed spawn returns the same actor-id shape as keyless
+# - KEY-01..KEY-11 cover the state-by-operation table in spec section 3.5.
+#   Keyed spawn returns the same actor-id shape as keyless
 #   spawn. lookup is the only way to resolve an existing keyed handle.
 # - KEY-12..KEY-16 pin the pump-start interleave window (the fourth review blocking
-#   item; the fifth review follow-up). The native backend exposes conformance-only
+#   item; the fifth review follow-up). The engine exposes conformance-only
 #   holds (`_test_pump_start_hold_reached` / `_test_release_pump_start_hold`)
 #   at two one-shot park points selected at engine construction:
 #   MOBE_ACTOR_TEST_PUMP_START_HOLD parks one keyed spawn after the pump
@@ -14,12 +14,7 @@
 #   (GIL released, no engine lock held); MOBE_ACTOR_TEST_PUMP_GATE_HOLD
 #   parks right after the spawnability gate, before the pump is established,
 #   so a shutdown completing there must arbitrate against the establishment
-#   failure instead of the gate refusal (KEY-14). The reference backend
-#   serializes record installation and thread start under one engine lock,
-#   so its pump-start point is held by patching `Thread.start` for the
-#   spawned actor thread: a find or second spawn issued there serializes on
-#   the engine lock and observes only the fully installed actor, while
-#   shutdown lands after the install and follows the normal stop path.
+#   failure instead of the gate refusal (KEY-14).
 # - Interleave evidence is event-driven (design decision 2026-11-20):
 #   every case first asserts its hold or block point was actually reached,
 #   concurrent operations handshake with an arrival event plus an
@@ -58,42 +53,16 @@ case = pytest.mark.case
 
 
 class _PumpStartHold:
-    """One keyed spawn held at its pump-start point, backend-aware.
+    """One keyed spawn held at its pump-start point; the next engine is built with the hold armed."""
 
-    The native engine is constructed with the hold armed; the reference
-    backend holds the spawner inside its install critical section by
-    patching ``Thread.start`` for the actor thread named ``thread_name``.
-    """
-
-    def __init__(self, backend: object, monkeypatch: pytest.MonkeyPatch, thread_name: str) -> None:
-        self.held = threading.Event()
-        self.release_gate = threading.Event()
-        self.native = not backend.__name__.endswith("reference_abi")
-        if self.native:
-            monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_HOLD", "1")
-            return
-        real_start = threading.Thread.start
-
-        def held_start(thread: threading.Thread, *args: object, **kwargs: object) -> object:
-            if thread.name == thread_name:
-                started = real_start(thread, *args, **kwargs)
-                self.held.set()
-                assert self.release_gate.wait(WAIT)
-                return started
-            return real_start(thread, *args, **kwargs)
-
-        monkeypatch.setattr(threading.Thread, "start", held_start)
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_HOLD", "1")
 
     def wait_held(self, harness: Harness) -> None:
-        if self.native:
-            assert wait_until(lambda: harness.engine._test_pump_start_hold_reached())
-            return
-        assert self.held.wait(WAIT)
+        assert wait_until(lambda: harness.engine._test_pump_start_hold_reached())
 
     def release_held(self, harness: Harness) -> None:
-        if self.native:
-            harness.engine._test_release_pump_start_hold()
-        self.release_gate.set()
+        harness.engine._test_release_pump_start_hold()
 
 
 def _spawn_in_thread(
@@ -285,7 +254,7 @@ def test_confirmed_stop_and_supervision_restart_have_distinct_key_results(hp: Ha
 
 @case("KEY-06")
 def test_factory_and_pump_failures_release_the_key(
-    hp: Harness, make_harness, backend: object, monkeypatch: pytest.MonkeyPatch
+    hp: Harness, backend: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def bad_factory() -> object:
         raise RuntimeError("factory-failure")
@@ -299,12 +268,8 @@ def test_factory_and_pump_failures_release_the_key(
     assert hp.engine.lookup("cell", "c.6-factory") == (fresh.actor_id, fresh.name)
 
     hp.close(5.0)
-    if backend.__name__.endswith("reference_abi"):
-        hp = make_harness()
-        hp.engine._test_pump_start_failure = True
-    else:
-        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
-        hp = Harness(backend, kind="python")
+    monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
+    hp = Harness(backend, kind="python")
     try:
         with pytest.raises(hp.module.ActorSpawnError, match="injected pump start failure") as caught:
             _spawn(hp, "cell", "c.6-pump", "pump-fail")
@@ -471,9 +436,9 @@ def test_confirmed_stop_dead_letters_and_respawn_starts_empty(hp: Harness) -> No
 
 @case("KEY-12")
 def test_pump_start_hold_keeps_lookup_absent_and_second_spawn_refused(
-    make_harness, backend: object, monkeypatch: pytest.MonkeyPatch
+    make_harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hold = _PumpStartHold(backend, monkeypatch, "ref-held-pump")
+    hold = _PumpStartHold(monkeypatch)
     held_hp = make_harness()
     engine = held_hp.engine
     second_builds = Recorder()
@@ -484,61 +449,16 @@ def test_pump_start_hold_keeps_lookup_absent_and_second_spawn_refused(
 
     thread, result = _spawn_in_thread(held_hp, "held-pump", "cell", "c.12", held_hp.factory())
     hold.wait_held(held_hp)
-    if hold.native:
-        with pytest.raises(KeyError):
-            engine.lookup("cell", "c.12")
-        with pytest.raises(held_hp.module.ActorSpawnError, match="key-in-use"):
-            _spawn_args(held_hp, "second", "cell", "c.12", second_factory)
-        assert len(second_builds) == 0
-        counts = engine._test_registry_counts()
-        assert (counts[0], counts[1]) == (0, 1)
-        assert counts[2] == 1
-        hold.release_held(held_hp)
-        thread.join(WAIT)
-    else:
-        lookup_arrived = threading.Event()
-        lookup_done = threading.Event()
-        lookup_result: list[object] = []
-
-        def run_lookup() -> None:
-            lookup_arrived.set()
-            try:
-                lookup_result.append(engine.lookup("cell", "c.12"))
-            except BaseException as exc:
-                lookup_result.append(exc)
-            lookup_done.set()
-
-        second_arrived = threading.Event()
-        second_done = threading.Event()
-        second_result: list[object] = []
-
-        def run_second() -> None:
-            second_arrived.set()
-            try:
-                second_result.append(_spawn_args(held_hp, "second", "cell", "c.12", second_factory))
-            except BaseException as exc:
-                second_result.append(exc)
-            second_done.set()
-
-        lookup_thread = threading.Thread(target=run_lookup)
-        lookup_thread.start()
-        assert lookup_arrived.wait(WAIT)
-        second_thread = threading.Thread(target=run_second)
-        second_thread.start()
-        assert second_arrived.wait(WAIT)
-        assert not lookup_done.is_set()
-        assert not second_done.is_set()
-        hold.release_held(held_hp)
-        thread.join(WAIT)
-        lookup_thread.join(WAIT)
-        second_thread.join(WAIT)
-        assert isinstance(lookup_result[0], tuple)
-        assert lookup_result == [(result[0], "held-pump")]
-        assert isinstance(second_result[0], held_hp.module.ActorSpawnError)
-        assert str(second_result[0]) == "key-in-use"
-        assert len(second_builds) == 0
-        counts = engine._test_registry_counts()
-        assert (counts[0], counts[1]) == (1, 1)
+    with pytest.raises(KeyError):
+        engine.lookup("cell", "c.12")
+    with pytest.raises(held_hp.module.ActorSpawnError, match="key-in-use"):
+        _spawn_args(held_hp, "second", "cell", "c.12", second_factory)
+    assert len(second_builds) == 0
+    counts = engine._test_registry_counts()
+    assert (counts[0], counts[1]) == (0, 1)
+    assert counts[2] == 1
+    hold.release_held(held_hp)
+    thread.join(WAIT)
     assert isinstance(result[0], str)
     assert engine.lookup("cell", "c.12") == (result[0], "held-pump")
     assert held_hp.close(5.0) is True
@@ -550,48 +470,24 @@ def test_pump_start_hold_keeps_lookup_absent_and_second_spawn_refused(
 
 @case("KEY-13")
 def test_shutdown_during_pump_start_has_one_lifecycle_decision(
-    make_harness, backend: object, monkeypatch: pytest.MonkeyPatch
+    make_harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hold = _PumpStartHold(backend, monkeypatch, "ref-held-shutdown")
+    hold = _PumpStartHold(monkeypatch)
     engine_hp = make_harness()
     engine = engine_hp.engine
     thread, result = _spawn_in_thread(engine_hp, "held-shutdown", "cell", "c.13", engine_hp.factory())
     hold.wait_held(engine_hp)
-    if hold.native:
-        assert engine.shutdown(5.0) is True
-        hold.release_held(engine_hp)
-        thread.join(WAIT)
-        assert isinstance(result[0], RuntimeError)
-        assert "refused" in str(result[0])
-    else:
-        shutdown_arrived = threading.Event()
-        shutdown_done = threading.Event()
-        shutdown_ok: list[bool] = []
-
-        def run_shutdown() -> None:
-            shutdown_arrived.set()
-            shutdown_ok.append(engine.shutdown(WAIT))
-            shutdown_done.set()
-
-        shutdown_thread = threading.Thread(target=run_shutdown)
-        shutdown_thread.start()
-        assert shutdown_arrived.wait(WAIT)
-        assert not shutdown_done.is_set()
-        hold.release_held(engine_hp)
-        thread.join(WAIT)
-        shutdown_thread.join(WAIT)
-        assert isinstance(result[0], str)
-        assert shutdown_ok == [True]
-    if hold.native:
-        assert engine._test_registry_counts() == (0, 0, 0)
-    else:
-        counts = engine._test_registry_counts()
-        assert (counts[0], counts[1]) == (1, 0)
+    assert engine.shutdown(5.0) is True
+    hold.release_held(engine_hp)
+    thread.join(WAIT)
+    assert isinstance(result[0], RuntimeError)
+    assert "refused" in str(result[0])
+    assert engine._test_registry_counts() == (0, 0, 0)
     with pytest.raises(KeyError):
         engine.lookup("cell", "c.13")
 
     winner_hp = make_harness()
-    winner_hold = _PumpStartHold(backend, monkeypatch, "ref-held-install")
+    winner_hold = _PumpStartHold(monkeypatch)
     thread, result = _spawn_in_thread(winner_hp, "held-install", "cell", "c.13b", winner_hp.factory())
     winner_hold.wait_held(winner_hp)
     winner_hold.release_held(winner_hp)
@@ -610,14 +506,10 @@ def test_shutdown_during_pump_start_has_one_lifecycle_decision(
 
 @case("KEY-14")
 def test_pump_start_failure_and_shutdown_arbitrate_without_residue(
-    make_harness, backend: object, monkeypatch: pytest.MonkeyPatch
+    make_harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if backend.__name__.endswith("reference_abi"):
-        failed_hp = make_harness()
-        failed_hp.engine._test_pump_start_failure = True
-    else:
-        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
-        failed_hp = make_harness()
+    monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
+    failed_hp = make_harness()
     with pytest.raises(failed_hp.module.ActorSpawnError, match="injected pump start failure") as caught:
         _spawn(failed_hp, "cell", "c.14", "pump-fail")
     injected = str(caught.value)
@@ -630,8 +522,6 @@ def test_pump_start_failure_and_shutdown_arbitrate_without_residue(
     assert failed_hp.engine._test_registry_counts() == (0, 0, 0)
 
     blocked_hp = make_harness()
-    if backend.__name__.endswith("reference_abi"):
-        blocked_hp.engine._test_pump_start_failure = True
     started = threading.Event()
     release = threading.Event()
 
@@ -647,56 +537,20 @@ def test_pump_start_failure_and_shutdown_arbitrate_without_residue(
     thread.join(WAIT)
     assert isinstance(result[0], RuntimeError)
     assert "refused" in str(result[0])
-    if backend.__name__.endswith("reference_abi"):
-        assert blocked_hp.engine._test_pump_start_failure is True
     assert blocked_hp.engine._test_registry_counts() == (0, 0, 0)
     with pytest.raises(KeyError):
         blocked_hp.engine.lookup("cell", "c.14b")
 
-    if backend.__name__.endswith("reference_abi"):
-        race_hp = make_harness()
-        race_held = threading.Event()
-        race_arrived = threading.Event()
-        race_done = threading.Event()
-        race_gate = threading.Event()
-        real_start = threading.Thread.start
-
-        def fail_after_park(parked: threading.Thread, *args: object, **kwargs: object) -> object:
-            if parked.name == "ref-race-fail":
-                race_held.set()
-                assert race_gate.wait(WAIT)
-                raise RuntimeError("injected pump start failure")
-            return real_start(parked, *args, **kwargs)
-
-        monkeypatch.setattr(threading.Thread, "start", fail_after_park)
-    else:
-        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_GATE_HOLD", "1")
-        monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
-        race_hp = make_harness()
+    monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_GATE_HOLD", "1")
+    monkeypatch.setenv("MOBE_ACTOR_TEST_PUMP_START_FAILURE", "1")
+    race_hp = make_harness()
     race_engine = race_hp.engine
     thread, result = _spawn_in_thread(race_hp, "race-fail", "cell", "c.14c", race_hp.factory())
     race_shutdown_ok: list[bool] = []
-    if backend.__name__.endswith("reference_abi"):
-        assert race_held.wait(WAIT)
-
-        def run_race_shutdown() -> None:
-            race_arrived.set()
-            race_shutdown_ok.append(race_engine.shutdown(WAIT))
-            race_done.set()
-
-        stopper = threading.Thread(target=run_race_shutdown)
-        stopper.start()
-        assert race_arrived.wait(WAIT)
-        assert not race_done.is_set()
-        race_gate.set()
-        thread.join(WAIT)
-        stopper.join(WAIT)
-        assert not stopper.is_alive()
-    else:
-        assert wait_until(race_engine._test_pump_start_hold_reached)
-        race_shutdown_ok.append(race_engine.shutdown(5.0))
-        race_engine._test_release_pump_start_hold()
-        thread.join(WAIT)
+    assert wait_until(race_engine._test_pump_start_hold_reached)
+    race_shutdown_ok.append(race_engine.shutdown(5.0))
+    race_engine._test_release_pump_start_hold()
+    thread.join(WAIT)
     assert not thread.is_alive()
     assert isinstance(result[0], race_hp.module.ActorSpawnError)
     message = str(result[0])

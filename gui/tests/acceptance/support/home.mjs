@@ -5,9 +5,7 @@
  *   bytes (`withRoot`).
  * - `cleanEnvironment` strips inherited `MOBE_*` and `HARNESS_*` variables,
  *   isolates home/state/XDG/cache dirs under one temporary root, forces
- *   `MOBE_NETWORK_ISOLATED=1` and loopback `NO_PROXY`, and sets
- *   `MOBE_ACTOR_BACKEND` from `MOBE_ACCEPTANCE_ACTOR_BACKEND` (defaulting
- *   to `native`).
+ *   `MOBE_NETWORK_ISOLATED=1` and loopback `NO_PROXY`.
  * - Real-daemon homes are prepared via `tests.support.gui_home prepare` without
  *   `MOBE_NODE_ID` override.
  * - `MOBE_ACCEPTANCE_DRIVERS` filters Contract Mock vs Daemon tests/legs and
@@ -115,7 +113,6 @@ export function cleanEnvironment(root) {
     TMP: join(root, 'tmp'),
     TEMP: join(root, 'tmp'),
     npm_config_cache: join(root, 'npm-cache'),
-    MOBE_ACTOR_BACKEND: process.env.MOBE_ACCEPTANCE_ACTOR_BACKEND || 'native',
     MOBE_USER_ID: pairedUserId(OWNER),
     MOBE_NETWORK_ISOLATED: '1',
     MOBE_ZENOH_LISTEN: '',
