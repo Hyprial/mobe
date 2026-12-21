@@ -1,9 +1,13 @@
 #![cfg(unix)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::fs::{self, DirBuilder};
+use std::io::ErrorKind;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::time::Duration;
 
 use mobe_transport::{SampleKind, Sink, Transport, TransportConfig, TransportSample};
 
@@ -15,27 +19,44 @@ impl Sink for ChannelSink {
     }
 }
 
-fn socket_path() -> std::path::PathBuf {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::env::temp_dir().join(format!("mobe-transport-{suffix}.sock"))
+struct SocketDir(PathBuf);
+
+impl SocketDir {
+    fn new() -> Self {
+        static NEXT_SOCKET: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let pid = std::process::id();
+            let serial = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
+            let directory = PathBuf::from(format!("/tmp/mobe-r-{pid}-{serial}"));
+            match DirBuilder::new().mode(0o700).create(&directory) {
+                Ok(()) => return Self(directory),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("could not reserve {}: {error}", directory.display()),
+            }
+        }
+    }
 }
 
-fn unix_listener() -> (Transport, String, std::path::PathBuf) {
-    let socket = socket_path();
+impl Drop for SocketDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn unix_listener() -> (SocketDir, Transport, String) {
+    let directory = SocketDir::new();
+    let socket = directory.0.join("s.sock");
     let endpoint = format!("unixsock-stream/{}", socket.display());
     let listener = Transport::new(TransportConfig {
         listen: vec![endpoint.clone()],
         ..TransportConfig::default()
     });
-    (listener, endpoint, socket)
+    (directory, listener, endpoint)
 }
 
 #[test]
 fn unix_sessions_put_and_deliver_samples_with_generation() {
-    let (listener, endpoint, socket) = unix_listener();
+    let (_socket_dir, listener, endpoint) = unix_listener();
     let (sender, receiver) = sync_channel(1);
     let mut registration = listener
         .subscribe(
@@ -62,12 +83,11 @@ fn unix_sessions_put_and_deliver_samples_with_generation() {
     registration.close();
     client.close(Some(Duration::from_secs(5))).unwrap();
     listener.close(Some(Duration::from_secs(5))).unwrap();
-    let _ = std::fs::remove_file(socket);
 }
 
 #[test]
 fn unix_sessions_query_a_single_reply_with_payload() {
-    let (listener, endpoint, socket) = unix_listener();
+    let (_socket_dir, listener, endpoint) = unix_listener();
     let mut registration = listener
         .declare_queryable(
             "mobe/v1/org/request/node",
@@ -100,12 +120,11 @@ fn unix_sessions_query_a_single_reply_with_payload() {
     registration.close();
     client.close(Some(Duration::from_secs(5))).unwrap();
     listener.close(Some(Duration::from_secs(5))).unwrap();
-    let _ = std::fs::remove_file(socket);
 }
 
 #[test]
 fn unix_sessions_query_multiple_intersecting_replies() {
-    let (listener, endpoint, socket) = unix_listener();
+    let (_socket_dir, listener, endpoint) = unix_listener();
     let mut registration = listener
         .declare_query_handler(
             "mobe/v1/org/fs/blob/*",
@@ -142,12 +161,11 @@ fn unix_sessions_query_multiple_intersecting_replies() {
     registration.close();
     client.close(Some(Duration::from_secs(5))).unwrap();
     listener.close(Some(Duration::from_secs(5))).unwrap();
-    let _ = std::fs::remove_file(socket);
 }
 
 #[test]
 fn unix_query_handler_error_replies_once_without_rerunning_handler() {
-    let (listener, endpoint, socket) = unix_listener();
+    let (_socket_dir, listener, endpoint) = unix_listener();
     let calls = Arc::new(AtomicUsize::new(0));
     let handler_calls = Arc::clone(&calls);
     let mut registration = listener
@@ -188,12 +206,11 @@ fn unix_query_handler_error_replies_once_without_rerunning_handler() {
     registration.close();
     client.close(Some(Duration::from_secs(5))).unwrap();
     listener.close(Some(Duration::from_secs(5))).unwrap();
-    let _ = std::fs::remove_file(socket);
 }
 
 #[test]
 fn unix_query_handler_reports_disjoint_reply_after_valid_reply() {
-    let (listener, endpoint, socket) = unix_listener();
+    let (_socket_dir, listener, endpoint) = unix_listener();
     let mut registration = listener
         .declare_query_handler(
             "mobe/v1/org/fs/blob/*",
@@ -234,12 +251,11 @@ fn unix_query_handler_reports_disjoint_reply_after_valid_reply() {
     registration.close();
     client.close(Some(Duration::from_secs(5))).unwrap();
     listener.close(Some(Duration::from_secs(5))).unwrap();
-    let _ = std::fs::remove_file(socket);
 }
 
 #[test]
 fn unix_liveliness_history_and_delete_events_keep_generation() {
-    let (listener, endpoint, socket) = unix_listener();
+    let (_socket_dir, listener, endpoint) = unix_listener();
     let client = Transport::new(TransportConfig {
         connect: vec![endpoint],
         ..TransportConfig::default()
@@ -265,9 +281,11 @@ fn unix_liveliness_history_and_delete_events_keep_generation() {
     let current = listener
         .get_liveliness("mobe/v1/liveliness/actor/*", Duration::from_secs(5))
         .unwrap();
-    assert!(current
-        .iter()
-        .any(|sample| sample.key == "mobe/v1/liveliness/actor/actor"));
+    assert!(
+        current
+            .iter()
+            .any(|sample| sample.key == "mobe/v1/liveliness/actor/actor")
+    );
 
     token.close();
     let disappeared = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -278,5 +296,4 @@ fn unix_liveliness_history_and_delete_events_keep_generation() {
     observer.close();
     client.close(Some(Duration::from_secs(5))).unwrap();
     listener.close(Some(Duration::from_secs(5))).unwrap();
-    let _ = std::fs::remove_file(socket);
 }

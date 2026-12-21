@@ -6,11 +6,26 @@ import sys
 import tempfile
 import threading
 import time
+from itertools import count
 from pathlib import Path
 
 import pytest
 
 from mobe._core import actors
+
+_SOCKET_SEQUENCE = count()
+_SOCKET_SEQUENCE_LOCK = threading.Lock()
+
+
+@pytest.fixture
+def unix_socket_endpoint():
+    """Reserve a short private socket path independent of pytest's TMPDIR."""
+    if os.name != "posix":
+        pytest.skip("Zenoh unixsock transport requires Unix")
+    with _SOCKET_SEQUENCE_LOCK:
+        serial = next(_SOCKET_SEQUENCE)
+    with tempfile.TemporaryDirectory(prefix=f"mobe-p-{os.getpid()}-{serial}-", dir="/tmp") as directory:
+        yield f"unixsock-stream/{Path(directory) / 's.sock'}"
 
 
 def _endpoint() -> str:
@@ -155,17 +170,15 @@ def test_transport_module_contract_and_callback_roundtrip():
         listener.close()
 
 
-def test_unixsock_callback_roundtrip():
-    socket_path = Path(tempfile.gettempdir()) / f"mobe-s4r-{time.time_ns()}.sock"
-    endpoint = f"unixsock-stream/{socket_path}"
-    listener = _transport(listen=[endpoint])
+def test_unixsock_callback_roundtrip(unix_socket_endpoint):
+    listener = _transport(listen=[unix_socket_endpoint])
     received: list[bytes] = []
     registration = listener.subscribe(
         "mobe/v1/inbox/actor/message",
         lambda _key, payload, _kind, _generation: received.append(bytes(payload)),
         19,
     )
-    client = _transport(connect=[endpoint])
+    client = _transport(connect=[unix_socket_endpoint])
     try:
         client.put("mobe/v1/inbox/actor/message", b"unix")
         deadline = time.monotonic() + 5
@@ -176,7 +189,6 @@ def test_unixsock_callback_roundtrip():
         registration.close()
         client.close()
         listener.close()
-        socket_path.unlink(missing_ok=True)
 
 
 def test_callback_failure_emits_event_and_lane_continues():
