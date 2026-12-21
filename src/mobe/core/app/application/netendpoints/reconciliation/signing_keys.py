@@ -10,8 +10,10 @@
 #   times; then the next sidecar start or login begins again. An answer that a
 #   retry cannot change ends the attempt at once. An identity error caused by a
 #   file error is a file error: the identity reader wraps it.
+# - At least once, not exactly once: a sidecar restarted during a hand-over may
+#   get the same key twice. The sidecar submits only a changed key.
 # - No login credential is read here (rule T11).
-"""Hand this device's public signing key to its sidecar once per start and login."""
+"""Hand this device's public signing key to its sidecar at least once after each start and login."""
 
 from __future__ import annotations
 

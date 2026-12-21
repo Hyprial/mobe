@@ -1,4 +1,4 @@
-"""The daemon hands this device's public signing key to its sidecar, once per start and login."""
+"""The daemon hands this device's public signing key to its sidecar at least once per start and login."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def _no_answer(*_args, **_kwargs):
     raise ForwardingSidecarError("no answer", code="MEMBERSHIP_SIDECAR_TIMEOUT")
 
 
-def _supervised(daemon, monkeypatch, *, capable=lambda: True, before=None):
+def _supervised(daemon, monkeypatch, *, capable=lambda: True):
     """The real supervisor over recorded sidecars; ``sent`` holds (sidecar number, command)."""
     from tests.daemon.forwarding.membership.budgets.test_timeouts import fake_wire
 
@@ -56,7 +56,16 @@ def _supervised(daemon, monkeypatch, *, capable=lambda: True, before=None):
             sent.append((number, request["op"]))
             write(request)
 
-        client._send, client._signing_key_capable = send, capable()
+        def echo(match, *, deadline):
+            request = written[-1]
+            response = {"v": request["v"], "event": "membership-result", "requestId": request["requestId"],
+                        "op": request["op"], "data": dict(request["params"])}
+            assert match(response)
+            return response
+
+        written = []
+        client._send = lambda request: written.append(request) or send(request)
+        client._await_response, client._signing_key_capable = echo, capable()
         client._process, client._admission_source = SimpleNamespace(pid=1000 + number), None
         client.start = client.close = lambda *_a, **_k: None
         client.status = lambda *_a, **_k: ((), {})
@@ -328,6 +337,55 @@ def test_a_command_this_sidecar_does_not_have_keeps_the_last_health_answer(daemo
         with pytest.raises(ForwardingSidecarError):
             supervisor.membership_request("membership-status", {})
         assert supervisor.last_membership_observation["code"] == "MEMBERSHIP_SIDECAR_TIMEOUT"
+    finally:
+        supervisor.close()
+
+
+@pytest.mark.parametrize("timing", ["after-success", "awaiting-answer", "before-the-request", "old-refused"])
+def test_a_sidecar_restart_never_leaves_the_new_sidecar_without_the_key(daemon, monkeypatch, timing):
+    """At least once: the new sidecar gets the key, possibly twice; the sidecar acts only on a changed value."""
+    built = itertools.count()
+    sent, supervisor = _supervised(daemon, monkeypatch, capable=lambda: timing != "old-refused" or next(built) > 0)
+    restarted = []
+
+    def restart(*, wait=True):
+        if not restarted:
+            restarted.append(threading.Thread(target=supervisor.restart, kwargs={"reason": "test"}))
+            restarted[0].start()
+            if wait:
+                restarted[0].join(5.0)
+                assert not restarted[0].is_alive()
+
+    try:
+        if timing == "after-success":
+            _cycles(daemon, 1)
+            restart()
+        elif timing == "awaiting-answer":
+            old = supervisor.endpoints().controller._controller
+            answer = old._await_response
+            old._await_response = lambda *a, **k: restart(wait=False) or time.sleep(0.2) or answer(*a, **k)
+        else:
+            service = daemon.app._tailnet_service
+            hand = service.set_signing_key
+
+            def racing(*args, **kwargs):
+                if timing == "before-the-request":
+                    restart()
+                    return hand(*args, **kwargs)
+                try:
+                    return hand(*args, **kwargs)
+                finally:
+                    restart()
+
+            monkeypatch.setattr(service, "set_signing_key", racing)
+        _cycles(daemon, 1, CYCLE)
+        restarted[0].join(5.0)
+        assert not restarted[0].is_alive()
+        _cycles(daemon, 19, 2 * CYCLE)
+        keys = [number for number, op in sent if op == "signing-key-set"]
+        assert restarted and 1 <= keys.count(2) <= 2 and set(keys) <= {1, 2}
+        assert keys.count(1) == (timing in ("after-success", "awaiting-answer"))
+        assert signing_keys.handover_for(daemon.app)._requested == signing_keys.handover_for(daemon.app)._settled
     finally:
         supervisor.close()
 
