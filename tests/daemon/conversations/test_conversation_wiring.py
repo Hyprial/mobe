@@ -18,6 +18,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
+from mobe.core.app.application.messaging.inbox_surface.groups.requests import group_log
 from mobe.core.app.application.shutdown import _CLOSE_UNBUDGETED_STEPS
 from mobe.core.app.application.wiring import services
 from mobe.core.app.composition.cells import params as cells_params
@@ -210,3 +211,13 @@ def test_the_placement_authority_answers_from_the_injected_facade(app) -> None:
     placement = OwnerHomePlacement(app, fs=LocalOrgFs(author="user:injected", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
 
     assert placement.authority() == "user:injected"
+
+
+def test_the_group_index_follows_the_changes_of_the_runtime_facade(app) -> None:
+    """A facade that reports no changes would silently bring back a full read of every group."""
+
+    compose_conversation_recorder(app, start=False)
+    facade = app._require_orgfs_runtime().facade
+    view = group_log(app, local_only=True).indexed()
+    assert view.incremental
+    assert [watch.prefix for watch in facade._document_feed.watches] == ["conversations/"]

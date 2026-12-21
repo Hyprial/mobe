@@ -7,13 +7,17 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Iterator
 
 import pytest
 
 from mobe.core.app.application.messaging.direct_users import peer
 from mobe.core.app.application.messaging.inbox_surface.groups.remote import seats
-from mobe.core.domain.messaging.conversations.record.blocks import update_blocks
+from mobe.core.domain.messaging.conversations.record.blocks import append_blocks, update_blocks
+from mobe.core.app.composition.cells import CellSpaces
+from mobe.kernel import mint_group_id
+from tests.daemon.orgfs.coordinator.support import Cluster, Node
 
 from .support import GUEST, Counts, Share
 
@@ -208,3 +212,40 @@ def test_a_received_snapshot_looks_up_one_document(shared: Share) -> None:
         assert not shared.first.receive(shared.route, shared.cid, "snapshot", lines)
     assert counts.listings == 0
     assert GUEST in "".join(lines)
+
+
+@pytest.fixture
+def other_device(shared: Share) -> Iterator[Any]:
+    """A home of the same owner on another device, holding its own shared group."""
+
+    device = Node(shared.fs.author, "node-z")
+    home = CellSpaces(device.fs).private_space(shared.fs.author).space_id
+    device.fs.mkdir(home, "conversations")
+    cid = mint_group_id()
+    rows = shared.log.read_status(shared.cid).entries
+    lines = [replace(row, conversation_id=cid).to_line().rstrip() for row in rows]
+    append_blocks(device.fs, home, cid, {row.entry_id: line for row, line in zip(rows, lines, strict=True)})
+    shared.fs.begin_join(home)
+    Cluster(home, [device, SimpleNamespace(fs=shared.fs, node_id="node-y")]).settle()
+    yield SimpleNamespace(home=home, cid=cid)
+    device.close()
+
+
+def test_a_home_whose_join_is_confirmed_is_shared_at_the_next_wake(shared: Share, other_device: Any) -> None:
+    assert shared.sync() == [] and shared.log.indexed().groups() == (shared.cid,)
+    shared.fs.complete_join(other_device.home)
+    assert set(shared.log.indexed().groups()) == {shared.cid, other_device.cid}
+    [(cid, action, data)] = shared.sync()
+    assert (cid, action) == (other_device.cid, "snapshot") and data == shared.expected(other_device.cid)
+    assert shared.count("group.share_missed_change") == 0
+
+
+def test_a_home_that_was_purged_is_not_shared_at_the_next_wake(shared: Share, other_device: Any) -> None:
+    shared.fs.complete_join(other_device.home)
+    assert [cid for cid, _action, _data in shared.sync()] == [other_device.cid]
+    assert shared.fs.detach_space(other_device.home)
+    assert shared.log.indexed().groups() == (shared.cid,)
+    assert not shared.log.indexed().read(other_device.cid).shared
+    shared.clock[0] += 21
+    assert [cid for cid, _action, _data in shared.sync()] == [shared.cid]
+    assert shared.count("group.share_missed_change") == 0
