@@ -50,7 +50,6 @@ from .network.join.proof import (
     verify_minted_org_join_proof,
     verify_org_join_proof,
 )
-from .org_directory import ORG_META_DOC
 from .network.preview import matches_projection
 from .network.request import (
     ADDRESS_V2_SCHEME,
@@ -143,7 +142,6 @@ __all__ = [
     "ProofExpired",
     "ProofInvalid",
     "RequestMailboxPorts",
-    "ORG_META_DOC",
     "RequestVerifierPort",
     "VerifiedMailboxRequest",
     "VerifiedPrincipal",

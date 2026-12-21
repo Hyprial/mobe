@@ -29,10 +29,10 @@ from typing import Any
 
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.interface import cell_filename, kind_directory
-from mobe.core.domain.cells.kinds.org.interface import ORG_META_DOC
 from mobe.core.domain.cells.model import CellError
 from mobe.core.domain.cells.ports import OrgDocumentState
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+from mobe.identity import ORG_META_DOC
 
 FIRST_DELAY_S = 5.0
 MAX_DELAY_S = 600.0
