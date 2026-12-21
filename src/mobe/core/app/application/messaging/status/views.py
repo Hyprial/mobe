@@ -459,7 +459,7 @@ class _StatusViewsMixin:
         )
         return result
 
-    def _ipc_identity_whoami(self, params) -> Any:
+    def identity_whoami(self, params) -> Any:
         actor = self._mcp_actor(params)
         session_ref = _required_string(params.get("sessionRef"), "sessionRef")
         registered = self._worker_session_ref(actor) == session_ref
