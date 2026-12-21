@@ -37,6 +37,7 @@ export {
   type AgentsApi,
 } from './impl/api';
 export { useAgentDirectory } from './impl/api/use-agent-directory';
+export { agentDirectoryOf, followAgentDirectory, type AgentDirectoryStore } from './impl/api/directory/agent-directory-store';
 export { mergeOrganizationAgents } from './impl/org-directory';
 export {
   createAgentAdapterBindingsFromClient,
