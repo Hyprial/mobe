@@ -158,7 +158,7 @@ authority 本身对外的控制面，今天按 `getattr` 取用：`session_healt
 
 ### 2.3 绑定合同（线程、队列、托管、GIL）
 
-本节替代今天 `zenoh/dispatchers.py`、`query_actor.py`（`QueryIoOwner`）的职责；authority 层的回调池、token FIFO、代数检查与 history 恢复不变。
+本节替代今天 `zenoh/dispatchers.py`、`query_actor.py`（`QueryIoOwner`）的职责；authority 层的回调池、token FIFO、代数检查与 history 恢复不变。Rust 查询准入的旧限额由[决策索引](../reference/decisions.md#d-zenoh-rust-query-admission)取代。
 
 | 项 | 合同 |
 |---|---|
@@ -167,7 +167,7 @@ authority 本身对外的控制面，今天按 `getattr` 取用：`session_healt
 | 通道线程 | Rust std 线程（不是 Tokio worker）。取出样本后 attach，调用声明时传入的 Python 可调用对象（即 authority 的准入包装，它只做非阻塞准入）；调用期间不持有任何 Rust 锁（GIL-01）。 |
 | 回调异常 | 捕获，发 `zenoh.subscriber.callback_failed`，通道继续。authority 的包装自己处理业务回调失败（标记 rejected 并调度恢复）。 |
 | 代数 | 只有一个权威代数：authority 的 `_generation`。每个声明方法多一个参数 `generation: int`，authority 传入声明时的代数（今天 `_declare_native(payload, generation)` 已在闭包中捕获，`session_actor.py:704-720`）。Rust 把它存在声明登记里，原样写入该声明产生的每个 `TransportSample.generation`；原生自行重建（重开、degraded 恢复）重放声明时沿用登记中的代数，不改写。authority 用自己的当前代数判断过期，与今天相同。原生会话计数只用于 `session_health().generation`（已发布的诊断字段），任何地方不拿它与 authority 代数比较。 |
-| 查询准入 | 查询池 4 个 worker，排队上限 256，在途上限 256+4（与 `QUERY_WORKERS`、`DEFAULT_QUERY_QUEUE_CAPACITY` 相同）。超限、暂停或已停止时立即 drop 查询并发 `zenoh.queryable.overflow`。 |
+| 查询准入 | Rust 会话共享 4 个 worker、512 个排队名额；每个声明的处理函数最多有 256 个未完成查询（排队与执行合计）。任一上限耗尽即丢弃，并沿用按键计数及 `zenoh.queryable.overflow`；不等待 worker。Python 随 O2a（#1811）对齐这两个上限。 |
 | 查询托管 | `Query` 放进 Rust RAII 守卫。worker attach 调 Python 处理函数，返回后 detach，逐个应答（应答键规则见下），再 drop。处理函数抛异常时尽力 `reply_err(b"QUERY_HANDLER_FAILED")`，然后 drop。drop 失败保留清理记录并重试，不重跑处理函数。spike 实测：查询的最终响应在 drop 时发出，因此 drop 不得延后。 |
 | 重拨前排空 | `reconfigure_connect` 先暂停查询准入并等在途清零（上限 5 秒）；超时恢复准入并抛 `TimeoutError`，会话不变。 |
 | 同步操作 | put/get/query/liveliness 读由 Python 线程（authority 的 effect 通道）调用。绑定先 `py.detach`（GIL-02），再阻塞等待跑在 `ZRuntime::Application` 上的 future；等待期间不持有 Rust 锁。超时与锁等待上限同今天（`MOBE_ZENOH_LOCK_WAIT_SECONDS`）。 |

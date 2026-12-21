@@ -1,35 +1,53 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::TransportEvent;
+use crate::{EventSink, TransportEvent};
 
 #[derive(Clone, Default)]
 pub(crate) struct EventRecorder {
     events: Arc<Mutex<Vec<TransportEvent>>>,
     overflow_counts: Arc<Mutex<HashMap<(TransportEvent, String), u64>>>,
-    sink: Arc<Mutex<Option<Arc<dyn Fn(TransportEvent) + Send + Sync>>>>,
+    sink: Arc<Mutex<Option<EventSink>>>,
 }
 
 impl EventRecorder {
     pub(crate) fn record(&self, event: TransportEvent) {
-        if let Ok(mut events) = self.events.lock() {
-            events.push(event.clone());
-        }
-        let sink = self.sink.lock().ok().and_then(|sink| sink.clone());
-        if let Some(sink) = sink {
+        if let Some(sink) = self.store(&event) {
             sink(event);
         }
     }
 
-    pub(crate) fn set_sink(&self, sink: Arc<dyn Fn(TransportEvent) + Send + Sync>) {
+    fn store(&self, event: &TransportEvent) -> Option<EventSink> {
+        if let Ok(mut events) = self.events.lock() {
+            events.push(event.clone());
+        }
+        self.sink.lock().ok().and_then(|sink| sink.clone())
+    }
+
+    pub(crate) fn set_sink(&self, sink: EventSink) {
         if let Ok(mut current) = self.sink.lock() {
             *current = Some(sink);
         }
     }
 
     pub(crate) fn record_overflow(&self, event: TransportEvent, key_expr: &str) {
-        let should_record = self
-            .overflow_counts
+        if self.sample_overflow(&event, key_expr) {
+            self.record(event);
+        }
+    }
+
+    pub(crate) fn record_query_overflow(&self, key_expr: &str) {
+        let event = TransportEvent::QueryableOverflow;
+        if !self.sample_overflow(&event, key_expr) {
+            return;
+        }
+        if let Some(sink) = self.store(&event) {
+            zenoh_runtime::ZRuntime::Application.spawn_blocking(move || sink(event));
+        }
+    }
+
+    fn sample_overflow(&self, event: &TransportEvent, key_expr: &str) -> bool {
+        self.overflow_counts
             .lock()
             .map(|mut counts| {
                 let count = counts
@@ -38,10 +56,7 @@ impl EventRecorder {
                 *count += 1;
                 *count == 1 || *count % 100 == 0
             })
-            .unwrap_or(false);
-        if should_record {
-            self.record(event);
-        }
+            .unwrap_or(false)
     }
 
     pub(crate) fn count(&self, event: TransportEvent) -> usize {
