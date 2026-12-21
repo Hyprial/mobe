@@ -186,7 +186,7 @@ def _base_refusal(
         if method == "routine.list":
             app.routine_list(dict(claims), app.workflow_caller(dict(claims)))
         elif method == "workflow.list":
-            app._ipc_workflow_status_group("workflow.list", dict(claims))
+            app.workflow_status_group("workflow.list", dict(claims))
         else:
             from mobe.kernel import canonical_user_uri
 
@@ -231,6 +231,25 @@ def test_selector_with_invalid_session_is_refused_exactly_as_the_base(
             "cause": ipc_errors.CALLER_NOT_AUTHORIZED
         }
         assert str(selector.value) == str(base)
+
+
+def test_workflow_selector_without_a_service_is_unavailable_after_the_fence(
+    app: DaemonApplication,
+) -> None:
+    """The operator learns the service is down; a foreign caller is refused first."""
+
+    app.agents.create(AGENT)
+    app.agents.create(OTHER)
+    _register_live_session(app, OTHER, "session-no-service")
+    app._workflow_service = None
+    with pytest.raises(DaemonRequestError) as unavailable:
+        _routed(app, "workflow.list", {"agent": AGENT})
+    assert unavailable.value.code == ipc_errors.WORKFLOW_UNAVAILABLE
+    assert str(unavailable.value) == "workflow service is not running"
+    claims = {"actor": OTHER, "sessionRef": "session-no-service"}
+    with pytest.raises(DaemonRequestError) as foreign:
+        _routed(app, "workflow.list", {**claims, "agent": AGENT})
+    assert foreign.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
 
 
 def test_bound_caller_selecting_a_foreign_agent_is_refused(

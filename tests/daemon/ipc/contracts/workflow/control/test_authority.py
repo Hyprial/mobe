@@ -57,8 +57,8 @@ def test_local_writer_pending_and_overloaded(golden_daemon, monkeypatch, method,
             if registered:
                 return app.handle(method, params)
             if method == "workflow.start":
-                return app._ipc_workflow_start(params)
-            return app._ipc_workflow_worker_control(method, params)
+                return app.workflow_start(params)
+            return app.workflow_worker_control(method, params)
 
         if overload:
             with pytest.raises(DaemonRequestError):

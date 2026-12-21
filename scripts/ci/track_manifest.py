@@ -37,6 +37,7 @@ from r2_upload import R2, Object, publish_objects
 SCHEMA = "mobe-track-release@1"
 POINTER_SCHEMA = "mobe-track-pointer@1"
 TRACKS = ("internal", "nightly")
+RELEASE_EVENTS = ("schedule", "workflow_dispatch")
 PARTS = ("wheels", "clients", "ios")
 CLIENT_PLATFORMS = ("macos", "windows", "linux", "android")
 WORKFLOWS = {"wheels": "wheel-release.yml", "clients": "package-clients.yml", "ios": "testflight.yml"}
@@ -223,10 +224,10 @@ def bound_manifest(binding: str, *, repo: str, track: str, sha: str, version: st
 
     run_id, artifact_id, digest = parse_binding(binding)
     run = _gh_json(f"repos/{repo}/actions/runs/{run_id}")
-    expected = {"path": ".github/workflows/track-release.yml", "head_branch": "dev", "event": "workflow_dispatch"}
+    expected = {"path": ".github/workflows/track-release.yml", "head_branch": "dev"}
     wrong = sorted(key for key, value in expected.items() if run.get(key) != value)
-    if wrong or (run.get("head_repository") or {}).get("full_name") != repo:
-        raise ManifestError(f"run {run_id} is not a track-release dispatch on dev in this repository")
+    if wrong or run.get("event") not in RELEASE_EVENTS or (run.get("head_repository") or {}).get("full_name") != repo:
+        raise ManifestError(f"run {run_id} is not a track-release run on dev in this repository")
     if not str(run.get("display_title", "")).startswith(f"track-release {track} "):
         raise ManifestError(f"run {run_id} is not a {track} track release")
     artifact = _gh_json(f"repos/{repo}/actions/artifacts/{artifact_id}")

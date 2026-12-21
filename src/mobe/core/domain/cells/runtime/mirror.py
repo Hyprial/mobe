@@ -21,7 +21,10 @@ Decision notes (phase A, S3):
   ``forget_rejections`` clears it when the writer bindings change.
 - Nothing here removes or rewrites a document (contract OC0 D1, §1.10): the
   repair primitive ``remove`` is deleted.  An unadoptable document stays
-  byte for byte until an agent moves it by hand (``mobe fs rm``).
+  byte for byte until an agent moves it by hand (``mobe fs rm``).  The
+  org cell's exception (#1747) is ``OrgDocumentsPort``, not here.
+- A directory this process made can be removed by another writer (#1747): a
+  create that finds no parent makes the directories again and retries once.
 """
 
 from __future__ import annotations
@@ -133,9 +136,15 @@ class CellMirror:
         options: dict[str, Any] = (
             {"create_only": True} if expect_version is None else {"expect_version": expect_version}
         )
-        node = self._fs.write_text(
-            space.space_id, cell_path(cell.kind, cell.cell_id), content, **options
-        )
+        path = cell_path(cell.kind, cell.cell_id)
+        try:
+            node = self._fs.write_text(space.space_id, path, content, **options)
+        except OrgFsError as error:
+            if error.code != "unknown-doc" or expect_version is not None:
+                raise
+            self._directories.discard((space.space_id, cell.kind))
+            self._ensure_directory(space.space_id, cell.kind)
+            node = self._fs.write_text(space.space_id, path, content, **options)
         return node.node_id, str(node.version)
 
     def forget_rejections(self) -> None:

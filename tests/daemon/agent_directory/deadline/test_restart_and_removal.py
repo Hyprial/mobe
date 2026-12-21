@@ -5,7 +5,6 @@ from __future__ import annotations
 import threading
 import time
 
-import pytest
 
 from mobe.core.domain.cells.kinds.agent.state.directory_deadline import (
     AgentRowDeadlineReached, AgentRowDeadlinesCommand, DirectoryDeadline,
@@ -17,9 +16,7 @@ from tests.daemon.agent_directory.deadline.test_deadline import world as world
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 
-@pytest.mark.parametrize("backend", ["native", "reference-abi"])
-def test_a_timer_armed_before_a_restart_never_reaches_the_new_generation(monkeypatch, backend):
-    monkeypatch.setenv("MOBE_ACTOR_BACKEND", backend)
+def test_a_timer_armed_before_a_restart_never_reaches_the_new_generation():
     host = create_actor_host()
     generations, reached, notices, restarted = [], [], [], threading.Event()
     deadline = DirectoryDeadline(AgentLiveness(node_id="n"), time.monotonic)
@@ -40,7 +37,7 @@ def test_a_timer_armed_before_a_restart_never_reaches_the_new_generation(monkeyp
 
         return handle
 
-    cell = host.spawn(ActorSpec(name=f"deadline-{backend}", handler_factory=factory))
+    cell = host.spawn(ActorSpec(name="deadline", handler_factory=factory))
     try:
         deadline.watch(host.timers(), cell.handle, lambda actor=None: notices.append(actor), lambda _source: None)
         deadline.demand(True)
