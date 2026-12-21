@@ -129,6 +129,30 @@ from mobe.kernel.impl.primitives.node_identity import mint_node_id
 # ``asyncio.new_event_loop()`` owns a permanent socketpair.
 import mobe.core.app.application  # noqa: F401  (import side effect: one-time fds)
 
+
+def _warm_native_transport_runtime() -> None:
+    if os.environ.get("MOBE_TRANSPORT_IMPL") != "rust":
+        return
+    from mobe._core import actors
+
+    transport = actors.transport.Transport(
+        listen=[],
+        connect=[],
+        mode="peer",
+        lease_ms=30_000,
+        keep_alive=4,
+        connect_retry_initial_ms=500,
+        connect_retry_max_ms=8_000,
+        connect_retry_multiplier=2.0,
+        multicast_enabled=False,
+        gossip_enabled=False,
+        shared_memory=False,
+    )
+    transport.close()
+
+
+_warm_native_transport_runtime()
+
 from tests.support.runtime.environment import UNIT_USER_ID  # noqa: E402
 _TMP_PATH_STASH = pytest.StashKey[Path]()
 _TEST_FAILED_STASH = pytest.StashKey[bool]()
