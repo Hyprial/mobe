@@ -86,6 +86,21 @@ def test_reset_keeps_the_main_marker(app):
     assert row(app, main.actor)["main"] is True
 
 
+def test_reset_reports_the_display_name_and_keeps_main_only_on_the_main_agent(app):
+    configured(app, "worker")
+    call(app, "agent.create", {"name": "unnamed"})
+    main = app._ensure_main_agent()
+    call(app, "agent.rename", {"name": main.actor, "displayName": "My-Mobe"})
+    for actor, display, marked in (("worker", "helper", False), ("unnamed", None, False),
+                                   (main.actor, "My-Mobe", True)):
+        preview, result = reset(app, actor)
+        assert (preview["agent"], preview["displayName"]) == (actor, display)
+        assert (result["agent"], result["displayName"]) == (actor, display)
+        assert ("main" in preview["keeps"], "main" in result["kept"]) == (marked, marked)
+        assert preview["keeps"] == result["kept"]
+        assert "displayName" in preview["keeps"]
+
+
 def test_execute_replays_and_a_changed_incarnation_is_stale(app):
     configured(app, "worker")
     preview = call(app, "agent.reset.preview", {"name": "worker"})

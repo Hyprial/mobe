@@ -2678,6 +2678,7 @@
       "lastSessionId",
       "runtimeCapabilities"
      ],
+     "displayName": "My-Mobe",
      "kept": [
       "address",
       "displayName",
@@ -2744,6 +2745,7 @@
       "lastSessionId",
       "runtimeCapabilities"
      ],
+     "displayName": "My-Mobe",
      "expiresAt": 4102444800000,
      "keeps": [
       "address",
@@ -2784,6 +2786,7 @@
       "lastSessionId",
       "runtimeCapabilities"
      ],
+     "displayName": "My-Mobe",
      "expiresAt": 4102444800000,
      "keeps": [
       "address",
@@ -2798,6 +2801,46 @@
      "ok": true,
      "operationId": "example-reset-operation",
      "running": true,
+     "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+    }
+   },
+   {
+    "description": "An ordinary Agent without a display name keeps no main marker.",
+    "kind": "success",
+    "name": "ready-ordinary",
+    "params": {
+     "name": "worker"
+    },
+    "result": {
+     "actor": "agent:example:host:worker",
+     "agent": "worker",
+     "clears": [
+      "harness",
+      "modelBindings",
+      "launchSpecs",
+      "harnessArgs",
+      "cwd",
+      "preferredHarness",
+      "provider",
+      "model",
+      "lastHarness",
+      "lastSessionId",
+      "runtimeCapabilities"
+     ],
+     "displayName": null,
+     "expiresAt": 4102444800000,
+     "keeps": [
+      "address",
+      "displayName",
+      "avatar",
+      "memory",
+      "conversations",
+      "groups"
+     ],
+     "main": false,
+     "ok": true,
+     "operationId": "example-reset-operation",
+     "running": false,
      "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
     }
    },
@@ -30966,6 +31009,12 @@
       },
       "type": "array"
      },
+     "displayName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
      "kept": {
       "items": {
        "enum": [
@@ -31002,6 +31051,7 @@
      "reset",
      "actor",
      "agent",
+     "displayName",
      "main",
      "stopped",
      "cleared",
@@ -31170,6 +31220,12 @@
       },
       "type": "array"
      },
+     "displayName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
      "expiresAt": {
       "minimum": 0,
       "type": "integer"
@@ -31210,6 +31266,7 @@
      "ok",
      "actor",
      "agent",
+     "displayName",
      "main",
      "operationId",
      "expiresAt",

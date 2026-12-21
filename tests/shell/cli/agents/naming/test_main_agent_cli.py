@@ -22,11 +22,12 @@ from mobe.error import codes
 from mobe.kernel import RequestPortError
 from mobe.cli.commands.common import support as cli_support
 from mobe.cli.commands.common.root import app as root_app
+from mobe.core.edge.api.request_catalog.agent.reset.specs import CLEARED, KEPT
+from mobe.cli.output.status import render_agent_reset, render_reset_preview
 import mobe.cli.runtime.entry  # noqa: F401
 
-CLEARS = ["harness", "modelBindings", "launchSpecs", "harnessArgs", "cwd",
-          "preferredHarness", "provider", "model", "lastHarness"]
-KEEPS = ["address", "displayName", "avatar", "memory", "conversations", "groups", "main"]
+CLEARS = list(CLEARED)
+KEEPS = list(KEPT)
 ACTOR = "agent:op:node-1:mobe"
 
 
@@ -155,6 +156,38 @@ def test_reset_yes_previews_then_executes_by_operation_id(monkeypatch) -> None:
         ("agent.reset", {"operationId": "op-reset-1"}),
     ]
     assert json.loads(result.stdout) == _reset_answers()["agent.reset"]
+
+
+def _named(display: str | None, *, main: bool) -> dict[str, Any]:
+    answers = _reset_answers()
+    kept = [item for item in KEEPS if main or item != "main"]
+    answers["agent.reset.preview"].update(displayName=display, main=main, keeps=kept)
+    answers["agent.reset"].update(displayName=display, main=main, kept=kept)
+    return answers
+
+
+def test_reset_text_names_every_contract_item_in_words(monkeypatch) -> None:
+    _install(monkeypatch, _named("My-Mobe", main=True))
+    result = _invoke("reset", "mobe", "--yes")
+    assert result.exit_code == 0, result.output
+    for text in (render_reset_preview(_named("My-Mobe", main=True)["agent.reset.preview"]), result.stdout):
+        for wire in ("lastSessionId", "runtimeCapabilities", "modelBindings", "launchSpecs", "displayName"):
+            assert wire not in text
+        assert "上次的会话" in text and "上次启动的运行信息" in text
+
+
+@pytest.mark.parametrize(("display", "shown"), [("My-Mobe", "My-Mobe"), (None, "mobe")])
+def test_reset_text_shows_the_display_name(display: str | None, shown: str) -> None:
+    answers = _named(display, main=True)
+    assert render_reset_preview(answers["agent.reset.preview"]).splitlines()[0] == f"重置 {shown}（主 Agent）"
+    assert render_agent_reset(answers["agent.reset"]).splitlines()[0] == f"已重置 {shown}，现在没有 harness"
+
+
+def test_reset_text_mentions_the_main_marker_only_when_the_daemon_keeps_it() -> None:
+    for main in (True, False):
+        answers = _named("helper", main=main)
+        for text in (render_reset_preview(answers["agent.reset.preview"]), render_agent_reset(answers["agent.reset"])):
+            assert ("主 Agent 标记" in text) is main
 
 
 def test_reset_json_without_yes_requires_confirmation(monkeypatch) -> None:
