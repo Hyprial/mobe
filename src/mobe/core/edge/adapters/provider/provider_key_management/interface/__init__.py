@@ -9,12 +9,6 @@ def preauthorize(*args, **kwargs):
     return _preauthorize(*args, **kwargs)
 
 
-def local_operator_peer(*args, **kwargs):
-    from .. import ipc
-
-    return ipc.local_operator_peer(*args, **kwargs)
-
-
 def legacy_gate_closed(*args, **kwargs):
     from ..legacy import _gate_closed
 
@@ -23,6 +17,5 @@ def legacy_gate_closed(*args, **kwargs):
 
 __all__ = [
     "legacy_gate_closed",
-    "local_operator_peer",
     "preauthorize",
 ]

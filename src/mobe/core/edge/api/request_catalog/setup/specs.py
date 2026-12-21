@@ -102,7 +102,7 @@ SECRET_PROVIDER_LIST_SPEC = MethodSpec(
         "required": ["ok", "entries"], "additionalProperties": False},
     errors=_ERRORS + (MethodError(
         ipc_errors.LOCAL_OPERATOR_REQUIRED,
-        description="The calling process is not the local operator topology.",
+        description="The request did not arrive over this home's local IPC socket.",
     ),),
     mode="unary", mutates=False, retry="safe",
     audience=("local-operator",), http_exposed=True,

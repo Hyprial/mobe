@@ -10,7 +10,6 @@ from tests.identity.agents.home.roots.lifecycle.support import (
     _application,
     _isolated_environment as _isolated_environment,
 )
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 @pytest.fixture
@@ -162,9 +161,12 @@ def test_gui_confirmation_is_bound_to_admitted_view(app):
     assert app.agents.get('worker') is not None
 
 
-@pytest.mark.parametrize('origin,identity', [('worker', {}), ('ipc', {'actor': 'worker'}), ('ipc', {'sessionRef': 'fake'})])
-def test_worker_and_identity_claims_do_not_become_operator(app, origin, identity):
+@pytest.mark.parametrize('origin,identity,code', [
+    ('worker', {}, 'LOCAL_OPERATOR_REQUIRED'), ('mobile', {}, 'LOCAL_OPERATOR_REQUIRED'),
+    ('ipc', {'actor': 'worker'}, 'INVALID_ARGUMENT'), ('ipc', {'sessionRef': 'fake'}, 'INVALID_ARGUMENT'),
+])
+def test_other_origins_and_undeclared_identity_cannot_preview(app, origin, identity, code):
     with pytest.raises(DaemonRequestError) as refused:
         app.handle('agent.destroy.preview', {'name': 'worker', **identity}, _trusted_message_origin=origin)
-    assert refused.value.code == 'CALLER_NOT_AUTHORIZED'
+    assert refused.value.code == code
     assert app.agents.get('worker') is not None

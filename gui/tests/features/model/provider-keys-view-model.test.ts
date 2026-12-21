@@ -43,6 +43,7 @@ describe('gateway state from a failed list read', () => {
   it('keeps a read failure apart from an empty list', () => {
     expect(gatewayFromFailure('SERVICE_UNAVAILABLE')).toBe('service-error');
     expect(gatewayFromFailure('CALLER_NOT_AUTHORIZED')).toBe('forbidden');
+    expect(gatewayFromFailure('LOCAL_OPERATOR_REQUIRED')).toBe('forbidden');
     expect(gatewayFromFailure('DAEMON_ERROR')).toBe('read-failed');
     expect(gatewayFromFailure('NETWORK_ERROR')).toBe('read-failed');
   });
