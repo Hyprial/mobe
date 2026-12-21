@@ -54,9 +54,9 @@ export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: U
   const retry = PAGE_COPY.recheck;
   switch (reason) {
     case 'authorization-rejected':
-      return { title: 'Magpie 拒绝了 mobe 的管理密钥', hint: '请核对本机 Magpie 的管理授权后重试。无需重新填写模型 API Key。', retry };
+      return { title: 'Magpie 拒绝了访问请求', hint: '请核对本机 Magpie 的访问权限后重试。无需重新填写模型 API Key。', retry };
     case 'management-unavailable':
-      return { title: '未能创建 Magpie 管理密钥', hint: '请核对当前用户是否有权管理本机 Magpie，然后重试。', retry };
+      return { title: '无法核对 Magpie 管理密钥', hint: '请检查本机 Magpie 中 mobe 的管理授权及密钥状态，然后重试。', retry };
     case 'service-manager-unavailable':
       return { title: '当前系统不支持管理 Magpie 服务', hint: '请在支持用户服务的 macOS 或 Linux 设备上配置模型账号。', retry };
     case 'gateway-timeout':

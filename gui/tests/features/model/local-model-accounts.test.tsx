@@ -117,11 +117,12 @@ describe('本机模型账号 (M1–M3)', () => {
     expect(port.importKey).not.toHaveBeenCalled();
   });
 
-  it('distinguishes a rejected management key from a service that needs starting', async () => {
+  it('distinguishes denied access from a stopped service without assuming which key failed', async () => {
     const list = vi.fn<ProviderAccountsApi['list']>()
       .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'authorization-rejected'));
     renderWithNotifications(<LocalModelAccounts api={api(list)} />);
-    expect(await screen.findByText('Magpie 拒绝了 mobe 的管理密钥')).toBeVisible();
+    expect(await screen.findByText('Magpie 拒绝了访问请求')).toBeVisible();
+    expect(screen.getByRole('alert')).not.toHaveTextContent('管理密钥');
     expect(screen.queryByText(/重试注册/)).toBeNull();
   });
 
@@ -161,7 +162,8 @@ describe('本机模型账号 (M1–M3)', () => {
       'SERVICE_UNAVAILABLE', 'catalog', 'dispatched', 'user.provider.catalog', 'management-unavailable'));
     renderWithNotifications(<LocalModelAccounts api={port} setup="api-key" />);
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('未能创建 Magpie 管理密钥');
+    expect(alert).toHaveTextContent('无法核对 Magpie 管理密钥');
+    expect(alert).not.toHaveTextContent('创建');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText('还没有本机模型账号')).toBeNull();
     await user.click(within(alert).getByRole('button', { name: '重新检查' }));
