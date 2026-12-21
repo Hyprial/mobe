@@ -13,7 +13,6 @@ import { PageAvailabilityProvider } from '../../../src/app/page-availability';
 import type { AgentDirectoryRow } from '../../../src/features/agents';
 import { ChatView, ConnectedRecents, MobeCard, useChatController, type ConversationPorts, type ChatControllerInput } from '../../../src/features/chat';
 import { createChatSendApi, type MessageReadApi } from '../../../src/features/chat-channels';
-import type { GuiRoute } from '../../../src/state/routes';
 type ChatRoute = ChatControllerInput['route'];
 import { renderWithNotifications } from '../../support/notify-harness';
 
@@ -85,17 +84,17 @@ const unreadPorts = (count: number): Pick<ConversationPorts, 'avatar' | 'unread'
   unread: async () => [{ conversationId: DOC_MAIN, unreadCount: count, lastReadMessageId: null, preview: null }],
 });
 
-function Chat({ capabilities, route, navigate }: { capabilities: GuiCapabilities; route: ChatRoute; navigate: (route: GuiRoute) => void }) {
-  const chat = useChatController({ capabilities, route, navigate });
+function Chat({ capabilities, route, navigate, openPanel }: Pick<ChatControllerInput, 'capabilities' | 'route' | 'navigate' | 'openPanel'>) {
+  const chat = useChatController({ capabilities, route, navigate, openPanel });
   return <ChatView {...chat} />;
 }
 
 type Hidden = NonNullable<Parameters<typeof PageAvailabilityProvider>[0]['hiddenPages']>;
 
-function renderChat(capabilities: GuiCapabilities, route: ChatRoute, hidden: Hidden = new Set()) {
+function renderChat(capabilities: GuiCapabilities, route: ChatRoute, hidden: Hidden = new Set(), openPanel?: ChatControllerInput['openPanel']) {
   const navigate = vi.fn();
   renderWithNotifications(<PageAvailabilityProvider hiddenPages={hidden}>
-    <GuiCapabilitiesProvider value={capabilities}><Chat capabilities={capabilities} route={route} navigate={navigate} /></GuiCapabilitiesProvider>
+    <GuiCapabilitiesProvider value={capabilities}><Chat capabilities={capabilities} route={route} navigate={navigate} openPanel={openPanel} /></GuiCapabilitiesProvider>
   </PageAvailabilityProvider>);
   return navigate;
 }
@@ -277,12 +276,82 @@ describe('main Agent conversation on first use (journey A1)', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('keeps suggestions for a configured main Agent in a new conversation', async () => {
-    const { capabilities } = setup(async () => [mainRow({ preferredHarness: 'codex' })], { deliverable: true });
+  it.each<Row['runState']>([
+    { runtime: 'online' }, { runtime: 'unknown', runtimeDetail: '启动中' }, { runtime: 'unknown' },
+    { runtime: 'offline', runtimeDetail: '未运行（推断）' },
+  ])('does not offer to enable a configured main Agent for %o', async runState => {
+    const { capabilities } = setup(async () => [mainRow({ preferredHarness: 'codex', runState })], { deliverable: true });
     renderChat(capabilities, { targetUri: MAIN });
     await screen.findByRole('button', { name: '新建群聊' });
     expect(await screen.findByRole('button', { name: '帮我整理今天的待办' })).toBeVisible();
     expect(screen.queryByText(/接入 AI/)).toBeNull();
+    expect(screen.queryByText(/主 Agent 已停止/)).toBeNull();
+  });
+
+  it('opens only the existing panel for a stopped main Agent and leaves the draft unsent', async () => {
+    const openPanel = vi.fn();
+    const { capabilities, send } = setup(async () => [workerRow, mainRow({
+      preferredHarness: 'codex', runState: { runtime: 'offline', summaryState: 'abnormal' },
+    })], { deliverable: true });
+    const navigate = renderChat(capabilities, { targetUri: MAIN }, new Set(), openPanel);
+    expect(await screen.findByText('为 mobe 接入 AI')).toBeVisible();
+    expect(screen.queryByText('帮我整理今天的待办')).toBeNull();
+    expect(screen.queryByText(/选一个 harness/)).toBeNull();
+    const draft = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(draft, { target: { value: '等我启用后再发' } });
+    fireEvent.click(screen.getByRole('button', { name: '主 Agent 已停止，打开对象面板' }));
+    expect(openPanel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'agent', agentId: MAIN_ID }));
+    expect(navigate).not.toHaveBeenCalled();
+    expect(draft).toHaveValue('等我启用后再发');
+    expect(screen.getByRole('button', { name: '新建群聊' })).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps startup failure separate from missing configuration and does not echo backend details', async () => {
+    const { capabilities } = setup(async () => [mainRow({
+      runState: { runtime: 'offline', summaryState: 'abnormal' },
+      startupFailure: { operationId: 'op:private', message: 'raw failure' },
+    })], null, async () => ({ members: NO_KIND.members, params: { 'cell.members': { [MAIN]: { kind: 'pi' } } } }));
+    renderChat(capabilities, { conversationId: DOC_MAIN }, new Set(), vi.fn());
+    expect(await screen.findByRole('button', { name: '上次启动失败，打开对象面板' })).toBeVisible();
+    expect(screen.queryByText(/raw failure|op:private|选一个 harness/)).toBeNull();
+  });
+
+  it('retracts a stale stopped state and sends the preserved draft once after an explicit click', async () => {
+    let phase: 'stopped' | 'error' | 'starting' | 'idle' = 'stopped';
+    const { capabilities, send, agentsList } = setup(async () => {
+      if (phase === 'error') throw new Error('disconnected');
+      return [mainRow({ preferredHarness: 'codex',
+        runState: phase === 'stopped' ? { runtime: 'offline', summaryState: 'abnormal' }
+          : phase === 'starting' ? { runtime: 'unknown', runtimeDetail: '启动中' } : { runtime: 'online' } })];
+    }, { deliverable: true });
+    renderChat(capabilities, { targetUri: MAIN }, new Set(), vi.fn());
+    const prompt = await screen.findByRole('button', { name: '主 Agent 已停止，打开对象面板' });
+    const draft = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(draft, { target: { value: '只发这一次' } });
+    fireEvent.click(prompt);
+    for (const next of ['error', 'starting', 'idle'] as const) {
+      phase = next;
+      const before = agentsList.mock.calls.length;
+      const card = renderWithNotifications(<GuiCapabilitiesProvider value={capabilities}><MobeCard navigate={vi.fn()} /></GuiCapabilitiesProvider>);
+      await waitFor(() => expect(agentsList.mock.calls.length).toBeGreaterThan(before));
+      await waitFor(() => expect(screen.queryByText(/主 Agent 已停止/)).toBeNull());
+      expect(screen.getByRole('button', { name: '和 mobe 对话' })).toBeVisible();
+      expect(draft).toHaveValue('只发这一次');
+      expect(send).not.toHaveBeenCalled();
+      card.unmount();
+    }
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0][0]).toMatchObject({ to: [MAIN], message: '只发这一次' });
+  });
+
+  it('does not infer a configuration from a stopped Agent if the cell is unavailable', async () => {
+    const { capabilities } = setup(async () => [mainRow({ runState: { runtime: 'offline', summaryState: 'abnormal' } })],
+      { deliverable: true }, async () => { throw new Error('unavailable'); });
+    renderChat(capabilities, { targetUri: MAIN });
+    await screen.findByRole('button', { name: '新建群聊' });
+    expect(screen.queryByText(/选一个 harness|接入 AI|主 Agent 已停止/)).toBeNull();
   });
 
   it('opens a fresh main Agent by address with the harness prompt and the local contact action', async () => {

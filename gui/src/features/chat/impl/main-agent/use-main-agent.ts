@@ -63,6 +63,7 @@ class MainAgentStore {
     clearTimeout(this.timer);
     this.reading = this.read().then(next => this.set(next), () => {
       if (this.state.status !== 'ready') this.set({ status: 'error' });
+      else if (this.state.agent.stopped) this.set({ status: 'ready', agent: { ...this.state.agent, stopped: null } });
     }).finally(() => {
       this.reading = null;
       this.schedule();

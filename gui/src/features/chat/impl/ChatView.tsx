@@ -70,12 +70,11 @@ function Body({ model, actions, mainAgent }: ChatViewProps) {
       return <ErrorState title="消息读取失败" message={model.error ?? '对话暂时读不到。'}
         retryable={actions.onRetryRead !== undefined} onRetry={actions.onRetryRead} />;
     case 'empty':
-      if (mainAgent?.harness && model.subject) {
+      if (mainAgent?.guidance && model.subject) {
         return (
           <div className="chat-starters">
             <Avatar subject={model.subject.avatar} size={72} decorative />
-            <EmptyState title={mainAgent.harness.title}
-              description="选择 AI 程序和模型，启动后再提问。" />
+            <EmptyState title={mainAgent.guidance.title} description={mainAgent.guidance.description} />
           </div>
         );
       }
