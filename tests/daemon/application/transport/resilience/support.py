@@ -83,7 +83,9 @@ def _response(line: bytes) -> dict[str, Any]:
     }
 
 
-def _request(socket_path: Path, request_id: str = "probe") -> dict[str, Any]:
+def _request(
+    socket_path: Path, request_id: str = "probe", *, timeout: float = 1.0
+) -> dict[str, Any]:
     # A healthy request must wait out a momentarily full listen backlog just
     # like the production client (kernel.impl.ipc.client._connect_daemon_socket)
     # does: Linux answers connect() to a full AF_UNIX accept queue with an
@@ -92,7 +94,7 @@ def _request(socket_path: Path, request_id: str = "probe") -> dict[str, Any]:
     # not whether the daemon starves healthy requests.
     deadline = time.monotonic() + 5.0
     client = _connect_with_backlog_retry(socket_path, deadline=deadline)
-    client.settimeout(1.0)
+    client.settimeout(timeout)
     try:
         client.sendall(
             json.dumps(
