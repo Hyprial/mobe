@@ -264,7 +264,7 @@ _ZENOH_TRANSPORT_SCHEMA = _open_object(
         "impl": _STRING,
         "source": _STRING,
         "zenohVersion": _NULLABLE_STRING,
-        "runtime": _STRING,
+        "runtime": _NULLABLE_STRING,
     },
     description="Selected Zenoh transport implementation and runtime metadata.",
 )
