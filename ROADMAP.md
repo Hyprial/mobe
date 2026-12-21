@@ -246,7 +246,8 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 - 触发：负责人启动 Auto 机制时；日期待定。每次发版过本文件时核对是否已启动。
 - 执行：先按 [CONTRIBUTING「设计先行」](CONTRIBUTING.md#设计先行)开父议题与设计子议题，查现状用 `gh issue list --search "Auto 权限" --state all`；实现步骤与命令待定。
-- 输入：受管 harness 的权限模板（如受管 Claude 的拒绝规则）是这项设计的输入，本次不改。
+- 输入：受管 harness 的权限模板（如受管 Claude 的拒绝规则）是这项设计的输入。普通成员不改；主 Agent 已去掉 Claude 拒绝规则与 Codex 沙箱（#1652）。
+- 输入（想法，未验证，现在不做原型）：保留 Codex 沙箱，由 mobe 作为 app-server 客户端按命令批准在沙箱外执行。
 - 通过判据：待定，由设计写明。
 - 红线：设计定稿前，不另加区分本机 Agent 与用户的准入检查；不放宽对远程来源的拒绝；mobe 删除或改动账号前仍先在对话里问用户。
 - 实测记录：无。

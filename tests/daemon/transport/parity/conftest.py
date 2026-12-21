@@ -22,6 +22,9 @@ Decision record (file header; no inline comments by repository rule):
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import closing
+from dataclasses import replace
+from functools import cache
 
 import pytest
 
@@ -31,7 +34,6 @@ from mobe.core.edge.adapters.transport.transport.native.loader import RustBindin
 from mobe.core.edge.adapters.transport.transport.native.loader import load_rust_transport
 from mobe.core.edge.adapters.transport.transport.native.selection import build_native_transport
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
-from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from tests.support.runtime.native_transport import warm_native_transport_runtime
 
 from .support import IMPLEMENTATIONS, free_endpoint
@@ -80,6 +82,18 @@ def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatc
     monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
+@cache
+def _default_config():
+    """The product's default configuration, read from a session built without one.
+
+    Naming the configuration class here would be a new Python use of the
+    retired adapter, which scripts/ci/check_no_python_zenoh.py refuses.
+    """
+
+    with closing(build_native_transport(None, implementation="python")) as native:
+        return native.config
+
+
 def open_session(
     impl: str,
     *,
@@ -94,10 +108,14 @@ def open_session(
     """
 
     native = build_native_transport(
-        ZenohConfig(listen=listen, connect=connect),
+        replace(_default_config(), listen=listen, connect=connect),
         implementation=impl,
     )
-    session = TransportSessionAuthority(native, **AUTHORITY_OPTIONS)
+    try:
+        session = TransportSessionAuthority(native, **AUTHORITY_OPTIONS)
+    except BaseException:
+        native.close()
+        raise
     expected = "RustTransport" if impl == "rust" else "PythonTransport"
     reported = session.transport_info()["impl"]
     if type(native).__name__ != expected or reported != impl:

@@ -328,7 +328,7 @@ def test_a_failed_remote_commit_is_pending_dependency_and_retried_cleanly() -> N
         alice.close()
 
 
-def test_a_remote_commit_that_breaks_the_store_reopens_it() -> None:
+def test_a_remote_commit_that_is_redone_by_the_reopen_is_accepted() -> None:
     cluster, owner, alice, space_id = _pair()
     try:
         alice.fs.mkdir(space_id, "from-alice")
@@ -339,7 +339,7 @@ def test_a_remote_commit_that_breaks_the_store_reopens_it() -> None:
 
         outcome = owner.fs.sync_host(space_id).apply_remote(doc_id, update, vector_bytes, "node-alice")
 
-        assert outcome == Pending("dependency")
+        assert outcome == Accepted()
         assert registry.store is not store and registry.store.recovered_batch
         assert [item.path for item in owner.fs.listdir(space_id, "")] == ["from-alice"]
         owner.fs.mkdir(space_id, "after")

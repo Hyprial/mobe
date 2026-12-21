@@ -53,7 +53,12 @@ const unknown: AccountSnapshot = {
   account: { status: 'unknown', message: '暂时无法读取账号信息，请刷新重试。' },
   device: { status: 'unknown', message: '设备状态尚未确认。' },
 };
+export interface LoginLanding {
+  current: { owner?: string } | null;
+}
+
 interface AccountSession {
+  readonly landing?: LoginLanding;
   snapshot: AccountSnapshot;
   busy: 'read' | 'login' | 'device' | 'logout' | null;
   statusLoaded: boolean;
@@ -84,8 +89,8 @@ function resultRefusal(result: { readonly status: string; readonly refusal?: Met
   return result.status === 'unavailable' ? result.refusal ?? null : null;
 }
 
-export function AccountSessionProvider({ actions, children }: { readonly actions: AccountActions; readonly children: ReactNode }) {
-  const session = useLocalAccountSettings(actions, null);
+export function AccountSessionProvider({ actions, landing, children }: { readonly actions: AccountActions; readonly landing?: LoginLanding; readonly children: ReactNode }) {
+  const session = useLocalAccountSettings(actions, null, landing);
   return createElement(AccountSessionContext.Provider, { value: { actions, session } }, children);
 }
 
@@ -98,7 +103,7 @@ export function useAccountSettings(actions: AccountActions, notifier?: Notify): 
     if (refusal) notify(unavailableNotice(refusal.subject, refusal.detail));
   };
   return {
-    snapshot: raw.snapshot, busy: raw.busy, statusLoaded: raw.statusLoaded, logoutState: raw.logoutState, progress: raw.progress,
+    landing: raw.landing, snapshot: raw.snapshot, busy: raw.busy, statusLoaded: raw.statusLoaded, logoutState: raw.logoutState, progress: raw.progress,
     canLogout: raw.canLogout, hasLogout: raw.hasLogout, hasLogin: raw.hasLogin, hasDeviceInit: raw.hasDeviceInit,
     run: async (kind, label) => {
       const refusal = await raw.run(kind);
@@ -114,7 +119,7 @@ export function useAccountSettings(actions: AccountActions, notifier?: Notify): 
   };
 }
 
-function useLocalAccountSettings(actions: AccountActions, shared: RawSession | null): RawSession {
+function useLocalAccountSettings(actions: AccountActions, shared: RawSession | null, landing?: LoginLanding): RawSession {
   const [snapshot, setSnapshot] = useState(unknown);
   const source = useRef(actions);
   const [busy, setBusy] = useState<'read' | 'login' | 'device' | 'logout' | null>('read');
@@ -201,6 +206,9 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     }
     let refusal: Refusal | null = null;
     const id = ++generation.current;
+    if (landing && kind === 'login' && !snapshot.pendingLogin) {
+      landing.current = snapshot.account.status === 'authenticated' ? null : {};
+    }
     operation.current = true; setBusy(kind); setProgress(null);
     if (kind === 'login' && !actions.openAuthorization) {
       try { popup.current = window.open('about:blank', '_blank'); if (popup.current) popup.current.opener = null; } catch { /* Link fallback. */ }
@@ -211,6 +219,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
         if (id !== generation.current) return null;
         const detail = resultRefusal(account);
         if (detail) return { subject: '登录', detail };
+        if (landing?.current && account.status === 'authenticated') landing.current.owner = account.owner;
         setSnapshot(value => ({ ...value, account }));
       } else if (kind === 'device') {
         const device = await actions.initializeDevice!();
@@ -258,6 +267,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
   async function logout(): Promise<Refusal | null> {
     if (operation.current || busy !== null || !actions.logoutAccount || logoutState?.status === 'unknown' || logoutState?.nextAction === 'inspect') return null;
     const id = ++generation.current;
+    if (landing) landing.current = null;
     operation.current = true; setBusy('logout'); setProgress(null); setLogoutState(null);
     try {
       const result = await actions.logoutAccount();
@@ -288,6 +298,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     const upfront = actions.cancelRefusal?.();
     if (upfront) return { confirmed: false, refusal: { subject: '取消授权', detail: upfront } };
     const id = ++generation.current;
+    if (landing) landing.current = null;
     const previous = snapshot;
     cancelledSnapshot.current = null;
     setProgress(null); closeBlank(); setBusy('read');
@@ -351,7 +362,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     if (snapshot.account.status === 'authenticated') return null;
     return run('login');
   }
-  return shared ?? { snapshot: source.current === actions ? snapshot : unknown,
+  return shared ?? { landing, snapshot: source.current === actions ? snapshot : unknown,
     statusLoaded: source.current === actions && statusLoaded, busy, progress, run, cancel, retry, logout, logoutState,
     hasLogout: typeof actions.logoutAccount === 'function',
     hasLogin: typeof actions.authenticateAccount === 'function',

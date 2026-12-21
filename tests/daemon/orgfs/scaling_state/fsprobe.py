@@ -292,3 +292,9 @@ def fsync_disabled() -> Iterator[None]:
         yield
     finally:
         os.fsync = real
+
+
+def syncs_only_the_space(probe: FsProbe) -> bool:
+    """An open syncs at most the space directory itself, once."""
+
+    return not probe.file_fsyncs and dict(probe.dir_fsyncs) in ({}, {".": 1})

@@ -1,12 +1,14 @@
 """Sealed application, review, session-only consumption and recovery."""
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.app.application.messaging.inbox_surface.groups.remote import authority
-from mobe.kernel import DaemonRequestError
+from mobe.core.domain.messaging.conversations.groups import GroupLog, fold_group
+from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.group_sharing.test_group_peer import _pair
 from tests.daemon.conversations.group_sharing.test_remote_members import ADD, _setup
 from tests.support.golden.app import golden_daemon as golden_daemon
@@ -116,8 +118,8 @@ def test_crash_between_group_commit_and_consumption_reconciles(service, monkeypa
     s.review("approve")
     write = authority.requests._write_read
 
-    def interrupted(*args):
-        write(*args)
+    def interrupted(*args, **kwargs):
+        write(*args, **kwargs)
         raise InterruptedError
 
     with monkeypatch.context() as patch:
@@ -129,6 +131,36 @@ def test_crash_between_group_commit_and_consumption_reconciles(service, monkeypa
     with pytest.raises(DaemonRequestError):
         s.execute()
     assert s.first.local().read_status(s.root).entries == entries
+
+
+def test_a_saved_admission_with_late_content_is_never_an_invitation_to_retry(service, monkeypatch):
+    s = service
+    s.apply()
+    s.review("approve")
+    append, read_status, steps = GroupLog.append, GroupLog.read_status, []
+
+    def saved(*args, **kwargs):
+        result = append(*args, **kwargs)
+        steps.append("saved")
+        return result
+
+    def late(*args):
+        read = read_status(*args)
+        if steps != ["saved"]:
+            return read
+        steps.append("late")
+        return replace(read, entries=(), pending=True, state=fold_group(()))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(GroupLog, "append", saved)
+        patch.setattr(GroupLog, "read_status", late)
+        with pytest.raises(DaemonRequestError) as caught:
+            s.execute()
+    assert steps == ["saved", "late"]
+    assert (caught.value.code, caught.value.data) == (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN, {"commitState": "saved"})
+    assert s.first.local().read_status(s.root).state.member("user:guest")
+    assert s.review()[0]["state"] == "consumed"
 
 
 def test_restart_after_approval_requires_original_actor(service, monkeypatch):
@@ -147,8 +179,6 @@ def test_restart_after_approval_requires_original_actor(service, monkeypatch):
 
 @pytest.mark.parametrize("failure", ["channel", "application", "delivery"])
 def test_unconfirmed_admission_uses_registered_transient_error(service, monkeypatch, failure):
-    from mobe.kernel import ipc_errors
-
     if failure == "channel":
         monkeypatch.setattr(service.boot.app, "_direct_messages", None)
         invoke = service.review

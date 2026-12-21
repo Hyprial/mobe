@@ -656,7 +656,7 @@ class _WiringTransportMixin:
         wire_session_writes(self, daemon_hooks=daemon_hooks, inbox=inbox)
         from mobe.core.runtime.harness import HarnessLauncher
         from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy, WorkerChannel, build_worker_channel
-        from mobe.core.app.composition.cells.reconcile import member_launch_policy
+        from mobe.core.app.composition.cells.reconcile import member_full_access, member_launch_policy
 
         from mobe.core.app.terminals.connector import MemberTerminalConnector
 
@@ -689,7 +689,7 @@ class _WiringTransportMixin:
                 actor=actor,
                 session_ref=session_ref,
                 node_id=self.node_id,
-                owner=self.owner,
+                owner=self.owner, full_access=member_full_access(self, spec),
                 mobe_home=self.mobe_home,
                 state_dir=self.state_dir,
                 runtime_context=runtime_context,

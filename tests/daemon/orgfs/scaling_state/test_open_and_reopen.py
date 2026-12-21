@@ -5,6 +5,9 @@ document (155-592 s for a 25,000 document space, #3142).  The new open reads
 ``meta`` and ``tree`` only.  These tests count files and bytes at the file
 system seam for N = 100 / 1000 / 10000 content documents and require the
 counts to be equal, not merely small.
+
+2026-12-21 (#1550): every open fsyncs the space directory once, so that an old
+``batch.pending`` cannot return after a power cut.  Nothing else is synced.
 """
 
 from __future__ import annotations
@@ -12,13 +15,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from .conftest import space_path, StoreFactory, assert_same_cost, build_space, write_pending_batch
-from .fsprobe import FsProbe
+from .fsprobe import FsProbe, syncs_only_the_space
 from .reference_store import Batch
 from .synthetic import content_update
 
 SPACE_JSON_SLACK = 1024
 
 _ALLOWED_ON_OPEN = {
+    ".",
     "space.json",
     "batch.pending",
     "meta.state",
@@ -87,7 +91,7 @@ def test_clean_reopen_writes_nothing(state_store_factory, sizes, tmp_path) -> No
         result = _open_space(state_store_factory, space_dir)
         probe: FsProbe = result["probe"]
         assert probe.bytes_written == 0, (count, probe.write_bytes)
-        assert probe.fsyncs == 0, (count, probe.file_fsyncs, probe.dir_fsyncs)
+        assert syncs_only_the_space(probe), (count, probe.file_fsyncs, probe.dir_fsyncs)
         assert probe.renames == [] and probe.unlinks == [], (count, probe.renames, probe.unlinks)
         assert not probe.truncates and not probe.opens_for_write, (count, probe.opens_for_write)
 
@@ -104,7 +108,7 @@ def test_reopen_after_commit_and_compaction_still_writes_nothing(
 
     probe: FsProbe = _open_space(state_store_factory, space_dir)["probe"]
 
-    assert probe.bytes_written == 0 and probe.fsyncs == 0
+    assert probe.bytes_written == 0 and syncs_only_the_space(probe)
     assert probe.files_opened <= _ALLOWED_ON_OPEN
 
 
@@ -123,7 +127,7 @@ def test_recovering_a_pending_batch_costs_the_batch_not_the_space(
         assert store.recovered_batch is True
         assert not (space_dir / "batch.pending").exists()
         assert not any(
-            path.startswith("docs") and path not in {_delta(ids[0]), _delta(ids[1])}
+            path.startswith("docs/") and path.split(".")[0] not in {_delta(ids[0]).split(".")[0], _delta(ids[1]).split(".")[0]}
             for path in probe.files_opened
         ), (count, probe.files_opened)
         costs.append(probe.summary())

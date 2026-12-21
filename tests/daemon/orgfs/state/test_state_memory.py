@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, MemoryStateStore, StateStoreBroken
+from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, CommitNotWritten, MemoryStateStore, StateStoreBroken
 
 from .conftest import SPACE_ID, Writer, materialize
 
@@ -19,7 +19,7 @@ def _store() -> tuple[MemoryStateStore, Writer]:
 def test_a_failure_before_commit_applies_nothing() -> None:
     store, writer = _store()
     store.fail_next("commit", OSError(28, "no space"))
-    with pytest.raises(OSError):
+    with pytest.raises(CommitNotWritten, check=lambda error: isinstance(error.__cause__, OSError)):
         store.commit(Batch(appends=(("meta", writer.put("acl", "x")), ("tree", Writer(2).put("a", 1)))))
     assert materialize(store.load("meta")) == {"m": {"owner": "alice"}, "t": ""}
     assert store.load("tree") is None
