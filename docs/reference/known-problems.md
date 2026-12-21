@@ -309,6 +309,7 @@
 | KP-476 | 自由线程 Python（3.14t）上 daemon 导入 eclipse-zenoh 后重新开启 GIL，actor handler 仍然串行 | 暂不排期，zenoh 发布 cp314t 后重启，2026-12-20 |
 | KP-477 | E2E-001 本地诊断重启时丢失启动端点 | 待修夹具，保留单次启动语义，2026-12-21 |
 | KP-478 | API key 认证的 Claude 成员不加载 Channel，收件箱消息唤醒不了它 | 待测（真实 OAuth 下的主 Agent 唤醒未测），2026-12-21 |
+| KP-479 | 成员通道重放测试 `test_replay_after_process_reconstruction_preserves_completed_receipts` 在 CI 偶发 `DaemonUnavailableError`（Member report refused）；macOS 本机 xdist 下该文件四个测试稳定失败 | 暂不修，待查；CI 重跑，2026-12-21 |
 | KP-481 | 同一设备的两份副本（如复制的 home）同时更新纯文本设备记录时，内容可能拼接 | 暂不修，等能读两种文档的版本成为最低支持稳定版后恢复写整值（#1735），2026-12-21 |
 | KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21 |
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
@@ -1132,7 +1133,7 @@
 - 现象：2026-11-14，在当前 4 核 / 16 GiB 云工作机上，daemon request 的四个独立候选全量 `pytest tests/` 诊断运行并发且均在完成前中断。固定候选 `60a37624e`（service）记录 3926 PASS / 9 FAIL / 1 ERROR / 5 SKIP；`a30e98556`（identity）3988 PASS / 4 FAIL / 5 SKIP；`d5d27cad0`（network）1931 PASS / 3 FAIL / 1 ERROR / 3 SKIP；`c1c9812ab`（routine）896 PASS / 5 FAIL / 1 ERROR / 3 SKIP。这些是中断时的部分计数，均非完整套件结论。Service/identity 中的 `tests/daemon/contract_mock/error_data/test_catalog.py` 参数化失败和 `test_mock_contract.py::test_the_real_registered_method_projection_loads_and_serves_success` 与新增声明未同步 mock 测试有关；共用测试修复已由 #2780 合入，基线与修复候选各 555 PASS，独立 service+routine 组合 562 PASS、identity 组合 560 PASS。network/routine 的历史全量在该段之前中断，不能将焦点通过写成那些全量通过。
 - 固定基线对照：在未改产品的 `2a494edccdee0135b0a4dbb6fd7f7cf755b803f0` 独立 checkout，使用已安装锁定依赖，仅对四轮中其余去重的 11 个失败 nodeid 做一次 `uv run --frozen pytest -q`，得到 5 PASS / 6 FAIL / 1 teardown ERROR（88.70 秒）。同一 nodeid 且同类症状的六项如下；它们在此控制中不能归因于上述新增 MethodSpec：
   - `tests/daemon/adapters/qq/test_token.py::test_token_stop_cancels_and_joins_background_task`：后台任务未全部完成，继发 `store.sqlite`/wal/shm 三个 fd 泄漏 teardown ERROR。
-  - `tests/daemon/application/supervision/test_daemon_exit_backstop.py::test_rearm_supersedes_old_timer_and_new_timer_still_fires`：8 秒子进程 TimeoutExpired。
+  - `tests/daemon/application/supervision/test_daemon_exit_backstop.py::test_rearm_supersedes_old_timer_and_new_timer_still_fires`：8 秒子进程 TimeoutExpired。（2026-12-22，#1837：上限改为 60 秒。390 次实测中兜底都按时触发，子进程启动最长 12.8 秒；当时那次失败的启动时间没有记录，原因为推断。）
   - `tests/daemon/channels/adapters/test_review_e1c.py::test_pi_unsupported_cache_expires_on_new_daemon_epoch`：测试明确报 `Pi protocol rig unavailable; report BLOCKED, not PASS`。
   - `tests/daemon/application/composition/application/test_daemon_application_test_cleanup.py::test_assertion_failure_still_closes_owned_daemon_application`：30 秒子进程 TimeoutExpired。
   - `tests/daemon/adapters/lark/identity/authorization/test_process.py::test_host_crash_stops_a_worker_blocked_in_sdk_io[bound]` 与 `[disabled-control]`：8 秒内未观察到 stand-in 的 hung 事件。
@@ -5387,6 +5388,21 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待测。主 Agent 在真实 OAuth 登录下经消息唤醒并执行 mobe 命令的路径尚未实测（#1530 的 E2E 只覆盖受控假模型 + TUI 输入）。
 - 依据。2026-12-21 在隔离 home（`MOBE_NETWORK_ISOLATED=1`）中，以本地假 Anthropic Messages 端点与假 key 启动主 Agent 的 Claude 成员：TUI 出现上述两行；`mobe message send --from user:u.… --to mobe` 投递成功后 40 s 内假端点未收到任何回合请求；在 TUI 输入后假端点立即收到回合请求，成员执行 `mobe version --json` 与 `mobe agent list --json` 并把结果送回会话。
 - 负责人。main-agent 线（#1530）。
+
+## KP-479 成员通道重放测试在 CI 偶发 Member report refused，macOS 本机 xdist 下稳定失败
+
+- 现象。`tests/daemon/harnesses/interactive/member_channel/test_end_replay.py::test_replay_after_process_reconstruction_preserves_completed_receipts` 在 CI 偶发失败，报 `DaemonUnavailableError`，消息为 `Member report refused`；同一提交重跑通过。另有一个本机现象，是否同源未定：macOS（arm64，Python 3.12.13）上用 `pytest -n 1` 或更多 worker 跑该文件时，四个测试（本测试与 `test_one_handler_request_and_one_consumer_record_across_recovery` 的三个参数）都在 `_generation` 的 `parent.recv()` 处报 `EOFError`：`spawn` 子进程在送回 epoch 前退出，且其 stderr 未出现在 pytest 输出里；不加 `-n` 串行跑全部通过。
+- 影响。只影响测试结果：CI 的 pytest 分片偶发变红，需要重跑；本机按 xdist 跑 `tests/daemon/harnesses/interactive` 时这四个测试必然失败，容易被误判为改动引入的回归。没有观察到产品行为变化。
+- 规避。CI 失败时重跑该分片；本机核对该文件时不加 `-n` 单独运行（`uv run pytest tests/daemon/harnesses/interactive/member_channel/test_end_replay.py`）。
+- 决定。暂不修，待查。先确定 CI 中 `Member report refused` 的拒绝来源（哪条准入判定拒了重建后的成员报告），以及 macOS xdist 下 spawn 子进程为何在启动阶段退出。
+- 依据。
+  - CI：#1536 的 run 50662295699 第 1 次尝试，pytest (3) 分片失败于本测试，报 `DaemonUnavailableError`（Member report refused）；第 2 次尝试四个 pytest 分片全部通过（main-agent 线 2026-12-20 记录）。
+  - 本机，2026-12-20：#1530 的焦点集合（`tests/daemon/harnesses/codex`、`tests/daemon/harnesses/interactive` 等，`-n 4`）中本测试失败，未带该改动的基线上同样失败。当时未保存错误文本，也未清空 `CLAUDE_*` 环境变量。
+  - 本机复跑，2026-12-21，`dev` `dc350f9c404d`，已清空 `CLAUDE_*`/`ANTHROPIC_*`/`MOBE_*`/`HARNESS_*` 与代理变量：
+    - 不加 `-n` 单独跑该文件 5 次：每次 4 passed；`member_channel` 目录：45 passed。
+    - `-n 4` 跑 `member_channel` 目录：4 failed，41 passed；`-n 1` 跑该文件：4 failed，`EOFError`。
+    - 未复现 `Member report refused`。
+- 负责人。待 HQ 指派；main-agent 线（#1522）登记。
 
 ## KP-481 同一设备的两份副本同时更新纯文本设备记录时，内容可能拼接
 

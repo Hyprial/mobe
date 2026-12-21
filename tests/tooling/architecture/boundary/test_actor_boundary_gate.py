@@ -148,7 +148,7 @@ def test_mutation_allows_blocking_ask_only_in_the_sanctioned_port_implementation
 
 
 def test_mutation_rejects_blocking_ask_in_backend_siblings(tmp_path: Path) -> None:
-    names = ("native.py", "reference_abi.py", "_reference_engine.py")
+    names = ("native.py", "sibling.py", "_private_sibling.py")
     for name in names:
         _write_module(
             tmp_path,

@@ -17,7 +17,6 @@ the daemon, and this suite must load no business package (see *Import closure*).
 |---|---|
 | `pytest.ini`, `conftest.py` | backend option, fixtures, HOME/TMPDIR isolation, strict-xfail registry, hang watchdog |
 | `backends/__init__.py` | the adapter seam: backend loader, ABI check (LIFE-04), fail-closed native import, trampoline |
-| `backends/reference_abi.py` (+ `_reference_engine.py`, `_reference_pools.py`) | pure-Python reference implementation: the executable oracle; stdlib only |
 | `support/catalog.py` | the 100 case IDs of spec §14 (checked against the spec text) |
 | `support/helpers.py` | `Harness`, commands (`Rec`, `Block`, `Raise`, `Call`, `Sleep`), recorders, policies, the load-robust timing helper (`assert_timing`, `until_conclusive`, `inside_call`) |
 | `support/verdict.py` | session verdict PASS / FAIL / BLOCKED, exit status, `--verdict-json` |
@@ -34,12 +33,11 @@ the daemon, and this suite must load no business package (see *Import closure*).
 From the repository root, with the uv-managed interpreter:
 
 ```bash
-uv run --python 3.12 pytest conformance/actor_engine --actor-backend=reference-abi -q
 uv run --python 3.12 pytest conformance/actor_engine --actor-backend=native -q
 ```
 
-`--actor-backend` defaults to `reference-abi`. For the native backend, build and
-stage the extension with the conformance handlers first (see below):
+`native` is the only backend and the default of `--actor-backend`. Build and stage
+the extension with the conformance handlers first (see below):
 
 ```bash
 scripts/build/build_native_engine.sh --conformance
@@ -60,8 +58,7 @@ Every run ends with a `CONFORMANCE VERDICT:` line and a distinct exit status
 (see *Verdict and exit codes*). Read the verdict, not the dots.
 
 Release gate (spec §14): three consecutive `CONFORMANCE VERDICT: PASS` (exit 0)
-`--actor-backend=native` runs, while `reference-abi` stays `PASS`. A `BLOCKED`
-native run is not a green gate.
+`--actor-backend=native` runs. A `BLOCKED` run is not a green gate.
 
 Environment knobs (none of them changes a semantic bound):
 
@@ -142,11 +139,10 @@ Waits that exist only to stop a hang are not semantic bounds: `WAIT` is 10 s
 
 `backends.load(name)` is the only way a case reaches an engine:
 
-- `reference-abi` → `backends.reference_abi`;
 - `native` → `mobe._core.actors`. **Fail closed:** a missing module raises
   `BackendLoadError`, so every case errors; nothing is ever skipped.
 
-Every backend must expose the full module surface of spec §3 and report
+The module must expose the full module surface of spec §3 and report
 `ENGINE_ABI_VERSION == 1` (an `int`); anything else is refused (LIFE-04).
 
 ## Handler kinds and the native injection channel (CL-2)
@@ -155,7 +151,7 @@ Most cases run twice, once with a Python callable handler and once with a
 Rust-native handler (fixture `h`, ids `py-handler` / `native-handler`). Both use
 the same *trampoline* semantics: a callable command is called and its return
 value returned; the string `"panic"` panics (a Rust `panic!` in the native
-handler, `PanicException` — a `BaseException` — in the Python backends); any
+handler, the suite's own `PanicException` — a `BaseException` — in the Python one); any
 other command is echoed back.
 
 The native handler reaches Python through the **test-only** channel ruled in
@@ -169,14 +165,11 @@ public lookup `Engine.native_handler_factory("conformance.trampoline")`.
   call, panics in `build()` only while the value is exactly `"1"`, and
   otherwise builds the trampoline handler; `handle()` never reads the
   variable. The suite sets and clears the variable only through `monkeypatch`
-  (SUP-06 restart-time factory panic, SUP-10 first-start factory panic). The
-  Python backends provide the same name through their twin channel.
+  (SUP-06 restart-time factory panic, SUP-10 first-start factory panic).
 - The channel is not part of the public ABI; application code must not depend
   on it, and wheels are built without the feature.
 - A native module built without the feature fails every native-handler case
   with `ValueError: unknown native handler factory` — an error, never a skip.
-- The Python backends register the same trampoline through their own
-  `register_native_factory` twin (`backends.install_python_trampoline`).
 
 ## Known defects (strict xfail)
 
@@ -184,8 +177,7 @@ Only defects recorded in spec §16 are marked, in `conftest.py`
 (`KNOWN_DEFECTS`), as `xfail(strict=True)` with the defect reference; an
 unexpected pass is red. The registry is empty: the P2b containment fix removed
 the `SUP-09` entry, and P8 removed the `pykka` backend it described (a
-`BaseException` silently killed the actor thread). A failure on the remaining
-backends is a suite bug, a spec ambiguity or an engine gap and is reported, not
+`BaseException` silently killed the actor thread). A failure is a suite bug, a spec ambiguity or an engine gap and is reported, not
 hidden.
 
 ## FREE-03 (free-threaded import)
@@ -197,9 +189,7 @@ contains a free-threaded build of `mobe/_core/actors` via
 `MOBE_CONFORMANCE_FT_PATH`. Without them the native case is **BLOCKED**:
 it reports `pytest.skip("BLOCKED: FREE-03 needs a free-threaded interpreter ...")`,
 the session verdict becomes `BLOCKED` (exit 7) and lists it. That is an explicit
-"not proven on this run", never a PASS and never a silent skip. The Python
-backend (`reference-abi`) is unchanged: it runs the import probe plus an Engine
-use check on the running interpreter and passes or fails on it. A
+"not proven on this run", never a PASS and never a silent skip. A
 non-free-threaded interpreter passed as the option fails the case.
 
 ## Import closure
@@ -208,8 +198,7 @@ non-free-threaded interpreter passed as the option fails the case.
 package: a static scan of every suite file, and a fresh interpreter that loads the
 selected backend plus all support code and inspects `sys.modules`.
 `mobe.daemon`, `mobe.identity`, `mobe.biz` and `mobe.shell` are
-forbidden for every backend; `reference-abi` and `native` load no
-`mobe.kernel` module at all.
+forbidden, and the backend loads no `mobe.kernel` module at all.
 
 ## Isolation and hangs
 
