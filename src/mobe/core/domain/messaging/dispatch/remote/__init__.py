@@ -11,14 +11,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import queue
 import secrets
 import sqlite3
 import threading
-from time import time_ns, monotonic, sleep
+from time import time_ns, monotonic
 from uuid import uuid4
 
-from mobe.kernel import ActorSpec, AdmissionResult
+from mobe.kernel import ActorSpec, AdmissionResult, EffectCompleted, EffectRequest
 from mobe.kernel import ipc_errors
 from mobe.core.domain.messaging.dispatch.identity import dispatch_message_id
 from mobe.identity import PacError
@@ -33,8 +32,6 @@ from mobe.kernel import parse_agent_uri
 from mobe.core.domain.messaging.dispatch.remote.wire import (
     RemoteWire,
     _PendingRemoteState,
-    _RemoteEffect,
-    _RemoteEffectCompleted,
     _RemoteStateCommand,
     _RemoteStateCompleted,
     encoded,
@@ -49,6 +46,9 @@ from mobe.core.domain.messaging.dispatch.remote.expansion import (
 )
 
 __all__ = ["RemoteWorkflow", "RemoteWire"]
+
+_EFFECT_WORKERS = 2
+_EFFECT_CAPACITY = 8 + _EFFECT_WORKERS
 
 
 class RemoteWorkflow:
@@ -67,8 +67,7 @@ class RemoteWorkflow:
         self._state_pending: dict[str, _PendingRemoteState] = {}
         actor_host = application._agent_session_domains.actor_hosts.host_for("remote-workflow")
         self._state_handle = None
-        self._effect_queue: queue.Queue[_RemoteEffect] = queue.Queue(maxsize=8)
-        self._effect_workers: tuple[threading.Thread, ...] = ()
+        self._effects = None
         self._effect_overloads = 0
         store = None
         try:
@@ -94,15 +93,13 @@ class RemoteWorkflow:
                     supervision_profile="state_authority",
                 )
             )
-            self._effect_workers = tuple(
-                threading.Thread(
-                    target=self._remote_effect_loop,
-                    name=f"pac-remote-effect-{index}", daemon=True,
-                )
-                for index in range(2)
+            self._effects = actor_host.effect_lane(
+                name="pac-remote-effect",
+                execute=self._execute_effect,
+                complete=self._offer_effect,
+                capacity=_EFFECT_CAPACITY,
+                workers=_EFFECT_WORKERS,
             )
-            for worker in self._effect_workers:
-                worker.start()
             self.wire = RemoteWire(transport, self.authority, self.handle)
             self.pump = threading.Thread(
                 target=self._pump, name="pac-remote-outcomes", daemon=True
@@ -118,8 +115,8 @@ class RemoteWorkflow:
                     pass
             if self.pump is not None:
                 self.pump.join(1.0)
-            for worker in self._effect_workers:
-                worker.join(1.0)
+            if self._effects is not None:
+                self._effects.close(1.0)
             if self._state_handle is not None:
                 self._state_handle.drain(1.0)
             raise
@@ -132,16 +129,18 @@ class RemoteWorkflow:
         self.wire.stop()
 
     def shutdown(self, timeout):
+        """Close the effects before the authority, which acknowledges them.
+
+        A call that runs out of time leaves the authority up, so a later call can finish.
+        """
         deadline = monotonic() + max(0, timeout)
         drained = self.wire.drain(max(0, deadline - monotonic()))
         self.pump.join(max(0, deadline - monotonic()))
-        for worker in self._effect_workers:
-            worker.join(max(0, deadline - monotonic()))
-        state_drained = self._state_handle.drain(max(0, deadline - monotonic()))
+        effects_closed = self._effects.close(max(0, deadline - monotonic()))
         return (
             drained and not self.pump.is_alive()
-            and not any(worker.is_alive() for worker in self._effect_workers)
-            and state_drained.complete
+            and effects_closed
+            and self._state_handle.drain(max(0, deadline - monotonic())).complete
         )
 
     def _local_workflow(self):
@@ -585,17 +584,24 @@ class RemoteWorkflow:
                 pending.event.set()
 
     def _run_remote_state(
-        self, command: _RemoteStateCommand | _RemoteEffectCompleted
+        self, command: _RemoteStateCommand | EffectCompleted[_RemoteStateCompleted]
     ) -> None:
-        if isinstance(command, _RemoteEffectCompleted):
+        if isinstance(command, EffectCompleted):
+            self._effects.acknowledge(command.operation_id, command.generation)
             handle = self._state_handle
             if (
                 handle is not None
                 and command.generation == handle.snapshot().generation
             ):
-                self._complete_remote_state(_RemoteStateCompleted(
-                    command.correlation_id, command.result, command.error,
-                ))
+                self._complete_remote_state(
+                    command.result or _RemoteStateCompleted(
+                        command.operation_id,
+                        error=PacError(
+                            "WORKFLOW_REMOTE_UNAVAILABLE",
+                            f"remote effect stopped: {command.error}",
+                        ),
+                    )
+                )
             return
         try:
             data = json.loads(command.payload)
@@ -610,16 +616,15 @@ class RemoteWorkflow:
                 self._verify(grant)
                 handle = self._state_handle
                 assert handle is not None
-                try:
-                    self._effect_queue.put_nowait(_RemoteEffect(
-                        handle.snapshot().generation, command,
-                    ))
-                except queue.Full as error:
+                admission = self._effects.submit(EffectRequest(
+                    command.correlation_id, handle.snapshot().generation, command,
+                ))
+                if admission is not AdmissionResult.ACCEPTED:
                     with self._state_lock:
                         self._effect_overloads += 1
                     raise PacError(
                         "WORKFLOW_REMOTE_UNAVAILABLE", "remote effect lane is full"
-                    ) from error
+                    )
                 return
             if command.method == "stage_offer":
                 result = self._stage_offer_direct(data)
@@ -630,32 +635,28 @@ class RemoteWorkflow:
             completion = _RemoteStateCompleted(command.correlation_id, error=error)
         self._complete_remote_state(completion)
 
-    def _remote_effect_loop(self) -> None:
-        while not self.stopping.is_set():
-            try:
-                effect = self._effect_queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            try:
-                result = self._handle_direct(
-                    effect.command.method, json.loads(effect.command.payload)
+    def _execute_effect(self, command: _RemoteStateCommand) -> _RemoteStateCompleted:
+        """Return a failure as a value: the lane would keep only its type name."""
+
+        try:
+            if self.stopping.is_set():
+                raise PacError(
+                    "WORKFLOW_REMOTE_UNAVAILABLE", "remote workflow is closing"
                 )
-                completion = _RemoteEffectCompleted(
-                    effect.generation, effect.command.correlation_id, result,
-                )
-            except Exception as error:
-                completion = _RemoteEffectCompleted(
-                    effect.generation, effect.command.correlation_id,
-                    error=error,
-                )
-            handle = self._state_handle
-            while not self.stopping.is_set() and handle is not None:
-                admission = handle.tell(completion)
-                if admission is AdmissionResult.ACCEPTED:
-                    break
-                if admission is AdmissionResult.CLOSED:
-                    break
-                sleep(0.01)
+            result = self._handle_direct(command.method, json.loads(command.payload))
+        except Exception as error:
+            return _RemoteStateCompleted(command.correlation_id, error=error)
+        return _RemoteStateCompleted(command.correlation_id, result)
+
+    def _offer_effect(
+        self, completion: EffectCompleted[_RemoteStateCompleted]
+    ) -> AdmissionResult:
+        """Hand the outcome to the authority, or give it up once that is gone."""
+
+        admission = self._state_handle.tell(completion)
+        if admission is AdmissionResult.CLOSED:
+            self._effects.acknowledge(completion.operation_id, completion.generation)
+        return admission
 
     def state_stats(self) -> dict[str, int]:
         with self._state_lock:
@@ -663,8 +664,8 @@ class RemoteWorkflow:
             overloads = self._effect_overloads
         return {
             "pendingRequests": pending,
-            "effectQueued": self._effect_queue.qsize(),
-            "effectCapacity": self._effect_queue.maxsize,
+            "effectQueued": self._effects.snapshot().outstanding,
+            "effectCapacity": _EFFECT_CAPACITY,
             "effectOverloads": overloads,
         }
 
