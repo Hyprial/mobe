@@ -172,6 +172,57 @@ def test_a_daemon_write_returns_without_the_clock_moving(held, path):
     assert counted(app) == []
 
 
+@pytest.mark.parametrize("path", ["enqueue", "pruned"])
+def test_a_write_that_commits_after_answering_pending_returns_within_a_second(held, path):
+    """An overloaded graph authority answers pending first and commits later."""
+
+    _origin, app, _mesh = held
+    _graph, grant = dispatch(held)
+    settle(app)
+    owner = PacGraphAuthority(
+        app.remote.database, NullSender(), call_timeout=0.2,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+    app.remote.graph_authority = owner
+    busy = sqlite3.connect(app.remote.database, isolation_level=None)
+    try:
+        busy.execute("BEGIN IMMEDIATE")
+        with pytest.raises(PacError) as raised:
+            if path == "enqueue":
+                app.remote._enqueue(grant, "fail", "evidence:late", flush=False)
+            else:
+                app.remote.request_pruned(grant["messageId"], grant["owner"])
+        assert raised.value.code == "PAC_GRAPH_PENDING"
+        app.clock.advance(3)
+        assert row(app, grant["requestId"]) is None
+        owner._call_timeout = _WATCHDOG_SECONDS
+        busy.execute("ROLLBACK")
+        eventually(lambda: row(app, grant["requestId"]) is not None)
+        app.clock.advance(1)
+        assert returned(app, grant)
+        app.clock.advance(36)
+        assert app.clock.left() == 20.0
+        assert counted(app) == []
+    finally:
+        busy.close()
+        settle(app)
+        app.remote.graph_authority = None
+        assert owner.close()
+
+
+@pytest.mark.usefixtures("writer")
+def test_a_certain_refusal_keeps_the_thirty_second_period(held):
+    _origin, app, _mesh = held
+    _graph, grant = dispatch(held)
+    settle(app)
+    app.remote._enqueue(grant, "fail", "evidence:one", flush=False)
+    eventually(lambda: returned(app, grant))
+    with pytest.raises(PacError) as raised:
+        app.remote._enqueue(grant, "fail", "evidence:other", flush=False)
+    assert raised.value.code == "WORKFLOW_OUTCOME_CONFLICT"
+    assert app.clock.left() == 30.0
+
+
 def test_a_row_written_elsewhere_returns_with_the_next_scan_and_is_logged_once(held):
     _origin, app, _mesh = held
     _graph, grant = dispatch(held)
@@ -471,14 +522,18 @@ def test_every_outbox_writer_is_inside_the_daemon():
     writers run only in the two owners below, and only the daemon builds those.
     """
 
-    named, built = set(), set()
+    named, built, helped = set(), set(), set()
     for name, content in _shipped_sources():
         if b"remote_workflow_outbox" in content:
             named.add(name)
         if re.search(rb"\b(RemoteWorkflow|PacGraphAuthority)\(", content):
             built.add(name)
+        if b"enqueue_outcome_row" in content:
+            helped.add(name)
     assert named == _READERS | _SCHEMA | _WRITERS
     assert built == {"src/mobe/core/app/application/wiring/services.py"}
+    remote = "src/mobe/core/domain/messaging/dispatch/remote"
+    assert helped == {f"{remote}/__init__.py", f"{remote}/expansion.py"}
     root = Path(__file__).parents[5]
     changes_rows = re.compile(
         r"\b(INSERT|UPDATE|DELETE|REPLACE)\b(?![^\"]*\bON\b)[^\"]*remote_workflow_outbox"

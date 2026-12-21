@@ -46,13 +46,13 @@
 | 2 | routine 协调恢复，`…/coordinator/__init__.py:424` | 每 0.2 s 重派全部 `running` 操作。除容量满与重启外，还补一个竞态：工作线程先投递完成、后释放归属，下一步若在释放前被调度就会被拒 | 归属释放后按操作重派；队列释放容量；`retryAfterMs` 定时器；新一代启动时自发一次 | 让完成先于归属释放被处理，释放后下一步立即执行 |
 | 3 | 投递 IO ×4，`domain/messaging/inbox/actor/worker.py:130` | 只在空闲时重试 `_unsettled`，而写入 `_unsettled` 时不通知 | `submit`；结算后放行下一项；`_unsettled` 由空变为非空时装退避定时器 | 结算与交接都失败一次，之后没有任何新请求，仍在退避截止时间完成，并放行同一收件人的下一项 |
 | 4 | PAC 图投递，`domain/pac/graphs/authority/__init__.py:934` | 每 1 s 重扫 `notifications`，补回没有通知本循环的行和发送失败的行 | 图 authority 提交（已有）；`reactor._deliver` 留下未送达项时通知（新增）；满一页 128 行时继续扫描；**保留 1 s 兜底** | `reactor._deliver` 发送失败后不推进时钟，本循环随即接手，兜底计数为 0；另一个连接写入的行由兜底送出，计数为 1 |
-| 5 | 远端 workflow 回传，`domain/messaging/dispatch/remote/__init__.py:162` | 写入 `remote_workflow_outbox` 时没有任何通知，全靠 1 s 扫描 | 写事务提交后，由远端服务自己通知；启动时扫描一次；有未送达的行时 1 s 后重试；**30 s 兜底** | 两个写入口（入队结果、清理过期请求）各写一行，不推进时钟即回传，兜底计数为 0 |
+| 5 | 远端 workflow 回传，`domain/messaging/dispatch/remote/__init__.py:162` | 写入 `remote_workflow_outbox` 时没有任何通知，全靠 1 s 扫描 | 写事务提交后，由远端服务自己通知；启动时扫描一次；有未送达的行时 1 s 后重试；写入结果不确定时，随后 30 次扫描也按 1 s；**30 s 兜底** | 两个写入口（入队结果、清理过期请求）各写一行，不推进时钟即回传，兜底计数为 0 |
 | 6 | lifecycle 恢复，`app/lifecycle/lifecycle_coordinator.py:855` | 每 200 ms 扫日志库，补回因容量退回的预留，以及队列满时没有派发的操作 | 启动；新一代启动；操作终结、预留失败或准入失败时释放容量；读库失败用退避定时器 | 容量满时留在日志中的预留，在一个操作终结后立即继续 |
 | 7 | route 登记，`app/route_registration/io.py:338` | 每 0.1 s 检查重结算到期项、待重结算标记和排队失败的 native 请求 | native 完成（已有）；写入 `_resettle_pending` 时投递命令；`min(ready_at)` 定时器 | 重结算恰好在 `ready_at` 发生；route 关闭写入的待重结算标记不推进时钟即处理 |
 
 - **#4 的兜底周期不放宽。**CLI 进程中的 `mobe workflow notify resend` 和 `mobe workflow flag reset`（无 worker 会话绑定时）直接写数据库，daemon 收不到事件。放宽到 30 s 会推迟这些行；1 s 只占每秒 1 次唤醒。
 - **#4 的漏通知仍要修。**actor 协调器（`pac/actors/coordinator/{start,stop}.py`）经 `reactor._deliver` 自己发送，失败时不通知投递循环。1c 先用测试列出全部 daemon 内写入点。`app/application/workflows.py` 与远端服务直接构造的 `PacReactor` 是否经过本循环，目前为 UNKNOWN，由这份清单回答。
-- **#5 的写入口。**写入者只有远端服务与图 authority，两者都只由 daemon 构造；迁移只改表结构，其余出现表名之处只读。`test_every_outbox_writer_is_inside_the_daemon` 按表名检查 `src/`、`sidecar/`、`crates/`、`clients/`，新出现的写入者会让它失败。因此兜底放宽到 30 s，1 s 重试定时器只在有未送达的行时存在。
+- **#5 的写入口。**写入者只有远端服务与图 authority，两者都只由 daemon 构造；迁移只改表结构，其余出现表名之处只读。`test_every_outbox_writer_is_inside_the_daemon` 按表名检查 `src/`、`sidecar/`、`crates/`、`clients/`，新出现的写入者会让它失败。因此兜底放宽到 30 s，1 s 定时器只在两种情况下存在：有未送达的行，或图 authority 过载时先回答 `PAC_GRAPH_PENDING`、之后才提交（没有提交信号，所以随后 30 次扫描按 1 s，找到的行不计数）。
 
 <a id="兜底计数"></a>
 

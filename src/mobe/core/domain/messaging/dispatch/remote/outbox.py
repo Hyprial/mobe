@@ -7,11 +7,16 @@ while a row still waits for its peer, otherwise after 30 seconds. The timer need
 an actor as its target, so it reaches the remote workflow authority, whose turn
 only submits the next scan.
 
+The graph authority can answer "pending" under load and commit the row later,
+without a signal. After a write that ends without a certain result, the next 30
+timer scans therefore run one second apart, and rows they find are expected.
+
 Every writer of the table runs in the daemon and announces its rows, so the 30
 second scan should find none. A row it does find is logged as
 ``fallback_scan.rows_found``. A row counts only if the timer found it, it was
-never attempted (``attempted_at`` is 0), no daemon write is running or has ended
-since the previous scan began, and the previous scan left no new rows behind.
+never attempted (``attempted_at`` is 0), no daemon write is running, uncertain or
+has ended since the previous scan began, and the previous scan left no new rows
+behind.
 
 After a crash the engine calls the handler factory before it raises the
 generation, and it drops timers of the old generation. A scan started from the
@@ -28,6 +33,7 @@ import sqlite3
 import threading
 from typing import TYPE_CHECKING, Any
 
+from mobe.identity import PacError
 from mobe.kernel import AdmissionResult, EffectCompleted, EffectRequest
 from mobe.core.domain.pac.interface import PacGraphStore
 
@@ -37,6 +43,7 @@ if TYPE_CHECKING:
 _LOOP = "pac-remote-outcomes"
 _RETRY_SECONDS = 1.0
 _FALLBACK_SECONDS = 30.0
+_UNCERTAIN_SCANS = 30
 _PAGE = 32
 
 
@@ -76,6 +83,7 @@ class RemoteOutbox:
         self._token = self._jobs = 0
         self._lock = threading.Lock()
         self._writing = self._writes = self._writes_scanned = 0
+        self._uncertain_scans = 0
         self._left_behind = False
         self._total = 0
         self._lane = actor_host.effect_lane(
@@ -92,15 +100,20 @@ class RemoteOutbox:
     def writing(self) -> Iterator[OutboxWrite]:
         """Cover one daemon write, then ask for a scan unless it left nothing to return."""
 
-        write = OutboxWrite()
+        write, uncertain = OutboxWrite(), False
         with self._lock:
             self._writing += 1
         try:
             yield write
+        except BaseException as error:
+            uncertain = not isinstance(error, PacError) or error.code == "PAC_GRAPH_PENDING"
+            raise
         finally:
             with self._lock:
                 self._writing -= 1
                 self._writes += 1
+                if uncertain:
+                    self._uncertain_scans = _UNCERTAIN_SCANS
             if not write.settled:
                 self.rows_written()
 
@@ -173,6 +186,9 @@ class RemoteOutbox:
 
         with self._lock:
             known, self._writes_scanned = self._writes_scanned, self._writes
+            uncertain = self._uncertain_scans > 0
+            if by_timer and uncertain:
+                self._uncertain_scans -= 1
         try:
             rows = self._pending_rows()
         except (OSError, sqlite3.Error):
@@ -194,12 +210,14 @@ class RemoteOutbox:
         more = full and not rows[-1][1]
         expected, self._left_behind = self._left_behind, more or bool(failed)
         with self._lock:
-            expected = expected or bool(self._writing) or self._writes != known
+            expected = expected or uncertain or bool(self._writing) or self._writes != known
+            waiting = self._uncertain_scans > 0
         if by_timer and not expected:
             self._report(sum(not attempted_at for _request, attempted_at in rows))
         if more and settled:
             return 0.0
-        return _RETRY_SECONDS if full or settled < len(rows) else _FALLBACK_SECONDS
+        waiting = waiting or full or settled < len(rows)
+        return _RETRY_SECONDS if waiting else _FALLBACK_SECONDS
 
     def _pending_rows(self) -> list[tuple[str, int]]:
         store = PacGraphStore(self._database, read_only=True)
