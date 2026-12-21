@@ -179,6 +179,7 @@ class ForwardingControllerAuthority:
         self._capacity = capacity
         self._guard = threading.Lock()
         self._pending: dict[str, _SidecarReply] = {}
+        self._tail_status: _SidecarReply | None = None
         self._closed = False
         self._close_guard = threading.Lock()
         self._close_command = _CloseSidecar(uuid.uuid4().hex)
@@ -190,7 +191,7 @@ class ForwardingControllerAuthority:
             ActorSpec(
                 name="forwarding-sidecar-io",
                 handler_factory=lambda: self._receive,
-                mailbox_capacity=capacity + 1,
+                mailbox_capacity=capacity + 2,
                 supervision_profile="external_io",
             )
         )
@@ -270,11 +271,16 @@ class ForwardingControllerAuthority:
     def _admit(
         self, command: object, operation_id: str, *, service: bool, closing: bool
     ) -> _SidecarReply:
+        """Reserve a status slot before close. Only share adjacent polls at saturation."""
         reply = _SidecarReply()
+        polling = isinstance(command, _StatusSidecar)
         with self._guard:
             if closing and self._close_reply is not None:
                 return self._close_reply
-            if not closing and (self._close_reply is not None or len(self._pending) >= self._capacity):
+            if polling and self._tail_status is not None and len(self._pending) > self._capacity:
+                return self._tail_status
+            limit = self._capacity + 1 if polling else self._capacity
+            if not closing and (self._close_reply is not None or len(self._pending) >= limit):
                 if service:
                     raise ServiceControlError(
                         ipc_errors.SERVICE_UNAVAILABLE,
@@ -293,6 +299,7 @@ class ForwardingControllerAuthority:
                 raise ForwardingSidecarError(
                     f"forwarding sidecar I/O admission {admitted.value}"
                 )
+            self._tail_status = reply if polling else None
             if closing:
                 self._close_reply = reply
             return reply
@@ -484,6 +491,8 @@ class ForwardingControllerAuthority:
         with self._guard:
             reply = self._pending.pop(command.operation_id, None)  # type: ignore[attr-defined]
             if reply is not None:
+                if isinstance(command, _StatusSidecar) and self._tail_status is reply:
+                    self._tail_status = None
                 reply.value = value
                 reply.error = error
                 reply.ready.set()
@@ -491,7 +500,7 @@ class ForwardingControllerAuthority:
     def status(self) -> tuple[tuple[str, ...], dict[str, str]]:
         result = self._call(_StatusSidecar(uuid.uuid4().hex))
         assert isinstance(result, tuple)
-        return result
+        return result[0], dict(result[1])
 
     def map_peer(self, peer: str, address: str, slot: str, *, timeout: float | None = None) -> str:
         """Bind ``peer`` onto the fixed ``slot`` (protocol v7).
