@@ -35907,6 +35907,38 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "BLOCK_NOT_FOUND"
                         },
                         "data": {
@@ -36607,6 +36639,38 @@
                       "properties": {
                         "code": {
                           "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -38368,6 +38432,38 @@
                       "properties": {
                         "code": {
                           "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -41900,6 +41996,38 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -42450,6 +42578,38 @@
                       "properties": {
                         "code": {
                           "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -43122,6 +43282,38 @@
                       "properties": {
                         "code": {
                           "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -43913,6 +44105,38 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -44356,6 +44580,38 @@
                       "properties": {
                         "code": {
                           "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -44898,6 +45154,38 @@
                       "properties": {
                         "code": {
                           "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "commitState"
+                          ],
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -60147,6 +60435,13 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "commitState": {
+                              "description": "saved: the write is stored and only its follow-up work was cut short.",
+                              "enum": [
+                                "unknown",
+                                "saved"
+                              ]
+                            },
                             "messageId": {
                               "type": "string"
                             },
@@ -60154,10 +60449,7 @@
                               "type": "string"
                             }
                           },
-                          "required": [
-                            "target",
-                            "messageId"
-                          ],
+                          "required": [],
                           "type": "object"
                         },
                         "message": {
@@ -148188,6 +148480,26 @@
           "description": "the stored state cannot be read or written now; retry the same call"
         },
         {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
+        },
+        {
           "code": "BLOCK_NOT_FOUND",
           "dataSchema": {
             "additionalProperties": false,
@@ -148587,6 +148899,26 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the group document cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
         }
       ],
       "httpBinding": {
@@ -149734,6 +150066,26 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the group document cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
         }
       ],
       "httpBinding": {
@@ -151946,6 +152298,26 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the group document cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
         }
       ],
       "httpBinding": {
@@ -152378,6 +152750,26 @@
           "description": "the stored state cannot be read or written now; retry the same call"
         },
         {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
+        },
+        {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "the caller is not authorized for this block operation"
@@ -152694,6 +153086,26 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the group document cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
         }
       ],
       "httpBinding": {
@@ -153184,6 +153596,26 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the group document cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
         }
       ],
       "httpBinding": {
@@ -153598,6 +154030,26 @@
           "description": "the stored state cannot be read or written now; retry the same call"
         },
         {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
+        },
+        {
           "code": "CONVERSATION_NOT_FOUND",
           "dataSchema": {
             "additionalProperties": false,
@@ -153927,6 +154379,26 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
         },
         {
           "code": "CONVERSATION_NOT_FOUND",
@@ -166050,6 +166522,26 @@
             "type": "object"
           },
           "description": ""
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              }
+            },
+            "required": [
+              "commitState"
+            ],
+            "type": "object"
+          },
+          "description": "the write may or may not be saved; read the conversation before writing again"
         }
       ],
       "httpBinding": null,
@@ -166592,6 +167084,13 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "commitState": {
+                "description": "saved: the write is stored and only its follow-up work was cut short.",
+                "enum": [
+                  "unknown",
+                  "saved"
+                ]
+              },
               "messageId": {
                 "type": "string"
               },
@@ -166599,13 +167098,10 @@
                 "type": "string"
               }
             },
-            "required": [
-              "target",
-              "messageId"
-            ],
+            "required": [],
             "type": "object"
           },
-          "description": ""
+          "description": "The message may or may not be stored.  A user delivery names target and messageId; a send to a group carries commitState."
         },
         {
           "code": "USER_DELIVERY_OVERLOADED",
@@ -217738,22 +218234,58 @@
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
           "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "messageId": {
-                "type": "string"
-              },
-              "target": {
-                "type": "string"
-              }
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
             },
-            "required": [
-              "target",
-              "messageId"
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "commitState": {
+                    "description": "saved: the write is stored and only its follow-up work was cut short.",
+                    "enum": [
+                      "unknown",
+                      "saved"
+                    ]
+                  }
+                },
+                "required": [
+                  "commitState"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "commitState": {
+                    "description": "saved: the write is stored and only its follow-up work was cut short.",
+                    "enum": [
+                      "unknown",
+                      "saved"
+                    ]
+                  },
+                  "messageId": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
             ],
+            "properties": {},
             "type": "object"
           },
-          "description": ""
+          "description": "the write may or may not be saved; read the conversation before writing again"
         },
         {
           "code": "SUMMARY_REQUIRED",

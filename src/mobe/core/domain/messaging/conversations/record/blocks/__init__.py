@@ -77,6 +77,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordEntry,
     RecordRef,
     RecordUnavailable,
+    record_failure,
 )
 from mobe.core.domain.messaging.conversations.record.kinds import parse_block_overlays
 from mobe.core.domain.messaging.conversations.record.owner import OWNER_HISTORY_SOURCE
@@ -571,7 +572,7 @@ class BlockStore:
                 self._on_commit(cell_id)
             return result
         except (OSError, StorageError, ValueError, KeyError) as error:
-            raise RecordUnavailable(str(getattr(error, "code", type(error).__name__))) from error
+            raise record_failure(error) from error
 
     def read(self, ref: RecordRef) -> RecordEntry | None:
         if not ref.path.endswith(SUFFIX):

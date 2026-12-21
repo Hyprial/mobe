@@ -46,6 +46,7 @@ from .conversations import (
     stable_agent_block_id,
     tags_for,
     thread_filtered,
+    unknown_commit_state,
     update_blocks,
 )
 from .conversations.groups.log import FeedReplyUnavailable
@@ -143,6 +144,7 @@ __all__ = [
     "stable_agent_block_id",
     "tags_for",
     "thread_filtered",
+    "unknown_commit_state",
     "update_blocks",
     "workflow_reminders",
 ]

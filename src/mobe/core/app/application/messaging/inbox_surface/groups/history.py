@@ -61,7 +61,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 
 from ..history import conversation_authority, history_answer
 from .members import caller_member_id, member_id_of
-from .requests import _existing_read, _not_member, _unavailable, group_log, read_for_member
+from .requests import _existing_read, _not_member, _unavailable, group_log, read_for_member, write_refused
 
 
 @dataclass(frozen=True)
@@ -274,8 +274,8 @@ def group_read_state(app: Any, method: str, params: dict[str, Any], trusted_orig
         result = _unread_item(app, cid, personal.read(viewer))
         del result["preview"]
         return result
-    except (StorageError, RecordUnavailable, OSError):
-        raise _unavailable() from None
+    except (StorageError, RecordUnavailable, OSError) as error:
+        raise write_refused(error, _unavailable()) from None
 
 
 __all__ = ["group_history", "group_read_state"]

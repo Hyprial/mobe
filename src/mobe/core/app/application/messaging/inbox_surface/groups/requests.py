@@ -61,6 +61,7 @@ from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     EMPTY_OVERLAYS,
     effective_can_publish,
+    unknown_commit_state,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, mint_group_id
 
@@ -97,6 +98,18 @@ def _unavailable() -> DaemonRequestError:
     )
 
 
+def write_refused(error: Exception, unavailable: DaemonRequestError) -> DaemonRequestError:
+    """The answer to a failed document write: an unknown outcome is never an ordinary failure."""
+
+    state = unknown_commit_state(error)
+    if state is None:
+        return unavailable
+    return ipc_errors.SubmitOutcomeUnknownError(
+        "the write may or may not be saved; read the conversation before writing again",
+        {"commitState": state},
+    )
+
+
 def _read(log: GroupLog, group_id: str) -> GroupRead:
     try:
         return log.read_status(group_id)
@@ -110,8 +123,8 @@ def _write_read(
     try:
         log.append(group_id, entries, feed_block_id=feed_block_id)
         return log.read_status(group_id)
-    except RecordUnavailable:
-        raise _unavailable() from None
+    except RecordUnavailable as error:
+        raise write_refused(error, _unavailable()) from None
 
 
 def _existing_read(log: GroupLog, group_id: str, *, complete: bool = False) -> tuple[GroupRead, GroupState]:
@@ -321,8 +334,8 @@ def within_group(app: Any, params: dict[str, Any], *, method: str, trusted_origi
     if child.state.created_by is None:
         try:
             child = log.associate(cid, gid, title, caller, _stamp(root.entries))
-        except RecordUnavailable:
-            raise _unavailable() from None
+        except RecordUnavailable as error:
+            raise write_refused(error, _unavailable()) from None
     if child.pending:
         raise _unavailable()
     if child.group_id != gid or child.state.title != title:
@@ -455,4 +468,4 @@ def fold_group_values(
     return entries, root.state if root_id is not None else fold_group(entries)
 
 
-__all__ = ["add_member", "create_group", "fold_group_values", "get_group", "group_log", "read_group_for_blocks", "remove_member", "within_group"]
+__all__ = ["add_member", "create_group", "fold_group_values", "get_group", "group_log", "read_group_for_blocks", "remove_member", "within_group", "write_refused"]

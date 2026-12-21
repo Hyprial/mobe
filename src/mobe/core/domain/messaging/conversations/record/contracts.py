@@ -64,6 +64,13 @@ Decision notes (plan slice S2, owner ruling 2026-11-17):
   field accepts any non-empty reason (another device may write a reason
   this one does not know) and refuses a line that has both a body and a
   reason, or a reason without ``redacted``.
+
+Decision notes (slice #1550, 2026-12-21):
+
+- ``RecordOutcomeUnknown`` is a ``RecordUnavailable`` whose write may be on
+  disk.  Code that retries later by entry id treats both the same; an
+  application answer must not, so ``unknown_commit_state`` tells them apart
+  for a storage error and for a record error alike.
 """
 
 from __future__ import annotations
@@ -86,6 +93,8 @@ from mobe.core.domain.messaging.delivery.ports import (
     InteractionRow,
     is_sha256_hex,
 )
+from mobe.core.runtime.ports import StorageError
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 from mobe.kernel import (
     ADAPTER_URI_PREFIX,
     MessageClass,
@@ -111,6 +120,33 @@ DEFAULT_MESSAGE_CLASS = MessageClass.INTERACTION.value
 
 class RecordUnavailable(Exception):
     """The record store cannot be reached now; the row is retried later."""
+
+
+class RecordOutcomeUnknown(RecordUnavailable):
+    """The record write may or may not be on disk."""
+
+    def __init__(self, commit_state: str) -> None:
+        super().__init__(SUBMIT_OUTCOME_UNKNOWN)
+        self.commit_state = commit_state
+
+
+def unknown_commit_state(error: Exception) -> str | None:
+    """What is known of a commit whose outcome is unknown; None for every other error."""
+
+    if isinstance(error, RecordOutcomeUnknown):
+        return error.commit_state
+    if isinstance(error, StorageError) and error.code == SUBMIT_OUTCOME_UNKNOWN:
+        return str(error.details.get("commitState") or "unknown")
+    return None
+
+
+def record_failure(error: Exception) -> RecordUnavailable:
+    """The record error for a failed store call."""
+
+    state = unknown_commit_state(error)
+    if state is not None:
+        return RecordOutcomeUnknown(state)
+    return RecordUnavailable(str(getattr(error, "code", type(error).__name__)))
 
 
 def pair_endpoint(address: object) -> str | None:
@@ -360,6 +396,7 @@ __all__ = [
     "RecordDraft",
     "RecordEntry",
     "RecordRef",
+    "RecordOutcomeUnknown",
     "RecordUnavailable",
     "Redaction",
     "RetentionFor",
@@ -370,4 +407,6 @@ __all__ = [
     "conversation_pair_key",
     "entry_key",
     "pair_endpoint",
+    "record_failure",
+    "unknown_commit_state",
 ]

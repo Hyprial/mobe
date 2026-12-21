@@ -12,7 +12,7 @@ from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACT
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, read_blocks, update_blocks,
 )
-from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable
+from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable, record_failure
 from mobe.core.domain.messaging.conversations.record.kinds import (
     BlockOverlays,
     EMPTY_OVERLAYS,
@@ -38,10 +38,6 @@ class GroupPlacement(Protocol):
 def _require_group(group_id: str) -> None:
     if not isinstance(group_id, str) or not is_group_id_segment(group_id):
         raise ValueError(f"not a group conversation id: {group_id!r}")
-
-
-def _unavailable(error: Exception) -> RecordUnavailable:
-    return RecordUnavailable(str(getattr(error, "code", type(error).__name__)))
 
 
 @dataclass(frozen=True)
@@ -165,7 +161,7 @@ class GroupLog:
         except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
-            raise _unavailable(error) from error
+            raise record_failure(error) from error
 
     def associate(self, conversation_id: str, group_id: str, title: str, creator: str, at: int) -> GroupRead:
         """Write only immutable conversation metadata. Membership lives in the root."""
@@ -194,7 +190,7 @@ class GroupLog:
         except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:
-            raise _unavailable(error) from error
+            raise record_failure(error) from error
 
     def groups(self) -> tuple[str, ...]:
         """Every group id a readable home has a file for; raises ``RecordUnavailable``."""
@@ -211,7 +207,7 @@ class GroupLog:
         except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
-            raise _unavailable(error) from error
+            raise record_failure(error) from error
         return tuple(sorted(found))
 
     def append(
@@ -229,7 +225,7 @@ class GroupLog:
         except (RecordUnavailable, FeedReplyUnavailable, self.MembershipChanged, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
-            raise _unavailable(error) from error
+            raise record_failure(error) from error
 
     def _append(
         self, group_id: str, entries: Sequence[GroupEntry], feed_block_id: str | None,

@@ -16,6 +16,8 @@ with a group id.  Group posts over HTTP must not move a byte of any of these.
 ``kind``（``message`` | ``recap``）与 ``tags``，必填键与直发行为不变，摘要随之更新。
 2026-12-16（KP-463）：HTTP 单目标允许已核验的远端成员 UID，保留 Agent 地址和身份注入规则。
 2026-12-20（#1308）：操作与方法均声明 90 秒时限，成员核验和派发共享该时限。
+2026-12-21（#1550）：``SUBMIT_OUTCOME_UNKNOWN`` 的错误数据增加 ``commitState``，``target`` 与
+``messageId`` 改为可选（群发送两者皆无），请求与成功结果不变，摘要随之更新。
 """
 
 from __future__ import annotations
@@ -34,8 +36,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "4b85876556e5295ba03df74d42f439629f7808f0ac7d637df85b3f9f2c638341"
-METHOD_ENTRY_SHA256 = "14515d86b28eb1585fa71dbbf0969982831efd6cacddeaf2d32efd26704c9811"
+OPERATION_SHA256 = "6f0bb833369205448384f78bc6ecc6dbadac0eb6ceb66370ea7185b452ab9679"
+METHOD_ENTRY_SHA256 = "96a59e05049edde84563d8457e1de2439ff00574f6eaf28c4a6bea47ac728728"
 KEY = "direct-http-pin-key-0001"
 
 

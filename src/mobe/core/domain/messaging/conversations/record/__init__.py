@@ -19,6 +19,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     conversation_key,
     conversation_pair_key,
     entry_key,
+    unknown_commit_state,
 )
 from mobe.core.domain.messaging.conversations.record.recorder import (
     ConversationRecorder,
@@ -56,4 +57,5 @@ __all__ = [
     "entry_key",
     "no_redaction",
     "retry_delay_s",
+    "unknown_commit_state",
 ]
