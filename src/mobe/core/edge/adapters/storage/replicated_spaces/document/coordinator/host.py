@@ -41,6 +41,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Sequence
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, NodeRef
+from mobe.core.edge.adapters.storage.replicated_spaces.document.journal import described
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Pending
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
@@ -218,10 +219,12 @@ class StateDispatch:
                 self._publish_snapshots(space_id, registry, operation)
             except BaseException as exc:
                 registry.snapshots = {}
-                self._log("warn", "orgfs.snapshots.publish-failed", spaceId=space_id, error=str(exc))
+                self._log("warn", "orgfs.snapshots.publish-failed", spaceId=space_id, error=described(exc))
             finally:
-                self._deliver_changes(space_id)
-                registry.end_command()
+                try:
+                    self._deliver_changes(space_id)
+                finally:
+                    registry.end_command()
 
 
 class AdmissionViewOf:

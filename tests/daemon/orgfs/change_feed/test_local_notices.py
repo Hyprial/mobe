@@ -229,7 +229,7 @@ def test_an_abandoned_join_leaves_nothing_behind_in_the_watch(node: Node, space_
     watch = node.fs.watch_documents("conversations/", sink)
     state = {key: value for key, value in vars(watch).items() if key != "_feed"}
     node.fs.begin_join(joining)
-    assert calls == [(joining, None)]
+    assert calls == [(joining, None)] * 2
     assert node.fs.abandon_join(joining)
     assert {key: value for key, value in vars(watch).items() if key != "_feed"} == state
     assert joining not in node.fs._registries

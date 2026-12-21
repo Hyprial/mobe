@@ -12,8 +12,12 @@
 #   holds back.
 # - Recording runs after the store accepted the commit, so it never raises: a
 #   failure to record becomes a new generation.
-# - ``owed`` holds the watches whose sink raised.  It lives in the ledger, so a
-#   space that is abandoned leaves nothing behind in the watch.
+# - A sink may raise anything, cancellation included, and the commit it runs
+#   after is already saved: each call is caught by itself, the other watches are
+#   told, and a second attempt with "all" follows at once.  ``owed`` holds the
+#   watches whose second attempt failed too, until the space's next delivery.
+#   It lives in the ledger and holds them weakly, so neither an abandoned space
+#   nor a closed watch leaves anything behind.
 # - Delivery runs on the space worker inside the space lock, after the text
 #   snapshots are published.  A sink only counts and sets an event.
 # - A space enters the listing when its join is confirmed and leaves it when it
@@ -55,6 +59,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping
+from weakref import WeakSet
 
 from pycrdt import Doc, Map, Subscription
 
@@ -69,6 +74,15 @@ if TYPE_CHECKING:
 
 KEYS_PER_DOCUMENT = 1024
 KEYS_PER_SPACE = 16 * 1024
+
+
+def described(error: BaseException) -> str:
+    """The text of ``error``, or its type when it cannot be written out."""
+
+    try:
+        return str(error)
+    except BaseException:
+        return type(error).__name__
 
 
 class KeyLog:
@@ -181,7 +195,7 @@ class ChangeLedger:
         self.identity = object()
         self.generation = 0
         self.broken = False
-        self.owed: set[_Watch] = set()
+        self.owed: WeakSet[_Watch] = WeakSet()
         self._clear()
 
     def _clear(self) -> None:
@@ -351,7 +365,7 @@ class FacadeChanges(DocumentChanges):
 
     def _record_failed(self, space: _Space, ledger: ChangeLedger, error: Exception) -> None:
         ledger.renew()
-        self._log("warn", "orgfs.changes.record-failed", spaceId=space.info.space_id, error=str(error))
+        self._log("warn", "orgfs.changes.record-failed", spaceId=space.info.space_id, error=described(error))
 
     def _deliver_all(self, space_id: str) -> None:
         """Report a space that has just entered the listing or left it."""
@@ -374,7 +388,7 @@ class FacadeChanges(DocumentChanges):
             ledger.renew()
         ledger.broken = registry.broken
         everything, found, documents = ledger.take()
-        if not (everything or found or documents or ledger.owed):
+        if not (everything or found or documents or len(ledger.owed)):
             return
         paths: frozenset[str] | None = None
         if not everything and space is not None:
@@ -396,15 +410,15 @@ class FacadeChanges(DocumentChanges):
             seen = frozenset(path for path in paths if path.startswith(watch.prefix))
             if not seen:
                 return
-        for notice in (seen, None) if seen is not None else (None,):
+        for notice in (seen, None):
             try:
                 watch.sink(space_id, notice)
-            except Exception as error:
+            except BaseException as error:
                 ledger.owed.add(watch)
-                self._log("warn", "orgfs.changes.sink-failed", spaceId=space_id, error=str(error))
+                self._log("warn", "orgfs.changes.sink-failed", spaceId=space_id, error=described(error))
             else:
                 ledger.owed.discard(watch)
                 return
 
 
-__all__ = ["BlockJournal", "ChangeLedger", "DocumentFeed", "FacadeChanges"]
+__all__ = ["BlockJournal", "ChangeLedger", "DocumentFeed", "FacadeChanges", "described"]
