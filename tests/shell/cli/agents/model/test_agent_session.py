@@ -16,11 +16,12 @@ COMMANDS = (
     (["agent", "model", "configure", "worker", "--model", "m", "--harness", "jev",
       "--binding-revision", "0", "--cell-revision", "1", "--operation-id", "op-1", "--json"], "agent.model.configure"),
     (["agent", "destroy", "worker", "--yes", "--json"], "agent.destroy.preview"),
+    (["agent", "reset", "worker", "--yes", "--json"], "agent.reset.preview"),
 )
 
 
 @pytest.mark.parametrize("variable", WORKER_ENV)
-@pytest.mark.parametrize("command,method", COMMANDS, ids=["configure", "destroy"])
+@pytest.mark.parametrize("command,method", COMMANDS, ids=["configure", "destroy", "reset"])
 def test_an_agent_session_reaches_the_daemon(monkeypatch, variable, command, method):
     for name in WORKER_ENV:
         monkeypatch.delenv(name, raising=False)
