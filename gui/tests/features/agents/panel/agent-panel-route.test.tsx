@@ -80,6 +80,9 @@ describe('agents route module in the shell', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加本机模型账号' }));
     const box = await screen.findByRole('dialog', { name: '添加本机模型账号' });
     const dialog = within(box);
+    const approve = await dialog.findByRole('button', { name: '允许并读取服务商' });
+    expect(dialog.queryByRole('button', { name: '添加供应商' })).toBeNull();
+    fireEvent.click(approve);
     expect(await dialog.findByRole('button', { name: '添加供应商' })).toBeVisible();
     expect(dialog.queryByRole('radio')).toBeNull();
     expect(box).not.toHaveTextContent(/AI 引擎|Harness|未安装/);

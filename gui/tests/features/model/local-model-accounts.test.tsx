@@ -25,6 +25,8 @@ const both: ProviderEntry = {
 
 function api(list: ProviderAccountsApi['list']): ProviderAccountsApi {
   return {
+    tools: { inspect: async ({ tool }) => ({ tool, state: 'installed', service: 'running', version: '0.1.6569',
+      automatic: false, compatibility: 'supported', platform: 'Darwin/arm64' }) },
     list,
     importKey: vi.fn(async () => undefined),
     beginLogin: vi.fn(async () => ({ operationId: 'op', state: 'waiting' as const, userCode: 'C', verificationUrl: null })),

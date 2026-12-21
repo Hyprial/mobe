@@ -24,7 +24,7 @@ function Guide({ tool }: { tool: Tool }) {
     : null;
 }
 
-function ToolRow({ tool, row, port, recheck, checking }: {
+export function ToolRow({ tool, row, port, recheck, checking }: {
   tool: Tool; row: Inspection | undefined; port: Tools; recheck: () => void; checking: boolean;
 }) {
   const [guide, setGuide] = useState(false);

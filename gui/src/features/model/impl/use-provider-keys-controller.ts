@@ -3,6 +3,7 @@
  * - The controller turns the provider port into `{model, actions}`. An action exists only when its port exists,
  *   so the view draws no control for an absent port; a call refused at runtime keeps the control and toasts
  *   through useNotifyUnavailable (§4.7).
+ * - Both reads can register or start Magpie. A failed list must not retry via the directory.
  * - Each list read pairs with `api.catalog` when admitted, sharing an AbortController and generation sequence
  *   so `entries` and `catalog` commit atomically from the same generation. `model.catalog` is `undefined` when
  *   the port lacks `catalog`, `null` while pending or when catalog/list read fails, and the validated object on
@@ -162,7 +163,10 @@ function observeSwitchResult(
   return key.enabled === target.enabled ? 'matched' : 'unchanged';
 }
 
-export function useProviderKeysController(api: ProviderAccountsApi): {
+export function useProviderKeysController(
+  api: ProviderAccountsApi,
+  beforeRead?: (signal: AbortSignal) => Promise<boolean>,
+): {
   readonly model: ProviderKeysViewModel;
   readonly actions: ProviderKeysActions;
 } {
@@ -203,24 +207,23 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
     notifyUnavailable(refusalSubject(failure.action), refusal ?? { code: failure.code });
   }, [notifyUnavailable]);
 
-  const refresh = useCallback((reveal?: string): Promise<readonly ProviderEntry[] | null> => {
+  const refresh = useCallback(async (reveal?: string): Promise<readonly ProviderEntry[] | null> => {
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
     const mine = ++sequence.current;
     refreshingRef.current = true;
     setRefreshing(true);
-    const listPromise = api.list(controller.signal);
-    const catalogPromise = api.catalog
-      ? api.catalog(controller.signal).then(
-          (value) => ({ ok: true as const, value }),
-          () => ({ ok: false as const }),
-        )
-      : null;
-
-    return listPromise.then(
+    if (beforeRead && (!await beforeRead(controller.signal) || controller.signal.aborted)) return null;
+    return api.list(controller.signal).then(
       async (next) => {
-        const catalogOutcome = catalogPromise ? await catalogPromise : null;
+        if (mine !== sequence.current) return null;
+        const catalogOutcome = api.catalog
+          ? await api.catalog(controller.signal).then(
+              (value) => ({ ok: true as const, value }),
+              () => ({ ok: false as const }),
+            )
+          : null;
         if (mine !== sequence.current) return null;
         setEntries(next);
         if (api.catalog) {
@@ -245,7 +248,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
         return null;
       },
     );
-  }, [api, refused]);
+  }, [api, beforeRead, refused]);
 
   useEffect(() => {
     void refresh();

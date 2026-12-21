@@ -218,21 +218,22 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
         .mockResolvedValueOnce(DECLARED_CATALOG),
     });
     const { get } = mountController(api);
+    expect(api.catalog).not.toHaveBeenCalled();
+    await act(async () => { firstList.resolve([EXAMPLE_ENTRY]); });
+    expect(api.catalog).toHaveBeenCalledTimes(1);
 
     act(() => { get().actions.onRefresh(); });
     await waitFor(() => expect(get().model.gateway).toBe('running'));
     expect(get().model.providers[0]?.enabled).toBe(false);
     expect(get().model.catalog).toEqual(emptyCatalog);
 
-    await act(async () => {
-      firstList.resolve([EXAMPLE_ENTRY]);
-      firstCatalog.resolve(DECLARED_CATALOG);
-    });
+    await act(async () => { firstCatalog.resolve(DECLARED_CATALOG); });
     expect(get().model.providers[0]?.enabled).toBe(false);
     expect(get().model.catalog).toEqual(emptyCatalog);
 
     act(() => { get().actions.onRefresh(); });
     await waitFor(() => expect(get().model.gateway).toBe('read-failed'));
+    expect(api.catalog).toHaveBeenCalledTimes(2);
     expect(get().model.catalog).toBeNull();
     act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: true }); });
     expect(api.setEnabled).not.toHaveBeenCalled();
@@ -262,16 +263,17 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
 
     await act(async () => { writeGate.resolve(undefined); });
     await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
-    expect(api.catalog).toHaveBeenCalledTimes(2);
+    expect(api.catalog).toHaveBeenCalledTimes(1);
     expect(get().model.switchBusy).toBe(true);
 
     act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: true }); });
     expect(api.setEnabled).toHaveBeenCalledTimes(1);
 
-    await act(async () => {
-      postListGate.resolve([{ ...EXAMPLE_ENTRY, enabled: false }]);
-      postCatalogGate.resolve(DECLARED_CATALOG);
-    });
+    await act(async () => { postListGate.resolve([{ ...EXAMPLE_ENTRY, enabled: false }]); });
+    expect(api.catalog).toHaveBeenCalledTimes(2);
+    expect(get().model.switchBusy).toBe(true);
+    expect(get().model.providers[0]?.enabled).toBe(true);
+    await act(async () => { postCatalogGate.resolve(DECLARED_CATALOG); });
     await waitFor(() => expect(get().model.switchBusy).toBe(false));
     expect(get().model.providers[0]?.enabled).toBe(false);
     expect(screen.getByText('已停用。')).toBeInTheDocument();

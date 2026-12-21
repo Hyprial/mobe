@@ -1,0 +1,171 @@
+import { act, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import type { UserProviderToolsInspectResult } from '../../../src/client/generated/types';
+import { LocalModelAccounts, ProviderRequestError, type ProviderAccountsApi } from '../../../src/features/model';
+import { renderWithNotifications } from '../../support/notify-harness';
+
+function inspection(service: UserProviderToolsInspectResult['service']): UserProviderToolsInspectResult {
+  return { tool: 'magpie', state: 'installed', service, version: '0.1.6569', automatic: false,
+    compatibility: 'supported', platform: 'Darwin/arm64' };
+}
+
+function accounts(service: UserProviderToolsInspectResult['service']) {
+  return {
+    tools: { inspect: vi.fn(async () => inspection(service)) },
+    list: vi.fn<ProviderAccountsApi['list']>().mockResolvedValue([]),
+    catalog: vi.fn(async () => ({ choices: [], capabilities: [] })),
+    importKey: vi.fn(async () => undefined),
+  };
+}
+
+const approval = () => screen.findByRole('button', { name: '允许并读取服务商' });
+const empty = () => screen.findByText('还没有本机模型账号');
+
+describe('model account reads that can register or start Magpie', () => {
+  it.each([['unregistered', '未注册'], ['stopped', '未启动'], ['unknown', '状态未知']] as const)(
+    'inspects %s and requires a deliberate action before either gateway read', async (service, detail) => {
+      const api = accounts(service);
+      const user = userEvent.setup();
+      renderWithNotifications(<LocalModelAccounts api={api} />);
+      const allow = await approval();
+      expect(api.tools.inspect).toHaveBeenCalledWith({ tool: 'magpie' });
+      expect(document.body).toHaveTextContent(detail);
+      expect(document.body).toHaveTextContent('启动');
+      expect(api.list).not.toHaveBeenCalled();
+      expect(api.catalog).not.toHaveBeenCalled();
+      await user.dblClick(allow);
+      expect(await empty()).toBeVisible();
+      expect(api.list).toHaveBeenCalledTimes(1);
+      expect(api.catalog).toHaveBeenCalledTimes(1);
+      expect(api.importKey).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not assume that an older connection without inspection already has a running service', async () => {
+    const api = accounts('running');
+    const user = userEvent.setup();
+    renderWithNotifications(<LocalModelAccounts api={{ ...api, tools: undefined }} />);
+    const allow = await approval();
+    expect(document.body).toHaveTextContent('无法检测');
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.catalog).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '自动安装' })).toBeNull();
+    await user.click(allow);
+    expect(await empty()).toBeVisible();
+  });
+
+  it('does not ask for a running service', async () => {
+    const api = accounts('running');
+    renderWithNotifications(<LocalModelAccounts api={api} />);
+    expect(await empty()).toBeVisible();
+    expect(api.tools.inspect).toHaveBeenCalledTimes(1);
+    expect(api.list).toHaveBeenCalledTimes(1);
+    expect(api.catalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry a failed registration through the catalog or carry approval to recheck', async () => {
+    const api = accounts('unregistered');
+    api.list.mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'not-dispatched'));
+    const user = userEvent.setup();
+    renderWithNotifications(<LocalModelAccounts api={api} />);
+    await user.click(await approval());
+    const error = await screen.findByRole('alert');
+    expect(error).toHaveTextContent('Magpie');
+    expect(api.catalog).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '重新检查' }));
+    expect(await approval()).toBeVisible();
+    expect(api.list).toHaveBeenCalledTimes(1);
+    expect(api.catalog).not.toHaveBeenCalled();
+    api.tools.inspect.mockResolvedValue(inspection('running'));
+    await user.click(screen.getByRole('button', { name: '重新检查' }));
+    expect(await empty()).toBeVisible();
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(api.catalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks again after an inspection error without dispatching either account read', async () => {
+    const api = accounts('running');
+    api.tools.inspect.mockRejectedValueOnce(new Error('private diagnostic'));
+    const user = userEvent.setup();
+    renderWithNotifications(<LocalModelAccounts api={api} />);
+    expect(await screen.findByText(/检测失败/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent('private diagnostic');
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.catalog).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '重新检查' }));
+    expect(await empty()).toBeVisible();
+  });
+
+  it('never treats an inspection for a different tool as proof Magpie is running', async () => {
+    const api = accounts('running');
+    api.tools.inspect.mockResolvedValueOnce({ ...inspection('running'), tool: 'codex' });
+    renderWithNotifications(<LocalModelAccounts api={api} />);
+    expect(await approval()).toBeVisible();
+    expect(screen.getByText('检测失败')).toBeVisible();
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.catalog).not.toHaveBeenCalled();
+  });
+
+  it('discards an inspection that finishes after leaving the account page', async () => {
+    const api = accounts('running');
+    let finish!: () => void;
+    api.tools.inspect.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(inspection('running'));
+    }));
+    const view = renderWithNotifications(<LocalModelAccounts api={api} />);
+    await waitFor(() => expect(api.tools.inspect).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await act(async () => { finish(); });
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.catalog).not.toHaveBeenCalled();
+  });
+
+  it('hides the previous device during a slow check and after a failed read of the new device', async () => {
+    const a = accounts('running');
+    const b = accounts('running');
+    a.list.mockResolvedValue([{ provider: 'previous-device', keys: [], accounts: [], enabled: true }]);
+    let finish!: () => void;
+    b.tools.inspect.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(inspection('running'));
+    }));
+    b.list.mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'not-dispatched'));
+    const user = userEvent.setup();
+    function Switch() {
+      const [api, setApi] = useState(a);
+      return <><button onClick={() => setApi(b)}>切换连接</button><LocalModelAccounts api={api} /></>;
+    }
+    renderWithNotifications(<Switch />);
+    expect(await screen.findByText('previous-device')).toBeVisible();
+    await user.click(screen.getByText('切换连接'));
+    expect(screen.queryByText('previous-device')).toBeNull();
+    expect(b.list).not.toHaveBeenCalled();
+    await act(async () => { finish(); });
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.queryByText('previous-device')).toBeNull();
+    expect(b.catalog).not.toHaveBeenCalled();
+  });
+
+  it('drops old approval and a late account read when the connection changes', async () => {
+    const a = accounts('stopped');
+    const b = accounts('unregistered');
+    let resolve!: (value: []) => void;
+    a.list.mockImplementationOnce(() => new Promise<[]>(done => { resolve = done; }));
+    const user = userEvent.setup();
+    function Switch() {
+      const [api, setApi] = useState(a);
+      return <><button onClick={() => setApi(b)}>换设备</button><LocalModelAccounts api={api} /></>;
+    }
+    renderWithNotifications(<Switch />);
+    await user.click(await approval());
+    await waitFor(() => expect(a.list).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByText('换设备'));
+    await act(async () => { resolve([]); });
+    expect(await approval()).toBeVisible();
+    expect(document.body).toHaveTextContent('未注册');
+    expect(a.catalog).not.toHaveBeenCalled();
+    expect(b.list).not.toHaveBeenCalled();
+    expect(b.catalog).not.toHaveBeenCalled();
+  });
+});

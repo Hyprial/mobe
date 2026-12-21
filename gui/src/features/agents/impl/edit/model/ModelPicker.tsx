@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon } from '../../../../../components/primitives';
 import type { UserProviderModelsResult } from '../../../../../client/generated/types';
-import { ProviderIcon } from '../../../../model';
+import { GatewayConsent, ProviderIcon, useGatewayConsent, type ProviderAccountsApi } from '../../../../model';
 import { INVALID_CATALOG, describeCatalogFailure } from './failure';
 import type { AgentModelHarness, HarnessModelPorts } from '../../api/model-binding';
 import './model-picker.css';
@@ -10,6 +10,7 @@ type Model = UserProviderModelsResult['models'][number];
 
 interface Props {
   readonly harness: AgentModelHarness;
+  readonly tools?: ProviderAccountsApi['tools'];
   readonly current: string;
   readonly read: HarnessModelPorts['readModelChoices'];
   readonly onPick: (model: string) => void;
@@ -36,7 +37,7 @@ function validChoices(rows: Model[] | undefined, harness: AgentModelHarness): bo
     && new Set(rows.map(({ id }) => id)).size === rows.length;
 }
 
-export function ModelPicker({ harness, current, read, onPick, onConfigure }: Props) {
+export function ModelPicker({ harness, current, read, tools, onPick, onConfigure }: Props) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -46,11 +47,15 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
   const [models, setModels] = useState<Model[] | null>();
   const [failure, setFailure] = useState('');
   const [partial, setPartial] = useState(false);
+  const { check, pending } = useGatewayConsent(tools, harness);
   useEffect(() => {
     if (!read || !open) return;
+    setModels(undefined);
     const controller = new AbortController();
     const { signal } = controller;
-    read(harness, signal).then((result) => {
+    check(signal).then(async allowed => {
+      if (!allowed || signal.aborted) return;
+      const result = await read(harness, signal);
       if (signal.aborted) return;
       const valid = validChoices(result?.models, harness);
       setFailure(valid ? '' : INVALID_CATALOG);
@@ -62,7 +67,7 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
       setModels(null);
     });
     return () => controller.abort();
-  }, [read, open, harness, attempt]);
+  }, [read, open, harness, attempt, check]);
 
   const close = () => {
     setOpen(false);
@@ -98,7 +103,7 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
     grouped.get(key)?.push(item);
   }
   return (
-    <div className="member-model">
+    <div className="member-model" onKeyDown={open ? handleKey : undefined}>
       <label className="agent-edit__label" htmlFor={id}>模型</label>
       <Button variant="ghost" size="sm"
         type="button" id={id} ref={trigger} className="member-model__trigger"
@@ -110,15 +115,16 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
       </Button>
       {!read && <p>当前连接不提供模型目录。</p>}
       {open && (
-        <div id={id + '-list'} className="member-model__picker" onKeyDown={handleKey}>
-          <input
+        <div id={id + '-list'} className="member-model__picker">
+          {models && models.length > 0 && <input
             ref={(input) => { if (input && !input.value && document.activeElement === trigger.current) input.focus(); }}
             className="ui-native-control" type="search" aria-label="筛选可用模型" autoComplete="off"
             placeholder="筛选模型或供应商" value={query} onChange={(e) => setQuery(e.target.value)}
-          />
-          {models === undefined ? <p role="status">正在读取模型目录</p>
-            : models === null ? <p role="alert">模型目录读取失败：{failure}。</p>
-              : models.length === 0 ? <p>当前引擎没有可用模型。</p> : (
+          />}
+          {pending ? <GatewayConsent pending={pending} onRecheck={() => setAttempt(n => n + 1)} />
+            : models === undefined ? <p role="status">正在读取模型目录</p>
+              : models === null ? <p role="alert">模型目录读取失败：{failure}。</p>
+                : models.length === 0 ? <p>当前引擎没有可用模型。</p> : (
                 <>
                   {partial && <p role="status">部分服务商或模型的数据格式不符，已跳过。</p>}
                   {current && !models.some((item) => item.id === current) && <p>当前选择已不在可用目录中，请重新选择。</p>}

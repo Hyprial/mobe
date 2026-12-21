@@ -222,7 +222,10 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await open('device', page.locator('.device-row button').first(), deviceReads);
         await button('本机模型账号').waitFor();
         await check();
-        await open('providers', button('本机模型账号'));
+        await open('account-consent', button('本机模型账号'));
+        await button('允许并读取服务商').waitFor();
+        await check();
+        await open('providers', button('允许并读取服务商'), ['user.provider.list', 'user.provider.catalog']);
         await page.locator('.model-providers').getByText(token, { exact: true }).first().waitFor();
         await check();
         await open('device', button('返回设备页'), deviceReads);
@@ -263,7 +266,10 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await check();
         await open('harness', page.locator('.agent-edit__group .ui-list-row').first());
         await check();
-        await open('model', page.locator('.member-model__trigger'));
+        await open('model-consent', page.locator('.member-model__trigger'));
+        await button('允许并读取模型').waitFor();
+        await check();
+        await open('model', button('允许并读取模型'), ['user.provider.models']);
         await page.locator('.member-model__item').filter({ hasText: token }).first().waitFor();
         await check();
         await open('edited', button('完成'));

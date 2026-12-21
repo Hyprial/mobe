@@ -113825,6 +113825,20 @@
                     "harness": "pi"
                   }
                 },
+                "claude": {
+                  "description": "Read models after gateway consent.",
+                  "summary": "claude",
+                  "value": {
+                    "harness": "claude"
+                  }
+                },
+                "codex": {
+                  "description": "Read models after gateway consent.",
+                  "summary": "codex",
+                  "value": {
+                    "harness": "codex"
+                  }
+                },
                 "denied": {
                   "description": "Only an admitted local operator may access accounts.",
                   "summary": "denied",
@@ -113865,6 +113879,12 @@
                   },
                   {
                     "harness": "pi"
+                  },
+                  {
+                    "harness": "codex"
+                  },
+                  {
+                    "harness": "claude"
                   },
                   {
                     "harness": "pi"
@@ -113935,6 +113955,42 @@
                         }
                       ],
                       "partial": true
+                    },
+                    {
+                      "models": [
+                        {
+                          "id": "group/work",
+                          "kind": "group",
+                          "name": "Work"
+                        },
+                        {
+                          "context": 8192,
+                          "icon": "deepseek-color",
+                          "id": "example/demo",
+                          "kind": "model",
+                          "label": "Example API",
+                          "name": "Demo",
+                          "provider": "example"
+                        }
+                      ]
+                    },
+                    {
+                      "models": [
+                        {
+                          "id": "group/work",
+                          "kind": "group",
+                          "name": "Work"
+                        },
+                        {
+                          "context": 8192,
+                          "icon": "deepseek-color",
+                          "id": "example/demo",
+                          "kind": "model",
+                          "label": "Example API",
+                          "name": "Demo",
+                          "provider": "example"
+                        }
+                      ]
                     },
                     {
                       "models": []
@@ -114279,6 +114335,58 @@
                 }
               ],
               "partial": true
+            }
+          },
+          {
+            "description": "Read models after gateway consent.",
+            "kind": "success",
+            "name": "codex",
+            "params": {
+              "harness": "codex"
+            },
+            "result": {
+              "models": [
+                {
+                  "id": "group/work",
+                  "kind": "group",
+                  "name": "Work"
+                },
+                {
+                  "context": 8192,
+                  "icon": "deepseek-color",
+                  "id": "example/demo",
+                  "kind": "model",
+                  "label": "Example API",
+                  "name": "Demo",
+                  "provider": "example"
+                }
+              ]
+            }
+          },
+          {
+            "description": "Read models after gateway consent.",
+            "kind": "success",
+            "name": "claude",
+            "params": {
+              "harness": "claude"
+            },
+            "result": {
+              "models": [
+                {
+                  "id": "group/work",
+                  "kind": "group",
+                  "name": "Work"
+                },
+                {
+                  "context": 8192,
+                  "icon": "deepseek-color",
+                  "id": "example/demo",
+                  "kind": "model",
+                  "label": "Example API",
+                  "name": "Demo",
+                  "provider": "example"
+                }
+              ]
             }
           },
           {
@@ -115429,11 +115537,32 @@
                     "tool": "pi"
                   }
                 },
+                "claude": {
+                  "description": "Inspect the selected command-line tool.",
+                  "summary": "claude",
+                  "value": {
+                    "tool": "claude"
+                  }
+                },
+                "codex": {
+                  "description": "Inspect the selected command-line tool.",
+                  "summary": "codex",
+                  "value": {
+                    "tool": "codex"
+                  }
+                },
                 "denied": {
                   "description": "Only an admitted local operator may access accounts.",
                   "summary": "denied",
                   "value": {
                     "tool": "pi"
+                  }
+                },
+                "magpie-unregistered": {
+                  "description": "Magpie is installed without a user service.",
+                  "summary": "magpie-unregistered",
+                  "value": {
+                    "tool": "magpie"
                   }
                 },
                 "unavailable": {
@@ -115452,6 +115581,15 @@
                   },
                   {
                     "tool": "pi"
+                  },
+                  {
+                    "tool": "magpie"
+                  },
+                  {
+                    "tool": "codex"
+                  },
+                  {
+                    "tool": "claude"
                   },
                   {
                     "tool": "pi"
@@ -115492,6 +115630,33 @@
                       "state": "missing",
                       "tool": "pi",
                       "version": ""
+                    },
+                    {
+                      "automatic": false,
+                      "compatibility": "unknown",
+                      "platform": "Linux/x86_64",
+                      "service": "unregistered",
+                      "state": "installed",
+                      "tool": "magpie",
+                      "version": "0.1.6569"
+                    },
+                    {
+                      "automatic": false,
+                      "compatibility": "unknown",
+                      "platform": "Linux/x86_64",
+                      "service": "on-demand",
+                      "state": "installed",
+                      "tool": "codex",
+                      "version": "0.174.0"
+                    },
+                    {
+                      "automatic": false,
+                      "compatibility": "unknown",
+                      "platform": "Linux/x86_64",
+                      "service": "on-demand",
+                      "state": "installed",
+                      "tool": "claude",
+                      "version": "2.0.0"
                     }
                   ],
                   "properties": {
@@ -115793,6 +115958,57 @@
             "name": "unavailable",
             "params": {
               "tool": "pi"
+            }
+          },
+          {
+            "description": "Magpie is installed without a user service.",
+            "kind": "success",
+            "name": "magpie-unregistered",
+            "params": {
+              "tool": "magpie"
+            },
+            "result": {
+              "automatic": false,
+              "compatibility": "unknown",
+              "platform": "Linux/x86_64",
+              "service": "unregistered",
+              "state": "installed",
+              "tool": "magpie",
+              "version": "0.1.6569"
+            }
+          },
+          {
+            "description": "Inspect the selected command-line tool.",
+            "kind": "success",
+            "name": "codex",
+            "params": {
+              "tool": "codex"
+            },
+            "result": {
+              "automatic": false,
+              "compatibility": "unknown",
+              "platform": "Linux/x86_64",
+              "service": "on-demand",
+              "state": "installed",
+              "tool": "codex",
+              "version": "0.174.0"
+            }
+          },
+          {
+            "description": "Inspect the selected command-line tool.",
+            "kind": "success",
+            "name": "claude",
+            "params": {
+              "tool": "claude"
+            },
+            "result": {
+              "automatic": false,
+              "compatibility": "unknown",
+              "platform": "Linux/x86_64",
+              "service": "on-demand",
+              "state": "installed",
+              "tool": "claude",
+              "version": "2.0.0"
             }
           },
           {
@@ -214693,6 +214909,58 @@
           }
         },
         {
+          "description": "Read models after gateway consent.",
+          "kind": "success",
+          "name": "codex",
+          "params": {
+            "harness": "codex"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Read models after gateway consent.",
+          "kind": "success",
+          "name": "claude",
+          "params": {
+            "harness": "claude"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
+          }
+        },
+        {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
             "code": "LOCAL_OPERATOR_REQUIRED",
@@ -215541,6 +215809,57 @@
           "name": "unavailable",
           "params": {
             "tool": "pi"
+          }
+        },
+        {
+          "description": "Magpie is installed without a user service.",
+          "kind": "success",
+          "name": "magpie-unregistered",
+          "params": {
+            "tool": "magpie"
+          },
+          "result": {
+            "automatic": false,
+            "compatibility": "unknown",
+            "platform": "Linux/x86_64",
+            "service": "unregistered",
+            "state": "installed",
+            "tool": "magpie",
+            "version": "0.1.6569"
+          }
+        },
+        {
+          "description": "Inspect the selected command-line tool.",
+          "kind": "success",
+          "name": "codex",
+          "params": {
+            "tool": "codex"
+          },
+          "result": {
+            "automatic": false,
+            "compatibility": "unknown",
+            "platform": "Linux/x86_64",
+            "service": "on-demand",
+            "state": "installed",
+            "tool": "codex",
+            "version": "0.174.0"
+          }
+        },
+        {
+          "description": "Inspect the selected command-line tool.",
+          "kind": "success",
+          "name": "claude",
+          "params": {
+            "tool": "claude"
+          },
+          "result": {
+            "automatic": false,
+            "compatibility": "unknown",
+            "platform": "Linux/x86_64",
+            "service": "on-demand",
+            "state": "installed",
+            "tool": "claude",
+            "version": "2.0.0"
           }
         },
         {

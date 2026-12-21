@@ -133,11 +133,29 @@ def examples(action, params, result):
             ),
         ),
     ]
+    if action == "tools.inspect":
+        cases.append(MethodExample(
+            "magpie-unregistered", "success", "Magpie is installed without a user service.",
+            {"tool": "magpie"},
+            result={**result, "tool": "magpie", "state": "installed", "service": "unregistered",
+                    "version": "0.1.6569"},
+        ))
+        for tool in ("codex", "claude"):
+            cases.append(MethodExample(
+                tool, "success", "Inspect the selected command-line tool.", {"tool": tool},
+                result={**result, "tool": tool, "state": "installed",
+                        "version": "0.174.0" if tool == "codex" else "2.0.0"},
+            ))
     if action == "models":
         cases.append(MethodExample(
             "partial", "success", "Malformed directory rows were skipped.", params,
             result={**result, "partial": True},
         ))
+        for harness in ("codex", "claude"):
+            cases.append(MethodExample(
+                harness, "success", "Read models after gateway consent.", {"harness": harness},
+                result=result,
+            ))
     cases.append(
         MethodExample(
             "denied",

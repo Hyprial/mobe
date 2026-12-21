@@ -33,6 +33,7 @@ import {
   type ConnectionDraft,
   type ConnectionTrigger,
 } from './cell-draft';
+import type { ProviderAccountsApi } from '../../../model';
 import type { AgentDirectoryRow } from '../api';
 import type { AgentModelConfiguration, AgentModelHarness, AgentModelMode, HarnessModelPorts } from '../api/model-binding';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
@@ -211,6 +212,7 @@ export interface AgentEditActions {
   readonly onOpenMember?: (ref: string) => void;
   readonly onSetHarnessKind?: (ref: string, kind: string) => void;
   readonly onSetModel?: (ref: string, model: string) => void;
+  readonly providerTools?: ProviderAccountsApi['tools'];
   readonly readModelChoices?: HarnessModelPorts['readModelChoices'];
   readonly onSetModelMode?: (ref: string, mode: AgentModelMode) => void;
   readonly onSetAdapter?: (ref: string, adapterId: string) => void;

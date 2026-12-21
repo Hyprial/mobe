@@ -78,6 +78,8 @@ function model(overrides: Partial<AgentEditSource> = {}): AgentEditViewModel {
 
 function actions(overrides: Partial<AgentEditActions> = {}): AgentEditActions {
   return {
+    providerTools: { inspect: async ({ tool }) => ({ tool, state: 'installed', service: 'running', version: '0.1.6569',
+      automatic: false, compatibility: 'supported', platform: 'Darwin/arm64' }) },
     onTab: vi.fn(),
     onName: vi.fn(),
     onOpenMember: vi.fn(),
@@ -265,6 +267,60 @@ describe('AgentEditView', () => {
     fireEvent.click(screen.getByRole('button', { name: '发布' }));
     expect(onPublish).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: '返回修改' })).toBeInTheDocument();
+  });
+
+  it('checks Codex and Magpie before a model read that may register the service, and drops consent on close', async () => {
+    const inspect = vi.fn().mockImplementation(async ({ tool }) => ({ tool, service: tool === 'magpie' ? 'unregistered' : 'on-demand',
+      version: tool === 'magpie' ? '0.1.6569' : '0.174.0', state: 'installed', compatibility: 'unknown' }));
+    const readModelChoices = vi.fn().mockResolvedValue({ models: [{ kind: 'group', id: 'group/one', name: 'One' }] });
+    const onSetModel = vi.fn();
+    const onPublish = vi.fn();
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+    })} actions={actions({ onSetModel, onPublish, readModelChoices, providerTools: { inspect } })} />);
+    const dialog = within(screen.getByRole('dialog'));
+    const open = () => fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
+    const approval = () => dialog.findByRole('button', { name: '允许并读取模型' });
+    expect(inspect).not.toHaveBeenCalled();
+    open();
+    expect(await approval()).toBeVisible();
+    expect(inspect.mock.calls.map(([input]) => input.tool)).toEqual(['magpie', 'codex']);
+    expect(dialog.getByText(/服务未注册/)).toBeVisible();
+    expect(dialog.getByText(/Codex 0.174.0/)).toBeVisible();
+    expect(dialog.queryByRole('searchbox')).toBeNull();
+    fireEvent.keyDown(await approval(), { key: 'Escape' });
+    expect(dialog.getByRole('button', { name: '选择模型' })).toHaveFocus();
+    expect(readModelChoices).not.toHaveBeenCalled();
+    open();
+    fireEvent.click(await approval());
+    expect(await dialog.findByText('group/one')).toBeVisible();
+    expect(readModelChoices).toHaveBeenCalledTimes(1);
+    expect(onSetModel).not.toHaveBeenCalled();
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+
+  it('keeps stale models out of the chooser when the new connection needs permission', async () => {
+    const view = model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+    });
+    const read = vi.fn().mockResolvedValue({ models: [{ kind: 'group', id: 'group/old', name: 'Old' }] });
+    const nextRead = vi.fn().mockResolvedValue({ models: [] });
+    const mount = (props: Partial<AgentEditActions>) =>
+      <ShellLayoutContext.Provider value={{ compact: false, back: () => undefined, backLabel: '返回对话' }}>
+        <AgentEditView model={view} actions={actions({ onSetModel: vi.fn(), ...props })} />
+      </ShellLayoutContext.Provider>;
+    const { rerender } = render(mount({ readModelChoices: read }));
+    fireEvent.click(screen.getByRole('button', { name: '选择模型' }));
+    expect(await screen.findByText('group/old')).toBeVisible();
+    rerender(mount({ readModelChoices: nextRead, providerTools: undefined }));
+    expect(await screen.findByRole('button', { name: '允许并读取模型' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '刷新模型' })).toBeNull();
+    expect(nextRead).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '允许并读取模型' }));
+    expect(screen.queryByText('group/old')).toBeNull();
+    expect(await screen.findByText('当前引擎没有可用模型。')).toBeVisible();
   });
 
   it('chooses a listed decision model and keeps the current binding visible while editing Jev', async () => {
