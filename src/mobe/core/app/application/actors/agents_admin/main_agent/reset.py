@@ -29,7 +29,8 @@
 #   harness, and a harness chosen later runs with the default rules.  A custom
 #   ``deny`` therefore leads the cleared list, before a custom ``allow``, so a
 #   loosened permission is seen first; callers keep this order.  Rules equal to
-#   the seeded defaults are not custom.  ``removedMembers`` names the extra
+#   the seeded defaults are not custom, nor are seeded ``deny`` rules a main
+#   Agent lacks: they never apply to it (#1652).  ``removedMembers`` names the extra
 #   harness members; ``cell.entry`` belongs to the default harness.
 """``agent.reset.preview`` / ``agent.reset`` on the daemon application."""
 
@@ -65,15 +66,15 @@ def _workspace_remedy(reason: str, workspace: str) -> str:
     )
 
 
-def _removed(cell: dict[str, Any] | None, own: str) -> dict[str, list[str]]:
-    """The ``cleared`` items and extra harness members a reset of *cell* removes."""
+def _removed(agent: Any, cell: dict[str, Any] | None) -> dict[str, list[str]]:
+    """The ``cleared`` items and extra harness members a reset of *agent* removes."""
 
     from mobe.core.app.composition.cells import custom_tool_rules
 
-    custom = () if cell is None else custom_tool_rules(cell)
+    custom = () if cell is None else custom_tool_rules(agent, cell)
     members = [] if cell is None else [
         member["ref"] for member in cell["members"]
-        if member["ref"] != own and member not in adapter_members(cell)
+        if member["ref"] != agent.uri and member not in adapter_members(cell)
     ]
     return {"cleared": [item for item in CLEARED if item in custom or not item.startswith("custom")],
             "members": members}
@@ -110,7 +111,7 @@ class _AgentResetMixin:
         running = bool(self._agent_launch_specs(agent)) or (
             self._agent_liveness.binding(agent.uri) is not None
         )
-        removed = _removed(self._reset_cell(agent), agent.uri)
+        removed = _removed(agent, self._reset_cell(agent))
         record = self._agent_reset_previews().issue(
             spec, {"name": agent.actor}, caller=caller, session=session,
             summary=SUMMARY, resource_version=agent.entity_token,
@@ -175,7 +176,7 @@ class _AgentResetMixin:
             return self._reset_agent_steps(agent)
 
     def _reset_agent_steps(self, agent: Any) -> dict[str, Any]:
-        removed = _removed(self._reset_cell(agent), agent.uri)
+        removed = _removed(agent, self._reset_cell(agent))
         stopped = self._stop_agent_runtime(agent.actor, keep=None)
         self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
         self._reset_agent_cell(agent)

@@ -3,7 +3,9 @@
 Tool permission rules belong to the harness that is cleared.  A Claude member
 chosen after the reset launches with the default rules, so a stricter custom
 ``deny`` is gone: the preview lists it, and lists it first.  Rules the daemon
-seeded itself are not custom.  Extra harness members are named.
+seeded itself are not custom.  Extra harness members are named.  The seeded
+``deny`` rules do not apply to the main Agent (#1652), so having or lacking
+them is no custom rule there.
 """
 
 from __future__ import annotations
@@ -95,3 +97,37 @@ def test_extra_harness_members_are_named(app):
     arrange(app, {"allow": ALLOW, "deny": DENY}, extra=("worker-codex", "worker-pi"))
     preview, result = reset(app, "worker")
     assert preview["removedMembers"] == result["removedMembers"] == ["worker-codex", "worker-pi"]
+
+
+def mark_main(app, name="worker"):
+    agent = app.agents.require(name)
+    app.agents.mark_main(agent.actor, expected_entity_token=agent.entity_token)
+
+
+@pytest.mark.parametrize(("deny", "listed"), [
+    (DENY, []), (DENY[:1], []), ([], []), (STRICTER, ["customDeny"]), (["Bash(rm:*)"], ["customDeny"]),
+], ids=["seeded", "some-seeded", "none", "stricter", "own-only"])
+def test_the_main_agent_lists_only_deny_rules_that_applied(app, deny, listed):
+    call(app, "agent.create", {"name": "worker"})
+    mark_main(app)
+    arrange(app, {"allow": ALLOW, "deny": deny})
+    preview, result = reset(app, "worker")
+    assert preview["main"] is True
+    assert preview["clears"][:len(listed) + 1] == [*listed, "harness"]
+    assert result["cleared"] == preview["clears"]
+
+
+def test_an_ordinary_agent_lists_a_loosened_deny(app):
+    call(app, "agent.create", {"name": "worker"})
+    arrange(app, {"allow": ALLOW, "deny": DENY[:1]})
+    assert reset(app, "worker")[0]["clears"][0] == "customDeny"
+
+
+def test_the_main_agent_has_no_deny_rule_after_a_reset(app):
+    start_claude(app)
+    mark_main(app)
+    arrange(app, {"allow": ALLOW, "deny": STRICTER})
+    assert effective(app)["disallowedTools"] == ["Bash(rm:*)"]
+    reset(app, "worker")
+    start_claude(app)
+    assert effective(app) == {"allowedTools": ALLOW}

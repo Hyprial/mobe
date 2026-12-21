@@ -364,7 +364,9 @@ incarnation; execute accepts only the `operationId` and answers
 `runtimeCapabilities`), led by `customDeny` and then `customAllow` when a
 harness member has tool rules other than the defaults the daemon seeds.
 Clients show the list in this order: a harness chosen after the reset runs with
-the default rules, so a lost custom `deny` must be seen first. Preview and
+the default rules, so a lost custom `deny` must be seen first. The default
+`deny` rules do not apply to the main Agent: they are ignored in this
+comparison, and after a reset it has no `deny` rule at all. Preview and
 result name the extra harness members in `removedMembers` (empty when there are
 none); `cell.entry` counts as part of the default harness. The preview also lists `keeps`
 (`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`, plus

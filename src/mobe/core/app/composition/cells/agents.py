@@ -192,19 +192,23 @@ def _same_content(left: Cell | None, right: Cell | None) -> bool:
     )
 
 
-def custom_tool_rules(cell: Mapping[str, Any]) -> tuple[str, ...]:
-    """``customDeny``/``customAllow`` when a harness member of *cell*, as
+def custom_tool_rules(agent: Any, cell: Mapping[str, Any]) -> tuple[str, ...]:
+    """``customDeny``/``customAllow`` when a harness member of *agent*'s *cell*,
 
-    ``agent.cell.get`` returns it, declares rules other than the seeded ones.
+    as ``agent.cell.get`` returns it, declares rules other than the seeded ones.
+    Deny rules waived for *agent* never applied, so they do not count.
     """
 
     allow, deny = load_worker_channel_template(SEED_TEMPLATE).member_rules()
+    waived = set(waived_deny_rules(agent))
     declared = cell["params"].get(CELL_MEMBERS_PARAM.key) or {}
     details = [declared.get(member["ref"]) or {} for member in cell["members"]
                if member["role"] == HARNESS_ROLE]
     return tuple(
-        name for name, field, seeded in (("customDeny", "deny", deny), ("customAllow", "allow", allow))
-        if any(item.get(field) is not None and set(item[field]) != set(seeded) for item in details)
+        name for name, field, seeded, ignored in (
+            ("customDeny", "deny", deny, waived), ("customAllow", "allow", allow, set()),
+        )
+        if any(item.get(field) is not None and set(item[field]) - ignored != set(seeded) - ignored for item in details)
     )
 
 

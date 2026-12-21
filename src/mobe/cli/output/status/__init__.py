@@ -125,12 +125,26 @@ def _reset_items(values: object) -> str:
     return "、".join(_RESET_ITEMS.get(str(value), str(value)) for value in values)
 
 
-def _reset_removed(items: object, members: object, verb: str) -> list[str]:
+def _reset_rules_note(items: object, main: bool) -> str | None:
+    """What happens to custom tool rules; the main Agent has no default deny rules (#1652)."""
+    custom = set(map(str, items)) & {"customDeny", "customAllow"} if isinstance(items, list) else set()
+    if not custom:
+        return None
+    if not main:
+        return "重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置。"
+    if "customDeny" in custom:
+        return "重置后主 Agent 没有任何禁止规则，自定义规则需要重新设置。"
+    return "重新选 harness 后，自定义规则需要重新设置。"
+
+
+def _reset_removed(data: Mapping[str, Any], items: object, verb: str) -> list[str]:
     lines = []
+    members = data.get("removedMembers")
     if isinstance(members, list) and members:
         lines.append(f"  {verb}附加 harness 成员：{'、'.join(map(str, members))}")
-    if isinstance(items, list) and {"customDeny", "customAllow"} & set(map(str, items)):
-        lines.append("  注意：重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置。")
+    note = _reset_rules_note(items, data.get("main") is True)
+    if note is not None:
+        lines.append(f"  注意：{note}")
     return lines
 
 
@@ -144,7 +158,7 @@ def render_reset_preview(preview: Mapping[str, Any]) -> str:
     if preview.get("running") is True:
         lines.append("  先停止：它正在运行")
     lines.append(f"  清除：{_reset_items(preview.get('clears'))}")
-    lines.extend(_reset_removed(preview.get("clears"), preview.get("removedMembers"), "移除"))
+    lines.extend(_reset_removed(preview, preview.get("clears"), "移除"))
     lines.append(f"  保留：{_reset_items(preview.get('keeps'))}")
     lines.append("  之后需要重新选择 harness。")
     return "\n".join(lines)
@@ -157,6 +171,6 @@ def render_agent_reset(data: Mapping[str, Any]) -> str:
         f"已重置 {_reset_name(data)}，现在没有 harness",
         f"  已停止：{', '.join(map(str, stopped)) if isinstance(stopped, list) and stopped else '-'}",
         f"  已清除：{_reset_items(data.get('cleared'))}",
-        *_reset_removed(data.get("cleared"), data.get("removedMembers"), "已移除"),
+        *_reset_removed(data, data.get("cleared"), "已移除"),
         f"  已保留：{_reset_items(data.get('kept'))}",
     ))

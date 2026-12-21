@@ -12,8 +12,9 @@
  *   folds into one item (`CLEARS_GROUP`); a field the GUI does not know is left out, never shown by its wire name.
  *   Field-level detail stays in the preview's JSON for CLI and `--json` readers.
  * - A custom tool rule is its own item (t1rd, 2026-12-21). The daemon puts a custom `deny` first, so a loosened
- *   permission is seen first, and a sentence says the default rules apply after a harness is chosen again. Extra
- *   harness members are named from `removedMembers`.
+ *   permission is seen first, and a sentence says the default rules apply after a harness is chosen again. The main
+ *   Agent has no default deny rules (#1652), so its sentence never mentions defaults. Extra harness members are named from
+ *   `removedMembers`.
  * - 会保留 shows 名字、头像、地址、记忆、对话历史、所在的群, and 平台接入 when the preview lists `adapters` (only an
  *   Agent with a connected platform, 2026-12-21); 「主 Agent 标记」 is added only when the preview says the
  *   Agent is the main one.
@@ -49,7 +50,6 @@ const RESET_REQUIRES_READBACK = new Set([
   'OPERATION_IN_PROGRESS',
 ]);
 
-const CUSTOM_RULES_TEXT = '重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置。';
 
 const CLEARS_GROUP: Readonly<Record<string, string>> = {
   customDeny: '自定义工具权限规则（禁止）',
@@ -82,8 +82,12 @@ export function clearsLabels(clears: readonly string[], removedMembers: readonly
   return removedMembers.length > 0 ? [...groups, `附加 harness 成员：${removedMembers.join('、')}`] : groups;
 }
 
-function hasCustomRules(clears: readonly string[]): boolean {
-  return clears.includes('customDeny') || clears.includes('customAllow');
+function customRulesText(clears: readonly string[], main: boolean): string | null {
+  if (!clears.includes('customDeny') && !clears.includes('customAllow')) return null;
+  if (!main) return '重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置。';
+  return clears.includes('customDeny')
+    ? '重置后主 Agent 没有任何禁止规则，自定义规则需要重新设置。'
+    : '重新选 harness 后，自定义规则需要重新设置。';
 }
 
 export function keepsLabels(keeps: readonly string[], main: boolean): readonly string[] {
@@ -165,6 +169,7 @@ export function ResetAgentDialog({ name, running, load, confirm, onReset, onCanc
     }
   }
 
+  const rulesText = preview ? customRulesText(preview.clears, preview.main) : null;
   const retryPreview = !preview && error !== null && !settled;
   return (
     <ConfirmDialog
@@ -188,7 +193,7 @@ export function ResetAgentDialog({ name, running, load, confirm, onReset, onCanc
                 <ul aria-label="会清除">
                   {clearsLabels(preview.clears, preview.removedMembers).map((label) => <li key={label}>{label}</li>)}
                 </ul>
-                {hasCustomRules(preview.clears) ? <p>{CUSTOM_RULES_TEXT}</p> : null}
+                {rulesText ? <p>{rulesText}</p> : null}
               </section>
               <section>
                 <h3 className="agent-panel__reset-title">会保留</h3>

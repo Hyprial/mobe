@@ -78,6 +78,15 @@ describe('reset confirmation wording', () => {
     expect(within(box).getByText('重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置。')).toBeTruthy();
   });
 
+  it.each([
+    [['customDeny', 'customAllow'], '重置后主 Agent 没有任何禁止规则，自定义规则需要重新设置。'],
+    [['customAllow'], '重新选 harness 后，自定义规则需要重新设置。'],
+  ] as const)('does not promise default rules to the main Agent: %j', async (custom, note) => {
+    const box = await dialog(false, preview({ main: true, running: false, clears: [...custom, 'harness'] }));
+    expect(await within(box).findByText(note)).toBeTruthy();
+    expect(box.textContent).not.toContain('默认的工具权限规则');
+  });
+
   it('says the Agent is stopped first only when it is confirmed running', async () => {
     const box = await dialog(true, preview());
     await within(box).findByRole('list', { name: '会清除' });

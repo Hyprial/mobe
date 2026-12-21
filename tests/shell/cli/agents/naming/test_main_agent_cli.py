@@ -194,6 +194,21 @@ def test_reset_text_leads_with_custom_rules_and_names_extra_members() -> None:
         assert "重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置" in text
 
 
+@pytest.mark.parametrize(("custom", "note"), [
+    (["customDeny", "customAllow"], "重置后主 Agent 没有任何禁止规则，自定义规则需要重新设置。"),
+    (["customDeny"], "重置后主 Agent 没有任何禁止规则，自定义规则需要重新设置。"),
+    (["customAllow"], "重新选 harness 后，自定义规则需要重新设置。"),
+])
+def test_reset_text_never_promises_default_rules_to_the_main_agent(custom: list[str], note: str) -> None:
+    answers = _named("helper", main=True)
+    items = [*custom, "harness"]
+    answers["agent.reset.preview"].update(clears=items)
+    answers["agent.reset"].update(cleared=items)
+    for text in (render_reset_preview(answers["agent.reset.preview"]), render_agent_reset(answers["agent.reset"])):
+        assert f"  注意：{note}" in text.splitlines()
+        assert "默认的工具权限规则" not in text
+
+
 def test_reset_text_is_silent_without_custom_rules_or_extra_members() -> None:
     answers = _named("helper", main=False)
     plain = [item for item in CLEARS if not item.startswith("custom")]
