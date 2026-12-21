@@ -183,6 +183,26 @@ def test_reset_text_shows_the_display_name(display: str | None, shown: str) -> N
     assert render_agent_reset(answers["agent.reset"]).splitlines()[0] == f"已重置 {shown}，现在没有 harness"
 
 
+def test_reset_text_leads_with_custom_rules_and_names_extra_members() -> None:
+    answers = _named("helper", main=False)
+    preview, result = answers["agent.reset.preview"], answers["agent.reset"]
+    for data in (preview, result):
+        data["removedMembers"] = ["worker-codex", "worker-pi"]
+    for text, cleared in ((render_reset_preview(preview), "  清除："), (render_agent_reset(result), "  已清除：")):
+        assert f"{cleared}自定义工具权限规则（禁止）、自定义工具权限规则（允许）、harness、" in text
+        assert "附加 harness 成员：worker-codex、worker-pi" in text
+        assert "重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置" in text
+
+
+def test_reset_text_is_silent_without_custom_rules_or_extra_members() -> None:
+    answers = _named("helper", main=False)
+    plain = [item for item in CLEARS if not item.startswith("custom")]
+    answers["agent.reset.preview"].update(clears=plain, removedMembers=[])
+    answers["agent.reset"].update(cleared=plain, removedMembers=[])
+    for text in (render_reset_preview(answers["agent.reset.preview"]), render_agent_reset(answers["agent.reset"])):
+        assert "工具权限规则" not in text and "附加 harness 成员" not in text
+
+
 def test_reset_text_mentions_the_main_marker_only_when_the_daemon_keeps_it() -> None:
     for main in (True, False):
         answers = _named("helper", main=main)

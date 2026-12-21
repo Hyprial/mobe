@@ -25,6 +25,12 @@
 #   and connections, because reset clears how the Agent runs, not where it is
 #   reachable; the owner disconnects a platform separately.  ``adapters`` is
 #   listed as kept only when the cell has an adapter member.
+# - Removed items (t1rd 2026-12-21): a harness member's tool rules go with the
+#   harness, and a harness chosen later runs with the default rules.  A custom
+#   ``deny`` therefore leads the cleared list, before a custom ``allow``, so a
+#   loosened permission is seen first; callers keep this order.  Rules equal to
+#   the seeded defaults are not custom.  ``removedMembers`` names the extra
+#   harness members; ``cell.entry`` belongs to the default harness.
 """``agent.reset.preview`` / ``agent.reset`` on the daemon application."""
 
 from __future__ import annotations
@@ -36,8 +42,8 @@ from mobe.core.app.application.messaging.subscription import agent_directory_bat
 from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors
 
-CLEARED = ("harness", "modelBindings", "launchSpecs", "harnessArgs", "cwd",
-           "preferredHarness", "provider", "model", "lastHarness", "lastSessionId",
+CLEARED = ("customDeny", "customAllow", "harness", "modelBindings", "cwd", "launchSpecs",
+           "harnessArgs", "preferredHarness", "provider", "model", "lastHarness", "lastSessionId",
            "runtimeCapabilities")
 KEPT = ("address", "displayName", "avatar", "memory", "conversations", "groups", "adapters", "main")
 SUMMARY = (
@@ -57,6 +63,20 @@ def _workspace_remedy(reason: str, workspace: str) -> str:
         f"{workspace} and the Agent's other home directories must be real directories that only "
         "this account can access (mode 0700); fix that, then reset again"
     )
+
+
+def _removed(cell: dict[str, Any] | None, own: str) -> dict[str, list[str]]:
+    """The ``cleared`` items and extra harness members a reset of *cell* removes."""
+
+    from mobe.core.app.composition.cells import custom_tool_rules
+
+    custom = () if cell is None else custom_tool_rules(cell)
+    members = [] if cell is None else [
+        member["ref"] for member in cell["members"]
+        if member["ref"] != own and member not in adapter_members(cell)
+    ]
+    return {"cleared": [item for item in CLEARED if item in custom or not item.startswith("custom")],
+            "members": members}
 
 
 class _Completed(Exception):
@@ -90,6 +110,7 @@ class _AgentResetMixin:
         running = bool(self._agent_launch_specs(agent)) or (
             self._agent_liveness.binding(agent.uri) is not None
         )
+        removed = _removed(self._reset_cell(agent), agent.uri)
         record = self._agent_reset_previews().issue(
             spec, {"name": agent.actor}, caller=caller, session=session,
             summary=SUMMARY, resource_version=agent.entity_token,
@@ -98,7 +119,8 @@ class _AgentResetMixin:
                 "displayName": agent.display_name, "main": agent.is_main,
                 "operationId": record.operation_id, "expiresAt": record.expires_at_ms,
                 "summary": SUMMARY, "running": running,
-                "clears": list(CLEARED), "keeps": self._kept(agent)}
+                "clears": removed["cleared"], "removedMembers": removed["members"],
+                "keeps": self._kept(agent)}
 
     def agent_reset(self, spec: Any, params: Any, *, caller: str, session: str) -> dict[str, Any]:
         registry = self._agent_reset_previews()
@@ -153,6 +175,7 @@ class _AgentResetMixin:
             return self._reset_agent_steps(agent)
 
     def _reset_agent_steps(self, agent: Any) -> dict[str, Any]:
+        removed = _removed(self._reset_cell(agent), agent.uri)
         stopped = self._stop_agent_runtime(agent.actor, keep=None)
         self.desired_state.model_binding_store.clear_agent_bindings(agent.agent_id)
         self._reset_agent_cell(agent)
@@ -164,7 +187,8 @@ class _AgentResetMixin:
         self._log("info", "agents", "agent.reset", actor=agent.uri, stopped=stopped)
         return {"ok": True, "reset": True, "actor": agent.uri, "agent": agent.actor,
                 "displayName": agent.display_name, "main": agent.is_main, "stopped": stopped,
-                "cleared": list(CLEARED), "kept": self._kept(agent)}
+                "cleared": removed["cleared"], "removedMembers": removed["members"],
+                "kept": self._kept(agent)}
 
     def _reset_agent_cell(self, agent: Any) -> None:
         update = self._cell_reset(agent)

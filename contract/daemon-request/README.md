@@ -359,9 +359,14 @@ confirmation pair with the same binding and replay rules as destruction
 (300-second preview, one daemon epoch, caller, transport session and Agent
 incarnation; execute accepts only the `operationId` and answers
 `PREVIEW_STALE` when the Agent changed). The preview lists `clears`
-(`harness`, `modelBindings`, `launchSpecs`, `harnessArgs`, `cwd`,
+(`harness`, `modelBindings`, `cwd`, `launchSpecs`, `harnessArgs`,
 `preferredHarness`, `provider`, `model`, `lastHarness`, `lastSessionId`,
-`runtimeCapabilities`) and `keeps`
+`runtimeCapabilities`), led by `customDeny` and then `customAllow` when a
+harness member has tool rules other than the defaults the daemon seeds.
+Clients show the list in this order: a harness chosen after the reset runs with
+the default rules, so a lost custom `deny` must be seen first. Preview and
+result name the extra harness members in `removedMembers` (empty when there are
+none); `cell.entry` counts as part of the default harness. The preview also lists `keeps`
 (`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`, plus
 `adapters` when the Agent has a connected platform and `main` for the main
 Agent only), and whether the Agent is `running`. Preview

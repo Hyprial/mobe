@@ -18,8 +18,8 @@ from mobe.kernel import (
 )
 
 STRING = {"type": "string", "minLength": 1}
-CLEARED = ("harness", "modelBindings", "launchSpecs", "harnessArgs", "cwd",
-           "preferredHarness", "provider", "model", "lastHarness", "lastSessionId",
+CLEARED = ("customDeny", "customAllow", "harness", "modelBindings", "cwd", "launchSpecs",
+           "harnessArgs", "preferredHarness", "provider", "model", "lastHarness", "lastSessionId",
            "runtimeCapabilities")
 KEPT = ("address", "displayName", "avatar", "memory", "conversations", "groups", "adapters", "main")
 CLEARED_LIST = {"type": "array", "items": {"enum": list(CLEARED)}}
@@ -68,9 +68,9 @@ PREVIEW = MethodSpec(
         "displayName": DISPLAY_NAME, "main": {"type": "boolean"},
         "operationId": STRING, "expiresAt": {"type": "integer", "minimum": 0},
         "summary": STRING, "running": {"type": "boolean"},
-        "clears": CLEARED_LIST, "keeps": KEPT_LIST,
+        "clears": CLEARED_LIST, "removedMembers": STRINGS, "keeps": KEPT_LIST,
     }, "required": ["ok", "actor", "agent", "displayName", "main", "operationId", "expiresAt",
-                    "summary", "running", "clears", "keeps"],
+                    "summary", "running", "clears", "removedMembers", "keeps"],
     "additionalProperties": False},
     mutates=False, retry="safe", confirmation="preview", preview=PreviewSpec(ttl_seconds=300),
     idempotency=IdempotencySpec(mode="safe", scope="agent-reset-preview"),
@@ -83,8 +83,9 @@ EXECUTE = MethodSpec(
     result_schema={"type": "object", "properties": {
         "ok": {"const": True}, "reset": {"const": True},
         "actor": STRING, "agent": STRING, "displayName": DISPLAY_NAME, "main": {"type": "boolean"},
-        "stopped": STRINGS, "cleared": CLEARED_LIST, "kept": KEPT_LIST,
-    }, "required": ["ok", "reset", "actor", "agent", "displayName", "main", "stopped", "cleared", "kept"],
+        "stopped": STRINGS, "cleared": CLEARED_LIST, "removedMembers": STRINGS, "kept": KEPT_LIST,
+    }, "required": ["ok", "reset", "actor", "agent", "displayName", "main", "stopped", "cleared",
+                    "removedMembers", "kept"],
     "additionalProperties": False},
     mutates=True, retry="never", confirmation="execute", preview_of=PREVIEW.name,
     idempotency=IdempotencySpec(mode="never", scope="agent-reset-confirmation"),

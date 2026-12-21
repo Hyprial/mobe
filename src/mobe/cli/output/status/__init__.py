@@ -108,7 +108,8 @@ def render_agent_row(data: Mapping[str, Any]) -> str:
 
 
 _RESET_ITEMS = {
-    "harness": "harness 与成员", "modelBindings": "模型绑定", "launchSpecs": "启动配置",
+    "customDeny": "自定义工具权限规则（禁止）", "customAllow": "自定义工具权限规则（允许）",
+    "harness": "harness", "modelBindings": "模型绑定", "launchSpecs": "启动配置",
     "harnessArgs": "启动参数", "cwd": "工作目录（回到默认）", "preferredHarness": "默认 harness",
     "provider": "provider", "model": "模型", "lastHarness": "上次使用的 harness",
     "lastSessionId": "上次的会话", "runtimeCapabilities": "上次启动的运行信息",
@@ -124,6 +125,15 @@ def _reset_items(values: object) -> str:
     return "、".join(_RESET_ITEMS.get(str(value), str(value)) for value in values)
 
 
+def _reset_removed(items: object, members: object, verb: str) -> list[str]:
+    lines = []
+    if isinstance(members, list) and members:
+        lines.append(f"  {verb}附加 harness 成员：{'、'.join(map(str, members))}")
+    if isinstance(items, list) and {"customDeny", "customAllow"} & set(map(str, items)):
+        lines.append("  注意：重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置。")
+    return lines
+
+
 def _reset_name(data: Mapping[str, Any]) -> str:
     return str(data.get("displayName") or data.get("agent") or "-")
 
@@ -134,6 +144,7 @@ def render_reset_preview(preview: Mapping[str, Any]) -> str:
     if preview.get("running") is True:
         lines.append("  先停止：它正在运行")
     lines.append(f"  清除：{_reset_items(preview.get('clears'))}")
+    lines.extend(_reset_removed(preview.get("clears"), preview.get("removedMembers"), "移除"))
     lines.append(f"  保留：{_reset_items(preview.get('keeps'))}")
     lines.append("  之后需要重新选择 harness。")
     return "\n".join(lines)
@@ -146,5 +157,6 @@ def render_agent_reset(data: Mapping[str, Any]) -> str:
         f"已重置 {_reset_name(data)}，现在没有 harness",
         f"  已停止：{', '.join(map(str, stopped)) if isinstance(stopped, list) and stopped else '-'}",
         f"  已清除：{_reset_items(data.get('cleared'))}",
+        *_reset_removed(data.get("cleared"), data.get("removedMembers"), "已移除"),
         f"  已保留：{_reset_items(data.get('kept'))}",
     ))
