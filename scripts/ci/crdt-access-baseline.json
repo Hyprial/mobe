@@ -5,7 +5,7 @@
     {"path":"src/mobe/core/domain/cells/kinds/org/network/create/recovery.py","rule":"R2","count":1},
     {"path":"src/mobe/core/domain/cells/kinds/org/network/create/recovery.py","rule":"R3","count":1},
     {"path":"src/mobe/core/domain/cells/kinds/org/network/directory.py","rule":"R2","count":3},
-    {"path":"src/mobe/core/domain/cells/kinds/org/network/directory.py","rule":"R3","count":4},
+    {"path":"src/mobe/core/domain/cells/kinds/org/network/directory.py","rule":"R3","count":3},
     {"path":"src/mobe/core/domain/cells/kinds/org/network/grant_docs/__init__.py","rule":"R2","count":1},
     {"path":"src/mobe/core/domain/cells/kinds/org/network/grant_docs/__init__.py","rule":"R3","count":1},
     {"path":"src/mobe/core/domain/cells/kinds/org/network/member_agents/__init__.py","rule":"R2","count":1},
