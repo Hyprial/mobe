@@ -101,7 +101,7 @@ class _MembershipSidecar:
 
 @dataclass(frozen=True, slots=True)
 class _RosterRead:
-    wait: Callable[[], dict[str, Any]]
+    wait: Callable[[float], dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,7 +331,7 @@ class ForwardingControllerAuthority:
         try:
             ready = reply.ready.wait(wait_timeout)
             if ready and isinstance(command, _MembershipSidecar) and isinstance(reply.value, _RosterRead):
-                value = reply.value.wait()
+                value = reply.value.wait(max(0.0, command.deadline - time.monotonic()))
                 with self._guard:
                     if self._close_reply is not None:
                         raise ForwardingSidecarError("Roster read interrupted by sidecar shutdown.")
