@@ -315,21 +315,19 @@ fn process_multi(
 }
 
 impl Session for ZenohSession {
-    fn close(&mut self, deadline: Option<Duration>) -> TransportResult<()> {
-        use zenoh::Wait;
-
-        let budget = deadline.unwrap_or(Duration::from_secs(5));
-        let started = Instant::now();
-        self.session
-            .close()
-            .wait()
-            .map_err(|error| TransportError::Native(error.to_string()))?;
-        let remaining = budget.saturating_sub(started.elapsed());
-        if !self.query_pool.shutdown(remaining) {
+    fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
+        let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
+        self.close_native(end)?;
+        if !self
+            .query_pool
+            .shutdown(end.saturating_duration_since(Instant::now()))
+        {
             return Err(TransportError::Timeout);
         }
-        let remaining = budget.saturating_sub(started.elapsed());
-        if !self.callback_lanes.shutdown(remaining) {
+        if !self
+            .callback_lanes
+            .shutdown(end.saturating_duration_since(Instant::now()))
+        {
             return Err(TransportError::Timeout);
         }
         Ok(())
@@ -348,11 +346,11 @@ impl Session for ZenohSession {
         self.events.count(event)
     }
 
-    fn set_event_sink(&mut self, sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {
+    fn set_event_sink(&self, sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {
         self.events.set_sink(sink);
     }
 
-    fn set_endpoint_peers(&mut self, _peers: Vec<(String, String)>) {}
+    fn set_endpoint_peers(&self, _peers: Vec<(String, String)>) {}
 
     fn link_diagnostic_counters(&self) -> crate::LinkCounters {
         self.link_counters
@@ -361,7 +359,7 @@ impl Session for ZenohSession {
             .unwrap_or_default()
     }
 
-    fn put(&mut self, key: &str, payload: &[u8]) -> TransportResult<()> {
+    fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
         use zenoh::Wait;
 
         self.session
@@ -372,7 +370,7 @@ impl Session for ZenohSession {
     }
 
     fn get(
-        &mut self,
+        &self,
         key_expr: &str,
         timeout: Duration,
         all_replies: bool,
@@ -398,7 +396,7 @@ impl Session for ZenohSession {
     }
 
     fn query(
-        &mut self,
+        &self,
         key_expr: &str,
         payload: &[u8],
         timeout: Duration,
@@ -426,7 +424,7 @@ impl Session for ZenohSession {
     }
 
     fn subscribe(
-        &mut self,
+        &self,
         key_expr: &str,
         sink: Arc<dyn crate::Sink>,
         generation: u64,
@@ -435,7 +433,7 @@ impl Session for ZenohSession {
     }
 
     fn declare_queryable(
-        &mut self,
+        &self,
         key_expr: &str,
         handler: QueryableHandler,
         _generation: u64,
@@ -444,7 +442,7 @@ impl Session for ZenohSession {
     }
 
     fn declare_query_handler(
-        &mut self,
+        &self,
         key_expr: &str,
         handler: QueryHandler,
         generation: u64,
@@ -462,7 +460,7 @@ impl Session for ZenohSession {
     }
 
     fn declare_streaming_query_handler(
-        &mut self,
+        &self,
         key_expr: &str,
         handler: Box<StreamingQueryHandler>,
         _generation: u64,
@@ -471,19 +469,19 @@ impl Session for ZenohSession {
     }
 
     fn get_liveliness(
-        &mut self,
+        &self,
         key_expr: &str,
         timeout: Duration,
     ) -> TransportResult<Vec<TransportSample>> {
         crate::lanes::get_liveliness(self, key_expr, timeout)
     }
 
-    fn declare_liveliness(&mut self, key: &str, _generation: u64) -> TransportResult<Registration> {
+    fn declare_liveliness(&self, key: &str, _generation: u64) -> TransportResult<Registration> {
         crate::lanes::declare_liveliness(self, key)
     }
 
     fn observe_liveliness(
-        &mut self,
+        &self,
         key_expr: &str,
         sink: Arc<dyn crate::Sink>,
         history: bool,

@@ -36,11 +36,11 @@ def _endpoint() -> str:
     return f"tcp/127.0.0.1:{port}"
 
 
-def _transport(*, listen: list[str] | None = None, connect: list[str] | None = None):
+def _transport(*, listen: list[str] | None = None, connect: list[str] | None = None, mode: str = "peer"):
     return actors.transport.Transport(
         listen=list(listen or []),
         connect=list(connect or []),
-        mode="peer",
+        mode=mode,
         lease_ms=30_000,
         keep_alive=4,
         connect_retry_initial_ms=500,

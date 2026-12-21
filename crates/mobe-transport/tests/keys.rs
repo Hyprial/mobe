@@ -6,11 +6,11 @@ use mobe_transport::{Session, SessionFactory, Transport, TransportConfig, Transp
 struct TestSession;
 
 impl Session for TestSession {
-    fn close(&mut self, _deadline: Option<Duration>) -> Result<(), TransportError> {
+    fn close(&self, _deadline: Option<Duration>) -> Result<(), TransportError> {
         Ok(())
     }
 
-    fn put(&mut self, _key: &str, _payload: &[u8]) -> Result<(), TransportError> {
+    fn put(&self, _key: &str, _payload: &[u8]) -> Result<(), TransportError> {
         Ok(())
     }
 }
@@ -18,13 +18,13 @@ impl Session for TestSession {
 struct TestFactory;
 
 impl SessionFactory for TestFactory {
-    fn open(&self, _config: &TransportConfig) -> Result<Box<dyn Session>, TransportError> {
-        Ok(Box::new(TestSession))
+    fn open(&self, _config: &TransportConfig) -> Result<Arc<dyn Session>, TransportError> {
+        Ok(Arc::new(TestSession))
     }
 
     fn close(
         &self,
-        mut session: Box<dyn Session>,
+        session: Arc<dyn Session>,
         deadline: Option<Duration>,
     ) -> Result<(), TransportError> {
         session.close(deadline)

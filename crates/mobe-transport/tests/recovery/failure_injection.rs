@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Condvar, Mutex, mpsc};
+use std::sync::{mpsc, Arc, Barrier, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,30 @@ enum CloseOutcome {
     Block(Duration),
 }
 
+#[derive(Default)]
+struct DeadPuts {
+    arrived: Mutex<usize>,
+    changed: Condvar,
+}
+
+impl DeadPuts {
+    fn wait_for_eight(&self) {
+        let mut arrived = self.arrived.lock().unwrap();
+        *arrived += 1;
+        self.changed.notify_all();
+        let (arrived, _) = self
+            .changed
+            .wait_timeout_while(arrived, Duration::from_secs(2), |count| *count < 8)
+            .unwrap();
+        assert_eq!(
+            *arrived, 8,
+            "all callers must have captured the dead session"
+        );
+    }
+}
+
 struct ScriptedSession {
+    dead_puts: Option<Arc<DeadPuts>>,
     close_outcomes: Arc<Mutex<VecDeque<CloseOutcome>>>,
     declare_calls: Arc<Mutex<Vec<String>>>,
     declare_failure: Arc<Mutex<Option<(usize, TransportError)>>>,
@@ -31,7 +54,7 @@ struct ScriptedSession {
 }
 
 impl Session for ScriptedSession {
-    fn close(&mut self, deadline: Option<Duration>) -> Result<(), TransportError> {
+    fn close(&self, deadline: Option<Duration>) -> Result<(), TransportError> {
         match self
             .close_outcomes
             .lock()
@@ -51,15 +74,19 @@ impl Session for ScriptedSession {
         }
     }
 
-    fn put(&mut self, _key: &str, _payload: &[u8]) -> Result<(), TransportError> {
+    fn put(&self, _key: &str, _payload: &[u8]) -> Result<(), TransportError> {
         self.puts.fetch_add(1, Ordering::Relaxed);
+        if let Some(dead) = &self.dead_puts {
+            dead.wait_for_eight();
+            return Err(TransportError::Native("session closed".to_owned()));
+        }
         if !self.first_put_closed.swap(true, Ordering::AcqRel) {
             return Err(TransportError::Native("session closed".to_owned()));
         }
         Ok(())
     }
 
-    fn declare(&mut self, key: &str, _generation: u64) -> Result<(), TransportError> {
+    fn declare(&self, key: &str, _generation: u64) -> Result<(), TransportError> {
         let mut calls = self.declare_calls.lock().unwrap();
         let call = calls.len();
         calls.push(key.to_owned());
@@ -72,6 +99,7 @@ impl Session for ScriptedSession {
 }
 
 struct ScriptedFactory {
+    dead_puts: Option<Arc<DeadPuts>>,
     opens: Arc<Mutex<VecDeque<OpenOutcome>>>,
     close_outcomes: Arc<Mutex<VecDeque<CloseOutcome>>>,
     declare_calls: Arc<Mutex<Vec<String>>>,
@@ -84,6 +112,7 @@ struct ScriptedFactory {
 impl ScriptedFactory {
     fn new(opens: impl IntoIterator<Item = OpenOutcome>) -> Self {
         Self {
+            dead_puts: None,
             opens: Arc::new(Mutex::new(opens.into_iter().collect())),
             close_outcomes: Arc::new(Mutex::new(VecDeque::new())),
             declare_calls: Arc::new(Mutex::new(Vec::new())),
@@ -94,8 +123,13 @@ impl ScriptedFactory {
         }
     }
 
-    fn session(&self) -> ScriptedSession {
+    fn session(&self, first_open: bool) -> ScriptedSession {
         ScriptedSession {
+            dead_puts: if first_open {
+                self.dead_puts.clone()
+            } else {
+                None
+            },
             close_outcomes: Arc::clone(&self.close_outcomes),
             declare_calls: Arc::clone(&self.declare_calls),
             declare_failure: Arc::clone(&self.declare_failure),
@@ -120,6 +154,7 @@ impl ScriptedFactory {
 
     fn clone_for_owner(&self) -> Self {
         Self {
+            dead_puts: self.dead_puts.clone(),
             opens: Arc::clone(&self.opens),
             close_outcomes: Arc::clone(&self.close_outcomes),
             declare_calls: Arc::clone(&self.declare_calls),
@@ -173,8 +208,8 @@ impl RecoveryClock for RecoveryClockProbe {
 }
 
 impl SessionFactory for ScriptedFactory {
-    fn open(&self, _config: &TransportConfig) -> Result<Box<dyn Session>, TransportError> {
-        self.open_count.fetch_add(1, Ordering::Relaxed);
+    fn open(&self, _config: &TransportConfig) -> Result<Arc<dyn Session>, TransportError> {
+        let first_open = self.open_count.fetch_add(1, Ordering::Relaxed) == 0;
         match self
             .opens
             .lock()
@@ -182,14 +217,14 @@ impl SessionFactory for ScriptedFactory {
             .pop_front()
             .unwrap_or(OpenOutcome::Success)
         {
-            OpenOutcome::Success => Ok(Box::new(self.session())),
+            OpenOutcome::Success => Ok(Arc::new(self.session(first_open))),
             OpenOutcome::Failure(message) => Err(TransportError::Native(message.to_owned())),
         }
     }
 
     fn close(
         &self,
-        mut session: Box<dyn Session>,
+        session: Arc<dyn Session>,
         deadline: Option<Duration>,
     ) -> Result<(), TransportError> {
         session.close(deadline)
@@ -352,7 +387,10 @@ fn prepare_partial_replay(factory: &ScriptedFactory, owner: &SessionOwner) {
 fn assert_replay_completed(factory: &ScriptedFactory, owner: &SessionOwner, opens: usize) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while owner.last_recovery_error().is_some() {
-        assert!(Instant::now() < deadline, "missing declaration was not retried");
+        assert!(
+            Instant::now() < deadline,
+            "missing declaration was not retried"
+        );
         thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(
@@ -377,23 +415,21 @@ fn repeated_close_is_idempotent() {
 
 #[test]
 fn eight_closed_puts_reopen_once() {
-    let factory = ScriptedFactory::new([OpenOutcome::Success, OpenOutcome::Success]);
-    let owner = Arc::new(factory.owner());
-    let barrier = Arc::new(Barrier::new(8));
+    let mut factory = ScriptedFactory::new([OpenOutcome::Success, OpenOutcome::Success]);
+    factory.dead_puts = Some(Arc::new(DeadPuts::default()));
+    factory.first_put_closed.store(true, Ordering::Release);
+    let owner = factory.owner();
     let handles = (0..8)
         .map(|_| {
-            let owner = Arc::clone(&owner);
-            let barrier = Arc::clone(&barrier);
-            thread::spawn(move || {
-                barrier.wait();
-                owner.put("mobe/v1/test", b"payload")
-            })
+            let owner = owner.clone();
+            thread::spawn(move || owner.put("mobe/v1/test", b"payload"))
         })
         .collect::<Vec<_>>();
 
     for handle in handles {
         handle.join().unwrap().unwrap();
     }
+    assert_eq!(factory.puts.load(Ordering::Relaxed), 16);
     assert_eq!(factory.open_count.load(Ordering::Relaxed), 2);
 }
 

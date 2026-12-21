@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import faulthandler
 import os
+import select
+import signal
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from queue import Empty, SimpleQueue
 
@@ -106,25 +109,33 @@ def test_gil_01_transport_calls_are_reentrant(tmp_path, kind):
     _run_case(tmp_path, _verify_reentry, kind)
 
 
-def _call_with_progress(operation: Callable, args: tuple, ready: threading.Event, release: threading.Event):
-    """Count Python iterations between the target method's C-call and return events."""
-    in_native_call = False
+def _call_with_progress(
+    operation: Callable,
+    args: tuple,
+    ready: threading.Event,
+    release: threading.Event,
+    *,
+    window: tuple[float, float] = (0.0, float("inf")),
+):
+    """Count Python iterations in the given window after the target method's C-call event."""
+    entered_at: float | None = None
     finished = threading.Event()
     progress = SimpleQueue()
 
     def profile(_frame, event, callable_object):
-        nonlocal in_native_call
+        nonlocal entered_at
         if callable_object is operation:
-            in_native_call = event == "c_call"
+            entered_at = time.monotonic() if event == "c_call" else None
 
     def count() -> None:
         if not ready.wait(WAIT):
             return
         ticks = 0
         while not finished.is_set():
-            if in_native_call:
+            started = entered_at
+            if started is not None and window[0] <= time.monotonic() - started <= window[1]:
                 ticks += 1
-                if ticks == 100 and in_native_call:
+                if ticks == 100 and entered_at == started:
                     progress.put(ticks)
                     release.set()
                     return
@@ -180,7 +191,7 @@ def _verify_query_progress(kind: str) -> None:
 
 
 def _verify_liveliness_progress() -> None:
-    """Hold the caller's session in a get until the liveliness call lets the counter run."""
+    """Liveliness can finish while another query on the same session is pending."""
     with _listen() as (listener, endpoint), ExitStack() as registrations:
         ready = threading.Event()
         release = threading.Event()
@@ -190,7 +201,7 @@ def _verify_liveliness_progress() -> None:
 
         def hold_query(_selector):
             ready.set()
-            assert release.wait(WAIT), "counter did not release the in-flight get"
+            assert release.wait(WAIT), "liveliness did not finish before the in-flight get"
             return b"released"
 
         registrations.callback(listener.declare_queryable(key, hold_query, 15).close)
@@ -205,15 +216,74 @@ def _verify_liveliness_progress() -> None:
         pending = threading.Thread(target=get, daemon=True)
         pending.start()
         assert ready.wait(WAIT), "get did not reach the query handler"
-        samples = _call_with_progress(
-            client.get_liveliness, (liveliness_key, WAIT), ready, release
-        )
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            try:
+                operation = executor.submit(client.get_liveliness, liveliness_key, WAIT)
+                samples = operation.result(timeout=WAIT / 2)
+                assert pending.is_alive()
+            finally:
+                release.set()
         pending.join(WAIT)
         assert not pending.is_alive()
         query_samples, errors = result.get_nowait()
         assert errors == []
         assert [row[1] for row in query_samples] == [b"released"]
         assert [row[0] for row in samples] == [liveliness_key]
+
+
+def _serve_liveliness(endpoint: str, key: str) -> None:
+    with ExitStack() as lifetime:
+        peer = _transport(listen=[endpoint])
+        lifetime.callback(peer.close, WAIT)
+        lifetime.callback(peer.declare_liveliness(key, 16).close)
+        print("ready", flush=True)
+        sys.stdin.buffer.read(1)
+
+
+def _verify_liveliness_wait_releases_gil() -> None:
+    endpoint = _endpoint()
+    key = "mobe/v1/liveliness/actor/gil-probe"
+    with (
+        subprocess.Popen(
+            [sys.executable, "-m", __spec__.name, "_serve_liveliness", endpoint, key],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as peer,
+        ExitStack() as lifetime,
+    ):
+        try:
+            assert peer.stdout is not None
+            readable, _, _ = select.select([peer.stdout], [], [], WAIT)
+            assert readable and peer.stdout.readline() == b"ready\n", "liveliness peer did not start"
+            client = _transport(connect=[endpoint], mode="client")
+            lifetime.callback(client.close, WAIT)
+            assert [row[0] for row in client.get_liveliness(key, WAIT)] == [key]
+
+            peer.send_signal(signal.SIGSTOP)
+            _, status = os.waitpid(peer.pid, os.WUNTRACED)
+            assert os.WIFSTOPPED(status), "liveliness peer did not stop"
+            ready = threading.Event()
+            ready.set()
+            timeout = 1.0
+            started = time.monotonic()
+            samples = _call_with_progress(
+                client.get_liveliness,
+                (key, timeout),
+                ready,
+                threading.Event(),
+                window=(timeout / 4, timeout * 3 / 4),
+            )
+            assert time.monotonic() - started >= timeout * 0.9
+            assert samples == []
+        finally:
+            if peer.poll() is None:
+                peer.send_signal(signal.SIGCONT)
+                peer.terminate()
+                try:
+                    peer.wait(timeout=WAIT)
+                except subprocess.TimeoutExpired:
+                    peer.kill()
+                    peer.wait()
 
 
 def _verify_close_progress() -> None:
@@ -245,8 +315,13 @@ def test_gil_02_query_wait_releases_gil(tmp_path, kind):
     _run_case(tmp_path, _verify_query_progress, kind)
 
 
-def test_gil_02_liveliness_wait_releases_gil(tmp_path):
+def test_liveliness_completes_while_another_query_is_pending(tmp_path):
     _run_case(tmp_path, _verify_liveliness_progress)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="liveliness wait probe requires SIGSTOP")
+def test_gil_02_liveliness_wait_releases_gil(tmp_path):
+    _run_case(tmp_path, _verify_liveliness_wait_releases_gil)
 
 
 def test_gil_02_close_wait_releases_gil(tmp_path):

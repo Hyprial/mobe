@@ -1,13 +1,14 @@
 use std::mem;
+use std::sync::Arc;
 use std::time::Duration;
 
-use super::{lock_poison, short_error, Inner, SessionOwner};
+use super::{ensure_accepting, lock_poison, short_error, validate_rebuild, Inner, SessionOwner};
 use crate::{Session, SessionState, TransportError, TransportEvent, TransportResult};
 
 impl Inner {
     pub(super) fn install_open_session(
         &mut self,
-        mut session: Box<dyn Session>,
+        session: Arc<dyn Session>,
         event: TransportEvent,
     ) {
         if let Some(sink) = self.event_sink.clone() {
@@ -34,14 +35,14 @@ impl Inner {
     }
 
     fn replay_missing(&mut self) {
-        let session = self.session.as_mut().expect("open session for replay");
+        let session = self.session.as_deref().expect("open session for replay");
         let mut first_error = None;
         for declaration in self
             .declarations
             .iter_mut()
             .filter(|d| d.registration.is_none())
         {
-            match (declaration.replay)(session.as_mut()) {
+            match (declaration.replay)(session) {
                 Ok(registration) => declaration.registration = Some(registration),
                 Err(error) => {
                     first_error.get_or_insert(error);
@@ -76,22 +77,45 @@ impl SessionOwner {
             hook();
         }
     }
-}
 
-pub(super) fn reopen_locked(inner: &mut Inner) -> TransportResult<()> {
-    let old_session = inner.session.take().ok_or(TransportError::Closed)?;
-    let _ = inner
-        .factory
-        .close(old_session, Some(Duration::from_secs(5)));
-    let session = match inner.factory.open(&inner.config) {
-        Ok(session) => session,
-        Err(error) => {
-            inner.state = SessionState::Degraded;
-            inner.recovery_attempts = 0;
-            inner.recovery_last_error = Some(short_error(&error));
+    pub(super) fn reopen_for_put(&self, generation: u64) -> TransportResult<()> {
+        let _reopening = lock_poison(&self.shared.put_reopen);
+        let (factory, config, old_session) = {
+            let mut inner = lock_poison(&self.shared.inner);
+            ensure_accepting(&inner)?;
+            if inner.generation != generation {
+                return Ok(());
+            }
+            let old_session = inner.session.take().ok_or(TransportError::Closed)?;
+            inner.state = SessionState::Rebuilding;
+            (
+                Arc::clone(&inner.factory),
+                inner.config.clone(),
+                old_session,
+            )
+        };
+
+        let _ = factory.close(old_session, Some(Duration::from_secs(5)));
+        let candidate = factory.open(&config);
+        let mut inner = lock_poison(&self.shared.inner);
+        if let Err(error) = validate_rebuild(&inner, generation) {
+            drop(inner);
+            if let Ok(session) = candidate {
+                let _ = factory.close(session, Some(Duration::from_secs(5)));
+            }
             return Err(error);
         }
-    };
-    inner.install_open_session(session, TransportEvent::SessionReopened);
-    Ok(())
+        match candidate {
+            Ok(session) => {
+                inner.install_open_session(session, TransportEvent::SessionReopened);
+                Ok(())
+            }
+            Err(error) => {
+                inner.state = SessionState::Degraded;
+                inner.recovery_attempts = 0;
+                inner.recovery_last_error = Some(short_error(&error));
+                Err(error)
+            }
+        }
+    }
 }

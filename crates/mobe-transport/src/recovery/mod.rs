@@ -8,9 +8,10 @@ use crate::{
     TransportEvent, TransportResult, TransportSample,
 };
 
+mod close;
 mod replay;
 
-use replay::reopen_locked;
+use close::lock_before;
 
 const INITIAL_SESSION_GENERATION: u64 = 1;
 
@@ -69,16 +70,15 @@ impl RecoveryControl {
         *handle = Some(thread::spawn(move || run_recovery(weak_shared, control)));
     }
 
-    fn cancel_and_join(&self, end: Instant) -> TransportResult<bool> {
+    fn cancel_and_join(&self, end: Instant) -> TransportResult<()> {
         self.cancelled.store(true, Ordering::Release);
-        let mut waited = false;
         loop {
-            let mut handle = lock_poison(&self.handle);
+            let mut handle = lock_before(&self.handle, end)?;
             match handle.as_ref() {
-                None => return Ok(waited),
+                None => return Ok(()),
                 Some(worker) if worker.is_finished() => {
                     let _ = handle.take().unwrap().join();
-                    return Ok(true);
+                    return Ok(());
                 }
                 Some(_) => {}
             }
@@ -87,14 +87,13 @@ impl RecoveryControl {
             if remaining.is_zero() {
                 return Err(TransportError::Timeout);
             }
-            waited = true;
             thread::sleep(remaining.min(Duration::from_millis(1)));
         }
     }
 }
 
 type ReplayDeclaration =
-    Arc<dyn Fn(&mut dyn Session) -> TransportResult<crate::Registration> + Send + Sync>;
+    Arc<dyn Fn(&dyn Session) -> TransportResult<crate::Registration> + Send + Sync>;
 
 pub type EventSink = Arc<dyn Fn(TransportEvent) + Send + Sync>;
 
@@ -107,7 +106,7 @@ struct Declaration {
 struct Inner {
     config: TransportConfig,
     factory: Arc<dyn SessionFactory>,
-    session: Option<Box<dyn Session>>,
+    session: Option<Arc<dyn Session>>,
     state: SessionState,
     generation: u64,
     recovery_attempts: u32,
@@ -126,6 +125,8 @@ struct Inner {
 
 struct Shared {
     inner: Mutex<Inner>,
+    closing: Mutex<()>,
+    put_reopen: Mutex<()>,
     query_changed: Condvar,
     recovery: Arc<RecoveryControl>,
 }
@@ -180,6 +181,8 @@ impl SessionOwner {
                     link_counters: crate::LinkCounters::default(),
                     next_declaration_id: 1,
                 }),
+                closing: Mutex::new(()),
+                put_reopen: Mutex::new(()),
                 query_changed: Condvar::new(),
                 recovery: Arc::new(RecoveryControl::new(clock)),
             }),
@@ -268,8 +271,8 @@ impl SessionOwner {
     fn register_declaration(&self, replay: ReplayDeclaration) -> TransportResult<u64> {
         let mut inner = lock_poison(&self.shared.inner);
         ensure_accepting(&inner)?;
-        let session = inner.session.as_mut().ok_or(TransportError::Closed)?;
-        let registration = replay(session.as_mut())?;
+        let session = inner.session.as_deref().ok_or(TransportError::Closed)?;
+        let registration = replay(session)?;
         let id = inner.next_declaration_id;
         inner.next_declaration_id += 1;
         inner.declarations.push(Declaration {
@@ -458,25 +461,24 @@ impl SessionOwner {
         Ok(())
     }
 
-    pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
-        let mut inner = lock_poison(&self.shared.inner);
+    fn current_session(&self) -> TransportResult<(Arc<dyn Session>, u64)> {
+        let inner = lock_poison(&self.shared.inner);
         ensure_accepting(&inner)?;
-        let session = inner.session.as_mut().ok_or(TransportError::Closed)?;
+        let session = inner.session.as_ref().ok_or(TransportError::Closed)?;
+        Ok((Arc::clone(session), inner.generation))
+    }
+
+    pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
+        let (session, generation) = self.current_session()?;
         match session.put(key, payload) {
-            Ok(()) => Ok(()),
             Err(error) if is_session_closed(&error) => {
-                let result = reopen_locked(&mut inner).and_then(|()| {
-                    inner
-                        .session
-                        .as_mut()
-                        .ok_or(TransportError::Closed)?
-                        .put(key, payload)
-                });
-                drop(inner);
+                let reopened = self.reopen_for_put(generation);
                 self.start_recovery_worker();
-                result
+                reopened?;
+                let (current, _) = self.current_session()?;
+                current.put(key, payload)
             }
-            Err(error) => Err(error),
+            result => result,
         }
     }
 
@@ -487,15 +489,8 @@ impl SessionOwner {
         errors: Option<&mut Vec<String>>,
         all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
-        let mut inner = lock_poison(&self.shared.inner);
-        ensure_accepting(&inner)?;
-        let generation = inner.generation;
-        let samples = inner.session.as_mut().ok_or(TransportError::Closed)?.get(
-            key,
-            timeout,
-            all_replies,
-            errors,
-        )?;
+        let (session, generation) = self.current_session()?;
+        let samples = session.get(key, timeout, all_replies, errors)?;
         Ok(tag_samples(samples, generation))
     }
 
@@ -507,14 +502,8 @@ impl SessionOwner {
         errors: Option<&mut Vec<String>>,
         all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
-        let mut inner = lock_poison(&self.shared.inner);
-        ensure_accepting(&inner)?;
-        let generation = inner.generation;
-        let samples = inner
-            .session
-            .as_mut()
-            .ok_or(TransportError::Closed)?
-            .query(key, payload, timeout, all_replies, errors)?;
+        let (session, generation) = self.current_session()?;
+        let samples = session.query(key, payload, timeout, all_replies, errors)?;
         Ok(tag_samples(samples, generation))
     }
 
@@ -523,14 +512,8 @@ impl SessionOwner {
         key: &str,
         timeout: Duration,
     ) -> TransportResult<Vec<TransportSample>> {
-        let mut inner = lock_poison(&self.shared.inner);
-        ensure_accepting(&inner)?;
-        let generation = inner.generation;
-        let samples = inner
-            .session
-            .as_mut()
-            .ok_or(TransportError::Closed)?
-            .get_liveliness(key, timeout)?;
+        let (session, generation) = self.current_session()?;
+        let samples = session.get_liveliness(key, timeout)?;
         Ok(tag_samples(samples, generation))
     }
 
@@ -629,72 +612,6 @@ impl SessionOwner {
         self.install_session(session, config, TransportEvent::SessionReopened, generation)
     }
 
-    pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
-        let budget = deadline.unwrap_or(Duration::from_secs(5));
-        let end = Instant::now() + budget;
-        {
-            let mut inner = lock_poison(&self.shared.inner);
-            if inner.state == SessionState::Closed {
-                return Ok(());
-            }
-            inner.state = SessionState::Closing;
-        }
-        let joined_recovery = self.shared.recovery.cancel_and_join(end)?;
-        let mut inner = lock_poison(&self.shared.inner);
-        if inner.state == SessionState::Closed {
-            return Ok(());
-        }
-        let drain_queries = inner.active_queries > 0;
-        while inner.active_queries > 0 {
-            let remaining = end.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(TransportError::Timeout);
-            }
-            let (next, result) = self
-                .shared
-                .query_changed
-                .wait_timeout(inner, remaining)
-                .unwrap_or_else(PoisonError::into_inner);
-            inner = next;
-            if result.timed_out() && inner.active_queries > 0 {
-                return Err(TransportError::Timeout);
-            }
-        }
-        let remaining = end.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(TransportError::Timeout);
-        }
-        let session_deadline = if drain_queries || joined_recovery {
-            Some(remaining)
-        } else {
-            deadline
-        };
-        let mut session = match inner.session.take() {
-            Some(session) => session,
-            None => {
-                inner.state = SessionState::Closed;
-                if !inner.events.contains(&TransportEvent::SessionClosed) {
-                    inner.events.push(TransportEvent::SessionClosed);
-                }
-                return Ok(());
-            }
-        };
-        match session.close(session_deadline) {
-            Ok(()) => {
-                inner.state = SessionState::Closed;
-                if !inner.events.contains(&TransportEvent::SessionClosed) {
-                    inner.events.push(TransportEvent::SessionClosed);
-                }
-                Ok(())
-            }
-            Err(error) => {
-                inner.session = Some(session);
-                inner.state = SessionState::Closing;
-                Err(error)
-            }
-        }
-    }
-
     pub fn on_rebuild(&self, hook: Arc<dyn Fn() + Send + Sync>) -> crate::Registration {
         let mut inner = lock_poison(&self.shared.inner);
         inner.before_install_hooks.push(Arc::clone(&hook));
@@ -775,7 +692,7 @@ impl SessionOwner {
 
     fn install_session(
         &self,
-        session: Box<dyn Session>,
+        session: Arc<dyn Session>,
         config: TransportConfig,
         event: TransportEvent,
         generation: u64,
@@ -928,7 +845,7 @@ mod tests {
     struct TestSession;
 
     impl Session for TestSession {
-        fn close(&mut self, _deadline: Option<Duration>) -> TransportResult<()> {
+        fn close(&self, _deadline: Option<Duration>) -> TransportResult<()> {
             Ok(())
         }
     }
@@ -936,13 +853,13 @@ mod tests {
     struct TestFactory;
 
     impl SessionFactory for TestFactory {
-        fn open(&self, _config: &TransportConfig) -> TransportResult<Box<dyn Session>> {
-            Ok(Box::new(TestSession))
+        fn open(&self, _config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+            Ok(Arc::new(TestSession))
         }
 
         fn close(
             &self,
-            mut session: Box<dyn Session>,
+            session: Arc<dyn Session>,
             deadline: Option<Duration>,
         ) -> TransportResult<()> {
             session.close(deadline)
