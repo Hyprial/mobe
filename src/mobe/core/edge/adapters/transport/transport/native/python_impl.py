@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import replace
 
 import mobe.core.edge.adapters.transport.transport as transport_boundary
@@ -91,7 +90,5 @@ class PythonTransport:
         return self._native.reconfigure_connect(endpoints)
 
     def close(self, deadline=None):
-        started = time.monotonic()
+        del deadline
         self._native.close()
-        if deadline is not None and time.monotonic() - started > max(0.0, deadline):
-            raise TimeoutError("native transport close exceeded deadline")

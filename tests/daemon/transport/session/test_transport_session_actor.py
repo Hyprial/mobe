@@ -71,6 +71,11 @@ class GenerationAwareTypeErrorNative(Native):
         self.events.append(("close", deadline))
 
 
+class DeadlineNative(Native):
+    def close(self, deadline=None):
+        self.events.append(("close", deadline))
+
+
 def test_generation_aware_type_error_is_not_retried():
     native = GenerationAwareTypeErrorNative()
     owner = TransportSessionAuthority(
@@ -84,6 +89,21 @@ def test_generation_aware_type_error_is_not_retried():
         assert native.subscribe_calls == 1
     finally:
         owner.close()
+
+
+def test_close_passes_remaining_seconds_to_native_once():
+    native = DeadlineNative()
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+
+    owner.close(2.0)
+
+    close_calls = [event for event in native.events if event[0] == "close"]
+    assert len(close_calls) == 1
+    assert 1.0 < close_calls[0][1] <= 2.0
 
 
 def test_liveliness_query_uses_the_data_lane_and_keeps_late_custody():

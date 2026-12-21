@@ -709,4 +709,10 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/maintenance/operator_settings/__init__.py": ("resident", ("new-module: config.get request declaration and handler (#1452)",)),
     "core/app/application/messaging/inbox_surface/history/receipts.py": ("resident", ("new-module: project the local operator's delivery receipts onto a direct history page (#1250, #1471)",)),
     "core/domain/cells/kinds/org/network/authorities/polling.py": ("resident", ("new-module: isolate mailbox and registry poll outcomes in the authority worker (#1234)",)),
+    "core/edge/adapters/transport/transport/native/__init__.py": ("resident", ("new-module: native transport adapter package face; no credentials",)),
+    "core/edge/adapters/transport/transport/native/adapter.py": ("resident", ("new-module: Rust binding adapter for the NativeTransport protocol; no credentials",)),
+    "core/edge/adapters/transport/transport/native/loader.py": ("resident", ("new-module: fail-closed loader for the Rust transport binding contract; no credentials",)),
+    "core/edge/adapters/transport/transport/native/python_impl.py": ("resident", ("new-module: NativeTransport adapter over the Python Zenoh transport; no credentials",)),
+    "core/edge/adapters/transport/transport/native/selection.py": ("resident", ("new-module: explicit transport implementation selection and fail-closed construction; no credentials",)),
+    "core/edge/adapters/transport/transport/interface.py": ("binding", ("new-module: native transport implementation-selection public face",)),
 }

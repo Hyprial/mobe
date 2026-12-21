@@ -22,7 +22,7 @@ from mobe.kernel import EffectCompleted, EffectRequest
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, GenerationScheduler
-from mobe.core.edge.adapters.transport.transport.native.session_control import SessionRecoveryMixin
+from mobe.core.edge.adapters.transport.transport.session_recovery import SessionRecoveryMixin
 
 
 @dataclass(frozen=True, slots=True)

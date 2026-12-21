@@ -1,10 +1,18 @@
-"""Network endpoint resolution: isolation, listen derivation and peer discovery."""
+"""Network endpoint resolution: isolation, listen derivation and peer discovery.
+
+Transport implementation selection (``select_transport_impl`` and
+``build_native_transport``) imports the adapter package ``native`` inside the
+function body. The upgrade's post-install restart tail imports this module in
+the old interpreter after the wheel swap and never selects a transport, so the
+adapter package and the Rust binding loader must not load with this module.
+The two names stay module-level functions because callers replace them on this
+module.
+"""
 
 from __future__ import annotations
 
 from __future__ import annotations
 import os
-import sys
 import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -49,9 +57,20 @@ from mobe.core.edge.api.ipc.params import (
 )
 
 
-_TRANSPORT_BOUNDARY = sys.modules[ZenohConfig.__module__.rsplit(".", 2)[0]]
-select_transport_impl = _TRANSPORT_BOUNDARY.select_transport_impl
-build_native_transport = _TRANSPORT_BOUNDARY.build_native_transport
+def select_transport_impl(environ=None):
+    from mobe.core.edge.adapters.transport.transport.interface import (
+        select_transport_impl as select,
+    )
+
+    return select(environ)
+
+
+def build_native_transport(config, **options):
+    from mobe.core.edge.adapters.transport.transport.interface import (
+        build_native_transport as build,
+    )
+
+    return build(config, **options)
 
 
 NETWORK_ISOLATED_ENV = "MOBE_NETWORK_ISOLATED"
@@ -83,7 +102,9 @@ def _valid_tcp_endpoint(endpoint: str) -> bool:
     else:
         if address.count(":") != 1:
             return False
-        host, port = address.rsplit(":", 1)
+        host, separator, port = address.rpartition(":")
+        if not separator:
+            return False
     return bool(
         host
         and port.isascii()
@@ -461,9 +482,8 @@ def _open_transport(
 
     rebinds = DEFAULT_POLICIES[EXTERNAL_IO].max_restarts
     derived_error: str | None = None
-    selector = globals().get("select_transport_impl")
     try:
-        selected = selector() if callable(selector) else None
+        selected = select_transport_impl()
     except Exception as error:
         event = getattr(error, "event", None)
         if event_sink is not None and isinstance(event, str) and event.startswith(
@@ -473,18 +493,12 @@ def _open_transport(
         raise
     while True:
         try:
-            builder = globals().get("build_native_transport")
-            if callable(builder):
-                native = builder(
-                    config,
-                    selection=selected,
-                    event_sink=event_sink,
-                    actor_host=actor_host,
-                )
-            else:
-                native = globals()["ZenohTransport"](
-                    config, event_sink=event_sink, actor_host=actor_host
-                )
+            native = build_native_transport(
+                config,
+                selection=selected,
+                event_sink=event_sink,
+                actor_host=actor_host,
+            )
         except Exception as error:
             event = getattr(error, "event", None)
             if event_sink is not None and isinstance(event, str) and event.startswith(
