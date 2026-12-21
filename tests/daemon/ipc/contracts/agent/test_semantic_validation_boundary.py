@@ -146,9 +146,9 @@ def test_the_real_agent_list_handler_rejects_schema_valid_durations(
     )
     for params in ({"inactiveSince": 0}, {"inactiveSince": "bogus"}):
         with pytest.raises(DaemonRequestError) as caught:
-            app._handle_agent("agent.list", params)
+            app.agent_request("agent.list", params)
         assert caught.value.code == ipc_errors.INVALID_ARGUMENT
-    assert app._handle_agent("agent.list", {"inactiveSince": 1}) == {
+    assert app.agent_request("agent.list", {"inactiveSince": 1}) == {
         "ok": True,
         "agents": [],
         "agentsWithoutRoutine": [],
