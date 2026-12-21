@@ -135,6 +135,7 @@ Conditions — all of them:
 ```bash
 gh pr create --repo <owner>/<repo> --base dev --head intg/<line> \
   --title "<type>(<area>): <what>" --body-file <description-file>
+# <description-file> starts as a copy of .github/PULL_REQUEST_TEMPLATE.md with every section kept
 # then: report it to the coordinator; ready comment, then the merge keeper merges
 ```
 
