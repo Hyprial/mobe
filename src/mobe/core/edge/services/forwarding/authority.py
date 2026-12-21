@@ -491,7 +491,7 @@ class ForwardingControllerAuthority:
         with self._guard:
             reply = self._pending.pop(command.operation_id, None)  # type: ignore[attr-defined]
             if reply is not None:
-                if self._tail_status is reply:
+                if isinstance(command, _StatusSidecar) and self._tail_status is reply:
                     self._tail_status = None
                 reply.value = value
                 reply.error = error
