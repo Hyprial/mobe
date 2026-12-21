@@ -1,0 +1,312 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "941bbe0d2914eeb262852ee8094f5f0c92e4a7fe",
+  "rules": [
+    {
+      "rule_id": "port-workflow.layout.src",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Group the application ports into node and pac subpackages; the flat package is at the 7-file limit (#1357 slice 8, #1414).",
+      "moves": [
+        {
+          "from": "src/mobe/core/edge/api/ports/adapter.py",
+          "to": "src/mobe/core/edge/api/ports/node/adapter.py",
+          "from_sha256": "b3b8d5a849c2442a5663a90eb539d4a4bebefb96a94cd547f6166feb46eba948"
+        },
+        {
+          "from": "src/mobe/core/edge/api/ports/identity.py",
+          "to": "src/mobe/core/edge/api/ports/node/identity.py",
+          "from_sha256": "4db38ad62a4c18d0f6187a5f864247385ccbde25356f730b05f2d8aceb80fbaf"
+        },
+        {
+          "from": "src/mobe/core/edge/api/ports/maintenance.py",
+          "to": "src/mobe/core/edge/api/ports/node/maintenance.py",
+          "from_sha256": "4e4b9326e6ca040b6166efbe81c706d801243ca4a51db2b746810ebebab02c76"
+        },
+        {
+          "from": "src/mobe/core/edge/api/ports/network.py",
+          "to": "src/mobe/core/edge/api/ports/node/network.py",
+          "from_sha256": "c7648b9c2d430ebadf23b9b7ab89cba432799c1b07d12d7fb0dcb15956c76ee7"
+        },
+        {
+          "from": "src/mobe/core/edge/api/ports/routine.py",
+          "to": "src/mobe/core/edge/api/ports/pac/routine.py",
+          "from_sha256": "a773543c14aedaa593b599c543ca496bb5c336f555762523ee9ccae2b309b1ac"
+        },
+        {
+          "from": "src/mobe/core/edge/api/ports/workflow.py",
+          "to": "src/mobe/core/edge/api/ports/pac/workflow.py",
+          "from_sha256": "d94f0b918c0cb4b2160d3121642639ec709add419b69e93d2476fd845232759a"
+        }
+      ],
+      "sync_imports": [
+        {
+          "old_module": "mobe.core.edge.api.ports.adapter",
+          "new_module": "mobe.core.edge.api.ports.node.adapter",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "mobe.core.edge.api.ports.identity",
+          "new_module": "mobe.core.edge.api.ports.node.identity",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "mobe.core.edge.api.ports.maintenance",
+          "new_module": "mobe.core.edge.api.ports.node.maintenance",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "mobe.core.edge.api.ports.network",
+          "new_module": "mobe.core.edge.api.ports.node.network",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "mobe.core.edge.api.ports.routine",
+          "new_module": "mobe.core.edge.api.ports.pac.routine",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "mobe.core.edge.api.ports.workflow",
+          "new_module": "mobe.core.edge.api.ports.pac.workflow",
+          "expected_matches": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-workflow.layout.tests",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Group the port fakes like the ports they implement (#1357 slice 8, #1414).",
+      "moves": [
+        {
+          "from": "tests/support/application_port/adapter.py",
+          "to": "tests/support/application_port/node/adapter.py",
+          "from_sha256": "26aefaa104a8c9d33899c14d5cc913fd883d65e1f6c4c19bd0fd3cce26d9a2b6"
+        },
+        {
+          "from": "tests/support/application_port/identity.py",
+          "to": "tests/support/application_port/node/identity.py",
+          "from_sha256": "da32819fb50cff64eee15a5a7b0ec133ca087f54cd129b810b981480cfa106cc"
+        },
+        {
+          "from": "tests/support/application_port/maintenance.py",
+          "to": "tests/support/application_port/node/maintenance.py",
+          "from_sha256": "00b54257171a8bc4eac50135ac262ebbb59c5a836f4aad21543c69d7db10fd8e"
+        },
+        {
+          "from": "tests/support/application_port/network.py",
+          "to": "tests/support/application_port/node/network.py",
+          "from_sha256": "70ae75b689362673d47edea81e15083f805fc795b7803279fc5872e548efc6ec"
+        },
+        {
+          "from": "tests/support/application_port/routine.py",
+          "to": "tests/support/application_port/pac/routine.py",
+          "from_sha256": "e553bf23cb71efe8cc97baee365a06b3a989c8fb5acec2d1f79a601718b3b941"
+        },
+        {
+          "from": "tests/support/application_port/workflow.py",
+          "to": "tests/support/application_port/pac/workflow.py",
+          "from_sha256": "1cc65bd16f78f92b4f9fa0a62a577d13f08b739253ba3d80824350559be36116"
+        }
+      ],
+      "sync_imports": [
+        {
+          "old_module": "tests.support.application_port.adapter",
+          "new_module": "tests.support.application_port.node.adapter",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "tests.support.application_port.identity",
+          "new_module": "tests.support.application_port.node.identity",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "tests.support.application_port.maintenance",
+          "new_module": "tests.support.application_port.node.maintenance",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "tests.support.application_port.network",
+          "new_module": "tests.support.application_port.node.network",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "tests.support.application_port.routine",
+          "new_module": "tests.support.application_port.pac.routine",
+          "expected_matches": 1
+        },
+        {
+          "old_module": "tests.support.application_port.workflow",
+          "new_module": "tests.support.application_port.pac.workflow",
+          "expected_matches": 1
+        }
+      ]
+    },
+    {
+      "rule_id": "port-workflow.member-rename.dispatch_matrix_resolve",
+      "kind": "member_rename",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "Rename DaemonApplication workflow-domain members to public WorkflowPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/workflows.py",
+      "class_name": "_WorkflowSurfaceMixin",
+      "old_name": "_ipc_dispatch_matrix_resolve",
+      "new_name": "dispatch_matrix_resolve",
+      "paths": [
+        "src/mobe/core/app/application/workflows.py",
+        "src/mobe/core/edge/api/request_catalog/workflow/control.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_producers.py",
+        "tests/tooling/architecture/network/test_network_reachability.py"
+      ]
+    },
+    {
+      "rule_id": "port-workflow.member-rename.workflow_complete_or_fail",
+      "kind": "member_rename",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 12,
+      "reason": "Rename DaemonApplication workflow-domain members to public WorkflowPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/workflows.py",
+      "class_name": "_WorkflowSurfaceMixin",
+      "old_name": "_ipc_workflow_complete_or_fail",
+      "new_name": "workflow_complete_or_fail",
+      "paths": [
+        "src/mobe/core/app/application/workflows.py",
+        "src/mobe/core/edge/api/request_catalog/workflow/control.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_expansion.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_remote.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_worker_outcomes.py",
+        "tests/integration/pac/expansion/test_e2e.py",
+        "tests/integration/pac/expansion/test_remote.py",
+        "tests/tooling/architecture/network/test_network_reachability.py"
+      ]
+    },
+    {
+      "rule_id": "port-workflow.member-rename.workflow_expansion_plan",
+      "kind": "member_rename",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 12,
+      "reason": "Rename DaemonApplication workflow-domain members to public WorkflowPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/workflows.py",
+      "class_name": "_WorkflowSurfaceMixin",
+      "old_name": "_ipc_workflow_expansion_plan",
+      "new_name": "workflow_expansion_plan",
+      "paths": [
+        "src/mobe/core/app/application/workflows.py",
+        "src/mobe/core/edge/api/request_catalog/workflow/control.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_expansion.py",
+        "tests/integration/pac/expansion/test_e2e.py",
+        "tests/integration/pac/expansion/test_remote.py",
+        "tests/tooling/architecture/network/test_network_reachability.py",
+        "tests/tooling/architecture/network/test_workflow_registry_path.py"
+      ]
+    },
+    {
+      "rule_id": "port-workflow.member-rename.workflow_plan",
+      "kind": "member_rename",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 4,
+      "reason": "Rename DaemonApplication workflow-domain members to public WorkflowPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/workflows.py",
+      "class_name": "_WorkflowSurfaceMixin",
+      "old_name": "_ipc_workflow_plan",
+      "new_name": "workflow_plan",
+      "paths": [
+        "src/mobe/core/app/application/workflows.py",
+        "src/mobe/core/edge/api/request_catalog/workflow/control.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_producers.py",
+        "tests/tooling/architecture/network/test_network_reachability.py"
+      ]
+    },
+    {
+      "rule_id": "port-workflow.member-rename.workflow_remote_current",
+      "kind": "member_rename",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 7,
+      "reason": "Rename DaemonApplication workflow-domain members to public WorkflowPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/workflows.py",
+      "class_name": "_WorkflowSurfaceMixin",
+      "old_name": "_ipc_workflow_remote_current",
+      "new_name": "workflow_remote_current",
+      "paths": [
+        "src/mobe/core/app/application/workflows.py",
+        "src/mobe/core/edge/api/request_catalog/workflow/control.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_remote.py",
+        "tests/tooling/architecture/network/test_network_reachability.py",
+        "tests/tooling/architecture/network/test_workflow_registry_path.py"
+      ]
+    },
+    {
+      "rule_id": "port-workflow.member-rename.workflow_start",
+      "kind": "member_rename",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 5,
+      "reason": "Rename DaemonApplication workflow-domain members to public WorkflowPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/workflows.py",
+      "class_name": "_WorkflowSurfaceMixin",
+      "old_name": "_ipc_workflow_start",
+      "new_name": "workflow_start",
+      "paths": [
+        "src/mobe/core/app/application/workflows.py",
+        "src/mobe/core/edge/api/request_catalog/workflow/control.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_authority.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_remote.py",
+        "tests/tooling/architecture/network/test_network_reachability.py"
+      ]
+    },
+    {
+      "rule_id": "port-workflow.member-rename.workflow_status_group",
+      "kind": "member_rename",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 67,
+      "reason": "Rename DaemonApplication workflow-domain members to public WorkflowPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/workflows.py",
+      "class_name": "_WorkflowSurfaceMixin",
+      "old_name": "_ipc_workflow_status_group",
+      "new_name": "workflow_status_group",
+      "paths": [
+        "src/mobe/core/app/application/workflows.py",
+        "src/mobe/core/edge/api/request_catalog/agent/relations.py",
+        "src/mobe/core/edge/api/request_catalog/workflow/state.py",
+        "src/mobe/core/edge/api/request_catalog/workflow_history/__init__.py",
+        "tests/daemon/ipc/contracts/agent/selector_fence/test_selector_fence.py",
+        "tests/daemon/ipc/contracts/agent/test_relations_specs.py",
+        "tests/daemon/ipc/contracts/workflow/workflow_state_contracts/support.py",
+        "tests/daemon/ipc/contracts/workflow/workflow_state_contracts/test_history_status_and_compat.py",
+        "tests/daemon/ipc/contracts/workflow/workflow_state_contracts/test_state_declarations.py",
+        "tests/daemon/ipc/contracts/workflow/workflow_state_contracts/test_state_errors.py",
+        "tests/daemon/ipc/contracts/workflow/workflow_state_contracts/test_state_real_results.py",
+        "tests/tooling/architecture/network/test_network_reachability.py"
+      ]
+    },
+    {
+      "rule_id": "port-workflow.member-rename.workflow_worker_control",
+      "kind": "member_rename",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 7,
+      "reason": "Rename DaemonApplication workflow-domain members to public WorkflowPort names (#1357 slice 8, #1414).",
+      "class_path": "src/mobe/core/app/application/workflows.py",
+      "class_name": "_WorkflowSurfaceMixin",
+      "old_name": "_ipc_workflow_worker_control",
+      "new_name": "workflow_worker_control",
+      "paths": [
+        "src/mobe/core/app/application/workflows.py",
+        "src/mobe/core/edge/api/request_catalog/workflow/control.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_authority.py",
+        "tests/daemon/ipc/contracts/workflow/control/test_worker_outcomes.py",
+        "tests/tooling/architecture/network/test_network_reachability.py"
+      ]
+    }
+  ]
+}

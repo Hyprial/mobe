@@ -188,7 +188,7 @@ Hatch hook（`src/mobe/gui_build_hook.py`）在 tailcat 与 GUI 之后运行 nat
   editable 脚本的错误信息包含 `rustup toolchain install 1.93.1`，并说明不设 `MOBE_BUILD_NATIVE`
   即可跳过 native 构建。脚本不读取 `MOBE_CARGO`（只有 wheel 路径使用它）。显式退出开关
   `MOBE_BUILD_SKIP_NATIVE=1`（只认值 `1`）构建不含 native 引擎的 wheel 并在 stderr 警告；这种 wheel
-  不得发布。`MOBE_TAILCAT_ALLOW_MISSING` 不是 native 退出开关。
+  不得发布，也不能启动 daemon。该开关只用于只构建、不运行 daemon 的打包测试。`MOBE_TAILCAT_ALLOW_MISSING` 不是 native 退出开关。
 
 ## 旧版发布审计
 

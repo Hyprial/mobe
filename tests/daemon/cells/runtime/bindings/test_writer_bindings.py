@@ -14,6 +14,7 @@ from typing import Any
 from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
 from mobe.core.domain.cells.ports import CellSpec
+from mobe.core.edge.adapters.storage.replicated_spaces.membership import policy
 from mobe.kernel import keyed_cell_id, subject_cell_id
 
 from tests.daemon.cells.runtime.cell_runtime_support import (
@@ -46,16 +47,20 @@ class Labels:
 
 
 def _write_as(fs: Any, space: str, cell: Cell, author: str, **options: Any) -> None:
+    """Write as a release without the owner-only rule for ``cells/org`` (#1747)."""
+
     for directory in ("cells", f"cells/{cell.kind}"):
         try:
             fs.mkdir(space, directory)
         except Exception:  # noqa: BLE001 - already there
             pass
     fs.author, previous = author, fs.author
+    owner_only, policy.OWNER_CELL_DIR = policy.OWNER_CELL_DIR, "cells/none"
     try:
         fs.write_text(space, f"cells/{cell.kind}/{cell.cell_id}.json", encode(cell), **options)
     finally:
         fs.author = previous
+        policy.OWNER_CELL_DIR = owner_only
 
 
 def _bob_org_cell(revision: int = 1, name: str = "bob-org", space_id: str = "sp-bob") -> Cell:

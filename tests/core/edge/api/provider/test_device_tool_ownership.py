@@ -15,7 +15,6 @@ from mobe.core.app import composition
 from mobe.core.edge.api.request_catalog import provider_accounts
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def call(app, name, **params):
@@ -51,7 +50,7 @@ def test_install_dispatches_only_to_the_approved_device_download_port():
     params = {"tool": "magpie", "approve": True}
     with pytest.raises(DaemonRequestError) as denied:
         METHOD_REGISTRY.invoke(app, name, params, trusted_message_origin="agent")
-    assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert denied.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
     with pytest.raises(DaemonRequestError) as invalid:
         call(app, "install", tool="magpie", approve=False)
     assert invalid.value.code == ipc_errors.INVALID_ARGUMENT
@@ -74,7 +73,7 @@ def test_receipt_reads_use_the_injected_manager_only_after_admission():
             app, "user.provider.tools.operation", {"operationId": "example"},
             trusted_message_origin="agent",
         )
-    assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert denied.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
     assert not reads
     assert call(app, "operation", operationId="example")["received"] == 1
     assert reads == ["example"]

@@ -158,8 +158,6 @@ def run(binary, relay_binary):
             "XDG_CACHE_HOME": str(root / "cache"), "NO_PROXY": "localhost,127.0.0.1,::1",
             "MOBE_NETWORK_ISOLATED": "1", "MOBE_PEER_DISCOVERY": "0",
         }
-        if "MOBE_ACTOR_BACKEND" in os.environ:
-            env["MOBE_ACTOR_BACKEND"] = os.environ["MOBE_ACTOR_BACKEND"]
         stack.enter_context(patch.dict(os.environ, env, clear=True))
         relay = subprocess.Popen([str(relay_binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
         stack.callback(relay.stdout.close)

@@ -246,10 +246,6 @@ _RULES: tuple[tuple[str, str], ...] = (
         r"|agent\.secret\.provider-list|user\.provider\.(?:list|login|logout|rotate))',$",
     ),
     (r"^src/mobe/core/domain/cells/user_agent/admin\.py$", r'^    "agent\.provider\.login",$'),
-    (
-        r"^src/mobe/cli/commands/user/key\.py$",
-        r"^from mobe\.cli\.commands\.agent\.provider\.commands import refuse_owner_key_in_worker_shell$",
-    ),
     # Preserve the existing host credential filename in the export exclusion
     # set. This exact on-disk name must not be renamed or exported.
     (r"^(?:src/mobe/core/engine/transfer/archive/bundle/_base\.py)$", r'^\s*"user-provider\.json",\s*$'),
@@ -812,10 +808,6 @@ def test_agent_provider_allowance_is_exact_path_and_line(tmp_path: Path) -> None
         (
             "src/mobe/core/edge/api/request_catalog/migration.py",
             "        'user.provider.rotate',",
-        ),
-        (
-            "src/mobe/cli/commands/user/key.py",
-            "from mobe.cli.commands.agent.provider.commands import refuse_owner_key_in_worker_shell",
         ),
     ):
         target = tmp_path / relative

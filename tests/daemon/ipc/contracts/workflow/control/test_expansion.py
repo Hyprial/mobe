@@ -88,7 +88,7 @@ def test_complete_preserves_preflight_error_data(local_expansion, monkeypatch, r
         if registered:
             METHOD_REGISTRY.invoke(app, "workflow.complete", params)
         else:
-            app._ipc_workflow_complete_or_fail("workflow.complete", params)
+            app.workflow_complete_or_fail("workflow.complete", params)
     assert (caught.value.code, caught.value.data) == expected
 
 
@@ -122,9 +122,9 @@ def test_expansion_methods_preserve_spec_artifact_errors(
         if registered:
             METHOD_REGISTRY.invoke(app, method, params)
         elif method == "workflow.expansion.plan":
-            app._ipc_workflow_expansion_plan(params)
+            app.workflow_expansion_plan(params)
         else:
-            app._ipc_workflow_complete_or_fail("workflow.complete", params)
+            app.workflow_complete_or_fail("workflow.complete", params)
     assert (caught.value.code, caught.value.data) == (expected_code, None)
 
 
@@ -156,7 +156,7 @@ def test_complete_replays_durable_expansion_after_writer_closes(local_expansion,
     for key in ("actingPrincipal", "childGraphId", "expansionDigest"):
         invalid = {name: value for name, value in replay.items() if name != key}
         with monkeypatch.context() as patch:
-            patch.setattr(replay_app, "_ipc_workflow_complete_or_fail", lambda *_: invalid)
+            patch.setattr(replay_app, "workflow_complete_or_fail", lambda *_: invalid)
             with pytest.raises(DaemonRequestError) as rejected:
                 METHOD_REGISTRY.invoke(replay_app, "workflow.complete", params)
         assert rejected.value.code == ipc_errors.DAEMON_ERROR
@@ -175,7 +175,7 @@ def test_invalid_expansion_keeps_structured_producer_error(tmp_path, registered)
         if registered:
             METHOD_REGISTRY.invoke(app, "workflow.expansion.plan", params)
         else:
-            app._ipc_workflow_expansion_plan(params)
+            app.workflow_expansion_plan(params)
     assert caught.value.code == "PAC_EXPANSION_INVALID"
     assert caught.value.data == {"field": "nodes[0].launch", "reason": "syntax"}
 
@@ -202,10 +202,10 @@ def test_early_pac_error_survives_ipc_envelope(tmp_path, golden_daemon, monkeypa
         monkeypatch.setattr(preview, "_workflow_creator", lambda source: source)
     params = {"graphId": graph_id, "nodeId": "missing" if case == "missing" else "slot", "yaml": child_document(1)}
     with pytest.raises(PacError) as raw:
-        preview._ipc_workflow_expansion_plan(params)
+        preview.workflow_expansion_plan(params)
     assert raw.value.code == code
     app = golden_daemon().app
-    monkeypatch.setattr(app, "_ipc_workflow_expansion_plan", preview._ipc_workflow_expansion_plan)
+    monkeypatch.setattr(app, "workflow_expansion_plan", preview.workflow_expansion_plan)
     if registered:
         monkeypatch.setattr(app, "_timed_handle", lambda method, params, **kwargs: METHOD_REGISTRY.invoke(app, method, params))
     request = {"version": 1, "id": "b5a", "method": "workflow.expansion.plan", "params": params}

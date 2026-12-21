@@ -1,34 +1,34 @@
-"""Owner-only daemon methods admit only the local operator process topology (#1582).
+"""Owner methods admit every local IPC caller and refuse every other origin (#1637).
 
 Each family is called through the real application dispatch, so an
-undeclared refusal code would surface as ``DAEMON_ERROR`` here.  A peer the
-daemon manages, sending no identity params, is refused with
-``LOCAL_OPERATOR_REQUIRED``; the operator shell and the GUI host pass
-admission: the bare application has no domain services, so an admitted call
-fails later inside its handler, which is not an admission refusal.  Identity
-params keep the authorization answer (or the schema answer where admission
-runs after schema validation), never the topology code.
+undeclared refusal code would surface as ``DAEMON_ERROR`` here.  An Agent
+session (a peer the daemon manages, with or without the identity it carries)
+passes admission like the operator's shell.  The bare application has no
+domain services, so an admitted call fails later in its schema or handler,
+which is not an admission refusal.  Device approval, pairing, delivery retry
+and the owner profile are covered with real domain state in
+``cells/user/devices/test_operator_topology.py``, ``test_member_delivery.py``
+and ``cells/user/test_profile.py``.
 """
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
-from mobe.kernel import DaemonRequestError
+from mobe.core.edge.api.request_catalog.mobile import MOBILE_STREAM_WHITELIST, MOBILE_WHITELIST
+from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+from mobe.kernel import DaemonRequestError, WORKER_CHANNEL_METHODS
 
 from .support import (
-    GUI_HOST, LOCAL_OPERATOR_REQUIRED, MANAGED_PEER, OPERATOR_SHELL, bare_application, place_peer,
+    AGENT_IDENTITY, LOCAL_OPERATOR_REQUIRED, MANAGED_PEER, OPERATOR_SHELL, REMOTE_ORIGINS,
+    bare_application, place_peer,
 )
 
 ADMISSION_CODES = {LOCAL_OPERATOR_REQUIRED, "CALLER_NOT_AUTHORIZED"}
 
-CALLS = (
-    ("user.provider.list", {}),
-    ("user.provider.catalog", {}),
-    ("agent.model.configure", {}),
-    ("agent.model.status", {}),
-    ("agent.model.cancel", {}),
-    ("doctor.model-catalog", {}),
+INTERNAL_TOO = (
     ("userKey.status", {}),
     ("userKey.sign", {"purpose": "org.join", "payload": {}}),
     ("agent.destroy.preview", {"name": "worker"}),
@@ -38,48 +38,73 @@ CALLS = (
     ("management.adapter.remove.preview", {"name": "lark-main"}),
     ("management.adapter.remove", {"operationId": "op-unknown"}),
 )
+IPC_ONLY = (
+    ("user.provider.list", {}),
+    ("user.provider.catalog", {}),
+    ("agent.model.configure", {}),
+    ("agent.model.status", {}),
+    ("agent.model.cancel", {}),
+    ("doctor.model-catalog", {}),
+    ("daemon.proxy.get", {}),
+    ("daemon.proxy.set", {"expectedRevision": 0, "mode": "auto", "noProxy": []}),
+    ("daemon.proxy.test", {"expectedRevision": 0}),
+    ("autoupdate.configure", {"enabled": True}),
+    ("config.get", {}),
+)
+CALLS = (*INTERNAL_TOO, *IPC_ONLY)
+REAL_STATE = (
+    ("message.member_delivery.retry", {}),
+    ("user.profile.get", {}),
+    ("user.profile.set", {"displayName": "Alice", "expectedRevision": 1}),
+    ("user.device.approve", {}),
+    ("user.device.registerLocal", {}),
+    ("user.device.status", {}),
+    ("user.device.pairing.propose", {}),
+    ("user.device.pairing.confirm", {}),
+    ("user.device.pairing.join", {}),
+    ("user.device.receiver.vote", {}),
+    ("user.device.receiver.select", {}),
+)
 
 
-def _call(app, method, params):
-    return app.handle(method, dict(params), _trusted_message_origin="ipc")
+def _call(app, method, params, origin="ipc"):
+    return app.handle(method, dict(params), _trusted_message_origin=origin)
 
 
+@pytest.mark.parametrize("identity", [{}, AGENT_IDENTITY, {"onBehalfOf": "agent:alice:node:worker"}],
+                         ids=["plain", "agent-session", "on-behalf"])
+@pytest.mark.parametrize("peer", [OPERATOR_SHELL, MANAGED_PEER, os.getpid(), None],
+                         ids=["operator", "managed", "daemon", "no-pid"])
 @pytest.mark.parametrize(("method", "params"), CALLS)
-def test_managed_peer_without_identity_params_is_refused(tmp_path, monkeypatch, method, params):
-    app = place_peer(bare_application(tmp_path), monkeypatch, MANAGED_PEER)
-    with pytest.raises(DaemonRequestError) as refused:
-        _call(app, method, params)
-    assert refused.value.code == LOCAL_OPERATOR_REQUIRED
-
-
-@pytest.mark.parametrize(("method", "params"), CALLS)
-def test_daemon_descendant_is_refused(tmp_path, monkeypatch, method, params):
-    import os
-
-    app = place_peer(bare_application(tmp_path), monkeypatch, 4004)
-    from mobe.core.edge.api.ipc import router
-
-    monkeypatch.setattr(router, "process_parent_pid", {4004: os.getpid()}.get)
-    with pytest.raises(DaemonRequestError) as refused:
-        _call(app, method, params)
-    assert refused.value.code == LOCAL_OPERATOR_REQUIRED
-
-
-@pytest.mark.parametrize("peer", [OPERATOR_SHELL, GUI_HOST])
-@pytest.mark.parametrize(("method", "params"), CALLS)
-def test_operator_shell_and_gui_host_pass_admission(tmp_path, monkeypatch, peer, method, params):
+def test_every_local_ipc_caller_passes_admission(tmp_path, monkeypatch, peer, method, params, identity):
     app = place_peer(bare_application(tmp_path), monkeypatch, peer)
     try:
-        _call(app, method, params)
+        _call(app, method, {**params, **identity})
     except DaemonRequestError as error:
         assert error.code not in ADMISSION_CODES, (method, error.code, str(error))
     except Exception:
         pass
 
 
-@pytest.mark.parametrize(("method", "params"), CALLS)
-def test_identity_params_keep_the_authorization_code(tmp_path, monkeypatch, method, params):
+@pytest.mark.parametrize("origin", REMOTE_ORIGINS)
+@pytest.mark.parametrize(("method", "params"), (*CALLS, *REAL_STATE))
+def test_every_other_origin_is_refused(tmp_path, monkeypatch, method, params, origin):
     app = place_peer(bare_application(tmp_path), monkeypatch, OPERATOR_SHELL)
     with pytest.raises(DaemonRequestError) as refused:
-        _call(app, method, {**params, "actor": "synthetic-worker"})
-    assert refused.value.code in {"CALLER_NOT_AUTHORIZED", "INVALID_ARGUMENT"}
+        _call(app, method, params, origin)
+    assert refused.value.code == LOCAL_OPERATOR_REQUIRED
+
+
+@pytest.mark.parametrize(("method", "params"), (*IPC_ONLY, *REAL_STATE))
+def test_a_call_without_an_origin_is_refused(tmp_path, monkeypatch, method, params):
+    app = place_peer(bare_application(tmp_path), monkeypatch, OPERATOR_SHELL)
+    with pytest.raises(DaemonRequestError) as refused:
+        _call(app, method, params, None)
+    assert refused.value.code == LOCAL_OPERATOR_REQUIRED
+
+
+@pytest.mark.parametrize("method", sorted({method for method, _ in (*CALLS, *REAL_STATE)}))
+def test_phone_and_worker_relays_never_list_an_owner_method(method):
+    assert METHOD_REGISTRY.get(method) is not None
+    assert method not in MOBILE_WHITELIST and method not in MOBILE_STREAM_WHITELIST
+    assert method not in WORKER_CHANNEL_METHODS

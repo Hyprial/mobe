@@ -1,3 +1,8 @@
+# Manual only since 2026-12-21 (owner): track-release.yml publishes internal on all
+# five platforms once a day and took over the 15:50 UTC schedule. This workflow
+# publishes the internal wheels alone. Once it has, track-release refuses that
+# commit, because it cannot bind wheels staged by another run. The notes below on
+# the schedule record why it existed.
 # Decisions (owner 2026-12-07, KP-256 step 2):
 # - Why a separate workflow and not a job of wheel-release.yml: wheel-release is
 #   the one workflow that writes R2 and a GitHub Release, and it is started by a
@@ -21,11 +26,10 @@
 #   takes the day's last internal SHA because no dev push is expected after it.
 #   If pushes continue past 23:50 local, the wheels of that day are those of
 #   23:50, and the rest are published the next day.
-# - The job holds actions: write, which is what dispatching needs, and it is
-#   the one registered exception to "write only for a manual dispatch". The
-#   exception is granted for this whole shape: this file, this job, exactly
-#   these two triggers, this dev guard, contents: read at the top level and no
-#   secret anywhere. A job-level permissions block replaces the workflow
+# - The job holds actions: write, which is what dispatching needs. The gate
+#   scope policy grants it for this whole shape: this file, this job, manual
+#   dispatch only, this dev guard, contents: read at the top level and no secret
+#   anywhere. A job-level permissions block replaces the workflow
 #   default, so the job names contents: read again for its own checkout.
 # - No secret is used. What needs credentials, R2 and the Release, is only
 #   wheel-release's publish job.
@@ -45,8 +49,6 @@
 name: internal-publish
 
 on:
-  schedule:
-    - cron: "50 15 * * *"
   workflow_dispatch:
 
 permissions:

@@ -31,6 +31,7 @@ from tests.daemon.pac.workflows.delivery.test_pac_remote_workflow import (
     Mesh as RemoteMesh,
     Sender as RemoteSender,
 )
+from tests.support.application_port import FakeWorkflowPort
 from tests.support.golden.app import (
     ALPHA,
     BETA,
@@ -369,7 +370,7 @@ def result_for(method: str) -> dict[str, Any]:
     raise KeyError(method)
 
 
-class ProxyApp:
+class ProxyApp(FakeWorkflowPort):
     def __init__(
         self,
         *,
@@ -381,7 +382,7 @@ class ProxyApp:
         self.error = error
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def _ipc_workflow_status_group(
+    def workflow_status_group(
         self, method: str, params: dict[str, Any]
     ) -> Any:
         self.calls.append((method, params))
