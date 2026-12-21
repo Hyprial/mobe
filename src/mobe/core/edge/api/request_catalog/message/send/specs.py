@@ -194,8 +194,8 @@ _OUTCOME_UNKNOWN_SEND_ERROR = MethodError(
     {
         **_data({"target": _STRING, "messageId": _STRING, "commitState": COMMIT_STATE}),
         "oneOf": [
-            {"type": "object", "required": ["target", "messageId"]},
-            {"type": "object", "required": ["commitState"]},
+            _USER_DELIVERY_DATA,
+            _data({"commitState": COMMIT_STATE}, ("commitState",)),
         ],
     },
     description=(

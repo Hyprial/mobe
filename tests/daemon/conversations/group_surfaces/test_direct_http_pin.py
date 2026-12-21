@@ -40,8 +40,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "18193bd7e4771d0b807eec5871705732696bda3f3d0d47c6fd17cb1050739ae6"
-METHOD_ENTRY_SHA256 = "f1d69ce4f7ab3fc9be79246a4472781360e208a98c02b5e8cd99f4dd535dd9c9"
+OPERATION_SHA256 = "cfb48d0f683582c9cdec77142de6b8fb7f18054454ca31a6965c2a3bfc9fc271"
+METHOD_ENTRY_SHA256 = "ab8495554dd7e969228c44a18bd5ef44e049f159927b2e5bc11c0adddbfd1cf8"
 KEY = "direct-http-pin-key-0001"
 
 
@@ -72,6 +72,11 @@ def test_the_message_send_http_projection_is_unchanged() -> None:
     ({"target": "user:a"}, False),
     ({"messageId": "m1"}, False),
     ({"commitState": "maybe"}, False),
+    ({"commitState": "saved", "target": "user:a"}, False),
+    ({"commitState": "saved", "messageId": "m1"}, False),
+    ({"commitState": "unknown", "target": "user:a"}, False),
+    ({"commitState": "unknown", "messageId": "m1"}, False),
+    ({"commitState": "saved", "target": "user:a", "messageId": "m1"}, False),
 ])
 def test_an_unknown_send_carries_a_whole_receipt_or_a_commit_state(data, valid) -> None:
     [entry] = [item for item in daemon_openapi()["x-mobe-methods"] if item["name"] == "message.send"]
