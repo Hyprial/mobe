@@ -81,7 +81,10 @@ class HolderRounds:
                 return
             again, self._busy = self._busy, []
             for holder in again:
-                yield holder, max(0.0, self._deadline - time.monotonic())
+                remaining = self._deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                yield holder, remaining
 
 
 __all__ = [

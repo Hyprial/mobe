@@ -22,6 +22,7 @@ from .support import BOB, Serving, background
 ABSENT = "11111111-1111-4111-8111-111111111111"
 JOINERS = 8
 ANSWER_SECONDS = 0.1
+SLACK_SECONDS = 5.0
 
 
 class Joining:
@@ -120,14 +121,17 @@ def test_eight_devices_that_join_one_new_space_at_once_all_succeed(tmp_path: Pat
 def test_the_joiners_do_not_ask_again_in_step(joining: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     random.seed(1833)
     waits: dict[int, list[float]] = {}
+    lanes: set[str] = set()
     nodes = [joining({"node-b": refuse("busy")}) for _ in range(JOINERS)]
     for index, node in enumerate(nodes):
         def waited(seconds: float, index: int = index) -> bool:
             waits.setdefault(index, []).append(seconds)
+            lanes.add(threading.current_thread().name)
             return len(waits[index]) >= 4
 
         monkeypatch.setattr(node.serving.runtime, "_closed_event", SimpleNamespace(wait=waited, set=lambda: None))
         node.refused()
+    assert lanes and all("orgfs-directory-lifecycle" in name for name in lanes), lanes
     for turn in range(4):
         pauses = sorted(row[turn] for row in waits.values())
         limit = min(holders.BUSY_WAIT_SECONDS * 2**turn, holders.BUSY_WAIT_LIMIT_SECONDS)
@@ -140,9 +144,30 @@ def test_a_holder_that_stays_busy_ends_in_an_error_within_the_limit(joining: Any
     node = joining({"node-b": refuse("busy")})
     started = time.monotonic()
     error = node.refused()
+    elapsed = time.monotonic() - started
     assert (error.code, error.details["reason"]) == ("unavailable", "busy")
     assert len(node.asked) > 1
     assert node.asked[-1][1] - started <= short
+    assert elapsed < short + SLACK_SECONDS
+
+
+def test_no_holder_is_asked_after_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(holders, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def pause(seconds: float) -> bool:
+        now[0] += seconds
+        return False
+
+    asking = holders.HolderRounds(["node-b", "node-c"], pause)
+    asked = []
+    for holder, timeout in asking:
+        asked.append((holder, timeout))
+        if len(asked) > 2:
+            now[0] = holders.JOIN_ROUND_TIMEOUT_SECONDS
+        asking.failed(holder, OrgFsError("unavailable", {"reason": "busy"}))
+    assert [holder for holder, _timeout in asked] == ["node-b", "node-c", "node-b"]
+    assert all(timeout > 0 for _holder, timeout in asked)
 
 
 @pytest.mark.parametrize(("code", "expected"), [
