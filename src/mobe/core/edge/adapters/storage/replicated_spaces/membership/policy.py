@@ -33,6 +33,11 @@
 # - OrgFS admission section roots (2026-12-07): the declarable section roots
 #   come from the kernel's ``DECLARABLE_SECTION_ROOTS``, their only
 #   definition, so this adapter reaches no domain module for them.
+# - #1747: documents under ``cells/org`` accept local writes from the space
+#   owner only.  The rule reads the path and asks for no derived node id,
+#   because existing org cell documents have ordinary ids.  It is not applied
+#   to arriving updates: a release without the rule may still send such a row,
+#   and refusing it would hold back every later tree change that builds on it.
 """Member table helpers, protected-path policy and the local write check."""
 
 from __future__ import annotations
@@ -59,6 +64,7 @@ from mobe.identity import (
 )
 
 MEMBER_MODES = frozenset({"ro", "rw"})
+OWNER_CELL_DIR = "cells/org"
 _MEMBER_KEYS = frozenset({"mode", "addedBy", "addedAt"})
 _MEMBER_OPTIONAL_KEYS = frozenset({"sig", "removedAt"})
 SPACE_ROOT = "space"
@@ -448,9 +454,21 @@ def local_write_error(
                 "protected-path",
                 {"message": f"protected path: {rule.where}", "path": rule.where},
             )
+    if policy.enabled and caller != view.owner:
+        for path in write.paths:
+            if path.startswith(f"{OWNER_CELL_DIR}/"):
+                return OrgFsError(
+                    "protected-path", {"message": f"protected path: {path}", "path": path}
+                )
     if write.permanent and caller != view.owner and caller != write.node_author:
         return OrgFsError("not-owner", {"user": caller})
     return None
+
+
+def holds_owner_cells(path: str | None) -> bool:
+    """Whether ``path`` is the org cell directory or one of its parents."""
+
+    return bool(path) and f"{OWNER_CELL_DIR}/".startswith(f"{path}/")
 
 
 def check_local_write(
