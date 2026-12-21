@@ -5,8 +5,15 @@
 #   wait.  ``PROMPT_SECONDS`` is the bound that tells the two apart.
 # - A ``watch`` makes every command hold a post-commit effect reservation,
 #   which is what a caller waits on; ``_settled`` proves none is left behind.
-# - ``_Panic`` derives from ``BaseException``, as a panic inside the native
-#   CRDT library does, so an ``except Exception`` guard is not enough.
+# - ``PanicException`` is the payload type of a panic in the native CRDT
+#   library; it derives from ``BaseException``, so an ``except Exception``
+#   guard is not enough.  ``KeyboardInterrupt`` and ``SystemExit`` must leave
+#   the worker's execute call, but only after every caller has its answer.
+# - Both files are read before the batch, so lock-free readers hold published
+#   snapshots of the old text that a failure must not leave in place.
+#   The injected snapshot failure first consumes ``touched``, as the real
+#   function does; otherwise the batch's next scope would republish and hide
+#   a table that was never dropped.
 """After a durable commit every command gets one prompt answer and none reruns."""
 
 from __future__ import annotations
@@ -18,14 +25,11 @@ import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _ContentDocument
+from mobe.core.engine.backends.reference_abi import PanicException
 
 from .support import Gate, start, wait_until
 
 PROMPT_SECONDS = 8.0
-
-
-class _Panic(BaseException):
-    pass
 
 
 def _space(tmp_path, runtime):
@@ -33,9 +37,34 @@ def _space(tmp_path, runtime):
     space = rt.facade.create_space("after").space_id
     for name in ("a.md", "b.md", "gate.md"):
         rt.facade.write_text(space, name, "old")
+    for name in ("a.md", "b.md"):
+        assert _read_all_ways(rt.facade, space, name) == "old"
     events = []
     rt.facade.watch(space, "*.md", events.append)
     return rt, space, events
+
+
+def _read_all_ways(facade, space, name) -> str:
+    text, version = facade.read_text(space, name)
+    snapshot = facade.read_text_snapshot(space, name)
+    assert (snapshot.content, snapshot.version) == (text, version)
+    assert facade.stat(space, name).version == version
+    return text
+
+
+def _raised_by_the_worker(facade, monkeypatch) -> list[type]:
+    raised: list[type] = []
+    real = facade._execute_space_state
+
+    def execute(space_id, command):
+        try:
+            return real(space_id, command)
+        except BaseException as error:
+            raised.append(type(error))
+            raise
+
+    monkeypatch.setattr(facade, "_execute_space_state", execute)
+    return raised
 
 
 def _settled(facade) -> None:
@@ -54,7 +83,9 @@ def _count_executions(facade) -> Counter:
     return seen
 
 
-@pytest.mark.parametrize("error", [RuntimeError, _Panic])
+@pytest.mark.parametrize(
+    "error", [RuntimeError, PanicException, KeyboardInterrupt, SystemExit],
+)
 @pytest.mark.parametrize("step", ["refresh_vectors", "_defer_publication", "_publish_snapshots"])
 def test_a_failure_after_the_durable_commit_changes_no_answer(
     tmp_path, runtime, monkeypatch, step, error,
@@ -62,6 +93,7 @@ def test_a_failure_after_the_durable_commit_changes_no_answer(
     rt, space, _events = _space(tmp_path, runtime)
     facade = rt.facade
     seen = _count_executions(facade)
+    raised = _raised_by_the_worker(facade, monkeypatch)
     armed = threading.Event()
     fired = []
     owner = DocRegistry if step == "refresh_vectors" else type(facade)
@@ -70,6 +102,8 @@ def test_a_failure_after_the_durable_commit_changes_no_answer(
     def failing(*args, **kwargs):
         if armed.is_set() and not fired:
             fired.append(step)
+            if step == "_publish_snapshots":
+                args[2].touched = set()
             raise error(f"injected in {step}")
         return real(*args, **kwargs)
 
@@ -85,13 +119,17 @@ def test_a_failure_after_the_durable_commit_changes_no_answer(
     gate = Gate(facade, space)
     outcomes = gate.queue([
         lambda: facade.write_text(space, "a.md", "new a"),
-        lambda: facade.write_text(space, "b.md", "new b"),
+        lambda: facade.write_text_stored(space, "b.md", "new b"),
     ])
     gate.open(outcomes, timeout=PROMPT_SECONDS)
     assert fired == [step]
     assert [outcome.error for outcome in outcomes] == [None, None]
+    assert outcomes[1].value.text in (None, "new b")
+    assert [_read_all_ways(facade, space, name) for name in ("a.md", "b.md")] == ["new a", "new b"]
+    assert outcomes[0].value.version == facade.stat(space, "a.md").version
     assert (seen["a.md"], seen["b.md"]) == (1, 1)
     _settled(facade)
+    assert raised == ([error] if error in (KeyboardInterrupt, SystemExit) else [])
     registry = facade._registries[space]
     for name in ("a.md", "b.md"):
         doc_id = facade.stat(space, name).doc_id
@@ -206,7 +244,7 @@ def test_a_panic_inside_one_command_fails_only_it_and_leaves_clean_documents(
     def panicking(self, value, **kwargs):
         real(self, value, **kwargs)
         if value == "panic":
-            raise _Panic("injected native panic")
+            raise PanicException("injected native panic")
 
     monkeypatch.setattr(_ContentDocument, "set", panicking)
     gate = Gate(facade, space)
@@ -225,3 +263,64 @@ def test_a_panic_inside_one_command_fails_only_it_and_leaves_clean_documents(
     assert [reopened.read_text(space, name)[0] for name in ("a.md", "b.md", "gate.md")] == [
         "old", "new b", "later",
     ]
+
+
+@pytest.mark.parametrize("error", [RuntimeError, PanicException, SystemExit])
+def test_a_failed_verification_answers_no_text(tmp_path, runtime, monkeypatch, error) -> None:
+    rt, space, _events = _space(tmp_path, runtime)
+    facade = rt.facade
+    raised = _raised_by_the_worker(facade, monkeypatch)
+    real = _ContentDocument.value
+
+    def failing(self):
+        if getattr(facade._space_state_context, "running", False):
+            raise error("injected in the verification")
+        return real(self)
+
+    flush = type(facade)._flush_batch
+
+    def flush_then_fail(self, state, registry, buffer):
+        result = flush(self, state, registry, buffer)
+        monkeypatch.setattr(_ContentDocument, "value", failing)
+        return result
+
+    monkeypatch.setattr(type(facade), "_flush_batch", flush_then_fail)
+    outcome = start(lambda: facade.write_text_stored(space, "a.md", "new a"))
+    assert outcome.done.wait(PROMPT_SECONDS) and outcome.error is None
+    monkeypatch.setattr(_ContentDocument, "value", real)
+    assert outcome.value.text is None
+    assert _read_all_ways(facade, space, "a.md") == "new a"
+    _settled(facade)
+    assert raised == ([error] if error is SystemExit else [])
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, SystemExit])
+def test_an_interrupt_inside_a_command_commits_nothing_and_still_leaves_the_worker(
+    tmp_path, runtime, monkeypatch, error,
+) -> None:
+    rt, space, _events = _space(tmp_path, runtime)
+    facade = rt.facade
+    raised = _raised_by_the_worker(facade, monkeypatch)
+    real = _ContentDocument.set
+
+    def interrupted(self, value, **kwargs):
+        real(self, value, **kwargs)
+        if value == "interrupt":
+            raise error("injected")
+
+    monkeypatch.setattr(_ContentDocument, "set", interrupted)
+    gate = Gate(facade, space)
+    outcomes = gate.queue([
+        lambda: facade.write_text(space, "a.md", "new a"),
+        lambda: facade.write_text(space, "b.md", "interrupt"),
+    ])
+    gate.open(outcomes, timeout=PROMPT_SECONDS)
+    assert error in raised
+    _settled(facade)
+    expected = ["old" if outcome.error is not None else "new a" for outcome in outcomes[:1]] + ["old"]
+    assert outcomes[1].error is not None
+    assert [_read_all_ways(facade, space, name) for name in ("a.md", "b.md")] == expected
+    facade.write_text(space, "gate.md", "later")
+    rt.close()
+    reopened = runtime(tmp_path / "home").facade
+    assert [reopened.read_text(space, name)[0] for name in ("a.md", "b.md")] == expected

@@ -270,7 +270,7 @@ class StateCommit:
                 stamp.space_root = True
 
     @staticmethod
-    def _commit_error(exc: Exception) -> OrgFsError:
+    def _commit_error(exc: BaseException) -> OrgFsError:
         if isinstance(exc, OrgFsError):
             return exc
         code = getattr(exc, "code", "invalid-argument")
@@ -363,7 +363,8 @@ class StateCommit:
         try:
             if batch.appends or batch.deletes:
                 registry.store.commit(batch)
-        except Exception as exc:
+        except BaseException as exc:
+            self._absorb(exc)
             registry.stamps.clear()
             self._recover_after_failure(space, registry, buffer.touched)
             return self._commit_error(exc)
@@ -372,6 +373,7 @@ class StateCommit:
             registry.refresh_vectors(doc_ids)
             registry.forget_vectors(list(batch.deletes))
         except BaseException as exc:
+            registry.snapshots = {}
             self._log_after_commit(space, "vectors", exc)
             try:
                 self._recover_after_failure(space, registry, tuple(doc_ids))
@@ -387,6 +389,7 @@ class StateCommit:
         return None
 
     def _log_after_commit(self, space: _Space, step: str, error: BaseException) -> None:
+        self._absorb(error)
         self._log(
             "error", "orgfs.state.after-commit-failed",
             spaceId=space.info.space_id, step=step, error=str(error) or type(error).__name__,
@@ -398,7 +401,8 @@ class StateCommit:
                 client_id=registry.client_id, update=registry.store.load(doc_id)
             ).value()
             live = registry.content(doc_id).value()
-        except Exception:
+        except BaseException as exc:
+            self._absorb(exc)
             return None
         return stored if stored == live else None
 

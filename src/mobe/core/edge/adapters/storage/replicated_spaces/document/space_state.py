@@ -56,8 +56,13 @@
 #   batch is answered exactly once, promptly, and never runs again.  A later
 #   failure (vectors, publication, snapshots, effect submission) is logged.
 #   Failed vectors are rebuilt from the durable store; if that fails too the
-#   space is marked broken.  ``BaseException`` is caught there because a
-#   panic in the native CRDT library is one.  A command that leaves
+#   space is marked broken, and the published snapshots are dropped so no
+#   lock-free reader keeps the old text.  ``BaseException`` is caught there
+#   because a panic in the native CRDT library (``PanicException``) is one;
+#   any other one (``KeyboardInterrupt``, ``SystemExit``) is only remembered
+#   by ``_absorb`` and raised again by ``_raise_interrupt`` once the turn's
+#   callers have their answers (their effects are settled first, because an
+#   answered caller goes on to wait for its effect).  A command that leaves
 #   ``_execute_space_state`` by exception releases its effect reservation,
 #   so its caller never sits out the effect wait.
 # - G3: ``write_text_stored`` implements the port capability
@@ -128,7 +133,7 @@ type _BatchResults = dict[str, tuple[_SpaceStateOutcome, tuple[object, ...]]]
 class _Parked:
     space_id: str
     outcome: _SpaceStateOutcome
-    effects: tuple[object, ...]
+    effects: tuple[object, ...] | None
 
 
 def _batchable(operation: object) -> bool:
@@ -329,12 +334,40 @@ class FacadeSpaceState(StoredWrites):
             with authority_lock, self._space_command_scope(space_id, command.operation):
                 outcome, effects = self._run_command(command)
             self._submit_command_effects(command, effects)
+            self._raise_interrupt(space_id, {command.operation_id: outcome})
             return outcome
         except BaseException:
             self._cancel_command_effect(command)
             raise
         finally:
             self._space_state_context.running = False
+
+    def _absorb(self, error: BaseException) -> None:
+        """Remember an interrupt until this turn's callers are answered."""
+
+        if not isinstance(error, Exception) and type(error).__name__ != "PanicException":
+            self._space_state_context.interrupt = error
+
+    def _interrupted(self) -> bool:
+        return getattr(self._space_state_context, "interrupt", None) is not None
+
+    def _raise_interrupt(
+        self, space_id: str, answers: Mapping[str, _SpaceStateOutcome]
+    ) -> None:
+        interrupt = getattr(self._space_state_context, "interrupt", None)
+        if interrupt is None:
+            return
+        self._space_state_context.interrupt = None
+        with self._lock:
+            owner = self._space_state_owners.get(space_id)
+            waiters = {
+                key: owner.waiters.pop(key, None) for key in answers
+            } if owner is not None else {}
+        for key, waiter in waiters.items():
+            if waiter is not None:
+                waiter.value, waiter.error = answers[key].value, answers[key].error
+                waiter.done.set()
+        raise interrupt
 
     def _batch_owner(
         self, space_id: str, command: _SpaceStateCommand
@@ -389,6 +422,7 @@ class FacadeSpaceState(StoredWrites):
                 effects,
             )
         except BaseException as error:
+            self._absorb(error)
             self._cancel_command_effect(command)
             self._logger(
                 "error", "orgfs.effects.submit-failed", error=str(error) or type(error).__name__
@@ -406,7 +440,9 @@ class FacadeSpaceState(StoredWrites):
             entry = parked.pop(command.operation_id, None)
         if entry is None:
             return None
-        self._submit_command_effects(command, entry.effects)
+        if entry.effects is not None:
+            self._submit_command_effects(command, entry.effects)
+        self._raise_interrupt(entry.space_id, {command.operation_id: entry.outcome})
         return entry.outcome
 
     def _drain_batch(
@@ -446,11 +482,16 @@ class FacadeSpaceState(StoredWrites):
     ) -> _SpaceStateOutcome:
         members = self._drain_batch(space_id, leader, owner)
         results: _BatchResults = {}
+        failure: BaseException | None = None
         try:
             with self._space_lock(space_id):
                 self._run_batch(space_id, members, results)
         except BaseException as error:
-            frozen = _SpaceStateOutcome(error=self._frozen_failure(error))
+            self._absorb(error)
+            failure = error
+        if len(results) < len(members):
+            failure = failure or self._space_state_context.interrupt
+            frozen = _SpaceStateOutcome(error=self._frozen_failure(failure))
             for command in members:
                 results.setdefault(command.operation_id, (frozen, ()))
         _started, parked = self._batch_tables()
@@ -460,6 +501,11 @@ class FacadeSpaceState(StoredWrites):
                 parked[command.operation_id] = _Parked(space_id, outcome, effects)
         outcome, effects = results[leader.operation_id]
         self._submit_command_effects(leader, effects)
+        if self._interrupted():
+            for command in members[1:]:
+                self._submit_command_effects(command, results[command.operation_id][1])
+                parked[command.operation_id].effects = None
+            self._raise_interrupt(space_id, {key: answer for key, (answer, _effects) in results.items()})
         return outcome
 
     def _run_batch(
@@ -479,13 +525,16 @@ class FacadeSpaceState(StoredWrites):
                     results[command.operation_id] = self._run_command(command)
                     if buffer.poisoned:
                         break
-            except BaseException:
+            except BaseException as error:
+                self._absorb(error)
                 panicked = True
             finally:
                 self._close_batch_store(registry, buffer)
             space = self._space(space_id)
             if panicked:
                 self._reopen_after_broken(space)
+                if self._interrupted():
+                    return
             elif buffer.poisoned:
                 self._recover_after_failure(space, registry, buffer.touched)
             else:
@@ -526,6 +575,7 @@ class FacadeSpaceState(StoredWrites):
                 try:
                     outcome, effects = self._run_command(command)
                 except BaseException as error:
+                    self._absorb(error)
                     outcome, effects = _SpaceStateOutcome(error=self._frozen_failure(error)), ()
                     self._reopen_after_broken(self._space(space_id))
                 answers[command.operation_id] = (
@@ -533,6 +583,8 @@ class FacadeSpaceState(StoredWrites):
                     if registry is not None
                     else (outcome, effects)
                 )
+            if self._interrupted():
+                return
 
     def _stored_reply(
         self, registry: Any, command: _SpaceStateCommand,
