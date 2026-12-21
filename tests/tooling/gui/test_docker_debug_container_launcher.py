@@ -45,6 +45,8 @@ def test_host_launcher_builds_self_contained_image_without_host_daemon_or_mounts
     (caller / "src/mobe/__init__.py").write_text("")
     (caller / "gui").mkdir()
     (caller / "gui/package-lock.json").write_text("local committed GUI\n")
+    (caller / "skills/mobe").mkdir(parents=True)
+    (caller / "skills/mobe/SKILL.md").write_text("skill\n")
     (caller / "crates").mkdir()
     (caller / "crates/Cargo.toml").write_text("[workspace]\n")
     sidecar = caller / "sidecar/mobe-tailcat"
@@ -75,7 +77,7 @@ def test_host_launcher_builds_self_contained_image_without_host_daemon_or_mounts
         "printf '%s\\n' \"$*\" >> \"$FAKE_DOCKER_CALLS\"\n"
         "case \"$1\" in\n"
         "  version) exit 0 ;;\n"
-        "  build) context=\"${@: -1}\"; test -f \"$context/src/mobe/__init__.py\"; test -f \"$context/gui/package-lock.json\"; test -f \"$context/crates/Cargo.toml\"; test -f \"$context/scripts/build/docker/gui-debug-container-entrypoint.sh\"; test ! -e \"$context/gui/node_modules\"; if [ \"$FAKE_SOURCE\" = acceptance ]; then test -f \"$context/sidecar/mobe-tailcat/go.mod\"; test \"$(cat \"$context/gui/package-lock.json\")\" = 'local committed GUI'; else test \"$(cat \"$context/gui/package-lock.json\")\" = '{\"name\":\"gui\"}'; fi; exit 0 ;;\n"
+        "  build) context=\"${@: -1}\"; test -f \"$context/src/mobe/__init__.py\"; test -f \"$context/gui/package-lock.json\"; test -f \"$context/crates/Cargo.toml\"; test -f \"$context/skills/mobe/SKILL.md\"; test -f \"$context/scripts/build/docker/gui-debug-container-entrypoint.sh\"; test ! -e \"$context/gui/node_modules\"; if [ \"$FAKE_SOURCE\" = acceptance ]; then test -f \"$context/sidecar/mobe-tailcat/go.mod\"; test \"$(cat \"$context/gui/package-lock.json\")\" = 'local committed GUI'; else test \"$(cat \"$context/gui/package-lock.json\")\" = '{\"name\":\"gui\"}'; fi; exit 0 ;;\n"
         "  run) echo fake-container; exit 0 ;;\n"
         "  logs) echo \"GUI_CONTAINER_READY mode=$FAKE_MODE\"; exit 0 ;;\n"
         "  cp) echo 'tmpfs files are unavailable to docker cp' >&2; exit 1 ;;\n"
