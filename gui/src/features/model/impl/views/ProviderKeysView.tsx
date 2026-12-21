@@ -34,6 +34,7 @@ import './model-providers.css';
 
 export interface ProviderKeysViewProps {
   readonly setup?: 'api-key' | 'subscription';
+  readonly onOpenTools?: () => void;
   readonly model: ProviderKeysViewModel;
   readonly actions: ProviderKeysActions;
 }
@@ -55,7 +56,7 @@ function removeDisplayLabel(
   return maskCredentialLabel(credential.id, credential.kind, index >= 0 ? index : 0).label;
 }
 
-export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProps) {
+export function ProviderKeysView({ model, actions, setup, onOpenTools }: ProviderKeysViewProps) {
   const notifyUnavailable = useNotifyUnavailable();
   const searchId = useId();
   const disabledFoldId = useId();
@@ -325,6 +326,9 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
           <Button variant="secondary" size="sm" loading={model.refreshing} onClick={actions.onRefresh}>
             刷新
           </Button>
+          {onOpenTools && <Button variant="secondary" size="sm" disabled={model.refreshing} onClick={onOpenTools}>
+            第三方依赖
+          </Button>}
         </div>
       </div>}
       {showFilterBar || directory ? (

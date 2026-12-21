@@ -118,11 +118,13 @@ function asFailure(error: unknown, action: ProviderAction): ProviderRequestError
 }
 
 async function diagnoseGateway(api: ProviderAccountsApi, { reason }: ProviderRequestError) {
-  if (reason !== 'service-unavailable' && reason !== 'gateway-offline') return gatewayRecovery(reason);
+  if (!api.tools || (reason !== 'service-unavailable' && reason !== 'gateway-offline' && reason !== 'gateway-identity')) {
+    return gatewayRecovery(reason);
+  }
   try {
-    return gatewayRecovery(reason, await api.tools?.inspect({ tool: 'magpie' }));
+    return gatewayRecovery(reason, await api.tools.inspect({ tool: 'magpie' }) ?? null);
   } catch {
-    return undefined;
+    return gatewayRecovery(reason, null);
   }
 }
 
