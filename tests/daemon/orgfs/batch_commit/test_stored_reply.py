@@ -4,8 +4,11 @@
 #   the caller's own snapshot read before the change (one per update) and any
 #   read-back after the write.
 # - The fallback tests use a facade proxy without ``write_text_stored`` (what
-#   every fake and wrapper looks like) and a reply whose verification found
-#   no match (``_stored_text`` answering None): both must do the real read.
+#   every fake looks like), a forwarding wrapper that intercepts
+#   ``write_text``, a seam replacing ``write_text`` on the instance, and a
+#   reply whose verification found no match (``_stored_text`` answering
+#   None): each must do the real read, and the wrapper or seam must see the
+#   write.
 # - "Process exit after the durable commit, before the reply" is the reply
 #   lost after a durable write: the caller sees a failure, the process is
 #   reopened, and the retry with the same entry ids finds every key stored and
@@ -142,3 +145,46 @@ def test_a_reply_lost_after_the_durable_commit_retries_without_rewriting(
     assert stored == {"m1": "one", "m2": "two"}
     assert writes == []
     assert reopened.facade.read_text(space, block_path(CONVERSATION))[0].count('"two"') == 1
+
+
+class _Forwarding:
+    """A wrapper that intercepts ``write_text`` and forwards everything else."""
+
+    def __init__(self, facade) -> None:
+        self._facade = facade
+        self.writes = 0
+
+    def write_text(self, *args, **kwargs):
+        self.writes += 1
+        return self._facade.write_text(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._facade, name)
+
+
+def test_a_forwarding_wrapper_is_never_bypassed_and_reads_back(tmp_path, runtime, monkeypatch) -> None:
+    rt = runtime(tmp_path / "home")
+    space = rt.facade.create_space("stored").space_id
+    update_blocks(rt.facade, space, CONVERSATION, _add("m1", "one"))
+    wrapper = _Forwarding(rt.facade)
+    reads = _Reads(rt.facade, monkeypatch)
+    stored = update_blocks(wrapper, space, CONVERSATION, _add("m2", "two"))
+    assert stored == {"m1": "one", "m2": "two"}
+    assert wrapper.writes == 1
+    assert reads.count == 2
+
+
+def test_a_seam_replacing_write_text_is_never_bypassed_and_reads_back(
+    tmp_path, runtime, monkeypatch,
+) -> None:
+    rt = runtime(tmp_path / "home")
+    space = rt.facade.create_space("stored").space_id
+    update_blocks(rt.facade, space, CONVERSATION, _add("m1", "one"))
+    seen = []
+    real = rt.facade.write_text
+    monkeypatch.setattr(rt.facade, "write_text", lambda *a, **k: seen.append(a) or real(*a, **k))
+    reads = _Reads(rt.facade, monkeypatch)
+    stored = update_blocks(rt.facade, space, CONVERSATION, _add("m2", "two"))
+    assert stored == {"m1": "one", "m2": "two"}
+    assert len(seen) == 1
+    assert reads.count == 2
