@@ -169,7 +169,9 @@ def test_feed_read_advances_only_the_conversation_watermark():
     assert _call(app, "read", items=refs[1:])["cleared"] == []
     stored = json.loads(fs.read_text(space, "personal/block-state.blocks")[0])
     key = f"read_through:{OWNER_ID}:{GROUP_ID}"
-    assert set(stored) == {key}
+    position = next(name for name in stored if name.startswith("read_position:"))
+    assert set(stored) == {key, position}
+    assert json.loads(position.removeprefix("read_position:"))[::3] == [OWNER_ID, REPLY_2_ID]
     assert json.loads(stored[key])["throughMessageId"] == REPLY_2_ID
     assert _call(app, "status", org=ORG_DEV)["relatedUnread"] == 0
     assert _call(app, "get", WORKER_ID, conversationId=GROUP_ID, blockId=RECAP_PUB_ID)["item"]["unread"]
