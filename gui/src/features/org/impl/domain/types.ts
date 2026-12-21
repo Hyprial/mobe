@@ -43,6 +43,7 @@ export interface OrgSummary {
   readonly id: string;
   readonly name: string;
   readonly namePending?: boolean;
+  readonly legacyActive?: boolean;
   readonly spaceId?: string | null;
   readonly kind: OrgKind;
   readonly role: OrgRole | null;
