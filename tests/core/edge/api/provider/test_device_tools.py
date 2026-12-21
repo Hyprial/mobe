@@ -11,7 +11,6 @@ from mobe.core.edge.adapters.provider.magpie import device_tools as tools
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import DaemonRequestError, ipc_errors
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 
 
 def test_exact_operator_tool_surface_and_retry_policy():
@@ -37,7 +36,7 @@ def test_operator_only_and_fixed_arguments(monkeypatch):
     monkeypatch.setattr(tools, "resolve", lambda _: None)
     with pytest.raises(DaemonRequestError) as refused:
         METHOD_REGISTRY.invoke(SimpleNamespace(), name, {"tool": "pi"}, trusted_message_origin="agent")
-    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert refused.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
     with pytest.raises(DaemonRequestError):
         METHOD_REGISTRY.invoke(SimpleNamespace(), name, {"tool": "other"}, trusted_message_origin="ipc")
     with pytest.raises(DaemonRequestError):

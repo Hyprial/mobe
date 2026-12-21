@@ -48,18 +48,8 @@ def _private_home(tmp_path: Path) -> Path:
     return home
 
 
-def _operator_app(daemon_proxy: object, *, admitted: bool = True) -> SimpleNamespace:
-    calls: list[tuple[dict, str | None]] = []
-
-    def is_local_operator(params, origin):
-        calls.append((dict(params), origin))
-        return admitted and origin == "ipc"
-
-    return SimpleNamespace(
-        daemon_proxy=daemon_proxy,
-        _is_local_operator=is_local_operator,
-        _operator_calls=calls,
-    )
+def _operator_app(daemon_proxy: object) -> SimpleNamespace:
+    return SimpleNamespace(daemon_proxy=daemon_proxy)
 
 
 def _wrapped_proxy(
@@ -95,7 +85,7 @@ def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
     assert test_spec.owner == "daemon.proxy" and test_spec.confirmation == "none"
     assert test_spec.idempotency == IdempotencySpec(mode="never", scope="daemon-proxy-test")
     assert {err.code for err in test_spec.errors} == {
-        ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.INVALID_ARGUMENT,
+        ipc_errors.LOCAL_OPERATOR_REQUIRED, ipc_errors.INVALID_ARGUMENT,
         ipc_errors.PROXY_REVISION_CONFLICT, ipc_errors.SERVICE_UNAVAILABLE, ipc_errors.DAEMON_ERROR,
     }
 
@@ -168,7 +158,7 @@ def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
 
 
 @pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"])
-def test_preauthorize_rejects_unauthorized_and_fails_closed_before_schema(
+def test_preauthorize_refuses_every_origin_but_local_ipc_before_schema(
     method: str,
 ) -> None:
     port_calls: list[str] = []
@@ -180,29 +170,12 @@ def test_preauthorize_rejects_unauthorized_and_fails_closed_before_schema(
     bad_params = {"unexpected": True, "actor": "agent:demo"}
 
     for origin in (None, "worker", "relay", "http"):
-        app = _operator_app(port, admitted=True)
         with pytest.raises(DaemonRequestError) as caught:
-            METHOD_REGISTRY.invoke(app, method, bad_params, trusted_message_origin=origin)
-        assert caught.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
-        assert app._operator_calls == [(bad_params, origin)]
-
-    def broken(_params, _origin):
-        raise RuntimeError("topology probe failed")
-
-    for app, origin in (
-        (_operator_app(port, admitted=False), "ipc"),
-        (SimpleNamespace(daemon_proxy=port), "ipc"),
-        (SimpleNamespace(daemon_proxy=port, _is_local_operator=broken), "ipc"),
-        (
-            SimpleNamespace(
-                daemon_proxy=port, _is_local_operator=lambda _p, _o: True
-            ),
-            None,
-        ),
-    ):
-        with pytest.raises(DaemonRequestError) as caught:
-            METHOD_REGISTRY.invoke(app, method, bad_params, trusted_message_origin=origin)
-        assert caught.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+            METHOD_REGISTRY.invoke(_operator_app(port), method, bad_params, trusted_message_origin=origin)
+        assert caught.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(_operator_app(port), method, bad_params, trusted_message_origin="ipc")
+    assert caught.value.code == ipc_errors.INVALID_ARGUMENT
     assert port_calls == []
 
 

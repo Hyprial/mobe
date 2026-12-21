@@ -23,8 +23,7 @@ KEYS = [
 
 
 class App(_IpcDispatchMixin, _OperatorSettingsMixin):
-    def _is_local_operator(self, params, origin):
-        return origin == "ipc" and "actor" not in params
+    pass
 
 
 @pytest.fixture
@@ -63,7 +62,7 @@ def test_spec_is_a_safe_local_operator_read():
 def test_only_a_local_operator_over_ipc_reads(home, origin):
     with pytest.raises(DaemonRequestError) as raised:
         get(app_for(home), origin=origin)
-    assert raised.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert raised.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
 
 def test_defaults_cover_every_settable_key(home):

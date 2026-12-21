@@ -68,8 +68,8 @@ Main Agent reset (2026-12-21, #1519): `mobe agent reset` sends
 `agent.reset.preview`, shows what is cleared and kept on stderr, then sends
 `agent.reset` with the preview's `operationId`, the same confirmation pair as
 destroy, so `agent_reset.operation` reports one request fanout bounded to two
-requests.  Exit: delete the row when the confirmation request of
-d-confirm-request / S7 #1579 lands and the CLI sends a single request.
+requests.  Exit: delete the row when the daemon provides a single reset
+request and completes the confirmation on the daemon side.
 Approved by the repository owner 2026-12-21 (relayed by the HQ coordinator).
 """
 

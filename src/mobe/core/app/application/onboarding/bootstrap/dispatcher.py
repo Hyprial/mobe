@@ -48,11 +48,9 @@ gateway resolves its issuer transport from the admitted home's daemon
 proxy. Explicit gateway options still override it.
 
 Decision: n2-bootstrap-proxy-admission-20261212.  Only ``daemon.proxy.get``, ``daemon.proxy.set``
-and ``daemon.proxy.test`` may receive a wire-admitted ``trusted_message_origin="ipc"``
-and request-scoped ``peer_pid`` on ``self._app._ipc_peer``; direct calls and
-all other methods keep ``trusted_message_origin=None`` and no peer pid, and the
-thread-local peer pid is always restored in ``finally``. Only the bounded link test
-runs outside the login lock and admitted onboarding context.
+and ``daemon.proxy.test`` may receive a wire-admitted ``trusted_message_origin="ipc"``;
+direct calls and all other methods keep ``trusted_message_origin=None``. Only the
+bounded link test runs outside the login lock and admitted onboarding context.
 """
 
 from __future__ import annotations
@@ -88,8 +86,7 @@ from ..service import BootstrapOnboardingGateway
 _PROXY_GET = "daemon.proxy.get"
 _PROXY_SET = "daemon.proxy.set"
 PROXY_TEST_METHOD = "daemon.proxy.test"
-DESKTOP_PROXY_METHODS = frozenset({_PROXY_GET, _PROXY_SET, PROXY_TEST_METHOD})
-LOCAL_OPERATOR_IPC_METHODS = DESKTOP_PROXY_METHODS
+LOCAL_OPERATOR_IPC_METHODS = frozenset({_PROXY_GET, _PROXY_SET, PROXY_TEST_METHOD})
 BOOTSTRAP_CALLABLE_METHODS = frozenset(
     {
         _PROXY_GET,
@@ -361,36 +358,12 @@ class BootstrapDispatcher:
             "methods": methods,
         }
 
-    @contextmanager
-    def _ipc_peer_scope(self, peer_pid: int | None, method: str) -> Iterator[None]:
-        """Scope the desktop exception separately from general operator IPC."""
-        peer = getattr(self._app, "_ipc_peer", None)
-        if peer is None:
-            yield
-            return
-        previous = getattr(peer, "pid", None)
-        previous_proxy = getattr(peer, "desktop_proxy", False)
-        peer.pid = peer_pid
-        peer.desktop_proxy = peer_pid is not None and method in DESKTOP_PROXY_METHODS
-        try:
-            yield
-        finally:
-            peer.desktop_proxy = previous_proxy
-            if previous is None:
-                try:
-                    del peer.pid
-                except AttributeError:
-                    pass
-            else:
-                peer.pid = previous
-
     def call(
         self,
         method: str,
         params: Any = None,
         *,
         trusted_message_origin: str | None = None,
-        peer_pid: int | None = None,
     ) -> Any:
         """Answer one request: ping, catalog, a callable method or a refusal."""
 
@@ -416,18 +389,15 @@ class BootstrapDispatcher:
             and method in LOCAL_OPERATOR_IPC_METHODS
         )
         origin = "ipc" if local_operator_ipc else None
-        scoped_pid = peer_pid if local_operator_ipc else None
         if method == PROXY_TEST_METHOD:
-            with self._ipc_peer_scope(scoped_pid, method):
+            return METHOD_REGISTRY.invoke(
+                self._app, method, params or {}, trusted_message_origin=origin
+            )
+        with self._lock:
+            with admitted_onboarding_context(self._context):
                 return METHOD_REGISTRY.invoke(
                     self._app, method, params or {}, trusted_message_origin=origin
                 )
-        with self._lock:
-            with admitted_onboarding_context(self._context):
-                with self._ipc_peer_scope(scoped_pid, method):
-                    return METHOD_REGISTRY.invoke(
-                        self._app, method, params or {}, trusted_message_origin=origin
-                    )
 
     def wait_seconds(self, method: str, params: Any) -> float:
         """The seconds a request asks to be parked for; 0 means answer at once.

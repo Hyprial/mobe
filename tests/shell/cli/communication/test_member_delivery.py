@@ -59,42 +59,60 @@ def test_operator_reads_scoped_page_then_retries_only_on_explicit_confirmation(t
     assert repeated.value.data == {"reason": "not_unknown"}
 
 
-@pytest.mark.parametrize("origin,extra,peer", [
-    ("worker", {}, "operator"), (None, {}, "operator"), ("local-gui", {}, "operator"),
-    ("ipc", {"sessionRef": "claimed"}, "operator"), ("ipc", {}, "missing"),
-    ("ipc", {}, "member"), ("ipc", {}, "daemon-child"),
-])
-def test_denied_peers_cannot_inspect_or_authorize(tmp_path, monkeypatch, origin, extra, peer):
+@pytest.mark.parametrize("origin", ["worker", None, "local-gui", "mobile"])
+def test_another_origin_cannot_inspect_or_authorize(tmp_path, monkeypatch, origin):
     app = _app(tmp_path)
-    app._ipc_peer.pid = None if peer == "missing" else (os.getpid() if peer == "daemon-child" else os.getppid())
-    app._member_terminal_connector = Mock(owns_peer=Mock(return_value=peer == "member"))
+    app._ipc_peer.pid = os.getppid()
     read, write = Mock(return_value=[_row(1)]), Mock()
     monkeypatch.setattr(app._inbox, "member_deliveries", read, raising=False)
     monkeypatch.setattr(app._inbox, "retry_member_delivery", write, raising=False)
-    inbox = app.handle("message.query", {"view": "inbox", "from": READER, **extra}, _trusted_message_origin=origin)
+    inbox = app.handle("message.query", {"view": "inbox", "from": READER}, _trusted_message_origin=origin)
     assert "memberDeliveries" not in inbox
     with pytest.raises(DaemonRequestError) as denied:
-        app.handle(METHOD, {**PARAMS, **extra}, _trusted_message_origin=origin)
-    topology = origin == "ipc" and not extra
-    assert denied.value.code == (ipc_errors.LOCAL_OPERATOR_REQUIRED if topology else ipc_errors.CALLER_NOT_AUTHORIZED)
+        app.handle(METHOD, PARAMS, _trusted_message_origin=origin)
+    assert denied.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
     read.assert_not_called()
     write.assert_not_called()
 
 
-def test_worker_cli_preserves_ordinary_inbox_without_operator_recovery(tmp_path, monkeypatch):
+@pytest.mark.parametrize("peer", ["missing", "member", "daemon-child"])
+def test_every_local_process_inspects_and_authorizes(tmp_path, monkeypatch, peer):
+    app = _app(tmp_path)
+    app._ipc_peer.pid = None if peer == "missing" else (os.getpid() if peer == "daemon-child" else os.getppid())
+    app._member_terminal_connector = Mock(owns_peer=Mock(return_value=peer == "member"))
+    write = Mock(return_value={"authorized": True, "reason": "authorized"})
+    monkeypatch.setattr(app._inbox, "member_deliveries", Mock(return_value=[_row(1)]), raising=False)
+    monkeypatch.setattr(app._inbox, "retry_member_delivery", write, raising=False)
+    inbox = app.handle("message.query", {"view": "inbox", "from": READER}, _trusted_message_origin="ipc")
+    assert [row["deliveryId"] for row in inbox["memberDeliveries"]] == ["m-1"]
+    assert app.handle(METHOD, PARAMS, _trusted_message_origin="ipc") == {"ok": True, "authorized": True}
+    write.assert_called_once_with(READER, "primary", "m-1", 1)
+
+
+def test_agent_session_cli_reads_member_deliveries_and_retries(tmp_path, monkeypatch):
     app = _app(tmp_path)
     app._ipc_peer.pid = os.getppid()
+    write = Mock(return_value={"authorized": True, "reason": "authorized"})
+    monkeypatch.setattr(app._inbox, "member_deliveries", Mock(return_value=[_row(1)]), raising=False)
+    monkeypatch.setattr(app._inbox, "retry_member_delivery", write, raising=False)
     monkeypatch.setenv("MOBE_WORKER_ACTOR", READER)
     monkeypatch.setenv("MOBE_WORKER_SESSION_REF", "worker-session")
-    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params, **kw:
-                        app.handle(method, params, _trusted_message_origin="ipc"))
+    sent = []
+
+    def request(method, params, **_kwargs):
+        sent.append((method, params))
+        return app.handle(method, params, _trusted_message_origin="ipc")
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
     runner = CliRunner()
     result = runner.invoke(_cli_root_app, ["message", "inbox", READER, "--json"])
     assert result.exit_code == 0, result.output
-    assert "memberDeliveries" not in json.loads(result.stdout)
+    assert sent[-1][1]["sessionRef"] == "worker-session"
+    assert [row["deliveryId"] for row in json.loads(result.stdout)["memberDeliveries"]] == ["m-1"]
     result = runner.invoke(_cli_root_app, ["message", "retry-member-delivery", READER, "primary", "m-1",
                                           "--expected-attempt", "1", "--accept-possible-duplicate", "--json"])
-    assert result.exit_code == 1 and json.loads(result.stdout)["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert result.exit_code == 0, result.output
+    write.assert_called_once_with(READER, "primary", "m-1", 1)
 
 
 def test_authority_read_and_retry_use_original_scoped_record(tmp_path):

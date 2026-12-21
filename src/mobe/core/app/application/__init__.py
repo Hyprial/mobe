@@ -6,13 +6,6 @@ server, dispatch, startup/shutdown, restore, lifecycle ops, routines, agents
 admin, orgfs bridge, delivery, maintenance, ...) live in the ``application``
 subpackages and ``mobe.core.edge.api.ipc``; every method has exactly one
 owner module and reads application state only through ``self``.
-
-The local-operator topology guard in ``mobe.core.edge.api.ipc.router`` reads
-whether this home's private hc core hosts a peer through the
-``_private_core_hosts_peer`` port, bound here to
-``terminals.private_core_hosts_peer``; the router does not import the
-application layer for it and refuses when the port is unbound (coordinator
-2026-12-09, #511 architecture review).
 """
 from __future__ import annotations
 import os
@@ -29,7 +22,6 @@ from mobe.core.runtime.ports.interface import Registration, UserDeliveryPort
 from mobe.core.app.composition.actors import ActorHostRegistry, create_generation_scheduler
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
-from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.core.runtime.ports import BoundedCadence
 from mobe.core.edge.services.service_connect  import CatalogEntry
 from mobe.core.app.state_persistence  import StatePersistenceAuthority
@@ -273,8 +265,6 @@ class DaemonApplication(
     _IpcServerMixin,
 ):
     """Own the real runtime graph and expose it through newline-delimited IPC."""
-
-    _private_core_hosts_peer = private_core_hosts_peer
 
     def model_catalog_report(self):
         from .model_binding.diagnostics import model_catalog_report
