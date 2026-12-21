@@ -72,6 +72,28 @@
 #   error for every caller of the batch.  ``_stored_text`` (G3, §B.5 item 6)
 #   rebuilds a written document from the store alone after the durable commit
 #   and returns its text only when it equals the live document.
+# Decision record (#1550, critic report of 2026-12-21; lead ruling the same day):
+# - The answer of a write follows the disk, not the step that failed.  When
+#   ``StateStore.commit`` raises, ``_settle_failed_commit`` recovers the
+#   documents and compares the batch with the reloaded store: every update
+#   contained (applying it again changes nothing) and every delete gone means
+#   the write happened and goes on as a success; nothing contained means the
+#   ordinary failure, safe to retry; anything else, or a store that cannot be
+#   reopened, is ``SUBMIT_OUTCOME_UNKNOWN``.
+# - A reopened store that replayed ``batch.pending`` fsynced every document on
+#   the way.  Without a replay the files were left by a failed rollback and
+#   what they show may not be on disk, so each document is compacted (a new
+#   fsynced state file, an emptied delta) before the comparison counts.
+# - ``_commit_error``: an exception with its own code keeps it, a
+#   ``ValueError``/``TypeError`` is ``invalid-argument``, and every other one
+#   (``OSError``, ``StateStoreBroken``) is ``unavailable``: the disk failing
+#   says nothing about the caller's arguments.
+# - After an unbatched commit is durable nothing may change the answer:
+#   ``_after_local_commit`` (in-memory state) and ``_settle_durable`` (vectors,
+#   publication, compaction) log and recover, and ``_finish`` (change events)
+#   logs.  Under a ``BatchStore`` nothing is durable yet, so the same failures
+#   raise; ``BatchStore.commits`` lets the runner poison the batch when a
+#   command fails after it has buffered a commit.
 """Local commit path of the state host (design §2.5, §3.3)."""
 
 from __future__ import annotations
@@ -101,7 +123,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     tree_row_wire,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch
-from pycrdt import merge_updates
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
+from pycrdt import Doc, merge_updates
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +141,7 @@ class BatchStore:
         self.space_id = store.space_id
         self.recovered_batch = store.recovered_batch
         self.poisoned = False
+        self.commits = 0
         self._failed: list[str] = []
         self._updates: dict[str, list[bytes]] = {}
         self._deletes: list[str] = []
@@ -142,6 +166,7 @@ class BatchStore:
         if any(doc_id in self._deletes for doc_id, _update in batch.appends):
             self.poisoned = True
             raise RuntimeError("a batched command wrote a document the batch deleted")
+        self.commits += 1
         for doc_id, update in batch.appends:
             self._updates.setdefault(doc_id, []).append(update)
         for doc_id in batch.deletes:
@@ -247,13 +272,102 @@ class StateCommit:
             appends = tuple(
                 (doc_id, documents[doc_id].get_update(befores[doc_id])) for doc_id in order
             )
-            registry.store.commit(Batch(appends=appends, deletes=tuple(deletes)))
+            batch = Batch(appends=appends, deletes=tuple(deletes))
+            if isinstance(registry.store, BatchStore):
+                registry.store.commit(batch)
         except Exception as exc:
             registry.stamps.clear()
             self._recover_after_failure(space, registry, order)
             raise self._commit_error(exc) from exc
-        self._after_local_commit(space, registry, appends, tuple(deletes))
+        if isinstance(registry.store, BatchStore):
+            self._after_local_commit(space, registry, appends, batch.deletes)
+            return None
+        failure = self._commit_durably(space, registry, batch)
+        if failure is not None:
+            raise failure
+        self._effect_context.committed = True
+        try:
+            self._after_local_commit(space, registry, appends, batch.deletes)
+        except BaseException as exc:
+            self._log_after_commit(space, "bookkeeping", exc)
+            self._rebuild_after_commit(space, registry, order, batch.deletes)
+        self._settle_durable(space, registry, batch, appends)
         return None
+
+    def _commit_durably(
+        self, space: _Space, registry: DocRegistry, batch: Batch
+    ) -> OrgFsError | None:
+        """Commit ``batch``; None when it is on disk, else the callers' error."""
+
+        try:
+            registry.store.commit(batch)
+        except BaseException as exc:
+            self._absorb(exc)
+            registry.stamps.clear()
+            stored = self._settle_failed_commit(space, registry, batch)
+            self._log(
+                "warn", "orgfs.state.commit-failed",
+                spaceId=space.info.space_id, error=str(exc) or type(exc).__name__,
+                outcome={True: "stored", False: "absent", None: "unknown"}[stored],
+            )
+            if stored is None:
+                failure = OrgFsError(SUBMIT_OUTCOME_UNKNOWN, {
+                    "spaceId": space.info.space_id, "commitState": "unknown",
+                    "message": "the write may or may not be saved; read it back before writing again",
+                })
+            elif stored:
+                return None
+            else:
+                failure = self._commit_error(exc)
+            failure.__cause__ = exc
+            return failure
+        return None
+
+    def _settle_failed_commit(
+        self, space: _Space, registry: DocRegistry, batch: Batch
+    ) -> bool | None:
+        """Whether a commit that raised is on disk; None when that is not decidable."""
+
+        doc_ids = tuple(dict.fromkeys((*(doc_id for doc_id, _update in batch.appends), *batch.deletes)))
+        before = registry.store
+        registry.snapshots = {}
+        try:
+            self._recover_after_failure(space, registry, doc_ids)
+            if registry.broken:
+                return None
+            if registry.store is not before and not registry.store.recovered_batch:
+                for doc_id in doc_ids:
+                    registry.store.compact(doc_id)
+            found = {self._contains(registry.store, doc_id, update) for doc_id, update in batch.appends}
+            found.update(registry.store.load(doc_id) is None for doc_id in batch.deletes)
+        except BaseException as exc:
+            registry.broken = True
+            self._log_after_commit(space, "verification", exc)
+            return None
+        return found.pop() if len(found) == 1 else None
+
+    @staticmethod
+    def _contains(store: Any, doc_id: str, update: bytes) -> bool:
+        stored = Doc()
+        state = store.load(doc_id)
+        if state:
+            stored.apply_update(state)
+        before = stored.get_update()
+        stored.apply_update(update)
+        return stored.get_update() == before
+
+    def _rebuild_after_commit(
+        self, space: _Space, registry: DocRegistry, doc_ids: tuple[str, ...], deletes: tuple[str, ...]
+    ) -> None:
+        registry.snapshots = {}
+        try:
+            self._recover_after_failure(space, registry, doc_ids)
+            for doc_id in deletes:
+                registry.drop(doc_id)
+            registry.forget_vectors(list(deletes))
+        except BaseException as error:
+            registry.broken = True
+            self._log_after_commit(space, "recovery", error)
 
     def _run_stamped(
         self, registry: DocRegistry, doc_id: str, document: Any, operation: Callable[[], None]
@@ -273,7 +387,8 @@ class StateCommit:
     def _commit_error(exc: BaseException) -> OrgFsError:
         if isinstance(exc, OrgFsError):
             return exc
-        code = getattr(exc, "code", "invalid-argument")
+        invalid = isinstance(exc, (ValueError, TypeError))
+        code = getattr(exc, "code", "invalid-argument" if invalid else "unavailable")
         details = dict(getattr(exc, "details", {}) or {})
         details.setdefault("message", str(exc))
         return OrgFsError(str(code), details)
@@ -360,33 +475,41 @@ class StateCommit:
         self, space: _Space, registry: DocRegistry, buffer: BatchStore
     ) -> OrgFsError | None:
         batch = buffer.merged()
-        try:
-            if batch.appends or batch.deletes:
-                registry.store.commit(batch)
-        except BaseException as exc:
-            self._absorb(exc)
-            registry.stamps.clear()
-            self._recover_after_failure(space, registry, buffer.touched)
-            return self._commit_error(exc)
+        if batch.appends or batch.deletes:
+            failure = self._commit_durably(space, registry, batch)
+            if failure is not None:
+                return failure
+        self._settle_durable(space, registry, batch, buffer.local_appends())
+        return None
+
+    def _settle_durable(
+        self, space: _Space, registry: DocRegistry, batch: Batch,
+        published: tuple[tuple[str, bytes], ...],
+    ) -> None:
+        """Vectors, publication and compaction of a durable commit; never raises."""
+
         doc_ids = [doc_id for doc_id, _update in batch.appends]
         try:
             registry.refresh_vectors(doc_ids)
             registry.forget_vectors(list(batch.deletes))
         except BaseException as exc:
-            registry.snapshots = {}
             self._log_after_commit(space, "vectors", exc)
-            try:
-                self._recover_after_failure(space, registry, tuple(doc_ids))
-                registry.forget_vectors(list(batch.deletes))
-            except BaseException as error:
-                registry.broken = True
-                self._log_after_commit(space, "recovery", error)
+            self._rebuild_after_commit(space, registry, tuple(doc_ids), batch.deletes)
         try:
-            self._defer_publication(space, registry, buffer.local_appends())
+            self._defer_publication(space, registry, published)
             self._maybe_compact(registry, doc_ids)
         except BaseException as exc:
             self._log_after_commit(space, "publication", exc)
-        return None
+
+    def _finish(self, space: _Space, affected: Iterable[str], changed: str, **options: Any) -> None:
+        try:
+            super()._finish(space, affected, changed, **options)
+        except BaseException as exc:
+            with self._lock:
+                registry = self._registries.get(space.info.space_id)
+            if registry is not None and isinstance(registry.store, BatchStore):
+                raise
+            self._log_after_commit(space, "events", exc)
 
     def _log_after_commit(self, space: _Space, step: str, error: BaseException) -> None:
         self._absorb(error)
@@ -458,24 +581,16 @@ class StateCommit:
                 registry.staged_meta.apply(update)
             elif doc_id == "tree":
                 registry.staged_tree.apply(update)
-        if batching is None:
-            registry.refresh_vectors(doc_ids)
         for doc_id in deletes:
             registry.drop(doc_id)
-        if batching is None:
-            registry.forget_vectors(list(deletes))
         content = [doc_id for doc_id in doc_ids if doc_id not in ("meta", "tree")]
         if content:
             self._recheck(space, registry, content)
-        if batching is None:
-            self._defer_publication(space, registry, appends)
-        else:
+        if batching is not None:
             batching.note_local(appends)
         if "meta" in doc_ids:
             self._refresh_members(space)
             self._notify_meta_watchers(space)
-        if batching is None:
-            self._maybe_compact(registry, doc_ids)
 
     def _defer_publication(
         self, space: _Space, registry: DocRegistry, appends: tuple[tuple[str, bytes], ...]

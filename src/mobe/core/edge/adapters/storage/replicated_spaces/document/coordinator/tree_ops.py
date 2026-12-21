@@ -607,7 +607,8 @@ class StateTreeOps:
 
         self._commit_many(space, (("tree", operation),), deletes=doc_ids)
         for node_id in targets:
-            space.nodes[node_id].deleted = True
+            if node_id in space.nodes:
+                space.nodes[node_id].deleted = True
         self._finish(space, live, "removed", old_paths={item.node_id: old_path})
         for node_id in targets:
             space.nodes.pop(node_id, None)

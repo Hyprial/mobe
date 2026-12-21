@@ -45,12 +45,17 @@
 #   write is durable by then, so "closing" would be untrue).  KP-213: no new
 #   wait; everything runs on the existing worker turn.
 # - Failures: a command failing before it touches a Doc (guards, stale-write,
-#   validation) is answered alone.  A failed merged commit fails every command
-#   of the batch after recovery (nothing was confirmed).  A command failing
+#   validation) is answered alone.  A failed merged commit is settled against the
+#   disk (commit.py): found there it is a success for every command, absent it
+#   is a failure for every command, undecidable it is
+#   ``SUBMIT_OUTCOME_UNKNOWN``.  A command that fails unexpectedly after its
+#   own commit is durable gets that code too, never a plain failure.  A command failing
 #   inside its Doc operation poisons the batch: the touched documents are
 #   reloaded from disk and the drained commands rerun once, one at a time and
 #   unbatched, so only commands that fail on their own get an error (lead
-#   ruling 2026-12-21).  A ``BaseException`` there (a native panic) reopens
+#   ruling 2026-12-21).  A command failing after it has buffered a commit
+#   poisons the batch too, since its write would otherwise be flushed although
+#   its caller was told it failed.  A ``BaseException`` there (a native panic) reopens
 #   the store instead, since the changed documents are not known.
 # - After the durable commit nothing changes an answer: every command of the
 #   batch is answered exactly once, promptly, and never runs again.  A later
@@ -113,6 +118,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
 
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.runtime.ports import StoredWrite, StoredWrites
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _InviteMember, _LoadSpace, _Mkdir, _Move, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText
@@ -384,11 +390,22 @@ class FacadeSpaceState(StoredWrites):
         self, command: _SpaceStateCommand
     ) -> tuple[_SpaceStateOutcome, tuple[object, ...]]:
         self._effect_context.pending = []
+        self._effect_context.committed = False
         try:
             value = self._execute_space_operation(command.operation)
             outcome = _SpaceStateOutcome(value=value)
-        except Exception as error:
-            outcome = _SpaceStateOutcome(error=self._frozen_failure(error))
+        except BaseException as error:
+            refused = isinstance(error, OrgFsError) and error.code != "unavailable"
+            if self._effect_context.committed and not refused:
+                self._absorb(error)
+                outcome = _SpaceStateOutcome(error=self._frozen_failure(OrgFsError(
+                    SUBMIT_OUTCOME_UNKNOWN,
+                    {"commitState": "saved", "message": f"the write was saved, its reply failed: {error}"},
+                )))
+            elif isinstance(error, Exception):
+                outcome = _SpaceStateOutcome(error=self._frozen_failure(error))
+            else:
+                raise
         finally:
             effects = tuple(self._effect_context.pending)
             del self._effect_context.pending
@@ -522,7 +539,11 @@ class FacadeSpaceState(StoredWrites):
             try:
                 for command in members:
                     scopes.enter_context(self._space_command_scope(space_id, command.operation))
-                    results[command.operation_id] = self._run_command(command)
+                    buffered = buffer.commits
+                    outcome = self._run_command(command)
+                    results[command.operation_id] = outcome
+                    if outcome[0].error is not None and buffer.commits > buffered:
+                        buffer.poison(())
                     if buffer.poisoned:
                         break
             except BaseException as error:
