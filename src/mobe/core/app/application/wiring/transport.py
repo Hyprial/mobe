@@ -926,7 +926,7 @@ class _WiringTransportMixin:
                 graph.inbox_coordinator,
                 graph.shared_inbox_events,
                 graph.inbox,
-                graph.directory.presence_projection,
+                graph.directory.presence_projection, actor_host=self._actor_hosts.host_for("recipient-wake"),
             )
             # One typed ingress coalesces committed online transitions. It
             # advances eligible due times; the Inbox pump performs delivery.
