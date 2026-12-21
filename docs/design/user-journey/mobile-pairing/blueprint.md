@@ -146,7 +146,7 @@
 - daemon：`mobile.pair.revoke`（`bindingId` 或 `clientPublic`）
 - 错误：`TARGET_NOT_FOUND`、`INVALID_ARGUMENT`、`TARGET_UNRESOLVED`、`DAEMON_RESTORING`、`DAEMON_ERROR`；结果不明时先读 `status`，不重发
 - GUI：「已配对的手机」→「撤销」→「撤销手机」确认框（「取消」「撤销」）
-- CLI：`mobe mobile revoke --binding-id <编号> | --client-public <公钥> [--json]`，执行前不提问、没有 `--yes`（MP-G13）
+- CLI：`mobe mobile revoke --binding-id <编号> | --client-public <公钥> [--json]`，执行前不提问、没有 `--yes`（MP-G13）；经 mobe 时由 mobe 在对话里先问
 - 手机：被撤销后退回未配对页并可重新配对（`mobile-shell.tsx` 按 `revoked` 退役连接）；「这台电脑已撤销本机的访问」的确切文案 UNKNOWN。最后一台撤销后关闭手机入口端口（`state.py::_sync_exposed_port`，是否已实测 UNKNOWN）
 - 缺口：MP-G7、MP-G13、MP-G14
 
@@ -178,7 +178,7 @@
 | MP-G10 | mobe、GUI | mobe 不能让 GUI 打开「连接手机」并生成二维码；在终端运行 `pair` 时用户看不到二维码，`--json` 会把一次性配对码带进对话 | 新增，与 AC-G14 同一能力 |
 | MP-G11 | daemon、GUI | 二维码只在发起的那一端可见：`mobile.pair.status` 不返回 `pairingLink` 或 `shortCode`，GUI 的会话只存在于窗口自身；`create` 会作废上一个等待项（`state.py::create` 先 `_tombstone`），两端先后发起会互相作废 | 新增 |
 | MP-G12 | daemon | 手机通道等远程来源请求「允许」时，应按来源拒绝并返回 `LOCAL_OPERATOR_REQUIRED`；今天靠手机方法白名单挡住 | 待 #1637 实现。原缺口「skill 允许 mobe 执行 `confirm`」已不成立：先问再允许符合[d-pairing-allow-on-computer](../../../reference/decisions.md#d-pairing-allow-on-computer) |
-| MP-G13 | CLI | `mobe mobile revoke` 执行前不提问、没有 `--yes`，与 d-confirm-request「删除类命令先确认」不一致 | 新增 |
+| MP-G13 | CLI | `mobe mobile revoke` 执行前不提问、没有 `--yes`，与 `mobe logout`、`mobe agent destroy` 等命令的做法不一致。这只是 CLI 一致性问题：经 mobe 撤销时，mobe 已在对话里先问（MP-9） | 新增 |
 | MP-G14 | CLI | `status`、`confirm <id>`、`revoke` 的人类可读输出打印 `targetHost`、`clientPublic`、`bindingId`，与「用词」不符 | 新增 |
 | MP-G15 | CLI | 没有已配对手机时 `mobe mobile status` 不提示安装方式（旧 H1 的 CLI 一行） | 新增（旧稿写在步骤里，未进缺口表） |
 | MP-G16 | daemon、契约、手机壳、网页 | 二维码仍是 `mobe://pair?…`；没有 `https://` 配对页面，手机没有登记通用链接，未装 App 时系统相机扫码没有反应 | 新增，按 MP-Q2（已定 2026-12-21）实现；配对数据只放在 `#` 片段 |

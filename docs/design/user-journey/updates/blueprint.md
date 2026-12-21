@@ -45,7 +45,7 @@
 
 ## mobe 的执行方式
 
-「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/references/setup.md`](../../../../skills/mobe/references/setup.md)「Updates and tracks」「Diagnose without changing state」调用 `mobe` 命令。该节已写明换轨道、关自动升级、升级、`doctor --fix`、daemon 重启都改变状态，只在用户同意后执行，并用读命令读回结果。确认按 [d-confirm-request](../../../reference/decisions.md#d-confirm-request)：同一个确认请求，GUI 卡片与终端 yes/no 两种呈现，未经确认绝不加 `--yes`。
+「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/references/setup.md`](../../../../skills/mobe/references/setup.md)「Updates and tracks」「Diagnose without changing state」调用 `mobe` 命令。该节已写明换轨道、关自动升级、升级、`doctor --fix`、daemon 重启都改变状态，只在用户同意后执行，并用读命令读回结果。确认按 [d-confirm-request](../../../reference/decisions.md#d-confirm-request)：mobe 先在对话里问，用户同意后才执行，不擅自加 `--yes`。
 
 本旅程的特殊之处：**主 Agent 跑在 daemon 上**。凡是重启 daemon 的步骤（UP-5、UP-6、UP-7、UP-10 的部分修复），mobe 自己的回合也会被中断，重启后无法回报结果（UP-G10）。
 
@@ -182,7 +182,7 @@
 | UP-G6 | 原生壳 | app 自身不随自动升级更新 | 见 UP-Q1 |
 | UP-G7 | daemon、契约、GUI、CLI | 配对记录不含手机 App 版本 | 配对与重连时上报，`mobile.pair.status` 返回 |
 | UP-G8 | daemon、契约、GUI | `autoupdate.status` 没有当前 / 可用版本与待重启字段，只在 CLI 本地算出；`restartRequired` 藏在未定义结构的 `lastRun` 里，GUI 不用。GUI 看不到「有新版本」「已装好待切换」 | daemon 返回并在契约中定义这些字段，GUI 与 CLI 共用 |
-| UP-G9 | CLI | `mobe daemon upgrade` 与 `upgrade apply` 立即重启，不检查正在回答的 Agent，也没有影响预览；只有 `mobe daemon restart` 检查 | 与 `daemon restart` 一样检查并提问，并提供只读预览供 mobe 组装确认卡片 |
+| UP-G9 | CLI | `mobe daemon upgrade` 与 `upgrade apply` 立即重启，不检查正在回答的 Agent，也没有影响预览；只有 `mobe daemon restart` 检查 | 与 `daemon restart` 一样检查并提问，并提供只读预览供 mobe 在对话里说明影响 |
 | UP-G10 | mobe、daemon | mobe 跑在 daemon 上，重启 daemon 时自己的回合被中断，重启后不能回报结果 | 重启前记下「待回报」，新 daemon 起来后由 mobe 续报 |
 | UP-G11 | daemon、GUI、CLI | GUI 与 CLI 落到不同方法：重启 GUI 走 `daemon.restart`、CLI 在本地停止再启动；读状态 GUI 走 `daemon.status`、CLI 走 `ps`（仅 IPC）。CLI 检查被中断的回合，GUI 确认框不列出；`daemon.restart` 是否检查：UNKNOWN | 统一到同一方法，同样的影响预览与错误码 |
 | UP-G12 | 发布、手机 | 三个轨道的 iOS 构建进同一个 TestFlight 群组，手机不跟随电脑的轨道 | 按轨道分群组，或手机提示与电脑轨道不同；待负责人裁定 |
