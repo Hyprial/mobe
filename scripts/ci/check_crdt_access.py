@@ -10,7 +10,8 @@
 # - R4 (reminder only): a whole-document read inside a loop, reported when it is new against the base.
 #   It has false positives (retry loops) and misses reads behind a helper, so it never fails the run.
 #
-# An argument that repeats the default (False or None) states nothing. `**options` states nothing either.
+# An argument that repeats the default (False or None) states nothing. `**options` counts only when
+# `options` is a dict literal assigned once in the same function; anything else states nothing.
 # An OrgFS write is recognised by the receiver name (RECEIVERS), by three positional arguments, or by a
 # keyword that only the OrgFS port has. pathlib's write_text matches none of these. Known gap: a receiver
 # under another name whose arguments are all hidden in * or **.
@@ -77,11 +78,38 @@ def _is_pycrdt(name: object) -> bool:
     return isinstance(name, str) and (name == "pycrdt" or name.startswith("pycrdt."))
 
 
-def _states(call: ast.Call, names: frozenset[str]) -> bool:
+def _local_dicts(function: ast.AST) -> dict[str, ast.Dict]:
+    """Names bound exactly once in ``function``, to a dict literal."""
+
+    bound = Counter(
+        node.id for node in ast.walk(function) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
+    )
+    return {
+        node.targets[0].id: node.value
+        for node in ast.walk(function)
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.value, ast.Dict)
+        and isinstance(node.targets[0], ast.Name) and bound[node.targets[0].id] == 1
+    }
+
+
+def _keywords(call: ast.Call, dicts: dict[str, ast.Dict]) -> list[tuple[object, ast.expr]]:
+    """The call's keywords, with ``**name`` read from a known dict literal."""
+
+    found: list[tuple[object, ast.expr]] = []
+    for keyword in call.keywords:
+        if keyword.arg is not None:
+            found.append((keyword.arg, keyword.value))
+        elif isinstance(keyword.value, ast.Name) and keyword.value.id in dicts:
+            literal = dicts[keyword.value.id]
+            found.extend((key.value, value) for key, value in zip(literal.keys, literal.values, strict=True)
+                         if isinstance(key, ast.Constant))
+    return found
+
+
+def _states(keywords: list[tuple[object, ast.expr]], names: frozenset[str]) -> bool:
     return any(
-        keyword.arg in names
-        and not (isinstance(keyword.value, ast.Constant) and keyword.value.value in (False, None))
-        for keyword in call.keywords
+        name in names and not (isinstance(value, ast.Constant) and value.value in (False, None))
+        for name, value in keywords
     )
 
 
@@ -99,6 +127,7 @@ class _Scanner(ast.NodeVisitor):
         self.path = path
         self.found: list[Finding] = []
         self.functions: list[str] = []
+        self.dicts: dict[str, ast.Dict] = {}
         self.loops = 0
 
     def _hit(self, node: ast.AST, rule: str, detail: str) -> None:
@@ -107,10 +136,11 @@ class _Scanner(ast.NodeVisitor):
 
     def _scope(self, node: Any) -> None:
         loops, self.loops = self.loops, 0
+        dicts, self.dicts = self.dicts, {} if isinstance(node, ast.ClassDef) else _local_dicts(node)
         self.functions.append(node.name)
         self.generic_visit(node)
         self.functions.pop()
-        self.loops = loops
+        self.loops, self.dicts = loops, dicts
 
     visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = _scope
 
@@ -172,9 +202,10 @@ class _Scanner(ast.NodeVisitor):
             self._hit(node, "R4", f"{name} reads a whole document inside a loop")
         if isinstance(func, ast.Attribute) and name == "write_text":
             if _is_port_call(node, 3):
-                if not _states(node, KIND_KEYWORDS):
+                keywords = _keywords(node, self.dicts)
+                if not _states(keywords, KIND_KEYWORDS):
                     self._hit(node, "R2", "write_text states neither blocks nor atomic_json")
-                if not _states(node, VERSION_KEYWORDS):
+                if not _states(keywords, VERSION_KEYWORDS):
                     self._hit(node, "R3", "write_text states no expect_version, base_version or create_only")
             self.visit(func.value)
         else:
@@ -213,6 +244,15 @@ CONTROLS: dict[str, tuple[str, list[str]]] = {
     "unnamed receiver": ("def f(store):\n    store.write_text(s, n, c)\n", ["R2", "R3"]),
     "keyword arguments": ("def f(store):\n    store.write_text(space_id=s, node=n, content=c)\n", ["R2", "R3"]),
     "hidden arguments": ("def f(self):\n    self._fs.write_text(*args, **options)\n", ["R2", "R3"]),
+    "options from one dict literal": (
+        "def f(fs):\n    o = {'blocks': True, 'expect_version': v, **more}\n    fs.write_text(s, n, c, **o)\n", []),
+    "options with a default": (
+        "def f(fs):\n    o = {'blocks': False, 'expect_version': v}\n    fs.write_text(s, n, c, **o)\n", ["R2"]),
+    "options assigned twice": (
+        "def f(fs):\n    o = {'blocks': True, 'expect_version': v}\n    if x:\n        o = {}\n"
+        "    fs.write_text(s, n, c, **o)\n", ["R2", "R3"]),
+    "options from elsewhere": (
+        "o = {'blocks': True, 'expect_version': v}\ndef f(fs, o):\n    fs.write_text(s, n, c, **o)\n", ["R2", "R3"]),
     "bound method": ("def f(fs):\n    return partial(fs.write_text, s, n, c, blocks=True)\n", ["INDIRECT"]),
     "getattr": ("def f(fs):\n    return getattr(fs, 'write_text')\n", ["INDIRECT"]),
     "read in a loop": ("def f(fs):\n    for n in names:\n        fs.read_text(s, n)\n", ["R4"]),
