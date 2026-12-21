@@ -140,6 +140,80 @@ describe('本机模型账号 (M1–M3)', () => {
     expect(screen.queryByText(/重试注册|重试启动/)).toBeNull();
   });
 
+  it.each(['gateway-identity', 'service-unavailable', 'service-missing'])(
+    'opens the existing Magpie check from %s without installing or reading accounts again until asked', async reason => {
+      const user = userEvent.setup();
+      const list = vi.fn<ProviderAccountsApi['list']>()
+        .mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', reason))
+        .mockResolvedValue([both]);
+      const inspect = vi.fn().mockResolvedValue({
+        tool: 'magpie', state: 'missing', automatic: true, service: 'unknown', compatibility: 'unknown', platform: 'Darwin/arm64',
+      });
+      const tools = { inspect, install: vi.fn(), operation: vi.fn(), cancel: vi.fn() };
+      const port = { ...api(list), tools };
+      renderWithNotifications(<LocalModelAccounts api={port} />);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('未安装');
+      if (reason === 'gateway-identity') expect(alert).toHaveTextContent('未能核对网关身份');
+      expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+      expect(screen.queryByText('还没有本机模型账号')).toBeNull();
+      await user.click(screen.getByRole('button', { name: '第三方依赖' }));
+      const dialog = await screen.findByRole('dialog', { name: '第三方依赖' });
+      const auto = await within(dialog).findByRole('button', { name: '自动安装' });
+      expect(inspect.mock.calls.map(([params]) => params.tool)).toEqual(reason === 'service-missing' ? ['magpie'] : ['magpie', 'magpie']);
+      expect(dialog).not.toHaveTextContent(HARNESS_WORDS);
+      await user.click(auto);
+      expect(within(dialog).getByRole('button', { name: '确认下载安装' })).toBeVisible();
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(tools.install).not.toHaveBeenCalled();
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(port.importKey).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: '重新检查' }));
+      expect(await screen.findByRole('button', { name: /example/ })).toBeVisible();
+      expect(screen.getByRole('button', { name: '添加' })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: '第三方依赖' })).toBeNull();
+      expect(list).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('does not suggest starting a different gateway when its identity cannot be confirmed', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'gateway-identity'));
+    const inspect = vi.fn().mockResolvedValue({ tool: 'magpie', state: 'installed', service: 'stopped' });
+    renderWithNotifications(<LocalModelAccounts api={{ ...api(list), tools: { inspect } }} />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('未能核对网关身份');
+    expect(alert).not.toHaveTextContent(/未安装|未注册|未启动|拒绝|重试启动/);
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the identity warning without offering an unavailable tool or an empty account list', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'gateway-identity'));
+    renderWithNotifications(<LocalModelAccounts api={api(list)} />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('未能核对网关身份');
+    expect(alert).not.toHaveTextContent(/未安装|未注册|未启动|检测失败/);
+    expect(screen.queryByRole('button', { name: '第三方依赖' })).toBeNull();
+    expect(screen.queryByText('还没有本机模型账号')).toBeNull();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+  });
+
+  it.each(['failed', 'wrong tool'])('treats a %s inspection as unknown and offers a manual check', async state => {
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'gateway-offline'));
+    const inspect = vi.fn().mockResolvedValue(state === 'failed'
+      ? { tool: 'magpie', state } : { tool: 'codex', state: 'missing' });
+    renderWithNotifications(<LocalModelAccounts api={{ ...api(list), tools: { inspect } }} />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Magpie 检测失败');
+    expect(alert).not.toHaveTextContent(/未安装|未注册|未启动/);
+    expect(screen.getByRole('button', { name: '第三方依赖' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+  });
+
   it('keeps the previous list read-only without guessing the service state when inspection fails', async () => {
     const user = userEvent.setup();
     const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([both])
@@ -149,6 +223,7 @@ describe('本机模型账号 (M1–M3)', () => {
     await screen.findByRole('button', { name: /example/ });
     await user.click(screen.getByRole('button', { name: '刷新' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('当前显示上次读取结果');
+    expect(screen.getByRole('alert')).toHaveTextContent('Magpie 检测失败');
     expect(screen.getByRole('button', { name: /example/ })).toBeVisible();
     expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
     expect(inspect).toHaveBeenCalledTimes(1);

@@ -50,8 +50,10 @@ export const PAGE_COPY = {
   subscriptionHint: '下一步会给出登录网址或验证码，按提示在浏览器里完成授权即可。',
 } as const;
 
-export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: UserProviderToolsInspectResult): GatewayRecovery | undefined {
+export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: UserProviderToolsInspectResult | null): GatewayRecovery | undefined {
   const retry = PAGE_COPY.recheck;
+  const identity = reason === 'gateway-identity';
+  const warning = identity ? '未能核对网关身份。' : '';
   switch (reason) {
     case 'authorization-rejected':
       return { title: 'Magpie 拒绝了访问请求', hint: '请核对本机 Magpie 的访问权限后重试。无需重新填写模型 API Key。', retry };
@@ -62,12 +64,22 @@ export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: U
     case 'gateway-timeout':
       return { title: '读取 Magpie 超时', hint: '请稍后重试。如果仍然超时，请在「第三方依赖」里检查 Magpie 的运行状态。', retry };
     case 'service-missing':
-      return { title: '找不到 Magpie', hint: '请在「第三方依赖」中检查并安装 Magpie，然后重试。', retry };
+      return { title: '找不到 Magpie', hint: '请在「第三方依赖」中核对安装路径。若未安装，请按指引安装后重新检查。', retry, checkTools: true };
+    case 'gateway-identity':
     case 'gateway-offline':
     case 'service-unavailable':
-      if (tool?.tool !== 'magpie' || tool.state !== 'installed') return undefined;
+      if (tool !== undefined && (tool?.tool !== 'magpie' || tool.state === 'failed')) {
+        return { title: 'Magpie 检测失败', hint: warning + '暂时无法确认安装状态。请在「第三方依赖」中重新检测。', retry, checkTools: true };
+      }
+      if (tool?.state === 'missing') {
+        return { title: 'Magpie 未安装', hint: warning + '请在「第三方依赖」中安装 Magpie，完成后重新检查。', retry, checkTools: true };
+      }
+      if (identity) {
+        return { title: '未能核对网关身份', hint: '请核对当前用户的 Magpie 服务和本机配置，再重新检查。', retry, checkTools: true };
+      }
+      if (tool?.state !== 'installed') return undefined;
       if (tool.compatibility === 'unsupported') {
-        return { title: 'Magpie 版本过低', hint: '请在「第三方依赖」中查看升级指引，升级后重试。', retry };
+        return { title: 'Magpie 版本过低', hint: '请在「第三方依赖」中查看升级指引，升级后重试。', retry, checkTools: true };
       }
       if (tool.service === 'unregistered') {
         return {

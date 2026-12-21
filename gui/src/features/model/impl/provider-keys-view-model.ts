@@ -24,6 +24,7 @@ export interface GatewayRecovery {
   readonly title: string;
   readonly hint: string;
   readonly retry: string;
+  readonly checkTools?: boolean;
 }
 
 export interface CredentialRowModel {

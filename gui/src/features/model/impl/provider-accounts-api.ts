@@ -62,7 +62,7 @@ export type ProviderAction =
 export type ProviderDispatch = 'not-dispatched' | 'dispatched' | 'unknown';
 
 const SERVICE_REASONS = [
-  'service-missing', 'service-unavailable', 'service-manager-unavailable', 'gateway-offline',
+  'service-missing', 'service-unavailable', 'service-manager-unavailable', 'gateway-offline', 'gateway-identity',
   'authorization-rejected', 'management-unavailable', 'gateway-timeout',
 ] as const;
 
