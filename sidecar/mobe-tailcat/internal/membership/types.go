@@ -726,15 +726,17 @@ func (m *Manager) setSigningKey(r Request) (json.RawMessage, error) {
 	return bounded(key)
 }
 
+func (m *Manager) keyMemberLocked(tailnetID, deviceID string) (signingkeys.Member, bool) {
+	tn := m.store.Tailnets[tailnetID]
+	if tn == nil || tn.Closed || tn.Members[deviceID].State != "active" {
+		return signingkeys.Member{}, false
+	}
+	row := tn.Members[deviceID]
+	return signingkeys.Member{Owner: row.Owner, MasterPublic: row.MasterPublic, ServerPublic: row.ServerPublic}, true
+}
+
 func (m *Manager) putSigningKeyLocked(tailnetID, deviceID string, key signingkeys.Key) error {
-	err := m.keyFile.Put(tailnetID, deviceID, key, func(tailnet, device string) (string, bool) {
-		tn := m.store.Tailnets[tailnet]
-		if tn == nil || tn.Closed || tn.Members[device].State != "active" {
-			return "", false
-		}
-		return tn.Members[device].Owner, true
-	})
-	switch err {
+	switch m.keyFile.Put(tailnetID, deviceID, key, m.keyMemberLocked) {
 	case nil:
 		return nil
 	case signingkeys.ErrConflict:
@@ -765,7 +767,7 @@ func signingRevision(tailnetID, spaceID string, keys []SigningKey) string {
 func (m *Manager) addSigningKeysLocked(out *DMRoster) {
 	keys := []SigningKey{}
 	for _, row := range out.Members {
-		if key, ok := m.keyFile.Get(out.TailnetID, row.DeviceID); ok {
+		if key, ok := m.keyFile.Get(out.TailnetID, row.DeviceID, m.keyMemberLocked); ok {
 			keys = append(keys, SigningKey{row.DeviceID, key.DeviceUID, key.PublicKey})
 		}
 	}
@@ -773,12 +775,19 @@ func (m *Manager) addSigningKeysLocked(out *DMRoster) {
 	m.noteOwnKeyLocked(*out)
 }
 
-func (out DMRoster) checkSigningKeys() error {
-	if out.SigningKeys == nil {
-		if out.SigningRevision != "" {
-			return fail("BAD_REQUEST")
-		}
+func (out DMRoster) checkSigningKeys(data []byte) error {
+	var sent struct {
+		Revision json.RawMessage `json:"signingRevision"`
+		Keys     json.RawMessage `json:"signingKeys"`
+	}
+	if json.Unmarshal(data, &sent) != nil {
+		return fail("BAD_REQUEST")
+	}
+	if sent.Revision == nil && sent.Keys == nil {
 		return nil
+	}
+	if out.SigningKeys == nil {
+		return fail("BAD_REQUEST")
 	}
 	last, members := "", map[string]bool{}
 	for _, row := range out.Members {
@@ -806,14 +815,16 @@ func (m *Manager) noteOwnKeyLocked(out DMRoster) {
 	}
 }
 
-func (m *Manager) keyedReadError(p DMRosterParams, pin Authority, err error) error {
+func (m *Manager) keyedReadError(p DMRosterParams, pin Authority, network *signingkeys.Network, err error) error {
 	var e *Error
 	if !p.SigningKeys || !errors.As(err, &e) || !e.Remote || e.Value != "BAD_REQUEST" {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.keySchedule.RefusesKeys(p.TailnetID, pin.DeviceID)
+	if tn := m.store.Tailnets[p.TailnetID]; tn != nil && tn.Authority == pin {
+		m.keySchedule.RefusesKeys(p.TailnetID, network, pin.DeviceID)
+	}
 	return fail("PEER_UPGRADE_REQUIRED")
 }
 
@@ -856,7 +867,7 @@ func (m *Manager) submitSigningKey(ctx context.Context, id string, refreshed boo
 		m.mu.Unlock()
 		return
 	}
-	key, self := *m.signingKey, m.self
+	key, self, network := *m.signingKey, m.self, m.keySchedule.Current(id)
 	due := []Authority{}
 	for _, pin := range tn.pins() {
 		if !m.keySchedule.Due(id, pin.DeviceID, key) {
@@ -864,7 +875,7 @@ func (m *Manager) submitSigningKey(ctx context.Context, id string, refreshed boo
 		}
 		if isAuthority(pin, self) {
 			outcome := keyOutcome(m.putSigningKeyLocked(id, self.DeviceID, key))
-			m.keySchedule.Done(id, pin.DeviceID, key, outcome)
+			m.keySchedule.Done(id, network, pin.DeviceID, key, outcome)
 			continue
 		}
 		due = append(due, pin)
@@ -886,7 +897,7 @@ func (m *Manager) submitSigningKey(ctx context.Context, id string, refreshed boo
 			err = fail("BAD_REQUEST")
 		}
 		m.mu.Lock()
-		m.keySchedule.Done(id, pin.DeviceID, key, keyOutcome(err))
+		m.keySchedule.Done(id, network, pin.DeviceID, key, keyOutcome(err))
 		m.mu.Unlock()
 	}
 }

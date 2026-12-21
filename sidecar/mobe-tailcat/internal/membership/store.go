@@ -75,7 +75,7 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 		unlock()
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
-	m.keyFile, m.keyFileErr = signingkeys.Load(path + ".signing-keys")
+	m.keyFile, m.keyFileErr = signingkeys.Load(path+".signing-keys", decodeStore)
 	return m, nil
 }
 func decodeStore(data []byte, s any) error {

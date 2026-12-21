@@ -643,7 +643,6 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	if r.Op == "tailnet-forget" {
 		delete(m.pendingRosters, id)
 		m.keySchedule.Forget(id)
-		m.keyFile.Forget(id)
 		delete(m.leases, id)
 		delete(m.suspended, id)
 		delete(m.codes, id)

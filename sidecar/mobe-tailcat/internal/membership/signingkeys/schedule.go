@@ -3,8 +3,9 @@
 // is about one hour. Any answer, also a refusal, counts for one interval; without
 // an answer the wait doubles up to that interval. Missing asks for one more
 // submission only if the authority accepted this same key before, and once per
-// refresh. A network forgotten during an attempt stays forgotten. The caller
-// serializes access.
+// refresh. Current names one instance of a network: an answer that arrives after
+// that instance was forgotten is dropped, also when the network was rebuilt. The
+// caller serializes access.
 package signingkeys
 
 const Interval = 60
@@ -25,42 +26,41 @@ type attempt struct {
 	again    bool
 }
 
-type network struct {
+type Network struct {
 	round     int
 	repaired  bool
 	attempts  map[string]*attempt
 	noKeysFor map[string]int
 }
 
-type Schedule struct{ networks map[string]*network }
+type Schedule struct{ networks map[string]*Network }
 
-func (s *Schedule) network(tailnetID string) *network {
+func (s *Schedule) Current(tailnetID string) *Network {
 	if s.networks == nil {
-		s.networks = map[string]*network{}
+		s.networks = map[string]*Network{}
 	}
 	n := s.networks[tailnetID]
 	if n == nil {
-		n = &network{attempts: map[string]*attempt{}, noKeysFor: map[string]int{}}
+		n = &Network{attempts: map[string]*attempt{}, noKeysFor: map[string]int{}}
 		s.networks[tailnetID] = n
 	}
 	return n
 }
 
 func (s *Schedule) Refreshed(tailnetID string) {
-	n := s.network(tailnetID)
+	n := s.Current(tailnetID)
 	n.round++
 	n.repaired = false
 }
 
 func (s *Schedule) Due(tailnetID, authority string, key Key) bool {
-	n := s.network(tailnetID)
+	n := s.Current(tailnetID)
 	last := n.attempts[authority]
 	return last == nil || last.key != key || last.again || n.round >= last.next
 }
 
-func (s *Schedule) Done(tailnetID, authority string, key Key, outcome Outcome) {
-	n := s.networks[tailnetID]
-	if n == nil {
+func (s *Schedule) Done(tailnetID string, n *Network, authority string, key Key, outcome Outcome) {
+	if s.networks[tailnetID] != n {
 		return
 	}
 	next := &attempt{key: key, outcome: outcome, next: n.round + Interval}
@@ -88,9 +88,10 @@ func (s *Schedule) Missing(tailnetID, authority string, key Key) bool {
 	return true
 }
 
-func (s *Schedule) RefusesKeys(tailnetID, authority string) {
-	n := s.network(tailnetID)
-	n.noKeysFor[authority] = n.round + Interval
+func (s *Schedule) RefusesKeys(tailnetID string, n *Network, authority string) {
+	if s.networks[tailnetID] == n {
+		n.noKeysFor[authority] = n.round + Interval
+	}
 }
 
 func (s *Schedule) KeysRefused(tailnetID, authority string) bool {

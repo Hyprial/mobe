@@ -239,7 +239,7 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 		m.mu.Unlock()
 		return nil, err
 	}
-	pin, self := tn.Authority, m.self
+	pin, self, network := tn.Authority, m.self, m.keySchedule.Current(tn.TailnetID)
 	refused := params.SigningKeys && m.keySchedule.KeysRefused(tn.TailnetID, pin.DeviceID)
 	m.mu.Unlock()
 	if isAuthority(pin, self) {
@@ -250,7 +250,7 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 	}
 	data, err := m.exchange(ctx, pin, r, self)
 	if err != nil {
-		return nil, m.keyedReadError(params, pin, err)
+		return nil, m.keyedReadError(params, pin, network, err)
 	}
 	var out DMRoster
 	_ = json.Unmarshal(data, &out)

@@ -543,7 +543,7 @@ func decodeDMRoster(data []byte) (DMRoster, error) {
 	if !found {
 		return out, fail("AUTHORITY_PIN_MISMATCH")
 	}
-	return out, out.checkSigningKeys()
+	return out, out.checkSigningKeys(data)
 }
 
 func checkDMDevices(tn *Tailnet, out DMRoster, requester string) error {

@@ -5,19 +5,21 @@
 //
 // Load always returns a usable file: a missing one is empty, a damaged one is
 // also empty and reported, because every device submits its key again. Key.Valid
-// accepts one spelling only, so that equal keys are equal strings. Put moves a
-// deviceUid or public key between active devices of one account and refuses it
-// between accounts. Records of inactive devices and forgotten networks leave the
-// file with its next write. Owner reports false for a device that is not an
-// active member of an open network.
+// accepts one spelling only, so that equal keys are equal strings.
+//
+// Each record names the Member that submitted it. It counts only while the
+// current membership row is that same member, so a forgotten or rebuilt network
+// and a reused device ID never show an old key. Other records leave the file with
+// its next write. Lookup reports false for a device that is not an active member
+// of an open network. Put moves a deviceUid or public key between devices of one
+// account and refuses it between accounts. After a failed write the content on
+// disk is unknown, so Put writes again even when the key looks unchanged.
 package signingkeys
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"strings"
 
@@ -45,13 +47,26 @@ func (k Key) Valid() bool {
 	return err == nil && len(raw) == 32 && base64.StdEncoding.EncodeToString(raw) == k.PublicKey
 }
 
-type Owner func(tailnetID, deviceID string) (string, bool)
+type Member struct {
+	Owner        string `json:"owner"`
+	MasterPublic string `json:"masterPublic"`
+	ServerPublic string `json:"serverPublic"`
+}
 
-type records map[string]map[string]Key
+type Lookup func(tailnetID, deviceID string) (Member, bool)
+
+type record struct {
+	Key
+	Member
+}
+
+type records map[string]map[string]record
 
 type File struct {
-	path     string
-	tailnets records
+	path      string
+	write     func(string, []byte) error
+	uncertain bool
+	tailnets  records
 }
 
 type document struct {
@@ -59,8 +74,8 @@ type document struct {
 	Tailnets      records `json:"tailnets"`
 }
 
-func Load(path string) (*File, error) {
-	f := &File{path: path, tailnets: records{}}
+func Load(path string, decode func([]byte, any) error) (*File, error) {
+	f := &File{path: path, write: privatefs.Write, tailnets: records{}}
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		return f, nil
 	}
@@ -72,12 +87,7 @@ func Load(path string) (*File, error) {
 		return f, ErrDamaged
 	}
 	var doc document
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if d.Decode(&doc) != nil || doc.SchemaVersion != schemaVersion || doc.Tailnets == nil {
-		return f, ErrDamaged
-	}
-	if _, err := d.Token(); err != io.EOF {
+	if decode(data, &doc) != nil || doc.SchemaVersion != schemaVersion {
 		return f, ErrDamaged
 	}
 	for _, devices := range doc.Tailnets {
@@ -93,45 +103,49 @@ func Load(path string) (*File, error) {
 	return f, nil
 }
 
-func (f *File) Get(tailnetID, deviceID string) (Key, bool) {
-	key, ok := f.tailnets[tailnetID][deviceID]
-	return key, ok
+func (f *File) Get(tailnetID, deviceID string, lookup Lookup) (Key, bool) {
+	stored, ok := f.tailnets[tailnetID][deviceID]
+	member, active := lookup(tailnetID, deviceID)
+	if !ok || !active || stored.Member != member {
+		return Key{}, false
+	}
+	return stored.Key, true
 }
 
-func (f *File) Put(tailnetID, deviceID string, key Key, owner Owner) error {
-	if current, ok := f.Get(tailnetID, deviceID); ok && current == key {
-		return nil
-	}
-	self, ok := owner(tailnetID, deviceID)
+func (f *File) Put(tailnetID, deviceID string, key Key, lookup Lookup) error {
+	self, ok := lookup(tailnetID, deviceID)
 	if !ok {
 		return ErrConflict
+	}
+	submitted := record{key, self}
+	if !f.uncertain && f.tailnets[tailnetID][deviceID] == submitted {
+		return nil
 	}
 	next := records{tailnetID: {}}
 	for tailnet, devices := range f.tailnets {
 		for device, stored := range devices {
-			account, active := owner(tailnet, device)
-			if !active || (tailnet == tailnetID && device == deviceID) {
+			member, active := lookup(tailnet, device)
+			if !active || stored.Member != member || (tailnet == tailnetID && device == deviceID) {
 				continue
 			}
 			if tailnet == tailnetID && (stored.DeviceUID == key.DeviceUID || stored.PublicKey == key.PublicKey) {
-				if account != self {
+				if member.Owner != self.Owner {
 					return ErrConflict
 				}
 				continue
 			}
 			if next[tailnet] == nil {
-				next[tailnet] = map[string]Key{}
+				next[tailnet] = map[string]record{}
 			}
 			next[tailnet][device] = stored
 		}
 	}
-	next[tailnetID][deviceID] = key
+	next[tailnetID][deviceID] = submitted
 	data, err := json.Marshal(document{schemaVersion, next})
-	if err != nil || privatefs.Write(f.path, data) != nil {
+	if err != nil || f.write(f.path, data) != nil {
+		f.uncertain = true
 		return ErrWrite
 	}
-	f.tailnets = next
+	f.tailnets, f.uncertain = next, false
 	return nil
 }
-
-func (f *File) Forget(tailnetID string) { delete(f.tailnets, tailnetID) }

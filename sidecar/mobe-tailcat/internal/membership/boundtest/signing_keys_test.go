@@ -29,6 +29,11 @@ import (
 
 const rosterBefore = `{"tailnetId":"root","spaceId":"root","authorityDeviceId":"a","tailnetRevision":2,"scopeRevision":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","revision":"2dfa3451e2ecaa747e6e602729c38978558985770ba0cae67611dc73c26d6143","members":[{"deviceId":"a","owner":"alice","masterPublic":"nodekey:97c3b10b4d6c133a78ea5dcc1cf6421d3f81ae37b1f628ce14ca6fce7730f333","serverPublic":"nodekey:73b2d8b76aa9b53660032bc8f5d8bee3a3ae4e3b3a7fd49ade81f7347a34aa68","uid":"u.alice-sub","addedAt":"at-u.alice-sub","aclAddedAt":"acl-u.alice-sub","revision":"2dfa3451e2ecaa747e6e602729c38978558985770ba0cae67611dc73c26d6143","state":"active"},{"deviceId":"b","owner":"bob","masterPublic":"nodekey:7f442fb4ecc9dd6cde4635881fbe2bb433b67b004935c4330d21e36f681a0e12","serverPublic":"nodekey:bce059bf5b2ab7a91f3e863acf0c84d3ebbe04ca8490094b052b5b15afab1743","uid":"u.bob-sub","addedAt":"at-u.bob-sub","aclAddedAt":"acl-u.bob-sub","revision":"2dfa3451e2ecaa747e6e602729c38978558985770ba0cae67611dc73c26d6143","state":"active"}]}`
 
+const (
+	rootSigningRevision  = "cba9b0f7ca68a412d1ae9e4c4e7c5d6521d83128d8ef5e710f00a4cb1ef2beae"
+	childSigningRevision = "af8494efe43e84a792890118dd928e80b2ca5b9796fac6265cf66e48cfc37aa1"
+)
+
 type published struct {
 	DeviceID  string `json:"deviceId"`
 	DeviceUID string `json:"deviceUid"`
@@ -53,6 +58,8 @@ type mesh struct {
 	peer    map[string]string
 	sent    []string
 	budgets []time.Duration
+	held    chan struct{}
+	release chan struct{}
 }
 
 func newMesh(t *testing.T) *mesh {
@@ -111,6 +118,10 @@ func (n *mesh) relay(from, to string, conn net.Conn, target *membership.Manager,
 	n.sent = append(n.sent, name)
 	n.mu.Unlock()
 	if old && (keys || r.Op == "member-signing-key") {
+		if n.held != nil {
+			n.held <- struct{}{}
+			<-n.release
+		}
 		_ = json.NewEncoder(conn).Encode(membership.Response{V: membership.PeerVersion, Event: "error", RequestID: r.RequestID, Op: r.Op,
 			Code: "BAD_REQUEST", Message: "Membership operation failed."})
 		return
@@ -176,6 +187,11 @@ func (n *mesh) run(device, op string, params any) json.RawMessage {
 func (n *mesh) found(id testIdentity) {
 	n.t.Helper()
 	n.open(id)
+	n.create(id)
+}
+
+func (n *mesh) create(id testIdentity) {
+	n.t.Helper()
 	n.run(id.device, "membership-init", membership.InitParams{OperationID: "op-init", TailnetID: "root", Authority: id.authority(7448),
 		Migration: membership.Migration{Source: "new", Completed: true},
 		Members: []membership.Member{{Owner: id.owner, DeviceID: id.device, MasterPublic: id.masterPub, ServerPublic: id.serverPub,
@@ -185,7 +201,12 @@ func (n *mesh) found(id testIdentity) {
 func (n *mesh) join(authority string, id testIdentity, subject string, existing bool) {
 	n.t.Helper()
 	n.open(id)
-	p := membership.CreateParams{OperationID: "issue-" + id.device, TailnetID: "root", SpaceID: "root",
+	n.admit(authority, id, "root", subject, existing)
+}
+
+func (n *mesh) admit(authority string, id testIdentity, space, subject string, existing bool) {
+	n.t.Helper()
+	p := membership.CreateParams{OperationID: "issue-" + space + id.device, TailnetID: "root", SpaceID: space,
 		ExpiresAtMs: time.Now().Add(15 * time.Minute).UnixMilli(), ExistingMember: existing}
 	if subject != "" {
 		p.BoundOwner, p.BoundSubject = id.owner, subject
@@ -197,7 +218,7 @@ func (n *mesh) join(authority string, id testIdentity, subject string, existing 
 	if err := json.Unmarshal(n.run(authority, "invite-create", p), &created); err != nil {
 		n.t.Fatal(err)
 	}
-	n.run(id.device, "invite-redeem", membership.RedeemParams{OperationID: "redeem-" + id.device, Invite: created.Invite})
+	n.run(id.device, "invite-redeem", membership.RedeemParams{OperationID: "redeem-" + space + id.device, Invite: created.Invite})
 }
 
 func (n *mesh) seats(authority string, uids map[string]string) {
@@ -617,8 +638,14 @@ func TestOldAuthorityIsAskedForKeysOnceAnHour(t *testing.T) {
 func TestOnlyARemoteRefusalMeansOldAuthority(t *testing.T) {
 	n := settled(t)
 	n.seats("a", map[string]string{"a": "not-a-uid", "b": "u.bob-sub"})
-	if _, err := n.call("b", "dm-roster", keyedRead); err == nil || membership.Code(err) == "PEER_UPGRADE_REQUIRED" {
-		t.Fatalf("a damaged proof looks like an old version: %v", err)
+	if _, err := n.call("b", "dm-roster", keyedRead); membership.Code(err) != "AUTHORITY_UNREACHABLE" {
+		t.Fatalf("keyed remote read of a damaged proof: %v", err)
+	}
+	if _, err := n.call("b", "dm-roster", plainRead); membership.Code(err) != "BAD_REQUEST" {
+		t.Fatalf("plain remote read of a damaged proof: %v", err)
+	}
+	if _, err := n.call("a", "dm-roster", keyedRead); membership.Code(err) != "BAD_REQUEST" {
+		t.Fatalf("local keyed read of a damaged proof: %v", err)
 	}
 	n.seats("a", map[string]string{"a": "u.alice-sub", "b": "u.bob-sub"})
 	n.expectKeys("b")
@@ -741,6 +768,125 @@ func TestSigningKeyWire(t *testing.T) {
 		}
 		if _, err := membership.Parse(mustJSON(t, r), tc.remote); (err == nil) != tc.ok {
 			t.Errorf("%s remote=%t %s: %v", tc.op, tc.remote, tc.params, err)
+		}
+	}
+}
+
+func TestRebuiltNetworkShowsNoKeyOfAnotherMember(t *testing.T) {
+	bob, mallory := fixedIdentity("bob", "b", 21), fixedIdentity("mallory", "b", 51)
+	old := signingKey("b", 2, 2)
+	for name, next := range map[string]testIdentity{"another account": mallory, "same device": bob} {
+		for _, restarts := range []string{"", "forgotten", "forgotten rebuilt"} {
+			t.Run(name+"/"+restarts, func(t *testing.T) {
+				n := settled(t)
+				n.hand(old)
+				n.refresh("b", 1)
+				n.expectKeys("a", old)
+				n.run("a", "tailnet-shutdown", membership.ShutdownParams{OperationID: "close", TailnetID: "root",
+					ExpectedRevision: n.status("a").Revision, Confirmed: true, Reason: "test"})
+				n.run("a", "tailnet-forget", membership.ForgetParams{OperationID: "forget", TailnetID: "root"})
+				if strings.Contains(restarts, "forgotten") {
+					n.reopen("a")
+				}
+				n.create(n.ids["a"])
+				n.nodes["b"].Close()
+				n.paths["b"] = ""
+				n.join("a", next, next.owner+"-sub", false)
+				if strings.Contains(restarts, "rebuilt") {
+					n.reopen("a")
+				}
+				uids := map[string]string{"a": "u.alice-sub", "b": "u." + next.owner + "-sub"}
+				n.seats("a", uids)
+				if next.owner == "bob" {
+					n.expectKeys("a", old)
+					return
+				}
+				n.expectKeys("a")
+				if code := n.submit("a", old); code != "" {
+					t.Fatalf("a record of a former member still blocks its key: %s", code)
+				}
+				n.reopen("a")
+				n.seats("a", uids)
+				n.expectKeys("a", old)
+			})
+		}
+	}
+}
+
+func TestLateRefusalDoesNotOutliveTheNetwork(t *testing.T) {
+	for _, rebuiltFirst := range []bool{false, true} {
+		n := settled(t)
+		n.held, n.release = make(chan struct{}), make(chan struct{})
+		n.old["a"] = true
+		done := make(chan struct{})
+		go func() { defer close(done); _, _ = n.call("b", "dm-roster", keyedRead) }()
+		<-n.held
+		n.mu.Lock()
+		n.old["a"] = false
+		n.mu.Unlock()
+		answer := func() { n.release <- struct{}{}; <-done }
+		n.run("b", "tailnet-forget", membership.ForgetParams{OperationID: "forget", TailnetID: "root", Left: true})
+		if !rebuiltFirst {
+			answer()
+		}
+		n.run("b", "membership-init", membership.InitParams{OperationID: "again", TailnetID: "root", Authority: n.ids["a"].authority(7448),
+			Members: []membership.Member{}, Migration: membership.Migration{Source: "new", Completed: true}})
+		n.refresh("b", 1)
+		if rebuiltFirst {
+			n.expectKeys("b")
+			answer()
+		}
+		if _, err := n.call("b", "dm-roster", keyedRead); err != nil {
+			t.Errorf("rebuilt first %t: %v", rebuiltFirst, err)
+		}
+	}
+}
+
+func TestSigningRevisionNamesItsSpace(t *testing.T) {
+	n := pair(t)
+	n.admit("a", n.ids["b"], "child", "bob-sub", false)
+	for _, device := range []string{"b", "a", "b", "a"} {
+		n.refresh(device, 1)
+	}
+	n.hand(signingKey("a", 1, 1))
+	n.refresh("a", 1)
+	n.hand(signingKey("b", 2, 2))
+	n.refresh("b", 1)
+	for space, want := range map[string]string{"root": rootSigningRevision, "child": childSigningRevision} {
+		var out rosterView
+		data := n.run("a", "dm-roster", map[string]any{"tailnetId": "root", "spaceId": space, "signingKeys": true})
+		if err := json.Unmarshal(data, &out); err != nil || len(*out.SigningKeys) != 2 || *out.SigningRevision != want {
+			t.Errorf("%s: %s", space, data)
+		}
+	}
+}
+
+func TestKeyFieldsComeTogether(t *testing.T) {
+	n := pair(t)
+	keyed := string(n.run("a", "dm-roster", keyedRead))
+	add := func(fields string) string { return strings.TrimSuffix(rosterBefore, "}") + fields + "}" }
+	for _, good := range []string{rosterBefore, keyed} {
+		if err := membership.ValidateResult("dm-roster", []byte(good)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []string{add(`,"signingKeys":null`), add(`,"signingRevision":""`), add(`,"signingRevision":"","signingKeys":null`), add(`,"signingKeys":[]`),
+		add(`,"signingRevision":"","signingKeys":[]`), strings.Replace(keyed, `"signingKeys":[]`, `"signingKeys":null`, 1)} {
+		if membership.ValidateResult("dm-roster", []byte(bad)) == nil {
+			t.Errorf("accepted %s", bad[len(bad)-60:])
+		}
+	}
+}
+
+func TestAmbiguousKeyFileIsDamaged(t *testing.T) {
+	n := pair(t)
+	for _, content := range []string{`{"schemaVersion":1,"tailnets":{"root":null}}`, `{"schemaVersion":2,"schemaVersion":1,"tailnets":{}}`, `{"schemaVersion":1,"tailnets":null}`} {
+		n.nodes["a"].Close()
+		if err := os.WriteFile(n.paths["a"]+".signing-keys", []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if n.open(n.ids["a"]).SigningKeyFileError() == nil {
+			t.Errorf("accepted %s", content)
 		}
 	}
 }
