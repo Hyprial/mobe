@@ -37,6 +37,7 @@ from .wire import (
     SESSION_ERRORS,
     SESSION_PROPERTIES,
     SPACE,
+    SPACES_FULL_ERROR,
     String,
     WRITE_ERRORS,
 )
@@ -288,7 +289,7 @@ def _write_spec(
 
 _SPACE_WRITE_ERRORS = WRITE_ERRORS + LAYOUT_UNSUPPORTED_ERRORS
 
-ORGFS_CREATE_SPEC = _write_spec("orgfs.create", _CREATE_PARAMS, SPACE)
+ORGFS_CREATE_SPEC = _write_spec("orgfs.create", _CREATE_PARAMS, SPACE, errors=WRITE_ERRORS + (SPACES_FULL_ERROR,))
 ORGFS_WRITE_SPEC = _write_spec("orgfs.write", _WRITE_PARAMS, NODE, errors=_SPACE_WRITE_ERRORS)
 ORGFS_EXPORT_SPEC = _write_spec(
     "orgfs.export",
@@ -327,7 +328,7 @@ ORGFS_REMOVE_MEMBER_SPEC = _write_spec(
     _OK,
     errors=_SPACE_WRITE_ERRORS + ORG_SPACE_MEMBERSHIP_ERRORS,
 )
-ORGFS_JOIN_SPEC = _write_spec("orgfs.join", _JOIN_PARAMS, SPACE)
+ORGFS_JOIN_SPEC = _write_spec("orgfs.join", _JOIN_PARAMS, SPACE, errors=WRITE_ERRORS + (SPACES_FULL_ERROR,))
 
 BATCH4_ORGFS_BINDINGS = (
     (ORGFS_CREATE_SPEC, _handler("orgfs.create")),

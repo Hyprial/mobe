@@ -1,0 +1,285 @@
+# Decision record (#1808, O1, design docs/design/orgfs-space-cost-2026-12-21.md §1):
+# - The announce lists every bound space, so one put describes any number of
+#   changes, and an empty list says that the last space is gone.  The
+#   directory sends it, not the sync of some space.  ``AnnounceWindow`` sends
+#   the first change at once and the others of the same second once, when that
+#   second ends.  A window is never extended, so a steady stream of changes
+#   cannot postpone the announce.
+# - The last change always goes out: changes are counted and only a successful
+#   send settles its count; a failed one is retried by the timer.  A peer that
+#   comes online gets one more announce when the window ends, because the first
+#   can reach it before its subscription.
+# - Only bound spaces are announced.  A peer that pulls an announced space and
+#   gets no answer counts ``no-holder-online`` against the whole node.
+# - The transport has a fixed number of registrations.  Create and join are
+#   refused, and startup leaves spaces unbound, while fewer than
+#   ``REGISTRATION_RESERVE`` are free: the rest of the daemon needs them.
+# - ``registration_room`` reports declarations and callback registrations.  It
+#   does not see rebuild hooks, which the transport also counts; each bound
+#   space holds one, so they are subtracted here.  Declarations in progress
+#   and hooks of other owners are covered by the reserve.
+# - Checking and declaring are two steps.  A created or joining space keeps its
+#   room reserved until it is bound; a declaration that still finds the
+#   transport full leaves a complete, unbound space that maintenance retries.
+"""Announce coalescing and bounded binding of spaces to the transport."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from threading import Condition, Lock
+from typing import Any, Protocol
+
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import announce_payload
+from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.kernel import ipc_errors
+
+ANNOUNCE_WINDOW_SECONDS = 1.0
+ANNOUNCE_RETRY_LIMIT_SECONDS = 10.0
+REGISTRATION_RESERVE = 64
+REGISTRATIONS_PER_SPACE = 4
+REGISTRATIONS_FULL = "registrations-full"
+BIND_FAILED = "bind-failed"
+_TIMER_KEY = "orgfs-announce"
+_CLOSE_WAIT_SECONDS = 5.0
+
+
+class WindowTimer(Protocol):
+    """The part of the daemon's generation scheduler that a window uses."""
+
+    def schedule(
+        self, key: str, generation: int, delay: float, callback: Callable[[int], None]
+    ) -> bool: ...
+
+    def cancel(self, key: str) -> bool: ...
+
+
+class AnnounceWindow:
+    """Runs ``send`` at once, then at most once per window while changes come.
+
+    ``send`` answers whether the announce went out.  Every change has a number;
+    only a successful send settles the number it started from.
+    """
+
+    def __init__(self, send: Callable[[], bool], timer: WindowTimer | None) -> None:
+        self._send = send
+        self._timer = timer
+        self._state = Condition(Lock())
+        self._holds = 0
+        self._changes = 0
+        self._sent = 0
+        self._target = 0
+        self._failures = 0
+        self._repeat = False
+        self._open = False
+        self._sending = False
+        self._closed = False
+
+    def hold(self) -> None:
+        """Only count changes until ``release``."""
+
+        with self._state:
+            self._holds += 1
+
+    def release(self) -> None:
+        with self._state:
+            self._holds -= 1
+            if self._open or not self._begin_locked():
+                return
+        self._run()
+
+    def request(self, *, repeat: bool = False) -> None:
+        """Announce a change; ``repeat`` sends once more when the window ends."""
+
+        with self._state:
+            self._changes += 1
+            if self._open:
+                return
+            self._repeat = self._repeat or repeat
+            if not self._begin_locked():
+                return
+        self._run()
+
+    def close(self, timeout: float = _CLOSE_WAIT_SECONDS) -> bool:
+        """Refuse further sends and wait for the one in progress."""
+
+        with self._state:
+            self._closed = True
+        if self._timer is not None:
+            self._timer.cancel(_TIMER_KEY)
+        with self._state:
+            return self._state.wait_for(lambda: not self._sending, timeout)
+
+    def _begin_locked(self) -> bool:
+        if self._holds or self._closed or self._sent == self._changes:
+            return False
+        self._open = self._sending = True
+        self._target = self._changes
+        if self._repeat and self._timer is not None:
+            self._changes += 1
+        self._repeat = False
+        return True
+
+    def _run(self) -> None:
+        while True:
+            sent = False
+            try:
+                sent = self._send()
+            finally:
+                with self._state:
+                    self._sending = False
+                    if sent:
+                        self._sent = self._target
+                    self._failures = 0 if sent else self._failures + 1
+                    delay = ANNOUNCE_WINDOW_SECONDS * 2 ** min(self._failures, 4)
+                    closed = self._closed
+                    self._state.notify_all()
+            if not closed and self._timer is not None and self._timer.schedule(
+                _TIMER_KEY, 0, min(delay, ANNOUNCE_RETRY_LIMIT_SECONDS), self._expired
+            ):
+                return
+            with self._state:
+                self._open = False
+                if not sent or not self._begin_locked():
+                    return
+
+    def _expired(self, _generation: int) -> None:
+        with self._state:
+            self._open = False
+            if not self._begin_locked():
+                return
+        self._run()
+
+
+class RuntimeBinding:
+    """Binds spaces to the transport while the daemon keeps enough room."""
+
+    def _init_binding(self, timer: WindowTimer | None) -> None:
+        self._announce_window = AnnounceWindow(lambda: self._announce_all(), timer)
+        self._registration_room: Callable[[], tuple[int, int]] | None = None
+        self._announce_failing = False
+        self._room_lock = Lock()
+        self._room_reserved: set[str] = set()
+        self._unbound: dict[str, str] = {}
+
+    def _request_announce(self, *, repeat: bool = False) -> None:
+        self._announce_window.request(repeat=repeat)
+
+    def _announce_all(self) -> bool:
+        """Send the bound spaces now; answer whether the announce went out."""
+
+        with self._resource_lock:
+            session = self._session
+            if self._closing or session is None:
+                return True
+        try:
+            self._announce_event("announce.broadcast", node=self.node_id)
+            session.put(
+                KeySpace().orgfs_announce(self.node_id),
+                announce_payload(self.node_id, self._announcement_spaces()),
+            )
+        except Exception as error:  # noqa: BLE001 - the window retries
+            if not self._announce_failing:
+                self._announce_failing = True
+                self._log("warn", "orgfs.announce.failed", node=self.node_id, detail=type(error).__name__)
+            return False
+        self._announce_failing = False
+        return True
+
+    def _free_registrations(self) -> int | None:
+        """Registrations OrgFS may still use, or None when nothing limits it."""
+
+        room = self._registration_room
+        if room is None:
+            return None
+        declarations, callbacks = room()
+        with self._resource_lock:
+            hooks = len(self._meshes)
+        return min(declarations - hooks, callbacks)
+
+    def reserve_space_room(self, space_id: str) -> None:
+        """Keep room for one new space, or refuse it before anything is written."""
+
+        with self._room_lock:
+            free = self._free_registrations()
+            if free is not None:
+                free -= REGISTRATIONS_PER_SPACE * len(self._room_reserved - {space_id})
+                if free < REGISTRATION_RESERVE:
+                    raise spaces_full(space_id)
+                self._room_reserved.add(space_id)
+
+    def release_space_room(self, space_id: str) -> None:
+        with self._room_lock:
+            self._room_reserved.discard(space_id)
+
+    def _may_bind(self, space_id: str) -> bool:
+        free = self._free_registrations()
+        if free is None or free >= REGISTRATION_RESERVE:
+            return True
+        self._note_unbound(space_id, REGISTRATIONS_FULL)
+        return False
+
+    def _note_bound(self, space_id: str) -> None:
+        self.release_space_room(space_id)
+        with self._room_lock:
+            self._unbound.pop(space_id, None)
+
+    def _note_unbound(self, space_id: str, reason: str, error: Exception | None = None) -> None:
+        """Remember why a space has no sync; one log line per reason."""
+
+        self.release_space_room(space_id)
+        with self._room_lock:
+            known = self._unbound.get(space_id)
+            self._unbound[space_id] = reason
+        if known != reason:
+            detail = {} if error is None else {"detail": f"{type(error).__name__}: {error}"}
+            self._log("warn", "orgfs.sync.not-bound", spaceId=space_id, reason=reason, **detail)
+
+    def _forget_binding(self, space_id: str) -> None:
+        self._note_bound(space_id)
+
+    def _sync_blocked(self, space_id: str) -> str | None:
+        with self._room_lock:
+            return self._unbound.get(space_id)
+
+    def _bound_sync(self, space_id: str) -> Any:
+        """The sync of a space, or None; for loops that one space must not end."""
+
+        try:
+            return self._mesh(space_id)
+        except Exception as error:  # noqa: BLE001 - recorded per space and retried by maintenance
+            full = isinstance(error, RuntimeError) and "capacity exhausted" in str(error)
+            self._note_unbound(space_id, REGISTRATIONS_FULL if full else BIND_FAILED, error)
+            return None
+
+    def _bind_spaces(self, first: tuple[str, ...]) -> None:
+        """Bind every stored space, ``first`` before the others, and announce once."""
+
+        stored = self.stores.snapshot_ids()
+        known = set(stored)
+        for space_id in dict.fromkeys((*(item for item in first if item in known), *stored)):
+            self._bound_sync(space_id)
+
+
+def spaces_full(space_id: str) -> OrgFsError:
+    return OrgFsError(
+        ipc_errors.ORGFS_SPACES_FULL,
+        {
+            "spaceId": space_id,
+            "message": "this device already syncs as many spaces as it can; "
+                       "remove a space or leave an org, then try again",
+        },
+    )
+
+
+__all__ = [
+    "ANNOUNCE_RETRY_LIMIT_SECONDS",
+    "ANNOUNCE_WINDOW_SECONDS",
+    "BIND_FAILED",
+    "REGISTRATIONS_FULL",
+    "REGISTRATION_RESERVE",
+    "AnnounceWindow",
+    "RuntimeBinding",
+    "WindowTimer",
+    "spaces_full",
+]

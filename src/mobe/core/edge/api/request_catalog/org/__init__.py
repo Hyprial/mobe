@@ -161,6 +161,7 @@ from .wire import (
     CREATE_ERRORS as _ORG_CREATE_ERRORS,
     EMPTY_PARAMS as _EMPTY_PARAMS,
     ORG_ACTOR_TIMEOUT_ERROR,
+    SPACES_FULL_ERROR,
     UNAVAILABLE_DATA as _UNAVAILABLE_DATA,
     UNKNOWN_SPACE_DATA as _UNKNOWN_SPACE_DATA,
 )
@@ -753,6 +754,7 @@ _ORG_JOIN_ERRORS = (
             "without a typed code; the wire data names the reconcile reason"
         ),
     ),
+    SPACES_FULL_ERROR,
     MethodError(
         "no-holder-online",
         _NO_HOLDER_DATA,

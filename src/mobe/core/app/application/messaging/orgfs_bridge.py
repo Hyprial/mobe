@@ -345,12 +345,24 @@ class _OrgFsBridgeMixin:
                 ),
                 actor_host=self._actor_hosts.host_for("orgfs"),
                 on_remote_document=self._notify_replicated_history,
+                scheduler=getattr(self, "_maintenance_scheduler", None),
             )
             self._orgfs_runtime.bind_device_owner_hint(TailnetDeviceOwners(
                 lambda: self._tailnet_service.status(AllLocal(), deadline=_TAILNET_STATUS_TIMEOUT_S),
                 log=self._orgfs_runtime.logger,
             ))
         return self._orgfs_runtime
+
+    def _bind_orgfs_transport(self, transport: Any, **presence: Any) -> None:
+        from mobe.core.app.application.messaging.orgfs_binding import registration_room, spaces_bound_first
+
+        runtime = self._require_orgfs_runtime()
+        runtime.bind_transport(
+            transport,
+            registration_room=registration_room(transport),
+            bind_first=lambda: spaces_bound_first(runtime.facade),
+            **presence,
+        )
 
     def resolve_cell_runtime(self) -> Any:
         from mobe.core.app.composition.cells import cell_runtime

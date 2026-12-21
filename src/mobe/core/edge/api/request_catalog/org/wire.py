@@ -11,6 +11,8 @@ from typing import Any
 
 from mobe.kernel import MethodError, ipc_errors
 
+from .orgfs.wire import SPACES_FULL_ERROR
+
 EMPTY_PARAMS: dict[str, Any] = {
     "type": "object",
     "properties": {},
@@ -83,6 +85,7 @@ ORG_ACTOR_TIMEOUT_ERROR = MethodError(
 CREATE_ERRORS = (
     MethodError(ipc_errors.INVALID_ARGUMENT, description="no data"),
     ORG_ACTOR_TIMEOUT_ERROR,
+    SPACES_FULL_ERROR,
     MethodError(
         "invalid-argument",
         EMPTY_ERROR_DATA,

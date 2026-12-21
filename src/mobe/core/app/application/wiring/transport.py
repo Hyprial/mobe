@@ -502,7 +502,7 @@ class _WiringTransportMixin:
             interactive_liveness=self._interactive_actor_liveness,
         )
         self._startup_step(
-            lambda: self._require_orgfs_runtime().bind_transport(
+            lambda: self._bind_orgfs_transport(
                 transport,
                 observe_supplier_online=directory.observe_actor_online,
                 supplier_online=lambda supplier: (
