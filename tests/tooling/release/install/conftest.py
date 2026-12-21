@@ -55,7 +55,7 @@ def s3(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
-    state = SimpleNamespace(objects={"unrelated/old": b"keep",
+    state = SimpleNamespace(metadata={}, objects={"unrelated/old": b"keep",
                                      "wheel/nightly/pre-existing.whl": b"pre-existing"}, events=[],
                             outside_change=None, concurrency_key=None, bad_read=None, fail_put=None,
                             list_denied=False, wrong_list=False)
@@ -65,7 +65,7 @@ def s3(monkeypatch):
             key = unquote(self.path).removeprefix("/test-bucket/")
             state.events.append(("PUT", key))
             assert self.headers["Authorization"].startswith("AWS4-HMAC-SHA256 ")
-            assert self.headers["Cache-Control"] == "max-age=60, must-revalidate"
+            state.metadata[key] = (self.headers["Cache-Control"], self.headers["Content-Type"])
             body = self.rfile.read(int(self.headers["Content-Length"]))
             assert self.headers["x-amz-content-sha256"] == sha256(body).hexdigest()
             if state.fail_put == key:
