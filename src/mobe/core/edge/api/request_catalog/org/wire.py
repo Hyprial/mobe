@@ -69,6 +69,30 @@ EMPTY_ERROR_DATA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+INVITE_REDEMPTION_FIELDS: dict[str, Any] = {
+    "status": {"type": "string"},
+    "missingStep": {"type": "string"},
+    "inviteId": {"type": "string"},
+}
+
+NO_HOLDER_ONLINE_ERROR = MethodError(
+    "no-holder-online",
+    {
+        "type": "object",
+        "properties": {
+            "spaceId": {"type": "string"},
+            "reason": {"type": "string"},
+            "pages": {"type": "integer", "minimum": 0},
+            "requestBytes": {"type": "integer", "minimum": 0},
+            "responseBytes": {"type": "integer", "minimum": 0},
+            "elapsedMs": {"type": "integer", "minimum": 0},
+            **INVITE_REDEMPTION_FIELDS,
+        },
+        "additionalProperties": False,
+    },
+    description="no other device holding a space answered within the join budget",
+)
+
 ORG_ACTOR_TIMEOUT_ERROR = MethodError(
     ipc_errors.ORG_ACTOR_TIMEOUT,
     {
