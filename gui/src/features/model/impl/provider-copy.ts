@@ -58,7 +58,7 @@ export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: U
     case 'management-unavailable':
       return { title: '无法核对 Magpie 管理密钥', hint: '请检查本机 Magpie 中 mobe 的管理授权及密钥状态，然后重试。', retry };
     case 'service-manager-unavailable':
-      return { title: '当前系统不支持管理 Magpie 服务', hint: '请在支持用户服务的 macOS 或 Linux 设备上配置模型账号。', retry };
+      return { title: 'Magpie 需要用户服务管理器', hint: '请在支持用户服务的 macOS 或 Linux 设备上配置模型账号。', retry };
     case 'gateway-timeout':
       return { title: '读取 Magpie 超时', hint: '请稍后重试。如果仍然超时，请在「第三方依赖」里检查 Magpie 的运行状态。', retry };
     case 'service-missing':
