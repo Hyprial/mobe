@@ -271,7 +271,7 @@ describe('ConnectedRecents and MobeCard', () => {
 
     const nav = await screen.findByRole('navigation', { name: '最近对话' });
     expect(within(nav).getByRole('heading', { name: '最近' })).toBeInTheDocument();
-    expect(within(nav).getByRole('button', { name: '新建' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: '新建对话' })).toHaveTextContent('新建');
     expect(await within(nav).findByText('小周：明天过一下原型')).toBeInTheDocument();
     expect(within(nav).getByText('整理完了')).toBeInTheDocument();
     expect(within(nav).getByText('还没有消息')).toBeInTheDocument();

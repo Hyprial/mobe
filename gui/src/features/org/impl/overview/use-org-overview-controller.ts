@@ -153,7 +153,6 @@ export function useOrgOverview(
   const viewed = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'overview');
   const { viewedId, detailError, retry } = viewed;
   const openMemberChat = useMemberChat(shell, viewed);
-  const [inviteOpen, setInviteOpen] = useState(false);
 
   const model = orgOverviewModel({
     snapshot,
@@ -163,6 +162,9 @@ export function useOrgOverview(
     inviteOffered: domain.refusal('createInvite') === null,
     filesRefused: domain.tabRefusal('files') !== null,
   });
+  const inviteScope = useMemo(() => ({ gateway: domain.gateway, viewedId, invite: model.invite }),
+    [domain.gateway, viewedId, model.invite]);
+  const [inviteFor, setInviteFor] = useState<typeof inviteScope | null>(null);
   const keys = [
     ...(model.people ?? []).map((person) => personAvatarKey(person.owner)),
     ...(model.agents ?? []).map((agent) => agentAvatarKey(agent.id)),
@@ -178,13 +180,13 @@ export function useOrgOverview(
   return {
     model,
     avatars,
-    inviteOpen: inviteOpen && model.invite === 'owner',
+    inviteOpen: inviteFor === inviteScope && model.invite === 'owner',
     onTab: (tab) => shell.navigate({ page: 'org', ...pinned, tab }),
     onInvite: owner && model.invite === 'owner'
       ? () => shell.navigate({ page: 'org', ...pinned, tab: 'invites' })
       : undefined,
-    onGenerateInvite: model.invite === 'owner' ? () => setInviteOpen(true) : undefined,
-    onCloseInvite: () => setInviteOpen(false),
+    onGenerateInvite: model.invite === 'owner' ? () => setInviteFor(inviteScope) : undefined,
+    onCloseInvite: () => setInviteFor(null),
     onManage,
     onManageRequests: domain.gateway.getOrgAddress && domain.gateway.setRequestPolicy
       && !domain.refusal('getOrgAddress') && !domain.refusal('setRequestPolicy') ? onManage : undefined,
