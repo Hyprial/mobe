@@ -23,6 +23,7 @@ export {
   type RecentsViewModel,
 } from './impl/recents/recents-view-model';
 export { RecentsView, ConnectedRecents } from './impl/recents/RecentsView';
+export { useMainAgent } from './impl/main-agent/use-main-agent';
 export { MobeCard } from './impl/recents/MobeCard';
 export { ConnectedCollaborationGuide } from './impl/recents/CollaborationGuide';
 export { ChatNewView } from './impl/new/ChatNewView';

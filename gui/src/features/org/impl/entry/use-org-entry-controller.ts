@@ -14,6 +14,8 @@
  *   validated canonical v2 bytes. Pending and unknown continuations retain that same canonical value for recheck.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { membershipNotice } from '../domain/membership';
+import { useMembershipRecheck } from './use-membership-recheck';
 import { useOrgDomain } from '../domain/context';
 import { JOIN_FAILURES, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
 import type { InvitePreview, JoinStep, OrgResult, OrgSummary } from '../domain/types';
@@ -94,12 +96,15 @@ export function useCurrentInviteOrg(currentOrgId: string | null): OrgSummary | n
 export function useOrgPill(shell: OrgEntryShell): OrgPillController {
   const domain = useOrgDomain();
   const expanded = shell.popover === 'org-switcher';
+  const { phase, join } = useMembershipRecheck(shell, useJoinOrCreate(shell));
+  const model = orgPillModel(domain.snapshot, shell.currentOrgId);
+  const checking = model.status === 'none' && phase !== 'idle';
   return {
-    model: orgPillModel(domain.snapshot, shell.currentOrgId),
+    model: checking ? { status: phase === 'checking' ? 'loading' : 'error', current: null } : model,
     expanded,
     onToggle: () => (expanded ? shell.closePopover() : shell.openPopover('org-switcher')),
-    onJoinOrCreate: useJoinOrCreate(shell),
-    onRetry: () => void domain.gateway.refresh(null),
+    onJoinOrCreate: join,
+    onRetry: checking && join ? join : () => void domain.gateway.refresh(null),
   };
 }
 
@@ -117,7 +122,8 @@ export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean, roster: bo
   return {
     rows,
     onSelect: (orgId) => {
-      if (snapshot.status === 'ready' && rows.some((row) => row.current && row.id === orgId)) {
+      const org = snapshot.orgs?.find(row => row.id === orgId);
+      if (snapshot.status === 'ready' && org && (membershipNotice(org) || rows.some(row => row.current && row.id === orgId))) {
         void gateway.refresh(orgId);
       }
       shell.setCurrentOrgId(selectionFor(orgId, snapshot));

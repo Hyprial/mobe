@@ -7,7 +7,9 @@
  *   other-Agent negative control does not depend on test order.
  * - jsdom evidence with injected ports only; proves neither a real daemon nor the Contract Mock runtime.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useLoginLanding } from '../../../src/app/shell/use-login-landing';
+import { useAccountSettings, type AccountActions, type AccountSnapshot, type LoginLanding } from '../../../src/features/account';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { PageAvailabilityProvider } from '../../../src/app/page-availability';
 import { agentDirectoryOf, type AgentDirectoryRow } from '../../../src/features/agents';
@@ -99,6 +101,134 @@ function renderChat(capabilities: GuiCapabilities, route: ChatRoute, hidden: Hid
   </PageAvailabilityProvider>);
   return navigate;
 }
+
+describe('one desktop login in the original view', () => {
+  const signedOut: AccountSnapshot = { account: { status: 'unauthenticated' }, device: { status: 'not-ready' } };
+  const ready: AccountSnapshot = { account: { status: 'authenticated', owner: 'owner' }, device: { status: 'ready' } };
+  const list = async () => [workerRow, mainRow({ displayName: '改名后' })];
+
+  function windowSession(initial = signedOut, read: () => Promise<readonly Row[]> = list) {
+    const landing: LoginLanding = { current: null };
+    let snapshot = initial;
+    let resolveLogin!: (value: AccountSnapshot['account']) => void;
+    const login = vi.fn(() => new Promise<AccountSnapshot['account']>(resolve => { resolveLogin = resolve; }));
+    const { capabilities, send } = setup(read);
+    const navigate = vi.fn();
+    const initializeDevice = vi.fn(async () => { snapshot = ready; return ready.device; });
+    const actions: AccountActions = {
+      getAccountState: async () => snapshot,
+      authenticateAccount: login,
+      cancelAccount: async () => ({ ok: true, cancelled: true }),
+      logoutAccount: async () => ({ status: 'logged-out', snapshot: signedOut }),
+      initializeDevice,
+      openAuthorization: async () => ({ ok: true, opened: true }),
+    };
+    let account!: ReturnType<typeof useAccountSettings>;
+    let route: GuiRoute = { page: 'settings' };
+    let current = { ...capabilities, account: actions };
+    let available = true;
+    function Probe() {
+      account = useAccountSettings(actions);
+      useLoginLanding(account, current, route, available, navigate);
+      return <MobeCard navigate={navigate} />;
+    }
+    const tree = () => <GuiCapabilitiesProvider key={current.chatSession?.generation} value={current} landing={landing}>
+      <Probe />
+    </GuiCapabilitiesProvider>;
+    const view = render(tree());
+    const settled = () => waitFor(() => expect(account.statusLoaded && account.busy === null).toBe(true));
+    return {
+      landing, navigate, login, initializeDevice, send, settled,
+      start: async () => {
+        await settled();
+        act(() => { void account.run('login'); });
+        expect(login).toHaveBeenCalledTimes(1);
+      },
+      finish: async (next = ready) => {
+        snapshot = next;
+        await act(async () => resolveLogin(next.account));
+      },
+      refresh: async (next: AccountSnapshot) => {
+        snapshot = next;
+        await act(async () => { await account.run('read'); });
+      },
+      retry: async () => act(async () => { await account.run('device'); }),
+      cancel: async () => act(async () => { await account.cancel(); }),
+      logout: async () => act(async () => { await account.logout(); }),
+      leave: () => { route = { page: 'chat' }; view.rerender(tree()); },
+      hideChat: () => { available = false; view.rerender(tree()); },
+      connect: async (next: AccountSnapshot, actor = OWNER, generation = 'next') => {
+        snapshot = next;
+        current = { ...current, chatSession: { actor, generation } };
+        view.rerender(tree());
+        await settled();
+      },
+    };
+  }
+
+  it('uses the new connection after remount, once, without replaying an operation', async () => {
+    const view = windowSession();
+    await view.start();
+    await view.connect(ready);
+    await waitFor(() => expect(view.navigate.mock.calls).toEqual([[{ page: 'chat', targetUri: MAIN }]]));
+    await view.finish(signedOut);
+    await view.refresh(ready);
+    expect(view.landing.current).toBeNull();
+    expect(view.navigate).toHaveBeenCalledTimes(1);
+    expect(view.login).toHaveBeenCalledTimes(1);
+    expect(view.initializeDevice).not.toHaveBeenCalled();
+    expect(view.send).not.toHaveBeenCalled();
+  });
+
+  it('waits through an unknown receipt and device failure until explicit retry', async () => {
+    const view = windowSession();
+    await view.start();
+    await view.finish({ ...signedOut, account: { status: 'unknown', message: '核对中' } });
+    await view.refresh({ ...ready, device: { status: 'failed', message: '准备失败' } });
+    expect(view.navigate).not.toHaveBeenCalled();
+    expect(view.initializeDevice).not.toHaveBeenCalled();
+    await view.retry();
+    await waitFor(() => expect(view.navigate).toHaveBeenCalledWith({ page: 'chat', targetUri: MAIN }));
+    expect(view.initializeDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the marked row and follows the sidebar retry', async () => {
+    let rows: readonly Row[] = [workerRow];
+    const view = windowSession(signedOut, async () => rows);
+    await view.start();
+    await view.finish();
+    const retry = await screen.findByRole('button', { name: '重新读取' });
+    expect(view.navigate).not.toHaveBeenCalled();
+    rows = await list();
+    fireEvent.click(retry);
+    await waitFor(() => expect(view.navigate).toHaveBeenCalledWith({ page: 'chat', targetUri: MAIN }));
+  });
+
+  it('does not leave settings on a cold authenticated start or reconnect', async () => {
+    const view = windowSession(ready);
+    await view.settled();
+    await view.connect(ready);
+    await screen.findByRole('button', { name: '和 改名后 对话' });
+    expect(view.navigate).not.toHaveBeenCalled();
+  });
+
+  it.each(['cancel', 'leave', 'logout', 'switch', 'unavailable', 'wrong actor'])('does not redirect on %s', async action => {
+    const view = windowSession();
+    await view.start();
+    if (action === 'cancel') await view.cancel();
+    if (action === 'leave') view.leave();
+    if (action === 'unavailable') view.hideChat();
+    if (action === 'wrong actor') await view.connect(ready, 'user:someone-else');
+    if (action === 'logout' || action === 'switch') {
+      await view.finish({ ...ready, device: { status: 'not-ready' } });
+      if (action === 'logout') await view.logout();
+      else await view.connect({ ...ready, account: { status: 'authenticated', owner: 'other' } }, 'user:other');
+    } else await view.finish();
+    await view.refresh(ready);
+    await screen.findByRole('button', { name: '和 改名后 对话' });
+    expect(view.navigate).not.toHaveBeenCalled();
+  });
+});
 
 describe('main Agent identity slot', () => {
   it('shows the marked Agent under its current name and opens its conversation directly', async () => {
