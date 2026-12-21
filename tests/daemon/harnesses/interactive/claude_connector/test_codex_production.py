@@ -106,6 +106,7 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, change, refusal
     cell_app.desired_state = rig.desired
     cell_app.owner = agent.owner = 'owner'
     agent.uri = 'member'
+    agent.is_main = False
     cell_app.model_provider = Provider()
     spec = replace(rig.spec, harness='codex', member='member')
     coordinator, _ = gateway_binding(cell_app, {'name': agent.actor}, supports=lambda *_: True)

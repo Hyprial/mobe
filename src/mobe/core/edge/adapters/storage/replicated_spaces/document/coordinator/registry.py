@@ -13,6 +13,11 @@
 #   tree and content wrappers so callers holding them stay valid.
 # - Design §9 R12: ``vectors`` is an immutable mapping replaced after every
 #   commit or accepted update, read without the space lock.
+# - #1547 G2: ``snapshots`` maps a node reference to an immutable committed
+#   text snapshot, read without the space lock; only the space command's
+#   worker writes it, inside its lock hold.  ``touched`` collects the doc ids
+#   whose vectors moved since the last publication.  A (re)load of the
+#   directory empties the table and marks meta and tree touched.
 # - Design §9 R4: ``unverified`` and ``pending`` are ordered sets of content
 #   doc ids; an unverified document counts as pending for ``status``.
 # - Design §9 R1: the base-text cache keeps at most 256 entries and 16 MiB.
@@ -221,6 +226,8 @@ class DocRegistry:
         self.doc_index: NodeIndex | None = None
         self.broken = False
         self.on_meta: Callable[[Doc], None] | None = None
+        self.snapshots: dict[str, Any] = {}
+        self.touched: set[str] = set()
 
     def load_directory(self) -> None:
         """(Re)load meta and tree from the store and rebuild both staged copies."""
@@ -239,6 +246,8 @@ class DocRegistry:
         self.pinned.clear()
         self.doc_index = None
         self.vectors = VectorTable({"meta": meta.get_state(), "tree": self.tree.doc.get_state()})
+        self.snapshots = {}
+        self.touched = {"meta", "tree"}
 
     def _install_meta(self, doc: Doc) -> None:
         self.meta = doc
@@ -382,14 +391,17 @@ class DocRegistry:
                 if document is not None:
                     updates[doc_id] = document.doc.get_state()
         self.vectors = self._vector_table().updated(updates)
+        self.touched.update(updates)
 
     def remember_vector(self, doc_id: str, vector: bytes) -> None:
         self.vectors = self._vector_table().updated({doc_id: vector})
+        self.touched.add(doc_id)
 
     def forget_vectors(self, doc_ids: tuple[str, ...] | list[str]) -> None:
         table = self._vector_table()
         if any(doc_id in table for doc_id in doc_ids):
             self.vectors = table.updated({}, removals=doc_ids)
+            self.touched.update(doc_ids)
 
     def _vector_table(self) -> "VectorTable":
         table = self.vectors

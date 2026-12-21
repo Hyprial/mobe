@@ -26,6 +26,7 @@ from mobe.core.runtime.ports.interface import (
     whitelist_replacement_environment,
 )
 from mobe.kernel import (
+    Logger,
     OwnedProcessGroup,
     is_windows_owned_process_group,
     spawn_kwargs,
@@ -55,6 +56,13 @@ from mobe.core.edge.adapters.harness.codex.process import (
     _managed_process_group,
     resolve_codex_executable,
 )
+
+def _warn_extra_roots_unsupported(logger: Logger | None, error: CodexAppServerRpcError) -> None:
+    message = f"Codex refused skills/extraRoots/set; the member runs without its planned skills: {error}"
+    print(f"warning: {message}", file=sys.stderr)
+    if logger is not None:
+        logger.warn("codex.skills.extra_roots_unsupported", error=message)
+
 
 #: thread/start and thread/resume are the app-server's session start, which on
 #: hq measures 9-43 s (2026-09-05/06, bare app-server, three samples per run;
@@ -154,8 +162,12 @@ class CodexInteractiveAppServer:
         secret_environment_names: tuple[str, ...] = (),
         authority_prepared: bool = False,
         gateway_execution=None,
+        extra_skill_roots: tuple[Path, ...] = (),
+        logger: Logger | None = None,
     ) -> None:
         self.socket_path = Path(socket_path)
+        self.extra_skill_roots = tuple(Path(root) for root in extra_skill_roots)
+        self._logger = logger
         self.cwd = cwd
         # The command is launched as given (argv[0] matters to codex's own
         # arg0 dispatch); only the P2 inventory needs its resolved executable.
@@ -328,6 +340,7 @@ class CodexInteractiveAppServer:
     def _validate_connected_load(self, initialize: dict[str, object], *, member_plugin_names: frozenset[str] = frozenset(),
                                  member_policy: Mapping[str, object] | None = None) -> None:
         if self._native_root is not None:
+            extra_skill_roots = self._set_extra_skill_roots()
             self._native_load_evidence = _validate_codex_native_load(
                 initialize=initialize,
                 config_read=self.request('config/read', {'cwd': str(self.cwd), 'includeLayers': True}),
@@ -341,7 +354,19 @@ class CodexInteractiveAppServer:
                 member_plugin_names=member_plugin_names,
                 member_policy=member_policy,
                 gateway_execution=self._gateway_execution,
+                extra_skill_roots=extra_skill_roots,
             )
+
+    def _set_extra_skill_roots(self) -> tuple[Path, ...]:
+        """Hand Codex the planned skill roots before its skills are listed."""
+        if not self.extra_skill_roots:
+            return ()
+        try:
+            self.request('skills/extraRoots/set', {'extraRoots': [str(root) for root in self.extra_skill_roots]})
+        except CodexAppServerRpcError as error:
+            _warn_extra_roots_unsupported(self._logger, error)
+            return ()
+        return self.extra_skill_roots
 
     def request(self, method: str, params: object = None, *, request_id: str | None = None) -> dict[str, object]:
         with self._rpc_lock:

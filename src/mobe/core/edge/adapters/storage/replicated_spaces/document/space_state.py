@@ -14,6 +14,10 @@
 #   caller's ``waiter.done`` so callers returning from ``apply_remote`` do not
 #   race ahead of custody settlement; an abandoned owner fails queued/deferred
 #   commands immediately without submitting new effect work.
+# Decision record (#1547 G5, design gui-polls-and-write-locks §B.5 item 2):
+# - ``_space_command_scope`` wraps one command inside the worker's single
+#   space-lock hold, so per-command bookkeeping (the registry's pin scope and
+#   snapshot publication) never takes the space lock a second time.
 from __future__ import annotations
 
 
@@ -29,6 +33,7 @@ import uuid
 
 import weakref
 
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Callable, Mapping
 
 
@@ -76,7 +81,7 @@ class FacadeSpaceState:
                 values["space_id"], values["node"], values["content"],
                 values["base_version"], values["expect_version"],
                 bool(values["create_only"]), bool(values["blocks"]),
-                bool(values["atomic_json"]),
+                bool(values["atomic_json"]), _frozen_guards(values["guards"]),
             )
         if name == "write_bytes":
             return _WriteBytes(
@@ -197,7 +202,7 @@ class FacadeSpaceState:
                 self, operation.space_id, operation.node, operation.content,
                 base_version=operation.base_version, expect_version=operation.expect_version,
                 create_only=operation.create_only, blocks=operation.blocks,
-                atomic_json=operation.atomic_json,
+                atomic_json=operation.atomic_json, guards=operation.guards,
             )
         if isinstance(operation, _WriteBytes):
             return type(self).write_bytes.__wrapped__(
@@ -219,6 +224,12 @@ class FacadeSpaceState:
         raise TypeError(f"unsupported OrgSpace operation: {type(operation).__name__}")
 
 
+    def _space_command_scope(self, space_id: str, operation: object) -> AbstractContextManager[None]:
+        """Hook: bracket one command inside its space-lock hold."""
+
+        return nullcontext()
+
+
     def _execute_space_state(
         self, space_id: str, command: _SpaceStateCommand
     ) -> _SpaceStateOutcome:
@@ -228,7 +239,7 @@ class FacadeSpaceState:
         try:
             authority_lock = self._lock if space_id == "__directory__" else self._space_lock(space_id)
             outcome: _SpaceStateOutcome
-            with authority_lock:
+            with authority_lock, self._space_command_scope(space_id, command.operation):
                 try:
                     value = self._execute_space_operation(command.operation)
                     outcome = _SpaceStateOutcome(value=value)
@@ -511,3 +522,20 @@ class FacadeSpaceState:
                 raise error_type(error.message)
             raise RuntimeError(error.message)
         return waiter.value
+
+
+def _frozen_guards(guards: object) -> tuple[tuple[str, str | None], ...]:
+    """Freeze ``write_text``'s ``(path, expected_version)`` guards; ``None`` means absent."""
+
+    if guards is None:
+        return ()
+    try:
+        pairs = tuple(tuple(pair) for pair in guards)  # type: ignore[union-attr]
+    except TypeError:
+        raise OrgFsError("invalid-argument", {"message": "guards must be (path, version) pairs"}) from None
+    if any(
+        len(pair) != 2 or type(pair[0]) is not str or (pair[1] is not None and type(pair[1]) is not str)
+        for pair in pairs
+    ):
+        raise OrgFsError("invalid-argument", {"message": "guards must be (path, version) pairs"})
+    return tuple((pair[0], pair[1]) for pair in pairs)

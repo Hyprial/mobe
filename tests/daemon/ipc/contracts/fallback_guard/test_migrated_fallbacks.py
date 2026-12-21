@@ -51,7 +51,7 @@ def test_upgrade_run_reaches_registered_handler_with_membership_migration(tmp_pa
     host = _Host()
     host.state_dir = tmp_path / "state"
     host.mobe_home = tmp_path / "mobe-home"
-    host._ipc_upgrade_steps_run = lambda **kw: _WiringServicesMixin._ipc_upgrade_steps_run(host, **kw)
+    host.upgrade_steps_run = lambda **kw: _WiringServicesMixin.upgrade_steps_run(host, **kw)
     monkeypatch.setenv("HOME", str(tmp_path / "user-home"))
     seen = []
     monkeypatch.setattr(migration, "run", lambda app: seen.append(("migration", app)) or {"ok": True})

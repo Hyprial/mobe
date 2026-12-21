@@ -1,5 +1,11 @@
 """Declared upgrade methods: one runner and an explicit target mobe home."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from mobe.core.edge.api.ports import MaintenancePort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 _RESULT = {
@@ -30,15 +36,25 @@ def _spec(name, mutates):
         idempotency=IdempotencySpec(mode="never" if mutates else "safe", scope=name))
 
 
-def status(app, params, *, trusted_message_origin=None):
-    return app._ipc_upgrade_steps_status()
+def status(
+    app: MaintenancePort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> dict[str, Any]:
+    return app.upgrade_steps_status()
 
 
-def run(app, params, *, trusted_message_origin=None):
+def run(
+    app: MaintenancePort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> dict[str, Any]:
     if not params.get("apply", True):
         return {"ok": False, "code": ipc_errors.INVALID_ARGUMENT, "error": "apply required"}
     from mobe.core.domain.cells.kinds.org.network.request.operations import run_membership_migration as migrate
-    return app._ipc_upgrade_steps_run(membership_migration=lambda: migrate(app))
+    return app.upgrade_steps_run(membership_migration=lambda: migrate(app))
 
 
 UPGRADE_BINDINGS = ((_spec("upgrade.steps.run", True), run),)

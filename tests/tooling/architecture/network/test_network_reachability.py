@@ -8,6 +8,14 @@ so it changes when the package does.  ``PRE_RENAME_REFS`` names the refs that
 may hold the pre-rename baseline, tried in order: the first parent of a
 pull-request merge commit on a shallow CI runner, the base branch on a full
 clone, the merge parent of the rename in history.
+
+Decision (2026-12-21, #1357 slice 8 / #1414): ``autoupdate.trigger`` and
+``ps`` now dispatch through ``MaintenancePort`` (``_IpcDispatchMixin.autoupdate_trigger``
+and ``_StatusViewsMixin.ps``) instead of ``_ipc_*`` private names. The
+registry-handler visibility pin keeps both rows and verifies that the
+conservative reachability graph still resolves each callback to its exact
+concrete producer (ignoring only the ``mobe.core.edge.api.ports`` Protocol
+stub).
 """
 
 from __future__ import annotations
@@ -439,9 +447,9 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
         "pac.actor.stop": "_ipc_pac_write",
     }
     producers = {method: f"{WORKFLOW_PRODUCERS}.{name}" for method, name in producers.items()}
-    producers["autoupdate.trigger"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_autoupdate_trigger"
+    producers["autoupdate.trigger"] = IPC_HANDLE.rpartition(".")[0] + ".autoupdate_trigger"
     producers["down"] = "mobe.core.app.application.actors.lifecycle_ops._LifecycleOpsMixin._ipc_down"
-    producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin._ipc_ps"
+    producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin.ps"
     producers["ping"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_ping"
     producers["shutdown"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_shutdown"
     producers["worker.channel.request"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_worker_channel_request"
@@ -457,9 +465,17 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
     assert GATE.REGISTRY_HANDLERS <= graph[REGISTRY_INVOKE]
     assert len(set(callbacks.values())) == len(producers)
     for method, callback in callbacks.items():
-        assert {target for target in graph[callback] if target.rsplit(".", 1)[-1].startswith("_ipc_")} == {
-            producers[method]
-        }
+        producer = producers[method]
+        if producer.rsplit(".", 1)[-1].startswith("_ipc_"):
+            assert {target for target in graph[callback] if target.rsplit(".", 1)[-1].startswith("_ipc_")} == {
+                producer
+            }
+        else:
+            assert {
+                target
+                for target in graph[callback]
+                if not target.startswith("mobe.core.edge.api.ports.")
+            } == {producer}
 
 
 def test_member_report_keeps_its_registry_edge() -> None:

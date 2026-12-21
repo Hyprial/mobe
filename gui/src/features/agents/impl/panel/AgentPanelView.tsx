@@ -12,7 +12,13 @@
  * - The Agent's own actions sit in a row under its name and status, inside the header: 「编辑资料」 and the organisation
  *   pill. Nothing goes in the frame's bar, which keeps only 「关闭面板」, so no button floats in the corner.
  * - 「编辑资料」 is the one place to change the name and profile: it opens the edit page when the composition offers it,
- *   else the name dialog. There is no separate 「重命名」. The settings footer keeps only 「删除 Agent」.
+ *   else the name dialog. There is no separate 「重命名」. The settings footer holds 「重置」 (every Agent) and
+ *   「删除 Agent」 (not for the main Agent, whose controller leaves the action out).
+ * Decision record (t1rd review of #1532, 2026-12-21):
+ * - The harness count row is labelled 「harness」 (journey vocabulary), not 「成员」.
+ * - 工作目录 is one line with a middle ellipsis: the head truncates, the last two path segments stay; the full path is
+ *   the hover title, and 「复制工作目录」 copies it when the controller offers `onCopyCwd`.
+ * - The footer keeps 「删除 Agent」 last; 「重置」 sits before it as a ghost button, never louder than delete.
  * - Under 启用 the view says `enabled.reason` in place, with 「去设置」 to the members settings when that link exists;
  *   a cell-only reason disables the switch.
  */
@@ -21,6 +27,7 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  IconButton,
   ListRow,
   LoadingState,
   Switch,
@@ -29,6 +36,7 @@ import {
 import { ObjectOrgPill, ObjectPanelFrame } from '../../../../components/shell';
 import { DeleteAgentDialog, type DeleteAgentDialogProps } from './DeleteAgentDialog';
 import { RenameAgentDialog } from './RenameAgentDialog';
+import { ResetAgentDialog, type ResetAgentDialogProps } from './reset/ResetAgentDialog';
 import {
   PANEL_TABS,
   type AgentPanelActions,
@@ -41,12 +49,34 @@ export interface AgentPanelViewProps {
   readonly model: AgentPanelViewModel;
   readonly actions: AgentPanelActions;
   readonly deleteDialog?: DeleteAgentDialogProps | null;
+  readonly resetDialog?: ResetAgentDialogProps | null;
 }
 
 export const RECAP_LINK_TEXT = '这个对话推送到动态的 recap →';
 
 function LinkValue({ label, onSelect }: { readonly label: string; readonly onSelect?: () => void }) {
   return onSelect ? <Button variant="ghost" size="sm" onClick={onSelect}>{label}</Button> : <>{label}</>;
+}
+
+/** Splits a path so its last two segments stay visible while the head truncates. */
+export function splitPath(path: string): { readonly head: string; readonly tail: string } {
+  const parts = path.split('/');
+  if (parts.length <= 3) return { head: '', tail: path };
+  const tail = '/' + parts.slice(-2).join('/');
+  return { head: path.slice(0, path.length - tail.length), tail };
+}
+
+function PathValue({ path, onCopy }: { readonly path: string; readonly onCopy?: () => void }) {
+  const { head, tail } = splitPath(path);
+  return (
+    <span className="agent-panel__path-row">
+      <span className="agent-panel__path" title={path}>
+        {head ? <span className="agent-panel__path-head">{head}</span> : null}
+        <span className="agent-panel__path-tail">{tail}</span>
+      </span>
+      {onCopy ? <IconButton icon="copy" label="复制工作目录" onClick={onCopy} /> : null}
+    </span>
+  );
 }
 
 function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel; readonly actions: AgentPanelActions }) {
@@ -73,9 +103,11 @@ function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel;
       ) : null}
       <dl className="agent-panel__facts">
         {rows.members !== null ? (
-          <div><dt>成员</dt><dd><LinkValue label={rows.members} onSelect={actions.onOpenMembers} /></dd></div>
+          <div><dt>harness</dt><dd><LinkValue label={rows.members} onSelect={actions.onOpenMembers} /></dd></div>
         ) : null}
-        {rows.cwd !== null ? <div><dt>工作目录</dt><dd className="agent-panel__path">{rows.cwd}</dd></div> : null}
+        {rows.cwd !== null ? (
+          <div><dt>工作目录</dt><dd className="agent-panel__path-cell"><PathValue path={rows.cwd} onCopy={actions.onCopyCwd} /></dd></div>
+        ) : null}
         {rows.responsibility !== null ? <div><dt>职责</dt><dd>{rows.responsibility}</dd></div> : null}
         <div><dt>凭据</dt><dd><LinkValue label={rows.credential} onSelect={actions.onOpenCredential} /></dd></div>
         {rows.platforms !== null ? <div><dt>平台接入</dt><dd>{rows.platforms}</dd></div> : null}
@@ -83,9 +115,10 @@ function SettingsBody({ model, actions }: { readonly model: AgentPanelViewModel;
       {actions.onOpenRecap ? (
         <Button variant="ghost" size="sm" onClick={actions.onOpenRecap}>{RECAP_LINK_TEXT}</Button>
       ) : null}
-      {actions.onDeleteOpen ? (
+      {actions.onResetOpen || actions.onDeleteOpen ? (
         <div className="agent-panel__footer">
-          <Button variant="danger" onClick={actions.onDeleteOpen}>删除 Agent</Button>
+          {actions.onResetOpen ? <Button variant="ghost" onClick={actions.onResetOpen}>重置</Button> : null}
+          {actions.onDeleteOpen ? <Button variant="danger" onClick={actions.onDeleteOpen}>删除 Agent</Button> : null}
         </div>
       ) : null}
     </div>
@@ -116,7 +149,7 @@ function Body({ model, actions }: { readonly model: AgentPanelViewModel; readonl
   return <SettingsBody model={model} actions={actions} />;
 }
 
-export function AgentPanelView({ agentId, model, actions, deleteDialog }: AgentPanelViewProps) {
+export function AgentPanelView({ agentId, model, actions, deleteDialog, resetDialog }: AgentPanelViewProps) {
   const ready = model.status === 'ready';
   const editProfile = ready ? actions.onEdit ?? actions.onRenameOpen : undefined;
   const header = (
@@ -161,6 +194,7 @@ export function AgentPanelView({ agentId, model, actions, deleteDialog }: AgentP
         />
       ) : null}
       {deleteDialog ? <DeleteAgentDialog {...deleteDialog} /> : null}
+      {resetDialog ? <ResetAgentDialog {...resetDialog} /> : null}
     </ObjectPanelFrame>
   );
 }

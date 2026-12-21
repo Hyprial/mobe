@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mobe.kernel import HarnessLaunchSpec, interactive_codex_runtime_args, validate_codex_member_plugins, validate_harness_launch_args
+from mobe.kernel import HarnessLaunchSpec, Logger, interactive_codex_runtime_args, validate_codex_member_plugins, validate_harness_launch_args
 from ..app_server import (
     THREAD_START_TIMEOUT_SECONDS_DEFAULT,
     CodexInteractiveResumePending,
@@ -40,7 +40,7 @@ def prepare_codex_terminals(
     spec: HarnessLaunchSpec, *, context: AgentRuntimeContext, command: tuple[str, ...], cwd: Path,
     generation_dir: Path, environment: Mapping[str, str], session_ref: str | None = None,
     config_args: tuple[str, ...] = (), interactive_channel: Mapping[str, object] | None = None,
-    secret_environment_names: tuple[str, ...] = (), gateway_launch=None,
+    secret_environment_names: tuple[str, ...] = (), gateway_launch=None, extra_skill_roots: tuple[Path, ...] = (),
 ) -> CodexTerminalPair:
     """Build both programs for a private generation. The caller owns the directory and process lifetime."""
     socket = generation_socket(generation_dir)
@@ -87,8 +87,12 @@ def prepare_codex_terminals(
         options = dict(native_root=root, session_root=context.roots.session_root, projection_root=context.roots.projection_root,
                        shared_credential=context.shared_credential, authority_prepared=context.authority_prepared,
                        model_provider=spec.model_provider)
+    logger = None
+    if extra_skill_roots and interactive_channel is not None:
+        logger = Logger.worker(Path(interactive_channel['state_dir']), runtime='codex', name=spec.name)
     client = CodexMemberClient(
         generation_dir, **options, expected_home=root, cwd=cwd, command=command,
+        extra_skill_roots=extra_skill_roots, logger=logger,
         env=env, config_args=server_config, expected_session_flags=parse_session_flags(server_config),
         secret_environment_names=secret_environment_names, plugin_names=plugins, policy=policy,
     )

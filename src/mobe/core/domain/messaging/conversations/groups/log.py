@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
-    ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, read_blocks, update_blocks,
+    ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, read_blocks, update_blocks,
 )
 from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable
 from mobe.core.domain.messaging.conversations.record.kinds import (
@@ -162,7 +162,7 @@ class GroupLog:
             fs = self._placement.read_fs()
             spaces = tuple(self._placement.read_spaces(fs))
             return self._read_files(fs, spaces, group_id)
-        except RecordUnavailable:
+        except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise _unavailable(error) from error
@@ -186,11 +186,12 @@ class GroupLog:
                     raise RecordUnavailable("unresolved-group-root")
                 values.setdefault("group", metadata)
 
+            bind_root(conversation_id, group_id)
             update_blocks(fs, space, conversation_id, commit)
             if self._on_commit is not None:
                 self._on_commit(conversation_id, True, False)
             return self.read_status(conversation_id)
-        except RecordUnavailable:
+        except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:
             raise _unavailable(error) from error
@@ -207,7 +208,7 @@ class GroupLog:
                 if node.kind == "doc" and node.name.endswith(SUFFIX)
                 and is_group_id_segment(node.name.removesuffix(SUFFIX))
             }
-        except RecordUnavailable:
+        except (RecordUnavailable, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise _unavailable(error) from error
@@ -225,7 +226,7 @@ class GroupLog:
             raise ValueError("an entry would not read back from its own line")
         try:
             return self._append(group_id, entries, feed_block_id)
-        except (RecordUnavailable, FeedReplyUnavailable, self.MembershipChanged):
+        except (RecordUnavailable, FeedReplyUnavailable, self.MembershipChanged, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise _unavailable(error) from error
@@ -345,6 +346,7 @@ class GroupLog:
         if any(row["groupId"] != root_id or row["title"] != link["title"]
                or row["createdBy"] != link["createdBy"] for row in metadata):
             raise RecordUnavailable("conflicting-group-association")
+        bind_root(group_id, root_id)
         root = self._read_files(fs, spaces, root_id, root_only=True)
         if root.state.created_by != link["createdBy"] or root.state.created_by is None:
             raise RecordUnavailable("missing-group-root")

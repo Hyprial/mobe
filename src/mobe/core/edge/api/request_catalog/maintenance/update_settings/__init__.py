@@ -1,5 +1,11 @@
 """Local update preferences, independent of the IPC-only upgrade trigger."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from mobe.core.edge.api.ports import MaintenancePort
 from mobe.kernel import (
     DaemonRequestError, HttpBinding, IdentityBinding, IdempotencySpec, MethodError,
     MethodExample, MethodExampleError, MethodExampleSet, MethodSpec, ipc_errors,
@@ -66,8 +72,12 @@ def admit(app, params, *, trusted_message_origin=None):
         raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "A local operator is required.")
 
 
-def configure(app, params, *, trusted_message_origin=None):
-    scheduler = getattr(app, "_autoupdate", None)
-    if scheduler is None:
+def configure(
+    app: MaintenancePort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    if not app.autoupdate_ready:
         raise DaemonRequestError(ipc_errors.DAEMON_NOT_READY, "The update scheduler is not available.")
-    return scheduler.settings.configure(params)
+    return app.autoupdate_configure(params)

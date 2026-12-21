@@ -4,6 +4,7 @@ Restore-light methods enter the registry before the restore gate. Other
 methods pass restore and admission checks first.
 """
 from __future__ import annotations
+from collections.abc import Mapping
 import hashlib
 import os
 from typing import Any
@@ -650,7 +651,11 @@ class _IpcDispatchMixin:
             )
         return collector.preview()
 
-    def _ipc_autoupdate_status(self) -> Any:
+    @property
+    def autoupdate_ready(self) -> bool:
+        return getattr(self, "_autoupdate", None) is not None
+
+    def autoupdate_status(self) -> Any:
         return {
             "ok": True,
             "trigger": "daemon",
@@ -665,7 +670,7 @@ class _IpcDispatchMixin:
             **self._autoupdate.settings.read(),
         }
 
-    def _ipc_autoupdate_trigger(self) -> Any:
+    def autoupdate_trigger(self) -> Any:
         triggered = self._autoupdate.trigger("ipc")
         return {
             "ok": True,
@@ -677,6 +682,9 @@ class _IpcDispatchMixin:
             ),
             "scheduler": self._autoupdate.status(),
         }
+
+    def autoupdate_configure(self, params: Mapping[str, Any]) -> Any:
+        return self._autoupdate.settings.configure(params)
 
     def _ipc_shutdown(self, params=None) -> Any:
         expected = (params or {}).get("expectedEpoch")

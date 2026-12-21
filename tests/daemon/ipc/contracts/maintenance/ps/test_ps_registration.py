@@ -147,7 +147,7 @@ def test_ps_registry_delegates_copied_open_params_and_accepts_extended_results(
 
     real_app = rich_application(tmp_path)
     try:
-        real_result = real_app._ipc_ps(dict(params))
+        real_result = real_app.ps(dict(params))
     finally:
         close_application(real_app)
 
@@ -198,7 +198,7 @@ def test_ps_registry_preserves_wire_output_and_errors_and_rejects_malformed_resu
 ) -> None:
     app = base_application(tmp_path)
     try:
-        expected = app._ipc_ps({})
+        expected = app.ps({})
         actual = METHOD_REGISTRY.invoke(app, "ps", {}, trusted_message_origin="ipc")
         assert actual["daemon"]["nodeId"] == expected["daemon"]["nodeId"]
         assert set(actual) == set(expected)
