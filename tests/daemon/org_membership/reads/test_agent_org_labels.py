@@ -342,7 +342,7 @@ def test_a2_excluded_agent_still_appears_deliverable_in_targets_without_org_labe
             channels=SimpleNamespace(gateways=())
         ),
     )
-    targets = _StatusViewsMixin._ipc_targets(fake_app, {"kind": "agent"})["targets"]
+    targets = _StatusViewsMixin.list_message_targets(fake_app, {"kind": "agent"})["targets"]
     assert len(targets) == 1
     assert targets[0]["targetUri"] == local_uri
     assert targets[0]["deliverable"] is True

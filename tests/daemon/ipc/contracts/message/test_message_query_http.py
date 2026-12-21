@@ -17,7 +17,7 @@ def test_query_binds_existing_non_consuming_reader_to_owner_user() -> None:
     assert bound.spec.effective_http_binding.readiness == "inbox-service"
 
     class App:
-        def _ipc_message_query(self, params, *, _trusted_message_origin):
+        def query_messages(self, params, *, _trusted_message_origin):
             assert _trusted_message_origin is None
             assert params == {"actor": "user:owner", "view": "outbox"}
             return {"ok": True, "actor": "user:owner", "view": "outbox", "entries": []}
