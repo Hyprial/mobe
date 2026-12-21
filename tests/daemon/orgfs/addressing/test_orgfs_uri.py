@@ -232,17 +232,14 @@ def test_uri_is_stable_across_move_trash_and_restore(tmp_path) -> None:
 
 def test_non_user_space_owner_fails_with_a_typed_error(tmp_path) -> None:
     """Q6=A: a legacy/invalid (non ``user:``) owner never silently mints a
-    URI — _node_uri raises.  The write is saved by then, so its answer says
-    that instead of an ordinary failure (#1550)."""
+    URI — _node_uri raises the typed invalid-argument error."""
 
     runtime = OrgFsRuntime(tmp_path / "runtime", node_id="node-a", author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
         space = runtime.facade.create_space("legacy")
         with pytest.raises(OrgFsError) as rejected:
             runtime.facade.write_text(space.space_id, "a.md", "hi")
-        assert rejected.value.code == "SUBMIT_OUTCOME_UNKNOWN"
-        assert rejected.value.details["commitState"] == "saved"
-        assert "space owner is not a user: identity" in str(rejected.value)
+        assert rejected.value.code == "invalid-argument"
     finally:
         runtime.close()
 

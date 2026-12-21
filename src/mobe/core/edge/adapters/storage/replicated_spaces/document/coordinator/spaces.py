@@ -104,7 +104,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.host
     state_command,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry, SealedContents
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _Node, _Space, _SpaceStateFailure, _facade_locked
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _Node, _Space, _SpaceStateFailure, _facade_locked, _node_uri
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     LocalWrite,
     ProtectionPolicy,
@@ -831,6 +831,8 @@ class StateSpaces:
         )
 
     def _ensure_writable(self, space: _Space) -> None:
+        """Refuse a local write before it changes anything, also when no node URI can be made."""
+
         if space.tree.row("root") is None:
             raise OrgFsError(
                 ORGFS_CONTENT_PENDING,
@@ -842,6 +844,7 @@ class StateSpaces:
         refusal = self._admission_write_refusal(space, self.author)
         if refusal is not None:
             raise OrgFsError(refusal, {"spaceId": space.info.space_id, "reason": "installed-admission"})
+        _node_uri(space.info, "root")
 
     def _write_view(self, space: _Space) -> tuple[AdmissionViewOf, ProtectionPolicy]:
         view = AdmissionViewOf(self, space)
