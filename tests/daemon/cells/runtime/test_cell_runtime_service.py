@@ -115,6 +115,29 @@ def test_index_hooks_run_after_a_pass_and_are_fenced(tmp_path: Path) -> None:
     assert seen == [generation]
 
 
+def test_changed_cell_hooks_receive_each_replaced_cell_once_and_are_fenced(tmp_path: Path) -> None:
+    fs, _ = org_fs()
+    cells, log = runtime(tmp_path, fs)
+    seen: list[frozenset[str]] = []
+
+    def broken(_ids: frozenset[str]) -> None:
+        raise RuntimeError("boom")
+
+    cells.on_cells_changed(broken)
+    unregister = cells.on_cells_changed(seen.append)
+    first, second = cells.ensure(_agent_spec()), cells.ensure(_agent_spec("ops"))
+    cells.update(first.cell_id, name="renamed")
+    cells.run_once()
+    assert seen == [{first.cell_id, second.cell_id}]
+    assert "cell.index_hook_failed" in log.names()
+    cells.run_once()
+    assert len(seen) == 1
+    unregister()
+    cells.update(first.cell_id, name="again")
+    cells.run_once()
+    assert len(seen) == 1
+
+
 def test_the_runtime_thread_flushes_on_kick_and_closes(tmp_path: Path) -> None:
     import threading
 
