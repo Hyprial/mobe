@@ -47,6 +47,7 @@ describe('external membership changes', () => {
   it('opens the original form only after confirming an empty list', async () => {
     const m = membership();
     await renderOrgShell(m.port);
+    await waitFor(entry);
     fireEvent.click(entry());
     expect(dialog()).toBeNull();
     await waitFor(() => expect(dialog()).toBeInTheDocument());
@@ -57,6 +58,7 @@ describe('external membership changes', () => {
   it('checks a stale entry without a focus event before offering to join', async () => {
     const m = membership();
     await renderOrgShell(m.port);
+    await waitFor(entry);
     m.respond(listed);
     fireEvent.click(entry());
     expect(await current()).toHaveTextContent('two');
@@ -68,6 +70,7 @@ describe('external membership changes', () => {
   it('shares a focus check and opens the listed current organisation and its roster', async () => {
     const m = membership();
     await renderOrgShell(m.port);
+    await waitFor(entry);
     const trigger = entry();
     let finish!: (value: unknown) => void;
     m.respond(() => new Promise(resolve => { finish = resolve; }));
@@ -87,6 +90,7 @@ describe('external membership changes', () => {
   it('retries a failed explicit check without opening a form or replaying a write', async () => {
     const m = membership();
     await renderOrgShell(m.port);
+    await waitFor(entry);
     m.respond(() => { throw new Error('offline'); });
     fireEvent.click(entry());
     const retry = await screen.findByRole('button', { name: '组织读取失败，重新读取' });
@@ -101,6 +105,7 @@ describe('external membership changes', () => {
   it.each(['leave', 'refresh', 'unmount'])('discards a late empty result on %s', async action => {
     const m = membership();
     const view = await renderOrgShell(m.port);
+    await waitFor(entry);
     let finish!: (value: unknown) => void;
     m.respond(() => new Promise(resolve => { finish = resolve; }));
     fireEvent.click(entry());
