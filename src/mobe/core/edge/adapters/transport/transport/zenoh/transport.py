@@ -6,7 +6,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Self
 
@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from mobe.kernel import ActorHost
 
 import zenoh
-
 
 from mobe.core.edge.adapters.transport.transport.api  import TransportSample
 from mobe.core.edge.adapters.transport.transport.query_actor  import QueryIoOwner
@@ -603,18 +602,19 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         except queue.Full:
             self._diagnostic_dropped += 1
 
-    def _stop_diagnostic_logger(self) -> None:
-        """Stop the drain thread; the marker gets in even when the queue is full."""
+    def _stop_diagnostic_logger(self, timeout: float) -> None:
+        """End the drain thread within ``timeout``; its marker gets in even when the queue is full."""
 
         while True:
             try:
                 self._diagnostic_events.put_nowait(None)
                 break
             except queue.Full:
-                try:
+                with suppress(queue.Empty):
                     self._diagnostic_events.get_nowait()
-                except queue.Empty:
-                    pass
+        self._diagnostic_thread.join(timeout)
+        if self._diagnostic_thread.is_alive():
+            logger.warning("zenoh.diagnostic.still_running after %.1fs", timeout)
 
     def _log_diagnostic_events(self) -> None:
         while True:
@@ -991,7 +991,7 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
                 self._session_state = "closed"
                 self._native_closed = True
             self._dispatcher.stop()
-        self._stop_diagnostic_logger()
+        self._stop_diagnostic_logger(max(0.0, deadline - time.monotonic()))
 
     def __enter__(self) -> Self:
         return self
