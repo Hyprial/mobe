@@ -117,8 +117,13 @@ class Gate:
             return len(owner.submitted)
 
     def queue(self, writes: list[Callable[[], Any]]) -> list[Outcome]:
-        outcomes = [start(write) for write in writes]
-        wait_until(lambda: self.submitted() >= len(writes) + 1)
+        """Queue the writes in list order; each one is submitted before the next starts."""
+
+        outcomes = []
+        for write in writes:
+            expected = self.submitted() + 1
+            outcomes.append(start(write))
+            wait_until(lambda: self.submitted() >= expected)
         return outcomes
 
     def open(self, outcomes: list[Outcome], timeout: float = 20) -> None:
