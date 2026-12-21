@@ -73,6 +73,7 @@ from mobe.core.edge.adapters.harness.codex.process import (
 from mobe.core.edge.adapters.harness.codex.app_server import (
     THREAD_START_TIMEOUT_SECONDS_DEFAULT,
     _thread_execution_params,
+    full_access_args,
 )
 from mobe.core.edge.adapters.harness.codex.process import _ClientCloseMixin
 from mobe.core.edge.adapters.harness.codex.observation import CodexTurnObservationMixin
@@ -468,8 +469,14 @@ class CodexAppServerClient(
                 await self._close_process()
                 raise
 
+        def _execution_params(self) -> dict[str, object]:
+            args = self.spec.args
+            if self._worker_channel is not None and self._worker_channel.full_access:
+                args = full_access_args(args)
+            return _thread_execution_params(args)
+
         async def _start_thread(self) -> None:
-            execution = _thread_execution_params(self.spec.args)
+            execution = self._execution_params()
             if self.spec.model is not None:
                 execution["model"] = self.spec.model
             params: dict[str, object] = {
@@ -502,7 +509,7 @@ class CodexAppServerClient(
             """
     
             thread_id = self._require_thread_id()
-            execution = _thread_execution_params(self.spec.args)
+            execution = self._execution_params()
             if self.spec.model is not None:
                 execution["model"] = self.spec.model
             elif "model" not in execution and self._resume_model is not None:

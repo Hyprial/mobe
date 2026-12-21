@@ -5,6 +5,12 @@ Decision record (W2B-3 manysys sweep, 2026-11-21):
   CodexInteractiveAppServer with mobe.kernel.spawn_kwargs,
   OwnedProcessGroup.force_close on POSIX process groups, and
   terminate_process_tree on Windows child trees.
+Decision record (#1652, 2026-12-21): a ``full_access`` worker channel (only the
+main Agent's) runs Codex outside its sandbox, because the sandbox blocks the
+daemon socket every ``mobe`` command needs. ``full_access_args`` derives the
+flags at each start and resume; nothing is stored. A sandbox the user chose in
+the launch args wins. Approvals stay ``on-request``: ``never`` makes Codex
+refuse MCP tool calls.
 """
 from __future__ import annotations
 
@@ -802,6 +808,16 @@ def _option_values(args: tuple[str, ...], *options: str) -> list[str]:
             values.append(option_value)
         index += 1
     return values
+
+def full_access_args(args: tuple[str, ...]) -> tuple[str, ...]:
+    """*args* without the Codex sandbox, unless they already choose one."""
+
+    chosen = _thread_execution_params(args)
+    if "sandbox" in chosen:
+        return args
+    approval = () if "approvalPolicy" in chosen else ("--ask-for-approval", "on-request")
+    return (*approval, *args, "--sandbox", "danger-full-access")
+
 
 def _thread_execution_params(args: tuple[str, ...]) -> dict[str, object]:
     """Translate Codex CLI execution-policy flags to app-server fields."""

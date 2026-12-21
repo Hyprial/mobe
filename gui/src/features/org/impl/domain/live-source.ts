@@ -775,7 +775,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             return { kind: 'ok', value: await api.invite(orgId, verifyAccount) };
           } catch (error) {
-            if (unknownOutcome(error) || errorCode(error) === 'ORG_ACTOR_TIMEOUT') {
+            const code = errorCode(error);
+            if (unknownOutcome(error) || code === 'ORG_ACTOR_TIMEOUT' || code === 'MEMBERSHIP_SIDECAR_TIMEOUT') {
               return unknownFailure(error, ORG_COPY.inviteUnknown);
             }
             return failed(error);
