@@ -59,7 +59,7 @@ def alarm_from(identity, sender):
 class Bench:
     """One worker with a transport, a result sink and a handoff under test control."""
 
-    def __init__(self):
+    def __init__(self, actor_host):
         self.effects, self.offers, self.handoffs = [], [], []
         self.held = {}
         self.accepting = True
@@ -72,6 +72,7 @@ class Bench:
             SimpleNamespace(is_online=lambda _recipient: True, deliver=self._deliver),
             self._complete,
             self._hand_off,
+            actor_host=actor_host,
             capacity=32,
             alarm_human_delivery=lambda alarm, _text: self._effect(alarm.message_id),
             completion_deadline=0.05,
@@ -119,8 +120,23 @@ class Bench:
 
 
 @pytest.fixture
-def bench():
-    bench = Bench()
+def waits(monkeypatch):
+    """Timeout of every condition wait, by thread name."""
+
+    seen = {}
+    original = threading.Condition.wait
+
+    def wait(self, timeout=None):
+        seen.setdefault(threading.current_thread().name, []).append(timeout)
+        return original(self, timeout)
+
+    monkeypatch.setattr(threading.Condition, "wait", wait)
+    return seen
+
+
+@pytest.fixture
+def bench(waits, actor_host):
+    bench = Bench(actor_host)
     assert len(bench.threads) == 4
     yield bench
     for event in bench.held.values():
@@ -237,3 +253,37 @@ def test_workers_end_by_themselves_after_a_drain_that_ran_out_of_time(bench):
     release.set()
     eventually(lambda: not bench.running())
     assert bench.effects == ["first:a", "later:a"]
+
+
+def test_idle_workers_wait_without_a_timeout(bench, waits):
+    names = [thread.name for thread in bench.threads]
+    eventually(lambda: all(waits.get(name) for name in names))
+    assert {timeout for name in names for timeout in waits[name]} == {None}
+    assert bench.worker.submit(delivery("first", "a"))
+    eventually(lambda: bench.offered("first") == 1)
+    eventually(lambda: all(waits[name][-1] is None for name in names))
+
+
+def test_a_drain_keeps_its_limit_while_results_are_refused_slowly(bench):
+    bench.accepting = False
+    for index in range(4):
+        assert bench.worker.submit(delivery(f"r{index}", f"recipient-{index}"))
+    eventually(lambda: all(bench.offered(f"r{index}") >= 2 for index in range(4)))
+    bench.sink_delay = 0.3
+    started = time.monotonic()
+    assert not bench.worker.drain(0.05)
+    assert time.monotonic() - started < 0.3
+    bench.sink_delay = 0.0
+
+
+def test_four_retained_results_hold_other_recipients_until_accepted(bench):
+    bench.accepting = False
+    for index in range(4):
+        assert bench.worker.submit(delivery(f"r{index}", f"recipient-{index}"))
+    eventually(lambda: all(bench.offered(f"r{index}") >= 2 for index in range(4)))
+    assert bench.worker.submit(delivery("later", "other"))
+    seen = len(bench.offers)
+    eventually(lambda: len(bench.offers) >= seen + 8)
+    assert "later:other" not in bench.effects
+    bench.accepting = True
+    eventually(lambda: bench.offered("later") == 1)

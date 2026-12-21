@@ -113,6 +113,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             transport,
             self._on_io_completion,
             self._record_durable_handoff,
+            actor_host=actor_host,
             capacity=io_capacity,
             alarm_human_delivery=alarm_human_delivery,
             node_id=node_id,

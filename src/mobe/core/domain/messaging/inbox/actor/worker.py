@@ -1,8 +1,11 @@
 from __future__ import annotations
+import itertools
 import threading
 import time
 import json
 from collections import deque
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
 from collections.abc import Callable
 from mobe.core.domain.messaging.alarm import (
@@ -12,6 +15,8 @@ from mobe.core.domain.messaging.alarm import (
 )
 from mobe.kernel import (
     AdmissionResult,
+    EffectCompleted,
+    EffectRequest,
 )
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
@@ -30,11 +35,30 @@ from .events import (
     DispatchOutcomeKind,
 )
 
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost
+
+_RETRY_SECONDS = 0.05
+
+
+@dataclass(slots=True)
+class _Released:
+    """One request handed to the lane; its keys stay taken until it settles."""
+
+    request: DispatchIoRequested
+    keys: frozenset[str]
+    offered: bool = False
+
+
 class DeliveryIoWorker:
-    """Bounded independent I/O lanes with FIFO custody per recipient.
+    """Bounded I/O on one effect lane with FIFO custody per recipient.
 
     The state actor retains business decisions. This adapter only schedules
     already-typed effects and holds their credits through receipt handoff.
+
+    The lane gives no order, so a request reaches it only once all its recipients
+    are free. A result nobody accepts stays on its lane worker, which offers it
+    again; the native effect never runs twice.
     """
 
     def __init__(
@@ -48,6 +72,7 @@ class DeliveryIoWorker:
             [DispatchIoRequested, DispatchIoCompleted | DispatchIoFailed, str], bool
         ],
         *,
+        actor_host: ActorHost,
         capacity: int = 32,
         alarm_human_delivery: AlarmDelivery | None = None,
         node_id: str = "local",
@@ -67,46 +92,47 @@ class DeliveryIoWorker:
         self._node_id = node_id
         self._completion_deadline = completion_deadline
         self._completion_backoff = completion_backoff
-        self._queue: deque[DispatchIoRequested] = deque()
         self._condition = threading.Condition()
         self._capacity = capacity + 1  # preserve prior queued + running credit bound
-        self._active_keys: dict[str, frozenset[str]] = {}
+        self._waiting: deque[DispatchIoRequested] = deque()
+        self._released: dict[str, _Released] = {}
+        self._tokens = itertools.count()
         self._pending = 0
-        self._unsettled: dict[
-            str, tuple[DispatchIoRequested, DispatchIoCompleted | DispatchIoFailed]
-        ] = {}
         self._closed = False
-        self._threads = tuple(threading.Thread(
-            target=self._run, name=f"mobe-delivery-io-{index}", daemon=True,
-        ) for index in range(min(4, self._capacity)))
-        for thread in self._threads:
-            thread.start()
+        self._lane = actor_host.effect_lane(
+            name="mobe-delivery-io",
+            execute=self._run,
+            complete=self._offer,
+            capacity=self._capacity,
+            workers=min(4, self._capacity),
+            retry_seconds=_RETRY_SECONDS,
+        )
 
     def submit(self, request: DispatchIoRequested) -> bool:
         with self._condition:
             if self._closed or self._pending >= self._capacity:
                 return False
-            self._queue.append(request)
+            self._waiting.append(request)
             self._pending += 1
-            self._condition.notify_all()
+            self._release_ready()
             return True
 
     def drain(self, timeout: float) -> bool:
+        """Refuse new work and wait for the rest; the lane outlives a timeout.
+
+        Closing the lane earlier would refuse requests still waiting for a
+        recipient. After a timeout the last settlement stops the lane instead.
+        """
+
         deadline = time.monotonic() + max(0.0, timeout)
         with self._condition:
             self._closed = True
-        self._retry_unsettled_handoffs()
-        with self._condition:
             while self._pending:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return False
                 self._condition.wait(remaining)
-        with self._condition:
-            self._condition.notify_all()
-        for thread in self._threads:
-            thread.join(max(0.0, deadline - time.monotonic()))
-        return not any(thread.is_alive() for thread in self._threads)
+        return self._lane.close(max(0.0, deadline - time.monotonic()))
 
     @staticmethod
     def _request_keys(request: DispatchIoRequested) -> frozenset[str]:
@@ -115,53 +141,58 @@ class DeliveryIoWorker:
             keys.add(request.alarm.sender)
         return frozenset(keys or {request.correlation_id})
 
-    def _take_ready(self) -> DispatchIoRequested | None:
-        with self._condition:
-            unavailable = set().union(*self._active_keys.values())
-            for index, request in enumerate(self._queue):
-                keys = self._request_keys(request)
-                if keys.isdisjoint(unavailable):
-                    del self._queue[index]
-                    self._active_keys[request.correlation_id] = keys
-                    return request
-                # An earlier request blocked on another key must retain its
-                # order relative to every later request for this recipient.
-                unavailable.update(keys)
-            self._condition.wait(0.05)
-        return None
+    def _release_ready(self) -> None:
+        """Hand over every request whose recipients are free; the caller holds the lock.
 
-    def _run(self) -> None:
-        while True:
-            request = self._take_ready()
-            if request is None:
-                self._retry_unsettled_completions()
-                with self._condition:
-                    if self._closed and self._pending == 0:
-                        return
-                continue
-            try:
-                completion = self._execute(request)
-            except BaseException as exc:
-                completion = DispatchIoFailed(
-                    correlation_id=request.correlation_id,
-                    generation=request.generation,
-                    version=request.version,
-                    code="DISPATCH_IO_FAILED",
-                    detail=type(exc).__name__,
-                    receipt_token=request.receipt_token,
-                )
-            try:
-                settled = self._settle_completion(request, completion)
-            except BaseException:
-                settled = False  # retain native outcome, never repeat its effect
-            if settled:
-                with self._condition:
-                    self._pending -= 1
-                    self._active_keys.pop(request.correlation_id, None)
-                    self._condition.notify_all()
+        A request blocked on one recipient keeps its place for all of them.
+        """
+
+        taken = set().union(*(item.keys for item in self._released.values()))
+        blocked: deque[DispatchIoRequested] = deque()
+        for request in self._waiting:
+            keys = self._request_keys(request)
+            if keys.isdisjoint(taken):
+                token = str(next(self._tokens))
+                self._released[token] = _Released(request, keys)
+                self._lane.submit(EffectRequest(token, request.generation, request))
             else:
-                with self._condition:
-                    self._unsettled[request.correlation_id] = (request, completion)
+                blocked.append(request)
+            taken |= keys
+        self._waiting = blocked
+
+    def _run(
+        self, request: DispatchIoRequested
+    ) -> DispatchIoCompleted | DispatchIoFailed:
+        try:
+            return self._execute(request)
+        except BaseException as exc:
+            return DispatchIoFailed(
+                correlation_id=request.correlation_id,
+                generation=request.generation,
+                version=request.version,
+                code="DISPATCH_IO_FAILED",
+                detail=type(exc).__name__,
+                receipt_token=request.receipt_token,
+            )
+
+    def _offer(self, event: EffectCompleted) -> AdmissionResult:
+        """Settle one result, or leave it with the lane, which calls again."""
+
+        with self._condition:
+            released = self._released[event.operation_id]
+            first, released.offered = not released.offered, True
+        settle = self._settle_completion if first else self._settle_retained
+        if not settle(released.request, event.result):
+            return AdmissionResult.OVERLOADED
+        with self._condition:
+            self._lane.acknowledge(event.operation_id, event.generation)
+            del self._released[event.operation_id]
+            self._pending -= 1
+            self._release_ready()
+            if self._closed and self._pending == 0:
+                self._lane.stop()
+            self._condition.notify_all()
+        return AdmissionResult.ACCEPTED
 
     def _execute(self, request: DispatchIoRequested) -> DispatchIoCompleted:
         if request.kind is DispatchIoKind.ALARM:
@@ -397,36 +428,21 @@ class DeliveryIoWorker:
             attempt += 1
             time.sleep(min(delay, remaining))
 
-    def _retry_unsettled_handoffs(self) -> None:
-        with self._condition:
-            unsettled = tuple(self._unsettled.items())
-        for correlation_id, (request, completion) in unsettled:
-            try:
-                admission = self._completion_sink(request, completion)
-            except Exception:
-                admission = AdmissionResult.CLOSED
-            if admission is AdmissionResult.ACCEPTED or self._handoff_sink(
-                request,
-                completion,
-                "drain-handoff-recheck",
-            ):
-                self._settle_unresolved(correlation_id)
+    def _settle_retained(
+        self,
+        request: DispatchIoRequested,
+        completion: DispatchIoCompleted | DispatchIoFailed,
+    ) -> bool:
+        """Offer a refused result again; only a drain also retries its handoff."""
 
-    def _retry_unsettled_completions(self) -> None:
+        try:
+            admission = self._completion_sink(request, completion)
+        except Exception:
+            admission = AdmissionResult.CLOSED
+        if admission is AdmissionResult.ACCEPTED:
+            return True
         with self._condition:
-            unsettled = tuple(self._unsettled.items())
-        for correlation_id, (_request, completion) in unsettled:
-            try:
-                admission = self._completion_sink(_request, completion)
-            except Exception:
-                admission = AdmissionResult.CLOSED
-            if admission is AdmissionResult.ACCEPTED:
-                self._settle_unresolved(correlation_id)
-
-    def _settle_unresolved(self, correlation_id: str) -> None:
-        with self._condition:
-            if self._unsettled.pop(correlation_id, None) is None:
-                return
-            self._pending -= 1
-            self._active_keys.pop(correlation_id, None)
-            self._condition.notify_all()
+            closed = self._closed
+        return closed and self._handoff_sink(
+            request, completion, "drain-handoff-recheck"
+        )
