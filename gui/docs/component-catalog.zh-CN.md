@@ -272,7 +272,7 @@ Button/Card/Select 保持下列公共 props（Select 见 3.2a），内部使用�
 
 约束：不要用 Notice 冒充成功；危险错误才用 assertive；同一错误不要在一个页面重复播报多次。
 
-### 3.6 States：Loading / Empty / Unsupported / Error
+### 3.6 States：Loading / Empty / Error
 
 源码：[`primitives/States.tsx`](../src/components/primitives/States.tsx)
 
@@ -450,13 +450,9 @@ if (view.status === 'error') {
 
 ## 4. 共享外壳与辅助组件
 
-凭据业务共享组件：`features/agent-provider` 公开 `CredentialList` / `CredentialListItem`，
-用于全局及 Agent 配置页的 Key、Auth 清单。统一列表边框、标题、摘要、展开按钮和详情网格；
-条目接受 `title`、`summary`、详情 children，以及可选受控 `expanded` / `onExpandedChange` 或
-`defaultExpanded`。交互复用 primitive Button；样式仅消费 `--ui-*` token。
-`NativeAuthList` 负责读取 Auth 元数据和可选移除动作，不在列表布局组件内派发业务请求。
-全局和 Agent 配置页的 Key/Auth 空清单统一使用 primitive `EmptyState`，不混用普通段落；
-缺少读取能力或读取失败不作为空清单展示。
+凭据清单组件 `CredentialList` / `CredentialListItem` 在
+[`features/agents/impl/detail/credential-list.tsx`](../src/features/agents/impl/detail/credential-list.tsx)，不在该模块的公共面上；
+只有同目录的 `NativeAuthList` 使用，而它的读方法已于 2026-12-10 删除，没有界面接入。新页面不要复用。
 
 这些组件当前服务 App 或页面，但多数仍是旧样式体系，不属于 `.ui-*` primitives。新页面可复用其已稳定的行为，但视觉迁移需按任务处理。
 
@@ -486,15 +482,16 @@ if (view.status === 'error') {
 
 约束：Badge 是文本状态，不是可点击控件；不要用颜色代替文字。连接“已配置”不等于“在线”。
 
-### 4.4 AgentAvatar
+### 4.4 Avatar
 
-源码：[`AgentAvatar.tsx`](../src/components/AgentAvatar.tsx)
+源码：[`avatar/Avatar.tsx`](../src/components/avatar/Avatar.tsx)，公共入口 [`avatar/index.ts`](../src/components/avatar/index.ts)
 
-状态：**已接入**
+状态：**已接入**（侧栏、Agent 页、首次使用）
 
-Props：`name`、`tone: green | lilac | peach | grey`、`size?: sm | md | lg`。
+Props：`subject: AvatarSubject`、`size?: number`（默认 36）、`activity?: idle | thinking | working | stopped`、`decorative?`、`className?`。
 
-当前为首字符头像，`aria-hidden="true"`；名称由相邻文本承载。若头像成为唯一标识，必须提供可读名称。
+人、Agent 和群聊共用这一个头像，依次显示上传的图片、mobé 形象、首字符。活动状态写进可读名称；旁边已有可见名称时传 `decorative`。
+旧 `AgentAvatar` 已删除。
 
 ### 4.5 NoticeBanner
 
@@ -516,30 +513,33 @@ Props：`text`、`onDismiss`。当前是旧样式 `.notice`，`role="status"`、
 
 已实现：Escape、Tab 焦点陷阱、初始焦点、关闭后恢复焦点、遮罩点击关闭。新代码优先使用 `Dialog` primitive 以获得统一 token 和可配置 actions；迁移时保持相同键盘行为。
 
-### 4.7 AccountIcon
+### 4.7 Icon
 
-源码：[`Icon.tsx`](../src/components/Icon.tsx)
+源码：[`primitives/Icon.tsx`](../src/components/primitives/Icon.tsx)
 
+状态：**已接入**
 
-Props：`name: connection | help | logout`。SVG 为装饰性，`aria-hidden`、`focusable=false`；文字标签由父级提供。
+Props：`name: IconName`、`size?: sm | md | lg`、`active?`、`label?`、`className?`。默认 bold，`active` 用 fill；没有 `label` 时对读屏隐藏。
+旧 `AccountIcon` 已删除。
 
-### 4.8 ToastHost / NotificationCenter（统一通知）
+### 4.8 ToastHost（统一通知）
 
-源码：[`ToastHost.tsx`](../src/components/ToastHost.tsx)、[`NotificationCenter.tsx`](../src/components/NotificationCenter.tsx)
+源码：[`ToastHost.tsx`](../src/components/ToastHost.tsx)
 
 状态：**已接入**（AppShell）
 
-生产者统一派发 `dispatch({ type: 'push-notice', tone, text, source? })`，`tone` 为 `info | success | warning | error`。
+生产者统一派发 `dispatch({ type: 'push-notice', tone, text, source?, autoDismiss?, action? })`，`tone` 为 `info | success | warning | error`。
 `ToastHost` 最多叠放最近 4 条（同 `text` + `source` 去重）；`info` / `success` 4 秒后自动消失，`warning` / `error`
-停留到用户关闭，并由 reducer 同步写入通知中心历史（最多 20 条，计未读数）。`NotificationCenter` 目前只镜像本地结果，事件流尚未接入。
+停留到用户关闭，除非传 `autoDismiss`；带 `action` 的 toast 一律停留。本地结果只在 toast 里显示，不进任何历史：旧 `NotificationCenter` 已于 2026-12-09 删除。
+铃铛里的系统通知是另一套，见 [`features/notifications`](../src/features/notifications/index.ts)。
 
 一次性操作结果走这里，不要写成页面文字；哪些反馈应留在页面见
 [设计与研发规范 §4.6](ui-development-standard.zh-CN.md)。
 
 功能端：[`notifications.tsx`](../src/components/notifications.tsx) 提供 `NotificationsProvider`（由共享
-`AppShell` 挂载，首次设置框架与常规框架都渲染 `ToastHost`）、`useNotify()`（`{ tone, text, source?, autoDismiss? }`）和
-`useNotifyUnavailable()`（`(subject, { code?, reason?, source? })`）。后者发 warning toast（带 `autoDismiss`，同其他 toast 时长后离开，条目留在通知中心），文案固定为
-`${subject}暂不可用。`；`reason` 不进文案，`source · code` 作为通知中心条目的来源。没有 provider 时调用会抛错。
+`AppShell` 挂载，首次设置框架与常规框架都渲染 `ToastHost`）、`useNotify()`（`{ tone, text, source?, autoDismiss?, action? }`）和
+`useNotifyUnavailable()`（`(subject, { code?, reason?, source? })`）。后者发 warning toast（带 `autoDismiss`，同其他 toast 时长后离开），文案固定为
+`${subject}暂不可用。`；`reason` 不进文案，`source · code` 只作为 toast 的 `source`。没有 provider 时调用会抛错。
 toast 层级 `--ui-z-toast`（1100）高于对话框，对话框内触发的 toast 可见；开发工具层（仅 dev）在其上，球不会被 toast 盖住。规则见
 [设计与研发规范 §4.7](ui-development-standard.zh-CN.md#unavailable)；测试用
 `tests/support/notify-harness.tsx`。
@@ -608,7 +608,7 @@ toast 层级 `--ui-z-toast`（1100）高于对话框，对话框内触发的 toa
 - 组件测试：[`tests/primitives.test.tsx`](../tests/primitives.test.tsx)
 - Token 契约：[`tests/token-contract.test.ts`](../tests/token-contract.test.ts)
 - 响应式契约：[`tests/responsive-contract.test.ts`](../tests/responsive-contract.test.ts)
-- 页面测试：[`tests/app-shell.test.tsx`](../tests/app-shell.test.tsx)、[`tests/chat.test.tsx`](../tests/chat.test.tsx)、[`tests/settings-first-run.test.tsx`](../tests/settings-first-run.test.tsx)、[`tests/start-page-view.test.tsx`](../tests/start-page-view.test.tsx)
+- 页面测试：[`tests/app-shell.test.tsx`](../tests/app-shell.test.tsx)、[`tests/chat.test.tsx`](../tests/chat.test.tsx)、[`tests/settings-account-surface.test.tsx`](../tests/settings-account-surface.test.tsx)、[`tests/settings-convergence.test.tsx`](../tests/settings-convergence.test.tsx)
 - 开发流程：[开发模式操作手册](dev-mode-user-guide.zh-CN.md)
 - 交接格式：[UI 变更交接模板](ui-change-handoff-template.zh-CN.md)
 

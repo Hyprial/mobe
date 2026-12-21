@@ -114,8 +114,8 @@ GitHub 原生关闭关键字仍可能生效。不批量迁移旧议题。
 
 ## 提交与 Pull Request
 
-1. 从目标分支的新 head 建立短分支（`<type>/<slug>`，type 与 conventional commit 类型同一套），
-   保持每个提交可读、可测试。
+1. 从目标分支的新 head 建立短分支（`<type>/<slug>`，type 用 conventional commit 类型，或 `intg` 等工作分支前缀，全表见
+   [hook 说明](.agents/hooks/README.md)），保持每个提交可读、可测试。
 2. 在 PR 正文说明动机、改动、验证命令和实测结果；未测项显式写 UNKNOWN 或 BLOCKED。
 3. 若改变 agent 操作方式（CLI 命令、参数或 skill），同步相关 skill，并在正文写一行
    `Skill-Impact: updated` 或 `Skill-Impact: not-needed: <理由>`。`contributing-rules` 只提醒，不阻断。
