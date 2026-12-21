@@ -16,7 +16,7 @@
 </g>
 <g text-anchor="middle">
 <g font-weight="600">
-<g transform="translate(160 0)"><text x="254" y="35">01 建班</text><text x="414" y="35">02 邀请</text><text x="574" y="35">03 加入</text><text x="734" y="35">04 开通算力</text><text x="894" y="35">05 首次问答</text><text x="1054" y="35">06 核实状态</text>
+<g transform="translate(160 0)"><text x="254" y="35">01 建班</text><text x="414" y="35">02 邀请</text><text x="574" y="35">03 加入</text><text x="734" y="35">04 开通算力</text><text x="894" y="35">05 首次问答</text><text x="1054" y="35">06 查询首问</text>
 </g></g>
 <g transform="translate(160 0)"><g fill="#296b68" font-size="17"><text x="254" y="66">P3</text><text x="414" y="66">P3</text><text x="574" y="66">P3</text><text x="734" y="66">P7</text><text x="894" y="66">P5 · P7</text><text x="1054" y="66">P4</text></g>
 <g stroke="#216866" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
@@ -31,8 +31,8 @@
 <g fill="#994800"><rect x="674" y="276" width="120" height="48" rx="10"/><rect x="994" y="444" width="120" height="48" rx="10"/></g>
 <g fill="white">
 <text x="254" y="139">创建班级</text><text x="414" y="139">发送邀请</text><text x="574" y="223">确认加入</text>
-<text x="734" y="307">开通权限</text><text x="894" y="223">提问并核对</text><text x="894" y="391">答复问题</text>
-<text x="1054" y="139">查询并核对</text><text x="1054" y="475">按授权回答</text>
+<text x="734" y="307">开通权限</text><text x="894" y="223">提问并收答</text><text x="894" y="391">答复问题</text>
+<text x="1054" y="139">核实谁未收到</text><text x="1054" y="475">按授权回答</text>
 </g>
 </g>
 </g>
@@ -43,6 +43,6 @@
 <g fill="#385575"><rect x="194" y="108" width="120" height="48" rx="10"/><rect x="194" y="360" width="120" height="48" rx="10"/><rect x="1314" y="108" width="120" height="48" rx="10"/><rect x="1314" y="192" width="120" height="48" rx="10"/></g>
 <g fill="white"><text x="254" y="139">准备并试问</text><text x="254" y="391">样例反馈</text><text x="1374" y="139">抽查与指导</text><text x="1374" y="223">试改并说明</text></g>
 <g stroke="#216866" stroke-width="2.5" fill="none" marker-end="url(#arrow)"><path d="M234 156V358"/><path d="M274 360V158"/><path d="M316 132H350"/><path d="M1116 216H1150V90H1300V216H1312"/><path d="M1374 192V158"/></g>
-<text x="730" y="544" font-size="17">蓝色为教学活动。第 6 步查询首问状态，可与学生试改、老师抽查并行。橙色为授权或查询规则待定。</text>
+<text x="730" y="544" font-size="17">第 6 步只核实是否收到答复。老师另看作品，判断学生还需要什么帮助。橙色表示权限规则待定。</text>
 </g>
 </svg>
