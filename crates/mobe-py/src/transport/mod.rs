@@ -3,13 +3,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mobe_transport::{
-    EventSink, Sink, Transport as RustTransport, TransportConfig, TransportError, TransportEvent,
-    TransportSample,
+    EventSink, QueryReply, Sink, Transport as RustTransport, TransportConfig, TransportError,
+    TransportEvent, TransportSample,
 };
 use pyo3::create_exception;
-use pyo3::exceptions::{PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyString, PyTuple};
 
 create_exception!(transport, TransportClosed, PyRuntimeError);
 create_exception!(transport, TransportTimeout, PyTimeoutError);
@@ -282,7 +282,7 @@ impl Transport {
                 if result.is_none() {
                     return Ok(None);
                 }
-                Ok(Some(result.extract::<Vec<u8>>()?))
+                reply_payload(&result).map(Some)
             });
             result.map_err(|error| TransportError::Native(error.to_string()))
         });
@@ -304,17 +304,23 @@ impl Transport {
     ) -> PyResult<Registration> {
         validate_callable(py, &handler)?;
         let handler = Python::attach(|py| handler.clone_ref(py));
-        let native_handler = Box::new(move |selector: &str, payload: Option<&[u8]>| {
-            Python::attach(|py| {
-                let request = payload.map(|value| PyBytes::new(py, value));
-                let result = handler.bind(py).call1((selector, request))?;
-                result.extract::<Vec<(String, Vec<u8>)>>()
-            })
-            .map_err(|error| TransportError::Native(error.to_string()))
-        });
+        let native_handler = Box::new(
+            move |selector: &str, payload: Option<&[u8]>, reply: &mut QueryReply<'_>| {
+                Python::attach(|py| {
+                    let request = payload.map(|value| PyBytes::new(py, value));
+                    let result = handler.bind(py).call1((selector, request))?;
+                    for item in result.try_iter()? {
+                        let (key, payload) = reply_parts(&item?)?;
+                        py.detach(|| reply(key, payload)).map_err(to_py_err)?;
+                    }
+                    Ok::<(), PyErr>(())
+                })
+                .map_err(|error| TransportError::Native(error.to_string()))
+            },
+        );
         let registration = self
             .inner
-            .declare_query_handler(key_expr, native_handler, generation)
+            .declare_streaming_query_handler(key_expr, native_handler, generation)
             .map_err(to_py_err)?;
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
@@ -448,6 +454,31 @@ impl Transport {
         });
         self.inner.set_event_sink(event_sink);
         Ok(())
+    }
+}
+
+fn reply_parts(item: &Bound<'_, PyAny>) -> PyResult<(String, Vec<u8>)> {
+    let mut parts = item.try_iter()?;
+    let expected_pair = || PyTypeError::new_err("query reply must contain a key and a payload");
+    let key = parts.next().transpose()?.ok_or_else(expected_pair)?;
+    let payload = parts.next().transpose()?.ok_or_else(expected_pair)?;
+    if parts.next().transpose()?.is_some() {
+        return Err(expected_pair());
+    }
+    Ok((key.str()?.extract()?, reply_payload(&payload)?))
+}
+
+fn reply_payload(payload: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    if let Ok(bytes) = payload.cast::<PyBytes>() {
+        return Ok(bytes.as_bytes().to_vec());
+    }
+    if let Ok(text) = payload.cast::<PyString>() {
+        return Ok(text.to_str()?.as_bytes().to_vec());
+    }
+    match payload.getattr("__bytes__") {
+        Ok(convert) => Ok(convert.call0()?.cast::<PyBytes>()?.as_bytes().to_vec()),
+        Err(error) if error.is_instance_of::<PyAttributeError>(payload.py()) => payload.extract(),
+        Err(error) => Err(error),
     }
 }
 

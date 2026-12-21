@@ -25,8 +25,8 @@ enum CloseOutcome {
 
 struct ScriptedSession {
     close_outcomes: Arc<Mutex<VecDeque<CloseOutcome>>>,
-    declare_calls: Arc<AtomicUsize>,
-    declare_failure: Arc<Mutex<Option<TransportError>>>,
+    declare_calls: Arc<Mutex<Vec<String>>>,
+    declare_failure: Arc<Mutex<Option<(usize, TransportError)>>>,
     first_put_closed: Arc<AtomicBool>,
     puts: Arc<AtomicUsize>,
 }
@@ -60,24 +60,23 @@ impl Session for ScriptedSession {
         Ok(())
     }
 
-    fn declare(&mut self, _key: &str, _generation: u64) -> Result<(), TransportError> {
-        let call = self.declare_calls.fetch_add(1, Ordering::Relaxed);
-        if call == 0 {
-            return Ok(());
+    fn declare(&mut self, key: &str, _generation: u64) -> Result<(), TransportError> {
+        let mut calls = self.declare_calls.lock().unwrap();
+        let call = calls.len();
+        calls.push(key.to_owned());
+        let failure = self.declare_failure.lock().unwrap();
+        match failure.as_ref() {
+            Some((fail_at, error)) if call == *fail_at => Err(error.clone()),
+            _ => Ok(()),
         }
-        self.declare_failure
-            .lock()
-            .unwrap()
-            .clone()
-            .map_or(Ok(()), Err)
     }
 }
 
 struct ScriptedFactory {
     opens: Arc<Mutex<VecDeque<OpenOutcome>>>,
     close_outcomes: Arc<Mutex<VecDeque<CloseOutcome>>>,
-    declare_calls: Arc<AtomicUsize>,
-    declare_failure: Arc<Mutex<Option<TransportError>>>,
+    declare_calls: Arc<Mutex<Vec<String>>>,
+    declare_failure: Arc<Mutex<Option<(usize, TransportError)>>>,
     first_put_closed: Arc<AtomicBool>,
     open_count: Arc<AtomicUsize>,
     puts: Arc<AtomicUsize>,
@@ -88,7 +87,7 @@ impl ScriptedFactory {
         Self {
             opens: Arc::new(Mutex::new(opens.into_iter().collect())),
             close_outcomes: Arc::new(Mutex::new(VecDeque::new())),
-            declare_calls: Arc::new(AtomicUsize::new(0)),
+            declare_calls: Arc::new(Mutex::new(Vec::new())),
             declare_failure: Arc::new(Mutex::new(None)),
             first_put_closed: Arc::new(AtomicBool::new(false)),
             open_count: Arc::new(AtomicUsize::new(0)),
@@ -282,7 +281,7 @@ fn failed_candidate_and_fallback_leave_degraded_without_a_session() {
 fn replay_failure_keeps_session_usable_and_emits_replay_failed() {
     let factory = ScriptedFactory::new([OpenOutcome::Success, OpenOutcome::Success]);
     *factory.declare_failure.lock().unwrap() =
-        Some(TransportError::Native("replay failed".to_owned()));
+        Some((1, TransportError::Native("replay failed".to_owned())));
     let owner = factory.owner();
     owner.declare("mobe/v1/test", 7).unwrap();
     let new_config = TransportConfig {
@@ -295,6 +294,76 @@ fn replay_failure_keeps_session_usable_and_emits_replay_failed() {
     assert!(owner.has_session());
     assert_eq!(owner.event_count(TransportEvent::SessionReplayFailed), 1);
     owner.put("mobe/v1/test", b"payload").unwrap();
+}
+
+#[test]
+fn replay_failure_during_put_replays_later_declarations_and_retries_the_missing_one() {
+    assert_partial_replay_recovers(|owner| owner.put("trigger", b"payload").unwrap());
+}
+
+#[test]
+fn replay_failure_during_reconfigure_replays_later_declarations_and_retries_the_missing_one() {
+    assert_partial_replay_recovers(|owner| owner.reconfigure(TransportConfig::default()).unwrap());
+}
+
+fn assert_partial_replay_recovers(reopen: impl FnOnce(&SessionOwner)) {
+    let factory = ScriptedFactory::new([OpenOutcome::Success, OpenOutcome::Success]);
+    let owner = factory.owner();
+    prepare_partial_replay(&factory, &owner);
+    reopen(&owner);
+    assert_eq!(
+        factory.declare_calls.lock().unwrap()[..4],
+        ["first", "later", "first", "later"]
+    );
+    assert_replay_completed(&factory, &owner, 2);
+    owner.close(Some(Duration::from_secs(1))).unwrap();
+}
+
+#[test]
+fn background_reopen_retries_missing_declarations_before_its_completion_hook() {
+    let factory = ScriptedFactory::new([
+        OpenOutcome::Success,
+        OpenOutcome::Failure("new failed"),
+        OpenOutcome::Failure("old failed"),
+        OpenOutcome::Success,
+    ]);
+    let clock = Arc::new(RecoveryClockProbe::new(false));
+    let owner = factory.owner_with_clock(clock.clone());
+    prepare_partial_replay(&factory, &owner);
+    let (completed, completion) = mpsc::channel();
+    let _hook = owner.on_rebuild_complete(Arc::new(move || completed.send(()).unwrap()));
+
+    assert_eq!(
+        owner.reconfigure(TransportConfig::default()),
+        Err(TransportError::Native("new failed".to_owned()))
+    );
+    completion.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(clock.durations(), [Duration::from_secs(1); 2]);
+    assert_replay_completed(&factory, &owner, 4);
+    owner.close(Some(Duration::from_secs(1))).unwrap();
+}
+
+fn prepare_partial_replay(factory: &ScriptedFactory, owner: &SessionOwner) {
+    owner.declare("first", 7).unwrap();
+    owner.declare("later", 7).unwrap();
+    *factory.declare_failure.lock().unwrap() =
+        Some((2, TransportError::Native("replay failed".to_owned())));
+}
+
+fn assert_replay_completed(factory: &ScriptedFactory, owner: &SessionOwner, opens: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while owner.last_recovery_error().is_some() {
+        assert!(Instant::now() < deadline, "missing declaration was not retried");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        *factory.declare_calls.lock().unwrap(),
+        ["first", "later", "first", "later", "first"]
+    );
+    assert_eq!(owner.event_count(TransportEvent::SessionReplayFailed), 1);
+    assert_eq!(factory.open_count.load(Ordering::Relaxed), opens);
+    assert_eq!(owner.health().generation, 2);
+    assert_eq!(owner.health().state, SessionState::Open);
 }
 
 #[test]

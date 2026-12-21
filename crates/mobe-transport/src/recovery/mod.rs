@@ -8,6 +8,10 @@ use crate::{
     TransportEvent, TransportResult, TransportSample,
 };
 
+mod replay;
+
+use replay::reopen_locked;
+
 pub trait RecoveryClock: Send + Sync {
     fn wait(&self, duration: Duration, cancelled: &AtomicBool) -> bool;
 }
@@ -49,21 +53,18 @@ impl RecoveryControl {
 
     fn start(self: &Arc<Self>, shared: &Arc<Shared>) {
         let mut handle = lock_poison(&self.handle);
-        if lock_poison(&shared.inner).state != SessionState::Degraded
-            || self.active.swap(true, Ordering::AcqRel)
-        {
+        let inner = lock_poison(&shared.inner);
+        if !needs_recovery(&inner) || self.active.swap(true, Ordering::AcqRel) {
             return;
         }
+        drop(inner);
         if let Some(previous) = handle.take() {
             let _ = previous.join();
         }
         self.cancelled.store(false, Ordering::Release);
         let weak_shared = Arc::downgrade(shared);
         let control = Arc::clone(self);
-        *handle = Some(thread::spawn(move || {
-            run_recovery(weak_shared, Arc::clone(&control));
-            control.active.store(false, Ordering::Release);
-        }));
+        *handle = Some(thread::spawn(move || run_recovery(weak_shared, control)));
     }
 
     fn cancel_and_join(&self, end: Instant) -> TransportResult<bool> {
@@ -114,6 +115,7 @@ struct Inner {
     events: Vec<TransportEvent>,
     before_install_hooks: Vec<Arc<dyn Fn() + Send + Sync>>,
     after_install_hooks: Vec<Arc<dyn Fn() + Send + Sync>>,
+    replay_completion_hooks: Vec<Arc<dyn Fn() + Send + Sync>>,
     event_sink: Option<EventSink>,
     endpoint_peers: Vec<(String, String)>,
     link_counters: crate::LinkCounters,
@@ -170,6 +172,7 @@ impl SessionOwner {
                     events: vec![TransportEvent::SessionOpened],
                     before_install_hooks: Vec::new(),
                     after_install_hooks: Vec::new(),
+                    replay_completion_hooks: Vec::new(),
                     event_sink: None,
                     endpoint_peers: Vec::new(),
                     link_counters: crate::LinkCounters::default(),
@@ -382,6 +385,29 @@ impl SessionOwner {
         )
     }
 
+    pub fn declare_streaming_query_handler(
+        &self,
+        key: &str,
+        handler: Box<crate::StreamingQueryHandler>,
+        generation: u64,
+    ) -> TransportResult<crate::Registration> {
+        let key = key.to_owned();
+        let replay_key = key.clone();
+        let handler: Arc<crate::StreamingQueryHandler> = handler.into();
+        self.declare_with_replay(
+            key,
+            generation,
+            Arc::new(move |session| {
+                let handler = Arc::clone(&handler);
+                session.declare_streaming_query_handler(
+                    &replay_key,
+                    Box::new(move |selector, payload, reply| handler(selector, payload, reply)),
+                    generation,
+                )
+            }),
+        )
+    }
+
     pub fn declare_liveliness_native(
         &self,
         key: &str,
@@ -437,12 +463,16 @@ impl SessionOwner {
         match session.put(key, payload) {
             Ok(()) => Ok(()),
             Err(error) if is_session_closed(&error) => {
-                reopen_locked(&mut inner)?;
-                inner
-                    .session
-                    .as_mut()
-                    .ok_or(TransportError::Closed)?
-                    .put(key, payload)
+                let result = reopen_locked(&mut inner).and_then(|()| {
+                    inner
+                        .session
+                        .as_mut()
+                        .ok_or(TransportError::Closed)?
+                        .put(key, payload)
+                });
+                drop(inner);
+                self.start_recovery_worker();
+                result
             }
             Err(error) => Err(error),
         }
@@ -684,6 +714,9 @@ impl SessionOwner {
             inner
                 .after_install_hooks
                 .retain(|current| !Arc::ptr_eq(current, &hook));
+            inner
+                .replay_completion_hooks
+                .retain(|current| !Arc::ptr_eq(current, &hook));
         })
     }
 
@@ -740,7 +773,7 @@ impl SessionOwner {
 
     fn install_session(
         &self,
-        mut session: Box<dyn Session>,
+        session: Box<dyn Session>,
         config: TransportConfig,
         event: TransportEvent,
         generation: u64,
@@ -768,40 +801,17 @@ impl SessionOwner {
             }
             return Err(error);
         }
-        if let Some(sink) = inner.event_sink.clone() {
-            session.set_event_sink(sink);
-        }
-        if !inner.endpoint_peers.is_empty() {
-            session.set_endpoint_peers(inner.endpoint_peers.clone());
-        }
-        for declaration in &mut inner.declarations {
-            if let Some(mut registration) = declaration.registration.take() {
-                registration.disarm();
-            }
-            match (declaration.replay)(session.as_mut()) {
-                Ok(registration) => declaration.registration = Some(registration),
-                Err(error) => {
-                    inner.session = Some(session);
-                    inner.config = config;
-                    inner.state = SessionState::Open;
-                    inner.generation += 1;
-                    inner.events.push(TransportEvent::SessionReplayFailed);
-                    inner.recovery_last_error = Some(short_error(&error));
-                    inner.events.push(event);
-                    return Ok(());
-                }
-            }
-        }
-        inner.session = Some(session);
         inner.config = config;
-        inner.state = SessionState::Open;
-        inner.generation += 1;
-        inner.recovery_attempts = 0;
-        inner.recovery_last_error = None;
-        inner.events.push(event);
-        drop(inner);
-        for hook in after_hooks {
-            hook();
+        inner.install_open_session(session, event);
+        if inner.recovery_last_error.is_some() {
+            inner.replay_completion_hooks = after_hooks;
+            drop(inner);
+            self.start_recovery_worker();
+        } else {
+            drop(inner);
+            for hook in after_hooks {
+                hook();
+            }
         }
         Ok(())
     }
@@ -815,34 +825,42 @@ impl Drop for QueryGuard {
     }
 }
 
+fn needs_recovery(inner: &Inner) -> bool {
+    inner.state == SessionState::Degraded
+        || (inner.state == SessionState::Open && inner.recovery_last_error.is_some())
+}
+
 fn run_recovery(weak_shared: Weak<Shared>, control: Arc<RecoveryControl>) {
-    let owner = match weak_shared.upgrade() {
-        Some(shared) => SessionOwner { shared },
-        None => return,
-    };
-    loop {
-        if control.cancelled.load(Ordering::Acquire) {
-            return;
-        }
-        let attempt = {
-            let inner = lock_poison(&owner.shared.inner);
-            if inner.state != SessionState::Degraded {
+    while let Some(shared) = weak_shared.upgrade() {
+        let (state, generation, delay) = {
+            let inner = lock_poison(&shared.inner);
+            if !needs_recovery(&inner) || control.cancelled.load(Ordering::Acquire) {
+                control.active.store(false, Ordering::Release);
                 return;
             }
-            inner.recovery_attempts
+            (
+                inner.state.clone(),
+                inner.generation,
+                recovery_backoff(inner.recovery_attempts),
+            )
         };
-        let delay = recovery_backoff(attempt);
-        if !control.clock.wait(delay, &control.cancelled) {
-            return;
+        drop(shared);
+        if !control.clock.wait(delay, &control.cancelled)
+            || control.cancelled.load(Ordering::Acquire)
+        {
+            break;
         }
-        if control.cancelled.load(Ordering::Acquire) {
-            return;
-        }
-        match owner.recover_once(true) {
-            Ok(()) | Err(TransportError::Closed) => return,
-            Err(_) => {}
+        let Some(shared) = weak_shared.upgrade() else {
+            break;
+        };
+        let owner = SessionOwner { shared };
+        if state == SessionState::Degraded {
+            let _ = owner.recover_once(true);
+        } else {
+            owner.retry_missing_declarations(generation);
         }
     }
+    control.active.store(false, Ordering::Release);
 }
 
 fn recovery_backoff(attempt: u32) -> Duration {
@@ -941,48 +959,4 @@ mod tests {
         assert!(thread.join().is_err());
         assert_eq!(owner.health().state, SessionState::Open);
     }
-}
-
-fn reopen_locked(inner: &mut Inner) -> TransportResult<()> {
-    let old_session = inner.session.take().ok_or(TransportError::Closed)?;
-    let _ = inner
-        .factory
-        .close(old_session, Some(Duration::from_secs(5)));
-    let mut session = match inner.factory.open(&inner.config) {
-        Ok(session) => session,
-        Err(error) => {
-            inner.state = SessionState::Degraded;
-            inner.recovery_last_error = Some(short_error(&error));
-            return Err(error);
-        }
-    };
-    if let Some(sink) = inner.event_sink.clone() {
-        session.set_event_sink(sink);
-    }
-    if !inner.endpoint_peers.is_empty() {
-        session.set_endpoint_peers(inner.endpoint_peers.clone());
-    }
-    for declaration in &mut inner.declarations {
-        if let Some(mut registration) = declaration.registration.take() {
-            registration.disarm();
-        }
-        match (declaration.replay)(session.as_mut()) {
-            Ok(registration) => declaration.registration = Some(registration),
-            Err(error) => {
-                inner.session = Some(session);
-                inner.state = SessionState::Open;
-                inner.generation += 1;
-                inner.events.push(TransportEvent::SessionReplayFailed);
-                inner.recovery_last_error = Some(short_error(&error));
-                return Ok(());
-            }
-        }
-    }
-    inner.session = Some(session);
-    inner.state = SessionState::Open;
-    inner.generation += 1;
-    inner.recovery_attempts = 0;
-    inner.recovery_last_error = None;
-    inner.events.push(TransportEvent::SessionReopened);
-    Ok(())
 }
