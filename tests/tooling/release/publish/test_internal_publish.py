@@ -884,10 +884,11 @@ def test_the_script_starts_only_gh_and_no_git_command_of_its_own():
 
 
 
-def test_the_workflow_is_triggered_daily_and_by_hand_only():
+def test_the_workflow_is_triggered_by_hand_only():
+    """track-release.yml owns the daily internal publication since 2026-12-21."""
+
     flow = workflow()
-    assert set(flow[True]) == {"schedule", "workflow_dispatch"}
-    assert [item["cron"] for item in flow[True]["schedule"]] == ["50 15 * * *"]
+    assert set(flow[True]) == {"workflow_dispatch"}
     assert flow[True]["workflow_dispatch"] in (None, {})
 
 
