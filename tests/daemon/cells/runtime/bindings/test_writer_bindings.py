@@ -47,7 +47,7 @@ class Labels:
 
 
 def _write_as(fs: Any, space: str, cell: Cell, author: str, **options: Any) -> None:
-    """Write as a release without the owner-only rule for ``cells/org`` (#1747)."""
+    """Write as a release without the write rules for ``cells/`` (#1747, #1689)."""
 
     for directory in ("cells", f"cells/{cell.kind}"):
         try:
@@ -55,12 +55,12 @@ def _write_as(fs: Any, space: str, cell: Cell, author: str, **options: Any) -> N
         except Exception:  # noqa: BLE001 - already there
             pass
     fs.author, previous = author, fs.author
-    owner_only, policy.OWNER_CELL_DIR = policy.OWNER_CELL_DIR, "cells/none"
+    rules, policy.CELLS_DIR = policy.CELLS_DIR, "none"
     try:
         fs.write_text(space, f"cells/{cell.kind}/{cell.cell_id}.json", encode(cell), **options)
     finally:
         fs.author = previous
-        policy.OWNER_CELL_DIR = owner_only
+        policy.CELLS_DIR = rules
 
 
 def _bob_org_cell(revision: int = 1, name: str = "bob-org", space_id: str = "sp-bob") -> Cell:

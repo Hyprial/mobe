@@ -20,9 +20,9 @@ from mobe.core.app.composition.cells.org_documents import OrgCellDocuments
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
 from mobe.core.domain.cells.ports import CellSpec
-from mobe.core.domain.cells.runtime.layout import kind_directory
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import policy
+from mobe.kernel import mint_cell_id
 
 from tests.daemon.cells.runtime.cell_runtime_support import ORG, runtime, uid_for
 from tests.daemon.orgfs.coordinator.support import OWNER, Cluster, Node, clone_node
@@ -102,10 +102,10 @@ class Org:
         )
 
     def without_rule(self, monkeypatch: pytest.MonkeyPatch, change: Any) -> None:
-        """Run *change* as a release that has no rule for ``cells/org``."""
+        """Run *change* as a release that has no rules for ``cells/``."""
 
         with monkeypatch.context() as patch:
-            patch.setattr(policy, "OWNER_CELL_DIR", "cells/none")
+            patch.setattr(policy, "CELLS_DIR", "none")
             change()
         self.cluster.settle()
 
@@ -140,10 +140,6 @@ def make_org(tmp_path: Path) -> Iterator[Callable[..., Org]]:
             org.other_cells.close()
 
 
-def test_the_rule_names_the_org_cell_directory() -> None:
-    assert policy.OWNER_CELL_DIR == kind_directory("org")
-
-
 @pytest.mark.parametrize("change", ["write", "create", "remove", "purge", "remove-parent", "rename",
                                     "move-parent", "move-root", "move-in"])
 def test_another_member_cannot_change_the_directory(make_org: Callable[..., Org], change: str) -> None:
@@ -173,9 +169,10 @@ def test_another_member_cannot_change_the_directory(make_org: Callable[..., Org]
 
 def test_other_cell_directories_stay_open_to_members(make_org: Callable[..., Org]) -> None:
     org = make_org()
+    agent = mint_cell_id()
     org.member.fs.mkdir(org.space, "cells/agent")
-    org.member.fs.write_text(org.space, "cells/agent/x.json", "{}", create_only=True)
-    org.member.fs.remove(org.space, "cells/agent/x.json")
+    org.member.fs.write_text(org.space, f"cells/agent/{agent}.json", "{}", create_only=True)
+    org.member.fs.remove(org.space, f"cells/agent/{agent}.json")
     org.cells.run_once()
     assert org.add_member(org.cells).revision == 2
 

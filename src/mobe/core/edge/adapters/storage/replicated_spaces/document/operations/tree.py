@@ -6,9 +6,10 @@
 #   id encodes (node, then old parent, then new parent).  It was a bare
 #   ``not-a-member``.  The refusal itself stays: protected ids are derived
 #   from the path, so a renamed or moved row would no longer match its id.
-# - #1747: nobody moves or renames ``cells/org`` or ``cells`` in an org
-#   directory space, because the owner-only rule for the documents below reads
-#   their path.
+# - #1747, #1689: nobody moves, renames or removes ``cells``, ``cells/agent`` or
+#   ``cells/org`` in an org directory space, because the write rules for the
+#   documents below read their path.  Two devices can create the same directory
+#   before they sync; the space owner may then remove the empty one.
 from __future__ import annotations
 
 
@@ -27,8 +28,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     OrgFsError)
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space, _facade_locked
-from mobe.core.edge.adapters.storage.replicated_spaces.membership.policy import holds_owner_cells
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Node, _Space, _facade_locked
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.policy import shared_cell_directory
 
 class FacadeTreeHistory:
     """Responsibility methods on the sole LocalOrgFs state host.
@@ -73,7 +74,7 @@ class FacadeTreeHistory:
             )
         old_parent = node.parent
         if org_from_space_name(space.info.name) is not None:
-            if holds_owner_cells(old_path):
+            if shared_cell_directory(old_path):
                 raise OrgFsError(
                     "protected-path", {"message": f"protected path: {old_path}", "path": old_path}
                 )
@@ -120,6 +121,18 @@ class FacadeTreeHistory:
             cursor = space.nodes.get(cursor).parent if cursor in space.nodes else None
         return False
 
+
+    def _check_shared_directory_removal(self, space: _Space, node: _Node) -> None:
+        """Only the space owner removes ``cells`` or a kind's directory, and only an empty double."""
+
+        path = self._path(space, node.node_id)
+        if org_from_space_name(space.info.name) is None or not shared_cell_directory(path):
+            return
+        rows = [row for row in space.nodes.values() if not row.deleted and row.node_id != node.node_id]
+        double = any(self._path(space, row.node_id) == path for row in rows if row.name == node.name)
+        used = any(row.parent == node.node_id for row in rows)
+        if self.author != space.info.owner or not double or used:
+            raise OrgFsError("protected-path", {"message": f"protected path: {path}", "path": path})
 
     @_facade_locked
     def trash(self, space_id: str, limit: int = 100) -> tuple[NodeInfo, ...]:
