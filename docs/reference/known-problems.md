@@ -4024,6 +4024,7 @@
 - 已知事实：`offer_sync` 把同一个 `timeout` 既作为 `_submit` 的准入等待（`wait_seconds=timeout`），也作为整个 offer 的期限；`_submit` 返回 None 且已过 `timeout_ms` 时抛 `dispatch-offer-admission`。所以失败点是健康 offer 在 20 ms 内没有被 actor host 接纳，而不是健康 worker 的 dispatch 本身变慢。
 - 本机对照（t2gq，2026-12-07，Linux 本机）：PR head 与冻结基线 `0c5f13c830` 上各串行跑 10 次，不加 `-n`，两边都 10/10 通过；单进程墙钟约 0.3 s；两边测试文件逐字节相同，#414 改动的函数在这几次运行里调用 0 次。
 - 推断（t2gq，未实测）：结果取决于几个约 20 ms 期限之间的先后；负载下健康 offer 的准入等待也被吃掉。机理 UNKNOWN。
+- 同文件另一用例（2026-12-22，#1845）：`test_base_exception_completion_releases_the_active_slot` 以同一方式在 30 ms 期限内未被接纳（gate run 50876887120，job 157038010542）。人为让 offer actor 每次延迟 60 ms 可稳定复现同一报错。该用例验证的是释放占用，与期限无关，期限已改为 2 秒；本条目的用例未改。
 - 影响：只影响这条测试的读数；CI 上偶发卡住合并队列一轮。
 - 规避：CI 上重跑失败的作业。
 - 原决定：先登记（t1rd 2026-12-08：墙钟断言，机理在 KP-286 之后看）。不放宽断言、不跳过。
