@@ -188,7 +188,7 @@ exec-1 wrote and pulls once from origin-1: arrives after 4 ms
 - 重启后的补拉（第 3 节）由手动运行两次维护触发，第一次只启动计时。真实 daemon 重启后，由什么在多久后触发，没有测过。读代码得知：绑定时会重放已知在线的设备，并对每台补拉本机持有的空间（`composition/directory.py` 的 `_supplier_became_online`、`_supplier_sync_effects`）。
 - 「同时写不同的键全部保留」是在线测得的，并在 `stale-write` 时重试。离线并发写入按键合并，因为写入只设置有变化的键（`document/blocks.py` 的 `replace_blocks`），没有单独测过。
 - 静置 CPU 不含维护。维护每轮遍历每个空间，1000 个空间约 17 ms。
-- 共用工作线程原型的已知缺口（共用邮箱容量、一处失败影响全部空间、检出用的线程、按对象编号作键、吞掉异常）由 OrgFS 专项处理。
+- 共用工作线程原型的已知缺口（共用邮箱容量、一处失败影响全部空间、检出用的线程、按对象编号作键、吞掉异常）由 OrgFS 专项（[#1808](https://github.com/Hyprial/mobe/issues/1808)）处理。
 - 设计中「请求、收到、结果、决定」的 8 条消息和 28 次 fsync 没有直接测量，是把每次写入的 2 条消息、7 次 fsync 相加。
 
 ## 5. 现有测试
