@@ -1,6 +1,7 @@
 """Owner display names use the committed local login and the existing user cell."""
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import sqlite3
@@ -21,7 +22,7 @@ from tests.daemon.cells.user.test_login_recovery import CELL_ID, commit
 def app(tmp_path, monkeypatch):
     home = tmp_path / "profile"
     commit(home)
-    instance = Application(home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    instance = Application(home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     with IdentityTransactionLock.acquire(home):
         ensure_login_cell(home, instance.state_dir, read_identity_snapshot(home))
     monkeypatch.setattr(router, "process_parent_pid", {1003: 1002, 1002: 1}.get)
@@ -72,7 +73,7 @@ def test_revision_zero_is_stale_and_an_astral_character_counts_once(app):
 def test_binding_without_login_cell_never_initializes_one(tmp_path, monkeypatch):
     home = tmp_path / "no-cell"
     commit(home)
-    instance = Application(home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry)))
+    instance = Application(home, LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     monkeypatch.setattr(router, "process_parent_pid", {1003: 1002, 1002: 1}.get)
     try:
         for call in (lambda: read(instance), lambda: save(instance, "x")):
@@ -115,7 +116,7 @@ def test_unverified_or_unavailable_home_cannot_read_or_write_a_name(app, change)
     if change == "logout":
         remove_logout_artifacts(app.mobe_home)
     elif change == "writer":
-        app.fs = LocalOrgFs(author="user:bob", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+        app.fs = LocalOrgFs(author="user:bob", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     elif change == "closed":
         close_cell_runtime(app)
     else:

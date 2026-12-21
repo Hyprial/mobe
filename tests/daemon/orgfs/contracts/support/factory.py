@@ -27,7 +27,8 @@
 
 from __future__ import annotations
 
-from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
+from mobe.core.app.actor_custody import ActorHostCustody
+from tests.support.actor_hosts import module_actor_host_registry
 from collections.abc import Iterator
 from contextlib import contextmanager
 import hashlib
@@ -118,7 +119,7 @@ class _ContractStateRuntime(OrgFsRuntime):
 
 def _state_runtime_class(owners: dict[str, str]) -> Any:
     def build(state_dir: Path, **kwargs: Any) -> OrgFsRuntime:
-        kwargs.setdefault("actor_host_factory", lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+        kwargs.setdefault("actor_host_factory", lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
         runtime = _ContractStateRuntime(state_dir, **kwargs)
         runtime.device_owners = owners
         return runtime
@@ -275,7 +276,7 @@ class StateImpl:
             actor=actor,
             store_factory=factory,
             store_discard=stores.discard,
-        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
         self._facades.append(facade)
         self._gates[id(facade)] = gate
         return facade

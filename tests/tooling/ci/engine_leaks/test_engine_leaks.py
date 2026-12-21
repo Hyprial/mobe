@@ -1,0 +1,136 @@
+"""The engine guard fails a module that leaves an engine open, and its ledger only shrinks (#1761).
+
+The guard cases run a real pytest session with real native engines in a child
+process, so a guard that never counted anything could not pass them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from scripts.ci import check_engine_leaks as gate
+
+ROOT = Path(__file__).resolve().parents[4]
+HEAD = "import pytest\nfrom mobe.kernel import create_actor_host\n"
+LEAK = HEAD + "def test_leaves_one_open():\n    create_actor_host()\n"
+CLOSED = HEAD + "def test_closes():\n    assert create_actor_host().shutdown()\n"
+MODULE_OWNED = HEAD + """
+from tests.support.actor_hosts import module_actor_host_registry, new_actor_host
+
+@pytest.fixture(scope="module")
+def shared():
+    host = create_actor_host()
+    yield host
+    assert host.shutdown()
+
+def test_first(shared):
+    new_actor_host()
+
+def test_second(shared):
+    module_actor_host_registry().host_for("probe")
+"""
+
+
+def _session(tmp_path: Path, files: dict[str, str], allowed: dict[str, int] | None = None):
+    (tmp_path / "conftest.py").write_text(
+        "from tests.support.engine_guard import configure\n"
+        f"def pytest_configure(config):\n    configure(config, allowed={allowed or {}!r})\n"
+    )
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    environment = {k: v for k, v in os.environ.items() if k != "MOBE_ENGINE_GUARD_REPORT"}
+    environment["PYTHONPATH"] = str(ROOT)
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *sorted(files)],
+        cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60,
+    )
+
+
+def test_a_module_that_leaves_an_engine_open_fails_and_the_next_one_does_not(tmp_path: Path) -> None:
+    result = _session(tmp_path, {"test_a_leak.py": LEAK, "test_b_closed.py": CLOSED})
+    assert result.returncode == 1, result.stdout
+    assert "test_a_leak.py left 1 actor engine(s) without a successful shutdown (allowed: 0)" in result.stdout
+    assert "2 passed, 1 error" in result.stdout
+
+
+def test_closed_and_module_owned_engines_pass(tmp_path: Path) -> None:
+    result = _session(tmp_path, {"test_closed.py": CLOSED, "test_owned.py": MODULE_OWNED})
+    assert result.returncode == 0, result.stdout
+    assert "3 passed" in result.stdout
+
+
+@pytest.mark.parametrize(("allowance", "code"), [(1, 1), (2, 0)])
+def test_a_listed_module_fails_only_above_its_count(tmp_path: Path, allowance: int, code: int) -> None:
+    text = LEAK + "def test_leaves_another_open():\n    create_actor_host()\n"
+    result = _session(tmp_path, {"test_listed.py": text}, {"test_listed.py": allowance})
+    assert result.returncode == code, result.stdout
+
+
+@pytest.fixture
+def repository(tmp_path: Path):
+    def git(*arguments: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *arguments],
+            cwd=tmp_path, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def write(rows: dict[str, object]) -> None:
+        for module in rows:
+            (tmp_path / module).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / module).touch()
+        (tmp_path / gate.LEDGER).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / gate.LEDGER).write_text(json.dumps({"modules": rows}))
+
+    def commit() -> str:
+        git("add", "-A")
+        git("commit", "-q", "--allow-empty", "-m", "x")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    return tmp_path, write, commit
+
+
+def _check(root: Path, base: str) -> int:
+    return gate.main(["--base-ref", base], root=root)
+
+
+def test_the_ledger_may_shrink_but_not_grow(repository) -> None:
+    root, write, commit = repository
+    empty = commit()
+    write({"tests/test_a.py": 2, "tests/test_b.py": 1})
+    assert _check(root, empty) == 0
+    base = commit()
+    assert _check(root, base) == 0
+    write({"tests/test_a.py": 1})
+    assert _check(root, base) == 0
+    write({"tests/test_a.py": 3, "tests/test_b.py": 1})
+    assert _check(root, base) == 1
+    write({"tests/test_a.py": 2, "tests/test_c.py": 1})
+    assert _check(root, base) == 1
+
+
+def test_a_bad_ledger_or_base_is_refused(repository) -> None:
+    root, write, commit = repository
+    write({"tests/test_a.py": 1})
+    base = commit()
+    assert _check(root, "0" * 40) == 1
+    assert _check(root, base[:12]) == 1
+    (root / "tests/test_a.py").unlink()
+    assert _check(root, base) == 1
+    for count in (0, True, "1"):
+        write({"tests/test_a.py": count})
+        assert _check(root, base) == 1
+
+
+def test_the_static_job_checks_the_ledger_against_the_base() -> None:
+    text = (ROOT / ".github/workflows/gate.yml").read_text(encoding="utf-8")
+    static = text.split("\n  static:", 1)[1].split("\n  pytest:", 1)[0]
+    assert "scripts/ci/check_engine_leaks.py" in static
+    assert '--base-ref "${ENGINE_LEAKS_BASE_SHA}"' in static
