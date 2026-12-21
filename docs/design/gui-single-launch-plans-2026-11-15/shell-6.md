@@ -1,6 +1,6 @@
 # PR 6 plan — the minimal native shell (macOS arm64 first)
 
-> **状态**　[macOS 原生壳与 CLI 共用脚本安装](../../reference/decisions.md#d-macos)。macOS 内置运行环境方案已被脚本安装取代。
+> **状态**　[macOS 原生壳与 CLI 共用脚本安装](../../reference/decisions.md#d-macos)。macOS 内置运行环境方案已被脚本安装取代。F6 所述 12 小时会话寿命由[本机 GUI 会话不按时间过期](../../reference/decisions.md#d-gui-session-no-expiry)取代。
 
 > **SUPERSEDED for the current macOS launch/install model (owner-approved
 > 2026-12-11).** This file remains the historical record of the 2026-11-15

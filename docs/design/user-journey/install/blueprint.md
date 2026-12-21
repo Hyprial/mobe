@@ -138,7 +138,7 @@ F1–F3、F9–F11 记在 #1453，其余记在 #1454。F4、F5 未在这两个�
 - 确认：无
 - daemon：无（会话 host 在 `mobe gui` 进程内，经进程内 `request_http` 接 daemon）
 - 错误：`GUI_RUNTIME_BUSY`（已有会话）；直接打开不带一次性授权的地址显示 `SESSION_REQUIRED` 页
-- GUI：浏览器打开 mobe；关掉终端即关闭 GUI；`SESSION_REQUIRED` 页提示「回到终端按 Ctrl-C，再运行 `mobe gui`」（#1464）
+- GUI：浏览器打开 mobe；关掉终端即关闭 GUI；`SESSION_REQUIRED` 页在直接打开时提示「回到终端按 Ctrl-C，再运行 `mobe gui`」（#1464），在会话已结束时提示重新打开 mobe（#1649）
 - CLI：`mobe gui` 打印三行：地址、保持终端打开并用 Ctrl-C 退出、如何重新打开（#1458）；macOS 上另提示「如果装了 mobe 的 macOS app，直接从『应用程序』打开它」（IN-G10）
 - 手机：不适用
 - 期望：用户知道 GUI 为什么关闭、怎样重新打开

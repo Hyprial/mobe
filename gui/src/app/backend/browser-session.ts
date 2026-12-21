@@ -22,6 +22,14 @@
   storage, globals, build flags) can set it.
 - The raw daemon catalog phase is separate from the browser session phase.
   Catalog hints request another handshake through the current view proof.
+- A session has no time limit (d-gui-session-no-expiry, #1649). `expiresAt` is
+  still validated because contract v1 requires it, but nothing is scheduled
+  from it.
+- A host refusal keeps its own code on every path, the status read included.
+  When the host says SESSION_REQUIRED the stored proof is kept: it proves
+  nothing any more, and with it a reload is answered by the host again, so the
+  page keeps saying that the session ended instead of that it was opened
+  without a launch. Every other 401 or 403 still removes it.
  */
 
 import { HttpTransport, isCatalogBackendPhase, type CatalogBackendPhase } from '../../client';
@@ -225,11 +233,27 @@ function parseSession(value: JsonRecord): BrowserSession {
   });
 }
 
-function clientError(value: unknown, status: number): BrowserBootstrapError {
+function clientError(value: unknown, status: number, fallback = 'BOOTSTRAP_REFUSED'): BrowserBootstrapError {
   const body = record(value);
-  const code = body && nonempty(body.code) ? body.code : 'BOOTSTRAP_REFUSED';
+  const code = body && nonempty(body.code) ? body.code : fallback;
   const message = body && nonempty(body.message) ? body.message : `the host refused session establishment (${status})`;
   return new BrowserBootstrapError(code, message, status);
+}
+
+export async function sessionStatusError(response: Response): Promise<BrowserBootstrapError> {
+  const body: unknown = await response.json().catch(() => null);
+  return clientError(body, response.status, 'SESSION_UNAVAILABLE');
+}
+
+/** Whether a reload can still reach a session: it needs the stored proof and a host that may accept it. */
+export function canResumeSession(error: unknown, options: Pick<BrowserSessionOptions, 'storage'> = {}): boolean {
+  if (error instanceof BrowserBootstrapError
+    && (error.code === 'SESSION_REQUIRED' || error.code === 'SESSION_CONTRACT_UNSUPPORTED')) return false;
+  try {
+    return nonempty((options.storage ?? window.sessionStorage).getItem(VIEW_STORAGE_KEY));
+  } catch {
+    return false;
+  }
 }
 
 export function requestSessionStatus(
@@ -290,7 +314,8 @@ export async function connectBrowserBackend(options: BrowserSessionOptions = {})
   }
   if (!response.ok) {
     const error = clientError(body, response.status);
-    if (grant === null && (response.status === 401 || response.status === 403)) storage.removeItem(VIEW_STORAGE_KEY);
+    if (grant === null && error.code !== 'SESSION_REQUIRED'
+      && (response.status === 401 || response.status === 403)) storage.removeItem(VIEW_STORAGE_KEY);
     throw error;
   }
   const payload = record(body);

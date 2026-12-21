@@ -9,8 +9,6 @@
  *   files exist.
  * - Verifies private 0600 `launch.url` handoff without leaking `#grant=` or the
  *   grant token in stdout startup JSON.
- * - `startActualGui` defaults `sessionTtlMs` to `600_000` (600 s) so long
- *   acceptance scenarios do not hit session expiry unless explicitly tested.
  */
 
 import assert from 'node:assert/strict';
@@ -139,7 +137,7 @@ export function assertPrivateHandoff(payload, startupLine, handoffPath, launchUr
 }
 
 export async function startActualGui({
-  root, driver, mode = 'normal', ttlMs = 60_000, sessionTtlMs = 600_000, scenario = 'empty', devTools = false, liveSource = false, guiHome = GUI_ROOT,
+  root, driver, mode = 'normal', ttlMs = 60_000, scenario = 'empty', devTools = false, liveSource = false, guiHome = GUI_ROOT,
 }) {
   const live = liveSource || mode === 'dev';
   const tools = devTools || mode === 'dev';
@@ -148,7 +146,6 @@ export async function startActualGui({
   env.MOBE_GUI_BACKEND_DRIVER = driver;
   env.MOBE_GUI_CONTRACT_MOCK_SCENARIO = scenario;
   env.MOBE_GUI_LAUNCH_TTL_MS = String(ttlMs);
-  env.MOBE_GUI_SESSION_TTL_MS = String(sessionTtlMs);
   const args = mode === 'dev' ? ['gui', 'dev'] : ['gui'];
   if (liveSource) args.push('--live-source');
   if (live) args.push('--gui-home', guiHome);

@@ -122,7 +122,6 @@ describe('real Contract Mock loopback', () => {
       upstreamToken: TOKEN,
       launchGrant: GRANT,
       launchTtlMs: 60_000,
-      sessionTtlMs: 60_000,
       maxSessions: 8,
     });
 
@@ -172,7 +171,6 @@ describe('real Contract Mock loopback', () => {
       upstreamToken: TOKEN,
       launchGrant: GRANT,
       launchTtlMs: 60_000,
-      sessionTtlMs: 60_000,
       maxSessions: 8,
     });
     const transport = browserTransport(origin);
@@ -290,7 +288,6 @@ describe('real Contract Mock loopback', () => {
       upstreamToken: TOKEN,
       launchGrant: GRANT,
       launchTtlMs: 60_000,
-      sessionTtlMs: 60_000,
       maxSessions: 8,
     });
     const opened = await call(origin, '/daemon/session', 'POST', { grant: GRANT });
@@ -393,7 +390,6 @@ describe('real Contract Mock loopback', () => {
       upstreamToken: TOKEN,
       launchGrant: GRANT,
       launchTtlMs: 60_000,
-      sessionTtlMs: 60_000,
       maxSessions: 8,
     });
     const opened = await call(origin, '/daemon/session', 'POST', { grant: GRANT });

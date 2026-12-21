@@ -125,28 +125,6 @@ def test_a_non_json_probe_refusal_is_invalid_not_auth_rejected() -> None:
     assert (opened.reply.status, opened.reply.json["code"]) == (502, "UPSTREAM_INVALID_RESPONSE")
 
 
-def test_the_refreshed_session_never_outlives_its_control_and_cookies_carry_the_remainder() -> None:
-    clock = FakeClock()
-
-    async def call(gateway):
-        opened = await gateway.open()
-        control = next(p for p in opened.cookies.split("; ") if p.startswith("mobe_gui_control="))
-        clock.advance(1_200)
-        refreshed = await gateway.call(
-            "/daemon/session",
-            method="POST",
-            body={},
-            headers={"cookie": control, "x-mobe-view": str(opened.session["view"])},
-        )
-        return opened, refreshed
-
-    opened, refreshed = run_gateway(call, config=host_config(session_ttl_ms=2_000), clock=clock)
-    assert refreshed.status == 200
-    assert refreshed.json["expiresAt"] == opened.session["expiresAt"]
-    lines = refreshed.headers.get_list("set-cookie")
-    assert all("Max-Age=1;" in line for line in lines)
-
-
 def test_a_grant_used_before_the_publication_marker_exists_is_expired(tmp_path: Path) -> None:
     marker = tmp_path / "launch.ready"
 

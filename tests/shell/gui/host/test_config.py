@@ -129,28 +129,18 @@ def test_launch_file_paths_are_absolute_and_named_by_the_launcher_contract() -> 
 
 def test_durations_and_capacity_have_defaults_and_ranges() -> None:
     config = read_config(env())
-    assert (config.launch_ttl_ms, config.session_ttl_ms, config.max_sessions) == (
-        60_000,
-        43_200_000,
-        32,
-    )
+    assert (config.launch_ttl_ms, config.max_sessions) == (60_000, 32)
     bounded = read_config(
         env(
             MOBE_GUI_LAUNCH_TTL_MS="1000",
-            MOBE_GUI_SESSION_TTL_MS="86400000",
             MOBE_GUI_MAX_SESSIONS="1024",
         )
     )
-    assert (bounded.launch_ttl_ms, bounded.session_ttl_ms, bounded.max_sessions) == (
-        1_000,
-        86_400_000,
-        1_024,
-    )
+    assert (bounded.launch_ttl_ms, bounded.max_sessions) == (1_000, 1_024)
     for name, value in (
         ("MOBE_GUI_LAUNCH_TTL_MS", "999"),
         ("MOBE_GUI_LAUNCH_TTL_MS", "86400001"),
         ("MOBE_GUI_LAUNCH_TTL_MS", "1.5"),
-        ("MOBE_GUI_SESSION_TTL_MS", "soon"),
         ("MOBE_GUI_MAX_SESSIONS", "0"),
         ("MOBE_GUI_MAX_SESSIONS", "1025"),
     ):

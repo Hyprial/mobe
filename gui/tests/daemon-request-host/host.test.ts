@@ -215,15 +215,8 @@ describe('session rotation and fencing', () => {
     expect(target.captured.filter((entry) => entry.url?.startsWith('/daemon/request/agent.create'))).toHaveLength(0);
   });
 
-  it('expires and revokes sessions', async () => {
+  it('revokes sessions on logout', async () => {
     const target = await upstream();
-    const expiring = await host(config(target.endpoint, { sessionTtlMs: 1_000 }));
-    const opened = await open(expiring.origin);
-    await expiring.advance(1_001);
-    const expired = await call(expiring.origin, '/daemon/readyz', { headers: browserHeaders(opened.session, opened.cookies) });
-    expect(expired.status).toBe(401);
-    expect(expired.json).toMatchObject({ code: 'SESSION_REQUIRED' });
-
     const revoking = await host(config(target.endpoint));
     const live = await open(revoking.origin);
     const logout = await call(revoking.origin, '/daemon/session/logout', {

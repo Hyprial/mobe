@@ -61,7 +61,6 @@ export interface PythonHostOptions {
   readonly handoffPath?: string | null;
   readonly publicationPath?: string | null;
   readonly launchTtlMs?: number;
-  readonly sessionTtlMs?: number;
   readonly maxSessions?: number;
 }
 
@@ -109,7 +108,6 @@ export function hostEnvironment(
   env.MOBE_GUI_UPSTREAM_TOKEN = options.upstreamToken;
   env.MOBE_GUI_LAUNCH_GRANT = launchGrant;
   if (options.launchTtlMs !== undefined) env.MOBE_GUI_LAUNCH_TTL_MS = String(options.launchTtlMs);
-  if (options.sessionTtlMs !== undefined) env.MOBE_GUI_SESSION_TTL_MS = String(options.sessionTtlMs);
   if (options.maxSessions !== undefined) env.MOBE_GUI_MAX_SESSIONS = String(options.maxSessions);
   if ('actor' in options.principal && options.principal.actor !== null) {
     env.MOBE_GUI_PRINCIPAL = options.principal.actor;

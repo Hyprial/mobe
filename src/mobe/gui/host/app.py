@@ -32,8 +32,8 @@
 #   but in front of a live upstream the host answers 404 itself (owner decision
 #   Q-2): the dev server is never asked for /docs, so a live-source launch
 #   without the tools cannot be mistaken for one that serves the docs page.
-# - POST /daemon/session/attach hands the live generation, CSRF value and expiry
-#   to a second document that presents the proof a refresh needs (Origin,
+# - POST /daemon/session/attach hands the live generation and CSRF value to a
+#   second document that presents the proof a refresh needs (Origin,
 #   control cookie, view) plus the session cookie. It contacts no upstream,
 #   rotates nothing and sets no cookie, so the opener keeps working.
 # - GET /daemon/openapi.json is a session-authenticated read of the daemon
@@ -71,6 +71,7 @@ from .envelope import (
 )
 from .session import (
     CONTROL_COOKIE,
+    NEVER_EXPIRES_AT,
     SESSION_COOKIE,
     Clock,
     GrantStatus,
@@ -80,6 +81,7 @@ from .session import (
     SessionStore,
     SystemClock,
     expire_cookies,
+    log_session_refusal,
     parse_cookies,
     random_token,
     require_same_origin,
@@ -98,6 +100,17 @@ SESSION_PATH = "/daemon/session"
 HEALTH_PATH = "/__gui/healthz"
 SESSION_CONTRACT = {"version": 1, "min": 1, "max": 1}
 SESSION_CONTRACT_HEADER = "x-mobe-session-contract"
+ROUTE_IDS = {
+    "session": "session.open",
+    "status": "session.status",
+    "logout": "session.logout",
+    "attach": "session.attach",
+    "ready": "daemon.readyz",
+    "catalog": "daemon.catalog",
+    "openapi": "daemon.openapi",
+    "method": "daemon.method",
+    "missing": "daemon.other",
+}
 _WELL_FORMED_VERSION = re.compile(r"[1-9][0-9]*")
 
 
@@ -375,6 +388,7 @@ class HostApp:
         try:
             return await self._dispatch(request, route, request_id)
         except HostFailure as failure:
+            log_session_refusal(failure, route=ROUTE_IDS[route.kind], now_ms=self.clock.now_ms())
             if route.method is not None and failure.method is None:
                 failure = failure.but(method=route.method)
             return failure_reply(request_id, failure)
@@ -496,14 +510,14 @@ class HostApp:
             "view": session.view,
             "generation": session.generation,
             "csrf": session.csrf,
-            "expiresAt": session.expires_at,
+            "expiresAt": NEVER_EXPIRES_AT,
             "sessionContract": {**SESSION_CONTRACT, "version": version},
             "principal": principal_view(config, session),
             "catalog": catalog,
         }
         if self.dev_tools is not None:
             fields["devTools"] = self.dev_tools.capability(authority.driver)
-        return success_reply(request_id, fields, cookies=session_cookies(rotated, self.store.now))
+        return success_reply(request_id, fields, cookies=session_cookies(rotated))
 
     async def _open_session(
         self, request: Request, config: HostConfig, request_id: str, assert_current: Callable[..., None]
@@ -568,7 +582,7 @@ class HostApp:
             cookies.get(CONTROL_COOKIE), cookies.get(SESSION_COOKIE), request.header("x-mobe-view")
         )
         return success_reply(
-            request_id, {"generation": session.generation, "csrf": session.csrf, "expiresAt": session.expires_at}
+            request_id, {"generation": session.generation, "csrf": session.csrf, "expiresAt": NEVER_EXPIRES_AT}
         )
 
     async def _openapi(
@@ -724,15 +738,12 @@ class HostApp:
                 if payload.get("ok") is False:
                     return relay_reply(result.status, result.headers, result.body)
                 preview = payload["result"]
-                expires = min(preview["expiresAtMs"], session.expires_at)
+                expires = preview["expiresAtMs"]
                 if expires <= self.store.now:
                     raise HostFailure(409, "INVITE_INVALID", "Check the invitation again.")
-                preview["expiresAtMs"] = expires
                 while len(session.checked_invites) >= 64:
                     session.checked_invites.pop(next(iter(session.checked_invites)))
                 session.checked_invites[preview["operationId"]] = expires
-                headers = {k: v for k, v in result.headers.items() if k.lower() != "content-length"}
-                return relay_reply(result.status, headers, json.dumps(payload).encode("utf-8"))
             return relay_reply(result.status, result.headers, result.body)
         except HostFailure:
             raise

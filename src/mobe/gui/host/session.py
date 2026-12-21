@@ -6,7 +6,7 @@
 #   held by the page, never in a cookie. A copied cookie alone is not a session.
 # - The upstream catalog is pinned per session. `mutates` and `callable` in that
 #   pinned list, not the GUI build, decide CSRF and admission.
-# - Clock and token source are injectable so the expiry and rotation rules are
+# - Clock and token source are injectable so the grant and rotation rules are
 #   tested without sleeping; production uses wall-clock milliseconds and
 #   32 random bytes (base64url) per token, compared in constant time.
 # - The grant is consumed under a lock that covers its re-check and the mark:
@@ -14,17 +14,34 @@
 #   if a caller ever runs off the loop.
 # - The Host and Origin rule applies to every path of the host, not only
 #   /daemon/*; the browser sends nothing the rule rejects.
+# - Decision d-gui-session-no-expiry (owner, 2026-12-21, #1649): no session ends
+#   by time. A control ends with the host process or with a logout; a business
+#   session also ends when a refresh or an authority change retires it. Only the
+#   launch grant has a clock. expiresAt is a required v1 field, so it is answered
+#   as NEVER_EXPIRES_AT, the largest integer a JavaScript client reads exactly.
+# - The cookies are session cookies, without Max-Age. The view proof a cookie
+#   needs lives in the tab's sessionStorage, so a longer-lived cookie would be of
+#   no use, and Max-Age would only keep a dead id on disk after the host is gone.
+# - A refused session check is one JSON line on stderr (host.log under the
+#   launcher; stdout carries protocol lines only) with the time, code, status and
+#   the contract's route id. The route id is a fixed word: the request target can
+#   carry any text, so it is not logged, and neither is a header or a cookie. A
+#   log that cannot be written never changes the answer.
 """Control and business sessions, cookies, launch-grant state and the origin rule."""
 
 from __future__ import annotations
 
 import hmac
+import json
 import os
 import secrets
+import sys
 import threading
 import time
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Callable, Literal, Protocol
 from urllib.parse import quote, unquote, urlsplit
 
@@ -36,6 +53,8 @@ from .envelope import HostFailure
 CONTROL_COOKIE = "mobe_gui_control"
 SESSION_COOKIE = "mobe_gui_session"
 COOKIE_PATH = "/daemon"
+NEVER_EXPIRES_AT = 2**53 - 1
+SESSION_REFUSALS = frozenset({"SESSION_REQUIRED", "GENERATION_REJECTED", "CSRF_REJECTED"})
 
 GrantStatus = Literal["ok", "invalid", "used", "expired"]
 
@@ -78,6 +97,22 @@ def session_required(message: str) -> HostFailure:
     return HostFailure(401, "SESSION_REQUIRED", message)
 
 
+def log_session_refusal(failure: HostFailure, *, route: str, now_ms: int) -> None:
+    """Record a refused session check; every other failure is ignored."""
+    if failure.code not in SESSION_REFUSALS:
+        return
+    moment = datetime.fromtimestamp(now_ms / 1000, UTC).isoformat(timespec="milliseconds")
+    record = {
+        "event": "session_refused",
+        "time": moment.replace("+00:00", "Z"),
+        "code": failure.code,
+        "status": failure.status,
+        "route": route,
+    }
+    with suppress(OSError):
+        print(json.dumps(record, separators=(",", ":")), file=sys.stderr, flush=True)
+
+
 @dataclass(frozen=True)
 class SessionMethod:
     name: str
@@ -107,7 +142,6 @@ class SessionAuthority:
 class ControlSession:
     id: str
     view: str
-    expires_at: int
 
 
 @dataclass
@@ -118,7 +152,6 @@ class GuiSession:
     view: str
     generation: str
     csrf: str
-    expires_at: int
     catalog_digest: str
     declaration_digest: str
     backend_epoch: str
@@ -148,7 +181,6 @@ class SessionStore:
     ) -> None:
         self._clock = clock or SystemClock()
         self._tokens = tokens
-        self._ttl_ms = config.session_ttl_ms
         self._max_sessions = config.max_sessions
         self._launch_grant = config.launch_grant
         self._launch_ttl_ms = config.launch_ttl_ms
@@ -203,10 +235,9 @@ class SessionStore:
     def mint(self, authority: SessionAuthority) -> RotatedSession:
         self.prune()
         self._ensure_capacity()
-        now = self._clock.now_ms()
-        control = ControlSession(id=self._tokens(), view=self._tokens(), expires_at=now + self._ttl_ms)
+        control = ControlSession(id=self._tokens(), view=self._tokens())
         self._controls[control.id] = control
-        return RotatedSession(control, self._issue(control, authority, now), True)
+        return RotatedSession(control, self._issue(control, authority), True)
 
     def refresh(self, control_id: str | None, view: str | None, authority: SessionAuthority) -> RotatedSession:
         self.prune()
@@ -216,12 +247,12 @@ class SessionStore:
                 session.revoked = True
         self.prune()
         self._ensure_capacity()
-        return RotatedSession(control, self._issue(control, authority, self._clock.now_ms()), False)
+        return RotatedSession(control, self._issue(control, authority), False)
 
     def require_control(self, control_id: str | None, view: str | None) -> ControlSession:
         self.prune()
         control = self._controls.get(control_id) if control_id is not None else None
-        if control is None or control.expires_at <= self._clock.now_ms() or not equal_strings(control.view, view):
+        if control is None or not equal_strings(control.view, view):
             raise session_required("a live control session and view proof are required")
         return control
 
@@ -277,17 +308,14 @@ class SessionStore:
         del self._sessions[session_id]
 
     def prune(self) -> None:
-        now = self._clock.now_ms()
-        for key in [k for k, s in self._sessions.items() if s.revoked or s.expires_at <= now]:
+        for key in [k for k, s in self._sessions.items() if s.revoked]:
             del self._sessions[key]
-        for key in [k for k, c in self._controls.items() if c.expires_at <= now]:
-            del self._controls[key]
 
     def _ensure_capacity(self) -> None:
         if len(self._sessions) >= self._max_sessions:
             raise HostFailure(429, "SESSION_CAPACITY", "the host session capacity is exhausted")
 
-    def _issue(self, control: ControlSession, authority: SessionAuthority, now: int) -> GuiSession:
+    def _issue(self, control: ControlSession, authority: SessionAuthority) -> GuiSession:
         session = GuiSession(
             id=self._tokens(),
             phase=authority.phase,
@@ -295,7 +323,6 @@ class SessionStore:
             view=control.view,
             generation=self._tokens(),
             csrf=self._tokens(),
-            expires_at=min(now + self._ttl_ms, control.expires_at),
             catalog_digest=authority.catalog_digest,
             declaration_digest=authority.declaration_digest,
             backend_epoch=authority.backend_epoch,
@@ -337,16 +364,12 @@ def _decode_cookie(encoded: str) -> str:
         raise malformed from None
 
 
-def _cookie(name: str, value: str, max_age_ms: int) -> str:
-    seconds = max(1, max_age_ms // 1000)
-    return f"{name}={quote(value, safe='')}; Path={COOKIE_PATH}; Max-Age={seconds}; HttpOnly; SameSite=Strict"
+def _cookie(name: str, value: str) -> str:
+    return f"{name}={quote(value, safe='')}; Path={COOKIE_PATH}; HttpOnly; SameSite=Strict"
 
 
-def session_cookies(rotated: RotatedSession, now: int) -> tuple[str, str]:
-    return (
-        _cookie(CONTROL_COOKIE, rotated.control.id, rotated.control.expires_at - now),
-        _cookie(SESSION_COOKIE, rotated.session.id, rotated.session.expires_at - now),
-    )
+def session_cookies(rotated: RotatedSession) -> tuple[str, str]:
+    return _cookie(CONTROL_COOKIE, rotated.control.id), _cookie(SESSION_COOKIE, rotated.session.id)
 
 
 def expire_cookies() -> tuple[str, str]:

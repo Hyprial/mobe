@@ -45,9 +45,6 @@ export const STATE: CopyMap = {
   "app/backend/connection.ts": [
     "is unavailable in the pinned catalog",
   ],
-  "app/backend/session-watch.ts": [
-    "the view session is unavailable",
-  ],
   "client/transport.ts": [
     "catalog unavailable",
     "unsupported envelope schemaVersion",
