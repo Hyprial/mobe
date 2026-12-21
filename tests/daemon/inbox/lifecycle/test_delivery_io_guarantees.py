@@ -46,7 +46,9 @@ def delivery(identity, *recipients):
         ))
         for recipient in recipients
     )
-    return DispatchIoRequested(identity, 1, 1, DispatchIoKind.DELIVERY, items=items)
+    return DispatchIoRequested(
+        identity, 1, 1, DispatchIoKind.DELIVERY, items=items, receipt_token=f"receipt-{identity}"
+    )
 
 
 def alarm_from(identity, sender):
@@ -62,6 +64,7 @@ class Bench:
 
     def __init__(self, actor_host):
         self.effects, self.offers, self.handoffs = [], [], []
+        self.accepted, self.log = [], []
         self.held = {}
         self.accepting = True
         self.handoff_accepts = False
@@ -93,6 +96,7 @@ class Bench:
 
     def _effect(self, identity):
         self.effects.append(identity)
+        self.log.append(("effect", identity))
         if identity in self.held:
             assert self.held[identity].wait(_WATCHDOG_SECONDS)
         if identity in self.fail:
@@ -105,6 +109,8 @@ class Bench:
             fault, self.sink_fault = self.sink_fault, None
             raise fault
         if self.accepting:
+            self.accepted.append((request.correlation_id, completion))
+            self.log.append(("accepted", request.correlation_id))
             return AdmissionResult.ACCEPTED
         time.sleep(self.sink_delay)
         return AdmissionResult.CLOSED
@@ -115,6 +121,15 @@ class Bench:
 
     def offered(self, identity):
         return sum(correlation == identity for correlation, _completion in self.offers)
+
+    def assert_original_accepted_once_before(self, identity, later_effect):
+        """The first result itself is accepted, and only then the next effect runs."""
+
+        original = next(result for name, result in self.offers if name == identity)
+        accepted = [result for name, result in self.accepted if name == identity]
+        assert len(accepted) == 1 and accepted[0] is original
+        assert original.receipt_token == f"receipt-{identity}"
+        assert self.log.index(("accepted", identity)) < self.log.index(("effect", later_effect))
 
     def running(self):
         return [thread for thread in self.threads if thread.is_alive()]
@@ -202,6 +217,7 @@ def test_a_result_and_handoff_refused_once_still_settle_without_a_new_request(be
     bench.accepting = True
     eventually(lambda: bench.offered("later") == 1)
     assert bench.effects == ["first:a", "later:a"]
+    bench.assert_original_accepted_once_before("first", "later:a")
 
 
 def test_a_fault_while_settling_keeps_the_result_and_the_worker(bench):
@@ -211,6 +227,7 @@ def test_a_fault_while_settling_keeps_the_result_and_the_worker(bench):
     assert bench.worker.submit(delivery("later", "a"))
     eventually(lambda: bench.offered("later") == 1)
     assert bench.effects == ["first:a", "later:a"]
+    bench.assert_original_accepted_once_before("first", "later:a")
     assert len(bench.running()) == 4
 
 

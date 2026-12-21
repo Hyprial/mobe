@@ -428,9 +428,9 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             for item in request.items
             if item.custody_retry
         )
-        if not self._table_holds_all("outbox", outbox_ids):
+        if not self._held_or_terminal("outbox", outbox_ids):
             return False
-        if not self._table_holds_all("custody", custody_ids):
+        if not self._held_or_terminal("custody", custody_ids):
             return False
         if not self._handoffs.record(request.correlation_id, request.receipt_token):
             return False
@@ -452,7 +452,14 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             self._cell.tell(ReconcileIoHandoffs(request.correlation_id))
         return True
 
-    def _table_holds_all(self, table: str, message_ids: tuple[str, ...]) -> bool:
+    def _held_or_terminal(self, table: str, message_ids: tuple[str, ...]) -> bool:
+        """Whether every message still has its row or has a terminal record.
+
+        The owner writes that record in the transaction that removes the row, and
+        one statement reads both, so a row that moves meanwhile is never missed.
+        A missing row alone proves nothing.
+        """
+
         if not message_ids:
             return True
         if table not in {"outbox", "custody"}:
@@ -467,15 +474,17 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 placeholders = ",".join("?" for _ in message_ids)
                 rows = connection.execute(
                     f"SELECT message_id FROM {table} "
+                    f"WHERE message_id IN ({placeholders}) "
+                    "UNION SELECT message_id FROM delivery_status "
                     f"WHERE message_id IN ({placeholders})",
-                    message_ids,
+                    message_ids * 2,
                 ).fetchall()
             finally:
                 connection.close()
         except sqlite3.Error:
             return False
-        held = {str(row[0]) for row in rows}
-        return all(message_id in held for message_id in message_ids)
+        proven = {str(row[0]) for row in rows}
+        return all(message_id in proven for message_id in message_ids)
 
     def _publish_admission_rejection(
         self,

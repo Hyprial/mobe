@@ -154,7 +154,8 @@ class DeliveryIoWorker:
             if keys.isdisjoint(taken):
                 token = str(next(self._tokens))
                 self._released[token] = _Released(request, keys)
-                self._lane.submit(EffectRequest(token, request.generation, request))
+                admission = self._lane.submit(EffectRequest(token, request.generation, request))
+                assert admission is AdmissionResult.ACCEPTED, admission
             else:
                 blocked.append(request)
             taken |= keys
