@@ -18,10 +18,65 @@
 # - ``_space_command_scope`` wraps one command inside the worker's single
 #   space-lock hold, so per-command bookkeeping (the registry's pin scope and
 #   snapshot publication) never takes the space lock a second time.
+# Decision record (#1550 G1 + G3, design gui-polls-and-write-locks §B.5 items
+# 5-6):
+# - When the lane worker starts a local ``write_text`` it drains every other
+#   ``write_text`` already submitted to this space's lane into one batch, at most BATCH_MAX_COMMANDS commands and BATCH_MAX_BYTES of
+#   payload (the first command always runs).  Concurrent commands have no
+#   order between them, so taking later queued writes ahead of a queued
+#   non-write keeps every caller's view linearizable; one caller never has two
+#   commands in flight.  Commands that have already started (tracked per space
+#   until their completion leaves ``owner.commands``) are never drained twice.
+#   The owner is looked up by space and used only when the starting command is
+#   its own (same object, not abandoned), so the ``_execute_space_state(space,
+#   command)`` seam keeps its shape and a replacement owner is never drained.
+# - Remote updates (``apply_remote``) are not batched: a failed remote commit
+#   becomes a pending dependency and a broken store reopens on that command's
+#   own path, which a buffered commit cannot reproduce.  They keep their own
+#   turn between batches.
+# - Each drained command runs exactly as alone, inside the same single
+#   space-lock hold, against a ``BatchStore``; the merged batch is then
+#   committed once (one ``batch.pending``).  Snapshot publication of every
+#   command waits until the batch is durable or recovered, and no reply,
+#   publication or post-commit effect leaves before that.
+# - The lane keeps one request and one completion per command: a drained
+#   command's outcome and effects are parked by operation id and handed back
+#   when the lane reaches its own request, before the abandoned check (the
+#   write is durable by then, so "closing" would be untrue).  KP-213: no new
+#   wait; everything runs on the existing worker turn.
+# - Failures (§B.5.1): a command failing before it touches a Doc (guards,
+#   stale-write, validation) is answered alone.  A batch that fails while it is
+#   prepared is rebuilt and its commands run again one at a time, unbatched, so
+#   only a command that fails on its own gets an error (lead ruling
+#   2026-12-21).  A failed merged commit is the answer of every command that
+#   staged a write; the others may rest on writes that are gone, so they run
+#   again on the rebuilt space.  They never committed, so that is safe.
+# - A command whose commit is saved never gets an ordinary failure:
+#   ``_failure`` answers ``commitState=saved`` whatever the inner code is.
+# - An interrupt or a native panic is a failure like any other, answered and
+#   logged; the lane catches every ``BaseException`` anyway, so raising it again
+#   would stop nothing.  A command that leaves ``_execute_space_state`` by
+#   exception releases its effect reservation, so its caller never sits out the
+#   effect wait.
+# - G3: ``write_text_stored`` implements the port capability
+#   ``StoredWrites`` (core/runtime/ports/storage.py); ``LocalOrgFs`` decides
+#   when it is advertised.  Its reply is ``StoredWrite(version, text)``.  After the durable commit the
+#   worker rebuilds the document from the store alone and answers its text.
+#   ``text`` is None, and the caller falls back to a real durable read, when a
+#   later write of the batch replaced it or it cannot be read; a text that
+#   differs from the live document is ``commitState=saved``.  ``NodeInfo`` and every wire
+#   shape stay unchanged.
+# - The batch's one publication (produced by ``_flush_batch``) rides on the
+#   first drained command that holds a post-commit effect reservation; with
+#   none, it is dropped exactly as a lone command without a reservation drops
+#   its effects.  Bounds: BATCH_MAX_COMMANDS = 32, BATCH_MAX_BYTES = 4 MiB of
+#   text or update payload.
 from __future__ import annotations
 
 
 import inspect
+
+from dataclasses import dataclass, fields
 
 
 from pathlib import Path
@@ -33,7 +88,7 @@ import uuid
 
 import weakref
 
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from typing import Any, Callable, Mapping
 
 
@@ -51,11 +106,40 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
+from mobe.core.runtime.ports import StoredWrite, StoredWrites
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _InviteMember, _LoadSpace, _Mkdir, _Move, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _InviteMember, _LoadSpace, _Mkdir, _Move, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText, unknown_outcome
 
-class FacadeSpaceState:
+BATCH_MAX_COMMANDS = 32
+BATCH_MAX_BYTES = 4 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class _StoredWriteText(_WriteText):
+    """A ``write_text`` whose reply carries the durable text (G3)."""
+
+
+type _BatchResults = dict[str, tuple[_SpaceStateOutcome, tuple[object, ...]]]
+
+
+@dataclass(slots=True)
+class _Parked:
+    space_id: str
+    outcome: _SpaceStateOutcome
+    effects: tuple[object, ...]
+
+
+def _batchable(operation: object) -> bool:
+    return isinstance(operation, _WriteText)
+
+
+def _payload_bytes(operation: _WriteText) -> int:
+    return len(operation.content.encode("utf-8"))
+
+
+class FacadeSpaceState(StoredWrites):
     """Responsibility methods on the sole LocalOrgFs state host.
 
     This class never constructs, copies, or persists an independent host.
@@ -145,6 +229,9 @@ class FacadeSpaceState:
                             "OrgFsError", "unavailable", "orgfs is closed", ()
                         )
                     )
+                parked = owner._take_parked(command)
+                if parked is not None:
+                    return parked
                 if state_owner_box and state_owner_box[0].abandoned:
                     owner._cancel_command_effect(command)
                     return _SpaceStateOutcome(
@@ -234,49 +321,252 @@ class FacadeSpaceState:
         self, space_id: str, command: _SpaceStateCommand
     ) -> _SpaceStateOutcome:
         self._space_state_context.running = True
-        if not hasattr(self._effect_context, "pending"):
-            self._effect_context.pending = []
         try:
+            owner = self._batch_owner(space_id, command)
+            if owner is not None:
+                return self._execute_batch(space_id, command, owner)
             authority_lock = self._lock if space_id == "__directory__" else self._space_lock(space_id)
-            outcome: _SpaceStateOutcome
             with authority_lock, self._space_command_scope(space_id, command.operation):
-                try:
-                    value = self._execute_space_operation(command.operation)
-                    outcome = _SpaceStateOutcome(value=value)
-                except Exception as error:
-                    details = getattr(error, "details", {})
-                    outcome = _SpaceStateOutcome(
-                        error=_SpaceStateFailure(
-                            type(error).__name__,
-                            str(getattr(error, "code", "internal")),
-                            str(
-                                error.message
-                                if isinstance(error, (OrgFsError, StoreError))
-                                else error
-                            ),
-                            tuple(
-                                sorted(
-                                    (str(key), self._freeze_space_value(item))
-                                    for key, item in dict(details).items()
-                                )
-                            )
-                            if isinstance(details, Mapping)
-                            else (),
-                        )
-                    )
-                finally:
-                    effects = tuple(self._effect_context.pending)
-                    del self._effect_context.pending
-            if command.effect_operation_id is not None:
-                self._submit_post_commit_effects(
-                    command.effect_operation_id,
-                    command.effect_generation,
-                    effects,
-                )
+                outcome, effects = self._run_command(space_id, command)
+            self._submit_command_effects(command, effects)
             return outcome
+        except BaseException:
+            self._cancel_command_effect(command)
+            raise
         finally:
             self._space_state_context.running = False
 
+    def _batch_owner(
+        self, space_id: str, command: _SpaceStateCommand
+    ) -> _SpaceStateOwner | None:
+        if space_id == "__directory__" or not _batchable(command.operation):
+            return None
+        with self._lock:
+            owner = self._space_state_owners.get(space_id)
+            if owner is None or owner.abandoned or owner.commands.get(command.operation_id) is not command:
+                return None
+        return owner
+
+    def _run_command(
+        self, space_id: str, command: _SpaceStateCommand, *, buffered: bool = False
+    ) -> tuple[_SpaceStateOutcome, tuple[object, ...]]:
+        """Run one command; a ``buffered`` one leaves its history rows staged."""
+
+        self._effect_context.pending = []
+        self._effect_context.committed = False
+        try:
+            outcome = _SpaceStateOutcome(value=self._execute_space_operation(command.operation))
+        except BaseException as error:
+            outcome = self._failure(error)
+        try:
+            self._settle_command(space_id)
+            effects = tuple(self._effect_context.pending)
+            return outcome, effects if buffered else self._write_history(effects)
+        finally:
+            del self._effect_context.pending
+
+    def _settle_command(self, space_id: str) -> None:
+        """Hook: bring memory back in line with the store after a failed command."""
+
+    def _failure(self, error: BaseException) -> _SpaceStateOutcome:
+        """The answer of a command that failed; a saved one is never an ordinary failure."""
+
+        if self._effect_context.committed and getattr(error, "code", None) != SUBMIT_OUTCOME_UNKNOWN:
+            error = unknown_outcome("saved", f"the write was saved, its reply failed: {error}")
+        return _SpaceStateOutcome(error=self._frozen_failure(error))
+
+    def _frozen_failure(self, error: BaseException) -> _SpaceStateFailure:
+        details = getattr(error, "details", {})
+        return _SpaceStateFailure(
+            type(error).__name__,
+            str(getattr(error, "code", "internal")),
+            str(error.message if isinstance(error, (OrgFsError, StoreError)) else error),
+            tuple(
+                sorted(
+                    (str(key), self._freeze_space_value(item))
+                    for key, item in dict(details).items()
+                )
+            )
+            if isinstance(details, Mapping)
+            else (),
+        )
+
+    def _submit_command_effects(
+        self, command: _SpaceStateCommand, effects: tuple[object, ...]
+    ) -> None:
+        if command.effect_operation_id is None:
+            return
+        try:
+            self._submit_post_commit_effects(
+                command.effect_operation_id,
+                command.effect_generation,
+                effects,
+            )
+        except BaseException as error:
+            self._cancel_command_effect(command)
+            self._logger(
+                "error", "orgfs.effects.submit-failed", error=str(error) or type(error).__name__
+            )
+
+    def _batch_tables(self) -> tuple[dict[str, set[str]], dict[str, _Parked]]:
+        tables = self.__dict__.get("_space_batch_tables")
+        if tables is None:
+            tables = self.__dict__.setdefault("_space_batch_tables", ({}, {}))
+        return tables
+
+    def _take_parked(self, command: _SpaceStateCommand) -> _SpaceStateOutcome | None:
+        _started, parked = self._batch_tables()
+        with self._lock:
+            entry = parked.pop(command.operation_id, None)
+        if entry is None:
+            return None
+        self._submit_command_effects(command, entry.effects)
+        return entry.outcome
+
+    def _drain_batch(
+        self, space_id: str, leader: _SpaceStateCommand, owner: _SpaceStateOwner
+    ) -> list[_SpaceStateCommand]:
+        started_by_space, parked = self._batch_tables()
+        members = [leader]
+        with self._lock:
+            live = owner.commands
+            started = started_by_space.setdefault(space_id, set())
+            started.intersection_update(live)
+            for operation_id in [key for key, item in parked.items() if item.space_id == space_id]:
+                if operation_id not in live:
+                    parked.pop(operation_id, None)
+            started.add(leader.operation_id)
+            size = _payload_bytes(leader.operation)
+            for operation_id, command in live.items():
+                if len(members) >= BATCH_MAX_COMMANDS:
+                    break
+                if (
+                    operation_id in started
+                    or operation_id not in owner.submitted
+                    or command.generation != leader.generation
+                    or not _batchable(command.operation)
+                ):
+                    continue
+                payload = _payload_bytes(command.operation)
+                if size + payload > BATCH_MAX_BYTES:
+                    continue
+                members.append(command)
+                started.add(operation_id)
+                size += payload
+        return members
+
+    def _execute_batch(
+        self, space_id: str, leader: _SpaceStateCommand, owner: _SpaceStateOwner
+    ) -> _SpaceStateOutcome:
+        members = self._drain_batch(space_id, leader, owner)
+        results: _BatchResults = {}
+        self._effect_context.committed = False
+        try:
+            with self._space_lock(space_id):
+                self._run_batch(space_id, members, results)
+        except BaseException as error:
+            frozen = self._failure(error)
+            for command in members:
+                results.setdefault(command.operation_id, (frozen, ()))
+        _started, parked = self._batch_tables()
+        with self._lock:
+            for command in members[1:]:
+                parked[command.operation_id] = _Parked(space_id, *results[command.operation_id])
+        outcome, effects = results[leader.operation_id]
+        self._submit_command_effects(leader, effects)
+        return outcome
+
+    def _run_batch(
+        self, space_id: str, members: list[_SpaceStateCommand], answers: _BatchResults
+    ) -> None:
+        opened = self._open_batch_store(space_id)
+        if opened is None:
+            self._run_unbatched(space_id, members, answers)
+            return
+        registry, buffer = opened
+        results: _BatchResults = {}
+        writers: set[str] = set()
+        batch: Any = None
+        with ExitStack() as scopes:
+            try:
+                for command in members:
+                    scopes.enter_context(self._space_command_scope(space_id, command.operation))
+                    buffered = buffer.commits
+                    outcome, effects = self._run_command(space_id, command, buffered=True)
+                    results[command.operation_id] = outcome, effects
+                    if buffer.commits > buffered:
+                        writers.add(command.operation_id)
+                        registry.suspect = registry.suspect or outcome.error is not None
+                    if registry.suspect:
+                        break
+                else:
+                    batch = buffer.merged()
+            except BaseException as error:
+                registry.suspect = True
+                self._logger("warn", "orgfs.batch.prepare-failed", spaceId=space_id, error=str(error))
+            finally:
+                self._close_batch_store(registry, buffer)
+            if batch is None:
+                self._settle_command(space_id)
+            else:
+                self._commit_members(space_id, registry, batch, members, writers, results, answers)
+        self._run_unbatched(
+            space_id, [command for command in members if command.operation_id not in answers], answers
+        )
+
+    def _commit_members(
+        self, space_id: str, registry: Any, batch: Any, members: list[_SpaceStateCommand],
+        writers: set[str], results: _BatchResults, answers: _BatchResults,
+    ) -> None:
+        """Commit a prepared batch and answer the commands its outcome decides."""
+
+        carrier = next(
+            (command.operation_id for command in members if command.effect_operation_id is not None),
+            members[0].operation_id,
+        )
+        staged = tuple(effect for _outcome, effects in results.values() for effect in effects)
+        self._effect_context.pending = []
+        try:
+            try:
+                failure = self._flush_batch(self._space(space_id), registry, batch, staged)
+            except BaseException as error:
+                failure = error
+            saved = failure is None or self._effect_context.committed
+            self._settle_command(space_id)
+            shared = self._write_history(self._effect_context.pending)
+        finally:
+            del self._effect_context.pending
+        for command in members:
+            key = command.operation_id
+            outcome, effects = results[key]
+            effects = self._write_history(effects) if saved else ()
+            if failure is None:
+                outcome = self._stored_reply(space_id, command, outcome)
+            elif key in writers:
+                outcome = self._failure(failure)
+            else:
+                continue
+            answers[key] = outcome, effects + (shared if key == carrier else ())
+
+    def _run_unbatched(
+        self, space_id: str, members: list[_SpaceStateCommand], answers: _BatchResults
+    ) -> None:
+        for command in members:
+            with self._space_command_scope(space_id, command.operation):
+                outcome, effects = self._run_command(space_id, command)
+                answers[command.operation_id] = self._stored_reply(space_id, command, outcome), effects
+
+    def _stored_reply(
+        self, space_id: str, command: _SpaceStateCommand, outcome: _SpaceStateOutcome
+    ) -> _SpaceStateOutcome:
+        if not isinstance(command.operation, _StoredWriteText) or outcome.error is not None:
+            return outcome
+        try:
+            return _SpaceStateOutcome(
+                value=StoredWrite(outcome.value.version, self._stored_text(space_id, outcome.value))
+            )
+        except BaseException as error:
+            return self._failure(error)
 
     def _cancel_command_effect(self, command: _SpaceStateCommand) -> None:
         effect_id = command.effect_operation_id
@@ -432,10 +722,34 @@ class FacadeSpaceState:
                 self._pump_space_state(target_owner)
 
 
+    def write_text_stored(
+        self, space_id: str, node: Any, content: str, **options: Any
+    ) -> StoredWrite:
+        """``write_text`` whose reply carries the durably stored text (``StoredWrites``)."""
+
+        if getattr(self._space_state_context, "running", False):
+            return StoredWrite(self.write_text(space_id, node, content, **options).version, None)
+        plain = self._make_space_operation(
+            type(self).write_text, (space_id, node, content), options
+        )
+        stored = _StoredWriteText(
+            **{field.name: getattr(plain, field.name) for field in fields(plain)}
+        )
+        return self._submit_space_state(
+            type(self).write_text, (space_id, node, content), options, operation=stored
+        )
+
     def _submit_space_state(
-        self, method: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
+        self, method: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any],
+        *, operation: Any = None,
     ) -> Any:
-        operation = self._make_space_operation(method, args, kwargs)
+        if operation is None:
+            operation = self._make_space_operation(method, args, kwargs)
+        if _batchable(operation):
+            try:
+                _payload_bytes(operation)
+            except UnicodeEncodeError as error:
+                raise OrgFsError("invalid-argument", {"message": "the text is not valid UTF-8"}) from error
         space_id = (
             "__directory__" if isinstance(operation, _CreateSpace) else operation.space_id
         )

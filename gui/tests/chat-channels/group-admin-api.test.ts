@@ -18,6 +18,7 @@ import {
   GroupAdminController,
   GroupResponseMismatchError,
   buildGroupMemberCandidates,
+  classifyGroupAdminWriteError,
   createGroupAdminApiFromClient,
   type GroupAdminApi,
   type GroupDetail,
@@ -53,6 +54,16 @@ function makeDetail(overrides: Partial<GroupDetail> = {}): GroupDetail {
     ...overrides,
   };
 }
+
+describe('classifyGroupAdminWriteError', () => {
+  it('keeps an answered SUBMIT_OUTCOME_UNKNOWN unknown, never a rejection', () => {
+    const error = new DomainError('SUBMIT_OUTCOME_UNKNOWN', 'unknown', { commitState: 'unknown' }, {
+      method: 'conversations.members.add', requestId: 'r-1', status: 500, dispatch: 'dispatched',
+      catalogDigest: 'd', attempts: 1, startedAt: 1, durationMs: 1,
+    });
+    expect(classifyGroupAdminWriteError(error, '添加成员失败')).toEqual({ kind: 'unknown', message: '结果未知。' });
+  });
+});
 
 describe('createGroupAdminApiFromClient', () => {
   it('validates create, get, add, remove responses and rejects malformed payloads', async () => {

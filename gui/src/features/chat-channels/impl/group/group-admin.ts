@@ -5,7 +5,8 @@
  *   named methods so `capabilities.tsx` adds zero inline request arrows.
  * - Each write action (`create`, `addMember`, `removeMember`) generates one
  *   43-char base64url `idempotencyKey` per click in memory only. When a response
- *   is lost (`dispatch === 'unknown'`), `DAEMON_UNAVAILABLE` occurs, or the
+ *   is lost (`dispatch === 'unknown'`), `DAEMON_UNAVAILABLE` or
+ *   `SUBMIT_OUTCOME_UNKNOWN` is answered, or the
  *   response fails validation, the state stays `'unknown'`（「结果未知。」）with
  *   the original key retained so explicit retry replays the exact same key.
  * - Member mutations update the cached member list directly from the response
@@ -407,7 +408,7 @@ export function classifyGroupAdminWriteError(error: unknown, fallback: string): 
     return { kind: 'unknown', message: '结果未知。' };
   }
   if (error instanceof ClientError) {
-    if (error.dispatch === 'unknown' || error.code === 'DAEMON_UNAVAILABLE') {
+    if (error.dispatch === 'unknown' || error.code === 'DAEMON_UNAVAILABLE' || error.code === 'SUBMIT_OUTCOME_UNKNOWN') {
       return { kind: 'unknown', message: '结果未知。' };
     }
     return {

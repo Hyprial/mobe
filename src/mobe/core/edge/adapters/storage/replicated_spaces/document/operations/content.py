@@ -243,6 +243,12 @@ class FacadeContent:
                 )
             parent, name = self._parent_for_new(space, node)
             created = self._new_node(space, parent, name, "doc")
+            try:
+                self._check_row_write(space, created)
+            except BaseException:
+                space.nodes.pop(created.node_id, None)
+                self._drop_content_doc(space, created.doc_id or "")
+                raise
 
             created_doc = self._content_doc(space, created.doc_id or "")
 
@@ -263,8 +269,9 @@ class FacadeContent:
                         (created.doc_id or "", initialize),
                         (space.tree_doc_id, record_requirement),
                     ],
+                    history=([created.node_id], "created", {}),
                 )
-            except Exception:
+            except BaseException:
                 space.nodes.pop(created.node_id, None)
                 self._drop_content_doc(space, created.doc_id or "")
                 raise
@@ -335,6 +342,7 @@ class FacadeContent:
                 (existing.doc_id or "", content_operation),
                 (space.tree_doc_id, tree_operation),
             ],
+            history=([existing.node_id], "content", {existing.node_id: old_path}),
         )
         self._finish(
             space, [existing.node_id], "content", old_paths={existing.node_id: old_path}

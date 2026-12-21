@@ -16,6 +16,9 @@ with a group id.  Group posts over HTTP must not move a byte of any of these.
 ``kind``（``message`` | ``recap``）与 ``tags``，必填键与直发行为不变，摘要随之更新。
 2026-12-16（KP-463）：HTTP 单目标允许已核验的远端成员 UID，保留 Agent 地址和身份注入规则。
 2026-12-20（#1308）：操作与方法均声明 90 秒时限，成员核验和派发共享该时限。
+2026-12-21（#1550）：``SUBMIT_OUTCOME_UNKNOWN`` 的错误数据增加 ``commitState``，``target`` 与
+``messageId`` 不再必填：错误数据只有两种形状，用户投递带 ``target`` 与 ``messageId``，群发送带
+``commitState``。请求与成功结果不变，摘要随之更新。
 """
 
 from __future__ import annotations
@@ -23,6 +26,9 @@ from __future__ import annotations
 import hashlib
 import json
 from typing import Any
+
+import pytest
+from jsonschema import Draft202012Validator
 
 from mobe.core.edge.api.interface import daemon_openapi
 from tests.daemon.conversations.group_messages.group_message_support import make_group
@@ -34,8 +40,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "4b85876556e5295ba03df74d42f439629f7808f0ac7d637df85b3f9f2c638341"
-METHOD_ENTRY_SHA256 = "14515d86b28eb1585fa71dbbf0969982831efd6cacddeaf2d32efd26704c9811"
+OPERATION_SHA256 = "cfb48d0f683582c9cdec77142de6b8fb7f18054454ca31a6965c2a3bfc9fc271"
+METHOD_ENTRY_SHA256 = "ab8495554dd7e969228c44a18bd5ef44e049f159927b2e5bc11c0adddbfd1cf8"
 KEY = "direct-http-pin-key-0001"
 
 
@@ -56,6 +62,26 @@ def test_the_message_send_http_projection_is_unchanged() -> None:
     assert schema["required"] == ["to", "message", "summary", "idempotencyKey"]
     assert operation["post"]["x-mobe-timeout-seconds"] == entry["timeoutSeconds"] == 90
     assert (_digest(operation), _digest(entry)) == (OPERATION_SHA256, METHOD_ENTRY_SHA256)
+
+
+@pytest.mark.parametrize(("data", "valid"), [
+    ({"target": "user:a", "messageId": "m1"}, True),
+    ({"commitState": "saved"}, True),
+    ({"commitState": "unknown"}, True),
+    ({}, False),
+    ({"target": "user:a"}, False),
+    ({"messageId": "m1"}, False),
+    ({"commitState": "maybe"}, False),
+    ({"commitState": "saved", "target": "user:a"}, False),
+    ({"commitState": "saved", "messageId": "m1"}, False),
+    ({"commitState": "unknown", "target": "user:a"}, False),
+    ({"commitState": "unknown", "messageId": "m1"}, False),
+    ({"commitState": "saved", "target": "user:a", "messageId": "m1"}, False),
+])
+def test_an_unknown_send_carries_a_whole_receipt_or_a_commit_state(data, valid) -> None:
+    [entry] = [item for item in daemon_openapi()["x-mobe-methods"] if item["name"] == "message.send"]
+    [error] = [item for item in entry["errors"] if item["code"] == "SUBMIT_OUTCOME_UNKNOWN"]
+    assert Draft202012Validator(error["dataSchema"]).is_valid(data) is valid
 
 
 def _direct(booted, **extra: Any) -> dict[str, Any]:  # type: ignore[no-untyped-def]

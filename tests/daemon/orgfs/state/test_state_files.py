@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.state import (
+    CommitNotWritten,
     LAYOUT_VERSION,
     ORGFS_LAYOUT_UNSUPPORTED,
     Batch,
@@ -181,7 +182,7 @@ def test_a_foreign_magic_is_refused_not_overwritten(file_factory: StoreFactory, 
     with pytest.raises(StoreError):
         store.compact("meta")
     if name == "meta.delta":
-        with pytest.raises(StoreError):
+        with pytest.raises(CommitNotWritten, check=lambda error: isinstance(error.__cause__, StoreError)):
             store.commit(Batch(appends=(("meta", Writer(1).put("a", 1)),)))
     assert path.read_bytes().startswith(b"SQLite format 3")
 

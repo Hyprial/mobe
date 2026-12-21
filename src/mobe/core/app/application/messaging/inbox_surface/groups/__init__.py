@@ -26,7 +26,7 @@ from .delivery import deliver_recent
 from .heads import GroupHead, group_heads
 from .history import group_read_state
 from .members import member_id_of, owner_member_id
-from .requests import add_member, create_group, fold_group_values, get_group, read_group_for_blocks, remove_member, within_group
+from .requests import add_member, create_group, fold_group_values, get_group, read_group_for_blocks, remove_member, within_group, write_refused
 
 __all__ = [
     "GroupHead",
@@ -42,4 +42,5 @@ __all__ = [
     "read_group_for_blocks",
     "remove_member",
     "within_group",
+    "write_refused",
 ]

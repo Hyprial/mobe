@@ -8,6 +8,10 @@
 # - The store factory is ``factory(space_id, create) -> StateStore``; the
 #   default keeps one ``MemoryStateStore`` backing per space (D1 scope; D2
 #   passes the file store).  ``store_discard`` forgets a failed creation.
+# - Stored writes (#1550 G3): the facade advertises ``StoredWrites`` only
+#   while its ``write_text`` is the one defined here.  An instance
+#   replacement, a subclass override or a patch of the class turns the
+#   capability off, so nothing that intercepts ``write_text`` is bypassed.
 """The commit coordinator and the state-backed OrgFS facade (design §2.5)."""
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.spac
     StateSpaces,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.tree_ops import StateTreeOps
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _EffectContext
 from mobe.core.edge.adapters.storage.replicated_spaces.document.effects import FacadeEffects
 from mobe.core.edge.adapters.storage.replicated_spaces.document.operations.content import FacadeContent
 from mobe.core.edge.adapters.storage.replicated_spaces.document.operations.spaces import FacadeSpaces
@@ -59,6 +64,9 @@ class LocalOrgFs(
     FacadeTreeHistory,
 ):
     """OrgFS facade over ``StateStore`` / ``Admission`` with a commit coordinator."""
+
+    def stored_writes_available(self) -> bool:
+        return "write_text" not in self.__dict__ and type(self).write_text is _WRITE_TEXT
 
     def __init__(
         self,
@@ -118,7 +126,7 @@ class LocalOrgFs(
         self._abandon_deferred: list[Any] = []
         self._detached_spaces: set[str] = set()
         self._space_state_closing = False
-        self._effect_context = threading.local()
+        self._effect_context = _EffectContext()
         self._effect_sequence = 0
         self._effect_failures: list[str] = []
         self._effect_waiters: dict[str, threading.Event] = {}
@@ -138,6 +146,8 @@ class LocalOrgFs(
         self._clock = 0
         self._events: dict[str, list[Any]] = {}
 
+
+_WRITE_TEXT = LocalOrgFs.write_text
 
 __all__ = [
     "AdmissionViewOf",
