@@ -7,8 +7,10 @@
 #   cannot postpone the announce.
 # - The last change always goes out: changes are counted and only a successful
 #   send settles its count; a failed one is retried by the timer.  A peer that
-#   comes online gets one more announce when the window ends, because the first
-#   can reach it before its subscription.
+#   comes online gets two announces, one window apart, because the first can
+#   reach it before its subscription.
+# - Changes, peers, retries and the end of binding all go through this one
+#   window: one timer, at most one send in progress, always the current list.
 # - Only bound spaces are announced.  A peer that pulls an announced space and
 #   gets no answer counts ``no-holder-online`` against the whole node.
 # - The transport has a fixed number of registrations.  Create and join are
@@ -93,10 +95,8 @@ class AnnounceWindow:
 
         with self._state:
             self._changes += 1
-            if self._open:
-                return
             self._repeat = self._repeat or repeat
-            if not self._begin_locked():
+            if self._open or not self._begin_locked():
                 return
         self._run()
 

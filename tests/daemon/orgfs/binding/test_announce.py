@@ -239,3 +239,73 @@ def test_the_withdrawal_follows_an_announce_in_flight(tmp_path: Path) -> None:
     sender.join(5)
     closer.join(10)
     assert node.native.announces[-2:] == [spaces, []]
+
+
+def test_a_peer_coming_online_in_an_open_window_still_gets_two_sends() -> None:
+    timers = ManualTimers()
+    sent: list[int] = []
+    window = AnnounceWindow(lambda: not sent.append(1), timers)
+    window.request()
+    window.request(repeat=True)
+    assert len(sent) == 1
+    for expected in (2, 3, 3):
+        timers.fire()
+        assert len(sent) == expected
+
+
+def test_retry_peer_and_change_share_one_send_and_the_newest_list_arrives_last() -> None:
+    timers = ManualTimers()
+    lists = ["A"]
+    received: list[str] = []
+    sending: list[int] = []
+    overlaps: list[int] = []
+    entered, release = threading.Event(), threading.Event()
+
+    def send() -> bool:
+        snapshot = lists[-1]
+        overlaps.extend(sending)
+        sending.append(1)
+        if snapshot == "A" and received:
+            entered.set()
+            assert release.wait(5)
+        sending.pop()
+        received.append(snapshot if len(received) else "failed")
+        return len(received) > 1
+
+    window = AnnounceWindow(send, timers)
+    window.request()
+    window.request(repeat=True)
+    assert received == ["failed"]
+    retry = threading.Thread(target=timers.fire)
+    retry.start()
+    assert entered.wait(5)
+    lists.append("B")
+    window.request()
+    window.request(repeat=True)
+    timers.fire()
+    assert received == ["failed"]
+    release.set()
+    retry.join(5)
+    assert received == ["failed", "A"]
+    timers.fire()
+    timers.fire()
+    timers.fire()
+    assert received == ["failed", "A", "B", "B"]
+    assert overlaps == []
+
+    entered.clear()
+    release.clear()
+    lists.append("A")
+    last = threading.Thread(target=window.request)
+    last.start()
+    assert entered.wait(5)
+    closer = threading.Thread(target=lambda: window.close() and received.append("withdrawn"))
+    closer.start()
+    window.request(repeat=True)
+    timers.fire()
+    release.set()
+    last.join(5)
+    closer.join(5)
+    timers.fire()
+    assert received[-2:] == ["A", "withdrawn"]
+    assert overlaps == []
