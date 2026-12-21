@@ -18,6 +18,8 @@ from mobe.core.app.composition.conversations.placement import (
 )
 from mobe.core.domain.messaging.conversations import ConversationDocuments, RecordUnavailable
 from mobe.core.domain.messaging.conversations.groups import GroupLog, fold_group
+from mobe.core.domain.messaging.conversations.groups import log as group_log
+from mobe.core.domain.messaging.conversations.groups import model as group_model
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from tests.daemon.conversations.conversation_support import FlakyOrgFs, home_space
 from tests.daemon.conversations.groups.group_support import (
@@ -93,6 +95,32 @@ def test_append_and_read_round_trip() -> None:
     assert [line["entryId"] for line in _files(fs, space)[
         f"conversations/{GROUP}.blocks"]] == ["e-created",
                                                               entries[1].entry_id, "m1"]
+
+
+def test_a_read_orders_a_long_group_once_and_encodes_nothing(monkeypatch) -> None:
+    fs = LocalOrgFs(author=OWNER, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+    log = _log(fs)
+    entries = [created(1), added(WORKER, at=2)]
+    entries += [message(f"m{index:04}", OWNER, at=10 + index) for index in range(1000)]
+    log.append(GROUP, entries)
+    encoded, sorts = [], []
+    real_line, real_order = type(entries[0]).to_line, group_model.ordered
+
+    def to_line(entry):
+        encoded.append(entry.entry_id)
+        return real_line(entry)
+
+    def order(rows):
+        sorts.append(1)
+        return real_order(rows)
+
+    monkeypatch.setattr(type(entries[0]), "to_line", to_line)
+    monkeypatch.setattr(group_model, "ordered", order)
+    monkeypatch.setattr(group_log, "ordered", order)
+    read = log.read_status(GROUP)
+    assert (len(encoded), len(sorts)) == (0, 1)
+    assert read.entries == tuple(entries)
+    assert read.state == fold_group(entries)
 
 
 def test_appending_the_same_entry_id_twice_is_a_no_op() -> None:

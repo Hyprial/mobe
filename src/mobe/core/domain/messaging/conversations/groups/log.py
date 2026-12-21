@@ -8,7 +8,7 @@ from functools import cached_property
 import json
 from typing import Any, Protocol
 
-from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_group, ordered
+from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_ordered, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, read_blocks, update_blocks,
 )
@@ -334,7 +334,7 @@ class GroupLog:
         overlays = merge_overlays(overlay_sets) if overlay_sets else EMPTY_OVERLAYS
         entries = ordered(found)
         if not links:
-            return GroupRead(entries, pending, overlays, state=fold_group(entries))
+            return GroupRead(entries, pending, overlays, state=fold_ordered(entries))
         if root_only or any(entry.system for entry in entries):
             raise RecordUnavailable("invalid-group-association")
         metadata = [json.loads(value) for value in links]

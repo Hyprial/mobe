@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import itertools
 import json
+import random
+from dataclasses import replace
 
 import pytest
 
@@ -14,6 +16,7 @@ from mobe.core.domain.messaging.conversations.groups import (
     ReplyTo,
     fold_group,
     member_id_for,
+    ordered,
 )
 from mobe.core.domain.cells.user_agent.naming import USER_AGENT_NAME
 from mobe.kernel import is_group_id_segment
@@ -297,3 +300,62 @@ def test_an_agent_member_cannot_manage_members() -> None:
     expected = fold_group(base)
     assert fold_group([*base, added(REVIEWER, at=3, author=WORKER)]) == expected
     assert fold_group([*base, removed(WORKER, at=3, author=REVIEWER)]) == expected
+
+
+def _ordered_before_1667(entries):
+    """The implementation that encoded every entry for its sort key, kept for comparison."""
+
+    unique = {}
+    for entry in sorted(entries, key=lambda item: (*item.order, item.to_line())):
+        unique.setdefault(entry.entry_id, entry)
+    return tuple(unique.values())
+
+
+def _count_lines(monkeypatch) -> list[str]:
+    encoded: list[str] = []
+    real = GroupEntry.to_line
+
+    def to_line(entry: GroupEntry) -> str:
+        encoded.append(entry.entry_id)
+        return real(entry)
+
+    monkeypatch.setattr(GroupEntry, "to_line", to_line)
+    return encoded
+
+
+def test_distinct_keys_are_ordered_without_encoding_an_entry(monkeypatch) -> None:
+    entries = [message(f"m{index:04}", OWNER, at=10 + index // 3) for index in range(1000)]
+    random.Random(1667).shuffle(entries)
+    encoded = _count_lines(monkeypatch)
+    rows = ordered(entries)
+    assert encoded == []
+    assert [row.order for row in rows] == sorted(entry.order for entry in entries)
+
+
+def test_only_entries_with_the_same_key_are_encoded(monkeypatch) -> None:
+    twins = [message("twin", OWNER, at=5, text=text) for text in ("b", "a")]
+    others = [message(f"m{index}", OWNER, at=index) for index in range(1, 50)]
+    encoded = _count_lines(monkeypatch)
+    rows = ordered([*others, *twins])
+    assert set(encoded) == {"twin"}
+    assert [row.entry_id for row in rows].count("twin") == 1
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_the_order_is_the_one_of_the_old_implementation(seed) -> None:
+    pick = random.Random(seed)
+    entries = []
+    for index in range(pick.randrange(1, 60)):
+        entry_id, at = f"m{pick.randrange(12)}", pick.randrange(1, 6)
+        entries.append(message(entry_id, pick.choice((OWNER, WORKER)), at=at, text=pick.choice("abc"),
+                               writer=pick.choice(("node-a", "node-b"))))
+        if pick.random() < 0.2:
+            entries.append(replace(entries[-1], recorded_at_ms=index))
+        if pick.random() < 0.2:
+            entries.append(pick.choice(entries))
+    entries += [created(1), added(WORKER, at=2), added(REVIEWER, at=3), removed(WORKER, at=4)]
+    pick.shuffle(entries)
+    expected = _ordered_before_1667(entries)
+    assert ordered(entries) == expected, f"seed {seed}"
+    assert ordered(iter(entries)) == expected
+    assert fold_group(entries) == fold_group(expected)

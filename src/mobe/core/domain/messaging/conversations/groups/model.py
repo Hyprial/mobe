@@ -39,6 +39,8 @@ import binascii
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import groupby
+from operator import attrgetter
 from typing import Any
 
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
@@ -60,6 +62,7 @@ SYSTEM_EVENTS = frozenset({EVENT_CREATED, EVENT_MEMBER_ADDED, EVENT_MEMBER_REMOV
                            EVENT_MEMBER_LEFT})
 INTENTS = frozenset({"request", "reply"})
 _HEX = frozenset("0123456789abcdef")
+_ORDER = attrgetter("order")
 
 
 class _Invalid(ValueError):
@@ -371,10 +374,16 @@ class GroupState:
 
 
 def ordered(entries: Iterable[GroupEntry]) -> tuple[GroupEntry, ...]:
-    """*entries* by ``(createdAtMs, entryId)``, one per entry id."""
+    """*entries* by ``(createdAtMs, entryId)``, one per entry id.
+
+    Entries with the same key but another content are told apart by their line;
+    no other entry is encoded.
+    """
 
     unique: dict[str, GroupEntry] = {}
-    for entry in sorted(entries, key=lambda item: (*item.order, item.to_line())):
+    for _key, same in groupby(sorted(entries, key=_ORDER), key=_ORDER):
+        rows = tuple(same)
+        entry = rows[0] if len(rows) == 1 else min(rows, key=GroupEntry.to_line)
         unique.setdefault(entry.entry_id, entry)
     return tuple(unique.values())
 
@@ -382,12 +391,18 @@ def ordered(entries: Iterable[GroupEntry]) -> tuple[GroupEntry, ...]:
 def fold_group(entries: Iterable[GroupEntry]) -> GroupState:
     """The group state *entries* describe; pure and order independent."""
 
+    return fold_ordered(ordered(entries))
+
+
+def fold_ordered(entries: Iterable[GroupEntry]) -> GroupState:
+    """``fold_group`` for entries that ``ordered`` has returned."""
+
     title: str | None = None
     created_by: str | None = None
     created_at_ms: int | None = None
     members: dict[str, GroupMember] = {}
     joins: dict[str, str] = {}
-    for entry in ordered(entries):
+    for entry in entries:
         event = entry.system
         if event is None:
             continue
