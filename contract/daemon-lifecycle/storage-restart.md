@@ -47,6 +47,14 @@ an empty snapshot as if a probe had succeeded. The legacy
 `refreshTailnetStatus: true` request returns `refresh.accepted: false`,
 `refresh.queued: false`, a null operation ID, and the same reason.
 
+A daemon rejects unsupported Zenoh endpoint locators before opening a session and
+logs `zenoh.endpoints.invalid`. The event carries one `invalidEndpoints` array
+with every rejected item, each containing its `source` (`env`, `flag`,
+`discovery`, or `generated`) and the option-free `endpoint`. `daemon start`
+includes this event in its bounded `daemonEvents` failure evidence. A runtime
+forwarding update with an invalid locator logs the same event and keeps the
+current connect set.
+
 The independent storage watchdog writes `daemon-health.json` every 30 seconds,
 labelled with PID, daemon epoch and `checkedAtMs`. A stale timestamp is a stale
 heartbeat, not proof of health. Failure/recovery transitions also reach stderr

@@ -84,6 +84,7 @@ from mobe.core.app.application.netendpoints.endpoints import (
     _open_transport,
     _zenoh_endpoints,
     compose_daemon_worker_launch,
+    validate_startup_zenoh_endpoints,
 )
 from mobe.core.app.application.wiring.graph import (
     _StartupGraph,
@@ -382,14 +383,13 @@ class _WiringTransportMixin:
                 lambda: start_before_transport(self, listen=listen, connect=connect),
                 DaemonStartupPhase.ACTOR_RUNTIME_FORWARDING_RECONFIGURE,
             )
-        configured_count = len(connect)
         self._connect_configured = connect
         discovered: tuple[str, ...] = ()
         if not self.network_isolated:
             self._startup_network["discoveryConsulted"] = True
             discovered = self._discover_peer_endpoints()
-        if discovered:
-            connect = merge_endpoints(connect, discovered)
+        connect = merge_endpoints(connect, discovered)
+        validate_startup_zenoh_endpoints(self, forwarding_listen, derived_listen)
         # Logged whether or not anything was found or enabled: this is a
         # visible default, not a silent upgrade behaviour change. An operator
         # reading the startup log can see that discovery ran, what it returned,
@@ -403,7 +403,7 @@ class _WiringTransportMixin:
                 if zenoh_environment_flag("MOBE_PEER_DISCOVERY", default=True)
                 else "disabled"
             ),
-            configured=configured_count,
+            configured=len(self._connect_configured),
             discovered=len(discovered),
             effective=len(connect),
         )
