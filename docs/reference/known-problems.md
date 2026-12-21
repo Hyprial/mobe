@@ -286,7 +286,7 @@
 | KP-452 | Discord gateway 旧连接代次关闭用例中，当前 WebSocket 提前关闭 | 待核实 |
 | KP-453 | #842 的 Zenoh 发送方重启测试再次出现已确认消息仍排队 | 重复（见 KP-443） |
 | KP-454 | 一批 PR 清理合入后未收到对应头提交的架构评审结论 | 重复（见 KP-450） |
-| KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 待核实 |
+| KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 已修复（只改测试，unreleased (dev)）；两次 CI 失败的归因为推断，产品影响 UNKNOWN，2026-12-21 |
 | KP-456 | 退役 `INVALID_SESSION_SOURCE` 后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值 | 已修复（unreleased (dev)，#850） |
 | KP-457 | mount 只读不变式用例第二次观测到额外 SQLite WAL/SHM 文件 | 待查；保留原断言 |
 | KP-458 | relogin 集成用例收到公共身份快照不可用 | 已登记为偶发 CI 失败；保留原断言 |
@@ -5147,12 +5147,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-455 GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出
 
-- 决定：待核实
-- 核实依据：仅在 CI 出现过一次失败：`tests/shell/gui/lifecycle/test_gui_signals.py:639-716` 的 `[2-130]` 用例在发出 SIGINT 后 20 秒内未退出，测试与 launcher 未改且尚无同 CI runner 复现记录。缺少启动标记、SIGINT 投递与子进程卡滞调用栈证据，需在同 CI runner 上对照复跑并采集信号处理时序核实。
+- 决定：已修复（只改测试，unreleased (dev)）；两次 CI 失败的归因为推断，产品影响 UNKNOWN
+- 核实依据（2026-12-21 之前）：仅在 CI 出现过一次失败：`tests/shell/gui/lifecycle/test_gui_signals.py:639-716` 的 `[2-130]` 用例在发出 SIGINT 后 20 秒内未退出，测试与 launcher 未改且尚无同 CI runner 复现记录。缺少启动标记、SIGINT 投递与子进程卡滞调用栈证据，需在同 CI runner 上对照复跑并采集信号处理时序核实。
 
 - 现象与影响。2026-12-13，#847 最终头 `121010c499ae62975b90d22739b89482da0e6674` 的 pytest (2) 有 1 项失败、9,663 项通过、14 项跳过、2 项 XFAIL、1 项 XPASS。`tests/shell/gui/lifecycle/test_gui_signals.py::test_cli_signal_before_startup_json_exits_143_or_130[2-130]` 在发出 SIGINT 后等待子进程退出，20 秒超时，未取得预期退出码 130。实际产品影响 UNKNOWN。证据为 gate `49138464781` 的 pytest (2)，作业 `151157606175`。
 - 依据与对照。作业日志确认超时。#847 的合入差异仅删去一个 daemon 私有迁移回调，GUI launcher 和该用例均无改动。同 runner 尚无独立复现记录，触发条件及与 #847 的因果为 UNKNOWN。
 - 原规避与决定。待查。由 GUI launcher 维护者在同一 CI runner 上对照复跑 #847 精确头与其 dev 父提交，先单跑该参数用例，再复跑失败分片。保留现有断言，记录启动标记、SIGINT 投递与子进程退出时序。
+- 再次出现（2026-12-21）。#1610 头 `cfe4ec1fb1bee80c89b91c71b5f42684db49aee9` 的 gate `50811570280`，pytest (1) 作业 `156818731277`，同一 `[2-130]` 用例失败，1 项失败、9,962 项通过。超时快照显示子进程只有一个线程、没有待处理信号、已安装 SIGINT 处理函数，正停在 `hrtimer_nanosleep`。
+- 机理。CPython 只在字节码之间运行 Python 信号处理函数。信号若在最后一次检查之后、`time.sleep` 进入阻塞之前到达，只会置标志，不会唤醒这次睡眠。测试子进程打印标记后只睡一次 60 秒，父进程见到标记就发信号，信号可能落入这段空隙，处理函数要等睡满才运行，超过 20 秒期限。Linux、CPython 3.12.16 上的独立计时脚本在 591,139 次尝试中有 12 次出现信号已到但仍睡满。
+- 复现与修复。用例新增 `lands_before_sleep` 参数，由同一个 C 循环先后调用 `kill` 和 `time.sleep`，中间没有字节码，每次都落入空隙。macOS arm64 上，单次睡 60 秒时 SIGTERM 与 SIGINT 两例均在 20 秒超时；改为 0.05 秒一段、总长仍为 60 秒后通过。同文件的阻塞 opener 用例写法相同，一并修改。退出码断言与 20 秒期限不变。
+- 仍为 UNKNOWN。两次 CI 失败当时未记录信号到达时刻，归因于该空隙是推断。`mobe gui` 自身的长阻塞调用是否受同一空隙影响未核实。
 
 ## KP-456 #848 退役错误码后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值
 
