@@ -28,9 +28,12 @@ except when that author is human, the replier itself, or no longer a member;
   `$HOME/.mobe` and never touches the production daemon.
 - Agents A, B and C are daemon-started headless members: `agent start codex
   --headless` launches the deterministic fake Codex app server
-  (`tests/fixtures/harnesses/fake_codex_app_server.py`, `complete` mode, which
-  settles no row) through a recording wrapper on the daemon's `PATH`, and the
-  daemon mints each member's session. An agent's turn is what its harness
+  (`tests/fixtures/harnesses/fake_codex_app_server.py`, `member-commands` mode)
+  through a recording wrapper on the daemon's `PATH`. The daemon mints each
+  member's session. The fixture signals receipt of the exact inbox row in
+  that session and holds the turn open for up to 45 s. The runner waits up
+  to 12 s for this signal before each reply or acknowledgement and releases
+  it when the CLI returns. The fixture settles no row. An agent's turn is what its harness
   would run from its shell: the public CLI under the pair the daemon minted
   (`MOBE_WORKER_ACTOR` / `MOBE_WORKER_SESSION_REF`). `agent attach` does not
   fit here: an attached agent writes only through the operator form, which
@@ -90,16 +93,19 @@ except when that author is human, the replier itself, or no longer a member;
   C answers M3 using `message reply --mention A` (human owner M3 has no default
   `@`, so `--mention A` alone lands in `mentions`), waking A (and settling C's
   M3 row), and A acknowledges C's reply.
-- **GC-08 restart between send and turn**: owner sends M4 with `--mention A
-  --mention C`; A and C hold one row each and nobody fetches them.
-  `daemon stop`, `init`, take the fresh pair the daemon minted when it resumed
-  each member, wait for the restart pass to log
-  `conversation.group_catch_up_done` again.
+- **GC-08 restart between send and turn**: stop the A and C workers with
+  `agent stop` while keeping both group memberships. The owner sends M4 with
+  `--mention A --mention C`. Each recipient holds one unconsumed row with
+  `fetched_at_ms` still null. Run `daemon stop` and `init`, then wait for the
+  restart pass to log `conversation.group_catch_up_done` again. B resumes
+  automatically. Start A and C explicitly and verify fresh daemon-minted
+  sessions for all three members.
   The durable rows for M4 are the same single row per member (same ids), each
   listed once. A then takes its turn: history holds exactly one reply to M4. C
-  acknowledges. The whole set of durable row ids of the group is the same
-  before the stop and after the restart pass, so no acknowledged entry is
-  delivered again either.
+  acknowledges. Restart again with all three workers running. All three
+  resume automatically under fresh sessions. A and C have no pending group
+  rows. Across each restart the full set of durable row ids must stay the
+  same, including all previously acknowledged entries.
 - **GC-09 1:1 stays separate**: the owner sends A a direct message (`--to A`);
   A's row carries a non-group conversation id. `message conversation list`
   (owner, and A under its session) lists no `g.` conversation and the owner's
