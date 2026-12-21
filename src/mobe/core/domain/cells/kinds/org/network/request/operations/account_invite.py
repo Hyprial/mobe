@@ -10,8 +10,8 @@ from ..address import OrgAddressV2, validate_issuer, validate_mailbox_id, valida
 from ..invitations import AccountInvitation, MAX_AGE_MS, register_invitation
 from ..invitations.polling import accepts_invitations
 from ..policy import (
-    RequestPolicyPlan, _lookup_recovered, _require_live_mailbox_authority, _require_ports,
-    _resolve_deployed_issuer, authority_server_public, create_request_mailbox,
+    RequestPolicyPlan, _live_authority_key, _lookup_recovered, _require_ports,
+    _resolve_deployed_issuer, create_request_mailbox,
     notify_request_policy_enabled, policy_operation_lock,
 )
 from ..store import mailbox_space_lock
@@ -26,8 +26,7 @@ def _require_invitable_directory(service: Any, plan: RequestPolicyPlan) -> None:
 def _private_address(service: Any, plan: RequestPolicyPlan) -> OrgAddressV2:
     ports = _require_ports(service)
     issuer = _resolve_deployed_issuer(service, ports)
-    _require_live_mailbox_authority(service, plan.org, plan.tailnet_id)
-    pin = authority_server_public(service, plan.tailnet_id)
+    pin = _live_authority_key(service, plan)
     local_id = "invite:" + plan.space_id
     mailbox_id = _lookup_recovered(ports, local_id, issuer)
     if mailbox_id is None:
@@ -41,8 +40,7 @@ def _private_address(service: Any, plan: RequestPolicyPlan) -> OrgAddressV2:
 
 
 def _mint(service: Any, plan: RequestPolicyPlan, address: OrgAddressV2) -> dict[str, str]:
-    _require_live_mailbox_authority(service, plan.org, plan.tailnet_id)
-    if authority_server_public(service, plan.tailnet_id) != address.authority_server_public:
+    if _live_authority_key(service, plan) != address.authority_server_public:
         raise DaemonRequestError(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED, "Invitation authority changed.")
     acl_id = service._require_acl_space(plan.org).space_id
     now = int(service._now().timestamp() * 1000)

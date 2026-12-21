@@ -32,7 +32,7 @@ import threading
 import time
 from typing import Any
 
-from mobe.core.runtime.ports import Scope
+from mobe.core.runtime.ports import Scope, TailnetRow
 from mobe.identity import (
     ACTION_INVITE,
     ACTION_READ,
@@ -138,7 +138,12 @@ def authority_server_public(service: Any, tailnet_id: str) -> str:
     snapshot = service._tailnet_status(service._bind_scope(Scope(local_scope_id=tailnet_id)))
     if snapshot.source == "unavailable":
         raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
-    row = snapshot.tailnet(tailnet_id)
+    return _authority_key(snapshot.tailnet(tailnet_id), tailnet_id)
+
+
+def _authority_key(row: TailnetRow | None, tailnet_id: str) -> str:
+    from ..service import OrgNetworkError
+
     if row is not None and row.closed is True:
         raise OrgNetworkError(
             ipc_errors.ORG_ALREADY_DELETED,
@@ -310,7 +315,7 @@ def _require_authority_device(service: Any, org: str, space_id: str) -> None:
         checker(org, space_id)
 
 
-def _require_live_mailbox_authority(service: Any, org: str, tailnet_id: str) -> None:
+def _require_live_mailbox_authority(service: Any, org: str, tailnet_id: str) -> TailnetRow:
     from ..service import OrgNetworkError
 
     if getattr(service, "_network_isolated", False):
@@ -338,6 +343,12 @@ def _require_live_mailbox_authority(service: Any, org: str, tailnet_id: str) -> 
             "ORG_ACTION_NOT_AUTHORIZED",
             f"org {org!r} join requests require the pinned tailnet authority device",
         )
+    return table
+
+
+def _live_authority_key(service: Any, plan: RequestPolicyPlan) -> str:
+    table = _require_live_mailbox_authority(service, plan.org, plan.tailnet_id)
+    return _authority_key(table, plan.tailnet_id)
 
 
 def prepare_request_policy_set(service: Any, org: str, accept: bool) -> RequestPolicyPlan:

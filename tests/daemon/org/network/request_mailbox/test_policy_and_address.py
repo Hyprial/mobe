@@ -596,10 +596,25 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         owner_rt.facade.write_text(space_id, ORG_META_DOC, original)
         from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 
-        private_invites = [
-            legacy,
-            METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True}),
-        ]
+        with monkeypatch.context() as patch:
+            status = Mock(wraps=owner_svc._tailnet_status)
+            patch.setattr(owner_svc, "_tailnet_status", status)
+            phases: list[int] = []
+            patch.setattr(mailbox_port, "_on_lookup", lambda: phases.append(status.call_count))
+            private_invites = [
+                legacy,
+                METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True}),
+            ]
+            assert phases == [1]
+            assert status.call_count == 2
+        with monkeypatch.context() as patch:
+            def change_authority():
+                patch.setitem(authority.tailnets[space_id]["authority"], "deviceId", "node-successor")
+
+            patch.setattr(mailbox_port, "_on_lookup", change_authority)
+            with pytest.raises(DaemonRequestError) as moved:
+                issue_for_account(owner_app, ORG)
+            assert moved.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         left, right = [open_invitation(row["link"]) for row in private_invites]
         assert left != right and left.address == right.address
         assert left.address.org_id == space_id and left.address.mailbox_id != closed_priv["mailboxId"]
