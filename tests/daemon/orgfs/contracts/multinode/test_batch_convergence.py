@@ -1,12 +1,14 @@
 # Decisions (slice #1550 G1, design gui-polls-and-write-locks §B.7 跨副本收敛):
 # - The owner's lane worker is parked in a write (``Gate``) while three local
 #   writes and the member's replicated write queue up behind it, so the next
-#   turn drains local writes and at least one ``apply_remote`` into one batch.
-#   A spy on ``_run_batch`` records each batch's operation types; the test
-#   requires one batch that holds both kinds, so it cannot pass unbatched.
+#   turn drains the local writes into one batch while the remote update waits
+#   in the same lane (remote updates keep their own turn, space_state.py
+#   header).  A spy on ``_run_batch`` records each batch's operation types;
+#   the test requires one batch of several local writes, so it cannot pass
+#   unbatched, and the remote update must still be applied exactly once.
 # - Convergence is checked on the live nodes and again after both reopen from
 #   disk: same tree, same text for every file on both sides.
-"""A batched commit that mixes local writes and a remote update converges."""
+"""A batched commit of several files with a remote update queued alongside converges."""
 
 from __future__ import annotations
 
@@ -36,12 +38,12 @@ def test_a_batch_with_local_files_and_a_remote_update_converges_after_reopen(
     for name in (*FILES, "gate.md"):
         owner.facade.write_text(space_id, name, "old")
     eventually(lambda: _replicated(member.facade, space_id))
-    batches: list[set[str]] = []
+    batches: list[list[str]] = []
     facade = owner.facade
     real_run_batch = facade._run_batch
 
     def spy(space, members):
-        batches.append({type(command.operation).__name__ for command in members})
+        batches.append([type(command.operation).__name__ for command in members])
         return real_run_batch(space, members)
 
     facade._run_batch = spy
@@ -54,7 +56,7 @@ def test_a_batch_with_local_files_and_a_remote_update_converges_after_reopen(
     gate.open(outcomes)
     assert remote.done.wait(20) and remote.error is None, remote.error
     assert [outcome.error for outcome in outcomes] == [None] * len(FILES)
-    assert any({"_WriteText", "_ApplyRemote"} <= kinds for kinds in batches), batches
+    assert any(kinds.count("_WriteText") >= 2 for kinds in batches), batches
     eventually(lambda: _same_everywhere(owner.facade, member.facade, space_id))
     assert [_text(owner.facade, space_id, name) for name in FILES] == [f"new {name}" for name in FILES]
     owner_fs = owner.reopen()

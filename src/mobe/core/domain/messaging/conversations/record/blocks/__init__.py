@@ -51,7 +51,10 @@
 # written keys against that text and skips its own read round trip.  A reply
 # without text, or a facade without the method (test fakes, wrappers), falls
 # back to the real durable read through ``read_blocks``; only exactly stored
-# content ever passes the read-back check.
+# content ever passes the read-back check.  The stored path is taken only when
+# the facade's own class defines ``write_text_stored`` and ``write_text`` is
+# not replaced on the instance, so a wrapper that forwards unknown attributes
+# or a seam that intercepts ``write_text`` is never bypassed.
 """One OrgFS content CRDT per conversation, shared by direct and group writes.
 
 Values are individually serialized so a concurrent change to a different
@@ -317,6 +320,12 @@ def _commit_admitted(
                 raise
 
 
+def _stored_replies(fs: Any) -> bool:
+    return callable(getattr(type(fs), "write_text_stored", None)) and "write_text" not in getattr(
+        fs, "__dict__", {}
+    )
+
+
 def _commit_blocks(
     fs: Any, space: str, conversation_id: str, path: str, change: Callable[[BlockMap], None],
     expected_version: str | None = None,
@@ -352,9 +361,8 @@ def _commit_blocks(
     guards = {"guards": tuple(scope.versions.items())} if scope.versions else {}
     body = json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     options = {"blocks": True, "expect_version": version, "create_only": version is None, **guards}
-    write_stored = getattr(fs, "write_text_stored", None)
-    if callable(write_stored):
-        text = getattr(write_stored(space, path, body, **options), "text", None)
+    if _stored_replies(fs):
+        text = getattr(fs.write_text_stored(space, path, body, **options), "text", None)
     else:
         fs.write_text(space, path, body, **options)
         text = None

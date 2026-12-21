@@ -20,14 +20,20 @@
 #   snapshot publication) never takes the space lock a second time.
 # Decision record (#1550 G1 + G3, design gui-polls-and-write-locks §B.5 items
 # 5-6):
-# - When the lane worker starts a write command (``write_text`` or a remote
-#   update) it drains every other write already submitted to this space's lane
-#   into one batch, at most BATCH_MAX_COMMANDS commands and BATCH_MAX_BYTES of
+# - When the lane worker starts a local ``write_text`` it drains every other
+#   ``write_text`` already submitted to this space's lane into one batch, at most BATCH_MAX_COMMANDS commands and BATCH_MAX_BYTES of
 #   payload (the first command always runs).  Concurrent commands have no
 #   order between them, so taking later queued writes ahead of a queued
 #   non-write keeps every caller's view linearizable; one caller never has two
 #   commands in flight.  Commands that have already started (tracked per space
 #   until their completion leaves ``owner.commands``) are never drained twice.
+#   The owner is looked up by space and used only when the starting command is
+#   its own (same object, not abandoned), so the ``_execute_space_state(space,
+#   command)`` seam keeps its shape and a replacement owner is never drained.
+# - Remote updates (``apply_remote``) are not batched: a failed remote commit
+#   becomes a pending dependency and a broken store reopens on that command's
+#   own path, which a buffered commit cannot reproduce.  They keep their own
+#   turn between batches.
 # - Each drained command runs exactly as alone, inside the same single
 #   space-lock hold, against a ``BatchStore``; the merged batch is then
 #   committed once (one ``batch.pending``).  Snapshot publication of every
@@ -121,13 +127,11 @@ class _Parked:
 
 
 def _batchable(operation: object) -> bool:
-    return isinstance(operation, _WriteText) or type(operation).__name__ == "_ApplyRemote"
+    return isinstance(operation, _WriteText)
 
 
-def _payload_bytes(operation: object) -> int:
-    if isinstance(operation, _WriteText):
-        return len(operation.content.encode("utf-8"))
-    return len(getattr(operation, "update", b""))
+def _payload_bytes(operation: _WriteText) -> int:
+    return len(operation.content.encode("utf-8"))
 
 
 class FacadeSpaceState:
@@ -230,9 +234,7 @@ class FacadeSpaceState:
                             "OrgFsError", "unavailable", "orgspace is closing", ()
                         )
                     )
-                return owner._execute_space_state(
-                    space_id, command, owner=state_owner_box[0] if state_owner_box else None
-                )
+                return owner._execute_space_state(space_id, command)
 
             host = self._actor_hosts.host
             cell = host.spawn(
@@ -311,11 +313,12 @@ class FacadeSpaceState:
 
 
     def _execute_space_state(
-        self, space_id: str, command: _SpaceStateCommand, *, owner: _SpaceStateOwner | None = None
+        self, space_id: str, command: _SpaceStateCommand
     ) -> _SpaceStateOutcome:
         self._space_state_context.running = True
         try:
-            if owner is not None and space_id != "__directory__" and _batchable(command.operation):
+            owner = self._batch_owner(space_id, command)
+            if owner is not None:
                 return self._execute_batch(space_id, command, owner)
             authority_lock = self._lock if space_id == "__directory__" else self._space_lock(space_id)
             with authority_lock, self._space_command_scope(space_id, command.operation):
@@ -324,6 +327,17 @@ class FacadeSpaceState:
             return outcome
         finally:
             self._space_state_context.running = False
+
+    def _batch_owner(
+        self, space_id: str, command: _SpaceStateCommand
+    ) -> _SpaceStateOwner | None:
+        if space_id == "__directory__" or not _batchable(command.operation):
+            return None
+        with self._lock:
+            owner = self._space_state_owners.get(space_id)
+            if owner is None or owner.abandoned or owner.commands.get(command.operation_id) is not command:
+                return None
+        return owner
 
     def _run_command(
         self, command: _SpaceStateCommand
@@ -665,20 +679,22 @@ class FacadeSpaceState:
 
         if getattr(self._space_state_context, "running", False):
             return StoredWrite(self.write_text(space_id, node, content, **options), None)
-        operation = self._make_space_operation(
+        plain = self._make_space_operation(
             type(self).write_text, (space_id, node, content), options
         )
         stored = _StoredWriteText(
-            **{field.name: getattr(operation, field.name) for field in fields(operation)}
+            **{field.name: getattr(plain, field.name) for field in fields(plain)}
         )
-        return self._submit_space_operation(stored)
+        return self._submit_space_state(
+            type(self).write_text, (space_id, node, content), options, operation=stored
+        )
 
     def _submit_space_state(
-        self, method: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
+        self, method: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any],
+        *, operation: Any = None,
     ) -> Any:
-        return self._submit_space_operation(self._make_space_operation(method, args, kwargs))
-
-    def _submit_space_operation(self, operation: Any) -> Any:
+        if operation is None:
+            operation = self._make_space_operation(method, args, kwargs)
         space_id = (
             "__directory__" if isinstance(operation, _CreateSpace) else operation.space_id
         )
