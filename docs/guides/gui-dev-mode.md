@@ -365,6 +365,24 @@ settings before the first launch, as the Docker entry does:
 `mobe gui` then starts the daemon for that home and admits it by the
 daemon's own phase.
 
+The synthetic owner gives no main Agent (主 Agent): the daemon creates it only
+for a committed account, and this home logs `agent.main.skipped` with
+`reason: no-committed-owner`. To see the main Agent, commit the controlled test
+account the daemon tests use instead of writing the synthetic owner. Run it
+from the checkout before the first launch; the user id must be a UUID or `ou_`
+followed by 16 to 64 hex digits:
+
+```sh
+uv run --no-sync python -c 'import os; from pathlib import Path; from tests.daemon.onboarding.wire.wire_support import commit_test_account; commit_test_account(Path(os.environ["MOBE_HOME"]), owner="gui-demo-owner", issuer="https://issuer.example.test", user_id="00000000-0000-4000-8000-000000000001")'
+```
+
+After `mobe gui` has started the daemon, `"$MOBE_BIN" agent list --json`
+shows one row with `"main": true`, the Agent named `mobe`. Keep `MOBE_USER_ID`
+unset: with it set in the daemon's environment, the daemon skips the main
+Agent the same way. The account is a
+local test record: nothing is signed in at the issuer, and `--no-sync` keeps
+`uv` from rebuilding the checkout into the isolated `UV_CACHE_DIR`.
+
 Run the normal source entry. It builds the ordinary SPA, ensures the daemon,
 and serves `gui/dist`. `--json` prints exactly one startup object and then
 remains in the foreground.
