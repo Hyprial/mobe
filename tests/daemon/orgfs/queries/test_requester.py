@@ -14,10 +14,13 @@ from mobe.core.edge.adapters.storage.replicated_spaces.network import supplier_h
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import encode_error as encode_blob_error
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import encode_error
+from mobe.core.runtime.ports.transport.presence import ActorOnlineTransition
 
-from .support import Serving, wait_until
+from ..binding.support import seed
+from .support import KEYS, Serving, wait_until
 
 ABSENT = "11111111-1111-4111-8111-111111111111"
+SPACES = 12
 FAILURES = supplier_health.ORGFS_SUPPLIER_SYNC_FAILURE_THRESHOLD
 
 
@@ -118,6 +121,47 @@ def test_only_a_valid_answer_of_the_asked_node_says_that_it_lacks_the_space(aski
     with pytest.raises(SyncError) as refused:
         sync.sync_from("node-b")
     assert (refused.value.code, refused.value.details["reason"]) == ("unknown-space", "no-holder-online")
+
+
+def test_a_restart_reaches_the_only_shared_space_of_twelve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The other node holds only the space that is asked last, and says so for each of the others."""
+
+    monkeypatch.setattr(supplier_health, "ORGFS_SYNC_RETRY_BACKOFF_SECONDS", (0.0,))
+    shared = max(seed(tmp_path.resolve(), SPACES))
+    came_online: list[Any] = []
+
+    def observe(callback: Any) -> Any:
+        came_online.append(callback)
+        return lambda: None
+
+    node = Serving(
+        tmp_path, observe_supplier_online=observe, supplier_online=lambda _node: True,
+        holder_candidates=lambda: ("node-b",),
+    )
+    asked: list[str] = []
+    refuse = _refuse("no-holder-online", [])
+
+    def holder(key: str, payload: bytes) -> list[Any]:
+        space = json.loads(payload)["spaceId"]
+        asked.append(space)
+        if space != shared:
+            return refuse(key, payload)
+        [body] = node.wire.ask(KEYS.orgfs3_sync(space, "node-a"), payload)
+        answer = json.dumps({**json.loads(body), "supplier": "node-b"}).encode()
+        return [SimpleNamespace(key=key, payload=answer)]
+
+    node.wire.on_query = holder
+    try:
+        runtime = node.runtime
+        runtime._node_gate = lambda _space: lambda _node: True  # noqa: SLF001 - every node is a member's
+        node.bind()
+        assert runtime.stores.snapshot_ids()[-1] == shared
+        came_online[0](ActorOnlineTransition(generation=1, actor="node-b"))
+        wait_until(lambda: any(item.node == "node-b" for item in runtime._meshes[shared].observations()))  # noqa: SLF001
+        wait_until(lambda: len(set(asked)) == SPACES and all(sync.idle() for sync in runtime._meshes.values()))  # noqa: SLF001
+        assert runtime._supplier_sync_health.failure_count("node-b") == 0  # noqa: SLF001
+    finally:
+        node.close()
 
 
 def test_silence_holds_back_every_space(asking: Serving) -> None:
