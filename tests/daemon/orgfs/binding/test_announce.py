@@ -63,7 +63,7 @@ def test_a_window_is_not_extended_by_further_changes() -> None:
     sent: list[int] = []
     window = AnnounceWindow(lambda: not sent.append(1), timers)
     for _ in range(50):
-        window.request()
+        window.note_change()
     assert (len(sent), timers.arms) == (1, 1)
     timers.fire()
     assert (len(sent), timers.arms) == (2, 2)
@@ -76,11 +76,11 @@ def test_a_change_during_the_send_is_sent_again() -> None:
     def send() -> bool:
         sent.append(1)
         if len(sent) == 1:
-            window.request()
+            window.note_change()
         return True
 
     window = AnnounceWindow(send, timers)
-    window.request()
+    window.note_change()
     timers.fire()
     assert len(sent) == 2
 
@@ -91,8 +91,8 @@ def test_without_a_running_timer_every_change_is_sent() -> None:
     sent: list[int] = []
     for scheduler in (timers, None):
         window = AnnounceWindow(lambda: not sent.append(1), scheduler)
-        window.request()
-        window.request()
+        window.note_change()
+        window.note_change()
     assert len(sent) == 4
 
 
@@ -104,15 +104,15 @@ def test_close_waits_for_a_send_in_progress() -> None:
         return release.wait(5)
 
     window = AnnounceWindow(send, None)
-    sender = threading.Thread(target=window.request)
+    sender = threading.Thread(target=window.note_change)
     sender.start()
     assert entered.wait(5)
-    closer = threading.Thread(target=lambda: (window.close(5.0), closed.set()))
+    closer = threading.Thread(target=lambda: (window.close_window(5.0), closed.set()))
     closer.start()
     assert not closed.wait(0.1)
     release.set()
     assert closed.wait(5)
-    window.request()
+    window.note_change()
     sender.join(5)
     closer.join(5)
 
@@ -122,7 +122,7 @@ def test_a_failed_send_is_retried_with_growing_delay_until_it_succeeds() -> None
     results = iter([False, False, False, False, False, True])
     delays: list[float] = []
     window = AnnounceWindow(lambda: next(results), timers)
-    window.request()
+    window.note_change()
     while timers.armed:
         delays.append(next(iter(timers.armed.values()))[1])
         timers.fire()
@@ -192,11 +192,11 @@ def test_a_send_that_raises_counts_as_failed_and_is_retried() -> None:
         return True
 
     window = AnnounceWindow(send, timers)
-    window.request()
+    window.note_change()
     timers.fire()
     assert len(calls) == 2
     timers.fire()
-    window.request()
+    window.note_change()
     assert len(calls) == 3
 
 
@@ -253,8 +253,8 @@ def test_a_peer_coming_online_in_an_open_window_still_gets_two_sends() -> None:
     timers = ManualTimers()
     sent: list[int] = []
     window = AnnounceWindow(lambda: not sent.append(1), timers)
-    window.request()
-    window.request(repeat=True)
+    window.note_change()
+    window.note_change(repeat=True)
     assert len(sent) == 1
     for expected in (2, 3, 3):
         timers.fire()
@@ -281,15 +281,15 @@ def test_retry_peer_and_change_share_one_send_and_the_newest_list_arrives_last()
         return len(received) > 1
 
     window = AnnounceWindow(send, timers)
-    window.request()
-    window.request(repeat=True)
+    window.note_change()
+    window.note_change(repeat=True)
     assert received == ["failed"]
     retry = threading.Thread(target=timers.fire)
     retry.start()
     assert entered.wait(5)
     lists.append("B")
-    window.request()
-    window.request(repeat=True)
+    window.note_change()
+    window.note_change(repeat=True)
     timers.fire()
     assert received == ["failed"]
     release.set()
@@ -304,12 +304,12 @@ def test_retry_peer_and_change_share_one_send_and_the_newest_list_arrives_last()
     entered.clear()
     release.clear()
     lists.append("A")
-    last = threading.Thread(target=window.request)
+    last = threading.Thread(target=window.note_change)
     last.start()
     assert entered.wait(5)
-    closer = threading.Thread(target=lambda: window.close() and received.append("withdrawn"))
+    closer = threading.Thread(target=lambda: window.close_window() and received.append("withdrawn"))
     closer.start()
-    window.request(repeat=True)
+    window.note_change(repeat=True)
     timers.fire()
     release.set()
     last.join(5)

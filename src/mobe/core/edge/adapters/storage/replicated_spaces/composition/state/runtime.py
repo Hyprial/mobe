@@ -329,7 +329,7 @@ class OrgFsRuntime(
                 raise TimeoutError("orgfs checkout I/O did not drain")
         with self._checkout_lock:
             self._checkouts.clear()
-        if not self._announce_window.close(CLOSE_TIMEOUT_SECONDS):
+        if not self._announce_window.close_window(CLOSE_TIMEOUT_SECONDS):
             raise TimeoutError("orgfs announce did not drain")
         self._withdraw_announcement()
         for name in ("_announce_registration", "_liveliness_registration"):

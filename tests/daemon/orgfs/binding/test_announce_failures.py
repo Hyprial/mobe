@@ -37,12 +37,12 @@ def test_a_timer_that_cannot_start_does_not_stop_later_announces() -> None:
     sent: list[int] = []
     window = AnnounceWindow(lambda: not sent.append(1), timers)
     try:
-        window.request()
+        window.note_change()
         assert len(sent) == 1
-        window.request()
+        window.note_change()
         assert len(sent) == 2
     finally:
-        window.close()
+        window.close_window()
         assert timers.shutdown()
 
 
@@ -57,11 +57,11 @@ def test_a_failed_send_without_a_timer_goes_out_with_the_next_request() -> None:
 
     window = AnnounceWindow(send, timers)
     try:
-        window.request()
-        window.request()
+        window.note_change()
+        window.note_change()
         assert len(sent) == 2
     finally:
-        window.close()
+        window.close_window()
         assert timers.shutdown()
 
 
@@ -89,7 +89,7 @@ def test_a_peer_gets_two_successful_sends(results: list[bool]) -> None:
     timers = ManualTimers()
     left = list(results)
     window = AnnounceWindow(lambda: left.pop(0), timers)
-    window.request(repeat=True)
+    window.note_change(repeat=True)
     for _ in range(6):
         timers.fire()
     assert left == []
@@ -99,9 +99,9 @@ def test_a_peer_gets_two_successful_sends(results: list[bool]) -> None:
 def test_a_closed_window_leaves_no_timer(tmp_path: Path) -> None:
     timers = ManualTimers()
     window = AnnounceWindow(lambda: True, timers)
-    window.request()
+    window.note_change()
     assert timers.armed
-    window.close()
+    window.close_window()
     assert timers.armed == {}
 
 
@@ -112,11 +112,11 @@ def test_a_timer_armed_while_the_window_closes_sends_nothing() -> None:
     window = AnnounceWindow(lambda: not sent.append(1), timers)
 
     def close_then_schedule(*args: object) -> bool:
-        assert window.close()
+        assert window.close_window()
         return schedule(*args)
 
     timers.schedule = close_then_schedule
-    window.request(repeat=True)
+    window.note_change(repeat=True)
     timers.fire()
     assert len(sent) == 1
     assert timers.armed == {}

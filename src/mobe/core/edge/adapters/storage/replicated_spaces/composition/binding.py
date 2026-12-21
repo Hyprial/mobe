@@ -63,14 +63,14 @@ class WindowTimer(Protocol):
 
 
 class AnnounceWindow:
-    """Runs ``send`` at once, then at most once per window while changes come.
+    """Runs ``announce_all`` at once, then at most once per window while changes come.
 
-    ``send`` answers whether the announce went out.  Every change has a number;
+    ``announce_all`` answers whether the announce went out.  Every change has a number;
     only a successful send settles the number it started from.
     """
 
-    def __init__(self, send: Callable[[], bool], timer: WindowTimer | None) -> None:
-        self._send = send
+    def __init__(self, announce_all: Callable[[], bool], timer: WindowTimer | None) -> None:
+        self._announce_all = announce_all
         self._timer = timer
         self._state = Condition(Lock())
         self._holds = 0
@@ -84,20 +84,20 @@ class AnnounceWindow:
         self._sending = False
         self._closed = False
 
-    def hold(self) -> None:
-        """Only count changes until ``release``."""
+    def hold_announces(self) -> None:
+        """Only count changes until ``release_announces``."""
 
         with self._state:
             self._holds += 1
 
-    def release(self) -> None:
+    def release_announces(self) -> None:
         with self._state:
             self._holds -= 1
             if self._open or not self._begin_locked():
                 return
-        self._run()
+        self._announce_until_settled()
 
-    def request(self, *, repeat: bool = False) -> None:
+    def note_change(self, *, repeat: bool = False) -> None:
         """Announce a change; ``repeat`` sends once more when the window ends."""
 
         with self._state:
@@ -105,9 +105,9 @@ class AnnounceWindow:
             self._repeat = self._repeat or repeat
             if self._open or not self._begin_locked():
                 return
-        self._run()
+        self._announce_until_settled()
 
-    def close(self, timeout: float = _CLOSE_WAIT_SECONDS) -> bool:
+    def close_window(self, timeout: float = _CLOSE_WAIT_SECONDS) -> bool:
         """Refuse further sends and wait for the one in progress."""
 
         with self._state:
@@ -125,10 +125,10 @@ class AnnounceWindow:
         self._repeating, self._repeat = self._repeat, False
         return True
 
-    def _run(self) -> None:
+    def _announce_until_settled(self) -> None:
         while True:
             try:
-                sent = self._send()
+                sent = self._announce_all()
             except Exception:  # noqa: BLE001 - a send that raises is a failed send
                 sent = False
             with self._state:
@@ -163,7 +163,7 @@ class AnnounceWindow:
             self._open = False
             if not self._begin_locked():
                 return
-        self._run()
+        self._announce_until_settled()
 
 
 class RuntimeBinding:
@@ -178,18 +178,18 @@ class RuntimeBinding:
         self._unbound: dict[str, str] = {}
 
     def _request_announce(self, *, repeat: bool = False) -> None:
-        self._announce_window.request(repeat=repeat)
+        self._announce_window.note_change(repeat=repeat)
 
     def _announce_all(self) -> bool:
         """Send the bound spaces now; answer whether the announce went out."""
 
         with self._resource_lock:
-            session = self._session
-            if self._closing or session is None:
+            transport = self._session
+            if self._closing or transport is None:
                 return True
         try:
             self._announce_event("announce.broadcast", node=self.node_id)
-            session.put(
+            transport.put(
                 KeySpace().orgfs_announce(self.node_id),
                 announce_payload(self.node_id, self._announcement_spaces()),
             )

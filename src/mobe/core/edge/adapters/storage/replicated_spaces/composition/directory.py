@@ -574,7 +574,7 @@ class RuntimeDirectory:
         if holder_candidates is not None:
             self._holder_candidates = holder_candidates
         self._sync_after_presence = observe_supplier_online is not None
-        self._announce_window.hold()
+        self._announce_window.hold_announces()
         try:
             self._start_directory_ingress()
             self._announce_registration = session.subscribe(
@@ -590,7 +590,7 @@ class RuntimeDirectory:
                 )
             self._bind_spaces(() if bind_first is None else bind_first())
         finally:
-            self._announce_window.release()
+            self._announce_window.release_announces()
         if observe_supplier_online is not None:
             # Subscribe after restored meshes exist. The committed projection
             # is replayed at binding, covering presence settled during startup.
