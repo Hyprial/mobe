@@ -368,11 +368,29 @@ class StateCommit:
             self._recover_after_failure(space, registry, buffer.touched)
             return self._commit_error(exc)
         doc_ids = [doc_id for doc_id, _update in batch.appends]
-        registry.refresh_vectors(doc_ids)
-        registry.forget_vectors(list(batch.deletes))
-        self._defer_publication(space, registry, buffer.local_appends())
-        self._maybe_compact(registry, doc_ids)
+        try:
+            registry.refresh_vectors(doc_ids)
+            registry.forget_vectors(list(batch.deletes))
+        except BaseException as exc:
+            self._log_after_commit(space, "vectors", exc)
+            try:
+                self._recover_after_failure(space, registry, tuple(doc_ids))
+                registry.forget_vectors(list(batch.deletes))
+            except BaseException as error:
+                registry.broken = True
+                self._log_after_commit(space, "recovery", error)
+        try:
+            self._defer_publication(space, registry, buffer.local_appends())
+            self._maybe_compact(registry, doc_ids)
+        except BaseException as exc:
+            self._log_after_commit(space, "publication", exc)
         return None
+
+    def _log_after_commit(self, space: _Space, step: str, error: BaseException) -> None:
+        self._log(
+            "error", "orgfs.state.after-commit-failed",
+            spaceId=space.info.space_id, step=step, error=str(error) or type(error).__name__,
+        )
 
     def _stored_text(self, registry: DocRegistry, doc_id: str) -> str | None:
         try:

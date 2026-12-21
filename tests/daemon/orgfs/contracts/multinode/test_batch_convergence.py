@@ -42,9 +42,9 @@ def test_a_batch_with_local_files_and_a_remote_update_converges_after_reopen(
     facade = owner.facade
     real_run_batch = facade._run_batch
 
-    def spy(space, members):
+    def spy(space, members, answers):
         batches.append([type(command.operation).__name__ for command in members])
-        return real_run_batch(space, members)
+        return real_run_batch(space, members, answers)
 
     facade._run_batch = spy
     gate = Gate(facade, space_id)

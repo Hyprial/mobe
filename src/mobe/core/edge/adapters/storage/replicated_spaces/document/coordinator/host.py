@@ -216,7 +216,7 @@ class StateDispatch:
         finally:
             try:
                 self._publish_snapshots(space_id, registry, operation)
-            except Exception as exc:
+            except BaseException as exc:
                 registry.snapshots = {}
                 self._log("warn", "orgfs.snapshots.publish-failed", spaceId=space_id, error=str(exc))
             finally:
