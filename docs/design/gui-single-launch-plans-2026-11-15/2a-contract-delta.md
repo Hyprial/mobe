@@ -1,5 +1,7 @@
 # 2a contract delta for the Python host implementer
 
+> **状态**　[本机 GUI 会话不按时间过期](../../reference/decisions.md#d-gui-session-no-expiry)取代下文关于 `sessionTtl`、会话 `expiresAt` 计算和 cookie `Max-Age` 的条目。其余条目保留。
+
 Source of truth: `contract/gui-session/README.md` (section numbers below) and `gui-session.v1.json`.
 Suites (all in `gui/tests/daemon-request-host/`): `A` = `conformance-admission.ts`, `S` = `conformance-session.ts`,
 `R` = `conformance-relay.ts` (plain modules registered from `host.test.ts`, which owns the single upstream listener and
