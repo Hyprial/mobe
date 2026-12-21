@@ -144,15 +144,19 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 self._active_handler = handler
             return handler
 
-        self._cell = actor_host.spawn(
-            ActorSpec(
-                name="delivery-custody",
-                handler_factory=factory,
-                mailbox_capacity=mailbox_capacity,
-                supervision_profile=STATE_AUTHORITY,
-                undelivered_sink=self._undelivered,
+        try:
+            self._cell = actor_host.spawn(
+                ActorSpec(
+                    name="delivery-custody",
+                    handler_factory=factory,
+                    mailbox_capacity=mailbox_capacity,
+                    supervision_profile=STATE_AUTHORITY,
+                    undelivered_sink=self._undelivered,
+                )
             )
-        )
+        except BaseException:
+            self._io_worker.drain(1.0)
+            raise
         self._handle: ActorHandle = self._cell.handle
 
     def _undelivered(self, command: object, reason: str) -> None:

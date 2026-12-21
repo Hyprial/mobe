@@ -11,6 +11,7 @@ import pytest
 from mobe.core.domain.messaging.alarm import Alarm
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.actor import (
+    DeliveryCustodyCoordinator,
     DeliveryIoWorker,
     DispatchIoFailed,
     DispatchIoKind,
@@ -287,3 +288,22 @@ def test_four_retained_results_hold_other_recipients_until_accepted(bench):
     assert "later:other" not in bench.effects
     bench.accepting = True
     eventually(lambda: bench.offered("later") == 1)
+
+
+def test_a_failed_actor_start_keeps_its_error_and_leaves_no_worker(tmp_path, actor_host):
+    class Host:
+        def __getattr__(self, name):
+            return getattr(actor_host, name)
+
+        def spawn(self, _spec):
+            raise RuntimeError("actor start failed")
+
+    def workers():
+        return sum(thread.name.startswith(_THREADS) for thread in threading.enumerate())
+
+    before = workers()
+    with pytest.raises(RuntimeError, match="actor start failed"):
+        DeliveryCustodyCoordinator(
+            tmp_path / "inbox.sqlite3", SimpleNamespace(), SimpleNamespace(), actor_host=Host()
+        )
+    assert workers() == before
