@@ -264,7 +264,7 @@ def test_lane_overload_emits_event_and_counter():
 def test_query_pool_overload_emits_event_and_counter():
     endpoint = _endpoint()
     listener = _transport(listen=[endpoint])
-    events: list[str] = []
+    overflow = threading.Event()
     started = threading.Event()
     release = threading.Event()
     started_count = 0
@@ -279,7 +279,11 @@ def test_query_pool_overload_emits_event_and_counter():
         release.wait(5)
         return b"reply"
 
-    listener.set_event_sink(lambda name, _fields: events.append(name))
+    def observe(name, _fields):
+        if name == "zenoh.queryable.overflow":
+            overflow.set()
+
+    listener.set_event_sink(observe)
     registration = listener.declare_queryable(
         "mobe/v1/org/request/node", handler, 31
     )
@@ -296,14 +300,8 @@ def test_query_pool_overload_emits_event_and_counter():
         for thread in threads:
             thread.start()
         assert started.wait(5)
-        deadline = time.monotonic() + 5
-        while (
-            listener.callback_overflow_count() == 0
-            and time.monotonic() < deadline
-        ):
-            time.sleep(0.01)
+        assert overflow.wait(5)
         assert listener.callback_overflow_count() > 0
-        assert "zenoh.queryable.overflow" in events
     finally:
         release.set()
         for thread in threads:

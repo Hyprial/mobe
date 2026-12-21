@@ -1,4 +1,6 @@
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -7,23 +9,58 @@ use crate::session::{Registration, Session, ZenohSession};
 use crate::{QueryHandler, QueryableHandler, TransportError, TransportResult, TransportSample};
 
 const QUERY_WORKER_COUNT: usize = 4;
-const QUERY_QUEUE_CAPACITY: usize = 256;
+const QUERY_QUEUE_CAPACITY: usize = 512;
+const QUERY_HANDLER_CAPACITY: usize = 256;
 
 type SingleHandler = Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
 type MultiHandler =
     Arc<dyn Fn(&str, Option<&[u8]>) -> TransportResult<Vec<(String, Vec<u8>)>> + Send + Sync>;
 
-enum QueryTask {
-    Single {
-        query: zenoh::query::Query,
-        handler: SingleHandler,
-        events: crate::events::EventRecorder,
-    },
-    Multi {
-        query: zenoh::query::Query,
-        handler: MultiHandler,
-        events: crate::events::EventRecorder,
-    },
+#[derive(Clone)]
+enum Handler {
+    Single(SingleHandler),
+    Multi(MultiHandler),
+}
+
+struct HandlerPlace(Arc<AtomicUsize>);
+
+impl HandlerPlace {
+    fn acquire(outstanding: &Arc<AtomicUsize>) -> Option<Self> {
+        outstanding
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < QUERY_HANDLER_CAPACITY).then_some(count + 1)
+            })
+            .ok()?;
+        Some(Self(Arc::clone(outstanding)))
+    }
+}
+
+impl Drop for HandlerPlace {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+struct QueryTask {
+    query: zenoh::query::Query,
+    handler: Handler,
+    events: crate::events::EventRecorder,
+    place: HandlerPlace,
+}
+
+impl QueryTask {
+    fn process(self) {
+        let Self {
+            query,
+            handler,
+            events,
+            place: _place,
+        } = self;
+        match handler {
+            Handler::Single(handler) => process_single(query, handler, events),
+            Handler::Multi(handler) => process_multi(query, handler, events),
+        }
+    }
 }
 
 pub(crate) struct QueryPool {
@@ -102,16 +139,7 @@ impl QueryPool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn query_pool_shutdown_joins_workers() {
-        let pool = QueryPool::new().unwrap();
-        assert!(pool.shutdown(Duration::from_secs(1)));
-        assert!(pool.shutdown(Duration::from_secs(1)));
-    }
-}
+mod tests;
 
 fn query_worker(receiver: Arc<Mutex<Receiver<QueryTask>>>) {
     loop {
@@ -120,19 +148,51 @@ fn query_worker(receiver: Arc<Mutex<Receiver<QueryTask>>>) {
             Err(_) => return,
         };
         match task {
-            Ok(QueryTask::Single {
-                query,
-                handler,
-                events,
-            }) => process_single(query, handler, events),
-            Ok(QueryTask::Multi {
-                query,
-                handler,
-                events,
-            }) => process_multi(query, handler, events),
+            Ok(task) => task.process(),
             Err(_) => return,
         }
     }
+}
+
+fn declare_handler(
+    session: &ZenohSession,
+    key_expr: &str,
+    handler: Handler,
+) -> TransportResult<Registration> {
+    use zenoh::Wait;
+
+    let sender = session.query_pool.sender()?;
+    let outstanding = Arc::new(AtomicUsize::new(0));
+    let overflow_count = Arc::clone(&session.overflow_count);
+    let events = session.events.clone();
+    let overflow_key = key_expr.to_owned();
+    let queryable = session
+        .session
+        .declare_queryable(key_expr)
+        .complete(true)
+        .callback(move |query| {
+            if let Some(place) = HandlerPlace::acquire(&outstanding) {
+                let task = QueryTask {
+                    query,
+                    handler: handler.clone(),
+                    events: events.clone(),
+                    place,
+                };
+                match sender.try_send(task) {
+                    Ok(()) | Err(TrySendError::Disconnected(_)) => return,
+                    Err(TrySendError::Full(task)) => drop(task),
+                }
+            } else {
+                drop(query);
+            }
+            overflow_count.fetch_add(1, Ordering::Relaxed);
+            events.record_query_overflow(&overflow_key);
+        })
+        .wait()
+        .map_err(|error| TransportError::Native(error.to_string()))?;
+    Ok(Registration::with_close_action(move || {
+        let _ = queryable.undeclare().wait();
+    }))
 }
 
 struct QueryGuard {
@@ -202,8 +262,8 @@ fn process_single(
 
     let mut guard = QueryGuard::new(query, events);
     let reply_key = guard.query().key_expr().as_str().to_owned();
-    match handler(&reply_key) {
-        Ok(Some(payload)) => {
+    match catch_unwind(AssertUnwindSafe(|| handler(&reply_key))) {
+        Ok(Ok(Some(payload))) => {
             if guard
                 .query()
                 .reply(reply_key, payload)
@@ -216,8 +276,8 @@ fn process_single(
                 fail_query(&mut guard);
             }
         }
-        Ok(None) => guard.finish(),
-        Err(_) => fail_query(&mut guard),
+        Ok(Ok(None)) => guard.finish(),
+        Ok(Err(_)) | Err(_) => fail_query(&mut guard),
     }
 }
 
@@ -234,9 +294,9 @@ fn process_multi(
         .query()
         .payload()
         .map(|value| value.to_bytes().to_vec());
-    let replies = match handler(&query_key, payload.as_deref()) {
-        Ok(replies) => replies,
-        Err(_) => {
+    let replies = match catch_unwind(AssertUnwindSafe(|| handler(&query_key, payload.as_deref()))) {
+        Ok(Ok(replies)) => replies,
+        Ok(Err(_)) | Err(_) => {
             fail_query(&mut guard);
             return;
         }
@@ -393,36 +453,7 @@ impl Session for ZenohSession {
         handler: QueryableHandler,
         _generation: u64,
     ) -> TransportResult<Registration> {
-        use std::sync::atomic::Ordering;
-        use zenoh::Wait;
-
-        let handler: SingleHandler = handler.into();
-        let sender = self.query_pool.sender()?;
-        let overflow_count = Arc::clone(&self.overflow_count);
-        let events = self.events.clone();
-        let overflow_key = key_expr.to_owned();
-        let queryable = self
-            .session
-            .declare_queryable(key_expr)
-            .complete(true)
-            .callback(move |query| {
-                let task = QueryTask::Single {
-                    query,
-                    handler: Arc::clone(&handler),
-                    events: events.clone(),
-                };
-                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(task) {
-                    overflow_count.fetch_add(1, Ordering::Relaxed);
-                    events.record_overflow(crate::TransportEvent::QueryableOverflow, &overflow_key);
-                }
-            })
-            .wait()
-            .map_err(|error| TransportError::Native(error.to_string()))?;
-        Ok(Registration::with_close_action(move || {
-            use zenoh::Wait;
-
-            let _ = queryable.undeclare().wait();
-        }))
+        declare_handler(self, key_expr, Handler::Single(handler.into()))
     }
 
     fn declare_query_handler(
@@ -431,36 +462,7 @@ impl Session for ZenohSession {
         handler: QueryHandler,
         _generation: u64,
     ) -> TransportResult<Registration> {
-        use std::sync::atomic::Ordering;
-        use zenoh::Wait;
-
-        let handler: MultiHandler = handler.into();
-        let sender = self.query_pool.sender()?;
-        let overflow_count = Arc::clone(&self.overflow_count);
-        let events = self.events.clone();
-        let overflow_key = key_expr.to_owned();
-        let queryable = self
-            .session
-            .declare_queryable(key_expr)
-            .complete(true)
-            .callback(move |query| {
-                let task = QueryTask::Multi {
-                    query,
-                    handler: Arc::clone(&handler),
-                    events: events.clone(),
-                };
-                if let Err(std::sync::mpsc::TrySendError::Full(_)) = sender.try_send(task) {
-                    overflow_count.fetch_add(1, Ordering::Relaxed);
-                    events.record_overflow(crate::TransportEvent::QueryableOverflow, &overflow_key);
-                }
-            })
-            .wait()
-            .map_err(|error| TransportError::Native(error.to_string()))?;
-        Ok(Registration::with_close_action(move || {
-            use zenoh::Wait;
-
-            let _ = queryable.undeclare().wait();
-        }))
+        declare_handler(self, key_expr, Handler::Multi(handler.into()))
     }
 
     fn get_liveliness(

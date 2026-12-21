@@ -1,0 +1,277 @@
+use std::sync::mpsc::{channel, Sender};
+
+use zenoh::handlers::FifoChannelHandler;
+use zenoh::query::Reply;
+use zenoh::sample::Locality;
+use zenoh::Wait;
+
+use super::*;
+use crate::{TransportConfig, TransportEvent};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+type Replies = FifoChannelHandler<Reply>;
+
+fn open_session() -> ZenohSession {
+    let config = TransportConfig {
+        listen: vec!["tcp/127.0.0.1:0".to_owned()],
+        ..TransportConfig::default()
+    };
+    let config = zenoh::Config::from_json5(&config.to_json5().unwrap()).unwrap();
+    ZenohSession {
+        session: zenoh::open(config).wait().unwrap(),
+        overflow_count: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        events: crate::events::EventRecorder::default(),
+        callback_lanes: Arc::new(crate::lanes::CallbackLanes::new().unwrap()),
+        query_pool: Arc::new(QueryPool::new().unwrap()),
+        link_counters: Mutex::new(crate::LinkCounters::default()),
+    }
+}
+
+fn submit(session: &zenoh::Session, key: &str) -> Replies {
+    session
+        .get(key)
+        .allowed_destination(Locality::SessionLocal)
+        .timeout(WAIT)
+        .wait()
+        .unwrap()
+}
+
+fn expect_reply(replies: Replies) {
+    let reply = replies.recv_timeout(WAIT).unwrap().unwrap();
+    let sample = reply.into_result().unwrap();
+    assert_eq!(sample.payload().to_bytes().as_ref(), b"ok");
+}
+
+fn expect_drop(replies: Replies) {
+    assert!(
+        replies.recv_timeout(WAIT).is_err(),
+        "expected a drop without reply"
+    );
+}
+
+fn expect_handler_failure(replies: Replies) {
+    let reply = replies.recv_timeout(WAIT).unwrap().unwrap();
+    let error = reply.into_result().unwrap_err();
+    assert_eq!(error.payload().to_bytes().as_ref(), b"QUERY_HANDLER_FAILED");
+}
+
+struct HeldQueries {
+    release: Sender<()>,
+    replies: Vec<Replies>,
+    _registration: Registration,
+}
+
+impl HeldQueries {
+    fn release(self) {
+        drop(self.release);
+        for reply in self.replies {
+            expect_reply(reply);
+        }
+    }
+}
+
+fn hold_workers(session: &mut ZenohSession, count: usize) -> HeldQueries {
+    let (entered, started) = channel();
+    let (release, held) = channel::<()>();
+    let held = Mutex::new(held);
+    let registration = session
+        .declare_queryable(
+            "held",
+            Box::new(move |_| {
+                entered.send(()).unwrap();
+                let _ = held.lock().unwrap().recv();
+                Ok(Some(b"ok".to_vec()))
+            }),
+            0,
+        )
+        .unwrap();
+    let replies = (0..count)
+        .map(|_| submit(&session.session, "held"))
+        .collect();
+    for _ in 0..count {
+        started.recv_timeout(WAIT).unwrap();
+    }
+    HeldQueries {
+        release,
+        replies,
+        _registration: registration,
+    }
+}
+
+#[test]
+fn query_pool_shutdown_joins_workers() {
+    let pool = QueryPool::new().unwrap();
+    assert!(pool.shutdown(Duration::from_secs(1)));
+    assert!(pool.shutdown(Duration::from_secs(1)));
+}
+
+#[test]
+fn flooded_handler_has_256_outstanding_and_leaves_room_for_another_handler() {
+    let mut session = open_session();
+    let held = hold_workers(&mut session, 3);
+    let (entered, started) = channel();
+    let (release, blocked) = channel::<()>();
+    let blocked = Mutex::new(blocked);
+    let mut registration = session
+        .declare_queryable(
+            "flood/**",
+            Box::new(move |key| {
+                if key == "flood/blocked" {
+                    entered.send(()).unwrap();
+                    let _ = blocked.lock().unwrap().recv();
+                }
+                Ok(Some(b"ok".to_vec()))
+            }),
+            0,
+        )
+        .unwrap();
+    let _other = session
+        .declare_query_handler(
+            "other",
+            Box::new(|key, _| Ok(vec![(key.to_owned(), b"ok".to_vec())])),
+            0,
+        )
+        .unwrap();
+    let first = submit(&session.session, "flood/blocked");
+    started.recv_timeout(WAIT).unwrap();
+    let backlog: Vec<_> = (0..255)
+        .map(|_| submit(&session.session, "flood/queued"))
+        .collect();
+    let rejected = submit(&session.session, "flood/queued");
+    let other = submit(&session.session, "other");
+    assert_eq!(session.callback_overflow_count(), 1);
+    expect_drop(rejected);
+    registration.close();
+    registration.close();
+    held.release();
+    expect_reply(other);
+    drop(release);
+    expect_reply(first);
+    for reply in backlog {
+        expect_reply(reply);
+    }
+    session.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn two_flooded_handlers_fill_exactly_512_queued_queries() {
+    let mut session = open_session();
+    let held = hold_workers(&mut session, 4);
+    let _first = session
+        .declare_query_handler(
+            "first",
+            Box::new(|key, _| Ok(vec![(key.to_owned(), b"ok".to_vec())])),
+            0,
+        )
+        .unwrap();
+    let _second = session
+        .declare_queryable("second", Box::new(|_| Ok(Some(b"ok".to_vec()))), 0)
+        .unwrap();
+    let _third = session
+        .declare_queryable("third", Box::new(|_| Ok(Some(b"ok".to_vec()))), 0)
+        .unwrap();
+    let backlog: Vec<_> = ["first", "second"]
+        .into_iter()
+        .flat_map(|key| {
+            (0..256)
+                .map(|_| submit(&session.session, key))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(session.query_status(), vec![(4, 512)]);
+    assert_eq!(session.callback_overflow_count(), 0);
+    expect_drop(submit(&session.session, "third"));
+    assert_eq!(session.callback_overflow_count(), 1);
+    held.release();
+    for reply in backlog {
+        expect_reply(reply);
+    }
+
+    let held = hold_workers(&mut session, 4);
+    let retry: Vec<_> = (0..256)
+        .map(|_| submit(&session.session, "third"))
+        .collect();
+    assert_eq!(session.callback_overflow_count(), 1);
+    held.release();
+    for reply in retry {
+        expect_reply(reply);
+    }
+    session.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn overflow_reporting_does_not_wait_for_the_event_sink() {
+    let mut session = open_session();
+    let held = hold_workers(&mut session, 4);
+    let _registration = session
+        .declare_queryable("flood", Box::new(|_| Ok(Some(b"ok".to_vec()))), 0)
+        .unwrap();
+    let (entered, started) = channel();
+    let (release, blocked) = channel::<()>();
+    let blocked = Mutex::new(blocked);
+    session.set_event_sink(Arc::new(move |event| {
+        if event == TransportEvent::QueryableOverflow {
+            entered.send(()).unwrap();
+            let _ = blocked.lock().unwrap().recv();
+        }
+    }));
+    let backlog: Vec<_> = (0..256)
+        .map(|_| submit(&session.session, "flood"))
+        .collect();
+    let (finished, returned) = channel();
+    let native = session.session.clone();
+    let request = thread::spawn(move || finished.send(submit(&native, "flood")).unwrap());
+    started.recv_timeout(WAIT).unwrap();
+    let result = returned.recv_timeout(Duration::from_secs(2));
+    drop(release);
+    request.join().unwrap();
+    expect_drop(result.expect("query dispatch waited on the overflow event sink"));
+    held.release();
+    for reply in backlog {
+        expect_reply(reply);
+    }
+    session.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn error_and_panic_return_handler_places_and_leave_workers_available() {
+    let mut session = open_session();
+    let _single = session
+        .declare_queryable(
+            "single/**",
+            Box::new(|key| match key {
+                "single/error" => Err(TransportError::Native("handler error".to_owned())),
+                "single/panic" => panic!("single handler panic"),
+                _ => Ok(Some(b"ok".to_vec())),
+            }),
+            0,
+        )
+        .unwrap();
+    let _multi = session
+        .declare_query_handler(
+            "multi/**",
+            Box::new(|key, _| match key {
+                "multi/error" => Err(TransportError::Native("handler error".to_owned())),
+                "multi/panic" => panic!("multi handler panic"),
+                _ => Ok(vec![(key.to_owned(), b"ok".to_vec())]),
+            }),
+            0,
+        )
+        .unwrap();
+    for handler in ["single", "multi"] {
+        for failure in ["error", "panic"] {
+            let key = format!("{handler}/{failure}");
+            for _ in 0..256 {
+                expect_handler_failure(submit(&session.session, &key));
+            }
+            expect_reply(submit(&session.session, &format!("{handler}/ok")));
+        }
+    }
+    assert_eq!(
+        session.event_count(TransportEvent::QueryableCallbackFailed),
+        1024
+    );
+    assert_eq!(session.callback_overflow_count(), 0);
+    session.close(Some(WAIT)).unwrap();
+}
