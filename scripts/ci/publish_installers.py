@@ -11,17 +11,18 @@ import sys
 from r2_upload import Object, PUBLIC_BASE, R2, publish_objects, signed_put, verify_public
 
 __all__ = ["publish", "check_drift", "installer_objects", "INSTALLER_KEYS", "signed_put"]
+TEXT = "text/plain; charset=utf-8"
 INSTALLER_KEYS = frozenset({"install.sh", "install.sh.sha256", "install.ps1", "install.ps1.sha256"})
 
 
 def installer_objects(root: Path) -> list[Object]:
     objects = []
-    for name, content_type in (("install.sh", "text/x-shellscript"), ("install.ps1", "text/plain")):
+    for name in ("install.sh", "install.ps1"):
         body = (root / name).read_bytes()
         if not body:
             raise RuntimeError(f"Empty installer: {name}")
         checksum = f"{hashlib.sha256(body).hexdigest()}  {name}\n".encode("ascii")
-        objects.extend((Object(name, body, content_type), Object(name + ".sha256", checksum, "text/plain")))
+        objects.extend((Object(name, body, TEXT), Object(name + ".sha256", checksum, TEXT)))
     return objects
 
 

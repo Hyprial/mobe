@@ -4,16 +4,18 @@
  *   conversation, so they never disagree on which Agent is main. The store is keyed by the connection's
  *   `AgentsApi` and the session actor and generation, so a principal change or relogin reads afresh even when
  *   the connection keeps its `AgentsApi`.
- * - A new subscriber (for example the main Agent's conversation opening after its 运行 settings changed) reads
- *   again; while anything is subscribed the list is re-read every ten seconds when the page is visible.
- * - For a main Agent without a preferred harness the same refresh reads its cell (`agent.cell.get` by agent id) to
- *   decide the harness prompt; a failed cell read only withholds the prompt.
+ * - The rows come from the agents feature's shared directory store (#1544), which rereads on the daemon's change
+ *   notices; this store has no timer. Without notices it asks for the ten-second poll it always had.
+ * - A new subscriber (for example the main Agent's conversation opening after its 运行 settings changed) reads again.
+ * - For a main Agent without a preferred harness each directory answer also reads its cell (`agent.cell.get` by agent
+ *   id) to decide the harness prompt; a failed cell read only withholds the prompt. An answer that arrives during a
+ *   cell read is taken up after it, so the last answer always wins.
  * - A failed first read is an error the slot can retry. A failed later read keeps the last good answer.
  * - Without the `agent.list` port, or without a trusted session, the state is `unavailable`.
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
-import type { AgentsApi } from '../../../agents';
+import { agentDirectoryOf, type AgentDirectoryStore, type AgentsApi } from '../../../agents';
 import { mainAgentOf, mainRowOf, type MainAgent } from './main-agent';
 
 export type MainAgentState =
@@ -32,56 +34,53 @@ const LOADING: MainAgentState = { status: 'loading' };
 class MainAgentStore {
   private state: MainAgentState = LOADING;
   private readonly listeners = new Set<() => void>();
-  private reading: Promise<void> | null = null;
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private refreshing: Promise<void> | null = null;
+  private deriving = false;
+  private seen: unknown;
+  private leave: (() => void) | undefined;
 
-  constructor(private readonly api: AgentsApi) {}
-
-  private async read(): Promise<MainAgentState> {
-    const rows = await this.api.list!();
-    const row = mainRowOf(rows);
-    if (!row) return { status: 'missing' };
-    const cell = !row.preferredHarness && row.agentId && this.api.cellGet
-      ? await this.api.cellGet(row.agentId).then(result => result.cell, () => null)
-      : null;
-    const agent = mainAgentOf(rows, cell);
-    return agent ? { status: 'ready', agent } : { status: 'missing' };
-  }
+  constructor(private readonly api: AgentsApi, private readonly directory: AgentDirectoryStore) {}
 
   getSnapshot = () => this.state;
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
+    if (this.listeners.size === 1) this.leave = this.directory.subscribe(this.take, POLL_MS);
     return () => {
-      this.listeners.delete(listener);
-      if (!this.listeners.size) clearTimeout(this.timer);
+      if (this.listeners.delete(listener) && !this.listeners.size) this.leave?.();
     };
   };
 
-  refresh = (): Promise<void> => {
-    if (this.reading) return this.reading;
-    clearTimeout(this.timer);
-    this.reading = this.read().then(next => this.set(next), () => {
-      if (this.state.status !== 'ready') this.set({ status: 'error' });
-    }).finally(() => {
-      this.reading = null;
-      this.schedule();
-    });
-    return this.reading;
-  };
+  refresh = (): Promise<void> => this.refreshing ??= this.directory.refresh().finally(() => { this.refreshing = null; });
 
   retry = () => {
     if (this.state.status !== 'ready') this.set(LOADING);
     void this.refresh();
   };
 
-  private schedule() {
-    clearTimeout(this.timer);
-    if (!this.listeners.size) return;
-    this.timer = setTimeout(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') this.schedule();
-      else void this.refresh();
-    }, POLL_MS);
+  private take = () => { void this.derive(); };
+
+  private async derive(): Promise<void> {
+    if (this.deriving) return;
+    this.deriving = true;
+    try {
+      for (let answer = this.directory.getSnapshot(); answer !== this.seen; answer = this.directory.getSnapshot()) {
+        this.seen = answer;
+        if (answer.status === 'loading') continue;
+        if (answer.error !== undefined) {
+          if (this.state.status !== 'ready') this.set({ status: 'error' });
+          continue;
+        }
+        const row = mainRowOf(answer.rows);
+        const cell = row && !row.preferredHarness && row.agentId && this.api.cellGet
+          ? await this.api.cellGet(row.agentId).then(result => result.cell, () => null)
+          : null;
+        const agent = mainAgentOf(answer.rows, cell);
+        this.set(agent ? { status: 'ready', agent } : { status: 'missing' });
+      }
+    } finally {
+      this.deriving = false;
+    }
   }
 
   private set(next: MainAgentState) {
@@ -96,13 +95,14 @@ class MainAgentStore {
 const STORES = new WeakMap<AgentsApi, Map<string, MainAgentStore>>();
 
 function storeOf(api: AgentsApi | undefined, session: string): MainAgentStore | undefined {
-  if (!api?.list) return undefined;
+  const directory = agentDirectoryOf(api);
+  if (!api || !directory) return undefined;
   let sessions = STORES.get(api);
   if (!sessions) STORES.set(api, (sessions = new Map()));
   let store = sessions.get(session);
   if (!store) {
     sessions.clear();
-    sessions.set(session, (store = new MainAgentStore(api)));
+    sessions.set(session, (store = new MainAgentStore(api, directory)));
   }
   return store;
 }

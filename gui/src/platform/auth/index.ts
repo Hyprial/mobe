@@ -153,6 +153,16 @@ export function createNativeAuthClient(capability: AuthClient): AuthClient {
 export type AuthorizationOpener = (url: string) => Promise<AuthOpenResult>;
 
 /**
+ * The desktop shell's request to start the GUI host again (#1683), or undefined
+ * in a plain browser and in a shell without it. The shell replaces this page.
+ */
+export function nativeRelaunch(scope: unknown = globalThis): (() => void) | undefined {
+  const shell = (scope as { readonly mobeNativeShell?: unknown } | null)?.mobeNativeShell;
+  const relaunch = (shell as { readonly relaunch?: unknown } | null | undefined)?.relaunch;
+  return typeof relaunch === 'function' ? () => { relaunch.call(shell); } : undefined;
+}
+
+/**
  * The desktop shell's injected opener (`window.mobeNativeShell`), or undefined in
  * a plain browser. Presence is the only native signal; every answer is normalized.
  */

@@ -37,6 +37,7 @@ on:
       - 'sidecar/mobe-tailcat/go.sum'
       - 'scripts/ci/*mobile*'
       - 'scripts/build/build-tailcat-mobile.sh'
+      - 'scripts/build/android-package/**'
       - 'scripts/build/package-android-apk.sh'
       - 'scripts/build/package-ios-app.sh'
       - 'scripts/build/ios-package/**'

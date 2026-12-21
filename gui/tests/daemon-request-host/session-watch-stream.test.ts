@@ -6,6 +6,8 @@
 // receipt hand off to the handshake on a 0 ms timer, after the receipt.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { connectBrowserBackend, watchBrowserSession } from '../../src/app/backend';
+import { agentChanges } from '../../src/app/backend/connection';
+import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
 
 const ORIGIN = 'http://127.0.0.1:4173';
 const DIGEST = 'sha256:catalog';
@@ -127,6 +129,17 @@ it('(a) reads session status zero times over 90 s idle while the stream is open'
   expect(h.statusReads()).toBe(0);
   expect(changing).not.toHaveBeenCalled();
   expect(failed).not.toHaveBeenCalled();
+});
+
+it('opens one stream per page load and asks for agents frames from the start (#1544)', async () => {
+  const h = harness();
+  const { initial } = await start(h);
+  createConnectedGuiCapabilities(initial.connection);
+  const stop = agentChanges(initial.connection)!(vi.fn());
+  await vi.advanceTimersByTimeAsync(1000);
+  const bodies = h.fetcher.mock.calls.filter(([url]) => String(url).endsWith('/daemon.subscribe')).map(([, init]) => init?.body);
+  expect(bodies).toEqual(['{"agents":true}']);
+  stop();
 });
 
 it.each(['refused', 'disconnected'] as const)('(b) a %s stream end costs exactly one status read', async reply => {
