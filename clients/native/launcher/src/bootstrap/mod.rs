@@ -1,9 +1,10 @@
 //! Shared-install bootstrap policy and fixed offline-seed first-install invocation.
 //!
 //! A missing receipt verifies the outer macOS app signature and starts the
-//! embedded repository installer in `--local-seed` mode with the stable track
-//! and a sanitized environment. The service readiness response belongs to the
-//! CLI for the selected home.
+//! embedded repository installer in `--local-seed` mode with a sanitized
+//! environment; the installer takes the track from the verified seed manifest.
+//! Other platforms run the online installer on the stable track. The service
+//! readiness response belongs to the CLI for the selected home.
 
 mod process;
 pub(crate) mod receipt;
@@ -31,6 +32,7 @@ pub(crate) const INSTALLER_PROGRAM: &str = "/bin/sh";
 pub(crate) const INSTALLER_ARGS: &[&str] = &["-s", "--", "--local-seed"];
 #[cfg(not(target_os = "macos"))]
 pub(crate) const INSTALLER_ARGS: &[&str] = &["-s"];
+#[cfg(not(target_os = "macos"))]
 pub(crate) const FIRST_INSTALL_TRACK: &str = "stable";
 
 pub(crate) struct InstallerInvocation {

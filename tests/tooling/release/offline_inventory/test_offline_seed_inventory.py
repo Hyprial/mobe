@@ -36,7 +36,7 @@ def seed(tmp_path):
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(b"original")
         path.chmod(0o755)
-    inputs = dict(sourceCommit=COMMIT, target="aarch64-apple-darwin", pythonVersion="3.12.16", uvVersion="0.11.7", wheel=NAME)
+    inputs = dict(sourceCommit=COMMIT, target="aarch64-apple-darwin", track="stable", pythonVersion="3.12.16", uvVersion="0.11.7", wheel=NAME)
     (root / "inputs.json").write_text(json.dumps(inputs))
     return root
 
@@ -100,3 +100,33 @@ def test_wrong_host_does_not_materialize(seed, inventory, tmp_path, monkeypatch)
     with pytest.raises(ValueError):
         inventory.materialize(seed, tmp_path / "output")
     assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("track", ["stable", "nightly", "internal"])
+def test_the_sealed_manifest_names_the_seed_track(seed, inventory, track):
+    path = seed / "inputs.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "track": track}))
+    inventory.seal(seed, COMMIT)
+    assert json.loads((seed / "manifest.json").read_text())["track"] == track
+    assert inventory.track(seed) == track
+
+
+@pytest.mark.parametrize("track", [None, "", "beta", "Stable"])
+def test_a_seed_without_a_known_track_is_refused(seed, inventory, track):
+    path = seed / "inputs.json"
+    inputs = {key: value for key, value in json.loads(path.read_text()).items() if key != "track"}
+    if track is not None:
+        inputs["track"] = track
+    path.write_text(json.dumps(inputs))
+    with pytest.raises(ValueError, match="track"):
+        inventory.seal(seed, COMMIT)
+
+
+def test_a_track_changed_after_sealing_fails_verification(seed, inventory):
+    digest = inventory.seal(seed, COMMIT)
+    manifest = seed / "manifest.json"
+    manifest.write_text(manifest.read_text().replace('"track": "stable"', '"track": "internal"'))
+    with pytest.raises(ValueError):
+        inventory.verify(seed, COMMIT, digest)
+    with pytest.raises(ValueError):
+        inventory.track(seed)

@@ -554,15 +554,15 @@ write_bootstrap_manifest() {
     [ -f "${ROOT}/install.sh" ] && [ ! -L "${ROOT}/install.sh" ] || { echo "missing regular installer ${ROOT}/install.sh"; exit 1; }
     commit="$(current_source_commit)"
     installer_sha="$(file_sha256 "${ROOT}/install.sh")"
-    printf '{\n  "sourceCommit": "%s",\n  "track": "stable",\n  "installerSha256": "%s",\n  "target": "aarch64-apple-darwin",\n  "seedSha256": "%s"\n}\n' \
-        "${commit}" "${installer_sha}" "$(file_sha256 "${SEED}/SHA256SUMS")" > "${BOOTSTRAP}.tmp"
+    printf '{\n  "sourceCommit": "%s",\n  "track": "%s",\n  "installerSha256": "%s",\n  "target": "aarch64-apple-darwin",\n  "seedSha256": "%s"\n}\n' \
+        "${commit}" "$(seed_track "${SEED}")" "${installer_sha}" "$(file_sha256 "${SEED}/SHA256SUMS")" > "${BOOTSTRAP}.tmp"
     mv "${BOOTSTRAP}.tmp" "${BOOTSTRAP}"
 }
 
 verify_bootstrap_manifest() {
     local manifest="$1" expected_commit="${2:-}" installer_sha
     [ -f "${manifest}" ] && [ ! -L "${manifest}" ] || { echo "missing regular bootstrap manifest ${manifest}"; return 1; }
-    [ "$(bootstrap_value "${manifest}" track)" = stable ] || { echo "bootstrap manifest track must be stable: ${manifest}"; return 1; }
+    case "$(bootstrap_value "${manifest}" track)" in stable|nightly|internal) ;; *) echo "bootstrap manifest track must be stable, nightly or internal: ${manifest}"; return 1 ;; esac
     installer_sha="$(file_sha256 "${ROOT}/install.sh")"
     [ "$(bootstrap_value "${manifest}" installerSha256)" = "${installer_sha}" ] || { echo "bootstrap manifest installerSha256 does not match install.sh: ${manifest}"; return 1; }
     [ "$(bootstrap_value "${manifest}" target)" = aarch64-apple-darwin ] || return 1

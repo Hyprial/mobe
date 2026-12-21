@@ -264,8 +264,8 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
         sys.exit("bootstrap manifest sourceCommit mismatch")
     if bootstrap.get("target") != "aarch64-apple-darwin" or not re.fullmatch(r"[0-9a-f]{64}", str(bootstrap.get("seedSha256"))):
         sys.exit("bootstrap manifest target or seed digest is invalid")
-    if bootstrap.get("track") != "stable":
-        sys.exit(f"bootstrap manifest track must be stable, got {bootstrap.get('track')!r}")
+    if bootstrap.get("track") != os.environ["MOBE_RELEASE_TRACK"]:
+        sys.exit(f"bootstrap manifest track must be the packaging track {os.environ['MOBE_RELEASE_TRACK']!r}, got {bootstrap.get('track')!r}")
     installer_sha256 = _sha256_file(Path(__file__).resolve().parents[2] / "install.sh")
     if bootstrap.get("installerSha256") != installer_sha256:
         sys.exit("bootstrap manifest installerSha256 does not match the actual install.sh bytes")

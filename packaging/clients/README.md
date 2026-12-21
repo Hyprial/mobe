@@ -82,8 +82,11 @@ Unit and fake-application smoke passes do not change those verdicts.
 | `packaging/clients/verify_runtime.py` | Isolation, daemon and process-cleanup helpers shared with the smoke; non-macOS runtime verification remains separate |
 | `packaging/clients/sign_bundle.py`, `packaging/clients/signing/` | Developer ID signing, notarization, stapling and final-artifact verification |
 
-The bootstrap manifest records `sourceCommit`, stable track, `installerSha256`,
-`target` and `seedSha256`. The last digest covers the exact SHA256SUMS file
+The bootstrap manifest records `sourceCommit`, the packaging track (`stable`,
+`nightly` or `internal`), `installerSha256`, `target` and `seedSha256`. The
+same track is in `offline-seed/inputs.json` and the sealed
+`offline-seed/manifest.json`; packaging and signing refuse a bootstrap manifest
+whose track differs from the seed's. The last digest covers the exact SHA256SUMS file
 inside the app. It binds the expanded files and input provenance to the final
 wheel digests. The receipt records the wheel bytes consumed by uv after the
 nested signing step regenerated RECORD. The original downloaded or built input
@@ -249,8 +252,10 @@ write it.
 1. **Valid receipt.** Use the interpreter from the schema-1 wheel receipt,
    even if the installed version differs from the DMG.
 2. **Missing receipt.** Run the embedded `install.sh` as `/bin/sh -s -- --local-seed <resources>/offline-seed`
-   with stable track, even if uv, managed Python, caches or leftover tool files
-   already exist. The app supplies no force option. The script itself uses
+   even if uv, managed Python, caches or leftover tool files already exist. The
+   shell removes any `MOBE_TRACK` from the installer environment; the installer
+   writes the track that the verified seed manifest names, so an internal or
+   nightly app keeps its track (#1598). The app supplies no force option. The script itself uses
    `uv tool install --force` for the verified wheel, as it does on the CLI.
    After the installer exits successfully, re-read and validate the receipt.
    A failed install or failed post-install validation produces `RETRY_INSTALL`.
