@@ -105,7 +105,14 @@ and phase ends every stream with a terminal `catalog` notice. Each carries one `
 or `heartbeat: true`. Before admission the ordinary error envelope applies. The HTTP 200
 schema describes one event. The first event is `reset` with `reason=open` and `seq=1`.
 Subsequent `history`, `catalog` and `reset` notices have consecutive sequence numbers and
-carry the daemon epoch and phase. `: ping` comments have no sequence number. Read history
+carry the daemon epoch and phase. A subscription that sends the optional boolean `agents: true`
+also receives `agents` notices of exactly `type`, `seq`, `epoch` and `phase` when a row of
+`agent.list` changed; reread `agent.list`. They are non-terminal and coalesced, and carry no
+agent data. Without the parameter, or with `false`, none is sent and the sequence stays
+contiguous, so a decoder that does not know the type is never sent one. Only a caller that
+may use `agent.list` receives them: bootstrap and mobile streams never do, whatever they send.
+The daemon tracks agent changes only while such a subscription is open; the first one waits,
+bounded, for a baseline before its open event. `: ping` comments have no sequence number. Read history
 again after reconnect. A notice never confirms a write. See the [wire and lifecycle rules](../../docs/design/gui-sse-2026-12-18.md).
  Error responses are a typed
 `oneOf` over the method's declared domain codes and their `data` schemas.

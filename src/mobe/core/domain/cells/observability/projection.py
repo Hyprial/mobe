@@ -3,8 +3,10 @@ from collections import OrderedDict
 from hashlib import sha256
 from uuid import uuid4
 
+from mobe.core.runtime.ports import AgentDirectoryNotice, ignore_agent_directory_notice
+
 from .model import RunFacts
-from .reducer import derive_run_state
+from .reducer import derive_run_state, next_transition_ms
 
 
 class RunLedger:
@@ -14,10 +16,13 @@ class RunLedger:
     An authenticated current-state refresh (``agent.member.turn.refresh``) restores
     completeness and replaces the open set; heartbeats and progress events
     cannot. The refresh is observation only: it publishes no turn event and
-    never writes, acks, replies to or reads an inbox row.
+    never writes, acks, replies to or reads an inbox row.  A changed open set or
+    completeness reports to the agent directory (#1543).
     """
 
-    def __init__(self, capacity=1024, producer_capacity=1024):
+    def __init__(self, capacity=1024, producer_capacity=1024,
+                 directory_notice: AgentDirectoryNotice = ignore_agent_directory_notice):
+        self.directory_notice = directory_notice
         self.capacity = capacity
         self.producer_capacity = producer_capacity
         self.retired_producers = set()
@@ -65,6 +70,7 @@ class RunLedger:
         if len(self.rows) > self.capacity:
             self.rows.popitem(last=False)
             self.gap = True
+        self.directory_notice()
 
     def confirm_completed(self, epoch, reports, recorded, monotonic_ms):
         """Close current observations using an acknowledged batch of durable receipts."""
@@ -91,6 +97,7 @@ class RunLedger:
 
         if epoch != self.epoch:
             self.advance_mount(epoch)
+        before = (self.open_runs(), self.authoritative)
         self.refresh_rejection_reason = None
         if producer_epoch in self.retired_producers:
             self.refresh_rejection_reason = "retired_producer"
@@ -137,6 +144,8 @@ class RunLedger:
         cleared = self.gap
         self.gap = False
         self.authoritative = True
+        if before != (self.open_runs(), self.authoritative):
+            self.directory_notice()
         return True, cleared
 
     def open_runs(self):
@@ -181,6 +190,14 @@ class RunProjection:
         self.epoch = uuid4().hex
         self.revision = 0
         self.previous = OrderedDict()
+
+    def deadlines(self, inputs, *, monotonic_ms):
+        """Per actor: ms to the next threshold, and the source and remaining ms of its contact (#1543)."""
+        return {
+            actor: (next_transition_ms(facts, policy, monotonic_ms=monotonic_ms),
+                    None if facts.contact_left_ms is None else (facts.contact_source, facts.contact_left_ms))
+            for actor, (_cell, facts, policy) in inputs.items()
+        }
 
     def publish(self, inputs, *, now_ms, monotonic_ms):
         self.revision += 1

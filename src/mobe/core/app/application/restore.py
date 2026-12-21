@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
 from mobe.kernel import AdmissionResult
 from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
+from mobe.core.app.application.messaging.subscription import notify_agent_directory, start_agent_directory
 from mobe.core.runtime.ports import BoundedCadence
 from mobe.identity import (
     Agent,
@@ -330,6 +331,7 @@ class _RestoreMixin:
             return specs
         policy = policy_projection.policy
         restored: list[HarnessLaunchSpec] = []
+        before = set(self._restore_activity_unknown)
         self._restore_activity_unknown.clear()
         now_ms = self._restore_now_ms()
         for spec in specs:
@@ -435,6 +437,8 @@ class _RestoreMixin:
                 actor=agent.uri, idleAgeMs=idle_age_ms,
                 restoreThresholdMs=policy.threshold_ms,
             )
+        for actor in before ^ self._restore_activity_unknown:
+            notify_agent_directory(self, actor)
         return tuple(restored)
 
     def _legacy_restore_wake_running(self, operation_id, spec):
@@ -840,6 +844,7 @@ class _RestoreMixin:
         self._restore_done.set()
         if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
             subscriptions.catalog_changed()
+            start_agent_directory(self)
         for error in self._cell_reconcile_barrier.open():
             self._log(
                 "warn",

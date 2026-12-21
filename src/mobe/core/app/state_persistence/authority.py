@@ -372,6 +372,10 @@ class StatePersistenceAuthority:
                 while len(self._late_results) > self._completion_capacity:
                     self._late_results.popitem(last=False)
 
+    def bind_directory_notice(self, notice) -> None:
+        """Desired-state and model binding writes report to the agent directory (#1543)."""
+        self._desired_store.directory_notice = notice
+
     def close(self, timeout: float = 5.0) -> bool:
         with self._lock:
             self._closed = True

@@ -159,6 +159,7 @@ class AgentLiveness:
         self._bindings: dict[str, AgentBinding] = {}
         self._binding_revisions: dict[str, int] = {}
         self._heartbeats: dict[str, float] = {}
+        self._revived: set[str] = set()
         self._binding_lock = threading.RLock()
 
     # -- signals ----------------------------------------------------------
@@ -167,7 +168,26 @@ class AgentLiveness:
         """Record confirmed daemon contact from the connector speaking for ``actor``."""
 
         with self._binding_lock:
+            if not self.heartbeat_fresh(actor):
+                self._revived.add(actor)
             self._heartbeats[actor] = self._clock()
+
+    def take_revived(self) -> set[str]:
+        """Actors whose absent or expired heartbeat was renewed since the last call (#1543)."""
+
+        with self._binding_lock:
+            revived, self._revived = self._revived, set()
+            return revived
+
+    def has_heartbeat(self, actor: str) -> bool:
+        """False once the binding was released; the release reports itself (#1543)."""
+
+        with self._binding_lock:
+            return actor in self._heartbeats
+
+    def fresh_heartbeats(self) -> dict[str, float]:
+        with self._binding_lock:
+            return {actor: seen for actor, seen in self._heartbeats.items() if self.heartbeat_fresh(actor)}
 
     def heartbeat_fresh(self, actor: str) -> bool:
         with self._binding_lock:

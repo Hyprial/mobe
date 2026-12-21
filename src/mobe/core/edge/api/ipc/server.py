@@ -522,7 +522,7 @@ class _IpcServerMixin:
             return self.open_subscription(
                 params, authorize=lambda: local_operator(
                     self, subscription_peer_pid(peer), params, desktop=bool(peer and peer.same_user_enforced),
-                ), internal=internal,
+                ), internal=internal, agent_list=True,
             )
 
         def write(frame: bytes, stopped: Callable[[], bool]) -> bool:

@@ -249,8 +249,10 @@ class SequentialTurnProcess(
         @property
         def idle(self) -> bool:
             """Whether the turn actor currently owns no in-flight delivery."""
-
             return self._turn_runtime.read_in_flight() is None
+
+        def bind_directory_notice(self, notice) -> None:
+            self._turn_runtime.bind_directory_notice(notice)
 
         @property
         def pid(self) -> int | None:

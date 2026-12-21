@@ -682,6 +682,8 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/agent/desired_state_io.py": ("resident", ("relocated from core/app/state_persistence/impl/desired_state_io.py: desired-state I/O value vocabulary and lane contract (#1332)",)),
     "core/runtime/ports/process/custody.py": ("resident", ("new-module: process custody and ownership port contracts (#1332)",)),
     "core/runtime/ports/lifecycle/operations.py": ("resident", ("relocated from core/app/lifecycle_manager/vocabulary.py: pure lifecycle operation value vocabulary (#1332)",)),
+    "core/app/composition/agent_directory/__init__.py": ("resident", ("new-module: agent directory revision owner and normalized agent.list rows (#1543)",)),
+    "core/runtime/ports/observation/agent_directory.py": ("resident", ("new-module: agent directory notice port for the owners of agent.list inputs (#1543)",)),
     "core/runtime/ports/observation/__init__.py": ("binding", ("new-module: read-only lifecycle observation package entry (#1332)",)),
     "core/edge/services/__init__.py": ("binding", ("new-module: edge/services package public face (#1332)",)),
     "core/edge/services/forwarding/slots/endpoints.py": ("resident", ("relocated from core/app/bootstrap/discovery.py: forwarding slot locator helpers and fixed-pool endpoint port contracts (#1332)",)),

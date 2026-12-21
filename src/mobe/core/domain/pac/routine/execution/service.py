@@ -26,7 +26,7 @@ from uuid import uuid4
 import yaml
 
 from mobe.kernel import ActorSpec, AdmissionResult
-from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
+from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort, ignore_agent_directory_notice
 from mobe.kernel import PortAdmission, PortCommandRejected
 from mobe.kernel import Logger
 
@@ -172,6 +172,7 @@ class RoutineFacade:
             pac_journal = FilePacJournal(default_database_path(state_dir))
         self._pac_journal = pac_journal
         self._event_sink = event_sink
+        self.directory_notice = ignore_agent_directory_notice
         self._database = state_dir / "routines.sqlite3"
         self._projection = RoutineStore(self._database)
         self._condition = threading.Condition()
@@ -211,6 +212,7 @@ class RoutineFacade:
                 self._writer_store.close()
                 self._writer_store = None
             store = RoutineStore(self._database)
+            store.directory_notice = lambda actor=None: self.directory_notice(actor)
             self._writer_store = store
             registry = RoutineRegistry(
                 store=store,

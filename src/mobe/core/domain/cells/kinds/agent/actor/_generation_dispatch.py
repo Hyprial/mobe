@@ -121,6 +121,8 @@ class _GenerationDispatchMixin:
     def _dispatch(self, command: object) -> None:
         from mobe.kernel import LifecycleMutationRequest
 
+        if self.directory_deadline is not None and self.directory_deadline.receive(command):
+            return
         if isinstance(command, MigrationRequest):
             assert self.migration_begin is not None
             self.migration_begin(command)

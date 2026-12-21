@@ -47,6 +47,7 @@ it('replaces catalog scope with the active document and ignores frames after ret
   streams[2].emit({});
   expect(streams.every(s => s.signal.aborted)).toBe(true);
   expect(observeCatalog).toHaveBeenCalledTimes(2);
+  expect(streams.some(s => 'agents' in s.params)).toBe(false);
 });
 
 it('opens once per visible scope and stops on a mismatched opening epoch', async () => {

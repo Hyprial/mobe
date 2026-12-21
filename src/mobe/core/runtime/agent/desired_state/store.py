@@ -27,9 +27,7 @@ from mobe.kernel import StateDatabase
 from mobe.kernel  import (
     MutationProvenance,
     )
-from mobe.core.runtime.ports import (
-    StoredLifecycleReceipt,
-)
+from mobe.core.runtime.ports import AgentDirectoryNotice, StoredLifecycleReceipt, ignore_agent_directory_notice
 from mobe.kernel import DomainEffectClaim
 from mobe.kernel import LifecycleMutationRequest
 from mobe.kernel import DesiredStateError, HarnessLaunchSpec  # canonical defs (MP-1)
@@ -101,6 +99,7 @@ class DesiredStateStore(
     _DesiredStateRegistrationsMixin,
     _DesiredStateStoreIoMixin,
 ):
+    directory_notice: AgentDirectoryNotice = staticmethod(ignore_agent_directory_notice)
 
     @property
     def model_binding_store(self) -> ModelBindingStore:
@@ -175,7 +174,6 @@ class DesiredStateStore(
 
     def published_state(self) -> DesiredState:
         """Return the state already read or committed by this store owner."""
-
         with self._lock:
             return self.load() if self._published_state is None else self._published_state
 
@@ -184,8 +182,9 @@ class DesiredStateStore(
             version = db.execute("SELECT schema_version FROM root_state WHERE id=1").fetchone()
         if version and version[0] >= 4:
             self.load()
-            return
-        self._published_state = state
+        else:
+            self._published_state = state
+        self.directory_notice()
 
     def save(self, state: DesiredState) -> None:
         if type(state.schema_version) is not int or state.schema_version not in SUPPORTED_SCHEMA_VERSIONS:
@@ -202,6 +201,7 @@ class DesiredStateStore(
             # compensation -- one storage, no cross-storage window.
             self._sqlite_shadow.write_document(document)
             self._published_state = validated
+            self.directory_notice()
 
     @contextmanager
     def config_rebind_fence(self) -> Iterator["DesiredStateStore"]:

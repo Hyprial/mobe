@@ -693,3 +693,52 @@ def test_mobile_stream_quota_real_time_peer_check_and_unblocked_unary_writes(tmp
     )
     cap_err = read_frame(_BufferStream(bytes(buf_cap.written)))
     assert cap_err is not None and cap_err["code"] == ipc_errors.DAEMON_UNAVAILABLE
+
+
+def test_mobile_stream_never_receives_agents_frames_even_when_it_asks(tmp_path: Path) -> None:
+    from mobe.core.app.application.messaging.subscription.hub import SubscriptionHub
+
+    app, _owner_uid, target_host, bearer = _paired_app(tmp_path)
+    hub = SubscriptionHub()
+    seen: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    first = threading.Event()
+
+    @contextmanager
+    def _open_subscription(params: dict[str, Any], **transport: Any) -> Iterator[Any]:
+        seen.append((dict(params), dict(transport)))
+        asked = transport.get("agent_list", False) and params.get("agents") is True
+        with hub.open(document=params.get("conversationId"), root=None, state=lambda: ("ep-1", "serving"),
+                      authorize=transport["authorize"], agents=asked) as subscription:
+            original = subscription.next_frame
+
+            def next_frame(cancelled: Callable[[], bool]) -> dict[str, Any] | None:
+                frame = original(cancelled)
+                first.set()
+                return frame
+
+            subscription.next_frame = next_frame
+            yield subscription
+
+    app.open_subscription = _open_subscription
+    session, _ = handle_hello(app, _hello(target_host, bearer, capabilities=[CAPABILITY_SERVER_STREAM]),
+                              peer_public=CLIENT_PUBLIC_A)
+    assert session is not None
+    buf = _BufferStream()
+    request = _stream_req("daemon.subscribe", {"conversationId": DOC_ID, "agents": True})
+    worker = threading.Thread(target=serve_stream_request, args=(app, session, request), kwargs={"stream": buf})
+    worker.start()
+    assert first.wait(5)
+    for _ in range(3):
+        hub.agents_changed()
+    hub.history(DOC_ID)
+    for _ in range(250):
+        if b"event: history" in bytes(buf.written) or not worker.is_alive():
+            break
+        threading.Event().wait(0.02)
+    hub.seal()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert [set(transport) for _params, transport in seen] == [{"authorize"}]
+    _head, sse = _decode_first_frame_and_tail(bytes(buf.written))
+    events = [json.loads(block.split("data: ", 1)[1]) for block in sse.decode().split("\n\n") if "data: " in block]
+    assert [(event["type"], event["seq"]) for event in events] == [("reset", 1), ("history", 2)]

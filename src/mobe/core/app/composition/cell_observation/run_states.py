@@ -85,4 +85,5 @@ def run_states(view, interactive, blocks, *, now_ms, monotonic_ms, cell_actors=N
                 provider_block=bool(blocks.get(entity.uri, entity.block is not None)),
             )
         inputs[entity.uri] = (cell.diagnostic_incarnation, facts, view._policies.for_actor(entity.uri))
+    view.row_deadlines = view._runs.deadlines(inputs, monotonic_ms=monotonic_ms)
     return view._runs.publish(inputs, now_ms=now_ms, monotonic_ms=monotonic_ms)

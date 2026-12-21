@@ -393,10 +393,13 @@ def attach_cell_actors(app: Any, runtime: CellRuntimePort) -> CellActorRegistry 
                 pass
 
     try:
+        from mobe.core.app.application.messaging.subscription import notify_agent_directory
+
         registry = CellActorRegistry(
             hosts.host_for(CELL_ACTOR_HOST_OWNER),
             runtime=runtime,
             logger=getattr(app, "_log", None),
+            directory_notice=lambda actor=None: notify_agent_directory(app, actor),
         )
 
         def on_index(_generation: int) -> None:

@@ -16,7 +16,7 @@ def refuse_legacy_agent_method(*args, **kwargs):
     return refuse(*args, **kwargs)
 
 
-def new_run_ledger():
+def new_run_ledger(directory_notice=None):
     from .observability.projection import RunLedger
 
-    return RunLedger()
+    return RunLedger() if directory_notice is None else RunLedger(directory_notice=directory_notice)

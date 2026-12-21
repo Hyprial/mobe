@@ -74,6 +74,7 @@ class MemberCarrierRelay:
         drain_member_turns,
         observe=None,
         in_process=False,
+        directory_notice=None,
     ):
         self._in_process = in_process
         self.path = Path(path)
@@ -87,7 +88,7 @@ class MemberCarrierRelay:
         self._report_lock = threading.RLock()
         self._report_revision = next(_report_revisions)
         self.reports = MemberCarrierReports(
-            binding, daemon_epoch, new_run_ledger(), inbox=inbox,
+            binding, daemon_epoch, new_run_ledger(directory_notice), inbox=inbox,
             drain_member_turns=drain_member_turns, observe=observe,
         )
         self._lock = ProcessFileLock(self.path.with_suffix(".lock"))

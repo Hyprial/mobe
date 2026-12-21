@@ -35,6 +35,7 @@ class ModelBindingStore:
                 result = action(db, *args, **kwargs)
                 read(db)
             owner._published_state = None
+            owner.directory_notice()
             return result
 
     def prepare(

@@ -6,6 +6,7 @@ import pytest
 
 from mobe.kernel import DaemonRequestError
 from tests.daemon.acceptance.acceptance_support import boot_like_services
+from tests.daemon.agent_directory.support import directory
 from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 from tests.support.golden.app import golden_daemon as golden_daemon
 
@@ -105,3 +106,58 @@ def test_reset_needs_a_preview(app):
         call(app, "agent.reset", {"name": "worker"})
     assert caught.value.code == "INVALID_ARGUMENT"
     assert app.agents.require("worker").preferred_harness == "claude"
+
+
+def revisions_after_steps(app, monkeypatch):
+    """Let the revision worker run after each reset step and record the revision it left."""
+
+    agents, domain, seen = app.agents, app._agent_session_domains.agent, []
+
+    def then_flush(owner, name):
+        step = getattr(owner, name)
+
+        def stepped(*args, **kwargs):
+            result = step(*args, **kwargs)
+            assert app._agent_directory.flush()
+            seen.append(app._agent_directory.revision)
+            return result
+
+        monkeypatch.setattr(owner, name, stepped)
+
+    then_flush(app, "_stop_agent_runtime")
+    then_flush(app, "_reset_agent_cell")
+    then_flush(agents, "save")
+    then_flush(domain, "resolve_workspace_path")
+    return seen
+
+
+def test_one_reset_sends_exactly_one_agents_frame_and_a_replay_none(app, monkeypatch):
+    configured(app, "helper")
+    with directory(app) as frames:
+        preview = call(app, "agent.reset.preview", {"name": "helper"})
+        assert frames.count() == 0
+        during, start = revisions_after_steps(app, monkeypatch), app._agent_directory.revision
+        first = call(app, "agent.reset", {"operationId": preview["operationId"]})
+        assert first["reset"] is True
+        assert set(during) == {start} and len(during) == 4
+        assert frames.count() == 1
+        assert call(app, "agent.reset", {"operationId": preview["operationId"]}) == first
+        assert frames.count() == 0
+
+
+def test_a_reset_that_fails_midway_sends_exactly_one_agents_frame(app, monkeypatch):
+    configured(app, "helper")
+
+    def fail(_actor):
+        raise OSError("workspace unavailable")
+
+    monkeypatch.setattr(app._agent_session_domains.agent, "prepare_workspace", fail)
+    with directory(app) as frames:
+        preview = call(app, "agent.reset.preview", {"name": "helper"})
+        assert frames.count() == 0
+        during, start = revisions_after_steps(app, monkeypatch), app._agent_directory.revision
+        with pytest.raises(Exception):
+            call(app, "agent.reset", {"operationId": preview["operationId"]})
+        assert app.agents.require("helper").model is None
+        assert set(during) == {start} and len(during) == 4
+        assert frames.count() == 1

@@ -6768,6 +6768,20 @@
     }
    },
    {
+    "description": "Reread the agent directory",
+    "kind": "success",
+    "name": "agents",
+    "params": {
+     "agents": true
+    },
+    "result": {
+     "epoch": "example-epoch",
+     "phase": "serving",
+     "seq": 2,
+     "type": "agents"
+    }
+   },
+   {
     "description": "Check the pinned catalog",
     "kind": "success",
     "name": "catalog",
@@ -46141,6 +46155,10 @@
      "type": "object"
     },
     "properties": {
+     "agents": {
+      "default": false,
+      "type": "boolean"
+     },
      "conversationId": {
       "pattern": "^[cg]\\.[a-z2-7]{26}$",
       "type": "string"
@@ -46283,6 +46301,40 @@
        "version"
       ],
       "type": "object"
+     },
+     {
+      "additionalProperties": false,
+      "properties": {
+       "epoch": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "enum": [
+         "bootstrap",
+         "restoring",
+         "serving",
+         "reconciled"
+        ],
+        "type": "string"
+       },
+       "seq": {
+        "maximum": 9007199254740991,
+        "minimum": 1,
+        "type": "integer"
+       },
+       "type": {
+        "const": "agents",
+        "type": "string"
+       }
+      },
+      "required": [
+       "type",
+       "seq",
+       "epoch",
+       "phase"
+      ],
+      "type": "object"
      }
     ],
     "properties": {
@@ -46322,7 +46374,8 @@
       "enum": [
        "reset",
        "catalog",
-       "history"
+       "history",
+       "agents"
       ],
       "type": "string"
      },
