@@ -18,7 +18,6 @@ from mobe.core.domain.cells.reconcile.effects import resolve_member_desired_spec
 from mobe.core.domain.cells.structure import parse_structure
 from mobe.core.runtime.harness.turn_delivery.channel.templates import load_worker_channel_template
 from tests.daemon.application.actors.main_agent.test_reset import reset
-from tests.daemon.ipc.owner_topology.support import local_operator_admitted as local_operator_admitted
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
