@@ -72,6 +72,13 @@ impl Session for ScriptedSession {
         Ok(())
     }
 
+    fn declare(&self, _: &str, _: u64) -> TransportResult<()> {
+        if self.dead {
+            return Err(native("session closed"));
+        }
+        Ok(())
+    }
+
     fn put(&self, _: &str, _: &[u8]) -> TransportResult<()> {
         self.call()
     }
@@ -319,6 +326,60 @@ fn data_waits_for_explicit_reconfigure() {
     assert_eq!(redial.recv_timeout(WAIT), Ok(Ok(())));
 }
 
+fn controls(owner: &SessionOwner) -> [Receiver<TransportResult<()>>; 2] {
+    let declaring = owner.clone();
+    let redialing = owner.clone();
+    [
+        start(move || declaring.declare(KEY, 47)),
+        start(move || redialing.reconfigure(TransportConfig::default())),
+    ]
+}
+
+fn controls_after_query_timeout(outcome: TransportResult<()>) {
+    let (factory, opening, release) = Factory::paused(1);
+    let factory = Arc::new(factory);
+    let owner = factory.owner();
+    let querying = owner.clone();
+    let query = start(move || Operation::Query.call(&querying, Duration::from_millis(250)));
+    opening.recv_timeout(WAIT).unwrap();
+    assert_eq!(query.recv_timeout(WAIT), Ok(Err(TransportError::Timeout)));
+
+    let waiting = controls(&owner);
+    let pending = waiting.each_ref().map(|call| call.recv_timeout(PENDING));
+    let closing = outcome == Err(TransportError::Closed);
+    let results = if closing {
+        owner.close(Some(WAIT)).unwrap();
+        let results = waiting.map(|call| call.recv_timeout(Duration::from_secs(1)));
+        release.send(Ok(())).unwrap();
+        results
+    } else {
+        release.send(outcome.clone()).unwrap();
+        waiting.map(|call| call.recv_timeout(WAIT))
+    };
+    assert_eq!(pending, [const { Err(RecvTimeoutError::Timeout) }; 2]);
+    assert_eq!(results, [Ok(outcome.clone()), Ok(outcome.clone())]);
+    if outcome.is_ok() {
+        assert_eq!(factory.opens.load(Ordering::Relaxed), 3);
+        assert_eq!(owner.health().generation, 2);
+    }
+    owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn controls_wait_after_the_query_that_started_the_reopen_times_out() {
+    controls_after_query_timeout(Ok(()));
+}
+
+#[test]
+fn waiting_controls_receive_the_reopen_error() {
+    controls_after_query_timeout(Err(native("open failed")));
+}
+
+#[test]
+fn close_wakes_waiting_controls_before_the_reopen_finishes() {
+    controls_after_query_timeout(Err(TransportError::Closed));
+}
+
 struct ImmediateClock;
 
 impl RecoveryClock for ImmediateClock {
@@ -328,7 +389,7 @@ impl RecoveryClock for ImmediateClock {
 }
 
 #[test]
-fn data_remains_unavailable_during_degraded_background_open() {
+fn operations_remain_unavailable_during_degraded_background_open() {
     let (mut factory, opening, release) = Factory::paused(3);
     factory.fail_redial = true;
     let owner = SessionOwner::with_factory_and_clock(
@@ -343,8 +404,12 @@ fn data_remains_unavailable_during_degraded_background_open() {
     );
     opening.recv_timeout(WAIT).unwrap();
     let querying = operation(&owner, Operation::Query);
-    let result = querying.recv_timeout(PENDING);
+    let controls = controls(&owner);
+    let result = querying.recv_timeout(Duration::from_secs(1));
+    let control_results = controls.map(|call| call.recv_timeout(Duration::from_secs(1)));
     release.send(Ok(())).unwrap();
-    assert_eq!(result, Ok(Err(native("transport unavailable"))));
+    let unavailable = Ok(Err(native("transport unavailable")));
+    assert_eq!(result, unavailable);
+    assert_eq!(control_results, [unavailable.clone(), unavailable]);
     owner.close(Some(WAIT)).unwrap();
 }

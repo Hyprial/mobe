@@ -13,7 +13,7 @@ mod data;
 mod replay;
 
 use close::lock_before;
-use data::ForegroundRebuild;
+use data::{ForegroundRebuild, DEFAULT_LOCK_WAIT};
 
 const INITIAL_SESSION_GENERATION: u64 = 1;
 
@@ -69,7 +69,13 @@ impl RecoveryControl {
         self.cancelled.store(false, Ordering::Release);
         let weak_shared = Arc::downgrade(shared);
         let control = Arc::clone(self);
-        *handle = Some(thread::spawn(move || run_recovery(weak_shared, control)));
+        match thread::Builder::new()
+            .name("mobe-zenoh-recovery".to_owned())
+            .spawn(move || run_recovery(weak_shared, control))
+        {
+            Ok(worker) => *handle = Some(worker),
+            Err(_) => self.active.store(false, Ordering::Release),
+        }
     }
 
     fn cancel_and_join(&self, end: Instant) -> TransportResult<()> {
@@ -273,8 +279,7 @@ impl SessionOwner {
     }
 
     fn register_declaration(&self, replay: ReplayDeclaration) -> TransportResult<u64> {
-        let mut inner = lock_poison(&self.shared.inner);
-        ensure_accepting(&inner)?;
+        let mut inner = self.lock_open_session(Instant::now() + DEFAULT_LOCK_WAIT)?;
         let session = inner.session.as_deref().ok_or(TransportError::Closed)?;
         let registration = replay(session)?;
         let id = inner.next_declaration_id;
@@ -467,8 +472,7 @@ impl SessionOwner {
 
     pub fn reconfigure(&self, config: TransportConfig) -> TransportResult<()> {
         let (factory, old_config, old_session, generation) = {
-            let mut inner = lock_poison(&self.shared.inner);
-            ensure_accepting(&inner)?;
+            let mut inner = self.lock_open_session(Instant::now() + DEFAULT_LOCK_WAIT)?;
             inner.begin_foreground_rebuild();
             (
                 Arc::clone(&inner.factory),
@@ -792,7 +796,7 @@ mod tests {
         }
     }
 
-    struct TestFactory;
+    pub(super) struct TestFactory;
 
     impl SessionFactory for TestFactory {
         fn open(&self, _config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
