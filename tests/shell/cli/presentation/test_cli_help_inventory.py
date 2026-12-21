@@ -281,6 +281,7 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
         "grant",
         "grants",
         "destroy",
+        "reset",
         "secret",
         "home",
         "config",
