@@ -128,13 +128,17 @@ class NodeInfo:
 
 @dataclass(frozen=True, slots=True)
 class TextReadSnapshot:
-    """One immutable observation. Recorded authors are unsigned storage metadata."""
+    """One immutable observation. Recorded authors are unsigned storage metadata.
+
+    ``atomic_json`` says that the document is stored as one whole JSON value.
+    """
 
     content: str
     version: str
     node: NodeInfo
     content_revision: str | None = None
     recorded_authors: tuple[str, ...] = ()
+    atomic_json: bool = False
 
 
 @dataclass(frozen=True, slots=True)

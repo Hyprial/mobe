@@ -365,6 +365,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/composition/cells/documents/authority.py": ("resident", ("new-module: whether this device alone decides an org's cell (#1689)",)),
     "daemon/impl/cells/org_agents/__init__.py": ("resident", ("new-module: agents of organization members read from their cells (#1686)",)),
     "daemon/impl/cells/org_agents/bindings.py": ("resident", ("new-module: agents of organization members read from their cells (#1686)",)),
+    "daemon/impl/cells/org_agents/view.py": ("resident", ("new-module: agents of organization members read from their cells (#1686)",)),
     "daemon/impl/cells/adapter_routing/__init__.py": ("resident", ("new-module: read-only adapter routing reverse index (cell model I6-3)",)),
     "daemon/impl/cells/adapter_routing/index.py": ("resident", ("new-module: read-only adapter routing reverse index (cell model I6-3)",)),
     "daemon/impl/cells/reconcile/core.py": ("resident", ("new-module: per-cell reconcile state machine split from the actor (cell model I6-5a)",)),
