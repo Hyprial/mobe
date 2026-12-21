@@ -51,7 +51,7 @@ def _exact_tier_launches() -> Mapping[str, Candidate]:
 class _WorkflowSurfaceMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _ipc_dispatch_matrix_resolve(self, params) -> Any:
+    def dispatch_matrix_resolve(self, params) -> Any:
         tier = _required_string(params.get("tier"), "tier")
         if tier not in TIERS:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "tier must be fast, strong, or super")
@@ -64,7 +64,7 @@ class _WorkflowSurfaceMixin:
         self._log("info", "daemon", "dispatch.matrix.resolved", agentName=name, ok=True, **payload)
         return {"ok": True, **payload}
 
-    def _ipc_workflow_remote_current(self, params) -> Any:
+    def workflow_remote_current(self, params) -> Any:
         from mobe.identity import PacError
         if self._remote_workflow is None:
             raise DaemonRequestError("WORKFLOW_REMOTE_UNAVAILABLE", "remote workflow service is not running")
@@ -73,7 +73,7 @@ class _WorkflowSurfaceMixin:
         except PacError as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
-    def _ipc_workflow_worker_control(self, method, params) -> Any:
+    def workflow_worker_control(self, method, params) -> Any:
         if self._workflow_service is None:
             raise DaemonRequestError(
                 ipc_errors.WORKFLOW_UNAVAILABLE,
@@ -93,7 +93,7 @@ class _WorkflowSurfaceMixin:
         except WorkflowServiceError as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
-    def _ipc_workflow_start(self, params) -> Any:
+    def workflow_start(self, params) -> Any:
         if self._workflow_service is None:
             raise DaemonRequestError(ipc_errors.WORKFLOW_UNAVAILABLE, "workflow service is not running")
         yaml_text = _required_string(params.get("yaml"), "yaml")
@@ -116,7 +116,7 @@ class _WorkflowSurfaceMixin:
 
         return load_workflow_text(raw, tier_launches=self._workflow_tier_launches())
 
-    def _ipc_workflow_plan(self, params) -> Any:
+    def workflow_plan(self, params) -> Any:
         from mobe.core.domain.pac.contracts.workflow import WorkflowSchemaError
         from mobe.identity import PacError
 
@@ -144,7 +144,7 @@ class _WorkflowSurfaceMixin:
 
         return launch_model_selection_error(harness, model_vendor, model, context=label)
 
-    def _ipc_workflow_expansion_plan(self, params) -> Any:
+    def workflow_expansion_plan(self, params) -> Any:
         from mobe.core.domain.pac.graphs.authority.expansion import (
             expansion_preview,
             prepare_expansion,
@@ -245,7 +245,7 @@ class _WorkflowSurfaceMixin:
         except PacError as error:
             raise DaemonRequestError(error.code, str(error), error.data) from error
 
-    def _ipc_workflow_complete_or_fail(self, method, params) -> Any:
+    def workflow_complete_or_fail(self, method, params) -> Any:
         if self._workflow_service is None:
             raise DaemonRequestError(ipc_errors.WORKFLOW_UNAVAILABLE, "workflow service is not running")
         source = self.workflow_caller(params)
@@ -377,7 +377,7 @@ class _WorkflowSurfaceMixin:
     def _ipc_pac_write(self, method, params) -> Any:
         return self._handle_pac_write(method, params)
 
-    def _ipc_workflow_status_group(self, method, params) -> Any:
+    def workflow_status_group(self, method, params) -> Any:
         caller = self.workflow_caller(params)
         from mobe.core.domain.pac.storage.legacy import LegacyWorkflowHistory
         from mobe.identity import PacError
@@ -610,6 +610,13 @@ class _WorkflowSurfaceMixin:
         if graph_id is not None and not self._workflow_service.created_by(graph_id, bound):
             return caller
         return bound
+
+    @property
+    def workflow_ready(self) -> bool:
+        return self._workflow_service is not None
+
+    def workflow_runs(self, *, limit: int, viewer: str | None) -> dict[str, Any]:
+        return self._workflow_service.list(limit=limit, viewer=viewer)
 
     def workflow_caller(self, params: Mapping[str, Any]) -> str:
         actor = params.get("actor")

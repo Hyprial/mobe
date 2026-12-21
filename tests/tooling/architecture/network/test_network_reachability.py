@@ -320,7 +320,7 @@ def test_checked_in_baseline_keeps_repository_gate_green() -> None:
     ):
         assert remote_paths[tail[-1]] == [
             IPC_HANDLE, REGISTRY_INVOKE, f"{WORKFLOW_CONTROL}._handle_workflow_{operation}",
-            f"{WORKFLOW_PRODUCERS}._ipc_workflow_{operation}", *tail, REMOTE_WIRE_CALL,
+            f"{WORKFLOW_PRODUCERS}.workflow_{operation}", *tail, REMOTE_WIRE_CALL,
         ]
 
 
@@ -427,19 +427,19 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
         (METHOD_REGISTRY.get("worker.channel.request").spec, _handle_worker_channel_request),
     )
     producers = {
-        "dispatch.matrix.resolve": "_ipc_dispatch_matrix_resolve",
-        "workflow.remote.current": "_ipc_workflow_remote_current",
-        "workflow.worker.stop": "_ipc_workflow_worker_control",
-        "workflow.worker.restart": "_ipc_workflow_worker_control",
-        "workflow.start": "_ipc_workflow_start",
-        "workflow.plan": "_ipc_workflow_plan",
-        "workflow.expansion.plan": "_ipc_workflow_expansion_plan",
-        "workflow.complete": "_ipc_workflow_complete_or_fail",
-        "workflow.fail": "_ipc_workflow_complete_or_fail",
-        "workflow.status": "_ipc_workflow_status_group",
-        "workflow.node.inspect": "_ipc_workflow_status_group",
-        "workflow.cancel": "_ipc_workflow_status_group",
-        "workflow.history.status": "_ipc_workflow_status_group",
+        "dispatch.matrix.resolve": "dispatch_matrix_resolve",
+        "workflow.remote.current": "workflow_remote_current",
+        "workflow.worker.stop": "workflow_worker_control",
+        "workflow.worker.restart": "workflow_worker_control",
+        "workflow.start": "workflow_start",
+        "workflow.plan": "workflow_plan",
+        "workflow.expansion.plan": "workflow_expansion_plan",
+        "workflow.complete": "workflow_complete_or_fail",
+        "workflow.fail": "workflow_complete_or_fail",
+        "workflow.status": "workflow_status_group",
+        "workflow.node.inspect": "workflow_status_group",
+        "workflow.cancel": "workflow_status_group",
+        "workflow.history.status": "workflow_status_group",
         "pac.flag.set": "_ipc_pac_write",
         "pac.flag.reset": "_ipc_pac_write",
         "pac.graph.activate": "_ipc_pac_write",
@@ -503,12 +503,12 @@ def test_registry_callback_paths_remain_auditable(tmp_path: Path, monkeypatch) -
     _write(tmp_path, registry_path, registry)
     _write(tmp_path, callback_path, """
         def _handle_workflow_remote_current(app):
-            return app._ipc_workflow_remote_current()
+            return app.workflow_remote_current()
         """)
     producer_path = "src/mobe/core/app/application/workflows.py"
     producer = """
         class WorkflowSurface:
-            def _ipc_workflow_remote_current(self):
+            def workflow_remote_current(self):
                 return self._wire.call()
         """
     _write(tmp_path, producer_path, producer)
@@ -525,7 +525,7 @@ def test_registry_callback_paths_remain_auditable(tmp_path: Path, monkeypatch) -
     report = GATE.scan(tmp_path, baseline=frozenset())
     assert [row["path"] for row in report["violations"]] == [[
         IPC_HANDLE, REGISTRY_INVOKE, callback,
-        "mobe.core.app.application.workflows.WorkflowSurface._ipc_workflow_remote_current", REMOTE_WIRE_CALL,
+        "mobe.core.app.application.workflows.WorkflowSurface.workflow_remote_current", REMOTE_WIRE_CALL,
     ]]
     known = frozenset({report["violations"][0]["fingerprint"]})
     assert GATE.scan(tmp_path, baseline=known)["status"] == "PASS"

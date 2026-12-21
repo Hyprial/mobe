@@ -188,7 +188,7 @@ def test_real_unauthenticated_caller_control_precedes_service_and_params(
     app = daemon.app
     assert app._workflow_service is None
     with pytest.raises(DaemonRequestError) as caught:
-        app._ipc_workflow_status_group(method, dict(bad_caller))
+        app.workflow_status_group(method, dict(bad_caller))
     assert caught.value.code == PAC_PRINCIPAL_UNVERIFIED
     assert caught.value.data == {"cause": expected_cause}
 
@@ -219,7 +219,7 @@ def test_real_unavailable_service_precedes_run_id_validation(
     assert app._workflow_service is None
 
     with pytest.raises(DaemonRequestError) as producer:
-        app._ipc_workflow_status_group(method, {"actor": OWNER_USER})
+        app.workflow_status_group(method, {"actor": OWNER_USER})
     assert producer.value.code == ipc_errors.WORKFLOW_UNAVAILABLE
     assert producer.value.data is None
 
@@ -244,7 +244,7 @@ def test_real_handler_owned_run_id_validation_rejects_bad_values(
         params["runId"] = bad_run_id
 
     with pytest.raises(DaemonRequestError) as producer:
-        app._ipc_workflow_status_group(method, dict(params))
+        app.workflow_status_group(method, dict(params))
     assert producer.value.code == ipc_errors.INVALID_ARGUMENT
 
     with pytest.raises(DaemonRequestError) as registered:
@@ -272,7 +272,7 @@ def test_real_whitespace_run_id_reaches_lookup_not_param_rejection(
     params = {"actor": OWNER_USER, "runId": "   "}
 
     with pytest.raises(DaemonRequestError) as producer:
-        app._ipc_workflow_status_group(method, dict(params))
+        app.workflow_status_group(method, dict(params))
     assert producer.value.code == expected_code
 
     with pytest.raises(DaemonRequestError) as registered:
@@ -310,7 +310,7 @@ def test_real_status_lookup_and_visibility_ordering_control_and_registered(
     for caller in ({"actor": OWNER_USER}, caller_claims("gamma")):
         missing_params = {**caller, "runId": "workflow-missing"}
         with pytest.raises(DaemonRequestError) as producer:
-            app._ipc_workflow_status_group(
+            app.workflow_status_group(
                 "workflow.status", dict(missing_params)
             )
         assert producer.value.code == "WORKFLOW_NOT_FOUND"
@@ -320,7 +320,7 @@ def test_real_status_lookup_and_visibility_ordering_control_and_registered(
 
     non_participant = {**caller_claims("gamma"), "runId": run_id}
     with pytest.raises(DaemonRequestError) as producer_denied:
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.status", dict(non_participant)
         )
     assert producer_denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
@@ -362,7 +362,7 @@ def test_real_cancel_ownership_and_lookup_ordering_control_and_registered(
     ]
     for params in refusal_cases:
         with pytest.raises(DaemonRequestError) as producer:
-            app._ipc_workflow_status_group("workflow.cancel", dict(params))
+            app.workflow_status_group("workflow.cancel", dict(params))
         assert producer.value.code == "WORKFLOW_NOT_OWNER"
         assert str(producer.value) == "only the graph creator can cancel"
 
@@ -390,7 +390,7 @@ def test_real_inspect_lookup_visibility_and_target_ordering_control_and_register
 
     missing_graph = {"actor": OWNER_USER, "runId": "workflow-missing"}
     with pytest.raises(DaemonRequestError) as producer_missing:
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.node.inspect", dict(missing_graph)
         )
     assert producer_missing.value.code == "WORKFLOW_NOT_FOUND"
@@ -400,7 +400,7 @@ def test_real_inspect_lookup_visibility_and_target_ordering_control_and_register
 
     non_participant_no_target = {**caller_claims("gamma"), "runId": run_id}
     with pytest.raises(DaemonRequestError) as producer_non_part:
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.node.inspect", dict(non_participant_no_target)
         )
     assert producer_non_part.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
@@ -419,7 +419,7 @@ def test_real_inspect_lookup_visibility_and_target_ordering_control_and_register
         if bad_target is not None:
             params["target"] = bad_target
         with pytest.raises(DaemonRequestError) as producer_target:
-            app._ipc_workflow_status_group(
+            app.workflow_status_group(
                 "workflow.node.inspect", dict(params)
             )
         assert producer_target.value.code == ipc_errors.INVALID_ARGUMENT
@@ -434,7 +434,7 @@ def test_real_inspect_lookup_visibility_and_target_ordering_control_and_register
             "target": missing_target,
         }
         with pytest.raises(DaemonRequestError) as producer_node:
-            app._ipc_workflow_status_group(
+            app.workflow_status_group(
                 "workflow.node.inspect", dict(missing_node)
             )
         assert producer_node.value.code == "WORKFLOW_NODE_NOT_FOUND"
@@ -450,7 +450,7 @@ def test_real_inspect_lookup_visibility_and_target_ordering_control_and_register
         "target": "step-a",
     }
     with pytest.raises(DaemonRequestError) as producer_other:
-        app._ipc_workflow_status_group(
+        app.workflow_status_group(
             "workflow.node.inspect", dict(other_node_owner)
         )
     assert producer_other.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
@@ -491,7 +491,7 @@ def test_real_roster_mismatch_propagates_through_status_inspect_and_cancel(
     ):
         params = {"actor": OWNER_USER, "runId": run_id, **extra}
         with pytest.raises(DaemonRequestError) as producer:
-            app._ipc_workflow_status_group(method, dict(params))
+            app.workflow_status_group(method, dict(params))
         assert producer.value.code == WORKFLOW_WORKER_RECEIPT_MISMATCH
 
         with pytest.raises(DaemonRequestError) as registered:
@@ -531,7 +531,7 @@ def test_real_cancel_authority_backpressure_errors_survive_registration(
 
     params = {"actor": OWNER_USER, "runId": run_id}
     with pytest.raises(DaemonRequestError) as producer:
-        app._ipc_workflow_status_group("workflow.cancel", dict(params))
+        app.workflow_status_group("workflow.cancel", dict(params))
     assert producer.value.code == expected_code
 
     with pytest.raises(DaemonRequestError) as registered:
@@ -554,7 +554,7 @@ def test_real_remote_inspect_non_unavailable_error_propagates(
     params = {"actor": OWNER_USER, "runId": "wf-remote", "target": "work"}
     try:
         with pytest.raises(DaemonRequestError) as producer:
-            app._ipc_workflow_status_group(
+            app.workflow_status_group(
                 "workflow.node.inspect", dict(params)
             )
         assert producer.value.code == "WORKFLOW_REMOTE_INVALID"
