@@ -1,0 +1,161 @@
+# Decisions (slice #1550, design gui-polls-and-write-locks §B.5.1):
+# - A member that staged no commit answers from its own run.  When its batch was
+#   not saved it runs once more, because its first answer may rest on a write
+#   that is gone.  ``pending.rename`` stands for "not written".
+# - The old ``batch.pending`` is put back by hand on a copy of the home.  Only
+#   single-document writes follow it, since any later batch replaces it.
+"""Members of a failed batch, and what a redo must do to the disk."""
+
+from __future__ import annotations
+
+import shutil
+
+import pytest
+from pycrdt import Doc, Map
+
+from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore
+from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
+from tests.daemon.orgfs.batch_commit.support import Gate, Steps
+
+SPACE_ID = "00000000-0000-4000-8000-000000000001"
+
+
+@pytest.fixture
+def opened(tmp_path, runtime):
+    facade = runtime(tmp_path / "home").facade
+    space = facade.create_space("members").space_id
+    for name in ("a.md", "b.md", "gate.md"):
+        facade.write_text(space, name, "old")
+    return facade, space
+
+
+def _count_runs(facade, content) -> list[str]:
+    runs = []
+    real = facade._execute_space_operation
+
+    def execute(operation):
+        if getattr(operation, "content", None) == content:
+            runs.append(content)
+        return real(operation)
+
+    facade._execute_space_operation = execute
+    return runs
+
+
+def test_an_unchanged_write_does_not_share_the_failure_of_its_batch(opened, monkeypatch) -> None:
+    facade, space = opened
+    steps = Steps(monkeypatch)
+    gate = Gate(facade, space)
+    runs = _count_runs(facade, "old")
+    steps.fail("pending.rename", skip=1)
+    unchanged, changed = outcomes = gate.queue([
+        lambda: facade.write_text(space, "a.md", "old"),
+        lambda: facade.write_text(space, "b.md", "B"),
+    ])
+    gate.open(outcomes)
+    assert getattr(changed.error, "code", None) == "unavailable"
+    assert unchanged.error is None and len(runs) == 2
+
+
+def test_an_unchanged_answer_that_rests_on_a_lost_write_is_not_given(opened, monkeypatch) -> None:
+    facade, space = opened
+    steps = Steps(monkeypatch)
+    gate = Gate(facade, space)
+    steps.fail("pending.rename", skip=1)
+    lost, same = outcomes = gate.queue([
+        lambda: facade.write_text(space, "a.md", "A"),
+        lambda: facade.write_text(space, "a.md", "A"),
+    ])
+    gate.open(outcomes)
+    assert getattr(lost.error, "code", None) == "unavailable"
+    assert same.error is None and facade.read_text(space, "a.md")[0] == "A"
+
+
+def test_a_refusal_that_rests_on_a_lost_write_is_not_given(opened, monkeypatch) -> None:
+    facade, space = opened
+    version = facade.stat(space, "a.md").version
+    steps = Steps(monkeypatch)
+    gate = Gate(facade, space)
+    steps.fail("pending.rename", skip=1)
+    lost, guarded = outcomes = gate.queue([
+        lambda: facade.write_text(space, "a.md", "A"),
+        lambda: facade.write_text(space, "a.md", "guarded", expect_version=version),
+    ])
+    gate.open(outcomes)
+    assert getattr(lost.error, "code", None) == "unavailable"
+    assert guarded.error is None and facade.read_text(space, "a.md")[0] == "guarded"
+
+
+def test_a_superseded_write_never_carries_the_later_text(opened) -> None:
+    facade, space = opened
+    gate = Gate(facade, space)
+    first, second = outcomes = gate.queue([
+        lambda: facade.write_text_stored(space, "a.md", "A"),
+        lambda: facade.write_text_stored(space, "a.md", "B"),
+    ])
+    gate.open(outcomes)
+    assert first.error is second.error is None
+    assert first.value.version != second.value.version
+    assert first.value.text is None and second.value.text == "B"
+
+
+def test_a_redo_makes_a_new_document_durable_before_it_drops_the_batch(tmp_path, monkeypatch) -> None:
+    source = Doc()
+    source.get("map", type=Map)["key"] = 1
+    update = source.get_update()
+    FileStateStore.open(tmp_path / SPACE_ID, create=True).close()
+    steps = Steps(monkeypatch)
+    steps.fail("delta.fsync-dir")
+    with pytest.raises(OSError):
+        FileStateStore.open(tmp_path / SPACE_ID).commit(
+            Batch(appends=(("doc-new", update), ("tree", update)))
+        )
+    synced = []
+    real = FileOps.fsync_dir
+
+    def fsync_dir(ops, path, step):
+        synced.append((path.name, "batch.pending" in {item.name for item in (tmp_path / SPACE_ID).iterdir()}))
+        return real(ops, path, step)
+
+    monkeypatch.setattr(FileOps, "fsync_dir", fsync_dir)
+    store = FileStateStore.open(tmp_path / SPACE_ID)
+    assert store.recovered_batch and store.load("doc-new") is not None
+    assert ("docs", True) in synced
+
+
+@pytest.mark.parametrize("kind", ["write", "create", "delete"])
+def test_an_old_batch_that_comes_back_changes_nothing(tmp_path, runtime, opened, monkeypatch, kind) -> None:
+    facade, space = opened
+    home = next((tmp_path / "home").rglob("space.json")).parent
+    kept = tmp_path / "kept"
+    steps = []
+
+    def before(_ops, step):
+        steps.append(step)
+        if step == "pending.unlink":
+            shutil.copy(home / "batch.pending", kept)
+
+    monkeypatch.setattr(FileOps, "before", before)
+    {
+        "write": lambda: facade.write_text(space, "a.md", "A"),
+        "create": lambda: facade.write_text(space, "new.md", "N"),
+        "delete": lambda: facade.remove(space, "a.md", permanent=True),
+    }[kind]()
+    steps.clear()
+    facade.mkdir(space, "later")
+    facade.move(space, "b.md", "later/b.md")
+    assert set(steps) == {"delta.write", "delta.fsync"}
+    monkeypatch.setattr(FileOps, "before", lambda _ops, _step: None)
+    shutil.copytree(tmp_path / "home", tmp_path / "copy")
+    shutil.copy(kept, next((tmp_path / "copy").rglob("space.json")).parent / "batch.pending")
+    other = runtime(tmp_path / "copy", node="node-check").facade
+    assert other._registries[space].store.recovered_batch
+    assert _tree(other, space) == _tree(facade, space)
+
+
+def _tree(facade, space):
+    nodes = [node for parent in ("", "later") for node in facade.listdir(space, parent)]
+    return sorted(
+        (node.path, node.version, "" if node.kind == "dir" else facade.read_text(space, node.path)[0])
+        for node in nodes
+    )
