@@ -10,12 +10,12 @@ import type { MainAgentChat } from './use-main-agent-chat';
 import './main-agent.css';
 
 export function MainAgentAssist({ assist }: { readonly assist: MainAgentChat }) {
-  const { harness, contact } = assist;
+  const { guidance, contact } = assist;
   return (
     <div className="main-agent-assist" data-main-agent-assist="true">
-      {harness && (harness.onOpen
-        ? <Button variant="secondary" size="sm" className="main-agent-assist__harness" onClick={harness.onOpen}>{harness.label}</Button>
-        : <p className="main-agent-assist__harness" role="note">{harness.label}</p>)}
+      {guidance && (guidance.onOpen
+        ? <Button variant="secondary" size="sm" className="main-agent-assist__harness" onClick={guidance.onOpen}>{guidance.label}</Button>
+        : <p className="main-agent-assist__harness" role="note">{guidance.label}</p>)}
       {assist.contactHint && <p className="main-agent-assist__hint">写下「给小林发消息：明天十点见」，在私聊里确认发送。</p>}
       {(assist.onContact || assist.onNewGroup) && <div className="main-agent-assist__actions">
         {assist.onContact && <Button variant="ghost" size="sm" onClick={assist.onContact}>给联系人发消息</Button>}

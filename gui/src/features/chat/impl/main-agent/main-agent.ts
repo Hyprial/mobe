@@ -22,6 +22,7 @@ export interface MainAgent {
   readonly actor: string;
   readonly name: string;
   readonly needsHarness: boolean;
+  readonly stopped: 'stopped' | 'failed' | null;
 }
 
 export function mainRowOf(rows: readonly AgentDirectoryRow[]): AgentDirectoryRow | null {
@@ -50,12 +51,16 @@ export function needsHarness(row: AgentDirectoryRow, cell: MainAgentCell | null)
 export function mainAgentOf(rows: readonly AgentDirectoryRow[], cell: MainAgentCell | null = null): MainAgent | null {
   const row = mainRowOf(rows);
   if (!row?.agentId) return null;
+  const missing = needsHarness(row, cell);
+  const configured = Boolean(row.preferredHarness) || (cell !== null && !missing);
+  const stopped = configured && row.runState.runtime === 'offline' && row.runState.summaryState === 'abnormal';
   return {
     agentId: row.agentId,
     uri: row.uri,
     actor: row.actor,
     name: row.displayName || row.actor,
-    needsHarness: needsHarness(row, cell),
+    needsHarness: missing,
+    stopped: stopped ? (row.startupFailure ? 'failed' : 'stopped') : null,
   };
 }
 

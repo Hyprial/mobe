@@ -34,7 +34,7 @@ export interface MainAgentContactDraft {
 
 export interface MainAgentChat {
   readonly name: string;
-  readonly harness: { readonly title: string; readonly label: string; readonly onOpen?: () => void } | null;
+  readonly guidance: { readonly title: string; readonly description: string; readonly label: string; readonly onOpen?: () => void } | null;
   readonly contactHint: boolean;
   readonly contact: MainAgentContactDraft | null;
   readonly onContact?: () => void;
@@ -52,15 +52,24 @@ const NO_RECAP: RecapDraft = { enabled: false, tags: '' };
 const noSubscription = () => () => {};
 const noSnapshot = () => null;
 
-function harnessOf(agent: MainAgent, navigate?: (route: GuiRoute) => void): MainAgentChat['harness'] {
-  return agent.needsHarness ? {
+function guidanceOf(agent: MainAgent, navigate?: (route: GuiRoute) => void, openPanel?: () => void): MainAgentChat['guidance'] {
+  if (agent.needsHarness) return {
     ...harnessPrompt(agent.name),
+    description: '选择 AI 程序和模型，启动后再提问。',
     onOpen: navigate ? () => navigate({ page: 'agent-edit', agentId: agent.agentId, tab: 'run' }) : undefined,
-  } : null;
+  };
+  if (!agent.stopped) return null;
+  const reason = agent.stopped === 'failed' ? '上次启动失败' : '主 Agent 已停止';
+  return {
+    title: harnessPrompt(agent.name).title,
+    description: openPanel ? '在对象面板中启用主 Agent，启动后再提问。' : '主 Agent 启动后才能回答问题。',
+    label: openPanel ? `${reason}，打开对象面板` : reason,
+    onOpen: openPanel,
+  };
 }
 
 function unopened(agent: MainAgent, navigate?: (route: GuiRoute) => void): MainAgentChat {
-  return { name: agent.name, harness: harnessOf(agent, navigate), contactHint: false, contact: null,
+  return { name: agent.name, guidance: guidanceOf(agent, navigate), contactHint: false, contact: null,
     onContactBack: () => {}, onContactOpen: () => {} };
 }
 
@@ -89,7 +98,7 @@ export function useMainAgentChat<T extends Chat>(chat: T, { capabilities, contro
   const send = chat.actions.onSend;
   const mainAgent: MainAgentChat = {
     name: agent.name,
-    harness: harnessOf(agent, editAvailable ? navigate : undefined),
+    guidance: guidanceOf(agent, editAvailable ? navigate : undefined, panelAgent === agent.agentId ? chat.actions.onOpenPanel : undefined),
     contactHint: personAvailable,
     contact: contact?.key === key ? contact : null,
     onContact: personAvailable
