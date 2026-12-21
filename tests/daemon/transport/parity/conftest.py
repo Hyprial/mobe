@@ -111,7 +111,11 @@ def open_session(
         replace(_default_config(), listen=listen, connect=connect),
         implementation=impl,
     )
-    session = TransportSessionAuthority(native, **AUTHORITY_OPTIONS)
+    try:
+        session = TransportSessionAuthority(native, **AUTHORITY_OPTIONS)
+    except BaseException:
+        native.close()
+        raise
     expected = "RustTransport" if impl == "rust" else "PythonTransport"
     reported = session.transport_info()["impl"]
     if type(native).__name__ != expected or reported != impl:
