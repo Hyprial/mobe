@@ -41,6 +41,7 @@ export interface OrgOverviewController {
   readonly onGenerateInvite?: () => void;
   readonly onCloseInvite: () => void;
   readonly onManage?: () => void;
+  readonly onManageRequests?: () => void;
   readonly onMessage?: (targetUri: string | undefined) => void;
   readonly onOpenOrg: (orgId: string, tab?: OrgTab) => void;
   readonly onJoinOrCreate?: () => void;
@@ -170,6 +171,9 @@ export function useOrgOverview(
   const joinOrCreate = useJoinOrCreate(shell);
   const pinned = route.orgId === undefined ? {} : { orgId: route.orgId };
   const owner = model.org?.owner === true;
+  const onManage = owner && access.manage && model.org
+    ? () => shell.navigate({ page: 'org-manage', orgId: model.org!.id })
+    : undefined;
 
   return {
     model,
@@ -181,9 +185,9 @@ export function useOrgOverview(
       : undefined,
     onGenerateInvite: model.invite === 'owner' ? () => setInviteOpen(true) : undefined,
     onCloseInvite: () => setInviteOpen(false),
-    onManage: owner && access.manage && model.org
-      ? () => shell.navigate({ page: 'org-manage', orgId: model.org!.id })
-      : undefined,
+    onManage,
+    onManageRequests: domain.gateway.getOrgAddress && domain.gateway.setRequestPolicy
+      && !domain.refusal('getOrgAddress') && !domain.refusal('setRequestPolicy') ? onManage : undefined,
     onMessage: access.chat ? (targetUri) => {
       if (targetUri?.startsWith('agent:')) shell.navigate({ page: 'chat', targetUri });
       else openMemberChat(targetUri);
