@@ -24,6 +24,7 @@ import functools
 
 import pytest
 
+from mobe.core.domain.messaging.conversations.record import unknown_commit_state
 from mobe.core.domain.messaging.conversations.record.blocks import (
     RecordUnavailable,
     block_path,
@@ -107,8 +108,10 @@ def test_the_read_back_fallback_still_refuses_a_mismatch(tmp_path, runtime) -> N
     space = rt.facade.create_space("stored").space_id
     update_blocks(rt.facade, space, CONVERSATION, _add("m1", "one"))
     lying = _NoStoredReply(rt.facade, text_override=lambda text: text.replace('"two"', '"forged"'))
-    with pytest.raises(RecordUnavailable, match="block-read-back-mismatch"):
+    with pytest.raises(RecordUnavailable) as raised:
         update_blocks(lying, space, CONVERSATION, _add("m2", "two"))
+    assert unknown_commit_state(raised.value) == "saved"
+    assert str(raised.value.__cause__) == "block-read-back-mismatch"
 
 
 def test_an_unverified_reply_falls_back_to_a_real_read(tmp_path, runtime, monkeypatch) -> None:

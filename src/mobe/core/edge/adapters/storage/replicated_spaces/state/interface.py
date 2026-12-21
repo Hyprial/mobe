@@ -49,7 +49,10 @@ class Batch:
 
 @dataclass(frozen=True, slots=True)
 class Interrupted:
-    """The batch a disabled store was given, and whether all of it was applied."""
+    """The batch a disabled store was given, and whether all of it was applied.
+
+    ``digest`` is empty for a batch that is never redone (a single append).
+    """
 
     digest: str
     applied: bool

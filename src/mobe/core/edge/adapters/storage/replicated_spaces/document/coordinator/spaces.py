@@ -127,6 +127,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot impor
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state import MemoryBacking, MemoryStateStore, StateStore
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 
 def timestamp() -> str:
@@ -230,7 +231,7 @@ class StateSpaces:
 
         try:
             self._commit_many(space, (("meta", initialize_meta), ("tree", initialize_tree)))
-        except Exception:
+        except Exception as error:
             with self._lock:
                 self._spaces.pop(space_id, None)
                 self._registries.pop(space_id, None)
@@ -239,7 +240,12 @@ class StateSpaces:
             finally:
                 if self._store_discard is not None:
                     self._store_discard(space_id)
-            raise
+            if self._store_discard is None or getattr(error, "code", None) != SUBMIT_OUTCOME_UNKNOWN:
+                raise
+            self._effect_context.committed = False
+            raise OrgFsError(
+                "unavailable", {"spaceId": space_id, "message": "the new space could not be saved"}
+            ) from error
         self._refresh_versions(space, ["root"])
         return info
 

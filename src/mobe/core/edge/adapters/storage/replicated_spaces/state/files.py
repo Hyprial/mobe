@@ -207,18 +207,19 @@ class FileStateStore:
 
     def commit(self, batch: Batch) -> None:
         self._check_usable()
+        single = len(batch.appends) == 1 and not batch.deletes
         try:
             validate_batch(batch)
-            raw = encode_batch(batch)
+            raw = b"" if single else encode_batch(batch)
         except Exception as exc:
             raise CommitNotWritten(str(exc)) from exc
         if not batch.appends and not batch.deletes:
             return
-        digest = batch_digest(raw)
+        digest = "" if single else batch_digest(raw)
         self.interrupted = Interrupted(digest, applied=False)
         self._broken = "a commit did not finish"
         try:
-            if len(batch.appends) == 1 and not batch.deletes:
+            if single:
                 self._append_or_rollback(*batch.appends[0])
             else:
                 self._write_pending(raw)

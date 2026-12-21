@@ -191,3 +191,18 @@ def test_a_second_commit_that_fails_is_never_an_ordinary_failure(opened, monkeyp
     assert raised.value.code == SUBMIT_OUTCOME_UNKNOWN
     assert raised.value.details["commitState"] == "unknown"
     assert "dir" in {node.name for node in facade.listdir(space, "")}
+
+
+@pytest.mark.parametrize("step", ["delta.write", "pending.unlink"])
+def test_a_space_that_could_not_be_created_is_gone_and_can_be_asked_for_again(
+    tmp_path, runtime, monkeypatch, step,
+) -> None:
+    facade = runtime(tmp_path / "home").facade
+    steps = Steps(monkeypatch)
+    steps.fail(step, times=9)
+    with pytest.raises(OrgFsError) as raised:
+        facade.create_space("new")
+    assert raised.value.code == "unavailable" and facade.spaces() == ()
+    steps.fail(step, times=0)
+    assert not list((tmp_path / "home").rglob("space.json"))
+    assert facade.create_space("new").space_id

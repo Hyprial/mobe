@@ -52,7 +52,8 @@
 # without text, or a store without the capability (test fakes, wrappers,
 # overridden ``write_text``), falls back to the real durable read through
 # ``read_blocks``; only exactly stored content ever passes the read-back
-# check.
+# check.  A mismatch answers ``commitState=saved``: the write was confirmed
+# before it was read back (design §B.5.1, row 9).
 """One OrgFS content CRDT per conversation, shared by direct and group writes.
 
 Values are individually serialized so a concurrent change to a different
@@ -75,6 +76,7 @@ from typing import Any
 
 from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordEntry,
+    RecordOutcomeUnknown,
     RecordRef,
     RecordUnavailable,
     record_failure,
@@ -361,7 +363,7 @@ def _commit_blocks(
         text = None
     stored = read_blocks(fs, space, conversation_id) if text is None else decode_blocks(text)
     if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
-        raise RecordUnavailable("block-read-back-mismatch")
+        raise RecordOutcomeUnknown("saved") from RecordUnavailable("block-read-back-mismatch")
     return stored
 
 
