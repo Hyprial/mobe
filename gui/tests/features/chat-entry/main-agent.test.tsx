@@ -13,6 +13,7 @@ import { PageAvailabilityProvider } from '../../../src/app/page-availability';
 import { agentDirectoryOf, type AgentDirectoryRow } from '../../../src/features/agents';
 import { ChatView, ConnectedRecents, MobeCard, useChatController, type ConversationPorts, type ChatControllerInput } from '../../../src/features/chat';
 import { createChatSendApi, type MessageReadApi } from '../../../src/features/chat-channels';
+import type { GuiRoute } from '../../../src/state/routes';
 type ChatRoute = ChatControllerInput['route'];
 import { renderWithNotifications } from '../../support/notify-harness';
 
@@ -92,7 +93,7 @@ function Chat({ capabilities, route, navigate, openPanel }: Pick<ChatControllerI
 type Hidden = NonNullable<Parameters<typeof PageAvailabilityProvider>[0]['hiddenPages']>;
 
 function renderChat(capabilities: GuiCapabilities, route: ChatRoute, hidden: Hidden = new Set(), openPanel?: ChatControllerInput['openPanel']) {
-  const navigate = vi.fn();
+  const navigate = vi.fn<(route: GuiRoute) => void>();
   renderWithNotifications(<PageAvailabilityProvider hiddenPages={hidden}>
     <GuiCapabilitiesProvider value={capabilities}><Chat capabilities={capabilities} route={route} navigate={navigate} openPanel={openPanel} /></GuiCapabilitiesProvider>
   </PageAvailabilityProvider>);
