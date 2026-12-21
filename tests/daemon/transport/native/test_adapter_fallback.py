@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
+from mobe.core.edge.adapters.transport.transport.native import python_impl
 from mobe.core.edge.adapters.transport.transport.native.selection import (
     build_native_transport,
 )
@@ -20,8 +21,8 @@ class Registration:
 
 
 class PythonSession:
-    def __init__(self, config):
-        self.config = config
+    def __init__(self, config, *, event_sink=None, actor_host=None):
+        self._config = config
         self.callback = None
         self.registration = Registration()
         self.closed = 0
@@ -30,44 +31,11 @@ class PythonSession:
         self.callback = callback
         return self.registration
 
-    def observe_liveliness(self, key, callback, *, history=True):
-        self.callback = callback
-        return self.registration
-
-    def declare_queryable(self, key, handler):
-        return self.registration
-
-    def declare_query_handler(self, key, handler):
-        return self.registration
-
-    def declare_liveliness(self, key):
-        return self.registration
-
-    def put(self, key, payload):
-        return None
-
     def get(self, key, **kwargs):
         return [TransportSample(key, b"reply")]
 
-    def query(self, key, payload, **kwargs):
-        return [TransportSample(key, payload)]
-
     def get_liveliness(self, key, **kwargs):
         return [TransportSample(key, b"live", "liveliness")]
-
-    def session_health(self):
-        return {"state": "open"}
-
-    def set_endpoint_peers(self, peers):
-        self.peers = dict(peers)
-
-    def link_diagnostic_counters(self):
-        return {}
-
-    def reconfigure_connect(self, endpoints):
-        self.config = self.config.__class__(
-            **{**self.config.__dict__, "connect": tuple(endpoints)}
-        )
 
     def close(self):
         self.closed += 1
@@ -170,10 +138,8 @@ def native(request, monkeypatch):
         shared_memory=False,
     )
     if request.param == "python":
-        monkeypatch.setattr(
-            "mobe.core.edge.adapters.transport.transport.native.python_impl.ZenohTransport",
-            PythonSession,
-        )
+        for method in ("__init__", "subscribe", "get", "get_liveliness", "close"):
+            monkeypatch.setattr(python_impl.ZenohTransport, method, vars(PythonSession)[method])
         return build_native_transport(config, implementation="python")
     return build_native_transport(config, implementation="rust", rust_module=RustModule)
 
@@ -187,7 +153,7 @@ def test_declarations_preserve_authority_generation(native):
     if native.implementation == "rust":
         native._native.emit("demo/key", b"payload")
     else:
-        native._native.callback(TransportSample("demo/key", b"payload"))
+        native.callback(TransportSample("demo/key", b"payload"))
 
     assert seen[0].generation == 17
     registration.close()
