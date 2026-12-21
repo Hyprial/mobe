@@ -419,6 +419,8 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
         ("pypi-publish.yml", "candidate"): {("actions", "read")},
         ("wheel-release.yml", "publish"): {("actions", "read"), ("contents", "write")},
         ("package-clients.yml", "release"): {("contents", "write")},
+        ("package-clients.yml", "admit"): {("contents", "read"), ("actions", "read")},
+        ("testflight.yml", "admit"): {("contents", "read"), ("actions", "read")},
         ("release-nightly-promote.yml", "admit"): {("actions", "read")},
         ("release-nightly-promote.yml", "publish"): {("actions", "read"), ("actions", "write"), ("checks", "read")},
         ("release-desktop.yml", "admit"): {("contents", "read"), ("actions", "read")},

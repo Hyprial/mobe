@@ -103,6 +103,9 @@ env:
 jobs:
   admit:
     if: github.ref == 'refs/heads/dev'
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -149,6 +152,7 @@ jobs:
           INPUT_TRACK: ${{ inputs.track }}
           INPUT_PLATFORMS: ${{ inputs.platforms }}
           INPUT_SIGNING: ${{ inputs.signing }}
+          GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py admit
       - name: Refuse a release whose signing certificate has expired
         if: steps.plan.outputs.signing_environment != ''

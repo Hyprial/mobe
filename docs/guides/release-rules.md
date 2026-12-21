@@ -56,7 +56,7 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 1. 先演练：`gh workflow run track-release.yml --ref dev -f track=internal -f dry_run=true`。它只派发 wheel 的 stage，不派发 `package-clients` 或 `testflight`，因为这两个 run 会占用预发布 tag 和 TestFlight 构建号。
 2. 正式运行（`dry_run=false`）由负责人批准后派发。`build` 作业派发 wheel stage、`package-clients`（`platforms=macos,windows,linux,android`、`signing=formal`）与 `testflight`，等三者结束后写清单，并把清单作为 artifact 上传（失败也上传）。三者都成功时，`commit` 作业派发 wheel-release 的发布，同时绑定 stage 与清单（`release_manifest=<run>:<artifact>:<sha256>`）。由 wheel-release 的发布作业依次写 wheel、`release/<track>/<version>/release-manifest.json`（不可覆盖）、`release/<track>.json`，三者写入前都要求轨道仍指向该提交。
 3. 失败的处置：在同一个 track-release run 上重跑失败作业。`build` 重跑时读上一次 attempt 的清单，成功的部分保留，失败的子 run 在原 run 上重跑失败作业，不会单独为某一端重新派发；也可以新派发并传 `-f resume_run_id=<RUN_ID>`。`commit` 失败时只重跑 `commit`，不会再派发任何一端。
-4. 准入会拒绝：stable（P7 之前）；该版本的清单已公开（视为已发布，直接结束）；公开 wheel 已是同一提交、但来自本次无法绑定的 run（`internal-publish` 或 nightly 晋升发布的）。轨道在运行期间前进，会使 `commit` 因 stale 失败；是否放宽为“祖先且 dev gate 全绿”由负责人决定（GAP 3）。
+4. 准入会拒绝：stable（P7 之前）；该版本的清单已公开（视为已发布，直接结束）；公开 wheel 已是同一提交、但来自本次无法绑定的 run（`internal-publish` 或 nightly 晋升发布的）。GAP 3（负责人 2026-12-21 批准）：internal 当前所指之外的提交仍可签名、上传、发布与续跑，前提是同时满足三条：它是 internal 当前提交的祖先；它有一次 dev push 的 `gate.yml` 成功运行；已公开的 internal wheel 不比它新。nightly 与 stable 仍要求完全相等。规则在 `scripts/ci/internal_lag.py`，由 `package-clients` 与 `testflight` 的 admit（为查询 gate 运行持有 `actions: read`）及 `publish_wheels.require_current_track` 共用。
 
 ### Nightly 每日准入与恢复
 

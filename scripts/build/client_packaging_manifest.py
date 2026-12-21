@@ -39,6 +39,7 @@ import argparse
 import hashlib
 import json
 import os
+import runpy
 import re
 import shutil
 import subprocess
@@ -146,7 +147,8 @@ def cmd_admit(_args: argparse.Namespace) -> int:
             pointer = _git("rev-parse", "--verify", "--quiet", f"refs/tags/{track}^{{commit}}")
         except subprocess.CalledProcessError:
             pointer = ""
-        if pointer != source_sha:
+        lag = runpy.run_path(str(Path(__file__).resolve().parents[1] / "ci/internal_lag.py"))
+        if pointer != source_sha and not lag["admitted"](track, source_sha, pointer, os.environ.get("GITHUB_REPOSITORY", "")):
             sys.exit(f"formal {track} signing requires the {track} track's current commit {pointer or '(missing tag)'}, got {source_sha}")
     outputs = {
         "source_sha": source_sha,

@@ -278,6 +278,7 @@ jobs:
         run: uv run --no-project --python 3.12 python scripts/ci/track_manifest.py verify-binding
       - name: Publish and read back R2 wheels
         env:
+          GH_TOKEN: ${{ github.token }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

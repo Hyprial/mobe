@@ -40,6 +40,7 @@ import sys
 import urllib.parse
 import zipfile
 
+from publish_wheels import require_current_track
 from internal_publish import (
     GH_ERRORS, PublishError, gh, gh_bytes, manifest_digest, public_manifest, published_sha7, read_run, repo,
     report, wait_for,
@@ -272,7 +273,11 @@ def record(name: str, run: dict, track: str, sha: str, version: str) -> dict:
 
 
 def previous(run_id: int, track: str, sha: str, version: str, *, before_attempt: int | None = None) -> dict | None:
-    """Return the latest manifest an earlier attempt of track-release run ``run_id`` uploaded."""
+    """Return the latest manifest an earlier attempt of track-release run ``run_id`` uploaded.
+
+    A manifest of another commit than ``sha`` is resumed only when the track
+    still admits that commit (internal: a green ancestor, GAP 3).
+    """
 
     run = read_run(run_id)
     expected = {"path": ".github/workflows/track-release.yml", "head_branch": "dev", "event": "workflow_dispatch"}
@@ -291,9 +296,14 @@ def previous(run_id: int, track: str, sha: str, version: str, *, before_attempt:
     _attempt, artifact_id = max(found)
     with zipfile.ZipFile(io.BytesIO(gh_bytes(f"repos/{repo()}/actions/artifacts/{artifact_id}/zip"))) as bundle:
         document = json.loads(bundle.read(tm.MANIFEST_NAME))
+    earlier = str(document.get("sourceCommit")) if isinstance(document, dict) else ""
     try:
+        if earlier != sha and tm.SHA.fullmatch(earlier):
+            require_current_track(track, earlier)
+            version = str(document.get("version"))
+            sha = earlier
         tm.check(document, track=track, sha=sha, version=version)
-    except ManifestError as error:
+    except (ManifestError, RuntimeError) as error:
         raise PublishError(f"run {run_id} cannot be resumed while {track} names {sha}: {error}") from error
     if document["status"] == "complete":
         raise PublishError(f"run {run_id} already recorded a complete release; rerun its commit job instead")
@@ -326,6 +336,9 @@ def build(tracks: Tracks, track: str, *, dry_run: bool, out: Path, resume_run_id
                            before_attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]))
     if dry_run and earlier is not None:
         raise PublishError("a dry run does not resume")
+    if earlier is not None and earlier["sourceCommit"] != sha:
+        sha, version = earlier["sourceCommit"], earlier["version"]
+        output(sha=sha, version=version)
     wheels = (earlier or {}).get("parts", {}).get("wheels", {})
     require_unpublished_wheels(track, sha, wheels.get("sha256sums") if wheels.get("conclusion") == "success" else None)
     if dry_run:
