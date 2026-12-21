@@ -1,6 +1,10 @@
 # 更新与发布轨道：服务蓝图
 
-> **状态**　草稿，待负责人与瑞华核对（#1561），编号前缀 UP，与[产品旅程](journey.md)逐步对应。按[旅程写法](../README.md#用户旅程的写法)与 [Agent 配置蓝图](../agent-config/blueprint.md)改写，沿用原草稿的全部缺口（UP-G1 至 UP-G7）与待决定（UP-Q1、UP-Q2），新缺口从 UP-G8 起编。本文不改变已上线行为，实现另开 `impl` 议题。
+> **状态**　草稿，待负责人与瑞华核对（#1561），编号前缀 UP，与[产品旅程](journey.md)逐步对应。按[旅程写法](../README.md#用户旅程的写法)与 [Agent 配置蓝图](../agent-config/blueprint.md)改写，沿用原草稿的全部缺口（UP-G1 至 UP-G7）与待决定（UP-Q1、UP-Q2），新缺口从 UP-G8 起编。UP-Q3 由负责人 2026-12-21 定下（#1636）。本文不改变已上线行为，实现另开 `impl` 议题。
+
+## 已定事项
+
+1. **UP-Q3（已定 2026-12-21，[d-phone-behind-readonly](../../../reference/decisions.md#d-phone-behind-readonly)）**　手机版本落后于电脑时，手机进入只读并显示更新横幅，不再用整页提示挡住（UP-9）。电脑版本落后于手机时不在本裁定内，仍按今天的提示。
 
 ## 依据
 
@@ -140,8 +144,8 @@
 - GUI：「设备 → 手机」不列出 App 版本
 - CLI：`mobe mobile status` 不显示 App 版本
 - 手机：iOS 经 TestFlight（[d-testflight](../../../reference/decisions.md#d-testflight)）；Android 从发布页下载 APK 覆盖安装（[d-android-persistent-key](../../../reference/decisions.md#d-android-persistent-key)）。按设计，三个轨道的 iOS 构建都进同一个 TestFlight 内测群组（设计第 8、10 节），手机收到的是最近上传的构建，不跟随电脑的轨道
-- 变化：原草稿写「不兼容时手机只读打开已有内容」。今天的实现是整页提示、不连接；手机所有读写都经电脑（[d-phone-needs-computer](../../../reference/decisions.md#d-phone-needs-computer)），只读需要另定，转为 UP-Q3
-- 缺口：UP-G1、UP-G7、UP-G12
+- 变化：原草稿写「不兼容时手机只读打开已有内容」。UP-Q3 已定（2026-12-21）：手机版本落后时只读并显示更新横幅。今天的实现是整页提示、不连接（UP-G15）；手机所有读写都经电脑（[d-phone-needs-computer](../../../reference/decisions.md#d-phone-needs-computer)），所以只读也需要旧版手机仍能调用的读方法（UP-G16）
+- 缺口：UP-G1、UP-G7、UP-G12、UP-G15、UP-G16
 
 ### UP-10 更新后不对劲（新增，原草稿「失败汇总」）
 - mobe：skill `setup.md`「Diagnose without changing state」；命令 `mobe version`、`mobe daemon status --json`、`mobe doctor --json`；修复 `mobe doctor --fix`、`mobe daemon restart`
@@ -184,12 +188,15 @@
 | UP-G12 | 发布、手机 | 三个轨道的 iOS 构建进同一个 TestFlight 群组，手机不跟随电脑的轨道 | 按轨道分群组，或手机提示与电脑轨道不同；待负责人裁定 |
 | UP-G13 | install.sh、CLI | install.sh 安装 mobe.app、回执 `app` 块、doctor `app_cli_version` 已设计（#1486）未实现 | #1484 |
 | UP-G14 | skill | `skills/mobe/references/setup.md`「Updates and tracks」没有 `mobe daemon upgrade apply`、`--no-restart`、`--allow-downgrade`，也没写重启会中断 mobe 自己 | 随 UP-G9、UP-G10 的实现同步 skill |
+| UP-G15 | 手机壳 | 手机版本落后时（错误信息的 `upgradeSide` 为 `mobile`）是整页提示，不连接、不能阅读（`gui/src/app/backend/mobile-shell.tsx`） | 改为只读并显示更新横幅：写明两边版本和更新办法，禁用发送（UP-Q3，已定） |
+| UP-G16 | daemon、契约 | 协议版本不一致时直接拒绝，没有旧版手机仍可调用的读方法 | 定义一组跨版本兼容的读方法，供只读使用（UP-Q3，已定） |
 
 ## 待决定
 
 1. **UP-Q1** 自动升级只更新 CLI 和 daemon 时，app 落后多少算需要提醒？由 doctor 报告即可，还是 GUI 主动提示？
 2. **UP-Q2** GUI 是否提供「立即更新」与退回，还是只经 mobe 和命令？
-3. **UP-Q3** 手机与电脑版本不兼容时，是否保留只读浏览？手机的读也经电脑（d-phone-needs-computer），只读需要一组跨版本兼容的读方法。
+
+UP-Q3 已定（2026-12-21），见[已定事项](#已定事项)。
 
 ## 验收记录
 

@@ -2,6 +2,8 @@
 
 2026-12-06 · WIP · 按产品最终裁决修订 #309。下列源码行号、依赖统计和原型对照沿用原调研基准 `a088c17b06`；当前实施与真机验收待完成。
 
+**已定（负责人 2026-12-21，#1636）**　本文下列说法已改：手输短码不再是用户的备用路径，扫码失败时复制配对链接（[d-pairing-qr-link](../reference/decisions.md#d-pairing-qr-link)）；PC 上的「允许」也可由电脑上的 Agent 问过用户后执行（[d-pairing-allow-on-computer](../reference/decisions.md#d-pairing-allow-on-computer)）；手机版本落后时只读并显示更新横幅，不再拒绝连接（[d-phone-behind-readonly](../reference/decisions.md#d-phone-behind-readonly)）。
+
 - **部署。** 手机打包用户态 Tailcat，手动打开 App 后按需连回目标 host。对话、代码、图片和文件都走这条业务通道。
 - **后台。** v1 接受锁屏或挂起后冻结断线、无系统推送。回前台重连，按 `afterCursor` 补读并更新应用内通知与未读；写结果未知时回原 PC 按 `operationKey` 查回执。
 - **配对。** 已登录 PC 展示一次性二维码或短码并由用户在 PC 确认，手机把独立可撤销 Bearer 存入系统安全存储。
