@@ -5381,3 +5381,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。待定版本来源。仓库里没有随 Codex 升级而变的版本记录：打包的 `migration-support-matrix.json` 只有 `0.155.1`，它记录迁移证据，不代表用户或 CI 使用的版本；CI 与安装脚本也不固定 Codex 版本。用它钉测试不会在升级时失败，所以没有添加这种测试。等有了可依据的版本来源，再加测试：版本变动时失败，并提示重新核对这些文件。
 - 依据。2026-12-21 在 macOS 隔离 home 中用真实 codex-cli 0.178.0 与本地假模型端点实测。修复前，跑一轮后停止再启动，报 `unprojected personality item turn_metadata_1.sqlite-wal`；修复后，同一 home 不作清理即可重启并再跑一轮，放入未知的 `turn_notes_1.sqlite` 仍被拒绝。Linux 与 Windows 上的 0.178.0 未测。
 - 负责人。main-agent 线（#1663）。
+
+## KP-482 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达
+
+- 现象。成员在组织目录空间里永久删除自己名下的受保护文档（例如 `directory/people/<成员>/` 下的文件），本机返回成功，文档消失；其他设备以 `protected-key-deleted` 拒绝这次目录更新，仍保留原文档。写入方没有收到错误。
+- 影响。各设备的内容从此不同。该成员的设备随后对同一空间目录所做的改动，在其他设备上停在等待依赖，新建的无关文件也看不到。普通删除不受影响。
+- 规避。对受保护目录中的文档只用普通删除，不要用永久删除。已经发生后的恢复办法尚未验证。
+- 决定。暂不修。组织 Agent 清单的设计改用普通删除，不依赖永久删除（[设计](../design/org-agent-list-from-cells-2026-12-21.md) §2.3）。修复方向是本机先按同一规则拒绝，使两边判断一致。
+- 依据。2026-12-21 在内存中的多个 `LocalOrgFs` 节点上直接传递更新实测：永久删除后，对端对目录更新返回 `protected-key-deleted`，下一次目录更新返回 `Pending dependency`；对照的普通删除及其后的写入都被接受。规则见 `src/mobe/core/edge/adapters/storage/replicated_spaces/membership/admission.py` 的 `_tree`；本地检查 `membership/policy.py` 的 `local_write_error` 没有对应条件。两个真实 daemon 之间的完整同步未测。
+- 负责人。OrgFS 存储线；未指派具体执行人。
