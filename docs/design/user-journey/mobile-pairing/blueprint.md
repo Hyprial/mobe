@@ -8,7 +8,7 @@
 2. 手机扫码后由电脑端按手机名称允许，用户不接触 `clientPublic`。
 3. 不改变配对码、短码、5 分钟有效期（`PAIRING_TTL_MS = 300_000`）与最多 5 次尝试（`MAX_PAIR_ATTEMPTS = 5`），两者都在 `src/mobe/core/edge/api/request_catalog/mobile/codec.py`。粘贴 JSON 保留为手机上的「手动配对」。
 4. 手机离不开电脑，所有读写都经已配对电脑上的 daemon（[d-phone-needs-computer](../../../reference/decisions.md#d-phone-needs-computer)）。
-5. **允许只在电脑上做，不在手机上做**（[d-pairing-allow-on-computer](../../../reference/decisions.md#d-pairing-allow-on-computer)，负责人 2026-12-21 裁定，#1636）：用户本人或电脑上的 Agent 都可以允许。本机 Agent 以用户身份行事，不需要委托（d-agent-acts-as-user，#1581）。mobe 先在对话里说明是哪台手机并问用户，用户同意后才执行 `mobe mobile confirm <id>`。手机通道等远程来源由 daemon 按来源拒绝，返回 `LOCAL_OPERATOR_REQUIRED`，待 #1637 实现。
+5. **允许只在电脑上做，不在手机上做**（[d-pairing-allow-on-computer](../../../reference/decisions.md#d-pairing-allow-on-computer)，负责人 2026-12-21 裁定，#1636）：用户本人或电脑上的 Agent 都可以允许。本机 Agent 以用户身份行事，不需要委托（[d-agent-acts-as-user](../../../reference/decisions.md#d-agent-acts-as-user)，#1581）。mobe 先在对话里说明是哪台手机并问用户，用户同意后才执行 `mobe mobile confirm <id>`。手机通道等远程来源由 daemon 按来源拒绝，返回 `LOCAL_OPERATOR_REQUIRED`，待 #1637 实现。
 6. 主路径是「告诉 mobe」（[d-mobe-first](../../../reference/decisions.md#d-mobe-first)）；扫码、允许、拒绝、手机连新电脑以 GUI 为先，允许也可以告诉 mobe，理由写在产品旅程各步。
 7. **二维码与备用路径**（MP-Q1、MP-Q2，已定 2026-12-21，[d-pairing-qr-link](../../../reference/decisions.md#d-pairing-qr-link)）：二维码现在装 `mobe://pair?…`；目标是 `https://` 页面，配对数据放在 `#` 片段，已装 App 时由通用链接打开，未装时显示安装说明。扫码失败时，电脑端「复制配对链接」，经隔空投送或聊天发到手机、在手机上打开。手输短码不再是面向用户的备用路径。
 8. **Android 下载地址**（MP-Q4，已定 2026-12-21，[d-android-download-url](../../../reference/decisions.md#d-android-download-url)）：Android APK 有一个固定下载地址，具体地址随实现确定。
@@ -52,7 +52,7 @@
 
 ## mobe 的执行方式
 
-「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/references/setup.md`](../../../../skills/mobe/references/setup.md)「Pair a phone」调用 `mobe mobile` 命令，命令再调用 `mobile.pair.*`。这四个方法在 #1499 后对本机 GUI 开放（`audience` 为 `local-operator`、`internal`，`httpExposed: true`，身份绑定 `none`），仍不在手机白名单上（`tests/daemon/mobile/test_methods.py::test_mobile_pair_methods_stay_off_the_phone_whitelists`）。四个方法的 `confirmation` 都是 `none`：daemon 不区分本机的用户和 mobe（d-agent-acts-as-user，#1581），「先在对话里问」是 skill 的行为约定；远程来源按来源拒绝，待 #1637 实现（MP-G12）。
+「告诉 mobe」的步骤里，mobe 按公开 skill [`skills/mobe/references/setup.md`](../../../../skills/mobe/references/setup.md)「Pair a phone」调用 `mobe mobile` 命令，命令再调用 `mobile.pair.*`。这四个方法在 #1499 后对本机 GUI 开放（`audience` 为 `local-operator`、`internal`，`httpExposed: true`，身份绑定 `none`），仍不在手机白名单上（`tests/daemon/mobile/test_methods.py::test_mobile_pair_methods_stay_off_the_phone_whitelists`）。四个方法的 `confirmation` 都是 `none`：daemon 不区分本机的用户和 mobe（[d-agent-acts-as-user](../../../reference/decisions.md#d-agent-acts-as-user)，#1581），「先在对话里问」是 skill 的行为约定；远程来源按来源拒绝，待 #1637 实现（MP-G12）。
 
 手机一侧的配对请求和状态轮询不是 daemon request 方法：手机经手机入口发送配对帧，由 `src/mobe/core/edge/api/request_catalog/mobile/admission.py` 交给 `MobileAccessStore.handle_pair_request` / `handle_pair_status`（`state.py`），`openapi.json` 里没有对应的 `operationId`。尝试次数用完时这条路径返回 `RATE_LIMITED`。
 
