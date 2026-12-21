@@ -39,6 +39,7 @@ def test_join_copies_the_space_and_announces_the_new_holder(peers: Peers) -> Non
     owner.fs.write_text(space.space_id, "a.md", "alpha")
     owner.fs.write_bytes(space.space_id, "b.bin", b"\x00bytes")
     owner.fs.invite(space.space_id, "user:member", "ro")
+    owner.sync(space.space_id)
 
     assert member.fs.join(space.space_id) == space
 
@@ -68,6 +69,7 @@ def test_join_by_an_uninvited_node_is_not_a_member_and_leaves_no_directory(peers
     stranger = peers.add("node-stranger", "user:stranger")
     space = owner.fs.create_space("team")
     owner.fs.write_text(space.space_id, "secret.md", "not for strangers")
+    owner.sync(space.space_id)
 
     with pytest.raises(OrgFsError) as error:
         stranger.fs.join(space.space_id)
@@ -98,6 +100,7 @@ def test_a_holder_lost_in_the_middle_of_the_join_leaves_no_directory(peers: Peer
     for index in range(3):
         owner.fs.write_text(space.space_id, f"file-{index}.md", f"body-{index}")
     owner.fs.invite(space.space_id, "user:member", "rw")
+    owner.sync(space.space_id)
     original = member.fs.apply_remote
     calls: list[str] = []
 

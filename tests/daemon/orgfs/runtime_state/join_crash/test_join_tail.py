@@ -65,6 +65,7 @@ def _pair(peers: Peers, *names: str) -> tuple[Peer, Peer, list[str]]:
         space_id = owner.fs.create_space(name).space_id
         owner.fs.invite(space_id, MEMBER, "rw")
         owner.fs.write_text(space_id, "base.md", "base")
+        owner.sync(space_id)
         spaces.append(space_id)
     return owner, member, spaces
 

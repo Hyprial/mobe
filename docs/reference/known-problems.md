@@ -361,7 +361,7 @@
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（v0.5.5.6，#582） |
 | KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 待核实 |
 | KP-407 | `test_forwarding_sidecar_controller.py` 的 `test_derive_client_key_rejects_uncorrelated_v5_reply` 偶发在构造控制器时报 `forwarding sidecar response timed out`：0.1 秒期限同时用于等待假 sidecar 子进程启动 | 已修复（v0.5.5.7，#547） |
-| KP-408 | `test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 在三人组队准备阶段 `bob.fs.join` 偶发 `OrgFsError: no-holder-online` | 观察（待 OrgFS 维护者评估）；核实 2026-12-14 |
+| KP-408 | `test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 在三人组队准备阶段 `bob.fs.join` 偶发 `OrgFsError: no-holder-online` | 已修复（unreleased (dev)，#1851）；产品侧 UNKNOWN |
 | KP-409 | `test_routine_actor_registry.py::test_effect_queue_full_replays_every_durable_alarm` 偶发 `assert 22 == 21`（满载回放多出重复告警） | 观察（待 routine 维护者评估）；核实 2026-12-14 |
 | KP-411 | `test_orgfs_redial_fixture.py::test_deadline_during_term_grace_still_kills_and_reaps_the_owned_child` 在 teardown 偶发报 1 个管道 fd 泄漏 | 待核实 |
 | KP-412 | `qq/test_submit.py::test_post_body_timeout_is_unknown` 偶发得到 `failed-retryable` 而非 `unknown` | 待核实 |
@@ -4781,13 +4781,17 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-408 OrgFS 移除成员用例在组队准备阶段偶发 no-holder-online
 
-- 决定：观察（待 OrgFS 维护者评估）；核实 2026-12-14
-- 核实依据：`tests/daemon/orgfs/runtime_state/convergence/team.py:44-50` 在创建和邀请后直接加入，没有等 owner 的查询处理器就绪。KP-218 修正的是另一组夹具，原 CI 的线程时序未采集。
+- 决定：已修复（unreleased (dev)，#1851，只改测试）；产品侧问题仍为 UNKNOWN；核实 2026-12-22
+- 核实依据：`tests/daemon/orgfs/runtime_state/convergence/team.py:44-50` 在创建和邀请后直接加入，没有等 owner 的查询处理器就绪。KP-218 修正的是另一组夹具，原 CI 的线程时序未采集。（以上为 2026-12-14 的记录，修复见下。）
 
 - 现象：dev push gate run `48479222694`（提交 `d514801e55`）attempt 2 的 pytest (4)（job `148934805130`，`2026-12-10T06:05:47Z`）中，`tests/daemon/orgfs/runtime_state/removal/test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 失败，报 `OrgFsError: no-holder-online: no holder of the space is online`；该分片结果为 `1 failed, 9108 passed, 16 skipped, 1 xpassed`。同一 SHA 的 attempt 1 中该用例通过（attempt 1 同一分片仅失败 KP-407 用例）。调用栈停在用例第 72 行 `team(peers)` → `tests/daemon/orgfs/runtime_state/convergence/team.py:49` `bob.fs.join(space_id)` → `src/mobe/core/edge/adapters/storage/replicated_spaces/document/model.py:301` → `src/mobe/core/edge/adapters/storage/replicated_spaces/document/coordinator/spaces.py:258` `join` → `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:467` `join` → `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:364` 重新抛出等待者收到的错误，失败发生在三人组队准备阶段，尚未进入测试本体的移除成员逻辑。该失败不是等待超时：`ORGFS_LIFECYCLE_WAIT_SECONDS = 120.0`（`src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:44`）的超时分支未触发，日志中 `wait-timeout` 仅出现在栈打印的源码上下文中。
-- 影响：目前只见于测试；产品中 `join` 是否会在同样时序下报 `no-holder-online` 未验证。
-- 原因：未查明。尚未验证的方向：bob 加入时还没看到 alice 在线（未验证，不作为结论）。
-- 规避：同一 SHA 重跑失败作业。
+- 再次出现：2026-12-21，#1842（不改 OrgFS）的 run `50879235804` 第 1 次运行，pytest (3) job `157046190515`：`tests/daemon/orgfs/runtime_state/convergence/test_ahead_node.py::test_a_lost_broadcast_reaches_every_member_without_a_further_write` 失败，错误和 `team.py:49` 与上次相同；该分片 1 failed、9989 passed。
+- 影响：目前只见于测试。UNKNOWN：产品中真实的 `join` 是否会遇到同一时刻。未调查；#1808 的 O2 会改这条路径。
+- 原因：与 KP-218、KP-283 同类。`create_space` 和 `invite` 返回时，owner 回答加入请求所用的常驻空间同步（`_new_sync`）还在异步建立；`team` 紧接着让 bob 加入，此时没有持有者能回答。
+- 机制验证（2026-12-22，macOS，dev `841f0aa314`，仓库外的 pytest 插件，只推迟空间创建者的 `_new_sync`）：推迟 1 s，`test_removed_member_not_a_supplier.py` 的 2 个用例全部失败，错误和 `team.py:49` 与 CI 相同；不推迟，2 个全部通过。对整个 `tests/daemon/orgfs` 推迟 0.5 s，有 72 个用例因此失败，涉及 21 个文件。
+- 修复（#1851）：`team` 和其余先创建、邀请再立即加入的 OrgFS 测试，都在第一次 `join` 之前等 owner 的 `_mesh(space_id)` 不为 `None`（`Peer.sync`）。推迟 0.5 s 时，这 72 个用例全部通过。
+- 未修：`tests/daemon/org_membership` 中有同类用例（同样推迟时 17 个失败，多数直接报 `no-holder-online`），不属于 OrgFS 测试，尚未修改。
+- 规避：修复前重跑失败的作业。
 - 原决定：交 OrgFS 维护者评估 `join` 的 holder 在线判定与测试组队时序；暂不改测试，也不改产品代码（2026-12-10）。
 - 依据：上述 run `48479222694` attempt 2 / job `148934805130` 的 `FAILED` 汇总行与完整调用栈；上述仓库路径与行号；登记日期 2026-12-10。
 - 负责人：OrgFS 维护者（release 线登记）。
