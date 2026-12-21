@@ -69,6 +69,17 @@ def test_rust_selection_fails_on_abi_mismatch(monkeypatch):
     assert "transport ABI version" in raised.value.fields["reason"]
 
 
+def test_rust_selection_refuses_binding_without_zenoh_version(monkeypatch):
+    exports = dict.fromkeys(loader._REQUIRED_EXPORTS)
+    exports.pop("ZENOH_VERSION", None)
+    exports["TRANSPORT_ABI_VERSION"] = loader.TRANSPORT_ABI_VERSION
+    actors = SimpleNamespace(transport=SimpleNamespace(**exports))
+    monkeypatch.setattr(loader, "importlib", SimpleNamespace(import_module=lambda _name: actors))
+
+    with pytest.raises(loader.RustBindingUnavailable, match="ZENOH_VERSION"):
+        loader.load_rust_transport()
+
+
 @pytest.mark.parametrize(
     "error", [OSError(EADDRINUSE, "Address already in use"), KeyboardInterrupt()],
     ids=["bind-error", "interrupt"],
@@ -93,7 +104,7 @@ def test_rust_open_failure_is_not_an_implementation_selection_error(error):
     with pytest.raises(type(error)) as raised:
         build_native_transport(
             config, implementation="rust",
-            rust_module=SimpleNamespace(Transport=open_transport),
+            rust_module=SimpleNamespace(Transport=open_transport, ZENOH_VERSION="compiled-version"),
         )
 
     assert raised.value is error

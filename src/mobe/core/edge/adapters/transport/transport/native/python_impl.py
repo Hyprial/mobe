@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
+from importlib.metadata import version
 
 import mobe.core.edge.adapters.transport.transport as transport_boundary
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
@@ -15,7 +17,11 @@ class PythonTransport(ZenohTransport):
 
     implementation = "python"
     implementation_source = "default"
-    zenoh_version = None
+
+    def __init__(self, config, *, event_sink=None, actor_host=None):
+        self.zenoh_version = version("eclipse-zenoh")
+        self.zenoh_runtime = os.environ.get("ZENOH_RUNTIME")
+        super().__init__(config, event_sink=event_sink, actor_host=actor_host)
 
     @staticmethod
     def _callback(callback, generation):

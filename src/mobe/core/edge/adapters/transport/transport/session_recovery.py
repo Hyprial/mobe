@@ -137,7 +137,7 @@ class SessionRecoveryMixin:
             "impl": implementation,
             "source": getattr(self._native, "implementation_source", "default"),
             "zenohVersion": getattr(self._native, "zenoh_version", None),
-            "runtime": implementation,
+            "runtime": getattr(self._native, "zenoh_runtime", None),
         }
 
     def session_health(self) -> dict[str, object]:
