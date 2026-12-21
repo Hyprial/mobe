@@ -25,6 +25,7 @@ KEPT = ("address", "displayName", "avatar", "memory", "conversations", "groups",
 CLEARED_LIST = {"type": "array", "items": {"enum": list(CLEARED)}}
 KEPT_LIST = {"type": "array", "items": {"enum": list(KEPT)}}
 STRINGS = {"type": "array", "items": STRING}
+DISPLAY_NAME = {"type": ["string", "null"]}
 ERROR_CODES = (
     ipc_errors.INVALID_ARGUMENT, ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.LOCAL_OPERATOR_REQUIRED,
     ipc_errors.AGENT_NOT_FOUND, AgentError.code, ipc_errors.DAEMON_ERROR,
@@ -53,11 +54,11 @@ PREVIEW = MethodSpec(
                    "required": ["name"], "additionalProperties": False},
     result_schema={"type": "object", "properties": {
         "ok": {"const": True}, "actor": STRING, "agent": STRING,
-        "main": {"type": "boolean"},
+        "displayName": DISPLAY_NAME, "main": {"type": "boolean"},
         "operationId": STRING, "expiresAt": {"type": "integer", "minimum": 0},
         "summary": STRING, "running": {"type": "boolean"},
         "clears": CLEARED_LIST, "keeps": KEPT_LIST,
-    }, "required": ["ok", "actor", "agent", "main", "operationId", "expiresAt",
+    }, "required": ["ok", "actor", "agent", "displayName", "main", "operationId", "expiresAt",
                     "summary", "running", "clears", "keeps"],
     "additionalProperties": False},
     mutates=False, retry="safe", confirmation="preview", preview=PreviewSpec(ttl_seconds=300),
@@ -70,9 +71,9 @@ EXECUTE = MethodSpec(
                    "required": ["operationId"], "additionalProperties": False},
     result_schema={"type": "object", "properties": {
         "ok": {"const": True}, "reset": {"const": True},
-        "actor": STRING, "agent": STRING, "main": {"type": "boolean"},
+        "actor": STRING, "agent": STRING, "displayName": DISPLAY_NAME, "main": {"type": "boolean"},
         "stopped": STRINGS, "cleared": CLEARED_LIST, "kept": KEPT_LIST,
-    }, "required": ["ok", "reset", "actor", "agent", "main", "stopped", "cleared", "kept"],
+    }, "required": ["ok", "reset", "actor", "agent", "displayName", "main", "stopped", "cleared", "kept"],
     "additionalProperties": False},
     mutates=True, retry="never", confirmation="execute", preview_of=PREVIEW.name,
     idempotency=IdempotencySpec(mode="never", scope="agent-reset-confirmation"),

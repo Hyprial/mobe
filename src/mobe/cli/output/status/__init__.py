@@ -111,6 +111,7 @@ _RESET_ITEMS = {
     "harness": "harness 与成员", "modelBindings": "模型绑定", "launchSpecs": "启动配置",
     "harnessArgs": "启动参数", "cwd": "工作目录（回到默认）", "preferredHarness": "默认 harness",
     "provider": "provider", "model": "模型", "lastHarness": "上次使用的 harness",
+    "lastSessionId": "上次的会话", "runtimeCapabilities": "上次启动的运行信息",
     "address": "地址", "displayName": "名字", "avatar": "头像", "memory": "记忆",
     "conversations": "对话历史", "groups": "群成员身份", "main": "主 Agent 标记",
 }
@@ -122,9 +123,13 @@ def _reset_items(values: object) -> str:
     return "、".join(_RESET_ITEMS.get(str(value), str(value)) for value in values)
 
 
+def _reset_name(data: Mapping[str, Any]) -> str:
+    return str(data.get("displayName") or data.get("agent") or "-")
+
+
 def render_reset_preview(preview: Mapping[str, Any]) -> str:
     """What ``agent.reset.preview`` says a reset clears and keeps, for the stderr prompt."""
-    lines = [f"重置 {preview.get('agent') or '-'}" + ("（主 Agent）" if preview.get("main") is True else "")]
+    lines = [f"重置 {_reset_name(preview)}" + ("（主 Agent）" if preview.get("main") is True else "")]
     if preview.get("running") is True:
         lines.append("  先停止：它正在运行")
     lines.append(f"  清除：{_reset_items(preview.get('clears'))}")
@@ -137,7 +142,7 @@ def render_agent_reset(data: Mapping[str, Any]) -> str:
     """The ``agent.reset`` answer: what was stopped, cleared and kept."""
     stopped = data.get("stopped")
     return "\n".join((
-        f"已重置 {data.get('agent') or '-'}，现在没有 harness",
+        f"已重置 {_reset_name(data)}，现在没有 harness",
         f"  已停止：{', '.join(map(str, stopped)) if isinstance(stopped, list) and stopped else '-'}",
         f"  已清除：{_reset_items(data.get('cleared'))}",
         f"  已保留：{_reset_items(data.get('kept'))}",

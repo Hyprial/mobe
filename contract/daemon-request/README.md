@@ -344,9 +344,10 @@ incarnation; execute accepts only the `operationId` and answers
 (`harness`, `modelBindings`, `launchSpecs`, `harnessArgs`, `cwd`,
 `preferredHarness`, `provider`, `model`, `lastHarness`, `lastSessionId`,
 `runtimeCapabilities`) and `keeps`
-(`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`,
-`main`), and whether the Agent is `running`. Execute stops the runtime first,
-then removes launch specs and stored model bindings, resets the cell to the
+(`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`, plus
+`main` for the main Agent only), and whether the Agent is `running`. Preview
+and result carry `displayName` as `agent.list` does: `null` when none is set.
+Execute stops the runtime first, then removes launch specs and stored model bindings, resets the cell to the
 fresh shape (one harness member named by the Agent address, no `cell.entry`,
 no member kind or model; other cell params such as the responsibility stay,
 so extra harness members of a multi-member cell are removed), and clears the

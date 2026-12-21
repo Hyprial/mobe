@@ -13,6 +13,9 @@
 #   caller, transport session and the Agent incarnation; execute accepts only
 #   that id, refuses a changed incarnation with PREVIEW_STALE and replays a
 #   completed result.
+# - #1731 (2026-12-21): preview and result carry ``displayName`` with the
+#   meaning it has in ``agent.list`` (null when the owner set none), and list
+#   ``main`` as kept only for the main Agent.
 """``agent.reset.preview`` / ``agent.reset`` on the daemon application."""
 
 from __future__ import annotations
@@ -30,6 +33,10 @@ SUMMARY = (
     "Stop this Agent and clear its harness, model and launch settings. "
     "Its address, name, memory, conversations and groups are kept."
 )
+
+
+def _kept(agent: Any) -> list[str]:
+    return [item for item in KEPT if item != "main" or agent.is_main]
 
 
 class _Completed(Exception):
@@ -67,10 +74,11 @@ class _AgentResetMixin:
             spec, {"name": agent.actor}, caller=caller, session=session,
             summary=SUMMARY, resource_version=agent.entity_token,
         )
-        return {"ok": True, "actor": agent.uri, "agent": agent.actor, "main": agent.is_main,
+        return {"ok": True, "actor": agent.uri, "agent": agent.actor,
+                "displayName": agent.display_name, "main": agent.is_main,
                 "operationId": record.operation_id, "expiresAt": record.expires_at_ms,
                 "summary": SUMMARY, "running": running,
-                "clears": list(CLEARED), "keeps": list(KEPT)}
+                "clears": list(CLEARED), "keeps": _kept(agent)}
 
     def agent_reset(self, spec: Any, params: Any, *, caller: str, session: str) -> dict[str, Any]:
         registry = self._agent_reset_previews()
@@ -119,8 +127,8 @@ class _AgentResetMixin:
         domain.prepare_workspace(current.actor)
         self._log("info", "agents", "agent.reset", actor=agent.uri, stopped=stopped)
         return {"ok": True, "reset": True, "actor": agent.uri, "agent": agent.actor,
-                "main": agent.is_main, "stopped": stopped,
-                "cleared": list(CLEARED), "kept": list(KEPT)}
+                "displayName": agent.display_name, "main": agent.is_main, "stopped": stopped,
+                "cleared": list(CLEARED), "kept": _kept(agent)}
 
     def _reset_agent_cell(self, agent: Any) -> None:
         from mobe.core.app.composition.cells import cell_runtime
