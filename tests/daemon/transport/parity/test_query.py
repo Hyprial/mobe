@@ -568,6 +568,31 @@ def _blocked_handler(answer, started: threading.Event, release: threading.Event,
     return handler
 
 
+def _answered_while_first_is_still_blocked(later, started: threading.Event, release: threading.Event):
+    """Run ``later`` in a thread; it must finish while the first request is still blocked.
+
+    The first request is in its handler (``started`` is set) and ``release`` is
+    not. A transport that serves one request at a time cannot answer ``later``
+    until the first handler returns, so ``later`` would wait here for the
+    release that only comes after this function returns.
+    """
+
+    outcome: list[object] = []
+    worker = threading.Thread(target=lambda: outcome.append(later()))
+    worker.start()
+    worker.join(3.0)
+    try:
+        assert not worker.is_alive(), (
+            "the second request did not answer while the first was still in its handler: "
+            "requests to this session are served one at a time"
+        )
+        assert not release.is_set()
+        return outcome[0]
+    finally:
+        if worker.is_alive():
+            worker.join(30)
+
+
 def test_a_get_sent_while_another_is_waiting_inside_its_handler_is_answered(pair) -> None:
     owner, peer = pair
     key = _queryable_key()
@@ -576,15 +601,21 @@ def test_a_get_sent_while_another_is_waiting_inside_its_handler_is_answered(pair
     outcome: list[object] = []
 
     def blocked_get() -> None:
-        outcome.append(owner.get(key, timeout=5.0))
+        outcome.append(owner.get(key, timeout=20.0))
 
     worker = threading.Thread(target=blocked_get)
     worker.start()
-    assert started.wait(10), "the first get never reached the handler"
-    release.set()
-    later_errors: list[str] = []
-    later_samples = owner.get(key, timeout=5.0, errors=later_errors)
-    worker.join(30)
+    try:
+        assert started.wait(10), "the first get never reached the handler"
+
+        def later_get():
+            later_errors: list[str] = []
+            return owner.get(key, timeout=20.0, errors=later_errors), later_errors
+
+        later_samples, later_errors = _answered_while_first_is_still_blocked(later_get, started, release)
+    finally:
+        release.set()
+        worker.join(30)
 
     assert not worker.is_alive()
     assert later_errors == []
@@ -602,18 +633,22 @@ def test_a_query_sent_while_another_is_waiting_inside_its_handler_is_answered(pa
     outcome: list[object] = []
 
     def blocked_query() -> None:
-        outcome.append(ask(owner, key, b"first", timeout=5.0))
+        outcome.append(ask(owner, key, b"first", timeout=20.0))
 
     worker = threading.Thread(target=blocked_query)
     worker.start()
-    assert started.wait(10), "the first query never reached the handler"
-    release.set()
-    later_samples, later_errors = ask(owner, key, b"later", timeout=5.0)
-    worker.join(30)
+    try:
+        assert started.wait(10), "the first query never reached the handler"
+        later = _answered_while_first_is_still_blocked(
+            lambda: ask(owner, key, b"later", timeout=20.0), started, release
+        )
+    finally:
+        release.set()
+        worker.join(30)
 
     assert not worker.is_alive()
-    assert later_errors == []
-    assert _replies(later_samples) == [(key, b"answer")]
+    assert later[1] == []
+    assert _replies(later[0]) == [(key, b"answer")]
     assert _replies(outcome[0][0]) == [(key, b"answer")]
     assert outcome[0][1] == []
 
