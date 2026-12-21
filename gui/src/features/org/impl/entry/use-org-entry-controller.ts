@@ -81,6 +81,16 @@ export interface OrgPillController {
   readonly onRetry: () => void;
 }
 
+export function useCurrentInviteOrg(currentOrgId: string | null): OrgSummary | null {
+  const { snapshot, refusal, tabShown } = useOrgDomain();
+  if (snapshot.status !== 'ready' || refusal('createInvite') !== null || !tabShown('invites')) return null;
+  const id = currentOrgId ?? snapshot.currentOrgId;
+  const org = snapshot.orgs?.find(row => row.id === id);
+  if (!org || org.role !== 'owner' || org.lifecycle !== 'active' || org.namePending || org.legacyActive
+      || org.authorityDevice === false || (org.authority && org.authority.syncState !== 'ready')) return null;
+  return org;
+}
+
 export function useOrgPill(shell: OrgEntryShell): OrgPillController {
   const domain = useOrgDomain();
   const expanded = shell.popover === 'org-switcher';

@@ -32,6 +32,7 @@ import {
   OrgPillScreen,
   OrgSwitcherScreen,
   useAccountOrgLine,
+  useCurrentInviteOrg,
   useOrgDomain,
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
@@ -66,11 +67,13 @@ function OrgOverviewRoute({ ctx, route }: {
 }) {
   const chat = usePageAvailable('chat');
   const manage = usePageAvailable('org-manage');
+  const inviteOrg = useCurrentInviteOrg(ctx.shell.currentOrgId);
+  const toolbarInviteOrgId = ctx.authenticated && !ctx.shell.compact ? inviteOrg?.id : undefined;
   return (
     <OrgOverviewScreen
       shell={ctx.shell}
       route={{ orgId: route.orgId, tab: route.tab }}
-      access={{ chat, manage }}
+      access={{ chat, manage, toolbarInviteOrgId }}
       avatarPorts={ctx.ports?.avatar}
     />
   );

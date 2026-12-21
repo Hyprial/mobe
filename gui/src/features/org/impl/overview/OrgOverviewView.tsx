@@ -5,8 +5,8 @@
  *   `data-org-section="<tab>"` for the browser helpers.
  * - With no organisation the page shows its own empty state with 加入或创建组织 (S#22 lands here, not on a toast).
  *   A route organisation that is not in the list says so instead of showing another one.
- * - The title is the organisation's square avatar and display name, without the internal org path; 邀请成员 sits
- *   in the header for an owner who may invite.
+ * - The title shows the organisation's square avatar and display name. The page keeps 邀请成员 for pinned
+ *   organisations and when the toolbar shortcut is unavailable.
  */
 import type { ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';

@@ -404,11 +404,11 @@ describe('the recent list', () => {
     const props = { capabilities, selectedId: DOCUMENT, onOpen };
     const view = render(<ConnectedRecents {...props} onNew={onNew} />);
     const list = within(await screen.findByRole('navigation', { name: '最近对话' }));
-    fireEvent.click(list.getByRole('button', { name: '新建' }));
+    fireEvent.click(list.getByRole('button', { name: '新建对话' }));
     expect(onNew).toHaveBeenCalledTimes(1);
     expect(onOpen).not.toHaveBeenCalled();
     view.rerender(<ConnectedRecents {...props} />);
-    expect(list.queryByRole('button', { name: '新建' })).toBeNull();
+    expect(list.queryByRole('button', { name: '新建对话' })).toBeNull();
     fireEvent.click(list.getByRole('button', { name: /worker/ }));
     expect(onOpen).toHaveBeenCalledWith(DOCUMENT);
   });
@@ -419,10 +419,10 @@ describe('the recent list', () => {
       conversations: async () => ({ entries: [], nextCursor: null, recordAvailable: true }) } };
     const view = render(<ConnectedRecents capabilities={empty} selectedId={null} onOpen={vi.fn()} />);
     expect(await screen.findByText('还没有对话')).toBeVisible();
-    expect(screen.queryByRole('button', { name: '新建' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '新建对话' })).toBeNull();
     view.unmount();
     render(<ConnectedRecents capabilities={empty} selectedId={null} onOpen={vi.fn()} onNew={vi.fn()} />);
-    expect(await screen.findByRole('button', { name: '新建' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: '新建对话' })).toBeVisible();
   });
 
   it('renders nothing without the chat ports', () => {
