@@ -16,13 +16,44 @@
 #   space that is abandoned leaves nothing behind in the watch.
 # - Delivery runs on the space worker inside the space lock, after the text
 #   snapshots are published.  A sink only counts and sets an event.
-"""Which documents a space's commits changed, and who wants to know."""
+# Decisions (slice #1667, design group-share-incremental §2.2):
+# - ``BlockJournal`` keeps, per block document, the names of its changed keys.
+#   It belongs to the registry and not to a ``Doc``: evicting a document or
+#   exchanging its instance for an equal one does not touch it.
+# - A subscription lives only as long as one change (``recording``).  pycrdt
+#   0.14.9 binds ``Subscription`` to the thread that made it: released with
+#   its ``Map`` on another thread it leaks and goes on firing, and
+#   ``unobserve`` there panics (KP-485).
+#   Readers load documents on their own threads and the worker replaces them,
+#   so a subscription that lives with the instance cannot be released safely.
+# - Two places change a content document: ``_run_stamped`` (every local
+#   operation) and ``_accept_remote``.  Both are inside ``recording``;
+#   ``block_journal/test_change_sites.py`` fails when a third appears.
+# - Getting the ``blocks`` root of a text document creates it, so a document
+#   is observed only when it already is a block map.  One that becomes a block
+#   map starts a new log, because its log is dropped before the change.  No
+#   error of the recording may come out of the write: the callback turns one
+#   into a new epoch, and a failed subscribe or release drops the log.  A
+#   state vector does not move on a delete, so nothing here compares vectors.
+# - Names are recorded before the store commit.  The worker holds the space
+#   lock until the batch is durable or recovered, and a recovery clears the
+#   journal and starts a new ledger generation; readers take the same lock.
+# - A document past ``KEYS_PER_DOCUMENT`` loses its oldest names, which ends
+#   only the cursors older than those; past ``KEYS_PER_SPACE`` the documents
+#   used longest ago lose their whole log.
+# - Text and atomic JSON documents have no block log: every read is full.
+"""Which documents and blocks a space's commits changed, and who wants to know."""
 
 from __future__ import annotations
 
+import json
 import threading
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Iterable, Mapping
+from collections import OrderedDict
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping
+
+from pycrdt import Doc, Map, Subscription
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
@@ -31,6 +62,113 @@ from mobe.core.runtime.ports import BlockRead, DocumentChanges, DocumentSink, Do
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry
+
+
+KEYS_PER_DOCUMENT = 1024
+KEYS_PER_SPACE = 16 * 1024
+
+
+class KeyLog:
+    """The changed keys of one block document, each with its latest sequence."""
+
+    def __init__(self, journal: "BlockJournal") -> None:
+        self._journal = journal
+        self.keys: OrderedDict[str, int] = OrderedDict()
+        self.sequence = 0
+        self.forget()
+
+    def forget(self) -> None:
+        """Drop every name; cursors taken before are no longer known."""
+
+        self._journal.size -= len(self.keys)
+        self.keys.clear()
+        self.epoch = object()
+        self.start = self.sequence
+
+    def add(self, keys: Iterable[str]) -> None:
+        before = len(self.keys)
+        self.sequence += 1
+        for key in keys:
+            self.keys[key] = self.sequence
+            self.keys.move_to_end(key)
+        while len(self.keys) > KEYS_PER_DOCUMENT:
+            _key, self.start = self.keys.popitem(last=False)
+        self._journal.size += len(self.keys) - before
+
+    def record(self, event: Any) -> None:
+        try:
+            self.add(event.keys)
+        except Exception:
+            self.forget()
+
+
+class BlockJournal:
+    """The key logs of the block documents of one space."""
+
+    def __init__(self) -> None:
+        self.size = 0
+        self.logs: OrderedDict[str, KeyLog] = OrderedDict()
+
+    @contextmanager
+    def recording(self, doc_id: str, doc: Doc) -> Iterator[None]:
+        """Record the keys that the body changes in ``doc``, on this thread.
+
+        Goes around the transaction of the change: events come when it ends.
+        """
+
+        observed = self._observe(doc_id, doc)
+        try:
+            yield
+        finally:
+            self._release(doc_id, observed)
+
+    def _observe(self, doc_id: str, doc: Doc) -> tuple[Map, Subscription] | None:
+        """Subscribe, or drop the log when the names of this change are not recorded."""
+
+        try:
+            if block_map.ROOT in doc.keys():
+                blocks = doc.get(block_map.ROOT, type=Map)
+                return blocks, blocks.observe(self.log(doc_id).record)
+        except Exception:
+            pass
+        self.drop(doc_id)
+        return None
+
+    def _release(self, doc_id: str, observed: tuple[Map, Subscription] | None) -> None:
+        if observed is None:
+            return
+        blocks, subscription = observed
+        try:
+            blocks.unobserve(subscription)
+        except Exception:
+            self.drop(doc_id)
+        self._trim()
+
+    def _trim(self) -> None:
+        if self.size <= KEYS_PER_SPACE:
+            return
+        for log in tuple(self.logs.values()):
+            log.forget()
+            if self.size <= KEYS_PER_SPACE:
+                return
+
+    def log(self, doc_id: str) -> KeyLog:
+        """The log of ``doc_id``, now the most recently used one."""
+
+        log = self.logs.get(doc_id)
+        if log is None:
+            log = self.logs[doc_id] = KeyLog(self)
+        self.logs.move_to_end(doc_id)
+        return log
+
+    def drop(self, doc_id: str) -> None:
+        log = self.logs.pop(doc_id, None)
+        if log is not None:
+            log.forget()
+
+    def clear(self) -> None:
+        self.size = 0
+        self.logs.clear()
 
 
 class ChangeLedger:
@@ -65,6 +203,20 @@ class ChangeLedger:
 class _Cursor:
     registry: object
     generation: int
+    epoch: object
+    sequence: int
+
+
+def _whole(content: str) -> dict[str, str]:
+    """The blocks a text document spells out, as readers of whole documents take them."""
+
+    try:
+        values = json.loads(content)
+    except ValueError as error:
+        raise OrgFsError("invalid-argument", {"message": "invalid block document"}) from error
+    if not isinstance(values, dict) or not all(isinstance(value, str) for value in values.values()):
+        raise OrgFsError("invalid-argument", {"message": "invalid block document"})
+    return values
 
 
 class _Watch(DocumentWatch):
@@ -109,11 +261,29 @@ class FacadeChanges(DocumentChanges):
             raise OrgFsError("invalid-argument", {"message": "not a text document"})
         if self._content_covered(space, node) is False:
             return BlockRead(cursor=cursor, full=False, blocks={}, removed=frozenset(), pending=True)
-        ledger = self._registry(space_id).changes
+        registry, document = self._registry(space_id), self._content_doc(space, node.doc_id)
+        if not document.is_block_map or document.is_atomic_json:
+            return BlockRead(
+                cursor=None, full=True, blocks=_whole(document.value()), removed=frozenset(), pending=False
+            )
+        blocks = document.doc.get(block_map.ROOT, type=Map)
+        log, ledger = registry.journal.log(node.doc_id), registry.changes
+        now = _Cursor(ledger.identity, ledger.generation, log.epoch, log.sequence)
+        known = (
+            isinstance(cursor, _Cursor)
+            and replace(cursor, sequence=log.sequence) == now
+            and log.start <= cursor.sequence
+        )
+        if not known:
+            return BlockRead(cursor=now, full=True, blocks=blocks.to_py(), removed=frozenset(), pending=False)
+        keys: list[str] = []
+        for key in reversed(log.keys):
+            if log.keys[key] <= cursor.sequence:
+                break
+            keys.append(key)
         return BlockRead(
-            cursor=_Cursor(ledger.identity, ledger.generation), full=True,
-            blocks=block_map.decode(self._content_doc(space, node.doc_id).value()),
-            removed=frozenset(), pending=False,
+            cursor=now, full=False, blocks={key: blocks[key] for key in keys if key in blocks},
+            removed=frozenset(key for key in keys if key not in blocks), pending=False,
         )
 
     def _record_commit(self, registry: DocRegistry, doc_ids: Iterable[str]) -> None:
@@ -225,4 +395,4 @@ class FacadeChanges(DocumentChanges):
                 return
 
 
-__all__ = ["ChangeLedger", "DocumentFeed", "FacadeChanges"]
+__all__ = ["BlockJournal", "ChangeLedger", "DocumentFeed", "FacadeChanges"]

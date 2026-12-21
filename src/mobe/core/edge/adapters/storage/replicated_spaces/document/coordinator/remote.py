@@ -238,7 +238,8 @@ class StateRemote:
                     and not self._remote_birth_content_pending(space, space.nodes[node_id])
                 }
         try:
-            document.apply_update(update)
+            with registry.journal.recording(doc_id, document):
+                document.apply_update(update)
             integrated = document.get_update(before)
             if integrated == before_probe:
                 return Accepted()

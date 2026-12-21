@@ -412,7 +412,8 @@ class StateCommit:
     ) -> None:
         kind = doc_kind(doc_id)
         root_before = read_space(document) if kind == "meta" else None
-        with local_commit(document, kind, self.author, via=self.actor) as stamp:
+        recording = registry.journal.recording(doc_id, document)
+        with recording, local_commit(document, kind, self.author, via=self.actor) as stamp:
             registry.stamps[doc_id] = stamp
             try:
                 operation()

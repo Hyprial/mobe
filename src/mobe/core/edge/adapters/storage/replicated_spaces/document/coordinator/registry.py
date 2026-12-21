@@ -66,7 +66,7 @@ from typing import Any, Callable, Mapping
 
 from pycrdt import Array, Doc, Map, Text
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.journal import ChangeLedger
+from mobe.core.edge.adapters.storage.replicated_spaces.document.journal import BlockJournal, ChangeLedger
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import TreeDocument, _ContentDocument
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     CommitStamp,
@@ -231,6 +231,7 @@ class DocRegistry:
         self.snapshots: dict[str, Any] = {}
         self.touched: set[str] = set()
         self.changes = ChangeLedger()
+        self.journal = BlockJournal()
 
     def load_directory(self) -> None:
         """(Re)load meta and tree from the store and rebuild both staged copies."""
@@ -246,6 +247,7 @@ class DocRegistry:
         self.staged_meta.reset(meta.get_update())
         self.staged_tree.reset(self.tree.doc.get_update())
         self.contents.clear()
+        self.journal.clear()
         self.pinned.clear()
         self.doc_index = None
         self.vectors = VectorTable({"meta": meta.get_state(), "tree": self.tree.doc.get_state()})
@@ -301,6 +303,7 @@ class DocRegistry:
         """A new empty content document (a new file's, not yet committed)."""
 
         document = _ContentDocument(client_id=self.client_id)
+        self.journal.drop(doc_id)
         self.contents[doc_id] = document
         self.contents.move_to_end(doc_id)
         self._pin(doc_id)
@@ -308,6 +311,7 @@ class DocRegistry:
         return document
 
     def put_content(self, doc_id: str, document: _ContentDocument) -> None:
+        self.journal.drop(doc_id)
         self.contents[doc_id] = document
         self.contents.move_to_end(doc_id)
         self._pin(doc_id)
@@ -317,6 +321,7 @@ class DocRegistry:
         """Forget a content document's instance and its coordinator state."""
 
         self.contents.pop(doc_id, None)
+        self.journal.drop(doc_id)
         self.pinned.discard(doc_id)
         self.unverified.pop(doc_id, None)
         self.pending.pop(doc_id, None)
