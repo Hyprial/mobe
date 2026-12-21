@@ -601,6 +601,32 @@ def test_verified_default_resumes_matching_uuid_intent_with_original_name(monkey
     assert ("create", "最初的个人组织", {"verified_default_org_id": ORG_ID}) in calls
 
 
+@pytest.mark.parametrize("replaced", [True, False])
+def test_renewing_a_closed_mailbox_publishes_only_a_replacement(monkeypatch, replaced):
+    from threading import Lock
+    from types import SimpleNamespace
+
+    from mobe.core.app.daemon_wiring.onboarding import org_mailbox
+    from mobe.core.domain.cells.kinds.org.network.request import operations
+
+    published, calls = [], []
+    admission = object.__new__(org_mailbox.OrgRequestAdmission)
+    admission.app = SimpleNamespace(network_isolated=False)
+    admission._registry_policy_lock = Lock()
+    admission.registry_lifecycle = SimpleNamespace(
+        enabled=True, policy_committed=lambda org, accept, space_id, **_: published.append((org, accept, space_id)))
+
+    def commit(app, params, *, replacing):
+        calls.append((params, replacing))
+        return params if replaced else None
+
+    monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", commit)
+    monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)
+    admission.renew("group-team", "mbx-closed")
+    assert calls == [({"org": "group-team", "accept": True}, "mbx-closed")]
+    assert published == ([("group-team", True, ORG_ID)] if replaced else [])
+
+
 def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monkeypatch):
     from functools import partial
     from threading import Lock

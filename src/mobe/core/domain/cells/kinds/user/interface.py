@@ -284,6 +284,25 @@ class MailboxPrincipal:
         _optional_positive_int("generation", self.generation)
 
 
+MailboxPurpose = Literal["invite", "public"]
+INVITE_MAILBOX_PREFIX = "invite:"
+
+
+def mailbox_purpose(org_id: str) -> MailboxPurpose:
+    """The purpose declared to the issuer, derived from the local mailbox id."""
+
+    return "invite" if org_id.startswith(INVITE_MAILBOX_PREFIX) else "public"
+
+
+@dataclass(frozen=True, slots=True)
+class LocalMailbox:
+    """One mailbox whose capability this home still holds; the capability is never included."""
+
+    org_id: str
+    mailbox_id: str
+    created_at_ms: int
+
+
 @dataclass(frozen=True, slots=True)
 class MailboxCreated:
     """Public metadata returned after creating or recovering a mailbox; holds no capability."""
@@ -433,7 +452,7 @@ class MailboxHttpRequest:
 class MailboxWireContract(Protocol):
     """Injectable wire contract supplying BetterAuth HTTP routes, headers, and claims."""
 
-    def build_create_mailbox(self) -> MailboxHttpRequest: ...
+    def build_create_mailbox(self, purpose: MailboxPurpose) -> MailboxHttpRequest: ...
 
     def parse_create_mailbox(
         self, issuer: str, status: int, payload: Any
@@ -510,6 +529,8 @@ class OrgRequestMailboxPort(Protocol):
 
     def lookup_mailbox_for_org(self, org_id: str) -> MailboxCreated | None: ...
 
+    def local_mailboxes(self) -> tuple[LocalMailbox, ...]: ...
+
     def post_request(
         self,
         mailbox_id: str,
@@ -564,6 +585,8 @@ __all__ = [
     "DeviceReceiver",
     "DeviceRegistry",
     "HandoffJournal",
+    "INVITE_MAILBOX_PREFIX",
+    "LocalMailbox",
     "MailboxCapabilityMissing",
     "MailboxClosed",
     "MailboxClosedError",
@@ -575,6 +598,7 @@ __all__ = [
     "MailboxNotLoggedIn",
     "MailboxPrincipal",
     "MailboxPrincipalMismatch",
+    "MailboxPurpose",
     "MailboxRateLimited",
     "MailboxReplyReceipt",
     "MailboxRequestItem",

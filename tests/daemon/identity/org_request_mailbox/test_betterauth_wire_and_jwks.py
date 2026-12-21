@@ -35,6 +35,7 @@ from mobe.identity.interface import (
     MailboxNotFound,
     MailboxNotLoggedIn,
     MailboxPrincipal,
+    MailboxPrincipalMismatch,
     MailboxRateLimited,
     MailboxRequestItem,
     MailboxUnauthorized,
@@ -107,6 +108,7 @@ class BetterAuthV1StubServer:
         self.access_token_ttl = 300
         self.issued_access_tokens: set[str] = set()
         self.issued_capabilities: list[str] = []
+        self.purposes: list[str] = []
         self.mailboxes: dict[str, dict[str, Any]] = {}
         self.requests: dict[str, dict[str, Any]] = {}
         self.idempotency: dict[tuple[str, str, str], str] = {}
@@ -189,7 +191,7 @@ class BetterAuthV1StubServer:
                     self._handle_token(raw)
                     return
                 if path == f"{V1_BASE}/mailbox" and self.command == "POST":
-                    self._handle_create(headers)
+                    self._handle_create(headers, raw)
                     return
                 if path == f"{V1_BASE}/mailbox/close" and self.command == "POST":
                     self._handle_close(headers)
@@ -256,9 +258,14 @@ class BetterAuthV1StubServer:
                 self._send(401, {"error": "invalid_capability"})
                 return None
 
-            def _handle_create(self, headers: dict[str, str]) -> None:
+            def _handle_create(self, headers: dict[str, str], raw: bytes) -> None:
                 if not self._check_access(headers):
                     return
+                body = json.loads(raw or b"null")
+                if body not in ({"purpose": "invite"}, {"purpose": "public"}):
+                    self._send(400, {"error": "invalid_request"})
+                    return
+                outer.purposes.append(body["purpose"])
                 with outer._lock:
                     outer._mbx_seq += 1
                     mbx_id = f"q8Xkz2V0dG5vY0FJc2xQ{outer._mbx_seq:02d}"
@@ -957,3 +964,29 @@ def test_jwks_verifier_enforces_sub_preferred_username_rotation_expiry_and_no_re
             )
         assert trap.received == []
         assert SECRET_ERROR_BODY_MARKER not in OTHER_OWNER
+
+
+def test_create_declares_its_purpose_and_the_local_list_hides_the_capability(tmp_path: Path) -> None:
+    with BetterAuthV1StubServer() as server:
+        home = seed_bound_home(tmp_path, server.issuer, owner=OWNER, uid=UID)
+        port = org_request_mailbox_factory(
+            home, lambda: MailboxPrincipal(issuer=server.issuer, uid=UID, owner=OWNER, generation=1),
+        )
+        assert port.local_mailboxes() == ()
+        invite, public = port.create_mailbox("invite:" + ORG_ID), port.create_mailbox(ORG_ID)
+        assert server.purposes == ["invite", "public"]
+        rows = port.local_mailboxes()
+        assert {(row.org_id, row.mailbox_id, row.created_at_ms) for row in rows} == {
+            ("invite:" + ORG_ID, invite.mailbox_id, invite.created_at_ms),
+            (ORG_ID, public.mailbox_id, public.created_at_ms),
+        }
+        assert CAP_PREFIX not in repr(rows)
+        assert port.list_requests(invite.mailbox_id, limit=1).items == ()
+        port.close_mailbox(invite.mailbox_id)
+        assert [row.mailbox_id for row in port.local_mailboxes()] == [public.mailbox_id]
+
+        stranger = org_request_mailbox_factory(
+            home, lambda: MailboxPrincipal(issuer="https://other.example", uid=UID, owner=OWNER, generation=1),
+        )
+        with pytest.raises(MailboxPrincipalMismatch):
+            stranger.local_mailboxes()

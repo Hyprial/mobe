@@ -1,0 +1,53 @@
+# Request mailbox lifecycle with the issuer
+
+The issuer is the BetterAuth service in the internal Forgejo repository
+`Infrastructure/hyprial-betterauth`. Its side of this contract is issue 40 and
+PR 41 there. This file records what the daemon relies on.
+
+## Create
+
+`POST /api/auth/mobe/org-request/v1/mailbox` takes exactly one field:
+
+```json
+{ "purpose": "invite" }
+```
+
+| `purpose` | Used for | Expiry at the issuer |
+| --- | --- | --- |
+| `invite` | account-verified invitations of one organization | after 7 days without activity |
+| `public` | the shareable address of an organization that accepts requests | never |
+
+The field is required and has no default. A missing or unknown value, or any
+other field, is `400 invalid_request`. The 201 response is unchanged.
+
+Activity is a posted request or an authenticated list or reply; the issuer
+records it at most hourly.
+
+## Closed mailboxes
+
+Every use of a closed mailbox answers `410 mailbox_closed`, except that closing
+it again answers 200. The daemon therefore:
+
+- lists a saved mailbox once before it reuses it, and creates another when the
+  answer is `mailbox_closed` or `mailbox_not_found`. It issues no invitation
+  when the question is not answered.
+- replaces a public mailbox found closed while requests are still accepted, and
+  publishes the new organization address. It retries at most hourly. Addresses
+  shared earlier stop working.
+- drops the local record of an invitation mailbox found closed. Its
+  outstanding invitations stop working.
+
+## Closing by the daemon
+
+- An invitation mailbox is closed a day after its last invitation expired. The
+  sweep runs when the daemon starts and then at most hourly.
+- When the account has no free mailbox, one that has been idle for an hour is
+  closed first and the create is repeated once.
+- Deleting an organization closes its public and invitation mailboxes. If the
+  issuer is offline the deletion still completes and the sweep retries.
+
+## Compatibility
+
+A client without `purpose` and an issuer that requires it, or the reverse, get
+400 on create. Each environment switches both sides together. The issuer
+migration closes every existing mailbox once.

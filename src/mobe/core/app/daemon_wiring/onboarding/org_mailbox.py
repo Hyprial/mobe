@@ -72,6 +72,12 @@ class _AuthorityMailbox:
     def lookup_mailbox_for_org(self, org_id):
         return self._mailbox.lookup_mailbox_for_org(org_id)
 
+    def local_mailboxes(self):
+        return self._mailbox.local_mailboxes()
+
+    def forget_mailbox_capability(self, mailbox_id):
+        return self._mailbox.forget_mailbox_capability(mailbox_id)
+
     def list_requests(self, mailbox_id, **options):
         return self._mailbox.list_requests(mailbox_id, **options)
 
@@ -137,7 +143,12 @@ class OrgRequestAdmission:
     def address(self, org):
         return ipc_org_address(self.app, {"org": org})
 
-    def set_policy(self, org, accept, *, bound_principal=None, registry_claim=None):
+    def renew(self, org, mailbox_id):
+        """Replace a public mailbox the issuer closed, and publish the new address."""
+
+        return self.set_policy(org, True, replacing=mailbox_id)
+
+    def set_policy(self, org, accept, *, bound_principal=None, registry_claim=None, replacing=None):
         if self.app.network_isolated and accept:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
         from mobe.core.domain.cells.kinds.org.network.request.operations import registry_directory_id
@@ -147,8 +158,9 @@ class OrgRequestAdmission:
             space_id = registry_directory_id(self.app, org) if lifecycle and lifecycle.enabled else None
             if lifecycle is not None and bound_principal is not None:
                 lifecycle.require_current(bound_principal)
-            result = ipc_org_request_policy_set(self.app, {"org": org, "accept": accept})
-            if lifecycle is not None:
+            options = {} if replacing is None else {"replacing": replacing}
+            result = ipc_org_request_policy_set(self.app, {"org": org, "accept": accept}, **options)
+            if lifecycle is not None and result is not None:
                 lifecycle.policy_committed(
                     org, accept, space_id, bound_principal=bound_principal, registry_claim=registry_claim,
                 )
