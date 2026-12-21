@@ -2,6 +2,8 @@
  * Decision record (G6 browser acceptance, shared Agent editor)
  * - Drop one real agent.create IPC response and use its URI to identify the created Agent on readback.
  * - Verify the recovery actions, abandon the draft, and check that refreshing contacts sends no second create.
+ * - Opening contacts sends no agent.list of its own when the shared directory is current (#1544), so the readback
+ *   checks the visible row and the URI in the last answer this page received, not a request caused by the click.
  */
 
 import assert from 'node:assert/strict';
@@ -26,6 +28,11 @@ async function runCreateUnknownBrowser(gui, proxy, unique) {
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('request', (request) => {
       if (requestFor(request, gui.origin, 'agent.create')) creates.push(request.postDataJSON());
+    });
+    let directory = null;
+    page.on('response', async (response) => {
+      if (!requestFor(response, gui.origin, 'agent.list') || response.status() !== 200) return;
+      directory = (await response.json().catch(() => null))?.result ?? directory;
     });
     await page.goto(gui.launchUrl, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
@@ -54,15 +61,11 @@ async function runCreateUnknownBrowser(gui, proxy, unique) {
 
     const contact = page.locator('[data-contacts-group="agents"]').getByText(unique, { exact: true });
     const checkDirectory = async (open) => {
-      const [response] = await Promise.all([
-        page.waitForResponse((entry) => requestFor(entry, gui.origin, 'agent.list')),
-        open(),
-      ]);
-      assert.equal(response.status(), 200);
-      const { result } = await response.json();
-      const matches = result.agents.filter((agent) => agent.actor === unique);
-      assert.deepEqual(matches.map((agent) => agent.uri), [uri]);
+      await open();
       await contact.waitFor();
+      await waitFor(() => directory?.agents.some((agent) => agent.actor === unique), 'the created Agent in agent.list', 10_000);
+      const matches = directory.agents.filter((agent) => agent.actor === unique);
+      assert.deepEqual(matches.map((agent) => agent.uri), [uri]);
     };
     await checkDirectory(() => editor.getByRole('button', { name: '去通讯录查看', exact: true }).click());
     await openFromPlus(page, '创建 Agent', 'agent-create');
@@ -73,6 +76,7 @@ async function runCreateUnknownBrowser(gui, proxy, unique) {
     assert.equal(await name.inputValue(), '');
     assert.equal(await submit.isDisabled(), true);
 
+    directory = null;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await checkDirectory(() => openContacts(page));
