@@ -564,6 +564,20 @@ describe('browser same-origin bootstrap', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['SESSION_REQUIRED', 401, VIEW],
+    ['ORIGIN_REJECTED', 403, null],
+  ])('after a refused refresh with %s (%s) the stored proof is %s', async (code, status, kept) => {
+    const storage = new MemoryStorage();
+    storage.setItem('mobe.gui.session-view', VIEW);
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({
+      schemaVersion: 1, ok: false, requestId: 'refused', code, message: 'refused', dispatch: 'not-dispatched',
+    }), { status }));
+    const configured = options({ storage, fetch: fetcher });
+    await expect(connectBrowserBackend(configured)).rejects.toMatchObject({ code, status });
+    expect(storage.getItem('mobe.gui.session-view')).toBe(kept);
+  });
+
   it('rejects a refreshed view mismatch and removes the stale proof', async () => {
     const storage = new MemoryStorage();
     storage.setItem('mobe.gui.session-view', 'old-view');

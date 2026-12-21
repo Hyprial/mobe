@@ -30,17 +30,19 @@
   capability never requests it. The layer is independent of the session
   generation and is not remounted on refresh. The second allowed specifier in
   the parity gate is this one.
-- PR-F FIX-004: the production failure page keeps the owner-approved copy and
-  the bootstrap code; bootstrap judgement and DCE/host logic are unchanged.
+- The production failure page and its copy live in `app/BootstrapUnavailable`;
+  this file decides only when it is shown and whether a reload can help.
  */
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { browserDrafts } from './app/browser-drafts';
-import { Button, LoadingState } from './components/primitives';
+import { BootstrapUnavailable } from './app/BootstrapUnavailable';
+import { LoadingState } from './components/primitives';
 import brandMark from './assets/brand/mobe-mark.svg';
 import {
   BrowserBootstrapError,
+  canResumeSession,
   MobileShellRoot,
   connectBrowserBackend,
   getMobileShellBridge,
@@ -65,36 +67,6 @@ if (!rootElement) {
   throw new Error('Missing #root element');
 }
 const root: HTMLElement = rootElement;
-
-// PR-F FIX-004：production 无可信启动器会话时的正式失败页（v13 视觉 + owner 文案）。
-// 只渲染 owner 批准的文案与问题编号；bootstrap 判定与 DCE/host 逻辑不变。
-function BootstrapUnavailable({ error }: { readonly error: unknown }) {
-  const code = error instanceof BrowserBootstrapError ? error.code : 'BOOTSTRAP_FAILED';
-  const recoveryTimeout = code === 'SESSION_RECOVERY_TIMEOUT';
-  return <main className="app app-first-run bootstrap-page">
-    <section
-      className="bootstrap-card"
-      data-page="bootstrap-unavailable"
-      aria-labelledby="bootstrap-title"
-    >
-      <img className="bootstrap-card__mark" src={brandMark} alt="mobe" />
-      <h1 className="bootstrap-card__title" id="bootstrap-title">
-        {recoveryTimeout ? '本机服务连接超时' : '这个页面不能直接打开'}
-      </h1>
-      <p className="bootstrap-card__body" role="alert">
-        {recoveryTimeout
-          ? '请重新检查；若仍未恢复，请重新打开 mobe。'
-          : '请回到 mobe gui 打开的那个标签页。如果它已经关闭，请在终端重新运行 mobe gui（若上一次仍在运行，先在那个终端按 Ctrl-C 停止）。'}
-      </p>
-      <Button variant="primary" className="bootstrap-primary-layout" onClick={() => window.location.reload()}>
-        重新检查
-      </Button>
-      <p className="bootstrap-card__code">
-        问题编号：<code data-bootstrap-code={code}>{code}</code>
-      </p>
-    </section>
-  </main>;
-}
 
 function BootstrapTransition({ reason }: { readonly reason: BackendTransition }) {
   const title = reason === 'logout' ? '正在退出本机登录'
@@ -172,7 +144,9 @@ async function renderApp(): Promise<void> {
   const failed = (error: unknown) => {
     if (error instanceof BrowserBootstrapError && (error.status === 401 || error.status === 403
       || error.code === 'SESSION_VIEW_MISMATCH' || error.code === 'SESSION_REQUIRED')) drafts?.clear();
-    application.render(<StrictMode><BootstrapUnavailable error={error} /></StrictMode>);
+    application.render(<StrictMode>
+      <BootstrapUnavailable error={error} canReload={canResumeSession(error)} onReload={() => window.location.reload()} />
+    </StrictMode>);
   };
   try {
     const bootstrap = await connectBrowserBackend();
