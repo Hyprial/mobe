@@ -12,6 +12,8 @@ mod replay;
 
 use replay::reopen_locked;
 
+const INITIAL_SESSION_GENERATION: u64 = 1;
+
 pub trait RecoveryClock: Send + Sync {
     fn wait(&self, duration: Duration, cancelled: &AtomicBool) -> bool;
 }
@@ -164,7 +166,7 @@ impl SessionOwner {
                     factory,
                     session: Some(session),
                     state: SessionState::Open,
-                    generation: 1,
+                    generation: INITIAL_SESSION_GENERATION,
                     recovery_attempts: 0,
                     recovery_last_error: None,
                     active_queries: 0,
@@ -197,7 +199,7 @@ impl SessionOwner {
             state: inner.state.clone(),
             recovery_attempts: inner.recovery_attempts,
             recovery_last_error: inner.recovery_last_error.clone(),
-            generation: inner.generation,
+            generation: inner.generation - INITIAL_SESSION_GENERATION,
             counters: inner.link_counters.clone(),
             ..HealthSnapshot::default()
         }

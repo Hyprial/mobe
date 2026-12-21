@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use mobe_transport::recovery::{RecoveryClock, SessionOwner};
 use mobe_transport::{
-    HealthSnapshot, Session, SessionFactory, SessionState, TransportConfig, TransportError,
-    TransportEvent,
+    Session, SessionFactory, SessionState, TransportConfig, TransportError, TransportEvent,
 };
 
 #[derive(Clone, Debug)]
@@ -362,7 +361,7 @@ fn assert_replay_completed(factory: &ScriptedFactory, owner: &SessionOwner, open
     );
     assert_eq!(owner.event_count(TransportEvent::SessionReplayFailed), 1);
     assert_eq!(factory.open_count.load(Ordering::Relaxed), opens);
-    assert_eq!(owner.health().generation, 2);
+    assert_eq!(owner.health().generation, 1);
     assert_eq!(owner.health().state, SessionState::Open);
 }
 
@@ -445,19 +444,13 @@ fn close_deadline_is_enforced_at_native_close_and_can_retry() {
     owner.close(Some(Duration::from_secs(1))).unwrap();
 }
 
-fn assert_health_fields(health: &HealthSnapshot) {
-    assert!(health.generation >= 1);
-}
-
 #[test]
-fn recovery_generation_is_monotonic() {
+fn recovery_generation_counts_session_replacements() {
     let factory = ScriptedFactory::new([OpenOutcome::Success, OpenOutcome::Success]);
     let owner = factory.owner();
-    let before = owner.health();
+    assert_eq!(owner.health().generation, 0);
     owner.recover().unwrap();
-    let after = owner.health();
-    assert_health_fields(&before);
-    assert!(after.generation > before.generation);
+    assert_eq!(owner.health().generation, 1);
 }
 
 #[test]

@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mobe_transport::{
-    EventSink, QueryReply, Sink, Transport as RustTransport, TransportConfig, TransportError,
-    TransportEvent, TransportSample,
+    EventSink, LinkCounters, QueryReply, Sink, Transport as RustTransport, TransportConfig,
+    TransportError, TransportEvent, TransportSample,
 };
 use pyo3::create_exception;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError};
@@ -399,10 +399,7 @@ impl Transport {
             dict.set_item("recoveryAttempts", health.recovery_attempts)?;
             dict.set_item("recoveryLastError", health.recovery_last_error)?;
             dict.set_item("generation", health.generation)?;
-            let counters = PyDict::new(py);
-            counters.set_item("zenoh_link_delete", health.counters.zenoh_link_delete)?;
-            counters.set_item("map_peer_remap", health.counters.map_peer_remap)?;
-            dict.set_item("counters", counters)?;
+            dict.set_item("counters", link_counters_dict(py, health.counters)?)?;
             Ok(dict.into_any().unbind())
         })
     }
@@ -411,9 +408,8 @@ impl Transport {
         self.inner.set_endpoint_peers(peers.into_iter().collect());
     }
 
-    fn link_diagnostic_counters(&self) -> (u64, u64) {
-        let counters = self.inner.link_diagnostic_counters();
-        (counters.map_peer_remap, counters.zenoh_link_delete)
+    fn link_diagnostic_counters<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        link_counters_dict(py, py.detach(|| self.inner.link_diagnostic_counters()))
     }
 
     fn callback_overflow_count(&self) -> u64 {
@@ -455,6 +451,13 @@ impl Transport {
         self.inner.set_event_sink(event_sink);
         Ok(())
     }
+}
+
+fn link_counters_dict(py: Python<'_>, counters: LinkCounters) -> PyResult<Bound<'_, PyDict>> {
+    let dict = PyDict::new(py);
+    dict.set_item("map_peer_remap", counters.map_peer_remap)?;
+    dict.set_item("zenoh_link_delete", counters.zenoh_link_delete)?;
+    Ok(dict)
 }
 
 fn reply_parts(item: &Bound<'_, PyAny>) -> PyResult<(String, Vec<u8>)> {

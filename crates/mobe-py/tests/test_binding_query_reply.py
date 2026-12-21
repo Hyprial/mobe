@@ -7,10 +7,11 @@ Run with the staged native extension and PYTHONPATH=src:. via
 from __future__ import annotations
 
 import socket
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
+from dataclasses import replace
+from pathlib import PurePosixPath
 
 import pytest
-import zenoh
 
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.composition.actors import create_generation_scheduler
@@ -20,15 +21,25 @@ from mobe.core.edge.adapters.transport.transport.native.selection import (
 from mobe.core.edge.adapters.transport.transport.session_actor import (
     TransportSessionAuthority,
 )
-from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 
 BLOB = "mobe/v1/org/fs/blob/test"
 STATUS = "mobe/v1/msg/status/test"
 FAILED = "QUERY_HANDLER_FAILED"
 
 
+@pytest.fixture(scope="module")
+def default_config(tmp_path_factory):
+    root = tmp_path_factory.mktemp("transport-config")
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("MOBE_HOME", str(root / "home"))
+        env.setenv("MOBE_NETWORK_ISOLATED", "1")
+        env.setenv("HARNESS_STATE_DIR", str(root / "state"))
+        with closing(build_native_transport(None, implementation="python")) as native:
+            return native.config
+
+
 @pytest.fixture(params=["python", "rust"])
-def authorities(request, monkeypatch, tmp_path):
+def authorities(request, monkeypatch, tmp_path, default_config):
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
@@ -51,10 +62,10 @@ def authorities(request, monkeypatch, tmp_path):
             lifetime.callback(authority.close)
             return authority
 
-        owner = open_authority(ZenohConfig(listen=(endpoint,)))
+        owner = open_authority(replace(default_config, listen=(endpoint,)))
 
         def connect():
-            return open_authority(ZenohConfig(connect=(endpoint,)))
+            return open_authority(replace(default_config, connect=(endpoint,)))
 
         yield owner, connect, lifetime
 
@@ -77,7 +88,7 @@ def test_authority_keeps_replies_before_iterator_failure(authorities, failure):
     owner, connect, lifetime = authorities
 
     def answer(selector, _payload):
-        yield iter((zenoh.KeyExpr(selector), bytearray(b"first")))
+        yield iter((PurePosixPath(selector), bytearray(b"first")))
         if failure == "exception":
             raise RuntimeError("second reply failed")
         yield (selector,)
@@ -94,7 +105,6 @@ def test_authority_keeps_replies_before_iterator_failure(authorities, failure):
     (b"plain", b"plain"),
     (bytearray(b"mutable"), b"mutable"),
     ("utf-8: 雪", "utf-8: 雪".encode()),
-    (zenoh.ZBytes(b"native"), b"native"),
     (None, None),
 ])
 def test_queryable_receives_full_selector_and_replies_on_key(authorities, value, expected):
@@ -133,3 +143,40 @@ def test_multi_reply_receives_full_selector(authorities):
     assert seen == [(selector, b"")]
     assert [(reply.key, reply.payload) for reply in replies] == [(BLOB, b"")]
     assert errors == []
+
+
+def test_query_handler_that_yields_nothing_is_silent(authorities):
+    owner, connect, lifetime = authorities
+    calls = []
+
+    def answer(selector, payload):
+        calls.append((selector, payload))
+        return iter(())
+
+    registration = owner.declare_query_handler(BLOB, answer)
+    lifetime.callback(registration.close)
+    errors: list[str] = []
+    replies = connect().query(BLOB, b"request", timeout=2, errors=errors, all_replies=True)
+    assert calls == [(BLOB, b"request")]
+    assert replies == []
+    assert errors == []
+
+
+def test_authority_exposes_link_counters_by_python_key(authorities):
+    owner, _, _ = authorities
+    assert owner.link_diagnostic_counters() == {
+        "map_peer_remap": 0,
+        "zenoh_link_delete": 0,
+    }
+
+
+def test_session_health_generation_counts_replacements(authorities):
+    owner, _, _ = authorities
+    assert owner.session_health()["generation"] == 0
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        endpoint = f"tcp/127.0.0.1:{probe.getsockname()[1]}"
+        owner.reconfigure_connect((endpoint,))
+        assert owner.session_health()["generation"] == 1
+        owner.reconfigure_connect(())
+        assert owner.session_health()["generation"] == 2
