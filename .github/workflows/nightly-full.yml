@@ -65,6 +65,8 @@ jobs:
           done
       - name: Install the locked environment
         run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
+      - name: Port conformance (pyright)
+        run: uv run --locked --no-sync python scripts/ci/check_port_conformance.py
       - name: Ruff
         run: uv run --locked --no-sync ruff check .
       - name: Compile every Python file
