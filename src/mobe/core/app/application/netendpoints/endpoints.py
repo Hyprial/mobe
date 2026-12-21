@@ -1,12 +1,9 @@
 """Network endpoint resolution: isolation, listen derivation and peer discovery.
 
-Transport implementation selection (``select_transport_impl`` and
-``build_native_transport``) imports the adapter package ``native`` inside the
-function body. The upgrade's post-install restart tail imports this module in
-the old interpreter after the wheel swap and never selects a transport, so the
-adapter package and the Rust binding loader must not load with this module.
-The two names stay module-level functions because callers replace them on this
-module.
+Transport selection and construction import the adapter face at call time.
+The upgrade primer loads this module before the wheel swap, but the old
+interpreter's post-install restart tail never opens a transport. Keeping the
+face import deferred leaves the native adapter out of the primed module set.
 """
 
 from __future__ import annotations

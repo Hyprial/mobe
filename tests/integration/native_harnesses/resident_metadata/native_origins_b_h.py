@@ -714,5 +714,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/transport/transport/native/loader.py": ("resident", ("new-module: fail-closed loader for the Rust transport binding contract; no credentials",)),
     "core/edge/adapters/transport/transport/native/python_impl.py": ("resident", ("new-module: NativeTransport adapter over the Python Zenoh transport; no credentials",)),
     "core/edge/adapters/transport/transport/native/selection.py": ("resident", ("new-module: explicit transport implementation selection and fail-closed construction; no credentials",)),
-    "core/edge/adapters/transport/transport/interface.py": ("binding", ("new-module: native transport implementation-selection public face",)),
+    "core/edge/adapters/transport/transport/interface/__init__.py": ("binding", ("new-module: native transport implementation-selection public face",)),
 }
