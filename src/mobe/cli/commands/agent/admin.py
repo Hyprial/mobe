@@ -206,8 +206,8 @@ def agent_reset(
 
     Stops the agent, then clears its 默认 harness and any other harness
     choice, models, launch settings, harness args and working directory.
-    Its address, name, avatar, memory, conversations and groups are kept;
-    afterwards pick a harness again.  This is how the 主 Agent, which cannot
+    Its address, name, avatar, memory, conversations, groups and connected
+    platforms are kept; afterwards pick a harness again.  This is how the 主 Agent, which cannot
     be destroyed, returns to the unconfigured state.  The daemon shows what
     is cleared and kept before you confirm; non-interactive callers must
     pass --yes.

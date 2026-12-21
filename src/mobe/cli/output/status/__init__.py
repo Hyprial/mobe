@@ -113,7 +113,8 @@ _RESET_ITEMS = {
     "provider": "provider", "model": "模型", "lastHarness": "上次使用的 harness",
     "lastSessionId": "上次的会话", "runtimeCapabilities": "上次启动的运行信息",
     "address": "地址", "displayName": "名字", "avatar": "头像", "memory": "记忆",
-    "conversations": "对话历史", "groups": "群成员身份", "main": "主 Agent 标记",
+    "conversations": "对话历史", "groups": "群成员身份", "adapters": "平台接入",
+    "main": "主 Agent 标记",
 }
 
 

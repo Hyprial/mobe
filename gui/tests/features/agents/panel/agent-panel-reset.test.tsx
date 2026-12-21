@@ -115,7 +115,7 @@ describe('main Agent and reset in the Agent panel', () => {
         .toEqual(['harness', '模型', '工作目录', '启动参数']);
       const keeps = within(dialog).getByRole('list', { name: '会保留' });
       expect(within(keeps).getAllByRole('listitem').map((item) => item.textContent))
-        .toEqual(['名字', '头像', '地址', '记忆', '对话历史', '所在的群', '主 Agent 标记']);
+        .toEqual(['名字', '头像', '地址', '记忆', '对话历史', '所在的群', '平台接入', '主 Agent 标记']);
       expect(within(dialog).getByText('如果它正在运行，重置会先停止它。')).toBeTruthy();
       expect(within(dialog).queryByText('它正在运行，重置会先停止它。')).toBeNull();
 

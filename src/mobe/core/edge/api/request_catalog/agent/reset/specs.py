@@ -21,7 +21,7 @@ STRING = {"type": "string", "minLength": 1}
 CLEARED = ("harness", "modelBindings", "launchSpecs", "harnessArgs", "cwd",
            "preferredHarness", "provider", "model", "lastHarness", "lastSessionId",
            "runtimeCapabilities")
-KEPT = ("address", "displayName", "avatar", "memory", "conversations", "groups", "main")
+KEPT = ("address", "displayName", "avatar", "memory", "conversations", "groups", "adapters", "main")
 CLEARED_LIST = {"type": "array", "items": {"enum": list(CLEARED)}}
 KEPT_LIST = {"type": "array", "items": {"enum": list(KEPT)}}
 STRINGS = {"type": "array", "items": STRING}

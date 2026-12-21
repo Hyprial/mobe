@@ -363,7 +363,8 @@ incarnation; execute accepts only the `operationId` and answers
 `preferredHarness`, `provider`, `model`, `lastHarness`, `lastSessionId`,
 `runtimeCapabilities`) and `keeps`
 (`address`, `displayName`, `avatar`, `memory`, `conversations`, `groups`, plus
-`main` for the main Agent only), and whether the Agent is `running`. Preview
+`adapters` when the Agent has a connected platform and `main` for the main
+Agent only), and whether the Agent is `running`. Preview
 and result carry `displayName` as `agent.list` does: `null` when none is set.
 Execute first checks what a later step would fail on: that the cell update is
 valid and the organization source reachable, and that the Agent's workspace is
@@ -371,9 +372,10 @@ private and holds its own Git repository. A refusal (`INVALID_ARGUMENT`,
 `ORG_SOURCE_UNREACHABLE`, `AGENT_HOME_ACCESS_FAILED`) states the reason, changes
 no setting and leaves the `operationId` usable until it expires.
 It then stops the runtime, removes launch specs and stored model bindings,
-resets the cell to the fresh shape (one harness member named by the Agent address, no `cell.entry`,
-no member kind or model; other cell params such as the responsibility stay,
-so extra harness members of a multi-member cell are removed), and clears the
+resets the cell to the fresh shape (one harness member named by the Agent
+address, no `cell.entry`, no harness kind, model or tool rules; extra harness
+members of a multi-member cell are removed; adapter members stay with their
+data and connections, as do other cell params such as the responsibility), and clears the
 listed record fields, including the runtime facts a launch wrote into
 `capabilities` (`harness`, `interactive`, `provider`, `model`, `tier`,
 `proactive_send`, `tool_injection`, `updated_at_ms`); `cwd` returns to the daemon's

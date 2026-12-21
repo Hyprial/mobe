@@ -21,13 +21,17 @@
 #   and the Agent's private workspace, which is prepared here instead of last.
 #   A refusal states the reason, changes no setting and comes before the
 #   operationId is claimed, so the same confirmation works once it is fixed.
+# - Platforms (2026-12-21): adapter members stay in the cell with their data
+#   and connections, because reset clears how the Agent runs, not where it is
+#   reachable; the owner disconnects a platform separately.  ``adapters`` is
+#   listed as kept only when the cell has an adapter member.
 """``agent.reset.preview`` / ``agent.reset`` on the daemon application."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from mobe.core.app.application.actors.cell_admin import check_agent_cell_update
+from mobe.core.app.application.actors.cell_admin import adapter_members, check_agent_cell_update
 from mobe.core.app.application.messaging.subscription import agent_directory_batch
 from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors
@@ -35,15 +39,11 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 CLEARED = ("harness", "modelBindings", "launchSpecs", "harnessArgs", "cwd",
            "preferredHarness", "provider", "model", "lastHarness", "lastSessionId",
            "runtimeCapabilities")
-KEPT = ("address", "displayName", "avatar", "memory", "conversations", "groups", "main")
+KEPT = ("address", "displayName", "avatar", "memory", "conversations", "groups", "adapters", "main")
 SUMMARY = (
     "Stop this Agent and clear its harness, model and launch settings. "
     "Its address, name, memory, conversations and groups are kept."
 )
-
-
-def _kept(agent: Any) -> list[str]:
-    return [item for item in KEPT if item != "main" or agent.is_main]
 
 
 def _refused(code: str, reason: str) -> DaemonRequestError:
@@ -98,7 +98,7 @@ class _AgentResetMixin:
                 "displayName": agent.display_name, "main": agent.is_main,
                 "operationId": record.operation_id, "expiresAt": record.expires_at_ms,
                 "summary": SUMMARY, "running": running,
-                "clears": list(CLEARED), "keeps": _kept(agent)}
+                "clears": list(CLEARED), "keeps": self._kept(agent)}
 
     def agent_reset(self, spec: Any, params: Any, *, caller: str, session: str) -> dict[str, Any]:
         registry = self._agent_reset_previews()
@@ -164,24 +164,42 @@ class _AgentResetMixin:
         self._log("info", "agents", "agent.reset", actor=agent.uri, stopped=stopped)
         return {"ok": True, "reset": True, "actor": agent.uri, "agent": agent.actor,
                 "displayName": agent.display_name, "main": agent.is_main, "stopped": stopped,
-                "cleared": list(CLEARED), "kept": _kept(agent)}
+                "cleared": list(CLEARED), "kept": self._kept(agent)}
 
     def _reset_agent_cell(self, agent: Any) -> None:
         update = self._cell_reset(agent)
         if update is not None:
             self.agent_cell_update(update, trusted_message_origin="ipc")
 
-    def _cell_reset(self, agent: Any) -> dict[str, Any] | None:
-        """The update that gives the cell its fresh shape; None when it already has it."""
+    def _kept(self, agent: Any) -> list[str]:
+        absent = set() if agent.is_main else {"main"}
+        cell = self._reset_cell(agent)
+        if cell is None or not adapter_members(cell):
+            absent.add("adapters")
+        return [item for item in KEPT if item not in absent]
 
+    def _reset_cell(self, agent: Any) -> dict[str, Any] | None:
         from mobe.core.app.composition.cells import cell_runtime
 
         if cell_runtime(self) is None:
             return None
-        cell = self.agent_cell_get({"name": agent.actor}, trusted_message_origin="ipc")["cell"]
+        return self.agent_cell_get({"name": agent.actor}, trusted_message_origin="ipc")["cell"]
+
+    def _cell_reset(self, agent: Any) -> dict[str, Any] | None:
+        """The update that gives the cell its fresh shape; None when it already has it."""
+
+        cell = self._reset_cell(agent)
+        if cell is None:
+            return None
+        adapters = adapter_members(cell)
+        declared = cell["params"].get("cell.members")
+        details = {member["ref"]: declared[member["ref"]] for member in adapters
+                   if isinstance(declared, dict) and member["ref"] in declared}
         params = {key: value for key, value in cell["params"].items()
                   if key not in ("cell.entry", "cell.members")}
-        members = [{"ref": agent.uri, "role": "harness"}]
+        if details:
+            params["cell.members"] = details
+        members = [{"ref": agent.uri, "role": "harness"}, *adapters]
         if cell["members"] == members and params == cell["params"]:
             return None
         return {"name": agent.actor, "expectedRevision": cell["revision"],

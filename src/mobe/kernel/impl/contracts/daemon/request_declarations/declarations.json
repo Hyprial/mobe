@@ -2686,6 +2686,7 @@
       "memory",
       "conversations",
       "groups",
+      "adapters",
       "main"
      ],
      "main": true,
@@ -2766,6 +2767,7 @@
       "memory",
       "conversations",
       "groups",
+      "adapters",
       "main"
      ],
      "main": true,
@@ -2807,6 +2809,7 @@
       "memory",
       "conversations",
       "groups",
+      "adapters",
       "main"
      ],
      "main": true,
@@ -2817,7 +2820,7 @@
     }
    },
    {
-    "description": "An ordinary Agent without a display name keeps no main marker.",
+    "description": "An ordinary Agent without a display name or a platform; neither the main marker nor adapters is listed.",
     "kind": "success",
     "name": "ready-ordinary",
     "params": {
@@ -31046,6 +31049,7 @@
         "memory",
         "conversations",
         "groups",
+        "adapters",
         "main"
        ]
       },
@@ -31261,6 +31265,7 @@
         "memory",
         "conversations",
         "groups",
+        "adapters",
         "main"
        ]
       },

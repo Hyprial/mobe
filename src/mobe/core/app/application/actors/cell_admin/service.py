@@ -393,6 +393,12 @@ def get_agent_cell(
     return {"ok": True, "cell": _cell_snippet(cell), "snapshot": payload}
 
 
+def adapter_members(cell: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The platform members of a cell as ``agent.cell.get`` returns it."""
+
+    return [dict(member) for member in cell["members"] if member["role"] == ADAPTER_ROLE]
+
+
 def check_agent_cell_update(app: Any, params: Mapping[str, Any]) -> None:
     """Raise what ``update_agent_cell`` would refuse *params* with; write nothing."""
 
@@ -498,6 +504,7 @@ def update_agent_cell(
 __all__ = [
     "ALLOWED_UPDATE_PARAMS",
     "FORBIDDEN_CELL_FIELDS",
+    "adapter_members",
     "check_agent_cell_update",
     "get_agent_cell",
     "update_agent_cell",

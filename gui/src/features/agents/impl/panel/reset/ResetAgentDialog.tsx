@@ -11,7 +11,8 @@
  * - 会清除 shows four plain items in a fixed order: harness, 模型, 工作目录, 启动参数. Every preview field folds into one
  *   of them (`CLEARS_GROUP`); a field the GUI does not know is left out, never shown by its wire name. Field-level
  *   detail stays in the preview's JSON for CLI and `--json` readers.
- * - 会保留 shows 名字、头像、地址、记忆、对话历史、所在的群; 「主 Agent 标记」 is added only when the preview says the
+ * - 会保留 shows 名字、头像、地址、记忆、对话历史、所在的群, and 平台接入 when the preview lists `adapters` (only an
+ *   Agent with a connected platform, 2026-12-21); 「主 Agent 标记」 is added only when the preview says the
  *   Agent is the main one.
  * - The stop sentence follows the panel's confirmed state: 「它正在运行，重置会先停止它。」 only when the panel knows it
  *   is running; 「如果它正在运行，重置会先停止它。」 when the state is unknown or disagrees with the preview; nothing
@@ -68,6 +69,7 @@ const KEEPS_ORDER: readonly (readonly [string, string])[] = [
   ['memory', '记忆'],
   ['conversations', '对话历史'],
   ['groups', '所在的群'],
+  ['adapters', '平台接入'],
 ];
 
 export function clearsLabels(clears: readonly string[]): readonly string[] {

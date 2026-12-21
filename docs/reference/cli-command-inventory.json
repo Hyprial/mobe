@@ -3330,7 +3330,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.admin",
-      "help": "Reset an agent to no harness, like a fresh 主 Agent.\n\nStops the agent, then clears its 默认 harness and any other harness\nchoice, models, launch settings, harness args and working directory.\nIts address, name, avatar, memory, conversations and groups are kept;\nafterwards pick a harness again.  This is how the 主 Agent, which cannot\nbe destroyed, returns to the unconfigured state.  The daemon shows what\nis cleared and kept before you confirm; non-interactive callers must\npass --yes.",
+      "help": "Reset an agent to no harness, like a fresh 主 Agent.\n\nStops the agent, then clears its 默认 harness and any other harness\nchoice, models, launch settings, harness args and working directory.\nIts address, name, avatar, memory, conversations, groups and connected\nplatforms are kept; afterwards pick a harness again.  This is how the 主 Agent, which cannot\nbe destroyed, returns to the unconfigured state.  The daemon shows what\nis cleared and kept before you confirm; non-interactive callers must\npass --yes.",
       "params": [
         {
           "opts": [
