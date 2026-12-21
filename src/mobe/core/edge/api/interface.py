@@ -2,7 +2,7 @@
 
 from mobe.core.edge.api.ipc.subscription import METHOD as _STREAM_METHOD
 from .ipc.subscription import ipc_request_metadata, local_operator, peer_pid, serve_subscription
-from .ports import AdapterPort, AdapterRemoval, MaintenancePort, RoutinePort, WorkflowPort
+from .ports import AdapterPort, AdapterRemoval, MaintenancePort, NetworkPort, RoutinePort, WorkflowPort
 from .request_catalog.onboarding import (
     admitted_onboarding_context,
     current_onboarding_context,
@@ -16,6 +16,7 @@ __all__ = [
     "AdapterPort",
     "AdapterRemoval",
     "MaintenancePort",
+    "NetworkPort",
     "RoutinePort",
     "SUBSCRIPTION_METHOD",
     "WorkflowPort",
