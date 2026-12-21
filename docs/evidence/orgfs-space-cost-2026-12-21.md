@@ -19,38 +19,44 @@
 | 300 | 今天 | 10.1 | 625 / 633 / 888 / 1143 | 1022 of 1024 | 255 | 461.9 |
 | 250 | O3 | 7.9 | 26 / 34 / 39 / 42 | 1003 of 1024 | 250 | 422.9 |
 | 250 | O1 O3 | 8.0 | 26 / 33 / 38 / 41 | 1003 of 1024 | 250 | 154.7 |
-| 1 | O1 O2 O3 | 8.2 | 26 / 33 / 34 / 35 | 7 of 1024 | 1 | 3.0 |
-| 100 | O1 O2 O3 | 8.0 | 26 / 33 / 38 / 41 | 7 of 1024 | 100 | 26.0 |
-| 300 | O1 O2 O3 | 7.9 | 26 / 34 / 39 / 42 | 7 of 1024 | 300 | 111.7 |
+| 1 | O1 O2 O3 | 17.8 | 26 / 33 / 34 / 35 | 6 of 1024 | 1 | 2.5 |
+| 100 | O1 O2 O3 | 17.2 | 26 / 33 / 38 / 41 | 6 of 1024 | 100 | 39.5 |
+| 300 | O1 O2 O3 | 17.1 | 26 / 34 / 39 / 42 | 6 of 1024 | 300 | 112.9 |
+| 300 | O1 O2a | 16.8 | 625 / 632 / 932 / 1232 | 305 of 1024 | 300 | 187.5 |
+| 540 | O1 O2a | 17.5 | 1105 / 1112 / 1623 / 2133 | 514 of 1024 | 510 | 496.5 |
+| 300 | O1 O2a O3 | 17.9 | 26 / 34 / 39 / 42 | 305 of 1024 | 300 | 210.0 |
 
 - 今天 300 个空间的一行以 `transport declaration capacity exhausted` 结束。1、100、250 个空间时今天为 36、432、1033 条线程，7、403、1003 个登记，见 [PAC 任务空间的证据](https://github.com/Hyprial/mobe/pull/1799)第 1.1 节。1、2、3、5 个空间的线程数和 1000 个空间的重启用时也在那里。
-- O2 之后的 7 个登记是：公告、在线状态、目录的重建回调，以及更新订阅、同步查询、文件块查询、空间的重建回调。
+- `O2a` 只合并两个查询处理函数，不做第二次登记，每个空间剩一个更新订阅；`O2` 再把更新订阅合为一个登记。540 个空间的一行以 `transport callback registration capacity exhausted` 结束。
+- O2 之后的 6 个登记是：公告、在线状态、目录的重建回调，以及更新订阅、同步查询、文件块查询。
 
 ## 2. 重建前后（`probe_rebuild.py`）
 
 另一台设备向每个空间各发一次更新，再各查询一次。「正确送达」指恰好一次，且到达对应的空间。
 
-| 方式 | 空间 | 时刻 | 正确送达 / 多余 | 查询有答复 | 登记 | 重新登记成功 / 失败的事件 |
-|---|---|---|---|---|---|---|
-| 今天 | 200 | 绑定后 | 200 / 0 | 200 | 803 | 0 / 0 |
-| 今天 | 200 | 第一次重建后 | 200 / 0 | 200 | 803 | 200 / 0 |
-| 今天 | 200 | 第二次重建后 | 200 / 0 | 200 | 803 | 400 / 0 |
-| O1 O3 | 200 | 绑定后 | 200 / 0 | 200 | 803 | 0 / 0 |
-| O1 O3 | 200 | 第一次重建后 | 200 / 0 | 200 | 803 | 200 / 0 |
-| O1 O3 | 200 | 第二次重建后 | 200 / 0 | 200 | 803 | 400 / 0 |
-| O1 O2 O3 | 300 | 绑定后 | 300 / 0 | 300 | 7 | 0 / 0 |
-| O1 O2 O3 | 300 | 第一次重建后 | 300 / 0 | 300 | 7 | 1 / 0 |
-| O1 O2 O3 | 300 | 第二次重建后 | 300 / 0 | 300 | 7 | 2 / 0 |
-| O1 O2 O3 | 300 | 绑定后 | 300 / 0 | 300 | 7 | 0 / 0 |
-| O1 O2 O3 | 300 | 登记失败后 0.4 s | 300 / 0 | 300 | 7 | 0 / 1 |
-| O1 O2 O3 | 300 | 第一次重建后 | 300 / 0 | 300 | 7 | 1 / 1 |
-| O1 O2 O3 | 300 | 第二次重建后 | 300 / 0 | 300 | 7 | 2 / 1 |
+| 方式 | 空间 | 时刻 | 正确送达 / 多余 | 查询有答复 | 登记 |
+|---|---|---|---|---|---|
+| 今天，去掉第二次登记 | 200 | 绑定后 | 200 / 0 | 200 | 803 |
+| 今天，去掉第二次登记 | 200 | 第一次重建后 | 200 / 0 | 200 | 803 |
+| 今天，去掉第二次登记 | 200 | 第二次重建后 | 200 / 0 | 200 | 803 |
+| O1 O2 O3 | 300 | 绑定后 | 300 / 0 | 300 | 6 |
+| O1 O2 O3 | 300 | 第一次重建后 | 300 / 0 | 300 | 6 |
+| O1 O2 O3 | 300 | 第二次重建后 | 300 / 0 | 300 | 6 |
+| 今天，去掉第二次登记 | 200 | 绑定后 | 200 / 0 | 200 | 803 |
+| 今天，去掉第二次登记 | 200 | 重放失败后立即 | 1 / 0 | 0 | 803 |
+| 今天，去掉第二次登记 | 200 | 第一次重建后 | 200 / 0 | 200 | 803 |
+| 今天，去掉第二次登记 | 200 | 第二次重建后 | 200 / 0 | 200 | 803 |
+| O1 O2 O3 | 300 | 绑定后 | 300 / 0 | 300 | 6 |
+| O1 O2 O3 | 300 | 重放失败后立即 | 300 / 0 | 0 | 6 |
+| O1 O2 O3 | 300 | 第一次重建后 | 300 / 0 | 300 | 6 |
+| O1 O2 O3 | 300 | 第二次重建后 | 300 / 0 | 300 | 6 |
+| O1 O2a | 300 | 绑定后 | 300 / 0 | 300 | 305 |
+| O1 O2a | 300 | 第一次重建后 | 300 / 0 | 300 | 305 |
+| O1 O2a | 300 | 第二次重建后 | 300 / 0 | 300 | 305 |
 
-- 最后四行中，第一次重建后的第一次查询登记被故意拒绝。1 s 后重试成功。
-- 200 个空间全部重新登记的用时：今天 87、109 ms，`O1 O3` 为 105、105 ms。
-- 原型的第一版在重建回调中直接登记，传输操作超时（`remains accepted`）：回调在授权层的 actor turn 内运行，而登记要等同一个 actor。改为交给工作线程后正常。
-- 原型的第二版先关旧的再建新的，登记失败后 0.4 s 时 300 个空间全部没有答复。改为先建新的后，始终有答复。
-- 测试替身 `tests/daemon/orgfs/sync/support/bus.py` 按相等关系删除登记，关闭旧登记会误删内容相同的新登记，实施时要改为按对象删除。
+- 「重放失败」的各行：第一次重建时，一个查询处理函数的重放被故意拒绝，授权层的重建操作因此报错。授权层约 1 s 后自己重试，下一行是 1.5 s 后的结果。
+- 保留第二次登记时也测过：200 个空间全部再登记一次，今天用 87、109 ms，`O1 O3` 用 105、105 ms。
+- 第二次登记的一个早先版本在重建回调中直接登记，传输操作超时（`remains accepted`）：回调在授权层的 actor turn 内运行，而登记要等同一个 actor。删除第二次登记后，这个问题不再存在。
 
 ## 3. 更新突发（`probe_burst.py`）
 
@@ -71,17 +77,21 @@
 
 ## 4. 查询排队（`probe_busy.py`）
 
-节点的查询调度器是真的（256 个排队，4 条线程）。单个处理函数的排队上限（`QueryIoOwner`，128）在探针中模拟。`mixed`：空间 A 收到 200 个各需 50 ms 的查询，其间另 20 个空间各问一次。`storm`：同时询问 300 个空间，各需 1 ms。
+节点的查询调度器是真的（排队上限见「共用」，4 条线程）。单个处理函数的排队上限（`QueryIoOwner`，128）在探针中模拟。`mixed`：空间 A 收到 200 或 400 个各需 50 ms 的查询，其间另 20 个空间各问一次。`storm`：同时询问 300 个空间，各需 1 ms。两种场景中，另一个不属于 OrgFS 的处理函数都穿插收到 20 个查询。
 
-| 场景 | 处理函数 | 每空间上限 | 每处理函数上限 | A：答复 / `busy` / 丢弃 | 其他：答复 / 丢弃 | 其他最慢 ms |
-|---|---|---|---|---|---|---|
-| mixed | 每空间 | 无 | 128 | 128 / 0 / 72 | 20 / 0 | 1824.6 |
-| mixed | 每节点 | 无 | 128 | 117 / 0 / 83 | 11 / 9 | 1549.6 |
-| mixed | 每节点 | 2 | 128 | 2 / 115 / 83 | 11 / 9 | 9.6 |
-| mixed | 每节点 | 2 | 256 | 2 / 198 / 0 | 20 / 0 | 15.9 |
-| storm | 每空间 | 无 | 128 | 0 / 0 / 0 | 260 / 40 | 97.6 |
-| storm | 每节点 | 2 | 128 | 0 / 0 / 0 | 128 / 172 | 48.2 |
-| storm | 每节点 | 2 | 256 | 0 / 0 / 0 | 256 / 44 | 95.7 |
+| 场景 | 处理函数 | 每空间上限 | 每处理函数上限 / 共用 | A：答复 / `busy` / 丢弃 | 其他空间：答复 / 丢弃 | 其他功能丢弃 | 其他空间最慢 ms |
+|---|---|---|---|---|---|---|---|
+| mixed 200 | 每空间 | 无 | 128 / 256 | 128 / 0 / 72 | 20 / 0 | 0 | 1815.0 |
+| mixed 400 | 每空间 | 无 | 128 / 256 | 128 / 0 / 272 | 20 / 0 | 0 | 1800.6 |
+| mixed 200 | 每节点 | 2 | 128 / 256 | 2 / 115 / 83 | 11 / 9 | 0 | 18.8 |
+| mixed 200 | 每节点 | 2 | 256 / 256 | 2 / 198 / 0 | 20 / 0 | 0 | 30.2 |
+| mixed 400 | 每节点 | 2 | 256 / 256 | 2 / 254 / 144 | 11 / 9 | 9 | 19.3 |
+| mixed 200 | 每节点 | 2 | 256 / 512 | 2 / 198 / 0 | 20 / 0 | 0 | 31.4 |
+| mixed 400 | 每节点 | 2 | 256 / 512 | 2 / 242 / 156 | 12 / 8 | 0 | 19.8 |
+| storm | 每空间 | 无 | 128 / 256 | 0 / 0 / 0 | 244 / 56 | 4 | 95.5 |
+| storm | 每节点 | 2 | 128 / 256 | 0 / 0 / 0 | 128 / 172 | 0 | 52.4 |
+| storm | 每节点 | 2 | 256 / 256 | 0 / 0 / 0 | 244 / 56 | 4 | 97.4 |
+| storm | 每节点 | 2 | 256 / 512 | 0 / 0 / 0 | 256 / 44 | 0 | 104.2 |
 
 对方怎样看待丢弃和 `busy`，由读代码得出：没有答复时为 `no-holder-online`（`sync/pull.py:258-259`），它是唯一按整台设备计数的错误码，三次后暂停（`network/supplier_health.py:32,234-243`）；其他错误码，包括不认识的，只计入这个空间。
 
@@ -104,27 +114,25 @@
 
 ## 6. 卡住的空间（`probe_stuck.py`）
 
-状态池 4 条，备用最多 4 条，时限 2 s。逐个增加卡住的空间，每次向另外 6 个空间各写一次，最多等 5 s。
+状态池 4 条，备用最多 32 条，时限 2 s。所列数目的空间在同一时刻卡住，0.1 s 后向另外 6 个空间各写一次（最多等 14 s），然后再写一次（最多等 3 s），放开之后再写一次。每行一个进程。第一行的 0 用来对照。
 
 ```text
-0 stuck: 6 of 6 other spaces finished in 5 s, slowest 2.4 ms
-1 stuck: 6 of 6 other spaces finished in 5 s, slowest 2.5 ms
-2 stuck: 6 of 6 other spaces finished in 5 s, slowest 2.2 ms
-3 stuck: 6 of 6 other spaces finished in 5 s, slowest 2.1 ms
-4 stuck: 6 of 6 other spaces finished in 5 s, slowest 1901.7 ms
-5 stuck: 6 of 6 other spaces finished in 5 s, slowest 3908.6 ms
-6 stuck: 6 of 6 other spaces finished in 5 s, slowest 3907.6 ms
-7 stuck: 6 of 6 other spaces finished in 5 s, slowest 3901.0 ms
-8 stuck: 0 of 6 other spaces finished in 5 s
-9 stuck: 0 of 6 other spaces finished in 5 s
-released: 6 of 6 other spaces finished in 5 s, slowest 1.8 ms
+0 stuck, load 14.5: first writes 6 of 6, slowest 6.2 ms; workers 4; next writes 6 of 6, slowest 2.1 ms; after release 6 of 6, slowest 2.8 ms, workers 4
+4 stuck, load 14.7: first writes 6 of 6, slowest 1908.9 ms; workers 8; next writes 6 of 6, slowest 2.4 ms; after release 6 of 6, slowest 3.4 ms, workers 4
+8 stuck, load 14.7: first writes 6 of 6, slowest 3916.7 ms; workers 13; next writes 6 of 6, slowest 5.1 ms; after release 6 of 6, slowest 1.9 ms, workers 4
+16 stuck, load 14.7: first writes 6 of 6, slowest 5936.5 ms; workers 25; next writes 6 of 6, slowest 5.4 ms; after release 6 of 6, slowest 2.4 ms, workers 4
+32 stuck, load 14.9: first writes 6 of 6, slowest 7953.2 ms; workers 36; next writes 6 of 6, slowest 2.0 ms; after release 6 of 6, slowest 3.0 ms, workers 4
+35 stuck, load 14.7: first writes 6 of 6, slowest 7933.8 ms; workers 36; next writes 6 of 6, slowest 2.2 ms; after release 6 of 6, slowest 3.0 ms, workers 4
+36 stuck, load 14.5: first writes 0 of 6; workers 36; next writes 0 of 6; after release 6 of 6, slowest 3.5 ms, workers 4
 ```
+
+第一版的备用线程一没有工作就退出，4 个空间卡住时，之后的写入又等了 2 s。改为不计入超时的线程后，之后的写入不再等待。
 
 只测了本地写入。接收和同步在原型中的做法（把等待中的空间暂停）与设计不同，没有测远端更新。
 
 ## 7. 现有测试
 
-`tests/daemon/orgfs/` 的 document、sync、join、lifecycle、coordinator、commands、presence、state，以及 `tests/daemon/conversations/two_node`，除去在这个环境中无法收集的 `test_first_read_cli.py`：装入 `O1 O2 O3` 后 466 passed（176 加 290，分两部分运行）。
+`tests/daemon/orgfs/` 的 document、sync、join、lifecycle、coordinator、commands、presence、state，以及 `tests/daemon/conversations/two_node`，除去在这个环境中无法收集的 `test_first_read_cli.py`：装入 `O1 O2 O3` 后 465 passed，1 failed（分两部分运行）。失败的是 `test_rebuild_redeclares_lost_handlers_and_subscriptions`，它检查被删除的第二次登记，所用的替身没有授权层的重放。保留第二次登记时（`ORGFS_REDECLARE=1` 的早先版本）466 项全部通过。
 
 ## 8. 脚本
 
@@ -138,7 +146,7 @@ import os
 def install():
     on = os.environ.get("ORGFS_LINE", "O1 O2 O3").split()
     if "O3" in on: import pools; pools.install()
-    if "O2" in on: import node_level; node_level.install()
+    if "O2" in on or "O2a" in on: import node_level; node_level.GROUP = "O2" in on; node_level.install()
     if "O1" in on:
         from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime as R
         bind, announce = R.bind_transport, R._announce_all
@@ -159,34 +167,37 @@ def pytest_configure(config): install()
 ```python
 """Prototype O3: keyed work on a bounded pool. Replaces ``Keyed`` of pools.py.
 
-- workers start when there is work and none is idle, up to ``limit``;
-- when every worker has been in one job for STUCK seconds and other work waits, one spare starts, up to ``spare``
-  more; a spare ends when it finds no work. One one-shot timer, no interval;
+- a worker that has been in one job for STUCK seconds does not count: workers start when a space waits, none is idle
+  and fewer than ``limit`` others exist (or, to catch up in few steps, fewer than there are stuck ones);
+- at most ``limit`` + SPARE in total; a worker that finds no work ends when more than ``limit`` others exist.
+  One one-shot timer for the next worker that passes the time limit, no interval;
 - work of a space whose state job is stuck is parked in the other pools and does not hold their workers.
 """
 import collections, os, threading, time
-STUCK, SPARE = float(os.environ.get("ORGFS_STUCK", 2.0)), 4
+STUCK, SPARE = float(os.environ.get("ORGFS_STUCK", 2.0)), 32
 state_running, parked, tags = {}, {}, threading.Lock()     # tag -> start of its state job; tag -> [release]
 class Keyed:
     def __init__(self, name, workers):
         self.cv, self.queues, self.ready = threading.Condition(), {}, collections.deque()
-        self.name, self.limit, self.started, self.idle, self.busy, self.timer, self.spares = name, workers, 0, 0, {}, None, 0
-    def start(self, spare):
-        self.started += 1; self.spares += spare
-        threading.Thread(target=self.run, args=(spare,), name=f"orgfs-{self.name}-{self.started}", daemon=True).start()
-    def wake(self):
-        if self.idle >= len(self.ready): self.cv.notify()
-        elif self.started - self.spares < self.limit: self.start(False)
-        elif self.timer is None and self.spares < SPARE:
-            wait = max(0.0, max(self.busy.values(), default=0) + STUCK - time.monotonic())
-            self.timer = threading.Timer(wait, self.late); self.timer.daemon = True; self.timer.start()
+        self.name, self.limit, self.count, self.started, self.idle, self.busy, self.timer = name, workers, 0, 0, 0, {}, None
+    def start(self):
+        self.started += 1; self.count += 1
+        threading.Thread(target=self.run, name=f"orgfs-{self.name}-{self.count}", daemon=True).start()
+    def stuck(self): return sum(time.monotonic() - s >= STUCK for s in self.busy.values())
+    def wake(self):                              # called with the lock held
+        fresh = 0                                # started here, not yet at work
+        while self.idle + fresh < len(self.ready):
+            stuck = self.stuck()
+            if self.started - stuck >= max(self.limit, stuck) or self.started >= self.limit + SPARE: break
+            self.start(); fresh += 1
+        if fresh == 0 and self.idle: self.cv.notify()
+        if self.idle + fresh < len(self.ready) and self.timer is None and self.started < self.limit + SPARE:
+            now = time.monotonic(); due = [s + STUCK - now for s in self.busy.values() if now - s < STUCK]
+            self.timer = threading.Timer(min(due, default=STUCK) + 0.005, self.late); self.timer.daemon = True; self.timer.start()
     def late(self):
         with self.cv:
             self.timer = None
-            if not self.ready: return
-            if len(self.busy) >= self.started and all(time.monotonic() - s >= STUCK for s in self.busy.values()):
-                if self.spares < SPARE: self.start(True)
-            else: self.wake()
+            if self.ready: self.wake()
     def submit(self, key, fn, tag=None):
         with self.cv:
             q = self.queues.get(key)
@@ -194,12 +205,12 @@ class Keyed:
             else: q.append((fn, tag))
     def again(self, key):
         with self.cv: self.ready.append(key); self.wake()
-    def run(self, spare):
+    def run(self):
         me = threading.get_ident()
         while True:
             with self.cv:
                 while not self.ready:
-                    if spare: self.started -= 1; self.spares -= 1; return
+                    if self.started - self.stuck() > self.limit: self.started -= 1; return
                     self.idle += 1; self.cv.wait(); self.idle -= 1
                 key = self.ready.popleft(); fn, tag = self.queues[key][0]
                 if self.name != "state" and tag:
@@ -321,11 +332,13 @@ def pytest_configure(config): install()
 ```python
 """Prototype O2: per node one sync handler, one blob handler, one rebuild hook, and one registration that holds one
 native subscription per held space. Wire keys do not change."""
-import json, threading, time
+import json, os, threading, time
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import space as S
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.blobs import blob_wildcard
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import encode_error
 from mobe.core.edge.adapters.transport.transport import session_actor as A
+REDECLARE = os.environ.get("ORGFS_REDECLARE") == "1"   # the authority declares everything again by itself
+GROUP = True                                              # False: O2a, one update registration per space
 PER_SPACE = 2; Sync = S.StateSpaceSync
 class Proxy:
     """Lets one declaration of the authority stand for many native subscriptions, so its admission and generation
@@ -359,14 +372,14 @@ class Router:
     def __init__(self, sync):
         self.session, self.keys, self.node = sync.session, sync._keys, sync.node_id
         self.spaces, self.running, self.guard, self.regs, self.busy = {}, {}, threading.Lock(), [], 0
-        self.group = Group(self.session) if isinstance(self.session, A.TransportSessionAuthority) else None
+        self.group = Group(self.session) if GROUP and isinstance(self.session, A.TransportSessionAuthority) else None
     def handlers(self, blobs):
         pattern = self.keys.orgfs3_sync("SPACE", self.node).replace("SPACE", "*")
         self.regs.append(self.session.declare_query_handler(pattern, lambda k, p: self.sync(k, p)))
         if blobs: self.regs.append(self.session.declare_query_handler(blob_wildcard(self.keys), lambda k, p: self.blob(k, p)))
     def open(self, blobs):
         self.handlers(blobs)
-        hook = getattr(self.session, "on_rebuild_complete", None)
+        hook = getattr(self.session, "on_rebuild_complete", None) if REDECLARE else None
         self.stop = hook(self.rebuilt) if callable(hook) else None
     def rebuilt(self):        # runs in the actor turn of the transport: hand over, never declare here
         s = next(iter(self.spaces.values()), None); s and s._submit_worker(lambda _k: self.redeclare(), "rebuild")
@@ -505,7 +518,8 @@ time.sleep(2); row["synced"] = os_threads() - zero - extra; row["error"] = error
 
 ```python
 """Updates, queries and registrations before and after a rebuild, real TransportSessionAuthority over an in-memory bus.
-Usage: probe_rebuild.py <spaces> <"-"|"O1 O3"|"O1 O2 O3"> [fail]. fail: the first re-declaration of a query handler fails."""
+Usage: probe_rebuild.py <spaces> <"-"|"O1 O3"|"O1 O2 O3"> [fail]. fail: the first re-declaration of a query handler
+fails. ORGFS_REDECLARE=0 with mode "-" also switches off the re-declaration of today."""
 import collections, json, os, sys, tempfile, time
 from pathlib import Path
 from types import SimpleNamespace
@@ -519,6 +533,8 @@ from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.core.edge.adapters.transport.transport.session_actor import RefreshCallbacks, TransportSessionAuthority
 from tests.daemon.orgfs.presence.test_orgfs_rebuild_catchup import _Bus, _Registration, _Session
 got, events, fail = collections.Counter(), collections.Counter(), [0]
+OFF = "O2" in sys.argv[2] or os.environ.get("ORGFS_REDECLARE") == "0"
+if OFF: S.StateSpaceSync._rebuild_completed = lambda self: None
 S.StateSpaceSync._admit_update = lambda self, sample: got.update([(self.space_id, str(sample.key))])
 class Native(_Session):
     config = SimpleNamespace(connect=())
@@ -543,14 +559,11 @@ def check(tag):
         "sync_answered": answered, "registrations": len(a._callbacks), "redeclared": events["orgfs.sync.redeclared"], "failed": events["orgfs.sync.redeclare-failed"]}), flush=True)
 check("bound")
 for n in range(2):
-    a._call(RefreshCallbacks()); t = time.monotonic()
     if n == 0 and "fail" in sys.argv: fail[0] = 1
-    while "O2" not in sys.argv[2] and events["orgfs.sync.redeclared"] + events["orgfs.sync.redeclare-failed"] < N * (n + 1) and time.monotonic() - t < 12: time.sleep(0.02)
-    if "O2" in sys.argv[2]:
-        time.sleep(0.4)
-        if fail[0] == 0 and n == 0 and "fail" in sys.argv: check("just after the failure"); time.sleep(1.5)
-    else: print("re-declared after", round(1000 * (time.monotonic() - t)), "ms", flush=True)
-    check(f"rebuild {n + 1}")
+    try: a._call(RefreshCallbacks())
+    except Exception as e: print("the rebuild itself reports:", type(e).__name__, e, flush=True)
+    if n == 0 and "fail" in sys.argv: check("just after the failure"); time.sleep(1.5)
+    time.sleep(0.5); check(f"rebuild {n + 1}")
 os._exit(0)
 ```
 
@@ -598,9 +611,9 @@ print(json.dumps({"mode": mode, "spaces": N, "samples": M, "load1": round(os.get
 
 ```python
 """One busy space against the others behind one node-level query handler, with the real query dispatcher (256 + 4 workers).
-Usage: probe_busy.py <limit per space> <outstanding per handler> <mixed|storm>. The per-handler limit is modelled, the
-dispatcher is real. mixed: space A gets 200 queries of 50 ms, 20 other spaces ask once each in between.
-storm: one device comes online and asks 300 spaces at once, 1 ms each. limit 0 and "own": one handler per space, as today."""
+Usage: probe_busy.py <limit per space> <outstanding per handler> <mixed|storm> <shared queue> <queries for A>. The per-handler limit is modelled, the
+dispatcher is real. mixed: space A gets that many queries of 50 ms, 20 other spaces ask once each in between.
+In both, a handler that is not OrgFS gets 20 queries of 1 ms in between. storm: one device comes online and asks 300 spaces at once, 1 ms each. limit 0 and "own": one handler per space, as today."""
 import json, os, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); import node_level as N
@@ -612,8 +625,8 @@ class Session: pass
 class Sync:
     def __init__(s, space, slow): s.space_id, s.node_id, s.session, s._keys, s.slow = space, "n1", Session(), keys, slow
     def _handle_sync(s, selector, payload): time.sleep(0.05 if s.slow else 0.001); return ((selector, b"ok"),)
-r = N.Router(Sync("A", True)); STORM = sys.argv[3] == "storm"; r.spaces = {"A": Sync("A", True), **{f"B{i}": Sync(f"B{i}", False) for i in range(300)}}
-d = _QueryDispatcher(256); done, dropped, guard = {}, [], threading.Lock()
+r = N.Router(Sync("A", True)); COUNT = int(sys.argv[5]); STORM = sys.argv[3] == "storm"; r.spaces = {"A": Sync("A", True), **{f"B{i}": Sync(f"B{i}", False) for i in range(300)}}
+d = _QueryDispatcher(int(sys.argv[4])); done, dropped, guard = {}, [], threading.Lock()
 class Query:
     def __init__(s, space): s.space, s.selector, s.payload, s.at = space, keys.orgfs3_sync(space, "n1"), json.dumps({"spaceId": space, "round": "1"}).encode(), time.perf_counter()
     def drop(s):
@@ -622,6 +635,13 @@ class Query:
 def answer(q):
     out = r.sync(q.selector, q.payload)
     with guard: done[q] = (1000 * (time.perf_counter() - q.at), b"busy" in out[0][1])
+plain = [0]
+def ask_plain():
+    q = Query("B0")
+    def run(q):
+        time.sleep(0.001)
+        with guard: plain[0] += 1
+    d.submit("status", run, q, q)
 CAP = int(sys.argv[2]); OWN = sys.argv[1] == "0"; import collections; live = collections.Counter()              # QueryIoOwner: at most 128 outstanding for one handler
 def ask(space):
     q = Query(space)
@@ -633,13 +653,16 @@ def ask(space):
         finally:
             with guard: live[space if OWN else 0] -= 1
     d.submit("sync", run, q, q)
-if STORM: [ask(f"B{i}") for i in range(300)]
+if STORM:
+    for i in range(300):
+        ask(f"B{i}")
+        if i % 15 == 14: ask_plain()
 else:
-    for i in range(200):
+    for i in range(COUNT):
         ask("A")
-        if i % 10 == 9: ask(f"B{i // 10}")
-time.sleep(4); b = [v[0] for q, v in done.items() if q.space != "A"]
-print(json.dumps({"case": sys.argv[3], "handler": "per space" if OWN else "per node", "per_space": None if OWN else N.PER_SPACE, "per_handler": CAP, "A_answered": sum(1 for q, v in done.items() if q.space == "A" and not v[1]), "A_busy": sum(v[1] for v in done.values()), "A_dropped": dropped.count("A"), "others_answered": len(b), "others_dropped": sum(x != "A" for x in dropped), "others_slowest_ms": round(max(b), 1) if b else None}), flush=True); os._exit(0)
+        if i % (COUNT // 20) == COUNT // 20 - 1: ask(f"B{i // (COUNT // 20)}"); ask_plain()
+time.sleep(3); b = [v[0] for q, v in done.items() if q.space != "A"]
+print(json.dumps({"case": sys.argv[3], "handler": "per space" if OWN else "per node", "per_space": None if OWN else N.PER_SPACE, "per_handler": CAP, "shared": int(sys.argv[4]), "A_queries": COUNT, "plain_answered": plain[0], "plain_dropped": 20 - plain[0], "A_answered": sum(1 for q, v in done.items() if q.space == "A" and not v[1]), "A_busy": sum(v[1] for v in done.values()), "A_dropped": dropped.count("A"), "others_answered": len(b), "others_dropped": (300 if STORM else 20) - len(b), "others_slowest_ms": round(max(b), 1) if b else None}), flush=True); os._exit(0)
 ```
 
 </details>
@@ -672,34 +695,34 @@ print(json.dumps({"workers": sys.argv[1], "writers": W, "load1": round(os.getloa
 <details><summary><code>probe_stuck.py</code></summary>
 
 ```python
-"""What stuck spaces do to the others when all spaces share 4 state workers."""
-import os, sys, tempfile, threading, time
+"""What stuck spaces do to the others when all spaces share 4 state workers and up to 32 spares.
+Usage: probe_stuck.py <stuck>. That many spaces get stuck at the same moment; then 6 other spaces write once each."""
+import os, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); os.environ["ORGFS_LINE"] = "O3"; import line; line.install()
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
+K = int(sys.argv[1]); LIMIT = 14
 fs = LocalOrgFs(author="user:origin", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
-ids = [fs.create_space(f"s{i}").space_id for i in range(16)]
-real, stuck, gate = LocalOrgFs._execute_space_operation, set(), threading.Event()
+ids = [fs.create_space(f"s{i}").space_id for i in range(K + 6)]
+real, stuck, gate = LocalOrgFs._execute_space_operation, set(ids[:K]), threading.Event()
 def slow(self, op):
     if getattr(op, "space_id", None) in stuck: gate.wait()
     return real(self, op)
 LocalOrgFs._execute_space_operation = slow
-def others(k):
+def workers(): return sum(t.name.startswith("orgfs-state-") for t in threading.enumerate())
+def others(tag, limit):
     done, threads = [], []
-    for s in ids[10:]:
+    for s in ids[K:]:
         def one(s=s):
-            w = time.perf_counter(); fs.write_text(s, f"k{k}.txt", "v"); done.append(1000 * (time.perf_counter() - w))
+            w = time.perf_counter(); fs.write_text(s, f"{tag}.txt", "v"); done.append(1000 * (time.perf_counter() - w))
         t = threading.Thread(target=one, daemon=True); t.start(); threads.append(t)
-    end = time.monotonic() + 5
+    end = time.monotonic() + limit
     for t in threads: t.join(max(0, end - time.monotonic()))
-    return f"{len(done)} of 6 other spaces finished in 5 s" + (f", slowest {max(done):.1f} ms" if done else "")
-for k in range(10):
-    if k:
-        stuck.add(ids[k]); threading.Thread(target=lambda s=ids[k]: fs.write_text(s, "a.txt", "v"), daemon=True).start(); time.sleep(0.1)
-    print(k, "stuck:", others(k), flush=True)
-gate.set(); time.sleep(0.5)
-print("released:", others(9), flush=True); os._exit(0)
+    return f"{len(done)} of 6" + (f", slowest {max(done):.1f} ms" if done else "")
+for s in stuck: threading.Thread(target=lambda s=s: fs.write_text(s, "a.txt", "v"), daemon=True).start()
+time.sleep(0.1); first = others("first", LIMIT); held = workers(); again = others("again", 3)
+gate.set(); time.sleep(1); print(f"{K} stuck, load {os.getloadavg()[0]:.1f}: first writes {first}; workers {held}; next writes {again}; after release {others('after', 3)}, workers {workers()}", flush=True); os._exit(0)
 ```
 
 </details>
