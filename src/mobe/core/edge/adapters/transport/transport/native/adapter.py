@@ -43,32 +43,30 @@ class RustTransport:
     def __init__(self, config, *, event_sink=None, actor_host=None, module=None):
         del actor_host
         self._config = config
-        self._module = module or load_rust_transport()
-        try:
-            self._native = self._module.Transport(
-                listen=list(config.listen),
-                connect=list(config.connect),
-                mode=config.mode,
-                lease_ms=config.lease_ms,
-                keep_alive=config.keep_alive,
-                connect_retry_initial_ms=config.connect_retry_initial_ms,
-                connect_retry_max_ms=config.connect_retry_max_ms,
-                connect_retry_multiplier=config.connect_retry_multiplier,
-                multicast_enabled=config.multicast_scouting,
-                gossip_enabled=config.gossip_scouting,
-                shared_memory=config.shared_memory,
-            )
-            if event_sink is not None:
-                self._native.set_event_sink(event_sink)
-        except BaseException as error:
-            raise self._map_error(error) from error
+        self._module = load_rust_transport() if module is None else module
+        self._native = self._call(
+            self._module.Transport,
+            listen=list(config.listen),
+            connect=list(config.connect),
+            mode=config.mode,
+            lease_ms=config.lease_ms,
+            keep_alive=config.keep_alive,
+            connect_retry_initial_ms=config.connect_retry_initial_ms,
+            connect_retry_max_ms=config.connect_retry_max_ms,
+            connect_retry_multiplier=config.connect_retry_multiplier,
+            multicast_enabled=config.multicast_scouting,
+            gossip_enabled=config.gossip_scouting,
+            shared_memory=config.shared_memory,
+        )
+        if event_sink is not None:
+            self._call(self._native.set_event_sink, event_sink)
 
     @property
     def config(self):
         return self._config
 
     @staticmethod
-    def _map_error(error: BaseException) -> BaseException:
+    def _map_error(error: Exception) -> Exception:
         name = type(error).__name__
         target = {
             "TransportClosed": TransportClosed,
@@ -85,8 +83,11 @@ class RustTransport:
     def _call(self, method, *args, **kwargs):
         try:
             return method(*args, **kwargs)
-        except BaseException as error:
-            raise self._map_error(error) from error
+        except Exception as error:
+            mapped = self._map_error(error)
+            if mapped is error:
+                raise
+            raise mapped from error
 
     @staticmethod
     def _callback(callback, generation):
@@ -185,10 +186,7 @@ class RustTransport:
         return self._native.link_diagnostic_counters()
 
     def close(self, deadline=None):
-        try:
-            return self._native.close(deadline)
-        except BaseException as error:
-            raise self._map_error(error) from error
+        return self._call(self._native.close, deadline)
 
     def reconfigure_connect(self, endpoints):
         result = self._call(self._native.reconfigure_connect, list(endpoints))

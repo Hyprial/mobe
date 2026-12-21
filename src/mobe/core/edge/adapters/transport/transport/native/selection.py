@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from .adapter import RustTransport
-from .loader import load_rust_transport
+from .loader import RustBindingUnavailable, load_rust_transport
 from .python_impl import PythonTransport
 
 
@@ -62,18 +62,18 @@ def build_native_transport(
         )
     else:
         try:
-            module = rust_module or load_rust_transport()
-            native = RustTransport(
-                config,
-                event_sink=event_sink,
-                actor_host=actor_host,
-                module=module,
-            )
-        except BaseException as error:
+            module = load_rust_transport() if rust_module is None else rust_module
+        except RustBindingUnavailable as error:
             raise TransportImplementationError(
                 "zenoh.transport.impl_unavailable",
                 {"implementation": "rust", "reason": str(error)},
             ) from error
+        native = RustTransport(
+            config,
+            event_sink=event_sink,
+            actor_host=actor_host,
+            module=module,
+        )
     native.implementation = selected.implementation
     native.implementation_source = selected.source
     return native
