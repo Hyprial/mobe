@@ -109,6 +109,11 @@ class _WorkerSnapshotMixin:
                 or snapshot.start_models is None
                 or not snapshot.start_models.matches(self, agent, target.harness)):
             return {}
+        if target.harness.model_binding is None and (
+                target.harness.model != agent.model
+                or target.harness.model_provider != agent.provider
+        ):
+            return {}
         message = "Harness did not become ready; check its configuration."
         if "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
