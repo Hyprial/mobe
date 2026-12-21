@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import os
 import socket
+import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
+
+import pytest
 
 from mobe._core import actors
 
@@ -31,6 +35,40 @@ def _transport(*, listen: list[str] | None = None, connect: list[str] | None = N
         gossip_enabled=False,
         shared_memory=False,
     )
+
+
+def _fd_targets() -> set[str]:
+    targets = set()
+    for entry in os.listdir("/proc/self/fd"):
+        try:
+            targets.add(os.readlink(f"/proc/self/fd/{entry}"))
+        except OSError:
+            pass
+    return targets
+
+
+def test_engine_does_not_open_linux_io_driver():
+    if sys.platform != "linux":
+        pytest.skip("Linux proc fd targets are required")
+    before = _fd_targets()
+
+    class ExpectedError(Exception):
+        code = "E_TEST"
+        detail = "expected"
+
+    engine = actors.Engine(
+        policies={"p": (3, 60, 0.05, 0.2, 0.1)},
+        jitter_seed=1,
+        event_sink=lambda _event: None,
+        expected_error_type=ExpectedError,
+    )
+    try:
+        driver_fds = _fd_targets() - before
+        assert not any(
+            "eventpoll" in target or "eventfd" in target for target in driver_fds
+        ), driver_fds
+    finally:
+        assert engine.shutdown(2.0)
 
 
 def test_transport_module_contract_and_callback_roundtrip():
