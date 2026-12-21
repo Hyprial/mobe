@@ -353,11 +353,19 @@ def test_non_ascii_digit_is_not_a_tcp_port() -> None:
 def test_unix_endpoint_is_rejected_as_unsupported_on_windows(monkeypatch) -> None:
     from mobe.core.app.application.netendpoints import endpoints
 
-    monkeypatch.setattr(endpoints.os, "name", "nt")
+    monkeypatch.setattr(endpoints, "loopback_inbound_supported", lambda: True)
     with pytest.raises(InvalidZenohEndpoints) as caught:
         validate_zenoh_endpoints((("generated", "unixsock-stream//tmp/slot"),))
 
     assert caught.value.invalid[0]["reason"] == "unsupported_platform"
+
+
+def test_tcp_slot_override_does_not_disable_unix_endpoints_on_unix(monkeypatch) -> None:
+    from mobe.core.app.application.netendpoints import endpoints
+
+    monkeypatch.setenv("MOBE_ZENOH_SLOT_TRANSPORT", "tcp")
+    monkeypatch.setattr(endpoints, "loopback_inbound_supported", lambda: False)
+    validate_zenoh_endpoints((("generated", "unixsock-stream//tmp/slot"),))
 
 
 def test_one_shot_endpoint_source_is_distinct_from_environment(monkeypatch) -> None:

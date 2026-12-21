@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 from typing import Any, TYPE_CHECKING
-from mobe.kernel import DEFAULT_POLICIES, EXTERNAL_IO
+from mobe.kernel import DEFAULT_POLICIES, EXTERNAL_IO, loopback_inbound_supported
 from mobe.kernel import configured_mobe_home
 from mobe.kernel import (
     FORWARDING_COMMAND_ENV,
@@ -99,7 +99,7 @@ def _zenoh_endpoint_reason(endpoint: str) -> str | None:
             return "invalid_address"
         return "options_not_allowed" if option_free != endpoint else None
     if option_free.startswith("unixsock-stream/"):
-        if os.name == "nt":
+        if loopback_inbound_supported():
             return "unsupported_platform"
         if not Path(option_free.removeprefix("unixsock-stream/")).is_absolute():
             return "invalid_address"
