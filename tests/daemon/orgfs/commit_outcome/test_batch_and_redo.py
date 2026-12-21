@@ -4,6 +4,8 @@
 #   that is gone.  ``pending.rename`` stands for "not written".
 # - The old ``batch.pending`` is put back by hand on a copy of the home.  Only
 #   single-document writes follow it, since any later batch replaces it.
+# - Commands that wait at the same time have no fixed order: a batched write may
+#   run before a move that was submitted first.  Their callers overlap.
 # - No command commits twice today, so the guard case makes ``mkdir`` do it.
 """Members of a failed batch, and what a redo must do to the disk."""
 
@@ -15,7 +17,9 @@ import pytest
 from pycrdt import Doc, Map
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore
+from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.commit import BatchStore
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _StagedChange
+from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore, MemoryStateStore
 from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 from tests.daemon.orgfs.batch_commit.support import Gate, Steps
@@ -224,3 +228,106 @@ def test_a_space_that_could_not_be_created_is_gone_and_can_be_asked_for_again(
     steps.fail(step, times=0)
     assert not list((tmp_path / "home").rglob("space.json"))
     assert facade.create_space("new").space_id
+
+
+@pytest.mark.parametrize(("steps_failed", "code", "there"), [
+    (("delta.write",), SUBMIT_OUTCOME_UNKNOWN, True), (("pending.write",), "unavailable", False),
+])
+def test_a_failed_creation_that_cannot_be_removed_is_unknown_unless_it_was_never_written(
+    tmp_path, runtime, monkeypatch, steps_failed, code, there,
+) -> None:
+    facade = runtime(tmp_path / "home").facade
+    steps = Steps(monkeypatch)
+    for step in steps_failed:
+        steps.fail(step, times=9)
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError("injected")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", refuse)
+        with pytest.raises(OrgFsError) as raised:
+            facade.create_space("new", space_id=SPACE_ID)
+    assert raised.value.code == code
+    if there:
+        assert raised.value.details["commitState"] == "unknown"
+    assert facade.spaces() == ()
+    for step in steps_failed:
+        steps.fail(step, times=0)
+    shutil.copytree(tmp_path / "home", tmp_path / "copy")
+    found = runtime(tmp_path / "copy", node="node-check").facade.spaces()
+    assert [info.space_id for info in found] == ([SPACE_ID] if there else [])
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_a_check_that_breaks_leaves_no_file_behind(opened, monkeypatch, error) -> None:
+    facade, space = opened
+    before = _names(facade, space)
+
+    def broken(*_args, **_kwargs):
+        raise error("injected")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(facade), "_check_row_write", broken)
+        with pytest.raises((OrgFsError, RuntimeError, OSError)):
+            facade.write_text(space, "ghost.md", "G")
+    assert _names(facade, space) == before
+    assert facade.write_text(space, "ghost.md", "G", create_only=True).name == "ghost.md"
+    assert facade.read_text(space, "ghost.md")[0] == "G"
+
+
+def _names(facade, space):
+    return sorted(node.name for node in facade.listdir(space, ""))
+
+
+def test_rows_staged_before_a_failure_are_not_written_twice(opened, monkeypatch) -> None:
+    facade, space = opened
+    facade.mkdir(space, "dir")
+    facade.move(space, "a.md", "dir/a.md")
+    cursor = facade.change_cursor(space)
+    real, calls = facade._defer_effect, []
+
+    def defer(effect):
+        if isinstance(effect, _StagedChange):
+            calls.append(effect)
+        if len(calls) == 2:
+            raise OSError("injected")
+        real(effect)
+
+    monkeypatch.setattr(facade, "_defer_effect", defer)
+    facade.remove(space, "dir", permanent=True)
+    rows = [(event.kind, event.node.name) for event in facade.changes_since(space, "*", cursor)]
+    assert len(calls) == 4 and sorted(rows) == [("removed", "a.md"), ("removed", "dir")]
+
+
+def test_an_answer_that_cannot_be_checked_keeps_no_ordinary_code(opened, monkeypatch) -> None:
+    facade, space = opened
+
+    def broken(*_args):
+        raise OrgFsError("invalid-argument", {"message": "injected"})
+
+    monkeypatch.setattr(type(facade), "_stored_text", broken)
+    with pytest.raises(OrgFsError) as raised:
+        facade.write_text_stored(space, "a.md", "A")
+    assert (raised.value.code, raised.value.details["commitState"]) == (SUBMIT_OUTCOME_UNKNOWN, "saved")
+    assert facade.read_text(space, "a.md")[0] == "A"
+
+
+def test_a_write_may_overtake_an_overlapping_move_of_another_caller(opened) -> None:
+    facade, space = opened
+    gate = Gate(facade, space)
+    outcomes = gate.queue([
+        lambda: facade.write_text(space, "b.md", "B"),
+        lambda: facade.move(space, "a.md", "z.md"),
+        lambda: facade.write_text(space, "a.md", "A"),
+    ])
+    gate.open(outcomes)
+    assert [outcome.error for outcome in outcomes] == [None, None, None]
+    assert _names(facade, space) == ["b.md", "gate.md", "z.md"]
+    assert facade.read_text(space, "z.md")[0] == "A"
+
+
+def test_a_delete_never_enters_a_batch() -> None:
+    store = MemoryStateStore(SPACE_ID)
+    with pytest.raises(RuntimeError):
+        BatchStore(store).commit(Batch(appends=(), deletes=("doc-a",)))

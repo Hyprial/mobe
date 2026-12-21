@@ -104,7 +104,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.host
     state_command,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry, SealedContents
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _Node, _Space, _SpaceStateFailure, _facade_locked, _node_uri
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _Node, _Space, _SpaceStateFailure, _facade_locked, _node_uri, unknown_outcome
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     LocalWrite,
     ProtectionPolicy,
@@ -235,12 +235,18 @@ class StateSpaces:
             with self._lock:
                 self._spaces.pop(space_id, None)
                 self._registries.pop(space_id, None)
+            maybe_saved = getattr(error, "code", None) == SUBMIT_OUTCOME_UNKNOWN
             try:
                 registry.store.close()
-            finally:
                 if self._store_discard is not None:
                     self._store_discard(space_id)
-            if self._store_discard is None or getattr(error, "code", None) != SUBMIT_OUTCOME_UNKNOWN:
+            except Exception as failed:
+                self._log("error", "orgfs.space.discard-failed", spaceId=space_id, error=str(failed))
+                if maybe_saved:
+                    raise unknown_outcome(
+                        "unknown", "the new space may or may not exist", spaceId=space_id
+                    ) from failed
+            if self._store_discard is None or not maybe_saved:
                 raise
             self._effect_context.committed = False
             raise OrgFsError(

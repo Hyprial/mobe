@@ -177,21 +177,27 @@ def test_a_remote_change_that_survived_a_failed_commit_reaches_the_history_once(
             raise OSError(f"injected at {current}")
 
     monkeypatch.setattr(FileOps, "before", fail)
-    target.apply_remote(doc_id, update, vector, "node-origin")
+    first = target.apply_remote(doc_id, update, vector, "node-origin")
     assert tuple(fired) == steps
+    assert first == (Accepted() if kind == "delete" else Pending("dependency"))
     assert isinstance(target.apply_remote(doc_id, update, vector, "node-origin"), Accepted)
     assert _rows(facade, space, cursor) == wanted
 
 
+@pytest.mark.parametrize("kind", ["mkdir", "delete"])
 def test_a_projection_that_fails_after_the_save_runs_again_on_the_rebuilt_space(
-    tmp_path, runtime, monkeypatch,
+    tmp_path, runtime, monkeypatch, kind,
 ) -> None:
     origin = runtime(tmp_path / "origin", node="node-origin").facade
     space = origin.create_space("projection").space_id
+    origin.write_text(space, "a.md", "old")
     shutil.copytree(tmp_path / "origin", tmp_path / "home")
     facade = runtime(tmp_path / "home", node="node-peer").facade
     source, target = origin.sync_host(space), facade.sync_host(space)
-    origin.mkdir(space, "dir")
+    if kind == "mkdir":
+        origin.mkdir(space, "dir")
+    else:
+        origin.remove(space, "a.md", permanent=True)
     cursor = facade.change_cursor(space)
     update, vector = source.read_update("tree", target.read_vectors(("tree",))["tree"])
     owner = next(kind for kind in type(facade).__mro__ if "_project_remote" in vars(kind))
@@ -206,7 +212,7 @@ def test_a_projection_that_fails_after_the_save_runs_again_on_the_rebuilt_space(
     monkeypatch.setattr(owner, "_project_remote", once)
     assert isinstance(target.apply_remote("tree", update, vector, "node-origin"), Accepted)
     assert len(calls) == 2 and calls[0] > 0
-    assert _rows(facade, space, cursor) == [("created", "dir")]
+    assert _rows(facade, space, cursor) == [("created", "dir") if kind == "mkdir" else ("removed", "a.md")]
 
 
 def test_a_file_born_by_an_unknown_tree_update_is_created_once_its_content_is_here(

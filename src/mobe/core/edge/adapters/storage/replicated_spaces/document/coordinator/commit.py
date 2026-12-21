@@ -133,25 +133,18 @@ class BatchStore:
         self.interrupted = store.interrupted
         self.commits = 0
         self._updates: dict[str, list[bytes]] = {}
-        self._deletes: list[str] = []
 
     def load(self, doc_id: str) -> bytes | None:
-        if doc_id in self._deletes:
-            return None
         base = self.store.load(doc_id)
         parts = ([base] if base else []) + self._updates.get(doc_id, [])
         return merge_updates(*parts) if parts else None
 
     def commit(self, batch: Batch) -> None:
-        if any(doc_id in self._deletes for doc_id, _update in batch.appends):
-            raise RuntimeError("a batched command wrote a document the batch deleted")
+        if batch.deletes:
+            raise RuntimeError("a batched command deleted a document")
         self.commits += 1
         for doc_id, update in batch.appends:
             self._updates.setdefault(doc_id, []).append(update)
-        for doc_id in batch.deletes:
-            self._updates.pop(doc_id, None)
-            if doc_id not in self._deletes:
-                self._deletes.append(doc_id)
 
     def needs_compaction(self, doc_id: str) -> bool:
         return False
@@ -163,10 +156,9 @@ class BatchStore:
         raise RuntimeError("a batching store is never closed")
 
     def merged(self) -> Batch:
-        appends = tuple(
-            (doc_id, merge_updates(*parts)) for doc_id, parts in self._updates.items() if parts
+        return Batch(
+            appends=tuple((doc_id, merge_updates(*parts)) for doc_id, parts in self._updates.items())
         )
-        return Batch(appends=appends, deletes=tuple(self._deletes))
 
 
 def row_value(node: _Node, batch: str | None) -> dict[str, Any]:
@@ -559,12 +551,14 @@ class StateCommit:
     def _finish(self, space: _Space, affected: Iterable[str], changed: str, **options: Any) -> None:
         affected = tuple(affected)
         nodes = [space.nodes[node_id] for node_id in affected]
+        staged = len(self._effect_context.pending)
         try:
             super()._finish(space, affected, changed, **options)
         except BaseException as exc:
             registry = self._registry(space.info.space_id)
             if isinstance(registry.store, BatchStore):
                 raise
+            del self._effect_context.pending[staged:]
             self._log_after_commit(space, "events", exc)
             self._require_rebuild(space, registry)
             self._reinstate(space, [node for node in nodes if node.node_id not in space.nodes])

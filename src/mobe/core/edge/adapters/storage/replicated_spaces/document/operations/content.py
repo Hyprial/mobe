@@ -245,7 +245,7 @@ class FacadeContent:
             created = self._new_node(space, parent, name, "doc")
             try:
                 self._check_row_write(space, created)
-            except OrgFsError:
+            except BaseException:
                 space.nodes.pop(created.node_id, None)
                 self._drop_content_doc(space, created.doc_id or "")
                 raise
@@ -271,7 +271,7 @@ class FacadeContent:
                     ],
                     history=([created.node_id], "created", {}),
                 )
-            except Exception:
+            except BaseException:
                 space.nodes.pop(created.node_id, None)
                 self._drop_content_doc(space, created.doc_id or "")
                 raise

@@ -257,17 +257,13 @@ class FileStateStore:
         self._replace(state_path, encode_state(state), "state")
         if scan is None or not scan.has_magic:
             return
+        self._scans.pop(doc_id, None)
+        fd = os.open(delta_path, os.O_WRONLY | getattr(os, "O_BINARY", 0))
         try:
-            fd = os.open(delta_path, os.O_WRONLY | getattr(os, "O_BINARY", 0))
-            try:
-                self._ops.truncate(fd, MAGIC_BYTES, "delta.compact-truncate")
-                self._scans.pop(doc_id, None)
-                self._ops.fsync(fd, "delta.compact-fsync")
-            finally:
-                os.close(fd)
-        except Exception:
-            self._scans.pop(doc_id, None)
-            raise
+            self._ops.truncate(fd, MAGIC_BYTES, "delta.compact-truncate")
+            self._ops.fsync(fd, "delta.compact-fsync")
+        finally:
+            os.close(fd)
         self._scans[doc_id] = DeltaScan((), MAGIC_BYTES, MAGIC_BYTES, True)
 
     def close(self) -> None:

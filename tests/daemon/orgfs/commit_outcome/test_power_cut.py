@@ -148,3 +148,28 @@ def test_a_reopen_whose_directory_sync_fails_is_not_usable(tmp_path, monkeypatch
     monkeypatch.setattr(FileOps, "fsync_dir", fsync_dir)
     with pytest.raises(OSError):
         FileStateStore.open(home)
+
+
+def test_an_append_after_an_interrupted_compaction_can_be_read_back(tmp_path, monkeypatch) -> None:
+    space = tmp_path / "00000000-0000-4000-8000-000000000001"
+    store = FileStateStore.open(space, create=True)
+    source = Doc()
+    text = source.get("text", type=Text)
+    for part in ("A", "B"):
+        before = source.get_state()
+        text.insert(len(str(text)), part)
+        store.commit(Batch(appends=(("doc-a", source.get_update(before)),)))
+    real = FileOps.truncate
+
+    def cut(ops, *args):
+        real(ops, *args)
+        raise KeyboardInterrupt("injected after the truncate")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FileOps, "truncate", cut)
+        with pytest.raises(KeyboardInterrupt):
+            store.compact("doc-a")
+    before = source.get_state()
+    text.insert(2, "C")
+    store.commit(Batch(appends=(("doc-a", source.get_update(before)),)))
+    assert _read(FileStateStore.open(space).load("doc-a")) == "ABC"

@@ -283,7 +283,8 @@ class StateRemote:
         """After a rebuild, give the projection the state it compares with."""
 
         for node_id, node in was.nodes.items():
-            space.nodes.setdefault(node_id, node)
+            if space.nodes.setdefault(node_id, node) is node:
+                node.deleted = was.fields[node_id][4]
         registry.doc_index = None
         space.birth_pending.clear()
         space.birth_pending.update(was.births)
