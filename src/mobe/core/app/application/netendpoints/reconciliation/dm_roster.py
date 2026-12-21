@@ -27,6 +27,8 @@ from ..org_admission import (
     redemption_key,
 )
 
+from .signing_keys import handover_for
+
 
 def _require(condition: object) -> None:
     if not condition:
@@ -266,13 +268,55 @@ def _verify_local(app, home, target, reply, table):
     _require({table.authority_device_id, device["deviceId"]} <= seen)
 
 
-def read_dm_roster(app, tailnet_id: str, space_id: str) -> dict:
-    """Fetch on every use and verify the result against this home and its live roster."""
+def _keyed_reply(service, target, signing_keys: bool) -> tuple[dict, dict | None]:
+    """Split a reply into the plain roster and its key fields; ``None`` where keys are not supported."""
+    if signing_keys:
+        try:
+            reply = dict(service.fetch_dm_roster(target, signing_keys=True))
+        except Exception as error:
+            if getattr(error, "code", None) != "PEER_UPGRADE_REQUIRED":
+                raise
+        else:
+            _require({"signingRevision", "signingKeys"} <= reply.keys())
+            return reply, {name: reply.pop(name) for name in ("signingRevision", "signingKeys")}
+    return dict(service.fetch_dm_roster(target)), None
+
+
+def _verified_keys(app, reply: dict, keyed: dict) -> list[dict]:
+    """Join the keys with the verified seats; any ambiguity voids the whole read."""
+    revision, rows = keyed["signingRevision"], keyed["signingKeys"]
+    _require(isinstance(revision, str) and revision and isinstance(rows, list))
+    fields = ("deviceId", "deviceUid", "publicKey")
+    for row in rows:
+        _require(isinstance(row, dict) and set(row) == set(fields))
+        _require(all(isinstance(value, str) and value for value in row.values()))
+    for name in fields:
+        _require(len({row[name] for row in rows}) == len(rows))
+    uids = {member["deviceId"]: member["uid"] for member in reply["members"]}
+    _require(all(row["deviceId"] in uids for row in rows))
+    handed = handover_for(app).handed
+    own = next(((row["deviceUid"], row["publicKey"]) for row in rows if row["deviceId"] == app.node_id), None)
+    if handed is not None and own != handed:
+        app._log("warn", "org", "group.signing_key_missing")
+    return [{"uid": uids[row["deviceId"]], **row} for row in rows]
+
+
+def read_dm_roster(app, tailnet_id: str, space_id: str, *, signing_keys: bool = False) -> dict:
+    """Fetch on every use and verify the result against this home and its live roster.
+
+    With ``signing_keys`` the result also names each device's public signing
+    key. An older sidecar or authority has none: the list is then empty and
+    ``signingRevision`` is ``None``.
+    """
     home = Path(app.mobe_home)
     service = app._tailnet_service
     target = service.bind(Scope(local_scope_id=space_id, tailnet_id=tailnet_id, owns_network=space_id == tailnet_id))
-    reply = service.fetch_dm_roster(target)
+    reply, keyed = _keyed_reply(service, target, signing_keys)
     table, = service.status(target).tailnets
     _require(service.authority_pin(target) == table.authority_device_id)
     _verify_local(app, home, target, reply, table)
-    return dict(reply)
+    if not signing_keys:
+        return reply
+    if keyed is None:
+        return {**reply, "signingRevision": None, "signingKeys": []}
+    return {**reply, "signingRevision": keyed["signingRevision"], "signingKeys": _verified_keys(app, reply, keyed)}

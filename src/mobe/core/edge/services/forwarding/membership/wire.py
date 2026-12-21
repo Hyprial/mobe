@@ -34,7 +34,7 @@ OPERATIONS = PREVIEW_OPERATIONS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin", "authority-set", "replica-allow", "replica-offer", "org-admission-fetch",
     "tailnet-shutdown", "tailnet-forget", "invite-decisions", "invite-withdraw",
-    "dm-roster", "dm-seal", "dm-open",
+    "dm-roster", "dm-seal", "dm-open", "signing-key-set",
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20
@@ -214,6 +214,9 @@ class MembershipWireMixin:
     ) -> tuple[str, float]:
         if op in PREVIEW_OPERATIONS and not self.invite_preview_capable:
             raise ForwardingSidecarError("Invitation check unavailable.", code=ipc_errors.SERVICE_UNAVAILABLE)
+        if ((op == "signing-key-set" or (op == "dm-roster" and "signingKeys" in params))
+                and getattr(self, "_signing_key_capable", False) is not True):
+            raise ForwardingSidecarError("This sidecar has no signing keys.", code="PEER_UPGRADE_REQUIRED")
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")
         request_id = uuid.uuid4().hex

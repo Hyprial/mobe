@@ -463,14 +463,22 @@ class TailnetService:
             deadline=deadline,
         )
 
-    def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]:
+    def fetch_dm_roster(
+        self, target: Binding, deadline: float | None = None, *, signing_keys: bool = False,
+    ) -> Mapping[str, Any]:
         if not isinstance(target, Binding) or not target.local_scope_id or not target.tailnet_id:
             raise ValueError("Expected a bound scope")
         return self._rpc.request(
             "dm-roster",
-            {"tailnetId": target.tailnet_id, "spaceId": target.local_scope_id},
+            {"tailnetId": target.tailnet_id, "spaceId": target.local_scope_id,
+             **({"signingKeys": True} if signing_keys else {})},
             deadline=deadline,
         )
+
+    def set_signing_key(self, device_uid: str, public_key: str, *, deadline: float) -> None:
+        params = {"deviceUid": device_uid, "publicKey": public_key}
+        if self._rpc.request("signing-key-set", params, deadline=deadline) != params:
+            raise ForwardingSidecarError("Invalid signing key response.", code="BAD_REQUEST")
 
     def dm_seal(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
         return self._rpc.request("dm-seal", params, deadline=deadline)

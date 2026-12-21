@@ -497,6 +497,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/netendpoints/gateway_pass.py": ("resident", ("new-module: withdraw model-gateway providers when their grant ends (D4 slice 5)",)),
     "core/app/application/netendpoints/reconciliation/__init__.py": ("resident", ("new-module: reconcile committed Tailnet decisions into organization membership",)),
     "core/app/application/netendpoints/reconciliation/dm_roster.py": ("resident", ("new-module: verify current organization seats and device bindings for direct messages",)),
+    "core/app/application/netendpoints/reconciliation/signing_keys.py": ("resident", ("new-module: hand the device public signing key to the sidecar",)),
     "core/app/application/netendpoints/reconciliation/seats.py": ("resident", ("new-module: validate bound device grants against the exact organization seat versions",)),
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
     "core/domain/cells/kinds/org/network/tailnet/seat_fence.py": ("resident", ("new-module: order existing-seat withdrawal against bound invitation consumption",)),

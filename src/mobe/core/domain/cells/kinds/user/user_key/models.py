@@ -23,6 +23,20 @@ class Error(DaemonRequestError):
         super().__init__(code, messages.get(code, "user key operation refused"))
 
 
+class Busy(Error):
+    """The key file's lock was not free in time; the key itself may be fine."""
+
+    def __init__(self) -> None:
+        super().__init__(ipc_errors.USER_KEY_QUARANTINED)
+
+
+class StorageFault(Error):
+    """The operating system refused a read or write; the key itself may be fine."""
+
+    def __init__(self) -> None:
+        super().__init__(ipc_errors.USER_KEY_QUARANTINED)
+
+
 @dataclass(frozen=True)
 class Record:
     owner: str

@@ -1,0 +1,272 @@
+"""The daemon hands this device's public signing key to its sidecar, once per start and login."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+
+import pytest
+
+from mobe.core.app.application.netendpoints import forwarding
+from mobe.core.app.application.netendpoints.reconciliation import signing_keys
+from mobe.core.domain.cells.kinds.user.device.store import device_record_path
+from mobe.core.edge.services.forwarding import ForwardingSidecarError
+from mobe.identity import IdentityTransactionLock, UserKey
+from mobe.kernel import atomic_json_write
+
+UID = "12345678123442348234123456789abc"
+CYCLE = 10.0
+
+
+def _cycles(daemon, count, start=0.0):
+    for index in range(count):
+        signing_keys.handover_for(daemon.app).run(now=start + index * CYCLE)
+
+
+def _handed(daemon):
+    record = daemon.record()
+    return [("signing-key-set", {"deviceUid": UID, "publicKey": record["publicKey"]})]
+
+
+def test_start_restart_and_login_hand_over_once_each(daemon, monkeypatch):
+    from mobe.core.app.daemon_wiring.onboarding import org_registry
+
+    monkeypatch.setattr(org_registry, "discover_organizations_for_app", lambda app, before_join=None: None)
+    daemon.store.ensure()
+    _cycles(daemon, 3)
+    assert daemon.sidecar.calls == []
+    for expected, event in enumerate((
+        daemon.app._sidecar_installed, daemon.app._sidecar_installed, daemon.app._discover_organizations_on_login,
+    ), 1):
+        event()
+        _cycles(daemon, 3)
+        assert daemon.sidecar.calls == _handed(daemon) * expected
+
+
+def test_the_supervisor_and_the_maintenance_pass_drive_the_hand_over(daemon, monkeypatch):
+    built = {}
+
+    class Supervisor:
+        def __init__(self, environ, **options):
+            built.update(options)
+
+        def ensure_started(self):
+            built["on_installed"]()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(forwarding, "ForwardingSidecarSupervisor", Supervisor)
+    monkeypatch.setattr(daemon.app, "_ensure_tailcat_machine_binding", lambda: None)
+    monkeypatch.setattr(daemon.app, "_forwarding_environment", {"MOBE_TEST": "1"})
+    rpc = daemon.app._tailnet_service._rpc
+    daemon.app._start_forwarding_supervisor()
+    daemon.app._tailnet_service._rpc = rpc
+    assert daemon.sidecar.calls == []
+    daemon.app._run_org_maintenance()
+    assert daemon.sidecar.calls == _handed(daemon)
+
+
+def test_a_failing_maintenance_step_does_not_stop_the_hand_over(daemon, monkeypatch):
+    def broken():
+        raise OSError("address file")
+
+    monkeypatch.setattr(daemon.app, "_publish_org_directory_if_address_changed", broken)
+    daemon.app._sidecar_installed()
+    with pytest.raises(OSError):
+        daemon.app._run_org_maintenance()
+    assert daemon.sidecar.calls == _handed(daemon)
+
+
+def test_a_held_lock_delays_the_key_without_blocking_the_callback(daemon):
+    daemon.store.ensure()
+    daemon.lock.acquire(0.0)
+    started = time.perf_counter()
+    daemon.app._sidecar_installed()
+    assert time.perf_counter() - started < 0.25
+    for cycle in range(9):
+        started = time.perf_counter()
+        _cycles(daemon, 1, cycle * CYCLE)
+        assert 0.2 < time.perf_counter() - started < 1.0
+    assert daemon.sidecar.calls == []
+    daemon.lock.release()
+    before = daemon.path.read_bytes()
+    _cycles(daemon, 1, 9 * CYCLE)
+    assert daemon.sidecar.calls == _handed(daemon)
+    assert daemon.path.read_bytes() == before
+
+
+def test_after_the_hand_over_a_hundred_cycles_never_touch_the_key_store(daemon, monkeypatch):
+    daemon.app._sidecar_installed()
+    _cycles(daemon, 1)
+    assert len(daemon.sidecar.calls) == 1
+    opened = []
+    prepare = UserKey.Store.prepare
+    monkeypatch.setattr(UserKey.Store, "prepare", lambda self: opened.append(self) or prepare(self))
+    _cycles(daemon, 100, CYCLE)
+    assert opened == [] and len(daemon.sidecar.calls) == 1
+    daemon.app._sidecar_installed()
+    _cycles(daemon, 1, 101 * CYCLE)
+    assert opened and len(daemon.sidecar.calls) == 2
+
+
+def test_a_retry_waits_for_the_next_cycle(daemon):
+    daemon.sidecar.failure = ForwardingSidecarError("down", code="MEMBERSHIP_SIDECAR_TIMEOUT")
+    daemon.app._sidecar_installed()
+    for now in (0.0, 1.0, 9.9):
+        signing_keys.handover_for(daemon.app).run(now=now)
+    assert len(daemon.sidecar.calls) == 1
+    signing_keys.handover_for(daemon.app).run(now=10.0)
+    assert len(daemon.sidecar.calls) == 2
+
+
+@pytest.mark.parametrize("fault", ["file", "sidecar"])
+def test_an_error_is_retried_six_times_and_then_waits_for_the_next_start(daemon, monkeypatch, fault):
+    attempts = []
+    if fault == "file":
+        def refuse(self, **_):
+            attempts.append(self)
+            raise OSError("disk")
+
+        monkeypatch.setattr(UserKey.Store, "ensure_absent_only", refuse)
+    else:
+        daemon.sidecar.failure = ForwardingSidecarError("down", code="MEMBERSHIP_SIDECAR_TIMEOUT")
+        attempts = daemon.sidecar.calls
+    daemon.app._sidecar_installed()
+    _cycles(daemon, 50)
+    assert len(attempts) == 7
+    daemon.app._sidecar_installed()
+    _cycles(daemon, 50, 50 * CYCLE)
+    assert len(attempts) == 14
+
+
+def _state(daemon, state):
+    daemon.store.ensure()
+    atomic_json_write(daemon.path, {**daemon.record(), "state": state})
+    daemon.path.chmod(0o600)
+
+
+@pytest.mark.parametrize("case", [
+    "quarantined", "retired", "damaged", "unsupported", "no-account", "no-device", "other-owner", "old-sidecar",
+])
+def test_a_final_answer_stops_after_one_attempt(daemon, monkeypatch, case):
+    attempts = []
+    hand_over = signing_keys.hand_over
+    monkeypatch.setattr(signing_keys, "hand_over", lambda app: attempts.append(app) or hand_over(app))
+    settings = daemon.home / "settings.json"
+    if case in ("quarantined", "retired"):
+        _state(daemon, case)
+    elif case == "damaged":
+        daemon.store.ensure()
+        daemon.path.write_text("{")
+    elif case == "unsupported":
+        monkeypatch.setattr(UserKey.Store, "supported", staticmethod(lambda: False))
+    elif case == "no-account":
+        settings.unlink()
+    elif case == "no-device":
+        device_record_path(daemon.home).unlink()
+    elif case == "other-owner":
+        atomic_json_write(settings, {**json.loads(settings.read_text()), "owner": "bob"})
+    else:
+        daemon.sidecar.failure = ForwardingSidecarError("old", code="PEER_UPGRADE_REQUIRED")
+        daemon.store.ensure()
+    before = daemon.path.read_bytes() if daemon.path.exists() else None
+    daemon.app._sidecar_installed()
+    _cycles(daemon, 20)
+    assert len(attempts) == 1 and len(daemon.sidecar.calls) == (case == "old-sidecar")
+    assert (daemon.path.read_bytes() if daemon.path.exists() else None) == before
+
+
+def test_a_login_during_an_attempt_starts_a_new_one(daemon):
+    handover = signing_keys.handover_for(daemon.app)
+    calls = daemon.sidecar.calls
+    daemon.app._sidecar_installed()
+
+    class Racing:
+        def __call__(self, op, params, *, timeout=None):
+            calls.append((op, params))
+            if len(calls) == 1:
+                handover.request()
+            return dict(params)
+
+    daemon.app._tailnet_service._rpc._rpc = Racing()
+    _cycles(daemon, 5)
+    assert len(calls) == 2
+
+
+def test_a_missing_key_is_created_without_credentials_or_the_identity_lock(daemon, monkeypatch):
+    from mobe.core.app.composition.cell_delivery.owner import sign_group_entry
+    from mobe.core.domain.cells.kinds.user.onboarding import service
+    from mobe.core.domain.cells.kinds.user.onboarding.credentials import credential_store
+
+    def opened(*_args, **_kwargs):
+        raise AssertionError("a login credential was opened")
+
+    monkeypatch.setattr(credential_store, "read_login_credential", opened)
+    monkeypatch.setattr(service.IdentityCredentialService, "__init__", opened)
+    secret = daemon.home / "secrets" / "login.json"
+    secret.parent.mkdir(mode=0o700, exist_ok=True)
+    secret.write_text("{}")
+    watching, touched = [True], []
+
+    def audit(event, args):
+        if watching and event == "open" and str(args[0]).endswith("login.json"):
+            touched.append(args[0])
+
+    sys.addaudithook(audit)
+    transaction = IdentityTransactionLock.acquire(daemon.home, timeout=1.0)
+    try:
+        assert not daemon.path.exists()
+        started = time.perf_counter()
+        daemon.app._sidecar_installed()
+        _cycles(daemon, 1)
+        assert time.perf_counter() - started < 5.0
+        assert daemon.sidecar.calls == _handed(daemon)
+        assert sign_group_entry(daemon.app, b"header")[0] == daemon.record()["publicKey"]
+        assert touched == []
+        secret.read_text()
+        assert len(touched) == 1
+    finally:
+        watching.clear()
+        transaction.close()
+
+
+def test_the_wire_refuses_the_command_without_the_capability(monkeypatch):
+    from tests.daemon.forwarding.membership.budgets.test_timeouts import fake_wire
+
+    client, sent = fake_wire(monkeypatch, []), []
+    write = client._send
+    client._send = lambda request: sent.append(request) or write(request)
+    commands = [("signing-key-set", {"deviceUid": UID}), ("dm-roster", {"tailnetId": "root", "signingKeys": True})]
+    for command in commands:
+        with pytest.raises(ForwardingSidecarError) as refused:
+            client.membership_request(*command)
+        assert refused.value.code == "PEER_UPGRADE_REQUIRED"
+    assert sent == []
+    assert client.membership_request("dm-roster", {"tailnetId": "root"}) == {"ok": True}
+    client._signing_key_capable = True
+    for command in commands:
+        assert client.membership_request(*command) == {"ok": True}
+
+
+def test_a_stop_during_the_request_drains_and_starts_no_new_one(daemon):
+    entered, release = threading.Event(), threading.Event()
+
+    class Hanging:
+        def __call__(self, op, params, *, timeout=None):
+            daemon.sidecar(op, params)
+            entered.set()
+            assert timeout == 1.0
+            release.wait(timeout)
+            raise ForwardingSidecarError("closed", code="MEMBERSHIP_SIDECAR_TIMEOUT")
+
+    daemon.app._tailnet_service._rpc._rpc = Hanging()
+    daemon.app._sidecar_installed()
+    daemon.app._submit_org_maintenance()
+    assert entered.wait(10.0)
+    daemon.app.stop_event.set()
+    assert daemon.app._org_maintenance_cadence.close(5.0)
+    _cycles(daemon, 3, 10 ** 9)
+    assert len(daemon.sidecar.calls) == 1
