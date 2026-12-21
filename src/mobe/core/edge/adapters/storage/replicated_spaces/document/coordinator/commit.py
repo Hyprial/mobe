@@ -439,7 +439,7 @@ class StateCommit:
             code = "invalid-argument" if invalid else "unavailable"
         details = dict(getattr(exc, "details", {}) or {})
         details.setdefault("message", str(exc) or type(exc).__name__)
-        return OrgFsError(code, details)
+        return OrgFsError(str(code), details)
 
     def _record_row(
         self,
