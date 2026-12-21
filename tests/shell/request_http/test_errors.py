@@ -130,6 +130,8 @@ def test_missing_adapter_keeps_domain_404_and_dispatched_stage() -> None:
     ("failure", "code", "status", "dispatch"),
     [
         (RequestPortError("MEMBERSHIP_NOT_INITIALIZED", "offline"), "MEMBERSHIP_NOT_INITIALIZED", 500, "dispatched"),
+        (RequestPortError(ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT, "timeout"),
+         ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT, 500, "dispatched"),
         (ipc_errors.DaemonRestoringError("restoring"), "DAEMON_RESTORING", 503, "not-dispatched"),
         (ipc_errors.DaemonUnavailableError("offline", before_send=True), "DAEMON_UNAVAILABLE", 503, "not-dispatched"),
         (RequestPortError("ACCOUNT_REQUIRED", "login"), "HTTP_NOT_READY", 503, "not-dispatched"),
@@ -140,6 +142,24 @@ def test_invite_readiness_preserves_dispatch(failure, code, status, dispatch) ->
     route = server._view.routes["org.invite"]
     envelope = server._daemon_failure(failure, route, "http-1", "org.invite")
     assert (envelope.status, envelope.payload["code"], envelope.payload["dispatch"]) == (status, code, dispatch)
+
+
+@pytest.mark.parametrize("method", ["org.request_policy.set", "org.invite"])
+def test_mailbox_limit_is_a_definite_refusal_not_an_unknown_operation(method: str) -> None:
+    server, _ = _server()
+    route = server._view.routes[method]
+    envelope = server._daemon_failure(
+        RequestPortError("ORG_MAILBOX_LIMIT_REACHED", "private details"), route, "http-1", method,
+    )
+    assert (envelope.status, envelope.payload["code"], envelope.payload["dispatch"]) == (
+        409, "ORG_MAILBOX_LIMIT_REACHED", "dispatched",
+    )
+    assert "private details" not in envelope.payload["message"]
+    assert not retryable("ORG_MAILBOX_LIMIT_REACHED")
+    rate = server._daemon_failure(
+        RequestPortError("RATE_LIMITED", "private details", {"retryAfterMs": 12810}), route, "http-1", method,
+    )
+    assert rate.payload["code"] == "RATE_LIMITED" and rate.payload["data"] == {"retryAfterMs": 12810}
 
 
 @pytest.mark.parametrize("method", ["org.join", "org.invite"])
