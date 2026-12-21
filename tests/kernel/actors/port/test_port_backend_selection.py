@@ -1,20 +1,16 @@
 # Decision record (file header; no inline comments by repository rule):
-# - P6 pinned the create_engine seam, S moved the shipped default, and P8
-#   removed the pykka backend: an unset MOBE_ACTOR_BACKEND selects the
-#   native engine over mobe._core.actors, explicit reference-abi serves the
-#   same port from the packaged pure-Python ABI engine, and a missing or
-#   foreign native module fails closed. Every case goes through create_engine,
-#   not a backend constructor, so the selector and the adapter are exercised
-#   together.
-# - Failure cases are deterministic without a built extension: sys.modules
+# - native is the only actor backend (#1676). An unset MOBE_ACTOR_BACKEND or
+#   the value ``native`` selects mobe._core.actors; every other value,
+#   including the empty string and the names of removed backends, is refused.
+#   A missing or foreign native module fails closed. Every case goes through
+#   create_engine, not a backend constructor, so the selector and the adapter
+#   are exercised together.
+# - The port contract cases run on the real extension; the loader failure
+#   cases are deterministic without a built extension: sys.modules
 #   carries a module or an explicit None entry, so the native path never
 #   depends on the host's toolchain. The fake native engine records what the
 #   adapter passes down and answers from the handler the adapter wrapped.
-# - The reference-abi cases assert the observable port contract (admission,
-#   ask, events, expected errors, factory errors, drain and shutdown). The
-#   existing port suites are run a second time with the same environment to
-#   widen that contract, so this file stays a seam test, not a copy of them.
-"""P6/S/P8 backend selection: default native, explicit reference-abi, fail-closed."""
+"""Backend selection: native only, fail-closed."""
 
 from __future__ import annotations
 
@@ -47,9 +43,8 @@ from mobe.core.engine.port import (
     create_engine,
 )
 from mobe.core.engine.port.config import (
-    ACTOR_BACKENDS,
     ACTOR_BACKEND_ENV,
-    DEFAULT_ACTOR_BACKEND,
+    NATIVE_BACKEND,
     UnknownActorBackendError,
     selected_actor_backend,
 )
@@ -86,57 +81,54 @@ def test_unset_environment_selects_native(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(ACTOR_BACKEND_ENV, raising=False)
-    assert selected_actor_backend({}) == DEFAULT_ACTOR_BACKEND == "native"
+    assert selected_actor_backend({}) == NATIVE_BACKEND == "native"
     engine = create_engine(_config())
     assert isinstance(engine, AbiEngine)
     assert engine._module.__name__ == NATIVE_MODULE
     assert engine.shutdown(1.0) is True
 
 
-def test_pykka_is_no_longer_a_backend(
-    monkeypatch: pytest.MonkeyPatch,
+def test_explicit_native_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ACTOR_BACKEND_ENV, "native")
+    engine = create_engine(_config())
+    assert engine._module.__name__ == NATIVE_MODULE
+    assert engine.shutdown(1.0) is True
+
+
+@pytest.mark.parametrize(
+    "value", ["reference-abi", "pykka", "", "native ", "NATIVE", "pyka"]
+)
+def test_every_other_value_is_refused_with_the_way_out(
+    monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    assert ACTOR_BACKENDS == ("reference-abi", "native")
-    monkeypatch.setenv(ACTOR_BACKEND_ENV, "pykka")
+    monkeypatch.setenv(ACTOR_BACKEND_ENV, value)
+    with pytest.raises(UnknownActorBackendError) as refused:
+        create_engine(_config())
+    message = str(refused.value)
+    assert f"{ACTOR_BACKEND_ENV}={value!r}" in message
+    assert "native is the only actor backend" in message
+    assert f"unset {ACTOR_BACKEND_ENV}" in message
+    with pytest.raises(UnknownActorBackendError):
+        selected_actor_backend({ACTOR_BACKEND_ENV: value})
+
+
+def test_the_value_is_read_at_each_construction(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(ACTOR_BACKEND_ENV, raising=False)
+    assert create_engine(_config()).shutdown(1.0) is True
+    monkeypatch.setenv(ACTOR_BACKEND_ENV, "reference-abi")
     with pytest.raises(UnknownActorBackendError):
         create_engine(_config())
 
 
-def test_unknown_or_empty_backend_is_rejected(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for value in ("", "pyka", "pykka", "native ", "PYDANTIC"):
-        with pytest.raises(UnknownActorBackendError):
-            selected_actor_backend({ACTOR_BACKEND_ENV: value})
-        monkeypatch.setenv(ACTOR_BACKEND_ENV, value)
-        with pytest.raises(UnknownActorBackendError):
-            create_engine(_config())
-    assert selected_actor_backend({"OTHER": "native"}) == "native"
-
-
-def test_selection_is_read_at_each_construction(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_native_backend_serves_the_port(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(ACTOR_BACKEND_ENV, raising=False)
-    first = create_engine(_config())
-    assert isinstance(first, AbiEngine)
-    assert first._module.__name__ == NATIVE_MODULE
-    assert first.shutdown(1.0) is True
-    monkeypatch.setenv(ACTOR_BACKEND_ENV, "reference-abi")
-    second = create_engine(_config())
-    assert isinstance(second, AbiEngine)
-    assert second._module.__name__ != NATIVE_MODULE
-    assert second.shutdown(1.0) is True
-
-
-def test_reference_abi_backend_serves_the_port(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(ACTOR_BACKEND_ENV, "reference-abi")
     events: list[ActorEvent] = []
     spec_events: list[ActorEvent] = []
     engine = create_engine(_config(events.append))
     assert isinstance(engine, AbiEngine)
+    assert engine._module.__name__ == NATIVE_MODULE
     handle = engine.spawn(
-        ActorSpec(name="ref-cell", handler_factory=lambda: lambda command: command,
+        ActorSpec(name="port-cell", handler_factory=lambda: lambda command: command,
                   event_sink=spec_events.append)
     )
     assert engine.tell(handle, "one") is AdmissionResult.ACCEPTED
@@ -158,10 +150,10 @@ def test_reference_abi_backend_serves_the_port(monkeypatch: pytest.MonkeyPatch) 
     assert engine.shutdown(1.0) is True
 
 
-def test_reference_abi_preserves_expected_and_factory_errors(
+def test_native_backend_preserves_expected_and_factory_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(ACTOR_BACKEND_ENV, "reference-abi")
+    monkeypatch.delenv(ACTOR_BACKEND_ENV, raising=False)
 
     class Rejected(ExpectedActorError):
         pass
@@ -170,7 +162,7 @@ def test_reference_abi_preserves_expected_and_factory_errors(
         raise Rejected("E_REJECTED", "detail")
 
     engine = create_engine(_config())
-    handle = engine.spawn(ActorSpec(name="ref-expected", handler_factory=lambda: reject))
+    handle = engine.spawn(ActorSpec(name="port-expected", handler_factory=lambda: reject))
     with pytest.raises(Rejected) as rejected:
         engine.ask(handle, "go", 1.0)
     assert rejected.value.code == "E_REJECTED"
@@ -179,7 +171,7 @@ def test_reference_abi_preserves_expected_and_factory_errors(
         raise ValueError("factory boom")
 
     with pytest.raises(ValueError, match="factory boom"):
-        engine.spawn(ActorSpec(name="ref-broken", handler_factory=broken_factory))
+        engine.spawn(ActorSpec(name="port-broken", handler_factory=broken_factory))
     assert engine.shutdown(1.0) is True
 
 

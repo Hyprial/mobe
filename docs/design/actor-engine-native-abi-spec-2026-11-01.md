@@ -960,9 +960,9 @@ exception classes exported by the module; the adapter re-exports them.
 ## 14. Conformance suite: case ID ↔ clause table
 
 The suite lives at `conformance/actor_engine/` in the repository (batches
-P3a/P3b; the reference Python backend `reference_abi.py` is the executable
-oracle until your backend lands). Parameterized by
-`--actor-backend=pykka | reference-abi | native`. Your backend MUST run the
+P3a/P3b). `--actor-backend` accepts only `native`: the `pykka` and
+`reference-abi` backends are removed
+([decision](../reference/decisions.md#d-native-only-backend)). Your backend MUST run the
 same cases with native handlers where the case says so.
 
 | group | case | clause(s) |
@@ -1069,8 +1069,7 @@ same cases with native handlers where the case says so.
 | KEY | KEY-16 shutdown while stopping confirms the stop and releases the pair | 3.5, 5.4, 9.5 |
 
 Pass criteria (release gate): three consecutive fully green runs of
-`--actor-backend=native` for all cases; the same suite stays green on
-`pykka` and `reference-abi`.
+`--actor-backend=native` for all cases.
 
 ## 15. How to run the suite
 
@@ -1086,8 +1085,8 @@ uv run --python 3.12 pytest conformance/actor_engine \
 # a missing `mobe._core.actors` is an error, never a skip.
 ```
 
-CI: `pykka` and `reference-abi` jobs are mandatory on every change; a
-`native` job runs on the integration branch. Suite layout and the import
+CI: the `native-conformance` job of `gate` runs the suite for changes that
+can affect the engine, and `nightly-full.yml` runs it every night. Suite layout and the import
 closure case (the suite must not import any business package) are defined in
 the suite's own README.
 
