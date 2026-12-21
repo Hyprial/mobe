@@ -162,14 +162,15 @@ class _WiringServicesMixin:
 
     def _ipc_user_profile(self, params, origin):
         from mobe.core.app.composition.cell_delivery.profile import owner_profile
-        from mobe.kernel import DaemonRequestError, ipc_errors
+        from mobe.kernel import ipc_errors
 
-        if not self._is_local_operator(params, origin):
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Owner profile requires local operator IPC.")
+        ipc_errors.require_local_operator(origin, "Owner profile requires local operator IPC.")
         return owner_profile(self, params)
 
     def admit_owner_device(self, params, origin):
-        self._require_local_operator(params, origin, "Device membership requires local operator IPC.")
+        from mobe.kernel import ipc_errors
+
+        ipc_errors.require_local_operator(origin, "Device membership requires local operator IPC.")
 
     def local_owner_device_state(self, params, *, refresh_after_write):
         from mobe.core.app.composition.cell_delivery.approval import local_device_state

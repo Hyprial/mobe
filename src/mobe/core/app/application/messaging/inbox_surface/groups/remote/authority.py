@@ -230,7 +230,7 @@ def execute(app, params, trusted_origin):
                 raise PermissionError
             grant = pending.review(pending.manager, revoke=False, at=row["decision"])
             _, entry = admission.execute(app, {key: grant}, actor, proof, current, read, matches=matches, now=_now())
-            after = requests._write_read(log, root, [entry])
+            after = requests._write_read(log, root, [entry], complete=True)
             if dict(after.state.join_ids).get(grant.target) != entry.entry_id:
                 raise requests._unavailable()
             db.execute("UPDATE approvals SET phase='consumed' WHERE request=?", (key,))

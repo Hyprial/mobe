@@ -836,7 +836,7 @@ class FacadeEffects:
                     yield
                 finally:
                     if outermost:
-                        effects = tuple(self._effect_context.pending)
+                        effects = self._write_history(self._effect_context.pending)
                         del self._effect_context.pending
         finally:
             if operation_id is not None and reserved:

@@ -28,6 +28,7 @@ from ...daemon.declared import (
     DeclaredOnly,
     IDEMPOTENCY_KEY,
     OPERATION_ID,
+    OUTCOME_UNKNOWN_ERROR,
     REPLAYED,
     STRING,
     UNAVAILABLE_ERROR,
@@ -54,7 +55,8 @@ def _params(*optional: str, **properties: object) -> dict:
 
 def _spec(name, params, result, errors=(), *, mutates=False, echo_key=False):
     return declared_spec(
-        name, OWNER, params, result, (*CALLER_ERRORS, UNAVAILABLE_ERROR, *errors),
+        name, OWNER, params, result,
+        (*CALLER_ERRORS, UNAVAILABLE_ERROR, *((OUTCOME_UNKNOWN_ERROR,) if mutates else ()), *errors),
         mutates=mutates, scope="conversation-surface", audience=AUDIENCE, http=_HTTP,
         echo_key=echo_key,
     )

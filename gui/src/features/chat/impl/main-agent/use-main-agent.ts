@@ -110,9 +110,9 @@ function storeOf(api: AgentsApi | undefined, session: string): MainAgentStore | 
 const noSubscription = () => () => {};
 const unavailable = () => UNAVAILABLE;
 
-export function useMainAgent(capabilities: GuiCapabilities): MainAgentRead {
+export function useMainAgent(capabilities: GuiCapabilities, enabled = true): MainAgentRead {
   const session = capabilities.chatSession;
-  const store = session?.actor ? storeOf(capabilities.agents, JSON.stringify([session.actor, session.generation])) : undefined;
+  const store = enabled && session?.actor ? storeOf(capabilities.agents, JSON.stringify([session.actor, session.generation])) : undefined;
   const state = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getSnapshot ?? unavailable);
   useEffect(() => { void store?.refresh(); }, [store]);
   return store ? { ...state, retry: store.retry } : state;

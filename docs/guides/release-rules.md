@@ -47,16 +47,16 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
    已有完整版本 Release 时，发布负责人可用 `gh workflow run release-desktop.yml --ref dev -f tag="$TAG" -f dry_run=false -f mirror_only=true` 补发或续跑镜像；若该版本为候选签名，再加 `-f macos_signing=candidate`。该入口与 `clients_run_id` 互斥，保留 stable 晋升和 wheel 检查，不派发打包、不附加或改写 GitHub 资产。不完整或损坏的正式附件不能用此入口恢复。
 10. 任一服务部分写入时记录 FAIL 和已成功的对象。清单提升作业失败后停止自动续跑。人工确认版本 tag、stable 和发生失败的目标轨道仍指向原候选（以适用的 ref 为准），核对待提升清单引用的对象齐全且逐个摘要相符，并确认原绑定产物仍可取得，再批准续跑。tag 创建后，在原 run 上使用 **Re-run failed jobs**（`gh run rerun <RUN_ID> --failed`），保留原候选和产物绑定。禁止重跑整个流程、重建 wheel 或删除重建版本 tag。PyPI 已发布文件不能替换，修订字节需要新版本。
 
-`internal` 由 `internal-track.yml` 经 `scripts/ci/internal_track.py` 在 dev push gate 全绿后自动快进，只前进不回拨；internal 的 wheel 由 `internal-publish.yml` 每日一次（UTC 15:50）派发 wheel-release 发布，取当时的 internal SHA，已发布则不派发。手动构建 internal、nightly 使用 `+g<sha7>`，发布时使用各自 stage 摘要中的 run、attempt 和清单摘要。
+`internal` 由 `internal-track.yml` 经 `scripts/ci/internal_track.py` 在 dev push gate 全绿后自动快进，只前进不回拨；internal 由 `track-release.yml` 每日一次（UTC 15:50）五端同发，取当时的 internal SHA，已发布则直接结束；`internal-publish.yml` 只保留手动派发，单独发布 wheel。手动构建 internal、nightly 使用 `+g<sha7>`，发布时使用各自 stage 摘要中的 run、attempt 和清单摘要。
 
 ### internal 与 nightly 的五端发布（track-release，P2，暂只手动派发）
 
-`track-release.yml` 把一个轨道当前指向的提交在五端同发，并用一份发布清单判定整体成败（设计见 [三轨五端发布](../design/internal-five-platform-release-2026-12-20.md)，契约见 [清单](../../contract/release/track-release.schema.json) 与 [指针](../../contract/release/track-pointer.schema.json)）。负责人放行定时与 nightly 改派之前，它只能手动派发；`internal-publish.yml` 的定时与 `release-nightly-promote.yml` 保持不变。
+`track-release.yml` 把一个轨道当前指向的提交在五端同发，并用一份发布清单判定整体成败（设计见 [三轨五端发布](../design/internal-five-platform-release-2026-12-20.md)，契约见 [清单](../../contract/release/track-release.schema.json) 与 [指针](../../contract/release/track-pointer.schema.json)）。负责人 2026-12-21 放行自动发布：internal 由它自己的定时（UTC 15:50）触发；nightly 没有单独的定时，由 `release-nightly-promote.yml` 在推进标签后派发。这两种都是正式发布（`dry_run=false`）；手动派发默认 `dry_run=true`。同一天不要再手动派发 `internal-publish.yml`：它先发布 wheel 后，本编排器会拒绝该提交。
 
 1. 先演练：`gh workflow run track-release.yml --ref dev -f track=internal -f dry_run=true`。它只派发 wheel 的 stage，不派发 `package-clients` 或 `testflight`，因为这两个 run 会占用预发布 tag 和 TestFlight 构建号。
 2. 正式运行（`dry_run=false`）由负责人批准后派发。`build` 作业派发 wheel stage、`package-clients`（`platforms=macos,windows,linux,android`、`signing=formal`）与 `testflight`，等三者结束后写清单，并把清单作为 artifact 上传（失败也上传）。三者都成功时，`commit` 作业派发 wheel-release 的发布，同时绑定 stage 与清单（`release_manifest=<run>:<artifact>:<sha256>`）。由 wheel-release 的发布作业依次写 wheel、`release/<track>/<version>/release-manifest.json`（不可覆盖）、`release/<track>.json`，三者写入前都要求轨道仍指向该提交。
 3. 失败的处置：在同一个 track-release run 上重跑失败作业。`build` 重跑时读上一次 attempt 的清单，成功的部分保留，失败的子 run 在原 run 上重跑失败作业，不会单独为某一端重新派发；也可以新派发并传 `-f resume_run_id=<RUN_ID>`。`commit` 失败时只重跑 `commit`，不会再派发任何一端。
-4. 准入会拒绝：stable（P7 之前）；该版本的清单已公开（视为已发布，直接结束）；公开 wheel 已是同一提交、但来自本次无法绑定的 run（`internal-publish` 或 nightly 晋升发布的）。GAP 3（负责人 2026-12-21 批准）：internal 当前所指之外的提交仍可签名、上传、发布与续跑，前提是同时满足三条：它是 internal 当前提交的祖先；它有一次 dev push 的 `gate.yml` 成功运行；已公开的 internal wheel 不比它新。nightly 与 stable 仍要求完全相等。规则在 `scripts/ci/internal_lag.py`，由 `package-clients` 与 `testflight` 的 admit（为查询 gate 运行持有 `actions: read`）及 `publish_wheels.require_current_track` 共用。
+4. 准入会拒绝：stable（P7 之前）；该版本的清单已公开（视为已发布，直接结束）；公开 wheel 已是同一提交、但来自本次无法绑定的 run（手动派发 `internal-publish` 或 `wheel-release` 发布的）。GAP 3（负责人 2026-12-21 批准）：internal 当前所指之外的提交仍可签名、上传、发布与续跑，前提是同时满足三条：它是 internal 当前提交的祖先；它有一次 dev push 的 `gate.yml` 成功运行；已公开的 internal wheel 不比它新。nightly 与 stable 仍要求完全相等。规则在 `scripts/ci/internal_lag.py`，由 `package-clients` 与 `testflight` 的 admit（为查询 gate 运行持有 `actions: read`）及 `publish_wheels.require_current_track` 共用。
 
 ### Nightly 每日准入与恢复
 

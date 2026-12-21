@@ -62,7 +62,11 @@ class WorkerAuthorityPolicy:
 
 @dataclass(frozen=True, slots=True)
 class WorkerChannel:
-    """One managed worker's own Harness identity and daemon wiring."""
+    """One managed worker's own Harness identity and daemon wiring.
+
+    ``full_access`` lifts the harness's own command sandbox; only the main
+    Agent's Codex launches set it (#1652).
+    """
 
     actor: str
     session_ref: str
@@ -77,6 +81,7 @@ class WorkerChannel:
     runtime_context: AgentRuntimeContext | None = field(
         default=None, repr=False, compare=False
     )
+    full_access: bool = False
 
     def identity_environment(self) -> dict[str, str]:
         """The worker's daemon-bound identity + daemon pinning as env."""

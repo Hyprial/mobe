@@ -10,6 +10,7 @@ import pytest
 
 from mobe.core.app.application.messaging.subscription import hub as subscription_hub
 from mobe.core.app.application.onboarding.bootstrap import wire as bootstrap_wire
+from mobe.core.edge.api.ipc import server as ipc_server
 from mobe.kernel import connect_local_ipc, mint_group_id
 from tests.daemon.conversations.group_messages.group_message_support import (
     OWNER,
@@ -74,7 +75,6 @@ def request(app, method="daemon.subscribe", params=None, **extra):
 def test_group_append_wakes_only_its_document_and_leaves_unary_ipc_available(golden_daemon, monkeypatch):
     daemon = group_daemon(golden_daemon, monkeypatch)
     app = daemon.app
-    monkeypatch.setattr(app, "_is_local_operator", lambda _params, origin, **_desktop: origin == "ipc")
     first = make_group(daemon, key="first")
     second = make_group(daemon, key="second")
     with serving(app), request(app, params={"from": OWNER, "conversationId": first}, serverStream=True) as stream:
@@ -103,7 +103,7 @@ def test_group_append_wakes_only_its_document_and_leaves_unary_ipc_available(gol
 ])
 def test_stream_refuses_selectors_unknown_documents_and_unauthenticated_peers(golden_daemon, monkeypatch, params, operator, code):
     app = group_daemon(golden_daemon, monkeypatch).app
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: operator)
+    monkeypatch.setattr(ipc_server, "same_user_peer", lambda _peer: operator)
     with serving(app), request(app, params=params, serverStream=True) as stream:
         response = read_frame(stream)
         assert response["id"] == "request-1"
@@ -117,7 +117,7 @@ def test_binding_revocation_ends_a_parked_stream(golden_daemon, monkeypatch):
     app = group_daemon(golden_daemon, monkeypatch).app
     admitted = threading.Event()
     admitted.set()
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: admitted.is_set())
+    monkeypatch.setattr(ipc_server, "same_user_peer", lambda _peer: admitted.is_set())
     with serving(app), request(app, serverStream=True) as stream:
         assert read_frame(stream)["result"]["reason"] == "open"
         admitted.clear()
@@ -126,7 +126,6 @@ def test_binding_revocation_ends_a_parked_stream(golden_daemon, monkeypatch):
 
 def test_catalog_change_closes_after_the_new_phase(golden_daemon, monkeypatch):
     app = group_daemon(golden_daemon, monkeypatch).app
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     with serving(app), request(app, serverStream=True) as stream:
         assert read_frame(stream)["result"]["phase"] == "serving"
         app._readiness_first_round.set()
@@ -139,7 +138,6 @@ def test_catalog_change_closes_after_the_new_phase(golden_daemon, monkeypatch):
 
 def test_disconnected_client_releases_the_slot(golden_daemon, monkeypatch):
     app = group_daemon(golden_daemon, monkeypatch).app
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     hub = app._subscriptions
     monkeypatch.setattr(hub, "_capacity", 1)
     with serving(app):
@@ -157,7 +155,6 @@ def test_ownerless_bootstrap_only_accepts_directory_and_closes_on_promotion(monk
     monkeypatch.delenv("MOBE_OWNER", raising=False)
     monkeypatch.delenv("MOBE_USER_ID", raising=False)
     home = OwnerlessHome()
-    monkeypatch.setattr(bootstrap_wire._WireApplication, "_is_local_operator", lambda *_, **_desktop: True)
     try:
         with bootstrap_wire.BootstrapWireHost.open(home.home) as host:
             running = ServedWire(host)
@@ -184,7 +181,6 @@ def test_direct_receive_wakes_after_the_backfill_is_readable(harness, monkeypatc
     app = harness.app
     owner = "user:op"
     app._restore_done.set()
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     monkeypatch.setattr(harness.inbox, "_on_history_commit", app._notify_inbox_history)
     _deliver(harness, "first", recipient=owner, created_at_ms=2000)
     document = _cell(harness.reader, owner)
@@ -219,7 +215,6 @@ def test_first_incoming_commit_resets_only_its_operator_pair(people, monkeypatch
     service = second._inbox_coordinator._active_handler._service
     monkeypatch.setattr(service, "_on_history_commit", second._notify_inbox_history)
     owner = "user:" + second.owner
-    monkeypatch.setattr(second, "_is_local_operator", lambda *_, **_desktop: True)
     peer = {"from": owner, "directPeer": ALICE}
     other = {"from": owner, "directPeer": "user:u.00000000-0000-4000-8000-000000000003"}
     with (
@@ -244,7 +239,6 @@ def test_first_incoming_commit_resets_only_its_operator_pair(people, monkeypatch
 @pytest.mark.parametrize("peer", [None, "", "user:alias", "agent:owner:node:worker", BOB, ALICE + " "])
 def test_peer_subscription_rejects_invalid_self_or_unbound_selectors(people, monkeypatch, peer):
     app = people[1]
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     params = {"from": "user:" + app.owner, "directPeer": peer}
     with serving(app), request(app, params=params, serverStream=True) as stream:
         assert read_frame(stream)["error"]["code"] == "INVALID_ARGUMENT"
@@ -252,7 +246,6 @@ def test_peer_subscription_rejects_invalid_self_or_unbound_selectors(people, mon
 
 def test_peer_subscription_requires_an_active_bound_operator(people, monkeypatch):
     app = people[1]
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     monkeypatch.setattr(app, "_bound_inbox_uid", lambda: None)
     params = {"from": "user:" + app.owner, "directPeer": ALICE}
     with serving(app), request(app, params=params, serverStream=True) as stream:
@@ -264,7 +257,6 @@ def test_peer_subscription_drops_notices_after_binding_changes(people, monkeypat
     from mobe.core.app.application.messaging.inbox_surface.history import receipts
 
     app = people[1]
-    monkeypatch.setattr(app, "_is_local_operator", lambda *_, **_desktop: True)
     params = {"from": "user:" + app.owner, "directPeer": ALICE}
     with serving(app), request(app, params=params, serverStream=True) as stream:
         assert read_frame(stream)["result"]["reason"] == "open"

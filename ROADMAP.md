@@ -246,12 +246,20 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 - 触发：负责人启动 Auto 机制时；日期待定。每次发版过本文件时核对是否已启动。
 - 执行：先按 [CONTRIBUTING「设计先行」](CONTRIBUTING.md#设计先行)开父议题与设计子议题，查现状用 `gh issue list --search "Auto 权限" --state all`；实现步骤与命令待定。
-- 输入：受管 harness 的权限模板（如受管 Claude 的拒绝规则）是这项设计的输入，本次不改。
+- 输入：受管 harness 的权限模板（如受管 Claude 的拒绝规则）是这项设计的输入。普通成员不改；主 Agent 已去掉 Claude 拒绝规则与 Codex 沙箱（#1652）。
+- 输入（想法，未验证，现在不做原型）：保留 Codex 沙箱，由 mobe 作为 app-server 客户端按命令批准在沙箱外执行。
 - 通过判据：待定，由设计写明。
 - 红线：设计定稿前，不另加区分本机 Agent 与用户的准入检查；不放宽对远程来源的拒绝；mobe 删除或改动账号前仍先在对话里问用户。
 - 实测记录：无。
 
 ---
+
+## G9 · 设备记录恢复写整值 JSON
+
+- 触发：能读纯文本与整值 JSON 两种文档的稳定版成为最低支持稳定版时。每次发版过本文件时核对。
+- 执行：按 #1735 改 `put_device`，并用当时的最低支持稳定版安装包重跑混合版本测试。
+- 红线：条件满足前不写整值。v0.5.6.2 会拒绝整值文档，看不到写入方设备（#1675）。
+- 状态：未触发。2026-12-21 起写纯文本，见 [d-device-record-format](docs/reference/decisions.md#d-device-record-format) 与 KP-481。
 
 ## 维护规则
 

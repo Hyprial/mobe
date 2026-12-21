@@ -40,6 +40,13 @@ A storage refusal returns `state:"unavailable"`, its user-key error `code`, and
 field is independent of this optional stage. Human output warns that the key is
 not active; JSON progress/warnings use stderr, never a second stdout object.
 
+> **Decided on 2026-12-21, not implemented yet** ([design](../../docs/design/roster-signing-keys-2026-12-21.md),
+> #1768). When its sidecar starts, the daemon will create this key only if no
+> key exists at all for a committed account with a provisioned device. A key in
+> any state, including `quarantined` and `retired`, will be left unchanged, and
+> no login credential will be read. Until this is implemented, only login and first
+> device provisioning create the key.
+
 User-key storage requires POSIX uid, no-follow/nonblocking file flags and flock.
 The capability check runs before any key or audit filesystem access. If a required
 primitive is unavailable, the daemon catalog and application still import and
@@ -162,7 +169,7 @@ a file lock protects audit rotation and append across local processes.
 New public codes: `USER_KEY_ABSENT`, `USER_KEY_UNBOUND`,
 `USER_KEY_BINDING_EXPIRED`, `USER_KEY_QUARANTINED`, `PURPOSE_UNKNOWN`,
 `PAYLOAD_INVALID`, `RATE_LIMITED`. Authorization uses `CALLER_NOT_AUTHORIZED`;
-an IPC peer outside the local operator topology gets `LOCAL_OPERATOR_REQUIRED`
+a request that did not arrive over local IPC gets `LOCAL_OPERATOR_REQUIRED`
 ([daemon request README](../daemon-request/README.md#local-operator-topology));
 invalid IPC shape uses `INVALID_ARGUMENT`. Error text never interpolates key
 records, parser errors or payload values.

@@ -2115,9 +2115,9 @@
     "params": {}
    },
    {
-    "description": "Worker denied before reads.",
+    "description": "A remote caller is denied before reads.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Local operator required."
     },
     "kind": "domain-error",
@@ -2262,9 +2262,9 @@
     "params": {}
    },
    {
-    "description": "Worker denied before reads.",
+    "description": "A remote caller is denied before reads.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Local operator required."
     },
     "kind": "domain-error",
@@ -2388,9 +2388,9 @@
     "params": {}
    },
    {
-    "description": "Worker denied before reads.",
+    "description": "A remote caller is denied before reads.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Local operator required."
     },
     "kind": "domain-error",
@@ -6329,7 +6329,7 @@
    {
     "description": "Reject callers other than an admitted local operator.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Daemon proxy methods require an admitted local operator."
     },
     "kind": "domain-error",
@@ -6436,7 +6436,7 @@
    {
     "description": "Reject callers other than an admitted local operator.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Daemon proxy methods require an admitted local operator."
     },
     "kind": "domain-error",
@@ -6650,7 +6650,7 @@
    {
     "description": "Reject callers other than an admitted local operator.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Daemon proxy methods require an admitted local operator."
     },
     "kind": "domain-error",
@@ -14081,7 +14081,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -14270,7 +14270,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -14335,7 +14335,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -14435,7 +14435,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -14489,7 +14489,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -14544,7 +14544,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -14600,7 +14600,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -14724,7 +14724,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -14794,7 +14794,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -14959,7 +14959,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -15017,7 +15017,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -15075,7 +15075,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -15132,7 +15132,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -15205,7 +15205,7 @@
    {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "message": "Operator required."
     },
     "kind": "domain-error",
@@ -32159,7 +32159,7 @@
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     }
    ],
    "httpBinding": {
@@ -37662,7 +37662,7 @@
      "description": ""
     },
     {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
     },
@@ -39597,7 +39597,7 @@
      "description": "No data payload."
     },
     {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": "No data payload."
     },
@@ -40193,6 +40193,26 @@
      "description": "the stored state cannot be read or written now; retry the same call"
     },
     {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
+    },
+    {
      "code": "BLOCK_NOT_FOUND",
      "dataSchema": {
       "additionalProperties": false,
@@ -40494,6 +40514,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the group document cannot be read or written now; retry the same call"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
     }
    ],
    "httpBinding": {
@@ -41359,6 +41399,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the group document cannot be read or written now; retry the same call"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
     }
    ],
    "httpBinding": {
@@ -42799,6 +42859,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the group document cannot be read or written now; retry the same call"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
     }
    ],
    "httpBinding": {
@@ -43099,6 +43179,26 @@
      "description": "the stored state cannot be read or written now; retry the same call"
     },
     {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
+    },
+    {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
      "description": "the caller is not authorized for this block operation"
@@ -43345,6 +43445,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the group document cannot be read or written now; retry the same call"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
     }
    ],
    "httpBinding": {
@@ -43690,6 +43810,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the group document cannot be read or written now; retry the same call"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
     }
    ],
    "httpBinding": {
@@ -43995,6 +44135,26 @@
      "description": "the stored state cannot be read or written now; retry the same call"
     },
     {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
+    },
+    {
      "code": "CONVERSATION_NOT_FOUND",
      "dataSchema": {
       "additionalProperties": false,
@@ -44271,6 +44431,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
     },
     {
      "code": "CONVERSATION_NOT_FOUND",
@@ -45081,7 +45261,7 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": "Only an admitted local operator may read daemon proxy settings."
     },
@@ -45232,7 +45412,7 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": "Only an admitted local operator may change daemon proxy settings."
     },
@@ -45468,7 +45648,7 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": "Only an admitted local operator may test daemon proxy settings."
     },
@@ -46525,11 +46705,6 @@
    "errors": [
     {
      "code": "INVALID_ARGUMENT",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
      "description": ""
     },
@@ -51943,11 +52118,6 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
      "description": ""
@@ -53811,6 +53981,26 @@
       "type": "object"
      },
      "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; read the conversation before writing again"
     }
    ],
    "httpBinding": null,
@@ -54347,7 +54537,48 @@
      "code": "SUBMIT_OUTCOME_UNKNOWN",
      "dataSchema": {
       "additionalProperties": false,
+      "oneOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "messageId": {
+          "type": "string"
+         },
+         "target": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "target",
+         "messageId"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "commitState": {
+          "description": "saved: the write is stored and only its follow-up work was cut short.",
+          "enum": [
+           "unknown",
+           "saved"
+          ]
+         }
+        },
+        "required": [
+         "commitState"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       },
        "messageId": {
         "type": "string"
        },
@@ -54355,13 +54586,10 @@
         "type": "string"
        }
       },
-      "required": [
-       "target",
-       "messageId"
-      ],
+      "required": [],
       "type": "object"
      },
-     "description": ""
+     "description": "The message may or may not be stored.  A user delivery names target and messageId; a send to a group carries commitState."
     },
     {
      "code": "USER_DELIVERY_OVERLOADED",
@@ -61134,6 +61362,28 @@
      "description": "obtain a new organization address"
     },
     {
+     "code": "ORG_MAILBOX_LIMIT_REACHED",
+     "dataSchema": null,
+     "description": "the account has reached its open mailbox limit"
+    },
+    {
+     "code": "RATE_LIMITED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryAfterMs": {
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "retryAfterMs"
+      ],
+      "type": "object"
+     },
+     "description": "retry after the indicated delay"
+    },
+    {
      "code": "IDENTITY_CONFLICT",
      "dataSchema": null,
      "description": "the invitation issuer or local identity changed"
@@ -65316,6 +65566,11 @@
       "type": "object"
      },
      "description": "retry after the indicated delay"
+    },
+    {
+     "code": "ORG_MAILBOX_LIMIT_REACHED",
+     "dataSchema": null,
+     "description": "the account has reached its open mailbox limit"
     }
    ],
    "httpBinding": {
@@ -90648,12 +90903,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "A local owner operator with a current bound login is required."
+     "description": "A current bound owner login is required."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "INVALID_ARGUMENT",
@@ -90982,12 +91237,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "A local owner operator with a current bound login is required."
+     "description": "A current bound owner login is required."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "INVALID_ARGUMENT",
@@ -91323,12 +91578,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "A local owner operator with a current bound login is required."
+     "description": "A current bound owner login is required."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "INVALID_ARGUMENT",
@@ -91690,12 +91945,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "A local owner operator with a current bound login is required."
+     "description": "A current bound owner login is required."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "INVALID_ARGUMENT",
@@ -91887,12 +92142,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "A local owner operator with a current bound login is required."
+     "description": "A current bound owner login is required."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "INVALID_ARGUMENT",
@@ -92041,12 +92296,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "A local owner operator with a current bound login is required."
+     "description": "A current bound owner login is required."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "INVALID_ARGUMENT",
@@ -92189,12 +92444,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "A local owner operator with a current bound login is required."
+     "description": "A current bound owner login is required."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "INVALID_ARGUMENT",
@@ -92359,12 +92614,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "A local owner operator with a current bound login is required."
+     "description": "A current bound owner login is required."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "INVALID_ARGUMENT",
@@ -92488,6 +92743,11 @@
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
      "description": "A bound owner login is required."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "The request did not arrive over this home's local IPC socket."
     }
    ],
    "httpBinding": {
@@ -92587,6 +92847,11 @@
      "description": "A bound owner login is required."
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "The request did not arrive over this home's local IPC socket."
+    },
+    {
      "code": "PROFILE_REVISION_CONFLICT",
      "dataSchema": {
       "additionalProperties": false,
@@ -92675,11 +92940,6 @@
    ],
    "confirmation": "none",
    "errors": [
-    {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
     {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
@@ -93160,11 +93420,6 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
@@ -93346,11 +93601,6 @@
    ],
    "confirmation": "none",
    "errors": [
-    {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
     {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
@@ -93612,11 +93862,6 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
@@ -93766,11 +94011,6 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
@@ -93894,11 +94134,6 @@
    ],
    "confirmation": "none",
    "errors": [
-    {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
     {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
@@ -94044,11 +94279,6 @@
    ],
    "confirmation": "none",
    "errors": [
-    {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
     {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
@@ -94239,11 +94469,6 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
@@ -94419,11 +94644,6 @@
    ],
    "confirmation": "none",
    "errors": [
-    {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
     {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
@@ -94653,11 +94873,6 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
@@ -94808,11 +95023,6 @@
    ],
    "confirmation": "none",
    "errors": [
-    {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
     {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
@@ -94984,11 +95194,6 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
@@ -95143,11 +95348,6 @@
    "confirmation": "none",
    "errors": [
     {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
@@ -95298,11 +95498,6 @@
    ],
    "confirmation": "none",
    "errors": [
-    {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": ""
-    },
     {
      "code": "DAEMON_ERROR",
      "dataSchema": null,
@@ -95728,12 +95923,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "Known agent or non-operator caller refused."
+     "description": "The purpose or lifecycle operation is not open to this caller."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "USER_KEY_ABSENT",
@@ -95811,12 +96006,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "Known agent or non-operator caller refused."
+     "description": "The purpose or lifecycle operation is not open to this caller."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "USER_KEY_ABSENT",
@@ -95902,12 +96097,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "Known agent or non-operator caller refused."
+     "description": "The purpose or lifecycle operation is not open to this caller."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "USER_KEY_ABSENT",
@@ -95985,12 +96180,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "Known agent or non-operator caller refused."
+     "description": "The purpose or lifecycle operation is not open to this caller."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "USER_KEY_ABSENT",
@@ -96085,12 +96280,12 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "Known agent or non-operator caller refused."
+     "description": "The purpose or lifecycle operation is not open to this caller."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
      "dataSchema": null,
-     "description": "The calling process is not the local operator topology."
+     "description": "The request did not arrive over this home's local IPC socket."
     },
     {
      "code": "USER_KEY_ABSENT",
@@ -97275,22 +97470,92 @@
     {
      "code": "SUBMIT_OUTCOME_UNKNOWN",
      "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "messageId": {
-        "type": "string"
-       },
-       "target": {
-        "type": "string"
-       }
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
       },
-      "required": [
-       "target",
-       "messageId"
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "commitState": {
+          "description": "saved: the write is stored and only its follow-up work was cut short.",
+          "enum": [
+           "unknown",
+           "saved"
+          ]
+         }
+        },
+        "required": [
+         "commitState"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "oneOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "messageId": {
+            "type": "string"
+           },
+           "target": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "target",
+           "messageId"
+          ],
+          "type": "object"
+         },
+         {
+          "additionalProperties": false,
+          "properties": {
+           "commitState": {
+            "description": "saved: the write is stored and only its follow-up work was cut short.",
+            "enum": [
+             "unknown",
+             "saved"
+            ]
+           }
+          },
+          "required": [
+           "commitState"
+          ],
+          "type": "object"
+         }
+        ],
+        "properties": {
+         "commitState": {
+          "description": "saved: the write is stored and only its follow-up work was cut short.",
+          "enum": [
+           "unknown",
+           "saved"
+          ]
+         },
+         "messageId": {
+          "type": "string"
+         },
+         "target": {
+          "type": "string"
+         }
+        },
+        "required": [],
+        "type": "object"
+       }
       ],
+      "properties": {},
       "type": "object"
      },
-     "description": ""
+     "description": "the write may or may not be saved; read the conversation before writing again"
     },
     {
      "code": "SUMMARY_REQUIRED",

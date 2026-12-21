@@ -323,12 +323,11 @@ Rules:
 - ``FEED_REF_INVALID`` (feed/recap #746, Slice 4c, 2026-12-13): raised by
   ``feed.blocks.ref.resolve`` when ``ref`` does not match the
   ``mobe://feed/<conversationId>/<blockId>`` grammar.
-- ``LOCAL_OPERATOR_REQUIRED`` (#1582, 2026-12-21): a process-topology refusal,
-  not an authorization decision.  An owner-only method reached over local IPC
-  by a peer that is not the local operator topology (a process this home's
-  daemon manages, one of its descendants, or a peer whose ancestry cannot be
-  read) is refused with this code.  Refusals for a worker origin or for
-  identity params stay ``CALLER_NOT_AUTHORIZED``.  See KP-308.
+- ``LOCAL_OPERATOR_REQUIRED`` (#1582, 2026-12-21; #1637): an owner-only method
+  was requested from an origin other than this home's local IPC socket.  Every
+  local process of the same OS user is the operator, Agent sessions included.
+  Member terminal attach also answers it to a process inside a member terminal,
+  as a loop guard.  See KP-308.
 """
 
 USER_KEY_ABSENT = "USER_KEY_ABSENT"
@@ -338,6 +337,7 @@ USER_KEY_QUARANTINED = "USER_KEY_QUARANTINED"
 PURPOSE_UNKNOWN = "PURPOSE_UNKNOWN"
 PAYLOAD_INVALID = "PAYLOAD_INVALID"
 RATE_LIMITED = "RATE_LIMITED"
+ORG_MAILBOX_LIMIT_REACHED = "ORG_MAILBOX_LIMIT_REACHED"
 ORG_REQUESTS_CLOSED = "ORG_REQUESTS_CLOSED"
 ORG_REQUEST_OWNER_UNSUPPORTED = "ORG_REQUEST_OWNER_UNSUPPORTED"
 ORG_REQUEST_AUTHORITY_CHANGED = "ORG_REQUEST_AUTHORITY_CHANGED"

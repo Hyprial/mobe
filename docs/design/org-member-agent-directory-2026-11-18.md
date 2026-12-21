@@ -1,5 +1,7 @@
 # 组织成员 Agent 目录（2026-11-18）
 
+当前状态：现行实现；数据来源已由 2026-12-21 的决定取代，待实现，见[组织的 Agent 清单](../reference/decisions.md#d-org-agent-cells)
+
 ## 决策
 
 组织 Agent 列表通过已确认的组织成员关系，汇总成员各自设备发布的 Agent 清单。列表可见性不授予 Agent 的组织级操作权限。GUI 通过现有 `targets` 读取可聊天的成员 Agent，按 `orgs` 分组，`orgDirectoryStatus` 表示每个组织的清单是否完整；本轮不新增 IPC 方法。

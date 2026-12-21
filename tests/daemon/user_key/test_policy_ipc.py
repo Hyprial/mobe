@@ -2,6 +2,7 @@
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -54,15 +55,19 @@ def test_internal_derived_and_ledger_rate():
 
 
 @pytest.mark.parametrize("command", [["status"], ["rotate"], ["renew"], ["revoke", "--device", "test-device"]])
-def test_worker_cli_refuses_without_request(command, monkeypatch):
+def test_agent_session_cli_reaches_the_daemon(command, monkeypatch):
     from mobe.cli.commands.common.services import get_services
     monkeypatch.setenv("MOBE_WORKER_ACTOR", "synthetic-worker")
-    def no_request(*args, **kwargs):
-        pytest.fail("worker command must not contact daemon")
-    monkeypatch.setattr(type(get_services().runtime), "request", no_request)
+    calls = []
+
+    def request(_self, method, params):
+        calls.append(method)
+        return {"state": "unavailable"}
+
+    monkeypatch.setattr(type(get_services().runtime), "request", request)
     result = CliRunner().invoke(cli, ["user", "key", *command, "--json"])
-    assert result.exit_code == 1
-    assert json.loads(result.stdout)["code"] == "CALLER_NOT_AUTHORIZED"
+    assert result.exit_code == 0, result.output
+    assert calls == [f"userKey.{command[0]}"]
 
 
 def test_ipc_reserved_purpose_and_lifecycle_refuse(tmp_path, monkeypatch):
@@ -102,18 +107,27 @@ def _app(tmp_path):
 @pytest.mark.parametrize("method", [
     "userKey.sign", "userKey.status", "userKey.rotate", "userKey.revoke", "userKey.renew",
 ])
-@pytest.mark.parametrize("origin", ["worker", "ipc"])
-def test_registry_preauthorizes_before_schema_validation(tmp_path, method, origin):
+@pytest.mark.parametrize("origin,code", [("worker", "LOCAL_OPERATOR_REQUIRED"), ("mobile", "LOCAL_OPERATOR_REQUIRED"),
+                                         ("ipc", "INVALID_ARGUMENT")])
+def test_registry_preauthorizes_before_schema_validation(tmp_path, method, origin, code):
     from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 
-    # Direct registry invocation cannot rely on a legacy router prefix guard.
-    # Claimed actor identity is not operator authorization, even with ipc origin.
     with pytest.raises(DaemonRequestError) as caught:
         METHOD_REGISTRY.invoke(
             _app(tmp_path), method, {"actor": "synthetic-worker", "caller": "operator"},
             trusted_message_origin=origin,
         )
-    assert caught.value.code == "CALLER_NOT_AUTHORIZED"
+    assert caught.value.code == code
+
+
+def test_an_agent_session_signs_as_the_operator(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    seen = []
+    signer = SimpleNamespace(sign=lambda purpose, payload, caller: seen.append(caller) or {"signed": True})
+    monkeypatch.setattr(app, "_user_key_signer", signer, raising=False)
+    params = {"purpose": "org.join", "payload": {}, "actor": "agent:alice:node:worker", "sessionRef": "synthetic"}
+    assert app.handle("userKey.sign", params, _trusted_message_origin="ipc") == {"envelope": {"signed": True}}
+    assert (seen[0].classification, seen[0].actor) == ("operator", "user:alice")
 
 
 def test_renew_is_registry_only_and_fails_closed_when_unbound(tmp_path, monkeypatch):

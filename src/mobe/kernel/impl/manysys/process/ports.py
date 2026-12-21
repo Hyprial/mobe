@@ -172,15 +172,6 @@ def _require_windows() -> None:
         raise OSError("Windows named pipes are unavailable on this platform")
 
 
-def windows_process_image_path(pid: int) -> Path | None:
-    """Return the OS-reported executable of a live Windows process if available."""
-    if sys.platform != "win32":
-        return None
-    from mobe.kernel.impl.manysys.process.windows_process import process_image_path
-
-    return process_image_path(pid)
-
-
 def windows_process_identity(pid: int) -> str:
     """Read the native birth identity at its platform owner."""
     _require_windows()

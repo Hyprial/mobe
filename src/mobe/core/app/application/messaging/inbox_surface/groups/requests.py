@@ -60,7 +60,9 @@ from mobe.core.domain.messaging.conversations.groups import (
 from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     EMPTY_OVERLAYS,
+    after_save,
     effective_can_publish,
+    unknown_commit_state,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, mint_group_id
 
@@ -97,6 +99,18 @@ def _unavailable() -> DaemonRequestError:
     )
 
 
+def write_refused(error: Exception, unavailable: DaemonRequestError) -> DaemonRequestError:
+    """The answer to a failed document write: an unknown outcome is never an ordinary failure."""
+
+    state = unknown_commit_state(error)
+    if state is None:
+        return unavailable
+    return ipc_errors.SubmitOutcomeUnknownError(
+        "the write may or may not be saved; read the conversation before writing again",
+        {"commitState": state},
+    )
+
+
 def _read(log: GroupLog, group_id: str) -> GroupRead:
     try:
         return log.read_status(group_id)
@@ -106,12 +120,19 @@ def _read(log: GroupLog, group_id: str) -> GroupRead:
 
 def _write_read(
     log: GroupLog, group_id: str, entries: list[GroupEntry], *, feed_block_id: str | None = None,
+    complete: bool = False,
 ) -> GroupRead:
+    """Append, then read the group back; an answer built from the group's state needs ``complete``."""
+
     try:
         log.append(group_id, entries, feed_block_id=feed_block_id)
-        return log.read_status(group_id)
-    except RecordUnavailable:
-        raise _unavailable() from None
+        with after_save():
+            read = log.read_status(group_id)
+            if complete and read.pending:
+                raise RecordUnavailable(ipc_errors.ORGFS_CONTENT_PENDING)
+            return read
+    except RecordUnavailable as error:
+        raise write_refused(error, _unavailable()) from None
 
 
 def _existing_read(log: GroupLog, group_id: str, *, complete: bool = False) -> tuple[GroupRead, GroupState]:
@@ -273,7 +294,7 @@ def create_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None
             SystemEvent(EVENT_MEMBER_ADDED, candidate.member_id,
                         _member(candidate, at=joined, added_by=owner)),
         ))
-    after = _write_read(log, group_id, written)
+    after = _write_read(log, group_id, written, complete=True)
     return _group_json(group_id, after.state, after.overlays)
 
 
@@ -321,8 +342,8 @@ def within_group(app: Any, params: dict[str, Any], *, method: str, trusted_origi
     if child.state.created_by is None:
         try:
             child = log.associate(cid, gid, title, caller, _stamp(root.entries))
-        except RecordUnavailable:
-            raise _unavailable() from None
+        except RecordUnavailable as error:
+            raise write_refused(error, _unavailable()) from None
     if child.pending:
         raise _unavailable()
     if child.group_id != gid or child.state.title != title:
@@ -394,7 +415,7 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
     added = _system(_writer(app), group_id, entry_id, member.member_id, at,
                     SystemEvent(EVENT_MEMBER_ADDED, candidate.member_id,
                                 _member(candidate, at=at, added_by=member.member_id), scope=scope, seat=seat))
-    after = _write_read(log, group_id, [added])
+    after = _write_read(log, group_id, [added], complete=True)
     return _members_json(group_id, after.state, entry_id, after.overlays)
 
 
@@ -429,7 +450,7 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
             raise _invalid("a manager is never removed from a group")
         event = SystemEvent(EVENT_MEMBER_REMOVED, target)
     entry = _system(_writer(app), group_id, entry_id, member.member_id, _stamp(entries), event)
-    after = _write_read(log, group_id, [entry])
+    after = _write_read(log, group_id, [entry], complete=True)
     return _members_json(group_id, after.state, entry_id, after.overlays)
 
 
@@ -455,4 +476,4 @@ def fold_group_values(
     return entries, root.state if root_id is not None else fold_group(entries)
 
 
-__all__ = ["add_member", "create_group", "fold_group_values", "get_group", "group_log", "read_group_for_blocks", "remove_member", "within_group"]
+__all__ = ["add_member", "create_group", "fold_group_values", "get_group", "group_log", "read_group_for_blocks", "remove_member", "within_group", "write_refused"]

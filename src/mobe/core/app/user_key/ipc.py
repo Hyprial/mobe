@@ -1,8 +1,9 @@
 """userKey IPC declarations and operator-only U1 composition.
 
-Decision (#1582, t1rd 2026-12-21): an ``ipc`` caller is the operator only
-when the application's process-topology check admits its peer; any other
-peer is refused with LOCAL_OPERATOR_REQUIRED before the signer sees it.
+Decision (#1637, owner 2026-12-21, d-agent-acts-as-user): every ``ipc`` caller
+is the operator, Agent sessions included, and identity params do not change
+that.  The daemon's own calls (``daemon`` or no origin) stay internal; any
+other origin is refused with LOCAL_OPERATOR_REQUIRED before the signer sees it.
 """
 from __future__ import annotations
 
@@ -38,18 +39,12 @@ def signer_for(app) -> Signer:
 
 
 def preauthorize(method, app, params, *, trusted_message_origin=None):
-    """Refuse known agents before schema validation; JSON cannot set origin."""
+    """Refuse a relayed origin before schema validation; JSON cannot set origin."""
+    if trusted_message_origin in (None, "ipc", "daemon"):
+        return
     peer_pid = getattr(getattr(app, "_ipc_peer", None), "pid", None)
-    agent = trusted_message_origin == "worker" or any(k in params for k in ("actor", "sessionRef"))
-    if agent or trusted_message_origin not in (None, "ipc", "daemon"):
-        # Do not retain caller-supplied actor/session/purpose in a refusal log.
-        caller = Caller("worker" if trusted_message_origin == "worker" else "session", "unverified", frozenset(), pid=peer_pid)
-        signer_for(app).refuse(method, caller, ipc_errors.CALLER_NOT_AUTHORIZED)
-    from mobe.core.edge.adapters.provider.provider_key_management.interface import local_operator_peer
-
-    if trusted_message_origin == "ipc" and not local_operator_peer(app, params, trusted_message_origin):
-        caller = Caller("session", "unverified", frozenset(), pid=peer_pid)
-        signer_for(app).refuse(method, caller, ipc_errors.LOCAL_OPERATOR_REQUIRED)
+    caller = Caller("worker" if trusted_message_origin == "worker" else "session", "unverified", frozenset(), pid=peer_pid)
+    signer_for(app).refuse(method, caller, ipc_errors.LOCAL_OPERATOR_REQUIRED)
 
 
 def handle(method, app, params, *, trusted_message_origin=None):
@@ -74,8 +69,8 @@ def handle(method, app, params, *, trusted_message_origin=None):
 
 
 _ERRORS = tuple(MethodError(code=code, description=description) for code, description in (
-    (ipc_errors.CALLER_NOT_AUTHORIZED, "Known agent or non-operator caller refused."),
-    (ipc_errors.LOCAL_OPERATOR_REQUIRED, "The calling process is not the local operator topology."),
+    (ipc_errors.CALLER_NOT_AUTHORIZED, "The purpose or lifecycle operation is not open to this caller."),
+    (ipc_errors.LOCAL_OPERATOR_REQUIRED, "The request did not arrive over this home's local IPC socket."),
     (ipc_errors.USER_KEY_ABSENT, "No local user key."),
     (ipc_errors.USER_KEY_UNBOUND, "Trusted signing or lifecycle prerequisite unavailable."),
     (ipc_errors.USER_KEY_BINDING_EXPIRED, "Verified binding freshness expired."),

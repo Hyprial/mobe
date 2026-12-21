@@ -22,9 +22,9 @@ receives it inside the session plugin, Pi through ``--skill``, and Codex
 through the app-server's process-scoped ``skills/extraRoots/set`` on a
 per-generation root that holds only the planned skills; that Codex root is the
 plan's ``skill_dirs`` and does not change the manifest's Codex skill skipping.
-Permissions are unchanged: every managed Claude worker, the main Agent
-included, already allows ``Bash(mobe:*)`` and denies the template's
-destructive mobe commands through the ``managed-worker`` authority template.
+The skill grants no permission: the ``managed-worker`` template lets every
+managed Claude worker run ``Bash(mobe:*)`` and denies some mobe commands, and
+the launch policy waives those deny rules for the main Agent (#1652).
 
 The manifest lives at ``$MOBE_HOME/plugins/plugins.json``; relative payload
 paths resolve inside ``$MOBE_HOME/plugins/``. With an empty or missing

@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { needsMembershipCheck } from './membership';
 import type { MethodRefusal } from '../../../../client';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import {
@@ -45,6 +46,7 @@ export interface OrgDomainSource {
 }
 
 export interface OrgDomainValue {
+  readonly autoload?: boolean;
   readonly currentSnapshot: () => OrgDomainSnapshot;
   /** 没有 provider 时为 false：各 tab 保持基线视图，组织相关的新入口都不渲染。 */
   readonly provided: boolean;
@@ -136,7 +138,7 @@ export function OrgDomainProvider({
     autoloaded.current = gateway;
     void gateway.refresh(null);
   }, [source, gateway]);
-  const waitingForMembership = source.autoload && snapshot.status === 'ready' && snapshot.orgs?.length === 0;
+  const waitingForMembership = source.autoload && needsMembershipCheck(snapshot);
   useEffect(() => {
     if (!waitingForMembership) return;
     const delays = [2_000, 5_000, 10_000, 20_000, 40_000];
@@ -190,6 +192,7 @@ export function OrgDomainProvider({
   const value = useMemo<OrgDomainValue>(
     () => ({
       provided: true,
+      autoload: Boolean(source.autoload),
       currentSnapshot,
       snapshot,
       gateway,
@@ -209,6 +212,7 @@ export function OrgDomainProvider({
     }),
     [
       currentSnapshot,
+      source.autoload,
       snapshot,
       gateway,
       refusal,

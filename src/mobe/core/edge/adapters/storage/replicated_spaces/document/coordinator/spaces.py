@@ -104,7 +104,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.host
     state_command,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry, SealedContents
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _Node, _Space, _SpaceStateFailure, _facade_locked
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _Node, _Space, _SpaceStateFailure, _facade_locked, _node_uri, unknown_outcome
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     LocalWrite,
     ProtectionPolicy,
@@ -127,6 +127,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot impor
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state import MemoryBacking, MemoryStateStore, StateStore
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot
+from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 
 def timestamp() -> str:
@@ -230,16 +231,27 @@ class StateSpaces:
 
         try:
             self._commit_many(space, (("meta", initialize_meta), ("tree", initialize_tree)))
-        except Exception:
+        except Exception as error:
             with self._lock:
                 self._spaces.pop(space_id, None)
                 self._registries.pop(space_id, None)
+            maybe_saved = getattr(error, "code", None) == SUBMIT_OUTCOME_UNKNOWN
             try:
                 registry.store.close()
-            finally:
                 if self._store_discard is not None:
                     self._store_discard(space_id)
-            raise
+            except Exception as failed:
+                self._log("error", "orgfs.space.discard-failed", spaceId=space_id, error=str(failed))
+                if maybe_saved:
+                    raise unknown_outcome(
+                        "unknown", "the new space may or may not exist", spaceId=space_id
+                    ) from failed
+            if self._store_discard is None or not maybe_saved:
+                raise
+            self._effect_context.committed = False
+            raise OrgFsError(
+                "unavailable", {"spaceId": space_id, "message": "the new space could not be saved"}
+            ) from error
         self._refresh_versions(space, ["root"])
         return info
 
@@ -825,6 +837,8 @@ class StateSpaces:
         )
 
     def _ensure_writable(self, space: _Space) -> None:
+        """Refuse a local write before it changes anything, also when no node URI can be made."""
+
         if space.tree.row("root") is None:
             raise OrgFsError(
                 ORGFS_CONTENT_PENDING,
@@ -836,6 +850,7 @@ class StateSpaces:
         refusal = self._admission_write_refusal(space, self.author)
         if refusal is not None:
             raise OrgFsError(refusal, {"spaceId": space.info.space_id, "reason": "installed-admission"})
+        _node_uri(space.info, "root")
 
     def _write_view(self, space: _Space) -> tuple[AdmissionViewOf, ProtectionPolicy]:
         view = AdmissionViewOf(self, space)

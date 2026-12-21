@@ -21,6 +21,8 @@
  *   terminal result remains available to delayed consumers of that observation;
  *   status refresh and admitted account writes invalidate it. Unknown results
  *   are not cached, and changed selectors still fence late responses.
+ * - A lost login or poll reply (#1794) requires a fresh status observation.
+ *   An IPC timeout alone neither proves failure nor permits a new login.
  * - Session storage never holds a token. Only the public operation key lives in
  *   memory; every value shown here is a public receipt field.
  */
@@ -45,6 +47,8 @@ type AccountClient = Pick<GeneratedClient, 'auth' | 'onboarding'>;
 const LOGIN_BUDGET_MS = 180_000;
 const POLL_INTERVAL_MS = 2_000;
 const MAX_POLL_INTERVAL_MS = 5_000;
+const LOGIN_TIMEOUT = '还没收到登录结果。请点击「刷新账号状态」核对本次授权。';
+const LOGIN_AGAIN = '本次授权已结束，尚未登录。请点击「登录 mobe」，在新授权页核对账号并批准。';
 const TERMINAL_LOGIN = new Set(['authenticated', 'cancelled', 'denied', 'expired', 'failed']);
 
 export interface ConnectedAccountPort {
@@ -162,7 +166,7 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
   const ended = [...status.operations].reverse().find(operation => operation.kind === 'login');
   if (ended?.state === 'failed') {
     return {
-      account: failed('本次授权未完成，请检查登录状态后重试。', false),
+      account: failed(LOGIN_AGAIN, false),
       device: device(status),
     };
   }
@@ -202,6 +206,10 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function ipcTimeout(error: unknown): boolean {
+  return error instanceof ClientError && error.code === 'IPC_TIMEOUT';
+}
+
 function transitionUnavailable(error: unknown): boolean {
   return error instanceof ClientError && error.diagnostics.status === 503 && error.dispatch === 'not-dispatched'
     && ['DAEMON_UNAVAILABLE', 'DAEMON_RESTORING', 'HTTP_NOT_READY'].includes(error.code);
@@ -238,6 +246,7 @@ export function createConnectedAccountPort(
   let lastStatus: AccountSnapshot | null = null;
   let lastSeenLogin: string | undefined;
   let awaitingBeginStatus = false;
+  let loginConflict: { operationId: string; message: string } | null = null;
   // The one login receipt this port has not reconciled yet.  It is public data
   // (an operation id) and it is what stops a retry from opening a second login.
   let unreconciledLoginId: string | null = null;
@@ -271,6 +280,14 @@ export function createConnectedAccountPort(
     device: { status: 'unknown', message: '设备状态尚未确认。' },
   });
   let statusRead = 0;
+  function loginFailure(operationId: string, error?: { code: string; message: string } | null): AccountActionResult {
+    if (error?.code === 'IDENTITY_CONFLICT') {
+      loginConflict = { operationId, message: error.message };
+      return failed(error.message, false);
+    }
+    return failed(error?.message ?? LOGIN_AGAIN);
+  }
+
   async function readStatus(): Promise<AccountSnapshot> {
     if (viewRetired) return reconnectingStatus();
     const observation = ++statusRead;
@@ -300,9 +317,13 @@ export function createConnectedAccountPort(
       const projected = projectAccountStatus(receipt);
       const failedBeforeVerification = awaitingBeginStatus && latest?.state === 'failed'
         && latest.operationId !== lastSeenLogin && projected.account.status === 'failed' && !unreconciledLoginId;
-      const snapshot = failedBeforeVerification
-        ? { ...projected, account: failed('未能获取授权页，请检查网络或登录服务后重试。') }
-        : projected;
+      if (latest?.state !== 'failed' || latest.operationId !== loginConflict?.operationId
+        || projected.account.status !== 'failed') loginConflict = null;
+      const snapshot = loginConflict
+        ? { ...projected, account: failed(loginConflict.message, false) }
+        : failedBeforeVerification
+          ? { ...projected, account: failed('未能获取授权页，请检查网络或登录服务后重试。') }
+          : projected;
       lastSeenLogin = latest?.operationId;
       awaitingBeginStatus = false;
       lastStatus = snapshot;
@@ -311,12 +332,13 @@ export function createConnectedAccountPort(
       if (observation !== statusRead) return superseded();
       reconciledLogin = null;
       if (retiredAfterLogin(error)) return reconnectingStatus();
+      const message = error instanceof TransportError && error.kind === 'network'
+        ? '无法连接本机服务，请重新打开 mobe。'
+        : error instanceof ClientError && ['SESSION_REQUIRED', 'SESSION_EXPIRED', 'UNAUTHORIZED'].includes(error.code)
+          ? '界面会话已失效，请重新打开 mobe。'
+          : '暂时无法读取账号信息，请刷新重试。';
       return {
-        account: unavailable(error instanceof TransportError && error.kind === 'network'
-          ? '无法连接本机服务，请重新打开 mobe。'
-          : error instanceof ClientError && ['SESSION_REQUIRED', 'SESSION_EXPIRED', 'UNAUTHORIZED'].includes(error.code)
-            ? '界面会话已失效，请重新打开 mobe。'
-            : '暂时无法读取账号信息，请刷新重试。'),
+        account: ipcTimeout(error) && (awaitingBeginStatus || unreconciledLoginId) ? unknown(LOGIN_TIMEOUT) : unavailable(message),
         device: { status: 'unknown', message: '设备状态尚未确认。' },
       };
     }
@@ -357,13 +379,7 @@ export function createConnectedAccountPort(
           account = { status: 'authenticated', ...(operation.owner ? { owner: operation.owner } : {}) };
         }
       } else if (operation.state === 'failed') {
-        const opError = (operation as {
-          readonly error?: { readonly code?: string; readonly message?: string } | null;
-        }).error;
-        account = failed(
-          opError?.message ?? '授权失败，请重新登录。',
-          opError?.code !== 'IDENTITY_CONFLICT',
-        );
+        account = loginFailure(operationId, operation.error);
       } else if (operation.state === 'expired' || operation.state === 'denied') {
         account = failed(operation.state === 'expired' ? '授权已过期，请重新登录。' : '授权未获允许，请重新登录。');
       } else if (operation.state === 'cancelled') {
@@ -392,7 +408,7 @@ export function createConnectedAccountPort(
       return account;
     } catch (error) {
       if (retiredAfterLogin(error)) return reconnecting();
-      return unknown('无法读取授权回执，请刷新账号状态。');
+      return unknown(ipcTimeout(error) ? LOGIN_TIMEOUT : '无法读取授权回执，请刷新账号状态。');
     }
   }
 
@@ -425,9 +441,9 @@ export function createConnectedAccountPort(
         if (error instanceof DOMException && error.name === 'AbortError') throw error;
         if (!current()) return failed('授权已取消。', false);
         if (retiredAfterLogin(error)) return reconnecting();
-        if (transitionUnavailable(error)) {
+        if (ipcTimeout(error) || transitionUnavailable(error)) {
           if (operationId === lastOperationId) unreconciledLoginId = operationId;
-          return unknown('正在重新连接本机服务，请刷新账号状态核对原授权。');
+          return unknown(ipcTimeout(error) ? LOGIN_TIMEOUT : '正在重新连接本机服务，请刷新账号状态核对原授权。');
         }
         const lost = error instanceof ClientError && error.dispatch === 'unknown';
         return lost
@@ -473,13 +489,7 @@ export function createConnectedAccountPort(
           return failed('授权已取消。', false);
         }
         if (operation.state === 'failed') {
-          const opError = (operation as {
-            readonly error?: { readonly code?: string; readonly message?: string } | null;
-          }).error;
-          return failed(
-            opError?.message ?? '授权失败，请重新登录。',
-            opError?.code !== 'IDENTITY_CONFLICT',
-          );
+          return loginFailure(operationId, operation.error);
         }
         if (operation.state === 'expired' || operation.state === 'denied') {
           return failed(operation.state === 'expired' ? '授权已过期，请重新登录。' : '授权未获允许，请重新登录。');
@@ -537,6 +547,11 @@ export function createConnectedAccountPort(
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
       if (error instanceof ClientError) {
+        if (!operationId && ipcTimeout(error) && error.dispatch === 'unknown') {
+          awaitingBeginStatus = true;
+          loginStatusDue = true;
+          return unknown(LOGIN_TIMEOUT);
+        }
         if (!operationId && error.code === 'IDENTITY_SOURCE_UNAVAILABLE') {
           awaitingBeginStatus = true;
           return unknown('尚未确认登录结果，请刷新账号状态。');
@@ -573,14 +588,13 @@ export function createConnectedAccountPort(
     // start a second login behind the user's back.
     if (awaitingBeginStatus) return Promise.resolve(unknown('尚未确认登录结果，请刷新账号状态。'));
     if (unreconciledLoginId !== null) {
-      return Promise.resolve(
-        unknown(
-          `授权操作 ${unreconciledLoginId} 的结果仍需核对；请先刷新账号状态，不会自动重发。`,
-        ),
-      );
+      return Promise.resolve(unknown(loginStatusDue
+        ? LOGIN_TIMEOUT
+        : `授权操作 ${unreconciledLoginId} 的结果仍需核对；请先刷新账号状态，不会自动重发。`));
     }
     const key = newOperationKey();
     lastOperationId = null;
+    loginConflict = null;
     statusRead += 1;
     reconciledLogin = null;
     const promise = (async () => {
@@ -631,6 +645,7 @@ export function createConnectedAccountPort(
     if (refusal) return { status: 'unknown', refusal };
     reconciledLogin = null;
     unreconciledLoginId = null;
+    loginConflict = null;
     let operationId: string;
     try {
       const accepted = await client.auth.logout({ confirm: true, operationKey: newOperationKey() });

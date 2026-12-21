@@ -270,7 +270,7 @@ def test_ipc_and_remote_previews_match_stored_binding_not_planner_deadline(
         store.close()
     app = _PreviewApplication(database, home, context)
     monkeypatch.setattr(time, "time_ns", lambda: 200_000_000)
-    local_preview = app._ipc_workflow_expansion_plan(
+    local_preview = app.workflow_expansion_plan(
         {"graphId": graph_id, "nodeId": "slot", "yaml": raw}
     )
     remote_preview = preview_origin_expansion(
@@ -339,11 +339,11 @@ def test_local_expansion_rejects_incompatible_selection(
     try:
         with pytest.raises(DaemonRequestError, match=message) as error:
             if operation == "preview":
-                app._ipc_workflow_expansion_plan(
+                app.workflow_expansion_plan(
                     {"graphId": graph_id, "nodeId": "slot", "yaml": raw}
                 )
             else:
-                app._ipc_workflow_complete_or_fail("workflow.complete", {
+                app.workflow_complete_or_fail("workflow.complete", {
                     "graphId": graph_id, "nodeId": "planner", "requestId": "request-1",
                     "reasonRef": "evidence:retired-model", "expansion": raw,
                 })
