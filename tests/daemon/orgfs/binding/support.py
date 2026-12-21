@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import json
 from pathlib import Path
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -125,4 +126,13 @@ def seed(state_dir: Path, count: int) -> list[str]:
         node.close()
 
 
-__all__ = ["ManualTimers", "Native", "Node", "seed"]
+def wait_until(done: Callable[[], bool], timeout: float = 5.0) -> None:
+    """Wait for work of another thread, or fail."""
+
+    deadline = time.monotonic() + timeout
+    while not done():
+        assert time.monotonic() < deadline, "the expected state did not come"
+        time.sleep(0.005)
+
+
+__all__ = ["ManualTimers", "Native", "Node", "seed", "wait_until"]

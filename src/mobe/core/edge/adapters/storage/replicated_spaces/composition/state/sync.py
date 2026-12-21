@@ -195,7 +195,7 @@ import threading
 from typing import Any, Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import REGISTRATIONS_FULL, spaces_full
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import REGISTRATIONS_FULL, spaces_full, transport_full
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _SpaceResourceHandle
 from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name, space_directory_kind
@@ -713,6 +713,8 @@ class StateLifecycle:
                     self._discard_unbegun(space_id)
             if refused:
                 raise
+            if transport_full(exc):
+                raise spaces_full(space_id) from exc
             raise _join_incomplete(
                 space_id, f"the join could not finish and nothing was joined: {_failure_detail(exc)}"
             ) from exc
@@ -820,6 +822,9 @@ class StateLifecycle:
         except OrgFsError:
             raise
         except Exception as exc:
+            if transport_full(exc):
+                self._note_unbound(space_id, REGISTRATIONS_FULL, exc)
+                raise spaces_full(space_id) from exc
             raise OrgFsError(
                 "unavailable",
                 {"spaceId": space_id, "reason": "join-incomplete",

@@ -7,19 +7,23 @@
 #   cannot postpone the announce.
 # - The last change always goes out: changes are counted and only a successful
 #   send settles its count; a failed one is retried by the timer.  A peer that
-#   comes online gets two announces, one window apart, because the first can
-#   reach it before its subscription.
+#   comes online gets two successful announces, one window apart, because the
+#   first can reach it before its subscription.  A timer that cannot start
+#   counts as refused: the next request sends.
 # - Changes, peers, retries and the end of binding all go through this one
 #   window: one timer, at most one send in progress, always the current list.
+#   Known limit: a put that outlives the transport's wait still runs and can
+#   land after a newer one; the port does not say when it ends.
 # - Only bound spaces are announced.  A peer that pulls an announced space and
 #   gets no answer counts ``no-holder-online`` against the whole node.
 # - The transport has a fixed number of registrations.  Create and join are
-#   refused, and startup leaves spaces unbound, while fewer than
-#   ``REGISTRATION_RESERVE`` are free: the rest of the daemon needs them.
+#   refused, and startup leaves spaces unbound, when fewer than
+#   ``REGISTRATION_RESERVE`` would be left: the rest of the daemon needs them.
 # - ``registration_room`` reports declarations and callback registrations.  It
 #   does not see rebuild hooks, which the transport also counts; each bound
-#   space holds one, so they are subtracted here.  Declarations in progress
-#   and hooks of other owners are covered by the reserve.
+#   space and the directory hold one, so they are subtracted here.
+#   Declarations in progress and hooks of other owners are covered by the
+#   reserve.
 # - Checking and declaring are two steps.  A created or joining space keeps its
 #   room reserved until it is bound; a declaration that still finds the
 #   transport full leaves a complete, unbound space that maintenance retries.
@@ -40,6 +44,7 @@ ANNOUNCE_WINDOW_SECONDS = 1.0
 ANNOUNCE_RETRY_LIMIT_SECONDS = 10.0
 REGISTRATION_RESERVE = 64
 REGISTRATIONS_PER_SPACE = 4
+DIRECTORY_HOOKS = 1
 REGISTRATIONS_FULL = "registrations-full"
 BIND_FAILED = "bind-failed"
 _TIMER_KEY = "orgfs-announce"
@@ -73,6 +78,7 @@ class AnnounceWindow:
         self._target = 0
         self._failures = 0
         self._repeat = False
+        self._repeating = False
         self._open = False
         self._sending = False
         self._closed = False
@@ -115,9 +121,7 @@ class AnnounceWindow:
             return False
         self._open = self._sending = True
         self._target = self._changes
-        if self._repeat and self._timer is not None:
-            self._changes += 1
-        self._repeat = False
+        self._repeating, self._repeat = self._repeat, False
         return True
 
     def _run(self) -> None:
@@ -130,18 +134,28 @@ class AnnounceWindow:
                 self._sending = False
                 if sent:
                     self._sent = self._target
+                    self._changes += self._repeating and self._timer is not None
+                else:
+                    self._repeat = self._repeat or self._repeating
                 self._failures = 0 if sent else self._failures + 1
                 delay = ANNOUNCE_WINDOW_SECONDS * 2 ** min(max(0, self._failures - 1), 4)
                 closed = self._closed
                 self._state.notify_all()
-            if not closed and self._timer is not None and self._timer.schedule(
-                _TIMER_KEY, 0, min(delay, ANNOUNCE_RETRY_LIMIT_SECONDS), self._expired
-            ):
+            if not closed and self._armed(min(delay, ANNOUNCE_RETRY_LIMIT_SECONDS)):
                 return
             with self._state:
                 self._open = False
                 if not sent or not self._begin_locked():
                     return
+
+    def _armed(self, delay: float) -> bool:
+        if self._timer is None:
+            return False
+        try:
+            return self._timer.schedule(_TIMER_KEY, 0, delay, self._expired)
+        except Exception:  # noqa: BLE001 - a timer that cannot start counts as refused
+            self._timer.cancel(_TIMER_KEY)
+            return False
 
     def _expired(self, _generation: int) -> None:
         with self._state:
@@ -186,26 +200,34 @@ class RuntimeBinding:
         self._announce_failing = False
         return True
 
-    def _free_registrations(self) -> int | None:
-        """Registrations OrgFS may still use, or None when nothing limits it."""
+    def _has_room(self, space_id: str) -> bool:
+        """Whether the reserve is still free after this and every reserved space is bound."""
 
         room = self._registration_room
         if room is None:
-            return None
+            return True
         declarations, callbacks = room()
         with self._resource_lock:
-            hooks = len(self._meshes)
-        return min(declarations - hooks, callbacks)
+            bound = set(self._meshes)
+        spaces = len(self._room_reserved - bound - {space_id}) + 1
+        return (
+            declarations - len(bound) - DIRECTORY_HOOKS - spaces * REGISTRATIONS_PER_SPACE >= REGISTRATION_RESERVE
+            and callbacks - spaces >= REGISTRATION_RESERVE
+        )
 
     def reserve_space_room(self, space_id: str) -> None:
         """Keep room for one new space, or refuse it before anything is written."""
 
+        with self._resource_lock:
+            if space_id in self._purging_spaces:
+                raise OrgFsError(
+                    "unavailable",
+                    {"spaceId": space_id, "message": "this space was removed; its id is free after a restart"},
+                )
         with self._room_lock:
-            free = self._free_registrations()
-            if free is not None:
-                free -= REGISTRATIONS_PER_SPACE * len(self._room_reserved - {space_id})
-                if free < REGISTRATION_RESERVE:
-                    raise spaces_full(space_id)
+            if not self._has_room(space_id):
+                raise spaces_full(space_id)
+            if self._registration_room is not None:
                 self._room_reserved.add(space_id)
 
     def release_space_room(self, space_id: str) -> None:
@@ -213,9 +235,9 @@ class RuntimeBinding:
             self._room_reserved.discard(space_id)
 
     def _may_bind(self, space_id: str) -> bool:
-        free = self._free_registrations()
-        if free is None or free >= REGISTRATION_RESERVE:
-            return True
+        with self._room_lock:
+            if self._has_room(space_id):
+                return True
         self._note_unbound(space_id, REGISTRATIONS_FULL)
         return False
 
@@ -248,8 +270,7 @@ class RuntimeBinding:
         try:
             return self._mesh(space_id)
         except Exception as error:  # noqa: BLE001 - recorded per space and retried by maintenance
-            full = isinstance(error, RuntimeError) and "capacity exhausted" in str(error)
-            self._note_unbound(space_id, REGISTRATIONS_FULL if full else BIND_FAILED, error)
+            self._note_unbound(space_id, REGISTRATIONS_FULL if transport_full(error) else BIND_FAILED, error)
             return None
 
     def _bind_spaces(self, first: tuple[str, ...]) -> None:
@@ -259,6 +280,10 @@ class RuntimeBinding:
         known = set(stored)
         for space_id in dict.fromkeys((*(item for item in first if item in known), *stored)):
             self._bound_sync(space_id)
+
+
+def transport_full(error: BaseException) -> bool:
+    return isinstance(error, RuntimeError) and "capacity exhausted" in str(error)
 
 
 def spaces_full(space_id: str) -> OrgFsError:
@@ -282,4 +307,5 @@ __all__ = [
     "RuntimeBinding",
     "WindowTimer",
     "spaces_full",
+    "transport_full",
 ]

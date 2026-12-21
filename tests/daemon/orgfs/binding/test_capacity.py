@@ -18,7 +18,7 @@ from mobe.kernel import ipc_errors
 
 from .support import Node, seed
 
-ROOM_FOR_FOUR = 64 + 4 * 4
+ROOM_FOR_THREE = 64 + 4 * 4
 
 
 def _bound(node: Node) -> set[str]:
@@ -37,7 +37,7 @@ def test_creation_is_refused_before_the_transport_is_full_and_the_restart_works(
         assert refused.value.code == ipc_errors.ORGFS_SPACES_FULL
         assert 0 < len(created) < 12
         assert len(list((tmp_path / "orgfs" / "spaces").iterdir())) == len(created)
-        for index in range(60):
+        for index in range(64):
             node.transport.subscribe(f"other/{index}", lambda _sample: None)
     finally:
         node.close()
@@ -51,12 +51,12 @@ def test_creation_is_refused_before_the_transport_is_full_and_the_restart_works(
 
 def test_startup_leaves_room_for_the_rest_of_the_daemon(tmp_path: Path) -> None:
     spaces = seed(tmp_path, 10)
-    node = Node(tmp_path, declarations=ROOM_FOR_FOUR)
+    node = Node(tmp_path, declarations=ROOM_FOR_THREE)
     try:
         node.bind()
         bound = _bound(node)
         assert 0 < len(bound) < 10
-        for index in range(60):
+        for index in range(64):
             node.transport.subscribe(f"other/{index}", lambda _sample: None)
         assert node.native.announces == [sorted(bound)]
         left = set(spaces) - bound
@@ -72,7 +72,7 @@ def test_startup_leaves_room_for_the_rest_of_the_daemon(tmp_path: Path) -> None:
 
 def test_a_maintenance_retry_without_room_is_silent_and_a_later_binding_is_announced(tmp_path: Path) -> None:
     spaces = seed(tmp_path, 10)
-    node = Node(tmp_path, declarations=ROOM_FOR_FOUR)
+    node = Node(tmp_path, declarations=ROOM_FOR_THREE)
     try:
         node.bind()
         node.timers.fire()
@@ -94,7 +94,7 @@ def test_a_maintenance_retry_without_room_is_silent_and_a_later_binding_is_annou
 def test_named_spaces_are_bound_first(tmp_path: Path) -> None:
     spaces = seed(tmp_path, 10)
     first = (spaces[9], spaces[7])
-    node = Node(tmp_path, declarations=ROOM_FOR_FOUR)
+    node = Node(tmp_path, declarations=ROOM_FOR_THREE)
     try:
         node.bind(bind_first=lambda: first)
         assert set(first) <= _bound(node)
