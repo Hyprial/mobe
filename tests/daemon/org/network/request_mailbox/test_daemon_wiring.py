@@ -39,6 +39,7 @@ def test_only_definite_create_failures_are_translated_at_the_authority_port(tmp_
         mailbox.create_mailbox.side_effect = MailboxRateLimited(retry_after_ms=milliseconds)
         with pytest.raises(MailboxCreationThrottled) as limited:
             ports.mailbox.create_mailbox("space")
+        mailbox.create_mailbox.assert_called_with("space")
         assert limited.value.retry_after_ms == expected
     for status, code in ((409, "request_not_pending"), (400, "mailbox_limit_reached"), (409, None)):
         error = MailboxConflict(status_code=status, remote_error=code)

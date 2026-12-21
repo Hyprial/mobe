@@ -59,6 +59,8 @@ class _AuthorityMailbox:
 
     def create_mailbox(self, org_id: str, *, timeout: float | None = None):
         try:
+            if timeout is None:
+                return self._mailbox.create_mailbox(org_id)
             return self._mailbox.create_mailbox(org_id, timeout=timeout)
         except MailboxConflict as error:
             if error.status_code != 409 or error.remote_error != "mailbox_limit_reached":

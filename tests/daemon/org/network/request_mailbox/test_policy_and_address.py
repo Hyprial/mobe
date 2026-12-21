@@ -426,7 +426,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
 
         from mobe.identity import MailboxNotLoggedIn
 
-        def expired_session(_space_id, *, timeout=None):
+        def expired_session(_space_id):
             raise MailboxNotLoggedIn("relogin-required")
 
         with monkeypatch.context() as patch:
