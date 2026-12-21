@@ -44,13 +44,14 @@
 |---|---|---|---|---|
 | 1 | routine 分发，`domain/pac/routine/execution/service.py:611,614` | 每 50 ms 重扫 `routine_effects`，补回队列满时丢弃的、开始被拒的、过期代放回的和重试到期的 effect；并清理已删除行的 ID | effect 入队；一个工作结束并释放 routine；effect 归属被释放；registry 提交新的 `available_at_ms` 或删除行；新一代启动；`min(available_at_ms, retry_after)` 定时器 | 队列满时丢弃的 effect 在一个工作结束后执行；告警失败后恰好在 500 ms 截止时间重试 |
 | 2 | routine 协调恢复，`…/coordinator/__init__.py:424` | 每 0.2 s 重派全部 `running` 操作。除容量满与重启外，还补一个竞态：工作线程先投递完成、后释放归属，下一步若在释放前被调度就会被拒 | 归属释放后按操作重派；队列释放容量；`retryAfterMs` 定时器；新一代启动时自发一次 | 让完成先于归属释放被处理，释放后下一步立即执行 |
-| 3 | 投递 IO ×4，`domain/messaging/inbox/actor/worker.py:130` | 只在空闲时重试 `_unsettled`，而写入 `_unsettled` 时不通知 | `submit`；结算后放行下一项。**不设退避定时器：**未结算的结果留在它的 lane 工作线程上，由 lane 按固定间隔再次提交，[代价](#投递重试占线程)见下 | 结算与交接都失败一次，之后没有任何新请求，lane 再次提交后仍完成，并放行同一收件人的下一项 |
+| 3 | 投递 IO ×4，`domain/messaging/inbox/actor/worker.py:130` | 只在空闲时重试 `_unsettled`，而写入 `_unsettled` 时不通知 | `submit`；结算后放行下一项。**不设退避定时器：**未结算的结果留在它的 lane 工作线程上，由 lane 按固定间隔再次提交，[代价与结清规则](#投递重试占线程)见下 | 结算与交接都失败一次，之后没有任何新请求，lane 再次提交后仍完成，并放行同一收件人的下一项；actor 重启后，四个旧批次的消息已过期，仍能投递第五个收件人 |
 | 4 | PAC 图投递，`domain/pac/graphs/authority/__init__.py:934` | 每 1 s 重扫 `notifications`，补回没有通知本循环的行和发送失败的行 | 图 authority 提交（已有）；`reactor._deliver` 留下未送达项时通知（新增）；满一页 128 行时继续扫描；**保留 1 s 兜底** | `reactor._deliver` 发送失败后不推进时钟，本循环随即接手，兜底计数为 0；另一个连接写入的行由兜底送出，计数为 1 |
 | 5 | 远端 workflow 回传，`domain/messaging/dispatch/remote/__init__.py:162` | 写入 `remote_workflow_outbox` 时没有任何通知，全靠 1 s 扫描 | 无。**保留 1 s 扫描**，它也承担失败行的重试 | 不适用，行为不变 |
 | 6 | lifecycle 恢复，`app/lifecycle/lifecycle_coordinator.py:855` | 每 200 ms 扫日志库，补回因容量退回的预留，以及队列满时没有派发的操作 | 启动；新一代启动；操作终结、预留失败或准入失败时释放容量；读库失败用退避定时器 | 容量满时留在日志中的预留，在一个操作终结后立即继续 |
 | 7 | route 登记，`app/route_registration/io.py:338` | 每 0.1 s 检查重结算到期项、待重结算标记和排队失败的 native 请求 | native 完成（已有）；写入 `_resettle_pending` 时投递命令；`min(ready_at)` 定时器 | 重结算恰好在 `ready_at` 发生；route 关闭写入的待重结算标记不推进时钟即处理 |
 
-- <a id="投递重试占线程"></a>**#3 的未结算结果占住工作线程。**今天它被放到一边，线程继续处理别的请求。改后，四个未结算的结果会占满四条线程，已排队的其他收件人的请求要等 custody actor 重新接受结果。接受这一代价：actor 拒收时，继续投递只会产生更多无法记录的结果。定时器也不合适，它要发给的正是此刻拒收的 actor。
+- <a id="投递重试占线程"></a>**#3 的未结算结果占住工作线程。**今天它被放到一边，线程继续处理别的请求。改后，四个未结算的结果会占满四条线程，已排队的其他收件人的请求要等 custody actor 重新接受结果。接受这一代价，但只限 actor 拒收期间：此时继续投递只会产生更多无法记录的结果。**actor 恢复后必须释放这些线程。**定时器也不合适，它要发给的正是此刻拒收的 actor。
+- **#3 的旧结果按依据结清。**actor 重启后，新一代不接收旧代的重试结果，只能做持久交接。批次中每一项都须满足其一：消息仍由 outbox 或 custody 行持有；或拥有方已持久写入该消息的终态记录（取回、过期等）。每项都有依据，迟到的结果就不再决定任何事：结清它并释放收件人。任何一项没有依据，就保留结果；只是缺行不算依据。绝不重复原生投递，迟到的成功也不改写终态。
 - **#4 的兜底周期不放宽。**CLI 进程中的 `mobe workflow notify resend` 和 `mobe workflow flag reset`（无 worker 会话绑定时）直接写数据库，daemon 收不到事件。放宽到 30 s 会推迟这些行；1 s 只占每秒 1 次唤醒。
 - **#4 的漏通知仍要修。**actor 协调器（`pac/actors/coordinator/{start,stop}.py`）经 `reactor._deliver` 自己发送，失败时不通知投递循环。1c 先用测试列出全部 daemon 内写入点。`app/application/workflows.py` 与远端服务直接构造的 `PacReactor` 是否经过本循环，目前为 UNKNOWN，由这份清单回答。
 

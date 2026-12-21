@@ -91,3 +91,37 @@ def test_anonymous_read_back_names_its_user_agent(transport, monkeypatch):
     transport.verify_public(obj)
     user_agent = seen[0].get_header("User-agent")
     assert user_agent and not user_agent.startswith("Python-urllib")
+
+
+IMMUTABLE = "public, max-age=31536000, immutable"
+SHORT = "max-age=60, must-revalidate"
+
+
+@pytest.mark.parametrize(("key", "expected"), [
+    ("wheel/internal/mobe-0.5.6.3+g0da9af5-py3-none-any.whl", IMMUTABLE),
+    ("desktop/v0.5.6/mobe-0.5.6.dmg", IMMUTABLE),
+    ("desktop/nightly/0.5.6+g0da9af5/mobe.apk", IMMUTABLE),
+    ("release/internal/0.5.6.3+g0da9af5/release-manifest.json", IMMUTABLE),
+    ("wheel/internal/SHA256SUMS", SHORT),
+    ("wheel/v0.5.6/SHA256SUMS", SHORT),
+    ("desktop/v0.5.6/SHA256SUMS", SHORT),
+    ("desktop/nightly/0.5.6+g0da9af5/SHA256SUMS", SHORT),
+    ("release/internal.json", SHORT),
+    ("release/nightly.json", SHORT),
+    ("release/stable.json", SHORT),
+    ("release/changelog.json", SHORT),
+    ("install.sh", SHORT),
+    ("install.ps1.sha256", SHORT),
+    ("something/new.bin", SHORT),
+])
+def test_only_versioned_files_are_cached_for_good(transport, key, expected):
+    assert transport.cache_control(key) == expected
+
+
+def test_an_upload_stores_the_cache_and_type_the_domain_will_serve(transport, s3):
+    client = transport.R2({"R2_ACCESS_KEY_ID": "a", "R2_SECRET_ACCESS_KEY": "b", "R2_BUCKET": "test-bucket",
+                           "R2_ENDPOINT": "https://" + "a" * 32 + ".r2.cloudflarestorage.com"}, endpoint=s3.url)
+    wheel, sums = "wheel/internal/mobe-1+g0da9af5-py3-none-any.whl", "wheel/internal/SHA256SUMS"
+    client.put(transport.Object(wheel, b"x", "application/zip"))
+    client.put(transport.Object(sums, b"y", "text/plain; charset=utf-8"))
+    assert s3.metadata == {wheel: (IMMUTABLE, "application/zip"), sums: (SHORT, "text/plain; charset=utf-8")}
