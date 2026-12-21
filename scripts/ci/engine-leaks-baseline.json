@@ -13,6 +13,7 @@
     "tests/daemon/inbox/idempotency/test_agent_send_idempotency.py": 1,
     "tests/daemon/ipc/cost/test_runtime_cpu_accounting.py": 4,
     "tests/daemon/org_membership/reads/test_agent_org_labels.py": 2,
+    "tests/daemon/organizations/invite/test_hosted_registry_upgrade.py": 1,
     "tests/daemon/pac/graphs/test_pac_graph_authority.py": 1,
     "tests/daemon/queries/test_query_actor.py": 1,
     "tests/daemon/restore/test_restore_threshold_states.py": 1,

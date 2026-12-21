@@ -26,6 +26,7 @@ damage control, not a fix: an unlisted module still fails.
 Decision: ``scripts/ci/engine-leaks-baseline.json`` lists the modules that still
 leaked when the guard was added, with their counts.  A listed module fails only
 above its count.  ``scripts/ci/check_engine_leaks.py`` lets the list only shrink.
+A test that copies ``tests/`` without ``scripts/`` has no list: nothing is allowed.
 
 ``MOBE_ENGINE_GUARD_REPORT=<file>`` appends one JSON line per leaking module
 instead of failing, to measure before a row is changed.
@@ -72,6 +73,8 @@ def _close_module_hosts() -> None:
 
 
 def known_leaks(path: Path = KNOWN_LEAKS) -> dict[str, int]:
+    if not path.is_file():
+        return {}
     return json.loads(path.read_text(encoding="utf-8"))["modules"]
 
 
