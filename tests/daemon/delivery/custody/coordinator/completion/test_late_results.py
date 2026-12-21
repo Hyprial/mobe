@@ -220,7 +220,8 @@ def test_a_mailbox_result_settles_after_its_terminal_record_was_purged(bench: _B
     _wait_until(lambda: bench.transport.deliveries == ["old"])
     bench.restart()
     bench.retry("expire", _EXPIRY + 1, RetryCustodyCommand)
-    _wait_until(lambda: bench.sql("SELECT COUNT(*) FROM custody") == [(0,)])
+    _wait_until(lambda: bench.finished("expire"))
+    assert bench.sql("SELECT COUNT(*) FROM custody") == [(0,)]
     bench.retry("purge", _AFTER_RETENTION)
     _wait_until(lambda: bench.finished("purge"))
     assert bench.terminal() == {}
