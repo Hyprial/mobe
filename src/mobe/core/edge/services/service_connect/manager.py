@@ -135,7 +135,7 @@ class ServiceManager:
         self._mapping_generation = 0
         self._version = 0
         self._persist_waiters: dict[tuple[str, int], _PersistenceWaiter] = {}
-        self._reload_desired = False
+        self._pending_reload: tuple[str, int] | None = None
         self._diagnostic_states: dict[str, tuple[object, ...]] = {}
         self._persistence = desired_state_io_factory(
             state,
@@ -149,6 +149,7 @@ class ServiceManager:
             raise TypeError("service state port must load DesiredState")
         self._desired = {item.name: item for item in snapshot.service_connections}
         self._restore_pending = set(self._desired)
+        self._registry_read = 0
         self._cached_registry: ServiceRegistry | None = snapshot.service_registry
         self._rows: dict[str, dict[str, object]] = {}
         self._bindings: dict[str, _Binding] = {}
@@ -451,13 +452,14 @@ class ServiceManager:
 
     def _read_catalog(self, access) -> RegistrySnapshot:
         with self._catalog_lock:
-            previous_cache = self._cached_registry
+            with self._persistence_lock:
+                cached = self._cached_registry
             trust = access.catalog_trust
             registry = CatalogRegistry(
                 self._orgfs,
                 space_id=None if trust is None else trust.space_id,
                 owner=None if trust is None else trust.owner,
-                cached=self._cached_registry,
+                cached=cached,
                 discovered=self._service_discovery,
             )
             try:
@@ -471,26 +473,15 @@ class ServiceManager:
                     ipc_errors.SERVICE_REGISTRY_INVALID,
                     "service catalog is unavailable",
                 ) from error
-            cache_changed = (
-                snapshot.source == "orgfs" and snapshot.cache != self._cached_registry
-            )
-            if cache_changed:
-                self._cached_registry = snapshot.cache
             if self._derived is not None:
                 snapshot = merge_entries(snapshot, self._derived)
                 self._catalog_grant_origins = snapshot.grant_origins
-        if cache_changed:
-            try:
-                self._persist(
-                    DesiredStateOperation.SET_SERVICE_REGISTRY,
-                    (snapshot.cache,),
-                    context=("registry",),
-                )
-            except BaseException:
-                with self._catalog_lock:
-                    if self._cached_registry == snapshot.cache:
-                        self._cached_registry = previous_cache
-                raise
+            read = None
+            if snapshot.source == "orgfs":
+                with self._persistence_lock:
+                    self._registry_read += 1
+                    read = self._registry_read
+        if read is not None and self._persist_registry(read, snapshot.cache):
             _emit(
                 logging.INFO,
                 "service.connect.registry.updated",
@@ -509,6 +500,21 @@ class ServiceManager:
             self._clear_transition("registry-fallback")
         self._report_conflicts(snapshot)
         return snapshot
+
+    def _persist_registry(self, read: int, cache: object) -> bool:
+        """Queue live reads in observation order, outside both catalog and state locks."""
+
+        operation = DesiredStateOperation.SET_SERVICE_REGISTRY
+        with self._persist_call_lock:
+            with self._persistence_lock:
+                if read != self._registry_read:
+                    return False
+                if cache == self._cached_registry and not any(
+                    waiter.request.operation is operation for waiter in self._persist_waiters.values()
+                ):
+                    return False
+            self._persist_serialized(operation, (cache,), context=("registry",))
+        return True
 
     def _report_conflicts(self, snapshot: RegistrySnapshot) -> None:
         """② c: same-name shadowing must be observable without diffing values."""
@@ -830,19 +836,19 @@ class ServiceManager:
         token = (event.operation_id, event.generation)
         with self._persistence_lock:
             waiter = self._persist_waiters.get(token)
-            if waiter is None or event.result is None:
+            if waiter is None or waiter.completion is not None or event.result is None:
                 return AdmissionResult.ACCEPTED
             waiter.completion = event.result
-            waiter.ready.set()
-            detached = waiter.detached
-        if detached:
-            with self._lock:
-                self._reload_desired = True
-                if waiter.completion.error_code is None:
-                    self._version += 1
-            self._persistence.acknowledge(waiter.request)
-            with self._persistence_lock:
-                self._persist_waiters.pop(token, None)
+            if event.result.error_code is None:
+                self._version += 1
+                if waiter.request.operation is DesiredStateOperation.SET_SERVICE_REGISTRY:
+                    self._cached_registry = event.result.snapshot.service_registry
+            if not waiter.detached:
+                waiter.ready.set()
+                return AdmissionResult.ACCEPTED
+            self._pending_reload = token
+            del self._persist_waiters[token]
+        self._persistence.acknowledge(waiter.request)
         return AdmissionResult.ACCEPTED
 
     def _persist(
@@ -863,17 +869,17 @@ class ServiceManager:
         context: tuple[object, ...],
     ) -> DesiredState:
         operation_id = f"service-{uuid4().hex}"
-        request = DesiredStateIoRequest(
-            operation_id,
-            self._generation,
-            self._version,
-            operation,
-            args=args,
-            context=context,
-        )
-        token = (operation_id, self._generation)
-        waiter = _PersistenceWaiter(threading.Event(), request)
         with self._persistence_lock:
+            request = DesiredStateIoRequest(
+                operation_id,
+                self._generation,
+                self._version,
+                operation,
+                args=args,
+                context=context,
+            )
+            token = (operation_id, self._generation)
+            waiter = _PersistenceWaiter(threading.Event(), request)
             self._persist_waiters[token] = waiter
         admission = self._persistence.submit(request)
         if admission is not AdmissionResult.ACCEPTED:
@@ -904,11 +910,13 @@ class ServiceManager:
                 ipc_errors.SERVICE_UNAVAILABLE,
                 "service state persistence failed",
             )
-        self._version += 1
         return completion.snapshot
 
     def _refresh_desired_if_dirty(self) -> None:
-        if not self._reload_desired:
+        with self._persistence_lock:
+            pending = self._pending_reload
+            version = self._version
+        if pending is None:
             return
         snapshot = self._state.load()
         if not isinstance(snapshot, DesiredState):
@@ -920,8 +928,11 @@ class ServiceManager:
         self._restore_pending.intersection_update(current)
         self._restore_pending.update(current - previous)
         self._desired = desired
-        self._cached_registry = snapshot.service_registry
-        self._reload_desired = False
+        with self._persistence_lock:
+            if self._pending_reload == pending:
+                if self._version == version:
+                    self._cached_registry = snapshot.service_registry
+                self._pending_reload = None
 
     def _emit_transition(
         self, slot: str, level: int, event: str, **fields: object

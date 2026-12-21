@@ -253,6 +253,125 @@ def test_late_persistence_completion_reloads_desired_on_next_reconcile(
         manager.close(1.0)
 
 
+@pytest.mark.parametrize("late_fails,closing", [(False, False), (True, False), (False, True)])
+def test_late_removal_does_not_stall_next_disconnect(
+    actor_host, tmp_path, monkeypatch: pytest.MonkeyPatch, late_fails: bool, closing: bool,
+) -> None:
+    entered = threading.Event()
+    release = threading.Event()
+
+    class SlowFirstRemoval(FakeStatePort):
+        def remove_service_connection(self, name):
+            if name == "first":
+                entered.set()
+                assert release.wait(5.0)
+                if late_fails:
+                    raise OSError("late removal failed")
+            return super().remove_service_connection(name)
+
+    state = SlowFirstRemoval()
+    state.set_service_connection("first", 18081)
+    state.set_service_connection("second", 18082)
+    manager, controller, _ = _manager(tmp_path, state=state, actor_host=actor_host)
+    submit = manager._persistence.submit
+    requests = []
+    closed = []
+    closer = threading.Thread(target=lambda: closed.append(manager.close(1.0)))
+
+    def admit(request):
+        result = submit(request)
+        requests.append(request)
+        if request.args == ("second",):
+            if closing:
+                closer.start()
+                assert manager._admission_closed.wait(2.0)
+            release.set()
+        return result
+
+    monkeypatch.setattr(manager._persistence, "submit", admit)
+    monkeypatch.setattr(manager_module, "SERVICE_CONTROL_TIMEOUT_SECONDS", 0.3)
+    try:
+        with pytest.raises(ServiceConnectError, match="remains unsettled"):
+            manager.handle("service.disconnect", {"name": "first"})
+        assert entered.wait(1.0)
+        monkeypatch.setattr(manager_module, "SERVICE_CONTROL_TIMEOUT_SECONDS", 3.0 if closing else 1.0)
+        assert manager.handle("service.disconnect", {"name": "second"}) == {
+            "name": "second", "removed": True,
+        }
+        assert [request.args for request in requests] == [("first",), ("second",)]
+        assert controller.calls == [("unmap", "second")]
+        expected = ["first"] if late_fails else []
+        if closing:
+            closer.join(2.0)
+            assert closed == [True]
+        else:
+            manager.reconcile()
+            assert [row["name"] for row in manager.handle("service.list", {})["services"]] == expected
+        assert [item.name for item in state.load().service_connections] == expected
+        assert not manager._persist_waiters
+    finally:
+        release.set()
+        if closer.ident is not None:
+            closer.join(2.0)
+        assert manager.close(2.0)
+
+
+def test_late_completion_during_reload_keeps_newer_snapshot_pending(
+    actor_host, tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release_first = threading.Event()
+    release_second = threading.Event()
+    second_entered = threading.Event()
+    second_acked = threading.Event()
+    reload_started = threading.Event()
+
+    class InterleavedState(FakeStatePort):
+        def remove_service_connection(self, name):
+            if name == "first":
+                assert release_first.wait(5.0)
+            else:
+                second_entered.set()
+                assert release_second.wait(5.0)
+            return super().remove_service_connection(name)
+
+        def load(self):
+            snapshot = super().load()
+            if second_entered.is_set() and not release_second.is_set():
+                reload_started.set()
+                release_second.set()
+                assert second_acked.wait(2.0)
+            return snapshot
+
+    state = InterleavedState()
+    state.set_service_connection("first", 18081)
+    state.set_service_connection("second", 18082)
+    manager, _, _ = _manager(tmp_path, state=state, actor_host=actor_host)
+    acknowledge = manager._persistence.acknowledge
+
+    def observe(request):
+        result = acknowledge(request)
+        if request.args == ("second",) and result:
+            second_acked.set()
+        return result
+
+    monkeypatch.setattr(manager._persistence, "acknowledge", observe)
+    monkeypatch.setattr(manager_module, "SERVICE_CONTROL_TIMEOUT_SECONDS", 0.1)
+    try:
+        for name in ("first", "second"):
+            with pytest.raises(ServiceConnectError, match="remains unsettled"):
+                manager.handle("service.disconnect", {"name": name})
+        release_first.set()
+        assert second_entered.wait(2.0)
+        manager.reconcile()
+        assert reload_started.is_set() and second_acked.is_set()
+        assert manager.handle("service.list", {})["services"] == []
+        assert not manager._persist_waiters
+    finally:
+        release_first.set()
+        release_second.set()
+        assert manager.close(2.0)
+
+
 def test_missing_access_diagnostics_emit_once_per_transition(actor_host, tmp_path, caplog) -> None:
     access = tmp_path / "state" / "tailcat" / "service-access.json"
     manager = ServiceManager(
