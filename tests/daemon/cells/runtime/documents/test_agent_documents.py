@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from mobe.core.app.composition.cells.documents import CellDocuments
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.model import Cell, CellBinding
 from mobe.core.domain.cells.ports import CellSpec
+from mobe.core.domain.cells.runtime.places import named_directories
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 
 from tests.daemon.cells.runtime.cell_runtime_support import ORG, runtime, write_as_older_release
@@ -118,6 +120,45 @@ def test_an_old_document_moves_to_the_current_place_after_the_upgrade(tmp_path: 
     team.cells.close()
 
 
+def test_a_stop_before_the_old_document_is_removed_is_finished(
+    team: Team, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cell = team.cells.ensure(SPEC)
+    write_as_older_release(team.bob.fs, team.space, old(cell), encode(cell), BOB)
+
+    def stop(*_args: Any, **_options: Any) -> None:
+        raise OrgFsError("unavailable", {})
+
+    with monkeypatch.context() as patch:
+        patch.setattr(team.bob.fs, "remove", stop)
+        team.settle()
+    assert team.places() == sorted([old(cell), current(cell)])
+    assert "cell.old_document_kept" in team.log.names()
+    team.cells.close()
+    team.cells, team.log = team.start(team.bob, "bob")
+    team.settle()
+    assert team.places() == [current(cell)]
+    assert stored(team, team.owner, current(cell)) == (cell, (BOB,))
+
+
+def test_an_older_device_that_keeps_writing_the_old_place_is_answered_at_a_growing_interval(
+    team: Team,
+) -> None:
+    cell = team.cells.ensure(SPEC)
+    team.settle()
+    written = 0
+    for _ in range(60):
+        if old(cell) not in team.places(team.bob):
+            write_as_older_release(team.bob.fs, team.space, old(cell), encode(cell), BOB)
+            written += 1
+        team.now += 5
+        team.cells.run_once()
+        assert current(cell) in team.places(team.bob)
+    assert 2 <= written <= 8
+    assert team.cells.lookup(cell.cell_id) == cell
+    assert team.cells.dirty() == frozenset()
+
+
 def test_a_change_an_older_device_wrote_is_taken_over(team: Team) -> None:
     cell = team.cells.ensure(SPEC)
     team.settle()
@@ -173,6 +214,37 @@ def test_the_owner_restores_a_document_another_member_wrote(team: Team) -> None:
     for node in team.nodes:
         assert stored(team, node, current(cell)) == (cell, (BOB,))
     assert team.cells.lookup(cell.cell_id) == cell
+
+
+@pytest.mark.parametrize("step", ["emptied", "removed"])
+def test_a_repair_that_stopped_halfway_is_finished(
+    team: Team, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    cell = team.cells.ensure(SPEC)
+    team.settle()
+    version = team.eve.fs.stat(team.space, current(cell)).version
+    write_as_older_release(team.eve.fs, team.space, current(cell), "{}", EVE, expect_version=version)
+    team.cluster.settle()
+    stopped = "remove" if step == "emptied" else "write_text"
+    real = getattr(team.bob.fs, stopped)
+
+    def fail(space: str, path: str, *args: Any, **options: Any) -> Any:
+        if step == "emptied" or args[:1] != ("{}",):
+            raise OrgFsError("unavailable", {})
+        return real(space, path, *args, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(team.bob.fs, stopped, fail)
+        team.cells.run_once()
+    team.cluster.settle()
+    if step == "emptied":
+        assert team.bob.fs.read_text(team.space, current(cell))[0] == "{}"
+    else:
+        assert team.places() == []
+    team.cells.close()
+    team.cells, team.log = team.start(team.bob, "bob")
+    team.settle()
+    assert stored(team, team.eve, current(cell)) == (cell, (BOB,))
 
 
 @pytest.mark.parametrize("removed", ["document", "cells/agent/bob", "cells/agent", "cells"])
@@ -286,6 +358,16 @@ def test_an_idle_pass_reads_no_agent_document(team: Team, monkeypatch: pytest.Mo
 def test_the_runtime_waits_while_the_space_is_unknown(team: Team) -> None:
     documents = CellDocuments(team.bob.fs, BOB)
     assert documents.tend("sp-none", "agent", ["c." + "a" * 26]) == {"c." + "a" * 26: "unknown"}
-    assert documents.drop_old(team.space, "none") is False
+    assert documents.drop_old(team.space, "c.none", "none") is False
     with pytest.raises(OrgFsError):
         team.bob.fs.stat(team.space, "cells")
+
+
+def test_the_directory_of_the_rightful_writer_comes_first() -> None:
+    def row(node_id: str, author: str) -> Any:
+        return SimpleNamespace(node_id=node_id, name="bob", kind="dir", deleted=False, modified_by=author)
+
+    tree = {"id:first": [row("n3", BOB), row("n1", EVE), row("n2", BOB)], "id:second": [row("n0", BOB)]}
+    fs = SimpleNamespace(listdir=lambda _space, parent: tree[parent])
+    found = named_directories(fs, "sp", ["id:first", "id:second"], "bob", BOB)
+    assert found == ["id:n2", "id:n3", "id:n1", "id:n0"]

@@ -1,4 +1,4 @@
-"""OrgFS placement of cell documents: ``cells/<kind>/<c.id>.json`` (plan §3).
+"""OrgFS placement of cell documents: ``cells/<kind>/`` in a directory space (plan §3).
 
 - Agent cells are at ``cells/agent/<owner>/<c.id>.json`` since #1689, so that
   the path says who may write them.  ``<owner>`` is the user name as in

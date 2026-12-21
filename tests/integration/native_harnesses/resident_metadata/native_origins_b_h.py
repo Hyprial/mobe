@@ -362,6 +362,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/composition/cells/member_rows/__init__.py": ("resident", ("new-module: member reconcile rows, live digest and startup barrier split from reconcile (cell model I6-5 merge)",)),
     "daemon/impl/composition/cells/member_rows/rows.py": ("resident", ("new-module: member reconcile rows, live digest and startup barrier split from reconcile (cell model I6-5 merge)",)),
     "daemon/impl/composition/cells/documents/__init__.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689)",)),
+    "daemon/impl/composition/cells/documents/authority.py": ("resident", ("new-module: whether this device alone decides an org's cell (#1689)",)),
     "daemon/impl/composition/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689)",)),
     "daemon/impl/cells/adapter_routing/__init__.py": ("resident", ("new-module: read-only adapter routing reverse index (cell model I6-3)",)),
     "daemon/impl/cells/adapter_routing/index.py": ("resident", ("new-module: read-only adapter routing reverse index (cell model I6-3)",)),

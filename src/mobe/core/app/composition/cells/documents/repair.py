@@ -12,6 +12,14 @@
 #   (``copy_rank``) and removes the others.
 # - Until #1687 records the holding device, every device of the owner that holds
 #   the cell does this for an agent cell.
+# - The one authority device of an org keeps its org cell: a differing copy, even
+#   one the owner wrote, is written over at a higher revision, with the same
+#   growing delay as a repair.  With several authority devices, or none, another
+#   of the owner's devices may have made the change, so the copy is adopted.
+# - An authority status that cannot be read is asked for again after
+#   ``UNREAD_DELAY_S``, because each question may wait for the sidecar.
+# - An older release on another of the owner's devices may write the older layout
+#   again after it was removed; the removal then waits longer each time.
 # - Directories can double in the same way.  Each owner moves its own documents
 #   into the directory every device puts first and removes its own empty spares;
 #   the space owner removes empty spares of the shared directories.  Documents
@@ -55,20 +63,24 @@ from mobe.identity import ORG_META_DOC
 FIRST_DELAY_S = 5.0
 MAX_DELAY_S = 600.0
 DISPROOF_AFTER_S = 600.0
+UNREAD_DELAY_S = 15.0
 
 
 class CellDocuments:
     """Checks and clears the documents at a cell's path, for the path's owner."""
 
     def __init__(
-        self, fs: Any, writer: str, *, monotonic: Callable[[], float] = time.monotonic
+        self, fs: Any, writer: str, sole_authority: Callable[[str], bool | None] = lambda _tailnet: False,
+        *, monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._sole_authority = sole_authority
         self._fs = fs
         self._writer = writer
         self._monotonic = monotonic
         self._settled: dict[tuple[str, str], tuple[Any, ...]] = {}
         self._delays: dict[tuple[str, str], tuple[float, float]] = {}
         self._doubts: dict[str, tuple[str, float]] = {}
+        self._unread: dict[str, float] = {}
 
     def deleted(self, space_id: str) -> bool | None:
         """Whether the owner recorded the org's deletion; None when that is unknown."""
@@ -125,9 +137,24 @@ class CellDocuments:
             pass
         return states
 
-    def drop_old(self, space_id: str, node_id: str) -> bool:
-        """Remove this owner's document in the layout older releases use."""
+    def keeps(self, space_id: str, cell_id: str, tailnet_id: str) -> bool | None:
+        """Whether this device's org cell stands against a differing copy; None to wait."""
 
+        now = self._monotonic()
+        if now < self._unread.get(tailnet_id, now):
+            return None
+        sole = self._sole_authority(tailnet_id)
+        if sole is None:
+            self._unread[tailnet_id] = now + UNREAD_DELAY_S
+        if not sole:
+            return sole
+        return True if self._due((space_id, cell_id)) else None
+
+    def drop_old(self, space_id: str, cell_id: str, node_id: str) -> bool | None:
+        """Remove this owner's document in the older layout; None when it is too soon."""
+
+        if not self._due((space_id, f"old:{cell_id}")):
+            return None
         try:
             self._fs.remove(space_id, f"id:{node_id}")
         except OrgFsError:
@@ -221,4 +248,4 @@ class CellDocuments:
         return True
 
 
-__all__ = ["CellDocuments", "DISPROOF_AFTER_S", "FIRST_DELAY_S", "MAX_DELAY_S"]
+__all__ = ["CellDocuments", "DISPROOF_AFTER_S", "FIRST_DELAY_S", "MAX_DELAY_S", "UNREAD_DELAY_S"]

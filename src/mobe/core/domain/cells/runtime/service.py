@@ -59,7 +59,8 @@ Decision notes (phase A, S3):
   missing.  An org cell is written back over an older document too.  A remote org copy marked retired is adopted only when
   the owner recorded the org's deletion; when that stays disproved the held cell
   is written over it at a higher revision, and while it is unknown nothing is
-  adopted or written.
+  adopted or written.  On the org's only authority device the held org cell is
+  also written over any other differing copy.
 - (space, cell) versions that were read and not adopted are remembered in
   memory, so an unchanged foreign or untrusted document is not re-read on
   every scan.
@@ -185,6 +186,7 @@ class CellRuntime:
         self._cells: dict[str, Cell] = {}
         self._dirty: set[str] = set()
         self._seen: dict[tuple[str, str], str] = {}
+        self._waiting: dict[str, str] = {}
         self._hooks: list[IndexHook] = []
         self._cell_hooks: list[CellsChangedHook] = []
         self._changed_cells: set[str] = set()
@@ -522,7 +524,7 @@ class CellRuntime:
                 except Exception as read_error:  # noqa: BLE001 - unreadable means retry later
                     return self._write_failed(space, cell, f"read:{type(read_error).__name__}")
                 if isinstance(found, RemoteCopy) and found.cell.authority == cell.authority:
-                    if found.cell.revision >= cell.revision and not self._retirement_counts(found, cell):
+                    if found.cell.revision >= cell.revision and not self._counts(found, cell):
                         return False
                     self._cache.set_copy(cell.cell_id, space.space_id, found.node_id, found.version)
                     if found.cell.revision >= cell.revision:
@@ -614,7 +616,7 @@ class CellRuntime:
             return False
         with self._lock:
             held = self._cells.get(found.cell.cell_id)
-        if not self._retirement_counts(found, held):
+        if not self._counts(found, held):
             return False
         return self._merge(found)
 
@@ -643,7 +645,9 @@ class CellRuntime:
         if waiting:
             self.kick()
             return changed
-        if self._documents is not None and not self._documents.drop_old(found.space_id, found.node_id):
+        if self._documents is not None and self._documents.drop_old(
+            found.space_id, cell.cell_id, found.node_id
+        ) is False:
             self._log("warn", "cell.old_document_kept", cell=cell.cell_id, space=found.space_id)
         return changed
 
@@ -676,31 +680,49 @@ class CellRuntime:
                 self._log("warn" if kind == "org" else "info", f"cell.{kind}_document_restored",
                           cell=cell_id, space=space_id)
 
-    def _retirement_counts(self, copy: RemoteCopy, held: Cell | None) -> bool:
-        """False when *copy* retires a live org cell without the owner's record of deletion."""
+    def _counts(self, copy: RemoteCopy, held: Cell | None) -> bool:
+        """False when *copy* of this owner's org cell must not replace the *held* one."""
 
         documents = self._documents
         cell = copy.cell
         if (
-            documents is None or cell.kind != "org" or not cell.retired
-            or cell.authority != self._authority or (held is not None and held.retired)
+            documents is None or cell.kind != "org" or cell.authority != self._authority
+            or (held is not None and held.retired)
         ):
             return True
-        genuine = documents.retirement(copy.space_id, copy.version)
-        if genuine:
+        if cell.retired:
+            genuine = documents.retirement(copy.space_id, copy.version)
+            if genuine is False:
+                self._write_over(copy, held, "cell.org_retirement_refused")
+            return bool(genuine)
+        if held is None or self._same_content(held, cell) or (
+            (cell.revision, *self._rank(cell)) < (held.revision, *self._rank(held))
+        ):
             return True
-        if genuine is False and held is not None:
-            with self._lock:
-                if self._cells.get(held.cell_id) is held:
-                    self._cache.set_copy(held.cell_id, copy.space_id, copy.node_id, copy.version)
-                    self._commit_local(replace(
-                        held, revision=max(held.revision, cell.revision) + 1,
-                        updated_at_ms=self._clock(),
-                    ))
-                    self._log("warn", "cell.org_retirement_refused", cell=held.cell_id,
-                              space=copy.space_id, observedRevision=cell.revision)
-            self.kick()
-        return False
+        keeps = documents.keeps(copy.space_id, cell.cell_id, str(held.param("org.tailnet")))
+        if keeps:
+            self._write_over(copy, held, "cell.org_copy_refused")
+        elif keeps is None and self._waiting.get(copy.node_id) != copy.version:
+            self._waiting[copy.node_id] = copy.version
+            self._log("info", "cell.org_copy_waiting", cell=cell.cell_id, space=copy.space_id,
+                      observedRevision=cell.revision)
+        return keeps is False
+
+    def _write_over(self, copy: RemoteCopy, held: Cell | None, event: str) -> None:
+        """Put the *held* cell above *copy*, so that every reader takes it."""
+
+        if held is None:
+            return
+        with self._lock:
+            if self._cells.get(held.cell_id) is held:
+                self._cache.set_copy(held.cell_id, copy.space_id, copy.node_id, copy.version)
+                self._commit_local(replace(
+                    held, revision=max(held.revision, copy.cell.revision) + 1,
+                    updated_at_ms=self._clock(),
+                ))
+                self._log("warn", event, cell=held.cell_id, space=copy.space_id,
+                          observedRevision=copy.cell.revision)
+        self.kick()
 
     def _untrusted_at(self, space_id: str, cell_id: str, found: ReadResult) -> None:
         """A document at *cell_id*'s path in *space_id* that readers will not adopt."""
