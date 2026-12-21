@@ -79,14 +79,6 @@ The pre-existing Lark dead-letter backlog notification now passes through the
 same emitter and event vocabulary while retaining its aggregate one-hour claim;
 there is no second threshold mechanism.
 
-### Fallback scans
-
-An event-driven daemon loop that keeps a periodic scan logs
-`fallback_scan.rows_found` when the scan finds rows no event announced. List the
-entries with `mobe log --event fallback_scan --json`. Fields, `loop` values and
-how to read them are in the
-[fallback scan contract](../../contract/daemon-lifecycle/fallback-scan.md).
-
 ## Rotation and legacy files
 
 Rotation is not enabled in this release. `Logger(rotation_hook=...)` provides

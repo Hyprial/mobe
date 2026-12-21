@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import sqlite3
 import threading
 from time import time_ns, monotonic
 from uuid import uuid4
@@ -35,7 +36,6 @@ from mobe.core.domain.messaging.dispatch.remote.wire import (
     _RemoteStateCompleted,
     encoded,
 )
-from mobe.core.domain.messaging.dispatch.remote.outbox import RemoteOutbox
 from mobe.core.domain.messaging.dispatch.remote.local_admission import admit_local_actor
 from mobe.core.domain.messaging.dispatch.remote.expansion import (
     enqueue_outcome_row,
@@ -61,7 +61,7 @@ class RemoteWorkflow:
         self._return_lock = threading.Lock()
         self._returning: set[str] = set()
         self.wire = None
-        self.outbox = None
+        self.pump = None
         self.stopping = threading.Event()
         self._state_lock = threading.Lock()
         self._state_pending: dict[str, _PendingRemoteState] = {}
@@ -101,14 +101,10 @@ class RemoteWorkflow:
                 workers=_EFFECT_WORKERS,
             )
             self.wire = RemoteWire(transport, self.authority, self.handle)
-            self.outbox = RemoteOutbox(
-                actor_host=actor_host,
-                database=self.database,
-                flush=lambda request_id: self._flush(request_id),
-                log=lambda *args, **fields: self.app._log(*args, **fields),
-                stopping=self.stopping,
+            self.pump = threading.Thread(
+                target=self._pump, name="pac-remote-outcomes", daemon=True
             )
-            self.outbox.rows_written()
+            self.pump.start()
         except Exception:
             self.stopping.set()
             if self.wire is not None:
@@ -117,8 +113,8 @@ class RemoteWorkflow:
                     self.wire.drain(1.0)
                 except Exception:
                     pass
-            if self.outbox is not None:
-                self.outbox.close(1.0)
+            if self.pump is not None:
+                self.pump.join(1.0)
             if self._effects is not None:
                 self._effects.close(1.0)
             if self._state_handle is not None:
@@ -133,16 +129,16 @@ class RemoteWorkflow:
         self.wire.stop()
 
     def shutdown(self, timeout):
-        """Close scans and effects before the authority, which acknowledges them.
+        """Close the effects before the authority, which acknowledges them.
 
         A call that runs out of time leaves the authority up, so a later call can finish.
         """
         deadline = monotonic() + max(0, timeout)
         drained = self.wire.drain(max(0, deadline - monotonic()))
-        scans_closed = self.outbox.close(max(0, deadline - monotonic()))
+        self.pump.join(max(0, deadline - monotonic()))
         effects_closed = self._effects.close(max(0, deadline - monotonic()))
         return (
-            drained and scans_closed
+            drained and not self.pump.is_alive()
             and effects_closed
             and self._state_handle.drain(max(0, deadline - monotonic())).complete
         )
@@ -161,18 +157,45 @@ class RemoteWorkflow:
         if not self.shutdown(5.0):
             raise RuntimeError("remote workflow handlers did not drain")
 
+    def _pump(self):
+        while not self.stopping.wait(1):
+            try:
+                store = PacGraphStore(self.database, read_only=True)
+                try:
+                    pending = [
+                        row[0]
+                        for row in store._db.execute(
+                            "SELECT request_id FROM remote_workflow_outbox WHERE result_json IS NULL ORDER BY attempted_at,rowid LIMIT 32"
+                        )
+                    ]
+                finally:
+                    store.close()
+            except (OSError, sqlite3.Error):
+                self.app._log(
+                    "warn",
+                    "pac",
+                    "workflow.remote_returns_deferred",
+                    reason="database unavailable",
+                )
+                continue
+            for request_id in pending:
+                if self.stopping.is_set():
+                    break
+                try:
+                    self._flush(request_id)
+                except Exception:
+                    # The durable outbox retains custody. Only an explicit
+                    # authority decision is terminal; transport faults retry.
+                    continue
+
     def _flush(self, request_id):
         with self._return_lock:
             if request_id in self._returning:
                 return {"ok": True, "requestId": request_id, "returnState": "pending"}
             self._returning.add(request_id)
-        settled = False
         try:
-            result = self._flush_once(request_id)
-            settled = result["returnState"] != "pending"
-            return result
+            return self._flush_once(request_id)
         finally:
-            self.outbox.attempted(request_id, settled=settled)
             with self._return_lock:
                 self._returning.discard(request_id)
 
@@ -256,8 +279,6 @@ class RemoteWorkflow:
     def _enqueue(
         self, grant, action, reason, output_text=None, *, expansion=None, flush=True
     ):
-        """Commit an outcome. Without ``flush`` the outbox scan makes the remote call."""
-
         if (
             action not in ("complete", "fail")
             or not isinstance(reason, str)
@@ -291,19 +312,9 @@ class RemoteWorkflow:
                 "remote peer does not support PAC expansion",
                 {"field": "expansion", "reason": "unsupported-peer"},
             )
-        with self.outbox.writing() as write:
-            self._write_outcome(grant["requestId"], action, reason, output_text, expansion_fields)
-            write.committed = True
-            if not flush:
-                return {"ok": True, "requestId": grant["requestId"], "returnState": "pending"}
-            result = self._flush(grant["requestId"])
-            write.settled = result["returnState"] != "pending"
-            return result
-
-    def _write_outcome(self, request_id, action, reason, output_text, expansion_fields):
         if self.graph_authority is not None:
             self.graph_authority.enqueue_remote_outcome(
-                request_id,
+                grant["requestId"],
                 action,
                 reason,
                 output_text,
@@ -316,7 +327,7 @@ class RemoteWorkflow:
                 with store.write():
                     enqueue_outcome_row(
                         store._db,
-                        request_id=request_id,
+                        request_id=grant["requestId"],
                         action=action,
                         reason=reason,
                         output_text=output_text,
@@ -327,6 +338,12 @@ class RemoteWorkflow:
                     )
             finally:
                 store.close()
+        if not flush:
+            # A native turn outcome is delivered by the daemon cadence.  The
+            # committed outbox row retains custody while the pump performs
+            # the remote round trip on its own I/O thread.
+            return {"ok": True, "requestId": grant["requestId"], "returnState": "pending"}
+        return self._flush(grant["requestId"])
 
     def request_pruned(self, message_id: str, recipient: str) -> bool:
         """Durably queue failure of a pruned remote workflow request."""
@@ -334,20 +351,14 @@ class RemoteWorkflow:
         grant = self._lookup(message_id=message_id, actor=recipient)
         if grant is None:
             return False
-        with self.outbox.writing() as write:
-            queued = self._write_pruned(grant["requestId"])
-            write.committed = queued
-            return queued
-
-    def _write_pruned(self, request_id: str) -> bool:
         if self.graph_authority is not None:
-            return self.graph_authority.prune_remote_request(request_id)
+            return self.graph_authority.prune_remote_request(grant["requestId"])
         store = PacGraphStore(self.database)
         try:
             with store.write():
                 row = store._db.execute(
                     "SELECT * FROM remote_workflow_outbox WHERE request_id=?",
-                    (request_id,),
+                    (grant["requestId"],),
                 ).fetchone()
                 if row and (row["action"], row["reason_ref"]) != (
                     "fail",
@@ -359,7 +370,7 @@ class RemoteWorkflow:
                     "(request_id,action,reason_ref,result_json,output_text,"
                     "expansion_text,expansion_digest,attempt_no) "
                     "VALUES (?,?,?,NULL,NULL,NULL,NULL,0)",
-                    (request_id, "fail", "pac:request-expired"),
+                    (grant["requestId"], "fail", "pac:request-expired"),
                 )
         finally:
             store.close()

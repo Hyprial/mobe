@@ -686,7 +686,7 @@ class _Generation:
                                 "UPDATE remote_workflow_outbox SET action=?,"
                                 "reason_ref=?,output_text=?,expansion_text=?,"
                                 "expansion_digest=?,attempt_no=attempt_no+1,"
-                                "attempted_at=0,result_json=NULL WHERE request_id=?",
+                                "result_json=NULL WHERE request_id=?",
                                 (*desired, command.request_id),
                             )
                             return {"ok": True}
