@@ -399,7 +399,7 @@ for (const item of [...NEGATIVE_CASES, ...REVIEW_CASES]) {
       if (item.target === undefined) {
         rmSync(targetPath);
       } else {
-        const original = readFileSync(targetPath, 'utf8');
+        const original = readFileSync(targetPath, 'utf8').replaceAll('\r\n', '\n');
         assert.ok(original.includes(item.target), `target snippet missing in ${item.relPath}`);
         writeFileSync(targetPath, original.replaceAll(item.target, item.replacement), 'utf8');
       }
