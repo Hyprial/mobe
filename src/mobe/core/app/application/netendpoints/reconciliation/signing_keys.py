@@ -100,4 +100,6 @@ class SigningKeyHandover:
 
 
 def handover_for(app: Any) -> SigningKeyHandover:
-    return app.__dict__.setdefault("_signing_key_handover", SigningKeyHandover(app))
+    """The daemon's one hand-over state; built only when missing, the first concurrent creation wins."""
+    existing = app.__dict__.get("_signing_key_handover")
+    return existing if existing is not None else app.__dict__.setdefault("_signing_key_handover", SigningKeyHandover(app))

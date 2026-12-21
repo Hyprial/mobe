@@ -155,6 +155,26 @@ def test_after_the_hand_over_a_hundred_cycles_never_touch_the_key_store(daemon, 
     assert opened and len(daemon.sidecar.calls) == 2
 
 
+def test_an_idle_pass_builds_nothing_and_the_first_creation_is_shared(daemon, monkeypatch):
+    built, real = [], signing_keys.SigningKeyHandover.__init__
+    monkeypatch.setattr(signing_keys.SigningKeyHandover, "__init__", lambda self, app: built.append(self) or real(self, app))
+    start, found = threading.Barrier(8), []
+
+    def first():
+        start.wait()
+        found.append(signing_keys.handover_for(daemon.app))
+
+    workers = [threading.Thread(target=first) for _ in range(8)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert len({id(handover) for handover in found}) == 1
+    built.clear()
+    _cycles(daemon, 100)
+    assert built == []
+
+
 def test_a_retry_waits_for_the_next_cycle(daemon):
     daemon.sidecar.failure = ForwardingSidecarError("down", code="MEMBERSHIP_SIDECAR_TIMEOUT")
     daemon.app._sidecar_installed()
