@@ -20,6 +20,12 @@ import type { LoginState, ProviderCredential, ProviderEntry } from './provider-a
 
 export type GatewayState = 'loading' | 'running' | 'service-error' | 'forbidden' | 'read-failed';
 
+export interface GatewayRecovery {
+  readonly title: string;
+  readonly hint: string;
+  readonly retry: string;
+}
+
 export interface CredentialRowModel {
   readonly kind: 'account' | 'key';
   readonly id: string;
@@ -82,6 +88,7 @@ export type ProviderDialogModel = AddDialogModel | LoginDialogModel | RemoveDial
 
 export interface ProviderKeysViewModel {
   readonly gateway: GatewayState;
+  readonly recovery?: GatewayRecovery;
   readonly refreshing: boolean;
   readonly outcomeUnknown: boolean;
   readonly providers: readonly ProviderRowModel[];

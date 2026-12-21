@@ -9,6 +9,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  EngineSetup,
   LocalModelAccounts,
   ProviderRequestError,
   type ProviderAccountsApi,
@@ -88,5 +89,106 @@ describe('本机模型账号 (M1–M3)', () => {
     expect(within(dialog).queryByRole('radio')).toBeNull();
     expect(dialog).not.toHaveTextContent(HARNESS_WORDS);
     await waitFor(() => expect(within(dialog).getAllByRole('button', { name: /OpenAI/ }).length).toBeGreaterThan(0));
+  });
+
+  it.each([
+    ['unregistered', 'Magpie 服务未注册', '重试注册并读取账号'],
+    ['stopped', 'Magpie 服务未启动', '重试启动并读取账号'],
+  ] as const)('rechecks the %s service only on request and returns to account setup', async (service, title, retry) => {
+    const user = userEvent.setup();
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'service-unavailable'))
+      .mockResolvedValue([]);
+    const inspect = vi.fn(async () => ({
+      tool: 'magpie' as const, state: 'installed' as const, service, compatibility: 'unknown' as const,
+      version: '0.1.6569', automatic: false, platform: 'Darwin/arm64',
+    }));
+    const port = { ...api(list), tools: { inspect } };
+    renderWithNotifications(<LocalModelAccounts api={port} setup="api-key" />);
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(inspect).toHaveBeenCalledWith({ tool: 'magpie' });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: retry }));
+    expect(await screen.findByRole('dialog', { name: '选择模型服务商' })).toBeVisible();
+    expect(screen.queryByText(title)).toBeNull();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(port.importKey).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a rejected management key from a service that needs starting', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'authorization-rejected'));
+    renderWithNotifications(<LocalModelAccounts api={api(list)} />);
+    expect(await screen.findByText('Magpie 拒绝了 mobe 的管理密钥')).toBeVisible();
+    expect(screen.queryByText(/重试注册/)).toBeNull();
+  });
+
+  it.each([
+    ['gateway-timeout', '读取 Magpie 超时'],
+    ['service-missing', '找不到 Magpie'],
+    ['service-manager-unavailable', '当前系统不支持管理 Magpie 服务'],
+  ])('keeps %s distinct and avoids an unrelated tool probe', async (reason, title) => {
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', reason));
+    const inspect = vi.fn();
+    renderWithNotifications(<LocalModelAccounts api={{ ...api(list), tools: { inspect } }} />);
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(screen.queryByText(/重试注册|重试启动/)).toBeNull();
+  });
+
+  it('keeps the previous list read-only without guessing the service state when inspection fails', async () => {
+    const user = userEvent.setup();
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([both])
+      .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'gateway-offline'));
+    const inspect = vi.fn().mockRejectedValue(new Error('private diagnostic'));
+    renderWithNotifications(<LocalModelAccounts api={{ ...api(list), tools: { inspect } }} />);
+    await screen.findByRole('button', { name: /example/ });
+    await user.click(screen.getByRole('button', { name: '刷新' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前显示上次读取结果');
+    expect(screen.getByRole('button', { name: /example/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(document.body).not.toHaveTextContent(/private diagnostic|未注册|未启动/);
+  });
+
+  it('keeps credentials closed until the catalog recovers on a separate retry', async () => {
+    const user = userEvent.setup();
+    const port = api(vi.fn(async () => []));
+    vi.mocked(port.catalog!).mockRejectedValueOnce(new ProviderRequestError(
+      'SERVICE_UNAVAILABLE', 'catalog', 'dispatched', 'user.provider.catalog', 'management-unavailable'));
+    renderWithNotifications(<LocalModelAccounts api={port} setup="api-key" />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('未能创建 Magpie 管理密钥');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('还没有本机模型账号')).toBeNull();
+    await user.click(within(alert).getByRole('button', { name: '重新检查' }));
+    expect(await screen.findByRole('dialog', { name: '选择模型服务商' })).toBeVisible();
+    expect(port.importKey).not.toHaveBeenCalled();
+  });
+
+  it('checks Codex and Magpie, waits for approval, and resumes API Key entry after registration', async () => {
+    const user = userEvent.setup();
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'service-unavailable'))
+      .mockResolvedValue([]);
+    const inspect = vi.fn<NonNullable<ProviderAccountsApi['tools']>['inspect']>(async ({ tool }) => ({
+      tool, state: 'installed', service: tool === 'magpie' ? 'unregistered' : 'on-demand', compatibility: 'unknown',
+      version: tool === 'magpie' ? '0.1.6569' : '0.174.0', automatic: false, platform: 'Darwin/arm64',
+    }));
+    const port = { ...api(list), tools: { inspect } };
+    renderWithNotifications(<EngineSetup api={port} initialEngine="codex" fixed />);
+    const allow = await screen.findByRole('button', { name: '允许并读取服务商' });
+    expect(inspect).toHaveBeenCalledWith({ tool: 'magpie' });
+    expect(inspect).toHaveBeenCalledWith({ tool: 'codex' });
+    expect(list).not.toHaveBeenCalled();
+    await user.click(allow);
+    await user.click(await screen.findByRole('button', { name: '重试注册并读取账号' }));
+    const input = await screen.findByLabelText('API Key', { selector: 'input[type="password"]' });
+    expect(input).toHaveValue('');
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(port.importKey).not.toHaveBeenCalled();
   });
 });

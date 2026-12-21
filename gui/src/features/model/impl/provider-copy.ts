@@ -15,7 +15,9 @@
  * - The wording passes the unavailable-copy gate: the spec's 「不可用」 for SERVICE_UNAVAILABLE is rewritten as
  *   「没有响应」.
  */
-import type { ProviderAction, ProviderDispatch } from './provider-accounts-api';
+import type { UserProviderToolsInspectResult } from '../../../client/generated/types';
+import type { ProviderAction, ProviderDispatch, ProviderRequestError } from './provider-accounts-api';
+import type { GatewayRecovery } from './provider-keys-view-model';
 
 export const PAGE_COPY = {
   running: '所有 Agent 共用下面的账号和 Key。Key 由本机模型网关保管，mobe 不保存、也不显示 Key。',
@@ -47,6 +49,43 @@ export const PAGE_COPY = {
   createProviderKeyHint: '将新建这个 provider 并保存第一把 Key；若网关中已存在同名 provider，本次提交会被拒绝。',
   subscriptionHint: '下一步会给出登录网址或验证码，按提示在浏览器里完成授权即可。',
 } as const;
+
+export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: UserProviderToolsInspectResult): GatewayRecovery | undefined {
+  const retry = PAGE_COPY.recheck;
+  switch (reason) {
+    case 'authorization-rejected':
+      return { title: 'Magpie 拒绝了 mobe 的管理密钥', hint: '请核对本机 Magpie 的管理授权后重试。无需重新填写模型 API Key。', retry };
+    case 'management-unavailable':
+      return { title: '未能创建 Magpie 管理密钥', hint: '请核对当前用户是否有权管理本机 Magpie，然后重试。', retry };
+    case 'service-manager-unavailable':
+      return { title: '当前系统不支持管理 Magpie 服务', hint: '请在支持用户服务的 macOS 或 Linux 设备上配置模型账号。', retry };
+    case 'gateway-timeout':
+      return { title: '读取 Magpie 超时', hint: '请稍后重试。如果仍然超时，请在「第三方依赖」里检查 Magpie 的运行状态。', retry };
+    case 'service-missing':
+      return { title: '找不到 Magpie', hint: '请在「第三方依赖」中检查并安装 Magpie，然后重试。', retry };
+    case 'gateway-offline':
+    case 'service-unavailable':
+      if (tool?.tool !== 'magpie' || tool.state !== 'installed') return undefined;
+      if (tool.compatibility === 'unsupported') {
+        return { title: 'Magpie 版本过低', hint: '请在「第三方依赖」中查看升级指引，升级后重试。', retry };
+      }
+      if (tool.service === 'unregistered') {
+        return {
+          title: 'Magpie 服务未注册',
+          hint: '已检测到本机 Magpie。重试时，mobe 会尝试为当前用户注册并启动服务，再读取模型账号。',
+          retry: '重试注册并读取账号',
+        };
+      }
+      if (tool.service === 'stopped') {
+        return {
+          title: 'Magpie 服务未启动',
+          hint: '重试时，mobe 会尝试启动本机 Magpie 服务，再读取模型账号。',
+          retry: '重试启动并读取账号',
+        };
+      }
+  }
+  return undefined;
+}
 
 export const LOGIN_COPY = {
   starting: '正在开始登录…',

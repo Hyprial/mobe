@@ -40,7 +40,7 @@ import {
   type ProviderCredential,
   type ProviderEntry,
 } from './provider-accounts-api';
-import { failureCopy, LOGIN_COPY, PAGE_COPY, refusalSubject } from './provider-copy';
+import { failureCopy, gatewayRecovery, LOGIN_COPY, PAGE_COPY, refusalSubject } from './provider-copy';
 import {
   gatewayFromFailure,
   providerCapability,
@@ -50,6 +50,7 @@ import {
   validProviderName,
   type AddKeyMode,
   type AddMethod,
+  type GatewayRecovery,
   type GatewayState,
   type ProviderDialogModel,
   type ProviderKeysViewModel,
@@ -116,6 +117,15 @@ function asFailure(error: unknown, action: ProviderAction): ProviderRequestError
   return error instanceof ProviderRequestError ? error : new ProviderRequestError('CLIENT_ERROR', action, 'unknown');
 }
 
+async function diagnoseGateway(api: ProviderAccountsApi, { reason }: ProviderRequestError) {
+  if (reason !== 'service-unavailable' && reason !== 'gateway-offline') return gatewayRecovery(reason);
+  try {
+    return gatewayRecovery(reason, await api.tools?.inspect({ tool: 'magpie' }));
+  } catch {
+    return undefined;
+  }
+}
+
 function cleanSecret(value: string): string | null {
   const trimmed = value.trim();
   return trimmed.length > 0 && !/\s/.test(trimmed) ? trimmed : null;
@@ -173,6 +183,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   const [catalogState, setCatalogState] = useState<{
     readonly api: ProviderAccountsApi;
     readonly value: UserProviderCatalogResult | null;
+    readonly recovery?: GatewayRecovery;
   }>(() => ({ api, value: null }));
   const [refreshing, setRefreshing] = useState(false);
   const [switchBusyState, setSwitchBusyState] = useState<{
@@ -191,6 +202,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   const currentCatalog: UserProviderCatalogResult | null | undefined = api.catalog
     ? (catalogState.api === api ? catalogState.value : null)
     : undefined;
+  const recovery = catalogState.api === api ? catalogState.recovery : undefined;
   const isSwitchBusy = switchBusyState.api === api && switchBusyState.busy;
 
   const setSwitchBusyFor = useCallback((busy: boolean) => {
@@ -214,7 +226,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
     const catalogPromise = api.catalog
       ? api.catalog(controller.signal).then(
           (value) => ({ ok: true as const, value }),
-          () => ({ ok: false as const }),
+          (error: unknown) => ({ ok: false as const, failure: asFailure(error, 'catalog') }),
         )
       : null;
 
@@ -222,10 +234,10 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       async (next) => {
         const catalogOutcome = catalogPromise ? await catalogPromise : null;
         if (mine !== sequence.current) return null;
+        const recovery = catalogOutcome && !catalogOutcome.ok ? await diagnoseGateway(api, catalogOutcome.failure) : undefined;
+        if (mine !== sequence.current) return null;
         setEntries(next);
-        if (api.catalog) {
-          setCatalogState({ api, value: catalogOutcome?.ok ? catalogOutcome.value : null });
-        }
+        setCatalogState({ api, value: catalogOutcome?.ok ? catalogOutcome.value : null, recovery });
         setGateway('running');
         setOutcomeUnknown(false);
         refreshingRef.current = false;
@@ -233,11 +245,13 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
         if (reveal) setExpanded(new Set([reveal]));
         return next;
       },
-      (error: unknown) => {
+      async (error: unknown) => {
         controller.abort();
         if (mine !== sequence.current) return null;
         const failure = asFailure(error, 'list');
-        if (api.catalog) setCatalogState({ api, value: null });
+        const recovery = await diagnoseGateway(api, failure);
+        if (mine !== sequence.current) return null;
+        setCatalogState({ api, value: null, recovery });
         refreshingRef.current = false;
         setRefreshing(false);
         setGateway(gatewayFromFailure(failure.code));
@@ -673,6 +687,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
     }
     return {
       gateway,
+      recovery,
       refreshing,
       outcomeUnknown,
       providers: gateway === 'running' ? toProviderRows(entries, expanded, currentCatalog?.directory) : [],
@@ -685,10 +700,13 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       writable: gateway === 'running',
       canRemove: api.removeCredential !== undefined,
     };
-  }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, refreshing, subscription.login]);
+  }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, recovery, refreshing, subscription.login]);
 
   const actions = useMemo<ProviderKeysActions>(() => ({
-    onRefresh: () => { void refresh(); },
+    onRefresh: () => {
+      if (recovery && refreshingRef.current) return;
+      void refresh();
+    },
     onToggle: (provider) => setExpanded((current) => {
       return current.has(provider) ? new Set() : new Set([provider]);
     }),
@@ -705,7 +723,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
     onCopyCode: copyCode,
     ...(api.removeCredential ? { onAskRemove: askRemove, onConfirmRemove: confirmRemove } : {}),
     onCloseDialog: closeDialog,
-  }), [api, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, refresh, retryLogin, setEnabled, submitKey, subscription, updateProvider]);
+  }), [api, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, recovery, refresh, retryLogin, setEnabled, submitKey, subscription, updateProvider]);
 
   return { model, actions };
 }

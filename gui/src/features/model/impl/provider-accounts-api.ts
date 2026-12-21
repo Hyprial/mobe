@@ -18,7 +18,7 @@
  *   unknown for writes (the write may have happened).
  * - The secret is passed straight to the client and never kept by the port.
  */
-import { accessRefusal, ClientError, type MethodAccess } from '../../../client';
+import { accessRefusal, ClientError, DomainError, type MethodAccess } from '../../../client';
 import type { GeneratedClient } from '../../../client/generated';
 import type {
   UserProviderCatalogResult,
@@ -61,19 +61,26 @@ export type ProviderAction =
   | 'set-enabled';
 export type ProviderDispatch = 'not-dispatched' | 'dispatched' | 'unknown';
 
+const SERVICE_REASONS = [
+  'service-missing', 'service-unavailable', 'service-manager-unavailable', 'gateway-offline',
+  'authorization-rejected', 'management-unavailable', 'gateway-timeout',
+] as const;
+
 export class ProviderRequestError extends Error {
   readonly code: string;
   readonly action: ProviderAction;
   readonly dispatch: ProviderDispatch;
   readonly method: string | undefined;
+  readonly reason?: (typeof SERVICE_REASONS)[number];
 
-  constructor(code: string, action: ProviderAction, dispatch: ProviderDispatch, method?: string) {
+  constructor(code: string, action: ProviderAction, dispatch: ProviderDispatch, method?: string, reason?: unknown) {
     super(`${code}: ${action}`);
     this.name = 'ProviderRequestError';
     this.code = code;
     this.action = action;
     this.dispatch = dispatch;
     this.method = method;
+    if (code === 'SERVICE_UNAVAILABLE') this.reason = SERVICE_REASONS.find(item => item === reason);
     Object.setPrototypeOf(this, new.target.prototype);
   }
 }
@@ -304,7 +311,10 @@ async function call<T>(action: ProviderAction, method: string, run: () => Promis
     return await run();
   } catch (error) {
     if (error instanceof ProviderRequestError) throw error;
-    if (error instanceof ClientError) throw new ProviderRequestError(error.code, action, error.dispatch, method);
+    if (error instanceof ClientError) {
+      const reason = error instanceof DomainError && isRecord(error.data) ? error.data.reason : undefined;
+      throw new ProviderRequestError(error.code, action, error.dispatch, method, reason);
+    }
     const carrier = isRecord(error) ? error : {};
     const code = typeof carrier.code === 'string' ? carrier.code : 'CLIENT_ERROR';
     const dispatch = carrier.dispatch === 'not-dispatched' || carrier.dispatch === 'dispatched' ? carrier.dispatch : 'unknown';
