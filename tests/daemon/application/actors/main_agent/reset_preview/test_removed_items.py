@@ -183,9 +183,10 @@ def test_a_removal_added_during_stop_needs_a_new_preview(app, monkeypatch, rules
         with pytest.raises(DaemonRequestError) as caught:
             call(app, "agent.reset", params)
         assert caught.value.code == "PREVIEW_STALE"
-        assert "Agent was stopped" in str(caught.value)
-        assert "settings were not cleared" in str(caught.value)
-        assert "preview again" in str(caught.value)
+        assert str(caught.value) == (
+            "The Agent was stopped and the reset did not finish, because what it removes "
+            "changed since the preview. Run the preview again."
+        )
     assert edited_cells == [call(app, "agent.cell.get", {"name": "worker"})["cell"]]
     assert store.status(agent.agent_id, agent.uri).binding == binding
 

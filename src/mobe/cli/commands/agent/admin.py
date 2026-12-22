@@ -241,7 +241,9 @@ def agent_reset(
             if error.code != codes.PREVIEW_STALE:
                 raise
             raise services.CliError(
-                error.code, "预览之后内容有变化，请重新运行命令查看并确认。没有执行重置。", error.data
+                error.code,
+                "预览之后内容有变化，请重新运行命令查看并确认。重置没有完成，Agent 可能已经停止运行。",
+                error.data,
             ) from error
         return CliResult(result, render=render_agent_reset)
 

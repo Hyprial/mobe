@@ -210,8 +210,8 @@ class _AgentResetMixin:
         if _removed(agent, cell) != removed:
             raise DaemonRequestError(
                 ipc_errors.PREVIEW_STALE,
-                "The Agent was stopped, but its settings were not cleared because what this reset "
-                "removes changed since the preview. Run the preview again.",
+                "The Agent was stopped and the reset did not finish, because what it removes "
+                "changed since the preview. Run the preview again.",
             )
         update = self._cell_reset(agent, cell)
         if update is not None:

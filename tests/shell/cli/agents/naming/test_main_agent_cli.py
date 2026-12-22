@@ -261,9 +261,13 @@ def test_reset_stops_when_the_preview_is_stale(monkeypatch, arguments) -> None:
     result = _invoke("reset", "mobe", *arguments, stdin="y\ny\n")
     assert result.exit_code == 1
     assert [method for method, _ in daemon.calls] == ["agent.reset.preview", "agent.reset"]
-    assert "预览之后内容有变化，请重新运行命令查看并确认" in result.output
+    message = "预览之后内容有变化，请重新运行命令查看并确认。重置没有完成，Agent 可能已经停止运行。"
     if "--json" in arguments:
-        assert json.loads(result.stdout)["code"] == "PREVIEW_STALE"
+        payload = json.loads(result.stdout)
+        assert payload["code"] == "PREVIEW_STALE"
+        assert payload["error"] == message
+    else:
+        assert message in result.output
 
 
 def test_reset_rejects_a_preview_without_operation_id(monkeypatch) -> None:
