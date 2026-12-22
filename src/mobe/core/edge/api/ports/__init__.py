@@ -10,7 +10,9 @@ from .node.adapter import AdapterPort, AdapterRemoval
 from .node.agent import AgentDirectory, AgentPort
 from .node.identity import IdentityPort
 from .node.maintenance import MaintenancePort
+from .node.mobile import MobilePort
 from .node.network import NetworkPort
+from .organization import OrgPort, OrgRequestService
 from .pac.routine import RoutinePort
 from .pac.workflow import WorkflowPort
 
@@ -29,7 +31,10 @@ __all__ = [
     "IdentityPort",
     "MaintenancePort",
     "MessagePort",
+    "MobilePort",
     "NetworkPort",
+    "OrgPort",
+    "OrgRequestService",
     "RoutinePort",
     "RoutineWorkflowPort",
     "WorkflowPort",

@@ -436,8 +436,8 @@ export const JOIN_FAILURES: Readonly<
     retry: false,
   },
   MEMBER_CONFLICT: {
-    reason: '这台设备未能通过邀请加入组织',
-    next: '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织',
+    reason: '组织拒绝加入，当前账号或设备与成员记录冲突。',
+    next: '请核对原账号，并联系组织所有者。若刚退出，这台设备目前不能重新加入。',
     retry: false,
   },
   IDENTITY_UNBOUND: {
@@ -482,8 +482,8 @@ export const JOIN_FAILURES: Readonly<
     retry: false,
   },
   INVITE_INVALID: {
-    reason: '邀请无效或与当前账号不匹配',
-    next: '请邀请人重新生成邀请链接',
+    reason: '无法核对邀请，链接可能无效，也可能是账号或设备与原记录冲突。',
+    next: '请核对账号并联系所有者。',
     retry: false,
   },
   INVITE_MALFORMED: {

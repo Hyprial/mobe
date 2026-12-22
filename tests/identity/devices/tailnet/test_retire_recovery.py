@@ -97,7 +97,9 @@ def test_rejected_renewal_keeps_old_ready_and_cached_rejection(tmp_path):
         c = connect_context(tmp_path, bootstrap)
         bootstrap.responders = [c.issue]
         w, _ = enroll_ready(c)
-    with LoopbackAuthority([], ca=c.ca, max_sessions=2) as server:
+    with LoopbackAuthority(
+        [], ca=c.ca, max_sessions=2, followup_accept_timeout=0.5
+    ) as server:
         c.binding = replace(
             c.binding, config=replace(c.binding.config, origin=server.origin)
         )

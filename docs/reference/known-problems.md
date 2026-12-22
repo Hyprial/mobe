@@ -319,6 +319,7 @@
 | KP-487 | 测试遍历 `tests/` 或未跟踪文件时读到其他用例刚删除的临时 probe 目录，报 `FileNotFoundError` | 已修复（只改测试与 CI 检查，unreleased (dev)），2026-12-22 |
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
 | KP-490 | pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发 | 不修（上游限制）；产品代码只在一次修改的前后订阅（#1667） |
+| KP-491 | home 复制到没有机器标识的机器时发现不了；机器后来有了标识且改过主机名或网卡时，会误换一次身份 | 已接受的限制；等 #1938 实现后再考虑收紧 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5485,6 +5486,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 复现与验证（macOS arm64）。新的标记检查用例修复前失败、修复后通过；旧名检查的新用例用 dev 上的脚本失败、修复后通过。压力复现：另一线程不停地建、删 probe 目录，20 秒内旧遍历 58 次中 52 次报 `FileNotFoundError`，新遍历 51 次中 0 次。三个建 probe 的自测与全部读取方并行跑：修复前改名契约三项因读不到 `fd-guard-probe-*`、`appclose-probe-*` 下的文件而失败，修复后通过。
 - 今后。新增在 `tests/` 下建临时目录的自测，须把前缀加入 `PROBE_DIR_PREFIXES`。
 
+## KP-488 主 Agent 的 Codex 无人值守时，危险命令的审批请求一律被拒绝
+
+- 现象。主 Agent 的 Codex 会话没有沙箱（#1652），但仍以 `on-request` 审批策略运行。Codex 判为危险的命令（如 `rm -f`、`rm -rf`）和命中 `prompt` 执行规则的命令会先请求审批。headless 会话由 mobe 应答，一律回 `decline`：命令不执行，回合仍以 `is_error=false` 结束，mobe 不另作提示。普通 `rm` 与 `printf` 不请求审批，直接执行。
+- 影响。用户在对话里已同意，主 Agent 在无人值守时仍可能做不成这类操作。反过来，这个拒绝也不是可靠的保护：不带 `-f` 的 `rm` 照常删除。交互会话由 Codex 自己的界面询问，不走这条路径。
+- 规避。需要执行这类命令时，由用户在自己的终端运行，或在交互会话里批准。
+- 决定。暂不修，也不加提示（负责人裁定，协调者 2026-12-22 转达）。授权相关的操作以后统一设计，不只适配 Codex，等产品用户流程，见 [ROADMAP G8](../../ROADMAP.md)。
+- 依据。2026-12-22 在 dev `33f86940d81da0ed64ec7857588f8faf212a067a`、macOS 上，用真实 codex-cli 0.178.0、本地假模型和隔离 home 实测 headless app-server：三次运行共 4 个审批请求，全部是 `item/commandExecution/requestApproval`，全部被拒绝，`rm -f` 的目标文件都还在。应答代码在 `src/mobe/core/edge/adapters/harness/codex/native_env.py` 的 `_server_request_response`。真实模型、交互界面、额外权限与 MCP 的各分支、其他平台和其他 Codex 版本未测（UNKNOWN）。
+- 负责人。main-agent 线；统一设计归 ROADMAP G8。
+
 ## KP-489 耗时长的入网操作可能被 daemon 自己中断
 
 - 现象。`forwarding-sidecar-io` 一次只处理一条命令，边车也逐条处理（`dm-roster` 除外）。兑换邀请等远程操作进行时，`status` 在 12 秒后超时。连续 3 次后 supervisor 以 `status-unreachable` 关闭并重启边车，正在进行的操作随之失败。替身边车下，期限 65 秒的兑换在约 50 秒时失败。
@@ -5527,3 +5537,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
   第一段打印 `unraisable: ...` 和 `[['a']]`；把 `elsewhere(held.clear)` 换成 `held.clear()`，两者都不出现。第二段在线程里抛出 `PanicException`。守卫测试是 `tests/daemon/orgfs/block_journal/test_threads.py`。
 - 负责人。OrgFS 存储维护者（#1667）。
+
+## KP-491 机器标识缺失时，复制的 home 发现不了，或误换一次身份
+
+- 现象。机器标识指 Linux 的 machine-id、macOS 的 IOPlatformUUID、Windows 的 MachineGuid。没有标识时用主机名和网卡算出的备用值。
+  1. 漏检：home 从有标识的机器复制到没有标识的机器（例如容器），只记一条警告，不更换设备和用户密钥。
+  2. 误换：机器原来没有标识，后来有了，同时又改过主机名或网卡。存储的备用值与本机现在算出的不同，按另一台机器处理，更换一次设备密钥。用户签名密钥下次登录时换新，原私钥无法找回；加密密钥会停在隔离状态。
+- 影响。第 1 项影响把 home 复制进容器或精简系统的用户。第 2 项需要两种变化同时发生，预计少见，没有统计。
+- 规避。不要复制正在使用的 home，另一台机器用新的 home 登录。第 2 项可在改主机名或网卡之前，先让 daemon 在有标识的状态下启动一次。
+- 决定。已接受。第 1 项不能简单收紧：同一台 Linux 机器的标识文件也可能一时为空，误换会丢失签名私钥。等 #1938 让被隔离的密钥可以恢复后，再考虑收紧。
+- 如何辨认。更换时日志有一行 `machine identity replaced` 或 `machine identity quarantined`，写明新旧来源类型，不含标识值。
+- 依据。#1937 的协调者裁定，见[决策](decisions.md#d-machine-identity-unknown)。读代码与单元测试得出，没有在真实容器中复现。
+- 负责人。#1937、#1938 的负责线。

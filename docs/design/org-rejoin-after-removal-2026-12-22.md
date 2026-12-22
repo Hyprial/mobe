@@ -1,7 +1,7 @@
 # 一种邀请，登录后加入或重新加入组织（#1773）
 当前状态：未实现
 
-按邀请交互 #1345，所有者私发一条不指定收件人的邀请。用户输入一次，未登录先登录，核验账号和设备后直接加入。GUI 成功只显示组织名，退出只用 CLI。2026-12-22 已定，主动退出或被移除后，原账号凭所有者新发的邀请可以回来，允许沿用原编号。推荐保留原编号和密钥。前面的改动都可先合入。
+按邀请交互 #1345，所有者私发一条不指定收件人的邀请。用户输入一次，未登录先登录，登录后确认账号，点一次加入，核验账号和设备。GUI 成功只显示组织名，退出只用 CLI。2026-12-22 已定，主动退出或被移除后，原账号凭所有者新发的邀请可以回来，允许沿用原编号。推荐保留原编号和密钥。前面的改动都可先合入。
 
 ## 已知事实
 
@@ -14,8 +14,10 @@
 
 ## 登录和直接加入
 
-- 提交前说明「加入时将向组织提供账号和设备证明」。GUI 复用 `joinByLink`，未登录时由应用外层在内存保存本轮链接，登录完成优先续接。CLI 参数或 stdin 只读一次，复用首次登录和重新认证。空且未绑定的 home 随登录绑定，已有绑定不得更换，不从链接选择登录服务。
-- 本轮登录成功、daemon 已 `serving`、设备就绪后只调一次 `org.join({link})`。取消提示「已取消登录，未提交加入申请」。登录已提交或结果不明时据实提示。取消、关闭、换贴或换账号清除待办，忽略迟到回调。链接与证明不进路由和日志。
+- 提交前说明「加入时将向组织提供账号和设备证明」。GUI 复用 `joinByLink`，未登录时由应用外层在内存保存本轮链接，登录完成后显示「当前账号 <账号>」，点一次「加入组织」才提交，不用再粘贴。CLI 参数或 stdin 只读一次，复用首次登录和重新认证。空且未绑定的 home 随登录绑定，已有绑定不得更换，不从链接选择登录服务。
+- daemon 进入 `serving` 且设备就绪后显示将用于加入的账号。用户确认后只调一次 `org.join({link})`。`until: serving` 允许第二个密钥接入进行中的登录并拿到同一个操作号，加入仍须由用户确认。CLI 在 2b 同样须在加入前显示账号，账号不明确时先提示。
+- 确认显示前，本轮登录明确被拒、过期、失败或取消时，显示对应文案并清除邀请。恢复查询或状态刷新仅在操作号吻合时可结束本轮等待，不按记录顺序推断。取消应答成功而操作查询失败时，状态刷新须确认同一操作已取消，才能释放旧轮询。登录入口拒绝开始时提示「请先检查登录状态」。首次登录重启本机服务时，查询可能丢失答复或遇到已被替换的连接，此时保留邀请。查询超时或返回不同操作号也保留邀请。正在轮询的登录若收到退出操作类型，则登录失败。
+- 对话框在结果未明时显示「正在确认登录结果」，可随时取消或更换邀请。显示账号确认后，保留邀请跨过暂时未知的会话状态，忽略迟到的登录结果。确认登出、更换账号、关闭、取消或离开页面时清除邀请。邀请总期限为 180 秒，显示过确认后超时提示「确认已超时，未提交加入申请。」。组织来源或加入方法不可用时，显示加入暂不可用并保留邀请。链接与证明不进路由和日志。
 - 只有明确 `REQUEST_PENDING` 才按 `retryAfterMs` 以同链接串行续查原请求，有限、可停止，核对账号、设备及请求号。见 `src/mobe/core/edge/api/request_catalog/org/membership/request_specs.py:80-81`、`R/requester/__init__.py:185-276`。断线、超时、回执不明先查组织列表，不重发。成功按 `spaceId` 从 `org.list` 取名称，未到显示「组织名称同步中」。加入前看名称留给 #1715。
 
 ## PR 1 后立即加的过渡提示
@@ -61,8 +63,8 @@
 | --- | --- | --- | --- | --- |
 | 1 | `U/{entry,api/method-access.ts,domain/copy.ts}` | `org-dialog.test.tsx` 验 v4 直加、等待、成功只显名称 | 271 / 74 / +197 | 已登录 GUI 可用，v3 暂留预览确认，CLI 和 daemon 不变 |
 | 1a | 上述过渡提示各处 | `test_cli_org.py:666-737`、`test_recipient.py:114`、`org-dialog.test.tsx` 验确认前 stderr、单份 JSON、拒绝不报网络错 | 95 / 15 / +80 | 明确限制，原机仍不能回来 |
-| 2a | `gui/src/app/{LoginRequiredPage.tsx,shell}`、`U/entry`、`connected-account-actions.ts` | `login-cancel-retry.test.tsx` 验取消、迟到回调、只续一次 | 195 / 30 / +165 | GUI 可续接，CLI 仍须先登录 |
-| 2b | `C/{login/commands,org/member/commands,org/member/render}.py`、`app/invites/join.py` | `test_route.py`、`test_cli_org.py` 验空 home、原绑定、stdin 一次 | 200 / 45 / +155 | 两端 v4 一致，旧签发仍在 |
+| 2a | `gui/src/app/{LoginRequiredPage.tsx,shell}`、`U/entry`、`account/impl/{AccountProgressPanel.tsx,connected-account-actions.ts}` | `login-cancel-retry.test.tsx` 验取消、迟到回调、登录后先问账号、只加一次；`connected-account-actions.test.ts` 验登录查询遇到已退役的连接 | 195 / 30 / +165 | GUI 登录后确认账号再加入，CLI 仍须先登录 |
+| 2b | `C/{login/commands,org/member/commands,org/member/render}.py`、`app/invites/join.py` | `test_route.py`、`test_cli_org.py` 验空 home、原绑定、stdin 一次、加入前显示账号 | 200 / 45 / +155 | 两端 v4 一致，登录后都先确认账号，旧签发仍在 |
 | 3a | `E/{run-tailcat-org-invite-join,_two_machine/tailcat,_service_grant_scenario,run-remote-drop-no-rebuild}.py`、`scripts/verify/tailcat_proxy_join.py` | E2E-025、034 复用 `_org_network_membership_auth.py` 验测试账号登录、v4、脱敏 | 180 / 130 / +50 | 先用旧版核验选项迁移，纯回环无受控服务记 BLOCKED |
 | 3b | `N/{ipc,service}.py`、`R/operations`、`G/operations.go`、`C/org/member`、`U/api`、`request_catalog/org`、`E`、`contract/cli`、指南和 skills | `test_org_write_specs.py`、`test_cli_org.py`、`org-invite.acceptance.mjs` 验混版、旧参数零签发、旧确认拒绝、限额 | 175 / 245 / −70 | 只签收 v4，停旧入口，尚有墓碑冲突 |
 | 4f 小改 | `G/runtime.go:743-792`、`contract/sidecar-tailcat/README.md` | `same_account_device_test.go` 验新编号忽略同名墓碑，同号仍拒、活动键查重、核验原席可零活动设备 | 60 / 8 / +52 | 新设备可加入，已丢失的席位证明不能推补 |

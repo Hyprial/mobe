@@ -21,7 +21,7 @@ export { ObjectOrgPillScreen } from './impl/entry/ObjectOrgPillView';
 export { OrgDialogScreen } from './impl/entry/OrgDialogView';
 export { OrgPillScreen } from './impl/entry/OrgPill';
 export { OrgSwitcherScreen } from './impl/entry/OrgSwitcherView';
-export { useAccountOrgLine, useCurrentInviteOrg, useJoinOrCreate, type OrgEntryShell } from './impl/entry/use-org-entry-controller';
+export { invitationVersion, useAccountOrgLine, useCurrentInviteOrg, useJoinOrCreate, type OrgEntryShell } from './impl/entry/use-org-entry-controller';
 export { OrgManageScreen } from './impl/manage/OrgManageView';
 export { OrgOverviewScreen } from './impl/overview/OrgOverviewView';
 export {

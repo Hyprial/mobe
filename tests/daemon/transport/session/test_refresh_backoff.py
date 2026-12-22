@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -626,6 +627,73 @@ def test_full_mailbox_refusal_rearms_recovery_timer_and_recovers_after_drain(
             lambda: owner.projection().callbacks_complete,
             description="callbacks recover after mailbox drains",
         )
+    finally:
+        owner.close()
+        controlled.shutdown()
+
+
+def test_failed_reopen_timer_rearm_leaves_refresh_due_for_later_command(monkeypatch, caplog) -> None:
+    native = DegradedNative()
+    owner, controlled, clock = _make_authority(monkeypatch, native)
+    cell_type = type(owner._cell)
+    original_tell = cell_type.tell
+    refused = threading.Event()
+    refreshed = threading.Event()
+    original_factory = controlled._make_timer
+    key = "callback-history-reopen"
+
+    def overloaded_tell(cell, command):
+        if cell is owner._cell and isinstance(command, RecoverCallbacks) and not refused.is_set():
+            refused.set()
+            return AdmissionResult.OVERLOADED
+        return original_tell(cell, command)
+
+    def timer_factory(delay, function, args=()):
+        timer = original_factory(delay, function, args)
+        if timer.key == key and delay > 0:
+            def fail_start():
+                raise RuntimeError("can't start new thread")
+
+            timer.start = fail_start
+        return timer
+
+    monkeypatch.setattr(cell_type, "tell", overloaded_tell)
+    monkeypatch.setattr(controlled.scheduler, "_timer_factory", timer_factory)
+    try:
+        owner.on_rebuild_complete(refreshed.set)
+        _trigger_degraded_reconfigure(owner, native)
+        owner._cell.ask(RecoverCallbacks(), timeout=2)
+        assert not owner.projection().callbacks_complete
+        assert not refreshed.is_set()
+        native.state = "open"
+        native.fail_declare = False
+        native.trigger_rebuild()
+        fired = Future()
+
+        def fire_reopen_timer():
+            try:
+                fired.set_result(controlled.fire_pending(clock, key=key, advance=False))
+            except Exception as error:
+                fired.set_exception(error)
+
+        worker = threading.Thread(target=fire_reopen_timer)
+        worker.start()
+        worker.join(2)
+        assert not worker.is_alive()
+        assert refused.is_set()
+        assert fired.result(0) == 0.0
+        failed_timer = controlled.timers[-1]
+        assert failed_timer.key == key and failed_timer.delay == 1.0 and failed_timer.cancelled
+        assert key not in controlled.scheduler._entries
+        assert not owner._recovery_queued
+        warnings = [message for message in caplog.messages if "can't start new thread" in message]
+        assert len(warnings) == 1 and key in warnings[0]
+
+        clock.advance(2)
+        owner.query("later", b"payload")
+        assert refreshed.wait(2)
+        assert owner.projection().callbacks_complete
+        assert not controlled.scheduler._entries
     finally:
         owner.close()
         controlled.shutdown()

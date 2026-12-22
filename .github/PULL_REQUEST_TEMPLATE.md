@@ -15,8 +15,8 @@ Submitted-by: agent:<URI>
      Contract-Impact (blocking check in contributing-rules), only when published
      field semantics change without a same-PR `contract/` sync:
          Contract-Impact: <why this release is safe>
-     Changelog (a reminder, never red): a user-facing change adds a line under
-     `## [Next]` in CHANGELOG.md; when a product path changed but no line is needed:
+     Changelog (a reminder, never red): a user-facing change adds a fragment under
+     docs/changelog/next/ (see docs/changelog/README.md); when a product path changed but no line is needed:
          Changelog: not-needed: <reason> -->
 
 ## Summary

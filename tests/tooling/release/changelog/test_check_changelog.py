@@ -103,3 +103,17 @@ def test_rev_reads_both_files_at_target_not_worktree(repo):
     result = check(repo, "--rev", rev, "--tag", "v9.9.9")
     assert result.returncode == 1
     assert "tag/VERSION mismatch" in result.stderr
+
+
+def test_unmerged_fragments_are_a_note_not_a_failure(repo):
+    (repo / "CHANGELOG.md").write_text("## [0.5.5.1]\n- Note.\n")
+    assert "NOTE" not in check(repo).stdout
+    fragment = repo / "docs/changelog/next/a.fixed.md"
+    fragment.parent.mkdir(parents=True)
+    fragment.write_text("- Later.\n")
+    result = check(repo)
+    assert result.returncode == 0
+    assert "NOTE 1 fragment(s)" in result.stdout
+    for command in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"]):
+        subprocess.run(["git", "-C", str(repo), *command], check=True, capture_output=True, timeout=30)
+    assert "NOTE 1 fragment(s)" in check(repo, "--rev", "HEAD").stdout
