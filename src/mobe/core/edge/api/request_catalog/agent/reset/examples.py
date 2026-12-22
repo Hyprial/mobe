@@ -5,17 +5,20 @@ from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc
 from .specs import CLEARED, KEPT
 
 _ACTOR = "agent:example:host:mobe"
-_PREVIEW = {"ok": True, "actor": _ACTOR, "agent": "mobe", "main": True,
+_PREVIEW = {"ok": True, "actor": _ACTOR, "agent": "mobe", "displayName": "My-Mobe", "main": True,
             "operationId": "example-reset-operation", "expiresAt": 4102444800000,
             "summary": "Stop this Agent and clear its harness, model and launch settings. "
                        "Its address, name, memory, conversations and groups are kept.",
             "running": True, "clears": list(CLEARED), "keeps": list(KEPT)}
-_EXECUTE = {"ok": True, "reset": True, "actor": _ACTOR, "agent": "mobe", "main": True,
+_EXECUTE = {"ok": True, "reset": True, "actor": _ACTOR, "agent": "mobe", "displayName": "My-Mobe", "main": True,
             "stopped": [_ACTOR], "cleared": list(CLEARED), "kept": list(KEPT)}
+_ORDINARY = {**_PREVIEW, "actor": "agent:example:host:worker", "agent": "worker", "displayName": None, "main": False,
+             "running": False, "keeps": [item for item in KEPT if item != "main"]}
 EXAMPLES = (
     MethodExampleSet(method="agent.reset.preview", empty_not_applicable="A target is required; a missing Agent is refused.", cases=(
         MethodExample(name="ready", kind="success", description="Review what reset clears and keeps before confirming.", params={"name": "mobe"}, result=_PREVIEW),
         MethodExample(name="ready-by-agent-id", kind="success", description="The same preview requested by the agentId agent.list reports.", params={"name": "a.mobe" + "a" * 22}, result=_PREVIEW),
+        MethodExample(name="ready-ordinary", kind="success", description="An ordinary Agent without a display name keeps no main marker.", params={"name": "worker"}, result=_ORDINARY),
         MethodExample(name="missing-name", kind="invalid-params", description="A target is required.", params={}, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "Target required.")),
         MethodExample(name="missing-agent", kind="domain-error", description="The target no longer exists.", params={"name": "missing"}, error=MethodExampleError(ipc_errors.AGENT_NOT_FOUND, "Agent missing.")),
         MethodExample(name="user-agent", kind="domain-error", description="The owner's user agent is never administered.", params={"name": "mobe-user"}, error=MethodExampleError(ipc_errors.USER_AGENT_IMMUTABLE, "The user agent is never reset.")),
