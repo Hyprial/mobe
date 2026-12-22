@@ -320,6 +320,7 @@
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
 | KP-490 | pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发 | 不修（上游限制）；产品代码只在一次修改的前后订阅（#1667） |
 | KP-491 | home 复制到没有机器标识的机器时发现不了；机器后来有了标识且改过主机名或网卡时，会误换一次身份 | 已接受的限制；等 #1938 实现后再考虑收紧 |
+| KP-492 | 隔离契约检查在 daemon-lifecycle 创建状态刷新器时缺少 `actor_host` | 待修，两版均可复现，2026-12-23 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -1347,6 +1348,7 @@
   - 后续复测：同一隔离 runner 使用当前 daemon，不设置 Go binary override 时为 31.548–31.580 秒；设置从当前 base 构建的 `MOBE_TAILCAT_BINARY` 与 `MOBE_TAILCAT_LABRELAY` 时为 31.555–31.565 秒，均四项 PASS。该 runner 使用 Python fixture sidecar；worker 隔离环境清除继承的 `MOBE_*` 并只设置 `MOBE_BIN`，因此 Go overrides 与此 E2E 无关。
   - 归因边界：更早归档的 39.37–39.47 秒结果虽记录 Go sidecar binaries，但 runner 日志显示 `MOBE_BIN` 指向旧 daemon checkout，sidecar 构建 revision 为 `e7ff932804af6f4abd31b4d616f5fd1eb11f768b`，不能将差异归因于 Go binaries。匹配对照显示约 8 秒差异发生在旧会话删除之前；具体根因与修复提交均 UNKNOWN，不据此断言某项代码改动为唯一修复。
   - 其他历史项：E2E-004 按原记录单独 PASS 16/16；E2E-010 由 KP-428 另行跟踪；E2E-006 与历史 macOS lane 未在本次对照重跑。具体 correcting commit 与 macOS timing 仍为 UNKNOWN。
+- 2026-12-23 补充 macOS arm64 观测（#2087）。旧连接重学的 38 秒断言在同一版上有时通过、有时失败。基线 `749cda882d` 四种模式首次均为 31.741–32.125 秒，复测均为 39.751–39.959 秒。候选 `aa94d9b47d` 也出现这两档时间。两版消息都双向送达并确认。此项使用 Python 转发夹具，未运行候选的 Go 名册调度。保留超时失败，单独记录在[复测](../notes/verified-join-roster-1281-2026-12-23/README.md)，不调整时限或此前的关闭决定。
 - 负责人：升级线、转发线、E2E 脚本维护者（待具体指派）。
 
 ## KP-075 `npm run verify` 链上的浏览器旅程脚本与当前界面不一致
@@ -5539,3 +5541,11 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 如何辨认。更换时日志有一行 `machine identity replaced` 或 `machine identity quarantined`，写明新旧来源类型，不含标识值。
 - 依据。#1937 的协调者裁定，见[决策](decisions.md#d-machine-identity-unknown)。读代码与单元测试得出，没有在真实容器中复现。
 - 负责人。#1937、#1938 的负责线。
+
+## KP-492 隔离契约检查缺少状态刷新器所需的 actor_host
+
+- 运行 `./contract/run-all.sh --isolated-only` 时，`exercise_status_projection` 在创建 `CoalescedRefreshAuthority` 时抛出 `TypeError`，缺少必填的 `actor_host`。生命周期场景提前退出，整套检查失败。
+- 2026-12-23 在 macOS arm64 分别对照 `749cda882d` 与 `aa94d9b47d`、`e2f181eb66` 与 `9e97c88ed9`，四次均在 `contract/daemon-lifecycle/run.py` 第 145 行失败。此处未传入状态刷新器所需的参数。KP-057 另有早期同名参数缺失的记录，本次只跟踪这个构造调用。
+- 可单独运行后续的 HTTP 请求、MCP 工具和 Python worker 契约检查，遗漏的状态刷新步骤仍无法验证。
+- #2087 仅处理核验加入后的名册读取，保留本条失败。修复时需在状态刷新场景独立创建并收尾运行环境，再复跑整套隔离检查。
+- 由 jjkysy 跟踪复测。
