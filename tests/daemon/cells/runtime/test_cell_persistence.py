@@ -9,6 +9,7 @@ from typing import Any
 from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.model import Cell, CellBinding, CellScope
 from mobe.core.domain.cells.ports import CellSpec
+from mobe.core.domain.cells.runtime.layout import cell_path
 from mobe.core.domain.cells.runtime import CellCache
 from mobe.core.domain.cells.runtime.mirror import CellMirror, Rejection
 from mobe.core.app.composition.cells.spaces import CellSpaces, OWNER_HOME_KIND
@@ -29,6 +30,7 @@ from tests.daemon.cells.runtime.cell_runtime_support import (
     RETIRED_ROUTINE_PATH,
     org_fs,
     runtime,
+    write_as_older_release,
 )
 from tests.daemon.cells.runtime.cell_runtime_support import ALICE
 
@@ -45,7 +47,7 @@ def _spec(key: str = "eng", **overrides: Any) -> CellSpec:
 
 
 def _read(fs: Any, space: str, cell: Cell) -> dict[str, Any]:
-    content, _ = fs.read_text(space, f"cells/{cell.kind}/{cell.cell_id}.json")
+    content, _ = fs.read_text(space, cell_path(cell.kind, cell.cell_id, "user:alice"))
     return json.loads(content)
 
 
@@ -71,7 +73,7 @@ def test_a_pass_writes_the_document_with_create_only_then_expect_version(tmp_pat
     assert cells.dirty() == frozenset()
     assert _read(inner, space, cell)["revision"] == 1
     assert fs.writes[0]["create_only"] is True
-    _, version = inner.read_text(space, f"cells/agent/{cell.cell_id}.json")
+    _, version = inner.read_text(space, f"cells/agent/alice/{cell.cell_id}.json")
     cells.update(cell.cell_id, name="Eng")
     cells.run_once()
     assert fs.writes[1]["expect_version"] == version
@@ -156,11 +158,9 @@ def test_documents_not_authored_by_their_authority_are_ignored(tmp_path: Path) -
         binding=CellBinding.keyed("eng"),
         name="forged",
     )
-    fs.mkdir(space, "cells")
-    fs.mkdir(space, "cells/agent")
-    fs.author = "user:mallory"
-    fs.write_text(space, f"cells/agent/{forged.cell_id}.json", encode(forged))
-    fs.author = "user:alice"
+    write_as_older_release(
+        fs, space, f"cells/agent/alice/{forged.cell_id}.json", encode(forged), "user:mallory"
+    )
     cells, log = runtime(tmp_path, fs)
     cells.run_once()
     assert cells.lookup(forged.cell_id) is None
@@ -361,7 +361,7 @@ def test_left_orgs_are_not_written(tmp_path: Path) -> None:
     cells.run_once()
     assert cells.dirty() == frozenset({cell.cell_id})
     try:
-        fs.read_text(space, f"cells/agent/{cell.cell_id}.json")
+        fs.read_text(space, f"cells/agent/alice/{cell.cell_id}.json")
     except OrgFsError as error:
         assert error.code == "unknown-doc"
     else:

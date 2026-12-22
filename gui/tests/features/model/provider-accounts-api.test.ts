@@ -108,6 +108,26 @@ describe('provider accounts port parameters', () => {
     expect(failure).toMatchObject({ code: 'MODEL_CONFIGURATION_CONFLICT', action: 'remove', dispatch: 'dispatched' });
   });
 
+  it('carries the service failure reason without copying the upstream message', async () => {
+    const { client, provider } = stubClient();
+    provider.list.mockRejectedValueOnce(new DomainError('SERVICE_UNAVAILABLE', 'private diagnostic',
+      { reason: 'service-unavailable', detail: 'private diagnostic' }, diagnostics));
+    const api = createProviderAccountsApi({ client })!;
+    const failure = await api.list().catch((error: unknown) => error);
+    expect(failure).toMatchObject({ reason: 'service-unavailable', action: 'list', method: 'user.provider.list' });
+    expect(JSON.stringify(failure)).not.toContain('private diagnostic');
+  });
+
+  it('drops arbitrary service reasons at the account port', async () => {
+    const { client, provider } = stubClient();
+    provider.list.mockRejectedValueOnce(new DomainError('SERVICE_UNAVAILABLE', 'private diagnostic',
+      { reason: 'unexpected private value' }, diagnostics));
+    const api = createProviderAccountsApi({ client })!;
+    const failure = await api.list().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ProviderRequestError);
+    expect(JSON.stringify(failure)).not.toContain('private');
+  });
+
   it('rejects a result outside the contract instead of passing it on', async () => {
     const { client, provider } = stubClient();
     provider.list.mockResolvedValueOnce({ providers: [{ provider: 'x' }] } as never);

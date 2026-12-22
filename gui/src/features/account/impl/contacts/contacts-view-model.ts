@@ -100,7 +100,7 @@ function agentsGroup(input: ContactsAgentsInput): ContactsGroup {
     case 'unwired':
       return { status: 'unavailable', error: null, rows: [] };
     case 'loading':
-      return { status: input.views.length > 0 ? 'ready' : 'loading', error: null, rows: agentRows(input) };
+      return { status: 'loading', error: null, rows: [] };
     case 'error':
       return { status: 'error', error: input.error ?? CONTACTS_UNKNOWN, rows: agentRows(input) };
     case 'ready':

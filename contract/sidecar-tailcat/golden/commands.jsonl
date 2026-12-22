@@ -36,3 +36,5 @@
 {"v":8,"op":"invite-withdraw","requestId":"withdraw","params":{"tailnetId":"org-space","operationId":"withdraw-1","inviteId":"invite-1","generation":"issue-1"}}
 {"v":8,"op":"invite-create","requestId":"invite-existing-member","params":{"operationId":"invite-existing-1","tailnetId":"org-space","spaceId":"child-space","expiresAtMs":1793076000000,"boundOwner":"bob","boundSubject":"sub-oidc-9876","boundClientPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","existingMember":true}}
 {"v":8,"op":"authority-set","requestId":"authorities","params":{"tailnetId":"org-space","deviceIds":["laptop","tablet"]}}
+{"v":8,"op":"signing-key-set","requestId":"k1","params":{"deviceUid":"0123456789abcdef0123456789abcdef","publicKey":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}}
+{"v":8,"op":"dm-roster","requestId":"k1","params":{"tailnetId":"root","spaceId":"root","signingKeys":true}}

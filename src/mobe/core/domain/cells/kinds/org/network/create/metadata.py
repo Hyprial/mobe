@@ -8,6 +8,16 @@ from typing import Any
 from mobe.identity import is_canonical_uuid4, org_space_name
 
 
+ACCOUNT_DEFAULT = "accountDefault"
+UNNAMED_DEFAULT = "我的个人组织"
+
+
+def default_org_names(username: str | None) -> frozenset[str]:
+    """The names the daemon itself gives an account's default organization."""
+
+    return frozenset({UNNAMED_DEFAULT} if username is None else {UNNAMED_DEFAULT, f"{username}的个人组织"})
+
+
 def validate_name(value: object) -> str:
     """Return a trimmed, nonempty display name without Unicode control characters."""
 
@@ -35,4 +45,13 @@ def read_org_name(fs: Any, space_id: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-__all__ = ["validate_name", "org_key_for_space_id", "read_org_name"]
+def read_account_default(fs: Any, space_id: str) -> bool | None:
+    """Whether the organization is its owner's default; None when it was never recorded."""
+
+    value = fs.space_meta(space_id).get(ACCOUNT_DEFAULT)
+    return value if isinstance(value, bool) else None
+
+
+__all__ = [
+    "ACCOUNT_DEFAULT", "UNNAMED_DEFAULT", "default_org_names", "read_account_default",
+    "validate_name", "org_key_for_space_id", "read_org_name"]

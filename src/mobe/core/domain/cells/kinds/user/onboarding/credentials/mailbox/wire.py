@@ -28,6 +28,7 @@ import re
 from typing import Any
 
 from ....interface import (
+    MailboxPurpose,
     MailboxClosed,
     MailboxCreated,
     MailboxHttpRequest,
@@ -175,11 +176,11 @@ def _normalize_refuse_reason(error_code: str | None) -> str:
 class BetterAuthMailboxWireContract:
     """Concrete BetterAuth HTTP v1.2 wire adapter for ``OrgRequestMailboxService``."""
 
-    def build_create_mailbox(self) -> MailboxHttpRequest:
+    def build_create_mailbox(self, purpose: MailboxPurpose) -> MailboxHttpRequest:
         return MailboxHttpRequest(
             method="POST",
             path=f"{BETTERAUTH_MAILBOX_BASE_PATH}/mailbox",
-            json_body={},
+            json_body={"purpose": purpose},
         )
 
     def parse_create_mailbox(
@@ -485,7 +486,7 @@ class UnconfiguredMailboxWireContract:
     def _refuse(self) -> Any:
         raise MailboxUnavailable("wire-contract-unconfigured")
 
-    def build_create_mailbox(self) -> MailboxHttpRequest:
+    def build_create_mailbox(self, purpose: MailboxPurpose) -> MailboxHttpRequest:
         return self._refuse()
 
     def parse_create_mailbox(
