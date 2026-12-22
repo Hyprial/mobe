@@ -91,7 +91,7 @@ def _handle(app, caller, params):
     return _turn(link, params)
 
 
-def handle(app, params, trusted_origin):
+def handle_reception_request(app, params, trusted_origin):
     caller = app._history_caller(_METHOD, params, trusted_origin)
     if (trusted_origin != "ipc" or caller.via != "operator" or caller.on_behalf_of is not None
             or caller.sender != caller.subject or "sessionRef" in params or "onBehalfOf" in params):
