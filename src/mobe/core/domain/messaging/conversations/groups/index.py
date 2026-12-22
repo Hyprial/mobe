@@ -22,6 +22,10 @@
 #   which with several homes is the usual case; one that held it and lost it
 #   drops its part, seats and entries included.
 # - A facade without ``DocumentChanges`` gets the full read on every call.
+# - A seat in a part only says that the group may be shared.  It is shared when
+#   the merged entries still hold one: an earlier copy of the same entry
+#   without the seat wins the merge.  The parts stay parsed while any holds a
+#   seat, so such a group is not built again on every change.
 """One incrementally refreshed record per group, shared by every reader."""
 
 from __future__ import annotations
@@ -76,6 +80,7 @@ class GroupRecord:
     stamp: _Stamp
     parts: tuple[_Part, ...] = ()
     read: GroupRead | None = None
+    parsed: bool = False
 
     @property
     def shared(self) -> bool:
@@ -200,7 +205,7 @@ class GroupIndex:
             _blocks(feed.fs, space, group_id, part.cursor) for space, part in zip(spaces, before, strict=True)
         ]
         whole = {space: read for space, read in zip(spaces, reads, strict=True) if read is not None and read.full}
-        parsed = old is not None and old.read is not None
+        parsed = old is not None and old.parsed
         if parsed and whole:
             lapsed = any(
                 part.cursor is not None and read is not None and read.full
@@ -222,7 +227,7 @@ class GroupIndex:
             for read, part, then in zip(reads, parts, before, strict=True)
         )
         read = old.read if same and old is not None else _merged(parts, None if old is None else old.read)
-        return self._publish(feed, group_id, GroupRecord(spaces, stamp, parts, read))
+        return self._publish(feed, group_id, GroupRecord(spaces, stamp, parts, read, parsed))
 
     def _build(
         self, feed: _Feed, spaces: tuple[str, ...], group_id: str, stamp: _Stamp, reason: str,
@@ -235,16 +240,16 @@ class GroupIndex:
             )
             for space in spaces
         )
-        record = GroupRecord(spaces, stamp, parts, _merged(parts, None))
+        record = GroupRecord(spaces, stamp, parts, _merged(parts, None), parsed=True)
         if self._report is not None:
             self._report("info", "group.index_built", groupId=group_id, reason=reason)
         return record
 
     @staticmethod
     def _publish(feed: _Feed, group_id: str, record: GroupRecord) -> GroupRecord:
-        if record.read is None:
+        if not _has_seat(record.parts):
             slim = tuple(replace(part, entries=None, overlays=EMPTY_OVERLAYS) for part in record.parts)
-            record = replace(record, parts=slim)
+            record = replace(record, parts=slim, parsed=False)
         feed.records[group_id] = record
         return record
 
@@ -386,6 +391,8 @@ def _merged(parts: Sequence[_Part], old: GroupRead | None) -> GroupRead | None:
         return None
     arrived = [part for part in parts if not part.pending]
     entries = ordered(chain.from_iterable((part.entries or {}).values() for part in arrived))
+    if not any(entry.system is not None and entry.system.seat for entry in entries):
+        return None
     system = tuple(entry for entry in entries if entry.system is not None)
     if old is not None and system == tuple(entry for entry in old.entries if entry.system is not None):
         state = old.state

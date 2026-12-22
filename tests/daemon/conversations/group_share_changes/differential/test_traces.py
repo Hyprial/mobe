@@ -276,3 +276,21 @@ def test_a_failed_listing_is_tried_again_and_sends_nothing_meanwhile(pair: Pair)
     broken[0] = False
     assert pair.share.cid in pair.wake(5, compare="peer")
     assert pair.share.first.checked > checked
+
+
+def test_an_earlier_copy_without_the_seat_ends_the_share_like_before(pair: Pair) -> None:
+    cid = pair.share.cid
+    [seat] = [row for row in pair.share.log.read_status(cid).entries if row.system and row.system.seat]
+    other = pair.home()
+    rows = {row.entry_id: row for row in pair.share.log.read_status(cid).entries}
+    rows[seat.entry_id] = replace(
+        seat, created_at_ms=seat.created_at_ms - 10, system=replace(seat.system, scope=None, seat=None)
+    )
+    lines = {key: row.to_line().rstrip() for key, row in rows.items()}
+    update_blocks(pair.fs, other, cid, lambda values: values.update(lines))
+    assert not any(row.system and row.system.seat for row in pair.share.log.read_status(cid).entries)
+    pair.run(620)
+    built = len(pair.share.built())
+    pair.share.say("after the merge")
+    pair.wake(5)
+    assert len(pair.share.built()) == built and pair.share.count(MISSED) == 0
