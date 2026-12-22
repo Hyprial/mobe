@@ -278,6 +278,7 @@ class _BridgeReconcileMixin:
         )
 
     def _dispatch_harness_deliveries(self) -> int:
+        self._origin_claim_failures_logged = set()
         self._retry_batch_fetches()
         accepted = self._drain_dispatch_offer_outcomes()
         pending_result_ids = getattr(

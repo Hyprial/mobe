@@ -156,7 +156,7 @@ def test_unreadable_conversation_is_not_an_empty_feed(monkeypatch, operation):
 
 def test_incomplete_conversation_list_is_not_an_empty_feed(monkeypatch):
     app, _, _ = _wired_app()
-    monkeypatch.setattr(app, "_ipc_conversations_list", lambda *a, **kw: {"recordAvailable": False, "conversations": []})
+    monkeypatch.setattr(app, "list_conversations", lambda *a, **kw: {"recordAvailable": False, "conversations": []})
     with pytest.raises(ipc_errors.DaemonUnavailableError):
         _call(app, "list")
 
@@ -196,7 +196,7 @@ def test_like_must_match_both_key_identities():
 def test_incomplete_history_never_populates_the_empty_index(monkeypatch, field, value):
     app, _, _ = _wired_app()
     with monkeypatch.context() as patch:
-        patch.setattr(app, "_ipc_conversations_history", lambda *a, **kw: {field: value, "entries": []})
+        patch.setattr(app, "read_conversation_history", lambda *a, **kw: {field: value, "entries": []})
         with pytest.raises(ipc_errors.DaemonUnavailableError):
             _call(app, "list", org=ORG_DEV)
     assert _call(app, "list", org=ORG_DEV)["total"] == 1

@@ -19,10 +19,13 @@ Decision notes (C-methods §2.2, decisions D02, owner #2, P1 R5/R7/R10, 2026-12-
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import partial
+from typing import Any
 
 from mobe.kernel import ipc_errors, is_group_id_segment
 
+from ....ports import ConversationsPort
 from ...daemon.declared import (
     COUNT,
     DeclaredOnly,
@@ -120,11 +123,17 @@ FIND_SPEC = _spec(
 SPECS = (UNREAD_LIST_SPEC, READ_MARK_SPEC, TITLE_SET_SPEC, FIND_SPEC)
 
 
-def _group_read(method, app, params, *, trusted_message_origin=None):
+def _group_read(
+    method: str,
+    app: ConversationsPort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> dict[str, Any]:
     ids = [params["conversationId"]] if "conversationId" in params else params.get("conversationIds", ())
     if any(not is_group_id_segment(cid) for cid in ids):
         return DeclaredOnly(method)(app, params, trusted_message_origin=trusted_message_origin)
-    return app._ipc_group_request(method, dict(params), _trusted_message_origin=trusted_message_origin)
+    return app.dispatch_group_request(method, dict(params), _trusted_message_origin=trusted_message_origin)
 
 
 BINDINGS = (
