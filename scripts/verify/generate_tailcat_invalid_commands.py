@@ -122,7 +122,11 @@ def iter_lines() -> Iterator[str]:
     )
     yield command("membership-status", requestId="r", params=None)
     commands = TARGET.with_name("commands.jsonl").read_text(encoding="utf-8").splitlines()
-    roster, = (row for row in map(json.loads, commands) if row["op"] == "dm-roster")
+    roster = next(
+        row
+        for row in map(json.loads, commands)
+        if row["op"] == "dm-roster" and row.get("requestId") == "roster"
+    )
     del roster["params"]["spaceId"]
     yield json.dumps(roster, separators=(",", ":"))
 
