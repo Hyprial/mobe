@@ -4,9 +4,10 @@
 # - Entries are written straight to the log: the requests are tested elsewhere,
 #   and a seat or a removal must also appear where no request would put it.
 # - A read fails only for a group that has just changed.  A group without a
-#   change is not read any more, so a failing store no longer stops its resend;
-#   that is the one intended difference and ``test_a_resend_needs_no_read``
-#   states it.
+#   change is not read any more, so a failing store no longer stops its resend
+#   until the next check cannot read it either.  That is the one intended
+#   difference; ``test_a_resend_needs_no_read`` states it, and ``test_traces``
+#   shows where it ends.
 # - A second home with copies of some groups comes and goes, because a home whose
 #   content has not arrived must hold back a withdraw.
 # - The seed and the operations are in the assertion, so a failure can be run

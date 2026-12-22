@@ -12,6 +12,10 @@
 #   It also sets which groups are shared: a listed group takes the record it
 #   verified, an unlisted one stops without a withdraw, as the old share did.
 #   A difference is a miss only when no notice since the last wake names it.
+# - A short read failure keeps the resend of the record in hand.  A group the
+#   check cannot read is not sent from that wake on, so the peer's view lapses
+#   as with the old share; only a whole read that succeeds lets it out again.
+#   A failed listing sends nothing and is tried again at the next wake.
 """Serve only live group grants. Peers keep short-lived projections, never a second authority."""
 
 from __future__ import annotations
@@ -156,6 +160,7 @@ class GroupExchange:
         self.due = set()
         self.shared = {}
         self.good = {}
+        self.unverified = set()
         self.started = self.checked = time.monotonic()
         self.worker = threading.Thread(target=self._run, name="mobe-group-share", daemon=True)
 
@@ -200,8 +205,8 @@ class GroupExchange:
         self._prune_views()
         view = self.local().indexed()
         failed = self._refresh(view)
-        if view.incremental and time.monotonic() - self.checked >= CHECK_SECONDS:
-            self._check(view)
+        if view.incremental and time.monotonic() - self.checked >= CHECK_SECONDS and not self._check(view):
+            return
         groups = [(cid, read) for cid, read in sorted(self.shared.items()) if cid not in failed]
         if self.stop.is_set() or not groups:
             return
@@ -237,6 +242,17 @@ class GroupExchange:
             changed = view.groups()
             self.shared = {cid: read for cid, read in self.shared.items() if cid in set(changed)}
             self.due.intersection_update(changed)
+            self.unverified.intersection_update(changed)
+        for cid in sorted(self.unverified):
+            if self.stop.is_set():
+                break
+            try:
+                record = view.rebuild(cid)
+            except FAILURES as error:
+                self._delayed(type(error).__name__)
+                continue
+            self.unverified.discard(cid)
+            self._keep(cid, record)
         self.due.update(changed)
         self.mark = mark
         for cid in sorted(self.due):
@@ -250,7 +266,7 @@ class GroupExchange:
         return frozenset(self.due)
 
     def _keep(self, cid, record):
-        if record.shared:
+        if record.shared and cid not in self.unverified:
             self.shared[cid] = record.read
         else:
             self.shared.pop(cid, None)
@@ -258,17 +274,22 @@ class GroupExchange:
     def _check(self, view):
         """Compare every record and the set of shared groups with a full read that uses no cursor and no key log."""
 
+        try:
+            groups = view.groups()
+        except FAILURES as error:
+            self.app._log("warn", "conversations", "group.share_check_failed", errorType=type(error).__name__)
+            return False
         self.checked = time.monotonic()
-        groups = view.groups()
         listed = set(groups)
         self.good = {cid: at for cid, at in self.good.items() if cid in listed}
+        self.unverified.intersection_update(listed)
         missed, unsure = set(), set()
         for cid in sorted(set(self.shared) - listed):
             del self.shared[cid]
             unsure.add(cid)
         for cid in groups:
             if self.stop.is_set():
-                return
+                return False
             try:
                 record = view.read(cid)
                 read = self.local().read_status(cid)
@@ -278,9 +299,12 @@ class GroupExchange:
                 current = self.shared.get(cid)
                 if cid not in self.due and current is not record.read and current != record.read:
                     unsure.add(cid)
+                self.unverified.discard(cid)
                 self._keep(cid, record)
                 self.good[cid] = time.monotonic()
             except FAILURES as error:
+                self.unverified.add(cid)
+                self.shared.pop(cid, None)
                 self.app._log("warn", "conversations", "group.share_check_failed", groupId=cid,
                               errorType=type(error).__name__,
                               sinceGoodCheckSeconds=int(time.monotonic() - self.good.get(cid, self.started)))
@@ -289,6 +313,7 @@ class GroupExchange:
             missed |= unsure - racing
         for cid in sorted(missed):
             self.app._log("warn", "conversations", "group.share_missed_change", groupId=cid)
+        return True
 
     def _sync_group(self, route, pin, identity, cid, read):
         key = (cid, pin)

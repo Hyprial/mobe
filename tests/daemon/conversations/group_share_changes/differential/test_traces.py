@@ -208,3 +208,71 @@ def test_a_group_added_during_the_check_is_not_a_miss(pair: Pair) -> None:
     pair.share.patch.setattr(type(pair.share.log), "read_status", real)
     assert landed and pair.share.count(MISSED) == 0
     assert cid in pair.wake(5, compare="none")
+
+
+FAILED = "group.share_check_failed"
+
+
+def _unreadable(pair: Pair, cid: str) -> list[bool]:
+    """Reads of *cid* fail while the returned switch holds True."""
+
+    switch = [True]
+    for name in ("read_text", "read_blocks_since"):
+        real = getattr(pair.fs, name)
+
+        def read(space: str, path: Any, *rest: Any, real: Any = real) -> Any:
+            if switch[0] and path == block_path(cid):
+                raise OSError("the read failed on purpose")
+            return real(space, path, *rest)
+
+        pair.share.patch.setattr(pair.fs, name, read)
+    return switch
+
+
+def test_a_group_the_check_cannot_read_stops_until_a_read_succeeds(pair: Pair) -> None:
+    cid, peer = pair.share.cid, pair.share.second
+    healthy = pair.block_group()
+    pair.wake(21)
+    switch = _unreadable(pair, cid)
+    last = gone = checked = None
+    while checked is None or pair.share.clock[0] < checked + VIEW_SECONDS:
+        sent = pair.wake(5, compare="none")
+        now = pair.share.clock[0]
+        if checked is None and pair.share.count(FAILED):
+            checked = now
+        if cid in sent:
+            assert checked is None
+            last = now
+        if gone is None and cid not in peer.current():
+            gone = now
+        assert healthy in peer.current()
+    assert last is not None and last < checked and gone == last + VIEW_SECONDS
+    pair.run(120)
+    switch[0] = False
+    assert cid in pair.wake(5)
+    pair.run(120)
+    assert pair.share.count(MISSED) == 0
+
+
+def test_a_failed_listing_is_tried_again_and_sends_nothing_meanwhile(pair: Pair) -> None:
+    real, broken = pair.fs.listdir, [False]
+
+    def listdir(space: str, path: str, *rest: Any, **options: Any) -> Any:
+        if broken[0]:
+            raise OSError("the listing failed on purpose")
+        return real(space, path, *rest, **options)
+
+    pair.share.patch.setattr(pair.fs, "listdir", listdir)
+    checked = pair.share.first.checked
+    while pair.share.clock[0] + 5 < checked + 300:
+        pair.wake(5)
+    broken[0] = True
+    for _ in range(4):
+        pair.share.clock[0] += 5
+        assert pair.share.sync() == []
+        with pytest.raises(Exception):
+            pair.before.sync()
+    assert pair.share.count(FAILED) == 4 and pair.share.first.checked == checked
+    broken[0] = False
+    assert pair.share.cid in pair.wake(5, compare="peer")
+    assert pair.share.first.checked > checked
